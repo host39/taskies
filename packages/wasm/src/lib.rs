@@ -4,11 +4,15 @@
 //! `ts/generated/`). The typed wrapper in `ts/index.ts` is what the web app imports. Callers pass
 //! the clock and new ids, so the domain stays deterministic.
 
-use serde::Serialize;
+use std::collections::HashSet;
+
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::{
-    DomainError, Label, NewLabel, NewProject, NewSection, NewTask, Placement, Project,
-    ProjectPatch, Section, Task, TaskPatch, tree, views,
+    DomainError, Due, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask, Placement,
+    Project, ProjectPatch, Recurrence, SavedFilter, Section, Task, TaskPatch, filter, recurrence,
+    tree, views,
 };
 use wasm_bindgen::prelude::{JsError, JsValue, wasm_bindgen};
 
@@ -177,11 +181,94 @@ pub fn place_task(tasks: JsValue, id: &str, target: JsValue, now: f64) -> Result
     write(&tree::place(&tasks, id, target, millis(now)).map_err(reject)?)
 }
 
-/// Completes a task and its open subtasks; returns every changed task.
+fn parse_local(value: &str) -> Result<jiff::civil::DateTime, JsError> {
+    value
+        .parse()
+        .map_err(|_| JsError::new(&format!("local: {value} is not a YYYY-MM-DDTHH:MM:SS time")))
+}
+
+/// Completes a task and its open subtasks, or moves a recurring task to its next date. `local`
+/// is the user's wall clock (`YYYY-MM-DDTHH:MM:SS`). Returns `{ changed, rescheduled }`.
 #[wasm_bindgen(js_name = completeTree)]
-pub fn complete_tree(tasks: JsValue, id: &str, now: f64) -> Result<JsValue, JsError> {
+pub fn complete_tree(tasks: JsValue, id: &str, now: f64, local: &str) -> Result<JsValue, JsError> {
     let tasks: Vec<Task> = read(tasks)?;
-    write(&tree::complete(&tasks, id, millis(now)).map_err(reject)?)
+    let local = parse_local(local)?;
+    write(&tree::complete(&tasks, id, millis(now), local).map_err(reject)?)
+}
+
+/// Removes a task's recurrence and completes it with its open subtasks.
+#[wasm_bindgen(js_name = completeForever)]
+pub fn complete_forever(
+    tasks: JsValue,
+    id: &str,
+    now: f64,
+    local: &str,
+) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let local = parse_local(local)?;
+    write(&tree::complete_forever(&tasks, id, millis(now), local).map_err(reject)?)
+}
+
+/// Sets (or with `null` removes) how a task repeats. A task without a due date becomes due
+/// `today` (`YYYY-MM-DD`).
+#[wasm_bindgen(js_name = setRecurrence)]
+pub fn set_recurrence(
+    task: JsValue,
+    recurrence: JsValue,
+    today: &str,
+    now: f64,
+) -> Result<JsValue, JsError> {
+    let mut task: Task = read(task)?;
+    let recurrence: Option<Recurrence> = read(recurrence)?;
+    task.set_recurrence(recurrence, parse_date(today)?, millis(now))
+        .map_err(reject)?;
+    write(&task)
+}
+
+/// The next due date after a completion at `local`, or `null` when the series ends.
+#[wasm_bindgen(js_name = nextOccurrence)]
+pub fn next_occurrence(due: JsValue, recurrence: JsValue, local: &str) -> Result<JsValue, JsError> {
+    let due: Due = read(due)?;
+    let recurrence: Recurrence = read(recurrence)?;
+    let local = parse_local(local)?;
+    write(&recurrence::next(due, &recurrence, local).map_err(reject)?)
+}
+
+#[wasm_bindgen(js_name = describeRecurrence)]
+pub fn describe_recurrence(recurrence: JsValue, due: JsValue) -> Result<String, JsError> {
+    let recurrence: Recurrence = read(recurrence)?;
+    let due: Option<Due> = read(due)?;
+    Ok(recurrence::describe(&recurrence, due))
+}
+
+#[wasm_bindgen(js_name = recurrencePresets)]
+pub fn recurrence_presets(due: JsValue) -> Result<JsValue, JsError> {
+    let due: Due = read(due)?;
+    write(&recurrence::presets(due))
+}
+
+/// Dates (`YYYY-MM-DD`) from `from` through `to` on which the task falls due.
+#[wasm_bindgen(js_name = occurrences)]
+pub fn occurrences(task: JsValue, from: &str, to: &str) -> Result<JsValue, JsError> {
+    let task: Task = read(task)?;
+    let dates: Vec<String> = recurrence::occurrences(&task, parse_date(from)?, parse_date(to)?)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    write(&dates)
+}
+
+/// Reads an RRULE from CalDAV (with or without `RRULE:`, legacy `FROM=COMPLETION` included).
+#[wasm_bindgen(js_name = parseRrule)]
+pub fn parse_rrule(text: &str) -> Result<JsValue, JsError> {
+    write(&recurrence::parse_rrule(text).map_err(reject)?)
+}
+
+/// The RRULE value to write to CalDAV.
+#[wasm_bindgen(js_name = toRrule)]
+pub fn to_rrule(recurrence: JsValue) -> Result<String, JsError> {
+    let recurrence: Recurrence = read(recurrence)?;
+    recurrence::to_rrule(&recurrence).map_err(reject)
 }
 
 /// Reopens a task and its completed parents; returns every changed task.
@@ -201,4 +288,151 @@ pub fn subtree(tasks: JsValue, id: &str) -> Result<JsValue, JsError> {
 #[wasm_bindgen(js_name = orderBetween)]
 pub fn order_between(before: Option<f64>, after: Option<f64>) -> f64 {
     tree::order_between(before, after)
+}
+
+/// What filters run over: everything the app has loaded.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilterData {
+    #[serde(default)]
+    projects: Vec<Project>,
+    #[serde(default)]
+    sections: Vec<Section>,
+    #[serde(default)]
+    labels: Vec<Label>,
+    #[serde(default)]
+    tasks: Vec<Task>,
+}
+
+impl FilterData {
+    fn context(&self, clock: Clock) -> Context<'_> {
+        Context::new(
+            clock,
+            &self.projects,
+            &self.sections,
+            &self.labels,
+            &self.tasks,
+        )
+    }
+}
+
+/// The user's clock plus how to sort and group.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilterOptions {
+    /// Local date, `YYYY-MM-DD`.
+    today: String,
+    /// Local time, `HH:MM:SS`.
+    now: String,
+    #[serde(default)]
+    offset_minutes: i32,
+    #[serde(default)]
+    sort: Vec<Sort>,
+    #[serde(default)]
+    group: GroupBy,
+}
+
+impl FilterOptions {
+    fn clock(&self) -> Result<Clock, JsError> {
+        let now = self
+            .now
+            .parse()
+            .map_err(|_| JsError::new(&format!("now: {} is not a HH:MM:SS time", self.now)))?;
+        Ok(Clock {
+            today: parse_date(&self.today)?,
+            now,
+            offset_minutes: self.offset_minutes,
+        })
+    }
+}
+
+/// Character offset to UTF-16 offset, the unit of JavaScript string indexes.
+fn utf16(query: &str, offset: usize) -> usize {
+    query.chars().take(offset).map(char::len_utf16).sum()
+}
+
+/// Parses a query into one filter per comma-separated part. A syntax error is thrown as a
+/// plain `{ message, start, end }` object (UTF-16 offsets) that `ts/index.ts` wraps.
+#[wasm_bindgen(js_name = parseFilter)]
+pub fn parse_filter(query: &str) -> Result<JsValue, JsValue> {
+    match filter::parse(query) {
+        Ok(filters) => Ok(write(&filters)?),
+        Err(error) => Err(write(&FilterError {
+            start: utf16(query, error.start),
+            end: utf16(query, error.end),
+            message: error.message,
+        })?),
+    }
+}
+
+#[wasm_bindgen(js_name = printFilter)]
+pub fn print_filter(filters: JsValue) -> Result<String, JsError> {
+    let filters: Vec<Filter> = read(filters)?;
+    Ok(filter::print(&filters))
+}
+
+/// Selects, sorts and groups: one list of groups per query.
+#[wasm_bindgen(js_name = runFilter)]
+pub fn run_filter(filters: JsValue, data: JsValue, options: JsValue) -> Result<JsValue, JsError> {
+    let filters: Vec<Filter> = read(filters)?;
+    let data: FilterData = read(data)?;
+    let options: FilterOptions = read(options)?;
+    let context = data.context(options.clock()?);
+    write(&filter::run(
+        &filters,
+        &data.tasks,
+        &context,
+        &options.sort,
+        options.group,
+    ))
+}
+
+/// Project, section and label names in the filters that match nothing.
+#[wasm_bindgen(js_name = checkFilter)]
+pub fn check_filter(filters: JsValue, data: JsValue) -> Result<JsValue, JsError> {
+    let filters: Vec<Filter> = read(filters)?;
+    let data: FilterData = read(data)?;
+    // Names do not depend on the clock; any date will do.
+    let clock = Clock {
+        today: jiff::civil::date(2000, 1, 1),
+        now: jiff::civil::Time::midnight(),
+        offset_minutes: 0,
+    };
+    write(&filter::check(&filters, &data.context(clock)))
+}
+
+/// Ids of the open tasks whose title, notes or labels contain every word, in input order, or
+/// sorted by `options.sort` when it is not empty.
+#[wasm_bindgen(js_name = searchTasks)]
+pub fn search_tasks(query: &str, data: JsValue, options: JsValue) -> Result<JsValue, JsError> {
+    let data: FilterData = read(data)?;
+    let options: FilterOptions = read(options)?;
+    let context = data.context(options.clock()?);
+    let ids = filter::search(query, &data.tasks, &context);
+    if options.sort.is_empty() {
+        return write(&ids);
+    }
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let mut found: Vec<&Task> = data
+        .tasks
+        .iter()
+        .filter(|task| wanted.contains(task.id.as_str()))
+        .collect();
+    filter::sort(&mut found, &options.sort, &context);
+    let ids: Vec<&str> = found.iter().map(|task| task.id.as_str()).collect();
+    write(&ids)
+}
+
+#[wasm_bindgen(js_name = createFilter)]
+pub fn create_filter(input: JsValue, id: String, now: f64) -> Result<JsValue, JsError> {
+    let input: FilterInput = read(input)?;
+    write(&input.create(id, millis(now)).map_err(reject)?)
+}
+
+#[wasm_bindgen(js_name = updateFilter)]
+pub fn update_filter(filter: JsValue, input: JsValue, now: f64) -> Result<JsValue, JsError> {
+    let mut filter: SavedFilter = read(filter)?;
+    let input: FilterInput = read(input)?;
+    filter.apply(input, millis(now)).map_err(reject)?;
+    write(&filter)
 }

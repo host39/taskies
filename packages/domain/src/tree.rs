@@ -5,10 +5,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+use jiff::civil::DateTime;
 use serde::{Deserialize, Serialize};
 
 use crate::error::DomainError;
-use crate::model::{Project, Task, Timestamp};
+use crate::model::{Due, Project, Task, Timestamp};
 
 /// The deepest a subtask may be nested: a task, its subtask, and two more levels (Todoist's
 /// limit).
@@ -156,12 +157,60 @@ pub fn place(
     Ok(changed)
 }
 
-/// Completes a task and its open subtasks, as Todoist does. Returns every changed task.
-pub fn complete(tasks: &[Task], id: &str, now: Timestamp) -> Result<Vec<Task>, DomainError> {
+/// What completing a task changed.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct Completion {
+    /// Every changed task, the completed one first.
+    pub changed: Vec<Task>,
+    /// The new due date when the task repeated instead of completing, so the UI can say
+    /// "Rescheduled to ..." and offer Undo.
+    pub rescheduled: Option<Due>,
+}
+
+/// Completes a task and its open subtasks, as Todoist does, at `now` (UTC) and `local` (the
+/// user's wall clock, for repeats after completion).
+///
+/// A recurring task is never completed (Tasks.org): it moves to its next date and stays open,
+/// its subtasks are reopened for the next occurrence, and recurring subtasks move to their own
+/// next dates. When its series has ended (`COUNT` reached or past `UNTIL`) it completes like
+/// any other task. Recurring subtasks of a task that does not repeat are completed with it.
+pub fn complete(
+    tasks: &[Task],
+    id: &str,
+    now: Timestamp,
+    local: DateTime,
+) -> Result<Completion, DomainError> {
     let by_id = index(tasks);
     let task = by_id
         .get(id)
         .ok_or_else(|| DomainError::invalid("id", "this task no longer exists"))?;
+    let rolled = if task.is_completed() {
+        None
+    } else {
+        task.roll(now, local)
+    };
+    if let Some(rolled) = rolled {
+        let rescheduled = rolled.due;
+        let mut changed = vec![rolled];
+        for child_id in descendants(tasks, id) {
+            let Some(child) = by_id.get(child_id.as_str()) else {
+                continue;
+            };
+            if child.is_completed() {
+                let mut open = (*child).clone();
+                open.reopen(now);
+                changed.push(open);
+            } else if let Some(next) = child.roll(now, local) {
+                changed.push(next);
+            }
+        }
+        return Ok(Completion {
+            changed,
+            rescheduled,
+        });
+    }
     let mut changed = Vec::new();
     for target in std::iter::once(task.id.clone()).chain(descendants(tasks, id)) {
         if let Some(found) = by_id.get(target.as_str())
@@ -172,7 +221,33 @@ pub fn complete(tasks: &[Task], id: &str, now: Timestamp) -> Result<Vec<Task>, D
             changed.push(done);
         }
     }
-    Ok(changed)
+    Ok(Completion {
+        changed,
+        rescheduled: None,
+    })
+}
+
+/// Completes a recurring task for good: its recurrence is removed, then it completes with its
+/// open subtasks like a one-off task.
+pub fn complete_forever(
+    tasks: &[Task],
+    id: &str,
+    now: Timestamp,
+    local: DateTime,
+) -> Result<Completion, DomainError> {
+    let mut tasks = tasks.to_vec();
+    let task = tasks
+        .iter_mut()
+        .find(|task| task.id == id)
+        .ok_or_else(|| DomainError::invalid("id", "this task no longer exists"))?;
+    task.recurrence = None;
+    task.updated_at = now;
+    let stopped = task.clone();
+    let mut completion = complete(&tasks, id, now, local)?;
+    if !completion.changed.iter().any(|changed| changed.id == id) {
+        completion.changed.insert(0, stopped);
+    }
+    Ok(completion)
 }
 
 /// Reopens a task, and any completed parents above it so the subtask is visible again.
@@ -339,7 +414,14 @@ mod tests {
     fn completing_a_parent_completes_open_subtasks() {
         let mut tasks = tree();
         tasks[2].complete(2);
-        let changed = complete(&tasks, "a", 5).expect("valid");
+        let changed = complete(
+            &tasks,
+            "a",
+            5,
+            jiff::civil::date(2026, 12, 4).at(9, 0, 0, 0),
+        )
+        .expect("valid")
+        .changed;
         let ids: Vec<_> = changed.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["a", "b"]);
         assert!(changed.iter().all(|t| t.completed_at == Some(5)));

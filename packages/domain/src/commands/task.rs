@@ -1,9 +1,11 @@
+use jiff::civil::{Date, DateTime};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::clean_title;
 use crate::error::DomainError;
 use crate::model::NO_PRIORITY;
-use crate::model::{Due, Task, Timestamp};
+use crate::model::{Due, Recurrence, Task, Timestamp};
+use crate::recurrence::Rule;
 
 /// Longest notes, in characters.
 pub const MAX_NOTES: usize = 100_000;
@@ -57,6 +59,14 @@ pub struct TaskPatch {
         with = "crate::commands::double_option"
     )]
     pub due: Option<Option<Due>>,
+    /// The start (hide until) date. Outer `None`: unchanged. `Some(None)`: cleared.
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<Due>"))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::commands::double_option"
+    )]
+    pub start: Option<Option<Due>>,
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
@@ -95,6 +105,21 @@ fn clean_notes(value: &str) -> Result<String, DomainError> {
     Ok(value.to_owned())
 }
 
+/// Minute and hour repeats run by the clock, so they need a due time.
+fn check_timed(recurrence: &Recurrence, due: Option<Due>) -> Result<(), DomainError> {
+    // Stored rules were checked when set; an unreadable one must not block other edits.
+    let Ok(rule) = Rule::parse(&recurrence.rule) else {
+        return Ok(());
+    };
+    if rule.frequency.is_timed() && due.is_none_or(|due| due.time.is_none()) {
+        return Err(DomainError::invalid(
+            "recurrence",
+            "a task that repeats every few minutes or hours needs a due time",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn check_project(value: &str) -> Result<String, DomainError> {
     if value.trim().is_empty() {
         return Err(DomainError::invalid("projectId", "must not be empty"));
@@ -112,6 +137,8 @@ impl NewTask {
             title: clean_title("title", &self.title)?,
             notes: clean_notes(&self.notes)?,
             due: self.due,
+            start: None,
+            recurrence: None,
             priority: check_priority(self.priority.unwrap_or(NO_PRIORITY))?,
             labels: clean_labels(self.labels),
             completed_at: None,
@@ -134,6 +161,16 @@ impl Task {
         }
         if let Some(due) = patch.due {
             next.due = due;
+            // A recurring task needs a due date (Tasks.org): clearing it stops the repeats.
+            if due.is_none() {
+                next.recurrence = None;
+            }
+        }
+        if let Some(start) = patch.start {
+            next.start = start;
+        }
+        if let Some(recurrence) = &next.recurrence {
+            check_timed(recurrence, next.due)?;
         }
         if let Some(priority) = patch.priority {
             next.priority = check_priority(priority)?;
@@ -154,6 +191,57 @@ impl Task {
             self.completed_at = Some(now);
             self.updated_at = now;
         }
+    }
+
+    /// Sets or removes (`None`) how the task repeats. A recurring task needs a due date, so a
+    /// task without one becomes due `today`, as in Tasks.org. Minute and hour repeats need a due
+    /// time. The rule is stored in canonical form.
+    pub fn set_recurrence(
+        &mut self,
+        recurrence: Option<Recurrence>,
+        today: Date,
+        now: Timestamp,
+    ) -> Result<(), DomainError> {
+        let Some(recurrence) = recurrence else {
+            if self.recurrence.take().is_some() {
+                self.updated_at = now;
+            }
+            return Ok(());
+        };
+        let recurrence = Recurrence::new(&recurrence.rule, recurrence.from_completion)?;
+        let due = self.due.unwrap_or(Due::day(today));
+        check_timed(&recurrence, Some(due))?;
+        self.due = Some(due);
+        self.recurrence = Some(recurrence);
+        self.updated_at = now;
+        Ok(())
+    }
+
+    /// The task moved to its next occurrence after a completion at the local time `completed`
+    /// (Tasks.org's `handleRepeat`): still open, due on the next date, the start date moved by
+    /// the same amount, and `COUNT` lowered by one. `None` when the task does not repeat, its
+    /// series has ended, or its rule cannot be read; the caller then completes it normally.
+    pub fn roll(&self, now: Timestamp, completed: DateTime) -> Option<Self> {
+        let recurrence = self.recurrence.as_ref()?;
+        let mut rule = Rule::parse(&recurrence.rule).ok()?;
+        let due = self.due.unwrap_or(Due::day(completed.date()));
+        let next =
+            crate::recurrence::step(&rule, due, recurrence.from_completion, completed).ok()??;
+        let mut rolled = self.clone();
+        if let Some(count) = rule.count.filter(|count| *count > 1) {
+            rule.count = Some(count - 1);
+        }
+        rolled.recurrence = Some(Recurrence {
+            rule: rule.to_string(),
+            from_completion: recurrence.from_completion,
+        });
+        rolled.start = self
+            .start
+            .map(|start| crate::recurrence::shift(start, due, next, rule.frequency.is_timed()));
+        rolled.due = Some(next);
+        rolled.completed_at = None;
+        rolled.updated_at = now;
+        Some(rolled)
     }
 
     pub fn reopen(&mut self, now: Timestamp) {

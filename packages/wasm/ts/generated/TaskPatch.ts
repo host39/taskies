@@ -10,4 +10,8 @@ export type TaskPatch = { title?: string, notes?: string,
 /**
  * Outer `None`: unchanged. `Some(None)`: cleared.
  */
-due?: Due | null, priority?: number, labels?: Array<string>, order?: number, };
+due?: Due | null, 
+/**
+ * The start (hide until) date. Outer `None`: unchanged. `Some(None)`: cleared.
+ */
+start?: Due | null, priority?: number, labels?: Array<string>, order?: number, };

@@ -2,33 +2,61 @@
 // before any other function (the web app does it at startup); every function after that is
 // synchronous.
 
+import type { Completion } from "#generated/Completion";
+import type { DateRef } from "#generated/DateRef";
 import type { Due } from "#generated/Due";
+import type { Filter } from "#generated/Filter";
+import type { FilterInput } from "#generated/FilterInput";
+import type { Group } from "#generated/Group";
+import type { GroupBy } from "#generated/GroupBy";
 import type { Label } from "#generated/Label";
 import type { NewLabel } from "#generated/NewLabel";
 import type { NewProject } from "#generated/NewProject";
 import type { NewSection } from "#generated/NewSection";
 import type { NewTask } from "#generated/NewTask";
 import type { Placement } from "#generated/Placement";
+import type { Preset } from "#generated/Preset";
 import type { Project } from "#generated/Project";
 import type { ProjectPatch } from "#generated/ProjectPatch";
+import type { Recurrence } from "#generated/Recurrence";
+import type { SavedFilter } from "#generated/SavedFilter";
 import type { Section } from "#generated/Section";
+import type { Sort } from "#generated/Sort";
+import type { SortKey } from "#generated/SortKey";
 import type { Task } from "#generated/Task";
 import type { TaskPatch } from "#generated/TaskPatch";
+import type { ViewOptions } from "#generated/ViewOptions";
+import type { Warning } from "#generated/Warning";
+import type { WarningKind } from "#generated/WarningKind";
 import init, * as wasm from "#pkg/taskies_wasm.js";
 
 export type {
+  Completion,
+  DateRef,
   Due,
+  Filter,
+  FilterInput,
+  Group,
+  GroupBy,
   Label,
   NewLabel,
   NewProject,
   NewSection,
   NewTask,
   Placement,
+  Preset,
   Project,
   ProjectPatch,
+  Recurrence,
+  SavedFilter,
   Section,
+  Sort,
+  SortKey,
   Task,
   TaskPatch,
+  ViewOptions,
+  Warning,
+  WarningKind,
 };
 
 /** What `loadDomain` accepts: nothing in the browser, or the module's bytes in tests. */
@@ -124,9 +152,61 @@ export function placeTask(tasks: Task[], id: string, target: Placement, now: num
   return wasm.placeTask(tasks, id, defined(target), now);
 }
 
-/** Completes a task and its open subtasks. Returns every changed task. */
-export function completeTree(tasks: Task[], id: string, now: number): Task[] {
-  return wasm.completeTree(tasks, id, now);
+/**
+ * Completes a task and its open subtasks. A recurring task is not completed: it moves to its next
+ * date and stays open, and `rescheduled` holds that date. `local` is the user's wall clock,
+ * `YYYY-MM-DDTHH:MM:SS`.
+ */
+export function completeTree(tasks: Task[], id: string, now: number, local: string): Completion {
+  return wasm.completeTree(tasks, id, now, local);
+}
+
+/** Removes a recurring task's recurrence and completes it with its open subtasks. */
+export function completeForever(tasks: Task[], id: string, now: number, local: string): Completion {
+  return wasm.completeForever(tasks, id, now, local);
+}
+
+/**
+ * Sets how a task repeats, or removes it with `null`. A task without a due date becomes due
+ * `today` (`YYYY-MM-DD`). Throws for a rule the domain cannot repeat by.
+ */
+export function setRecurrence(
+  task: Task,
+  recurrence: Recurrence | null,
+  today: string,
+  now: number
+): Task {
+  return wasm.setRecurrence(task, recurrence, today, now);
+}
+
+/** The next due date after a completion at `local`, or `null` when the series ends. */
+export function nextOccurrence(due: Due, recurrence: Recurrence, local: string): Due | null {
+  return wasm.nextOccurrence(due, recurrence, local) ?? null;
+}
+
+/** The recurrence in words ("Every 2 weeks on Mon, Thu"). */
+export function describeRecurrence(recurrence: Recurrence, due: Due | null = null): string {
+  return wasm.describeRecurrence(recurrence, due);
+}
+
+/** The options of the "Does not repeat" menu for a task due on `due`. */
+export function recurrencePresets(due: Due): Preset[] {
+  return wasm.recurrencePresets(due);
+}
+
+/** Dates (`YYYY-MM-DD`) from `from` through `to` on which the task falls due. */
+export function occurrences(task: Task, from: string, to: string): string[] {
+  return wasm.occurrences(task, from, to);
+}
+
+/** Reads a CalDAV RRULE (with or without `RRULE:`, legacy `FROM=COMPLETION` included). */
+export function parseRrule(text: string): Recurrence {
+  return wasm.parseRrule(text);
+}
+
+/** The RRULE value to write to CalDAV. */
+export function toRrule(recurrence: Recurrence): string {
+  return wasm.toRrule(recurrence);
 }
 
 /** Reopens a task and its completed parents. Returns every changed task. */
@@ -142,4 +222,86 @@ export function subtree(tasks: Task[], id: string): string[] {
 /** An order value between two neighbours (undefined is the start or end of the list). */
 export function orderBetween(before?: number, after?: number): number {
   return wasm.orderBetween(before, after);
+}
+
+/** Everything a filter runs over. */
+export interface FilterData {
+  projects: Project[];
+  sections: Section[];
+  labels: Label[];
+  tasks: Task[];
+}
+
+/** The user's clock, and how to sort and group the matches. */
+export interface FilterOptions {
+  /** Local date, `YYYY-MM-DD`. */
+  today: string;
+  /** Local time, `HH:MM:SS`. */
+  now: string;
+  /** Offset from UTC in minutes (`new Date().getTimezoneOffset()` negated). */
+  offsetMinutes: number;
+  sort?: Sort[];
+  group?: GroupBy;
+}
+
+/** A filter query that does not parse. `start` and `end` are string indexes into the query. */
+export class FilterSyntaxError extends Error {
+  readonly start: number;
+  readonly end: number;
+
+  constructor(message: string, start: number, end: number) {
+    super(message);
+    this.name = "FilterSyntaxError";
+    this.start = start;
+    this.end = end;
+  }
+}
+
+function isSyntaxError(value: unknown): value is { message: string; start: number; end: number } {
+  if (typeof value !== "object" || value === null || value instanceof Error) {
+    return false;
+  }
+  const { message, start, end } = value as Record<string, unknown>;
+  return typeof message === "string" && typeof start === "number" && typeof end === "number";
+}
+
+/** Parses a query into one filter per comma-separated part. Throws `FilterSyntaxError`. */
+export function parseFilter(query: string): Filter[] {
+  try {
+    return wasm.parseFilter(query);
+  } catch (error) {
+    if (isSyntaxError(error)) {
+      throw new FilterSyntaxError(error.message, error.start, error.end);
+    }
+    throw error;
+  }
+}
+
+/** Canonical query text for filters (`parseFilter(printFilter(f))` gives `f` back). */
+export function printFilter(filters: Filter[]): string {
+  return wasm.printFilter(filters);
+}
+
+/** Selects, sorts and groups the tasks: one list of groups per query. */
+export function runFilter(filters: Filter[], data: FilterData, options: FilterOptions): Group[][] {
+  return wasm.runFilter(filters, data, defined(options));
+}
+
+/** Project, section and label names in the filters that match nothing right now. */
+export function checkFilter(filters: Filter[], data: FilterData): Warning[] {
+  return wasm.checkFilter(filters, data);
+}
+
+/** Ids of the open tasks whose title, notes or label names contain every word of `query`. */
+export function searchTasks(query: string, data: FilterData, options: FilterOptions): string[] {
+  return wasm.searchTasks(query, data, defined(options));
+}
+
+/** Saves a filter; throws if the query does not parse. */
+export function createFilter(input: FilterInput, id: string, now: number): SavedFilter {
+  return wasm.createFilter(defined(input), id, now);
+}
+
+export function updateFilter(filter: SavedFilter, input: FilterInput, now: number): SavedFilter {
+  return wasm.updateFilter(filter, defined(input), now);
 }

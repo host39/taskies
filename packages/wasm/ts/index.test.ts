@@ -1,6 +1,29 @@
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, test } from "@rstest/core";
-import { completeTask, createTask, loadDomain, reopenTask, updateTask } from "#ts/index";
+import {
+  checkFilter,
+  completeForever,
+  completeTask,
+  completeTree,
+  createTask,
+  describeRecurrence,
+  type FilterData,
+  FilterSyntaxError,
+  loadDomain,
+  nextOccurrence,
+  occurrences,
+  parseFilter,
+  parseRrule,
+  printFilter,
+  recurrencePresets,
+  reopenTask,
+  runFilter,
+  searchTasks,
+  setRecurrence,
+  type Task,
+  toRrule,
+  updateTask,
+} from "#ts/index";
 
 beforeAll(async () => {
   const bytes = await readFile(new URL("../pkg/taskies_wasm_bg.wasm", import.meta.url));
@@ -48,5 +71,197 @@ describe("optional inputs", () => {
     );
     expect(task.labels).toEqual([]);
     expect(task.priority).toBe(4);
+  });
+});
+
+function task(id: string, fields: Partial<Task> = {}): Task {
+  return {
+    id,
+    projectId: "work",
+    sectionId: null,
+    parentId: null,
+    title: id,
+    notes: "",
+    due: null,
+    priority: 4,
+    labels: [],
+    completedAt: null,
+    order: 0,
+    createdAt: 0,
+    updatedAt: 0,
+    ...fields,
+  };
+}
+
+const data: FilterData = {
+  projects: [
+    {
+      id: "inbox",
+      name: "Inbox",
+      parentId: null,
+      color: "",
+      inbox: true,
+      order: 0,
+      createdAt: 0,
+      updatedAt: 0,
+    },
+    {
+      id: "work",
+      name: "Work",
+      parentId: null,
+      color: "",
+      inbox: false,
+      order: 1,
+      createdAt: 0,
+      updatedAt: 0,
+    },
+  ],
+  sections: [],
+  labels: [{ id: "l1", name: "Café", color: "", order: 0, createdAt: 0, updatedAt: 0 }],
+  tasks: [
+    task("late", { due: { date: "2026-12-03", time: null }, priority: 1 }),
+    task("today", { due: { date: "2026-12-04", time: null }, priority: 2, labels: ["l1"] }),
+    task("soon", { due: { date: "2026-12-09", time: null }, title: "Crème brûlée" }),
+    task("inbox", { projectId: "inbox" }),
+    task("done", { due: { date: "2026-12-04", time: null }, completedAt: 5 }),
+  ],
+};
+
+const options = { today: "2026-12-04", now: "12:00:00", offsetMinutes: 60 };
+
+describe("filters in WebAssembly", () => {
+  test("parses and prints a query", () => {
+    const filters = parseFilter("#Work & (today | overdue), p1");
+    expect(filters).toHaveLength(2);
+    expect(filters[1]).toEqual({ kind: "priority", level: 1 });
+    expect(printFilter(filters)).toBe("#Work & (today | overdue), p1");
+  });
+
+  test("throws FilterSyntaxError with UTF-16 positions", () => {
+    let caught: unknown;
+    try {
+      parseFilter("#Café 🎉 & due before:");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(FilterSyntaxError);
+    const error = caught as FilterSyntaxError;
+    expect(error.message).toBe("Expected a date after due before:");
+    expect([error.start, error.end]).toEqual([11, 22]);
+  });
+
+  test("runs, sorts and groups each query", () => {
+    const result = runFilter(parseFilter("today | overdue, ##Work, completed"), data, {
+      ...options,
+      sort: [{ key: "priority", descending: true }],
+      group: "due",
+    });
+    expect(result).toEqual([
+      [
+        { key: "overdue", title: "Overdue", ids: ["late"] },
+        { key: "today", title: "Today", ids: ["today"] },
+      ],
+      [
+        { key: "overdue", title: "Overdue", ids: ["late"] },
+        { key: "today", title: "Today", ids: ["today"] },
+        { key: "next-7-days", title: "Next 7 days", ids: ["soon"] },
+      ],
+      [{ key: "today", title: "Today", ids: ["done"] }],
+    ]);
+    const plain = runFilter(parseFilter("#inbox"), data, { ...options, sort: undefined });
+    expect(plain).toEqual([[{ key: "all", title: "All", ids: ["inbox"] }]]);
+  });
+
+  test("warns about names that match nothing", () => {
+    expect(checkFilter(parseFilter("#Work | #Nope & @café"), data)).toEqual([
+      { kind: "project", name: "Nope", message: "No project is named Nope" },
+    ]);
+  });
+
+  test("searches titles and labels without accents", () => {
+    expect(searchTasks("CREME", data, options)).toEqual(["soon"]);
+    expect(searchTasks("cafe", data, options)).toEqual(["today"]);
+    expect(searchTasks("", data, options)).toEqual([]);
+  });
+});
+
+describe("recurrence in WebAssembly", () => {
+  const due = { date: "2026-12-04", time: null };
+  const local = "2026-12-04T09:00:00";
+
+  test("completing a recurring task moves it and keeps it open", () => {
+    const repeating = setRecurrence(
+      task("r"),
+      { rule: "FREQ=WEEKLY;BYDAY=TH,MO", fromCompletion: false },
+      "2026-12-04",
+      10
+    );
+    expect(repeating.due).toEqual(due);
+    expect(repeating.recurrence).toEqual({
+      rule: "FREQ=WEEKLY;BYDAY=MO,TH",
+      fromCompletion: false,
+    });
+
+    const result = completeTree([repeating, task("child", { parentId: "r" })], "r", 20, local);
+    expect(result.rescheduled).toEqual({ date: "2026-12-07", time: null });
+    expect(result.changed).toHaveLength(1);
+    expect(result.changed[0]).toMatchObject({
+      id: "r",
+      completedAt: null,
+      due: result.rescheduled,
+    });
+  });
+
+  test("a one-off task completes with its subtasks", () => {
+    const result = completeTree([task("a"), task("b", { parentId: "a" })], "a", 20, local);
+    expect(result.rescheduled).toBeNull();
+    expect(result.changed.map((t) => t.completedAt)).toEqual([20, 20]);
+  });
+
+  test("complete forever stops the repeats", () => {
+    const repeating = task("r", { due, recurrence: { rule: "FREQ=DAILY", fromCompletion: false } });
+    const result = completeForever([repeating], "r", 30, local);
+    expect(result.changed[0]).toMatchObject({ recurrence: null, completedAt: 30 });
+  });
+
+  test("rejects rules it cannot repeat by", () => {
+    expect(() =>
+      setRecurrence(
+        task("r"),
+        { rule: "FREQ=YEARLY;BYMONTH=2", fromCompletion: false },
+        "2026-12-04",
+        1
+      )
+    ).toThrow("recurrence: BYMONTH is not supported");
+  });
+
+  test("describes, presets, next dates and occurrences", () => {
+    const haircut = { rule: "FREQ=WEEKLY;INTERVAL=4", fromCompletion: true };
+    expect(describeRecurrence(haircut)).toBe("Every 4 weeks after completion");
+    expect(nextOccurrence(due, haircut, "2026-12-10T18:00:00")).toEqual({
+      date: "2027-01-07",
+      time: null,
+    });
+    expect(
+      nextOccurrence(due, { rule: "FREQ=DAILY;COUNT=1", fromCompletion: false }, local)
+    ).toBeNull();
+    expect(recurrencePresets(due).map((preset) => preset.label)).toContain(
+      "Every month on the first Friday"
+    );
+    const daily = task("d", {
+      due,
+      recurrence: { rule: "FREQ=DAILY;COUNT=3", fromCompletion: false },
+    });
+    expect(occurrences(daily, "2026-12-01", "2026-12-31")).toEqual([
+      "2026-12-04",
+      "2026-12-05",
+      "2026-12-06",
+    ]);
+  });
+
+  test("reads and writes the CalDAV wire form", () => {
+    const legacy = parseRrule("RRULE:FREQ=MONTHLY;BYDAY=-1FR;FROM=COMPLETION");
+    expect(legacy).toEqual({ rule: "FREQ=MONTHLY;BYDAY=-1FR", fromCompletion: true });
+    expect(toRrule(legacy)).toBe("FREQ=MONTHLY;BYDAY=-1FR");
   });
 });

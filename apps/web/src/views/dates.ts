@@ -16,6 +16,12 @@ export function localDate(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+/** `date` as a local `YYYY-MM-DDTHH:MM:SS` wall-clock time. */
+export function localDateTime(date: Date): string {
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  return `${localDate(date)}T${clock}`;
+}
+
 /** The parts of a `YYYY-MM-DD` date, read at local noon so no time zone shifts the day. */
 function parse(date: string): Date {
   const [year = 0, month = 1, day = 1] = date.split("-").map(Number);
@@ -39,6 +45,12 @@ export function shortDate(date: string, today: string): string {
   const day = parse(date);
   const text = `${WEEKDAYS[day.getDay()]} ${day.getDate()} ${MONTHS[day.getMonth()]}`;
   return date.slice(0, 4) === today.slice(0, 4) ? text : `${text} ${day.getFullYear()}`;
+}
+
+/** The undo label after a recurring task moved to its next date: "Rescheduled to Mon 7 Dec". */
+export function rescheduledLabel(due: Due, today: string): string {
+  const time = due.time ? ` ${shortTime(due.time)}` : "";
+  return `Rescheduled to ${shortDate(due.date, today)}${time}`;
 }
 
 /** A day heading in Upcoming: "Today", "Tomorrow", or "Mon 7 Dec". */

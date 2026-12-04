@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, test } from "@rstest/core";
 import { createInbox, createTask, type Task } from "@taskies/wasm";
 import { IndexedDbStore } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
-import type { Store } from "@web/store/types";
+import { emptySnapshot, type Store } from "@web/store/types";
 import { loadTestDomain } from "@web/testing/domain";
 
 beforeAll(loadTestDomain);
@@ -41,12 +41,7 @@ describe.each(implementations)("%s store", (_name, open) => {
   }
 
   test("starts empty", async () => {
-    expect(await (await store()).load()).toEqual({
-      projects: [],
-      sections: [],
-      labels: [],
-      tasks: [],
-    });
+    expect(await (await store()).load()).toEqual(emptySnapshot());
   });
 
   test("writes, overwrites and deletes", async () => {
