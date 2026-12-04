@@ -10,7 +10,12 @@
 pub mod envelopes;
 pub mod error;
 pub mod health;
+pub mod sync;
 
 pub use crate::envelopes::{DetailsResponse, ListResponse};
 pub use crate::error::ErrorResponse;
 pub use crate::health::{HealthResponse, ReadyResponse, RootResponse};
+pub use crate::sync::{
+    AcceptedChange, ClearRecordsRequest, PushChange, RecordVersion, RejectedChange, SyncRecord,
+    SyncRequest, SyncResponse, SyncStatus,
+};

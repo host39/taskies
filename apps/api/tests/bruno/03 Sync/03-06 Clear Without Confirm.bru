@@ -1,0 +1,31 @@
+meta {
+  name: 03-06 Clear Without Confirm
+  type: http
+  seq: 7
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/records
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+body:json {
+  { "confirm": false }
+}
+
+assert {
+  res.status: eq 400
+  res.body.code: eq VALIDATION_ERROR
+  res.body.field: eq confirm
+}
+
+docs {
+  **Endpoint:** `DELETE /api/v1/records`
+
+  **This test verifies:** deleting every record needs `{ "confirm": true }`.
+}

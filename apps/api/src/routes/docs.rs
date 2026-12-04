@@ -16,9 +16,12 @@ use crate::config::AppState;
     info(
         title = "Taskies API",
         version = "0.0.0",
-        description = "HTTP API built from the Taskies starter."
+        description = "The Taskies API: password sign-in (rsauth, under /api/auth) and record sync (/api/v1)."
     ),
-    tags((name = "health", description = "Liveness and readiness checks")),
+    tags(
+        (name = "health", description = "Liveness and readiness checks"),
+        (name = "sync", description = "Record sync for the Taskies API (docs/sync.md)")
+    ),
     components(schemas(ErrorResponse))
 )]
 pub struct ApiDoc;
@@ -63,7 +66,7 @@ mod tests {
 
     #[tokio::test]
     async fn serves_the_openapi_document() {
-        let response = get(app(), "/doc").await;
+        let response = get(app().await, "/doc").await;
         assert_eq!(response.status, StatusCode::OK);
         assert_eq!(response.body["info"]["title"], "Taskies API");
         assert_eq!(
@@ -72,10 +75,20 @@ mod tests {
         );
         assert!(response.body["paths"]["/health/ready"].is_object());
         assert!(response.body["components"]["schemas"]["ErrorResponse"].is_object());
+        for path in [
+            "/api/health",
+            "/api/auth/login",
+            "/api/v1/sync",
+            "/api/v1/sync/status",
+            "/api/v1/records",
+        ] {
+            assert!(response.body["paths"][path].is_object(), "{path} missing");
+        }
+        assert!(response.body["components"]["securitySchemes"]["bearerAuth"].is_object());
     }
 
     #[tokio::test]
     async fn serves_swagger_ui() {
-        assert_eq!(get(app(), "/ui").await.status, StatusCode::OK);
+        assert_eq!(get(app().await, "/ui").await.status, StatusCode::OK);
     }
 }

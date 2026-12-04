@@ -29,7 +29,7 @@ Use the same variables as the local API. See [env.md](./env.md).
 
 | Variable | Lambda note |
 | --- | --- |
-| `ENVIRONMENT=production` | Turns database SSL on and requires `AUTH_DISABLED=false` |
+| `ENVIRONMENT=production` | Turns database SSL on |
 | `DB_*` | Point at your RDS / Aurora / external Postgres; set `DB_SSL_ROOT_CERT` to the provider's CA bundle when it is not in the Mozilla roots |
 | `LOG_LEVEL` | Use `info` or `warn` in production; logs are JSON |
 

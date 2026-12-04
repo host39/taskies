@@ -2,18 +2,36 @@
 // of truth: `make contracts` regenerates the types in `ts/generated/`, and each schema below must
 // satisfy its generated type, so drift fails `make type-check`.
 
+import type { AcceptedChange } from "@contracts/generated/AcceptedChange";
+import type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 import type { ErrorResponse } from "@contracts/generated/ErrorResponse";
 import type { HealthResponse } from "@contracts/generated/HealthResponse";
+import type { PushChange } from "@contracts/generated/PushChange";
 import type { ReadyResponse } from "@contracts/generated/ReadyResponse";
+import type { RecordVersion } from "@contracts/generated/RecordVersion";
+import type { RejectedChange } from "@contracts/generated/RejectedChange";
 import type { RootResponse } from "@contracts/generated/RootResponse";
+import type { SyncRecord } from "@contracts/generated/SyncRecord";
+import type { SyncRequest } from "@contracts/generated/SyncRequest";
+import type { SyncResponse } from "@contracts/generated/SyncResponse";
+import type { SyncStatus } from "@contracts/generated/SyncStatus";
 import { z } from "zod";
 
+export type { AcceptedChange } from "@contracts/generated/AcceptedChange";
+export type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 export type { DetailsResponse } from "@contracts/generated/DetailsResponse";
 export type { ErrorResponse } from "@contracts/generated/ErrorResponse";
 export type { HealthResponse } from "@contracts/generated/HealthResponse";
 export type { ListResponse } from "@contracts/generated/ListResponse";
+export type { PushChange } from "@contracts/generated/PushChange";
 export type { ReadyResponse } from "@contracts/generated/ReadyResponse";
+export type { RecordVersion } from "@contracts/generated/RecordVersion";
+export type { RejectedChange } from "@contracts/generated/RejectedChange";
 export type { RootResponse } from "@contracts/generated/RootResponse";
+export type { SyncRecord } from "@contracts/generated/SyncRecord";
+export type { SyncRequest } from "@contracts/generated/SyncRequest";
+export type { SyncResponse } from "@contracts/generated/SyncResponse";
+export type { SyncStatus } from "@contracts/generated/SyncStatus";
 
 export const REQUEST_ID_HEADER = "X-Request-Id";
 
@@ -51,3 +69,93 @@ export function listResponseSchema<T extends z.ZodType>(item: T) {
 export function detailsResponseSchema<T extends z.ZodType>(data: T) {
   return z.object({ data });
 }
+
+/** Taskies API routes (`docs/sync.md`). The auth routes are rsauth's, mounted at `/api/auth`. */
+export const apiRoutes = {
+  health: "/api/health",
+  login: "/api/auth/login",
+  logout: "/api/auth/logout",
+  me: "/api/auth/me",
+  register: "/api/auth/register",
+  setup: "/api/auth/setup",
+  sync: "/api/v1/sync",
+  syncStatus: "/api/v1/sync/status",
+  records: "/api/v1/records",
+} as const;
+
+/** Record kinds the Taskies API stores. */
+export const SYNC_KINDS = [
+  "projects",
+  "sections",
+  "labels",
+  "tasks",
+  "filters",
+  "views",
+  "settings",
+  "timeEntries",
+] as const;
+
+/** Most changes one sync request may push. */
+export const MAX_PUSH = 500;
+
+const seqSchema = z.number().int().nonnegative();
+
+export const pushChangeSchema = z.object({
+  kind: z.string(),
+  id: z.string().min(1).max(200),
+  data: z.json().nullable(),
+  updatedAt: z.number().int(),
+  base: seqSchema.nullable(),
+}) satisfies z.ZodType<PushChange>;
+
+export const syncRequestSchema = z.object({
+  cursor: seqSchema.optional(),
+  push: z.array(pushChangeSchema).max(MAX_PUSH).optional(),
+}) satisfies z.ZodType<SyncRequest>;
+
+export const acceptedChangeSchema = z.object({
+  kind: z.string(),
+  id: z.string(),
+  seq: seqSchema,
+}) satisfies z.ZodType<AcceptedChange>;
+
+export const recordVersionSchema = z.object({
+  data: z.json().nullable(),
+  seq: seqSchema,
+  updatedAt: z.number().int(),
+}) satisfies z.ZodType<RecordVersion>;
+
+export const rejectedChangeSchema = z.object({
+  kind: z.string(),
+  id: z.string(),
+  reason: z.string(),
+  message: z.string().optional(),
+  current: recordVersionSchema.optional(),
+}) satisfies z.ZodType<RejectedChange>;
+
+export const syncRecordSchema = z.object({
+  kind: z.string(),
+  id: z.string(),
+  data: z.json().nullable(),
+  seq: seqSchema,
+  updatedAt: z.number().int(),
+}) satisfies z.ZodType<SyncRecord>;
+
+/** `POST /api/v1/sync`: not wrapped in `{ data }` (`docs/sync.md`). */
+export const syncResponseSchema = z.object({
+  cursor: seqSchema,
+  accepted: z.array(acceptedChangeSchema),
+  rejected: z.array(rejectedChangeSchema),
+  pull: z.array(syncRecordSchema),
+  more: z.boolean(),
+}) satisfies z.ZodType<SyncResponse>;
+
+/** `GET /api/v1/sync/status`, inside `{ data }`. */
+export const syncStatusSchema = z.object({
+  seq: seqSchema,
+  counts: z.record(z.string(), z.number().int().nonnegative()),
+}) satisfies z.ZodType<SyncStatus>;
+
+export const clearRecordsRequestSchema = z.object({
+  confirm: z.boolean(),
+}) satisfies z.ZodType<ClearRecordsRequest>;

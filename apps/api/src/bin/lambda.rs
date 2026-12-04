@@ -2,12 +2,13 @@
 //! --features lambda --release`, or delete this file and the `lambda` feature for a server-only
 //! deployment. See docs/deployment-lambda.md.
 //!
-//! The context is created once per cold start; warm invocations reuse the app and pool.
+//! The context is created once per cold start; warm invocations reuse the app and pool. Lambda
+//! gives no peer address, so rsauth's per-IP limits are off here.
 
 use taskies_api::helpers::bootstrap::ApiContext;
 
 #[tokio::main]
 async fn main() -> Result<(), lambda_http::Error> {
-    let context = ApiContext::create()?;
+    let context = ApiContext::create().await?;
     lambda_http::run(context.app).await
 }

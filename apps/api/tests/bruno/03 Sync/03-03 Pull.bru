@@ -1,0 +1,34 @@
+meta {
+  name: 03-03 Pull
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/v1/sync
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+body:json {
+  {}
+}
+
+assert {
+  res.status: eq 200
+  res.body.pull.length: eq 1
+  res.body.pull[0].kind: eq labels
+  res.body.pull[0].data.name: eq Home
+  res.body.cursor: eq {{labelSeq}}
+  res.body.more: eq false
+}
+
+docs {
+  **Endpoint:** `POST /api/v1/sync`
+
+  **This test verifies:** a device without a cursor pulls every record of the account, and the cursor ends at the highest `seq`.
+}

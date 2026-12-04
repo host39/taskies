@@ -1,20 +1,23 @@
 //! Domain layer: entities, services, repository ports, and shared errors.
 //!
-//! Add business domains under `src/domains/<name>/` and re-export them here.
+//! Business domains live under `src/domains/<name>/` and are re-exported here.
 //! See `docs/adr/001-domain-driven-design.md` for the layout and workflow.
 //!
 //! This crate must not depend on HTTP, database, or logging implementations.
 
-pub mod adapters;
 pub mod domains;
 pub mod ports;
 pub mod shared;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
-// Adapters (development implementations of ports)
-pub use crate::adapters::{NoopTokenVerifier, RejectingTokenVerifier};
+// Domains
+pub use crate::domains::sync::{
+    Accepted, Change, Kind, MAX_DATA, MAX_ID, MAX_PUSH, PULL_LIMIT, Reason, Record,
+    RecordRepository, RecordTransaction, Rejected, Status, SyncService, Synced, Write,
+};
 // Ports (interfaces implemented by adapters in other crates)
 pub use crate::ports::logger::LogLevel;
-pub use crate::ports::token_verifier::{Principal, TokenVerifier};
 // Shared errors and types
 pub use crate::shared::constants::{DEFAULT_PAGE_OFFSET, DEFAULT_PAGE_SIZE};
 pub use crate::shared::errors::{BoxError, Context, DomainError, DomainResult};

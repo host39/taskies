@@ -19,6 +19,10 @@ taskies-domain = { path = "packages/domain" }
 taskies-logger = { path = "packages/logger" }
 taskies-middleware = { path = "packages/middleware" }
 
+# Authentication (https://github.com/host39/rsauth): pinned to a commit until the first release
+# tag. Each member enables only the features it uses.
+rsauth = { git = "https://github.com/host39/rsauth", rev = "3d67d5861e27e14366cc8f1e9e2b699c43a8c59c", default-features = false }
+
 # External crates
 age = { version = "0.13.0", default-features = false }
 async-trait = "0.1.89"
@@ -78,9 +82,13 @@ opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
 
-# An application that adds password hashing (rsauth's Argon2) should also compile `argon2` and
-# `blake2` with `opt-level = 3` here: unoptimised, every hash in tests and dev sign-ins runs
+# Password hashing (rsauth's Argon2id): unoptimised, every hash in tests and dev sign-ins runs
 # about 17 times slower.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 # Release builds drop their symbols, which makes the binaries markedly smaller.
 [profile.release]

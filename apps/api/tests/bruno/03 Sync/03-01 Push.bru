@@ -1,0 +1,57 @@
+meta {
+  name: 03-01 Push
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/sync
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+body:json {
+  {
+    "cursor": 0,
+    "push": [
+      {
+        "kind": "labels",
+        "id": "l1",
+        "data": { "id": "l1", "name": "Home", "createdAt": 1796376600000, "updatedAt": 1796376600000 },
+        "updatedAt": 1796376600000,
+        "base": null
+      },
+      {
+        "kind": "notes",
+        "id": "n1",
+        "data": null,
+        "updatedAt": 1796376600000,
+        "base": null
+      }
+    ]
+  }
+}
+
+script:post-response {
+  bru.setVar("labelSeq", res.body.accepted[0].seq);
+}
+
+assert {
+  res.status: eq 200
+  res.body.accepted.length: eq 1
+  res.body.accepted[0].id: eq l1
+  res.body.accepted[0].seq: isNumber
+  res.body.rejected[0].reason: eq invalid
+  res.body.pull.length: eq 0
+  res.body.more: eq false
+}
+
+docs {
+  **Endpoint:** `POST /api/v1/sync`
+
+  **This test verifies:** a valid change is accepted with a new `seq`, an unknown kind is rejected as `invalid` while the rest applies, and accepted changes are not pulled back.
+}

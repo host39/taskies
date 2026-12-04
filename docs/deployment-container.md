@@ -12,7 +12,7 @@ docker build -f apps/api/Dockerfile -t taskies-api .
 
 ## Run
 
-Apply migrations first, as a one-off task, then start the API:
+Apply migrations first, as a one-off task (rsauth's `auth` schema, then Taskies' tables), then start the API. The API refuses to start against a database whose `auth` schema is out of date:
 
 ```bash
 docker run --rm --env-file api.env taskies-api migrate
@@ -22,16 +22,16 @@ docker run --rm --env-file api.env taskies-api migrate
 docker run -d --env-file api.env -p 3000:3000 taskies-api
 ```
 
-The image sets `HOST=0.0.0.0` and `PORT=3000`. Provide the remaining variables from [env.md](./env.md); in production set `ENVIRONMENT=production`, keep `AUTH_DISABLED=false`, and inject `DB_PASSWORD` from your secret store.
+The image sets `HOST=0.0.0.0` and `PORT=3000`. Provide the remaining variables from [env.md](./env.md); in production set `ENVIRONMENT=production` and inject `DB_PASSWORD` from your secret store. For sign-in set `AUTH_METHODS=password`, set `AUTH_SETUP_TOKEN` (or copy the generated one from the log, `rsauth.setup.token-issued`) to create the first account, decide on `AUTH_REGISTRATION_OPEN`, and list the reverse proxy in `AUTH_TRUSTED_PROXIES`.
 
 Health checks:
 
 | Probe | Path |
 | --- | --- |
 | Liveness | `GET /health` |
-| Readiness | `GET /health/ready` (`503` while Postgres is unreachable) |
+| Readiness | `GET /health/ready` or `GET /api/health` (`503` while Postgres is unreachable) |
 
-The server stops accepting connections on `SIGTERM`, finishes in-flight requests, then closes the pool.
+The server stops accepting connections on `SIGTERM`, finishes in-flight requests, then closes the pool. It purges expired sessions every hour.
 
 ## Web App
 

@@ -9,6 +9,8 @@ license.workspace = true
 
 [dependencies]
 axum = { workspace = true }
+# The guard, the `AuthUser` extractor, and `HttpError` of the rsauth axum adapter.
+rsauth = { workspace = true, features = ["axum"] }
 taskies-contracts = { workspace = true }
 taskies-core = { workspace = true }
 serde = { workspace = true }

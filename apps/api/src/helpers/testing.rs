@@ -1,4 +1,5 @@
-//! Helpers for colocated route tests.
+//! Helpers for colocated route tests: the real app on rsauth's in-memory fakes and an in-memory
+//! record store, so no test needs Postgres.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,13 +8,19 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
-use serde_json::Value;
-use taskies_core::{Environment, LogLevel, TokenVerifier};
+use rsauth::testing::Fakes;
+use rsauth::{AuthConfig, RsAuth};
+use serde_json::{Value, json};
+use taskies_core::testing::MemoryRecords;
+use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
 use tower::ServiceExt;
 
 use crate::config::AppConfig;
 use crate::{AppDependencies, create_app};
+
+/// The setup token of the first account in tests.
+pub const SETUP: &str = "a-long-enough-setup-token";
 
 /// Local config whose database is unreachable (port 1), so readiness reports `down`.
 pub fn config() -> AppConfig {
@@ -22,7 +29,6 @@ pub fn config() -> AppConfig {
         host: "127.0.0.1".to_owned(),
         port: 3000,
         log_level: LogLevel::Error,
-        auth_disabled: true,
         cors_allowed_origins: Vec::new(),
         db: DbConfig {
             host: "127.0.0.1".to_owned(),
@@ -37,17 +43,33 @@ pub fn config() -> AppConfig {
     }
 }
 
-pub fn app_with(config: AppConfig, token_verifier: Option<Arc<dyn TokenVerifier>>) -> Router {
+/// rsauth on in-memory fakes, with open registration after the first (setup) account.
+pub async fn auth() -> RsAuth {
+    let config = AuthConfig::builder()
+        .setup_token(SETUP)
+        .registration_open(true)
+        .build()
+        .expect("valid auth config");
+    RsAuth::builder()
+        .ports(Fakes::new().ports())
+        .config(config)
+        .build()
+        .await
+        .expect("built")
+}
+
+pub async fn app_with(config: AppConfig) -> Router {
     let db = taskies_database::create_pool(&config.db);
     create_app(AppDependencies {
         config,
         db,
-        token_verifier,
+        auth: auth().await,
+        records: Arc::new(MemoryRecords::default()),
     })
 }
 
-pub fn app() -> Router {
-    app_with(config(), None)
+pub async fn app() -> Router {
+    app_with(config()).await
 }
 
 pub struct TestResponse {
@@ -79,4 +101,42 @@ pub async fn get(app: Router, uri: &str) -> TestResponse {
         .body(Body::empty())
         .expect("request");
     send(app, request).await
+}
+
+/// Sends `body` as JSON, with `token` as the bearer token when given.
+pub async fn call(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> TestResponse {
+    let mut request = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let request = match body {
+        Some(body) => request
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())),
+        None => request.body(Body::empty()),
+    }
+    .expect("request");
+    send(app.clone(), request).await
+}
+
+/// Registers an account (the first one with the setup token) and returns its session token.
+pub async fn sign_up(app: &Router, username: &str) -> String {
+    let body = json!({
+        "username": username,
+        "password": "correct horse battery",
+        "displayName": username,
+        "setupToken": SETUP,
+    });
+    let response = call(app, "POST", "/api/auth/register", None, Some(body)).await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+    response.body["data"]["token"]
+        .as_str()
+        .expect("token")
+        .to_owned()
 }

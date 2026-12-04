@@ -1,0 +1,175 @@
+//! Sync routes of the Taskies API (`docs/sync.md`, "Taskies API"). Records travel as the JSON the
+//! device store holds; `seq` values and client times are plain numbers (well below 2^53).
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use utoipa::ToSchema;
+
+/// `POST /api/v1/sync` request.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRequest {
+    /// The highest `seq` this device has seen; `0` or absent on the first sync.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<f64>"))]
+    pub cursor: Option<i64>,
+    /// At most 500 changes.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<PushChange>>"))]
+    pub push: Vec<PushChange>,
+}
+
+/// One pushed change. `data: null` deletes the record.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct PushChange {
+    /// `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`, or
+    /// `timeEntries`.
+    pub kind: String,
+    pub id: String,
+    #[schema(value_type = Option<Object>)]
+    pub data: Option<Value>,
+    /// Client time of the change, in milliseconds.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub updated_at: i64,
+    /// The `seq` of the record when the device last saw it; `null` for a record it never got
+    /// from the server.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub base: Option<i64>,
+}
+
+/// `POST /api/v1/sync` response. Not wrapped in `{ data }`: `docs/sync.md` defines this shape.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SyncResponse {
+    /// The cursor for the next sync. While `more` is `true` it stops at the last pulled record,
+    /// and the changes accepted in this request come back in a later pull.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub cursor: i64,
+    pub accepted: Vec<AcceptedChange>,
+    pub rejected: Vec<RejectedChange>,
+    /// Records with `seq > cursor`, oldest first, at most 1,000, without the ones just accepted.
+    pub pull: Vec<SyncRecord>,
+    /// `true`: call again with the returned `cursor` (and no push) for the rest.
+    pub more: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptedChange {
+    pub kind: String,
+    pub id: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub seq: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct RejectedChange {
+    pub kind: String,
+    pub id: String,
+    /// `conflict` (the server's copy wins: store `current`) or `invalid` (see `message`).
+    pub reason: String,
+    /// What was wrong with an invalid change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The server's copy of a conflicting record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<RecordVersion>,
+}
+
+/// The server's copy of a record (`data: null` for a deletion).
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct RecordVersion {
+    #[schema(value_type = Option<Object>)]
+    pub data: Option<Value>,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub seq: i64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub updated_at: i64,
+}
+
+/// A pulled record (`data: null` for a deletion).
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRecord {
+    pub kind: String,
+    pub id: String,
+    #[schema(value_type = Option<Object>)]
+    pub data: Option<Value>,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub seq: i64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub updated_at: i64,
+}
+
+/// `GET /api/v1/sync/status`, inside `{ data }`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SyncStatus {
+    /// The highest `seq` of the caller's records; `0` without any.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub seq: i64,
+    /// Live records (not deletions) per kind; kinds without any are left out.
+    #[cfg_attr(test, ts(type = "Record<string, number>"))]
+    pub counts: BTreeMap<String, i64>,
+}
+
+/// `DELETE /api/v1/records` request.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct ClearRecordsRequest {
+    /// Must be `true`.
+    pub confirm: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn reads_a_request_without_cursor_or_push() {
+        let request: SyncRequest = serde_json::from_value(json!({})).expect("parses");
+        assert_eq!(request, SyncRequest::default());
+    }
+
+    #[test]
+    fn reads_null_data_as_a_deletion() {
+        let change: PushChange = serde_json::from_value(json!({
+            "kind": "labels", "id": "l9", "data": null, "updatedAt": 1, "base": 40
+        }))
+        .expect("parses");
+        assert_eq!(change.data, None);
+        assert_eq!(change.base, Some(40));
+    }
+
+    #[test]
+    fn omits_empty_rejection_fields() {
+        let rejected = RejectedChange {
+            kind: "labels".to_owned(),
+            id: "l9".to_owned(),
+            reason: "invalid".to_owned(),
+            message: Some("Unknown".to_owned()),
+            current: None,
+        };
+        assert_eq!(
+            serde_json::to_value(rejected).expect("serializes"),
+            json!({ "kind": "labels", "id": "l9", "reason": "invalid", "message": "Unknown" })
+        );
+    }
+}
