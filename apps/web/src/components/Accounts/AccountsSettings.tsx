@@ -79,7 +79,7 @@ export function AccountsSettings() {
           </div>
         )
       )}
-      {accounts.length > 0 && (
+      {taskies.length > 0 && (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor={defaultId} className="field-label">
@@ -94,7 +94,7 @@ export function AccountsSettings() {
               }
             >
               <option value="">This device only</option>
-              {accounts.map((account) => (
+              {taskies.map((account) => (
                 <option key={account.id} value={account.id}>
                   {account.name}
                 </option>
@@ -132,7 +132,8 @@ function AccountRow({ account, status }: { account: Account; status?: AccountSta
   const { run } = useUi();
   const [mode, setMode] = useState<"signIn" | "remove" | null>(null);
   const current = status?.status ?? "syncing";
-  const signedIn = sync?.hasSecret(account.id) ?? false;
+  // After a 401 the token is still stored but no longer works: offer to sign in again.
+  const signedIn = (sync?.hasSecret(account.id) ?? false) && current !== "signedOut";
 
   const leave = async () => {
     if (!sync) return;
@@ -152,23 +153,8 @@ function AccountRow({ account, status }: { account: Account; status?: AccountSta
           {KIND_LABEL[account.kind]} · {account.username ? `${account.username} at ` : ""}
           {account.url}
         </span>
-        <span className="ml-auto text-xs text-muted">
-          {STATUS_LABEL[current]}
-          {current === "synced" && status?.syncedAt
-            ? ` at ${new Date(status.syncedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
-            : ""}
-        </span>
+        <StatusText status={status} />
       </div>
-      {status?.message && (
-        <p className={`mt-1 text-sm ${current === "synced" ? "text-muted" : "text-overdue"}`}>
-          {status.message}{" "}
-          {status.help && (
-            <a href={status.help} target="_blank" rel="noreferrer" className="underline">
-              Setup help
-            </a>
-          )}
-        </p>
-      )}
       <div className="mt-2 flex flex-wrap gap-2">
         <button
           type="button"
@@ -227,6 +213,33 @@ function AccountRow({ account, status }: { account: Account; status?: AccountSta
         }}
       />
     </li>
+  );
+}
+
+/** The status of an account, when it last synced, and why it failed. */
+function StatusText({ status }: { status?: AccountStatus }) {
+  const current = status?.status ?? "syncing";
+  const time =
+    current === "synced" && status?.syncedAt
+      ? ` at ${new Date(status.syncedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+      : "";
+  return (
+    <>
+      <span className="ml-auto text-xs text-muted">
+        {STATUS_LABEL[current]}
+        {time}
+      </span>
+      {status?.message && (
+        <p className={`basis-full text-sm ${current === "synced" ? "text-muted" : "text-overdue"}`}>
+          {status.message}{" "}
+          {status.help && (
+            <a href={status.help} target="_blank" rel="noreferrer" className="underline">
+              Setup help
+            </a>
+          )}
+        </p>
+      )}
+    </>
   );
 }
 

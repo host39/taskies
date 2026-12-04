@@ -52,6 +52,48 @@ function retryAfter(response: Response, details: unknown): number {
   return seconds * 1000;
 }
 
+type Result = {
+  remote: Change;
+  /** New `seq` by outbox key. */
+  seqs: Map<string, number>;
+  done: string[];
+  warnings: string[];
+};
+
+/** Adds one sync response to a run's result. `pushed` holds what this run sent, by key. */
+function absorb(
+  response: SyncResponse,
+  account: string,
+  pushed: ReadonlyMap<string, unknown>,
+  result: Result
+): void {
+  for (const accepted of response.accepted) {
+    const key = syncKey(account, accepted.kind as Kind, accepted.id);
+    result.seqs.set(key, accepted.seq);
+    result.done.push(key);
+  }
+  for (const rejected of response.rejected) {
+    const key = syncKey(account, rejected.kind as Kind, rejected.id);
+    result.done.push(key);
+    if (rejected.reason === "conflict" && rejected.current) {
+      // The server's copy is newer: store it instead of the local change.
+      remoteRow(result.remote, rejected.kind as Kind, rejected.id, rejected.current.data);
+      result.seqs.set(key, rejected.current.seq);
+    } else {
+      result.warnings.push(
+        `A change to ${rejected.kind} was refused: ${rejected.message ?? rejected.reason}.`
+      );
+    }
+  }
+  for (const record of response.pull) {
+    const key = syncKey(account, record.kind as Kind, record.id);
+    result.seqs.set(key, record.seq);
+    // An accepted change comes back in a later page while `more` is true: no-op.
+    if (pushed.has(key) && same(pushed.get(key), record.data)) continue;
+    remoteRow(result.remote, record.kind as Kind, record.id, record.data);
+  }
+}
+
 export class TaskiesAdapter implements Adapter {
   constructor(private readonly fetcher: Fetch = (input, init) => fetch(input, init)) {}
 
@@ -70,46 +112,25 @@ export class TaskiesAdapter implements Adapter {
         base: meta.get(entry.id) ?? null,
       };
     });
-    const remote: Change = {};
-    const seqs = new Map<string, number>();
-    const done: string[] = [];
-    const warnings: string[] = [];
+    const result: Result = { remote: {}, seqs: new Map(), done: [], warnings: [] };
     const batches = chunks(push, MAX_PUSH);
     let next = 0;
     let more = false;
     do {
       const batch = batches[next++] ?? [];
       const response = await this.post(account.url, secret, cursor, batch);
-      for (const accepted of response.accepted) {
-        const key = syncKey(account.id, accepted.kind as Kind, accepted.id);
-        seqs.set(key, accepted.seq);
-        done.push(key);
-      }
-      for (const rejected of response.rejected) {
-        const key = syncKey(account.id, rejected.kind as Kind, rejected.id);
-        done.push(key);
-        if (rejected.reason === "conflict" && rejected.current) {
-          // The server's copy is newer: store it instead of the local change.
-          remoteRow(remote, rejected.kind as Kind, rejected.id, rejected.current.data);
-          seqs.set(key, rejected.current.seq);
-        } else {
-          warnings.push(
-            `A change to ${rejected.kind} was refused: ${rejected.message ?? rejected.reason}.`
-          );
-        }
-      }
-      for (const record of response.pull) {
-        const key = syncKey(account.id, record.kind as Kind, record.id);
-        seqs.set(key, record.seq);
-        // An accepted change comes back in a later page while `more` is true: no-op.
-        if (pushed.has(key) && same(pushed.get(key), record.data)) continue;
-        remoteRow(remote, record.kind as Kind, record.id, record.data);
-      }
+      absorb(response, account.id, pushed, result);
       cursor = response.cursor;
       more = response.more;
     } while (more || next < batches.length);
-    const metaRows: SyncMeta[] = [...seqs].map(([id, seq]) => ({ id, seq }));
-    return { state: { cursor } satisfies TaskiesState, remote, meta: metaRows, done, warnings };
+    const metaRows: SyncMeta[] = [...result.seqs].map(([id, seq]) => ({ id, seq }));
+    return {
+      state: { cursor } satisfies TaskiesState,
+      remote: result.remote,
+      meta: metaRows,
+      done: result.done,
+      warnings: result.warnings,
+    };
   }
 
   private async post(

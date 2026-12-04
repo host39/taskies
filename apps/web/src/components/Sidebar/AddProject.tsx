@@ -19,7 +19,8 @@ type AddProjectProps = {
  */
 export function AddProject({ parentId, depth = 0, onDone }: AddProjectProps) {
   const workspace = useWorkspace();
-  const { accounts } = useSyncState();
+  // CalDAV accounts get their projects from calendars only (`docs/sync.md`, "CalDAV").
+  const accounts = useSyncState().accounts.filter((account) => account.kind === "taskies");
   const { run } = useUi();
   const navigate = useNavigate();
   const [name, setName] = useState("");

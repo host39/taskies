@@ -1,6 +1,6 @@
 import { useUi } from "@web/components/Shell/ui";
 import { AuthError, register, type Setup, setupStatus, signIn } from "@web/sync/auth";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 
 type TaskiesSignInProps = {
   url: string;
@@ -79,7 +79,7 @@ export function TaskiesSignIn({ url, onToken, onCancel, again = false }: Taskies
   return (
     <form onSubmit={submit} className="space-y-3" aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`} className="text-sm font-semibold">
-        {first ? "Set up this server" : creating ? "Create an account" : "Sign in"}
+        {title(first, creating)}
       </h3>
       {first && (
         <p className="text-xs text-muted">
@@ -87,10 +87,7 @@ export function TaskiesSignIn({ url, onToken, onCancel, again = false }: Taskies
           token from the server's configuration.
         </p>
       )}
-      <div>
-        <label htmlFor={`${id}-user`} className="field-label">
-          User name
-        </label>
+      <Field id={`${id}-user`} label="User name">
         <input
           id={`${id}-user`}
           className="text-field"
@@ -100,12 +97,9 @@ export function TaskiesSignIn({ url, onToken, onCancel, again = false }: Taskies
           aria-invalid={invalid("username")}
           onChange={(event) => setUsername(event.target.value)}
         />
-      </div>
+      </Field>
       {creating && (
-        <div>
-          <label htmlFor={`${id}-display`} className="field-label">
-            Display name
-          </label>
+        <Field id={`${id}-display`} label="Display name">
           <input
             id={`${id}-display`}
             className="text-field"
@@ -114,12 +108,9 @@ export function TaskiesSignIn({ url, onToken, onCancel, again = false }: Taskies
             aria-invalid={invalid("displayName")}
             onChange={(event) => setDisplayName(event.target.value)}
           />
-        </div>
+        </Field>
       )}
-      <div>
-        <label htmlFor={`${id}-password`} className="field-label">
-          Password
-        </label>
+      <Field id={`${id}-password`} label="Password">
         <input
           id={`${id}-password`}
           type="password"
@@ -131,12 +122,9 @@ export function TaskiesSignIn({ url, onToken, onCancel, again = false }: Taskies
           aria-invalid={invalid("password")}
           onChange={(event) => setPassword(event.target.value)}
         />
-      </div>
+      </Field>
       {first && (
-        <div>
-          <label htmlFor={`${id}-setup`} className="field-label">
-            Setup token
-          </label>
+        <Field id={`${id}-setup`} label="Setup token">
           <input
             id={`${id}-setup`}
             className="text-field"
@@ -146,7 +134,7 @@ export function TaskiesSignIn({ url, onToken, onCancel, again = false }: Taskies
             aria-invalid={invalid("setupToken")}
             onChange={(event) => setSetupToken(event.target.value)}
           />
-        </div>
+        </Field>
       )}
       {error && (
         <p role="alert" className="text-sm text-overdue">
@@ -171,6 +159,23 @@ export function TaskiesSignIn({ url, onToken, onCancel, again = false }: Taskies
         </button>
       </div>
     </form>
+  );
+}
+
+function title(first: boolean, creating: boolean): string {
+  if (first) return "Set up this server";
+  return creating ? "Create an account" : "Sign in";
+}
+
+/** A labelled field of the form. */
+function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  return (
+    <div>
+      <label htmlFor={id} className="field-label">
+        {label}
+      </label>
+      {children}
+    </div>
   );
 }
 

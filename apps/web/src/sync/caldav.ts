@@ -41,6 +41,7 @@ import {
   type Adapter,
   chunks,
   type Fetch,
+  type Outgoing,
   type RunInput,
   type RunOutput,
   remoteRow,
@@ -182,6 +183,35 @@ function resource(href: string, response: Response, data: string): DavResponse {
   };
 }
 
+/**
+ * The uploads for one calendar: tasks of its project (`projectId`, `null` when the project
+ * left the account), and deletions of tasks it holds that were deleted or moved elsewhere.
+ */
+function uploads(
+  pending: Outgoing[],
+  state: SyncState,
+  projectId: string | null
+): { entry: Outgoing["entry"]; change: DavOutgoing }[] {
+  const known = new Set(Object.values(state.items).map((item) => item.taskId));
+  return pending.flatMap(({ entry, data }) => {
+    const task = data as Task | null;
+    if (task && projectId !== null && task.projectId === projectId) {
+      return [{ entry, change: { taskId: entry.record, task } }];
+    }
+    // Deleted, or moved out of the calendar.
+    return known.has(entry.record) ? [{ entry, change: { taskId: entry.record } }] : [];
+  });
+}
+
+type PushContext = {
+  mapping: () => Mapping;
+  remote: Change;
+  labels: Label[];
+  tasks: Task[];
+  done: (taskId: string) => void;
+  warnings: string[];
+};
+
 export class CaldavAdapter implements Adapter {
   constructor(private readonly fetcher: Fetch = (input, init) => fetch(input, init)) {}
 
@@ -219,27 +249,21 @@ export class CaldavAdapter implements Adapter {
           warnings,
         });
       }
-      const outgoing: DavOutgoing[] = [];
-      const known = new Set(Object.values(state.items).map((item) => item.taskId));
-      for (const { entry, data } of pending) {
-        const task = data as Task | null;
-        if (task && member && task.projectId === calendar.projectId) {
-          outgoing.push({ taskId: entry.record, task });
-        } else if (known.has(entry.record)) {
-          outgoing.push({ taskId: entry.record }); // Deleted, or moved out of the calendar.
-        } else {
-          continue;
+      const outgoing = uploads(pending, state, member ? calendar.projectId : null);
+      for (const { entry } of outgoing) uploading.add(entry.id);
+      state = await this.push(
+        client,
+        state,
+        outgoing.map(({ change }) => change),
+        {
+          mapping,
+          remote,
+          labels,
+          tasks: snapshot.tasks,
+          done: (id) => done.add(syncKey(account.id, "tasks", id)),
+          warnings,
         }
-        uploading.add(entry.id);
-      }
-      state = await this.push(client, state, outgoing, {
-        mapping,
-        remote,
-        labels,
-        tasks: snapshot.tasks,
-        done: (id) => done.add(syncKey(account.id, "tasks", id)),
-        warnings,
-      });
+      );
       // A project moved out of the account takes its calendar mapping with it.
       if (member) calendars.push({ ...calendar, state });
     }
@@ -350,14 +374,7 @@ export class CaldavAdapter implements Adapter {
     client: Client,
     start: SyncState,
     outgoing: DavOutgoing[],
-    context: {
-      mapping: () => Mapping;
-      remote: Change;
-      labels: Label[];
-      tasks: Task[];
-      done: (taskId: string) => void;
-      warnings: string[];
-    }
+    context: PushContext
   ): Promise<SyncState> {
     let state = start;
     if (!outgoing.length) return state;
@@ -368,39 +385,48 @@ export class CaldavAdapter implements Adapter {
       if (response.ok || (request.method === "DELETE" && response.status === 404)) {
         state = confirmPush(state, request, response.headers.get("etag"));
         context.done(request.taskId);
-        continue;
+      } else if (response.status === 412 || (response.status === 404 && request.ifMatch)) {
+        state = await this.conflict(client, state, request, context);
+      } else {
+        context.warnings.push(`A task could not be uploaded (${response.status}).`);
       }
-      if (response.status === 412 || (response.status === 404 && request.ifMatch)) {
-        const current = await client.send("GET", request.href);
-        const body = current.ok ? resource(request.href, current, await current.text()) : null;
-        const local = context.tasks.find((task) => task.id === request.taskId) ?? null;
-        const resolved = resolveConflict(
-          state,
-          request,
-          body,
-          request.method === "DELETE" ? null : local,
-          context.mapping()
-        );
-        state = resolved.state;
-        if (resolved.retry) {
-          const again = await this.upload(client, resolved.retry);
-          if (!again.ok) {
-            context.warnings.push(`A task could not be uploaded (${again.status}).`);
-            continue;
-          }
-          state = confirmPush(state, resolved.retry, again.headers.get("etag"));
-        } else {
-          if (resolved.task) remoteRow(context.remote, "tasks", resolved.task.id, resolved.task);
-          for (const label of resolved.labels) {
-            remoteRow(context.remote, "labels", label.id, label);
-            context.labels.push(label);
-          }
-        }
-        context.done(request.taskId);
-        continue;
-      }
-      context.warnings.push(`A task could not be uploaded (${response.status}).`);
     }
+    return state;
+  }
+
+  /** The server copy changed since the last sync: fetch it and let the later change win. */
+  private async conflict(
+    client: Client,
+    start: SyncState,
+    request: DavRequest,
+    context: PushContext
+  ): Promise<SyncState> {
+    const current = await client.send("GET", request.href);
+    const body = current.ok ? resource(request.href, current, await current.text()) : null;
+    const local = context.tasks.find((task) => task.id === request.taskId) ?? null;
+    const resolved = resolveConflict(
+      start,
+      request,
+      body,
+      request.method === "DELETE" ? null : local,
+      context.mapping()
+    );
+    let state = resolved.state;
+    if (resolved.retry) {
+      const again = await this.upload(client, resolved.retry);
+      if (!again.ok) {
+        context.warnings.push(`A task could not be uploaded (${again.status}).`);
+        return state;
+      }
+      state = confirmPush(state, resolved.retry, again.headers.get("etag"));
+    } else {
+      if (resolved.task) remoteRow(context.remote, "tasks", resolved.task.id, resolved.task);
+      for (const label of resolved.labels) {
+        remoteRow(context.remote, "labels", label.id, label);
+        context.labels.push(label);
+      }
+    }
+    context.done(request.taskId);
     return state;
   }
 

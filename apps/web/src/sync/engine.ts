@@ -19,6 +19,7 @@ import {
   type Settings,
   type Snapshot,
   type Store,
+  syncKey,
 } from "@web/store/types";
 import { accountsFor, outboxEntries } from "@web/sync/outbox";
 import {
@@ -67,6 +68,20 @@ function portable(kind: Kind, row: Row): Row {
     return rest;
   }
   return row;
+}
+
+/**
+ * A pulled record as the device stores it: projects join the account, settings keep this
+ * device's own fields.
+ */
+function adopt(kind: Kind, row: Row, account: string, local: Settings): Row {
+  if (kind === "projects") return { ...row, account };
+  if (kind !== "settings" || row.id !== SETTINGS) return row;
+  const own: Partial<Settings> = {};
+  for (const field of DEVICE_SETTINGS) {
+    if (local[field] !== undefined) own[field] = local[field];
+  }
+  return { ...row, ...own } as Row;
 }
 
 export class Sync {
@@ -318,20 +333,10 @@ export class Sync {
     for (const kind of KINDS) {
       const rows = remote[kind] as Rows<Row> | undefined;
       if (!rows) continue;
-      const keep = (id: string) => !changed(`${account}|${kind}|${id}`);
+      const keep = (id: string) => !changed(syncKey(account, kind, id));
       const put = (rows.put ?? [])
         .filter((row) => keep(row.id))
-        .map((row): Row => {
-          if (kind === "projects") return { ...row, account };
-          if (kind === "settings" && row.id === SETTINGS) {
-            const own: Partial<Settings> = {};
-            for (const field of DEVICE_SETTINGS) {
-              if (local[field] !== undefined) own[field] = local[field];
-            }
-            return { ...row, ...own } as Row;
-          }
-          return row;
-        });
+        .map((row) => adopt(kind, row, account, local));
       const remove = (rows.delete ?? []).filter(keep);
       if (put.length || remove.length) {
         (result[kind] as Rows<Row>) = { put, delete: remove };

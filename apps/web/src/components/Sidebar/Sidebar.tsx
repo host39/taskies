@@ -172,6 +172,8 @@ export function Sidebar() {
               accounts.length > 0 && (
                 <li
                   key={`account:${group.account?.id ?? "local"}`}
+                  // A failing account shows why here; the others keep syncing.
+                  title={group.account ? status[group.account.id]?.message : undefined}
                   className="flex items-center gap-2 px-2 pt-3 pb-1 text-xs font-semibold text-muted"
                 >
                   {group.account && (
@@ -185,6 +187,9 @@ export function Sidebar() {
                   {group.account && (
                     <span className="sr-only">
                       , {STATUS_LABEL[status[group.account.id]?.status ?? "syncing"]}
+                      {status[group.account.id]?.message
+                        ? `: ${status[group.account.id]?.message}`
+                        : ""}
                     </span>
                   )}
                 </li>
