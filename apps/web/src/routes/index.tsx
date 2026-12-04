@@ -10,6 +10,7 @@ import path from "@web/routes/path";
 import ProjectPage from "@web/routes/project/page";
 import SearchPage from "@web/routes/search/page";
 import SettingsPage from "@web/routes/settings/page";
+import TimePage from "@web/routes/time/page";
 import TodayPage from "@web/routes/today/page";
 import UpcomingPage from "@web/routes/upcoming/page";
 import { Navigate, Route, Routes } from "react-router-dom";
@@ -30,6 +31,7 @@ export function AppRouter({ notices }: { notices: Notices }) {
         <Route path={path.completed} element={<CompletedPage />} />
         <Route path={path.all} element={<AllTasksPage />} />
         <Route path={path.noDate} element={<NoDatePage />} />
+        <Route path={path.time} element={<TimePage />} />
         <Route path={path.settings} element={<SettingsPage />} />
       </Route>
       <Route path={path.notFound} element={<NotFoundPage />} />

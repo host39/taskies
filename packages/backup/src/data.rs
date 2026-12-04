@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use taskies_domain::{Label, Project, SavedFilter, Section, Task, Timestamp, ViewOptions};
+use taskies_domain::{
+    Label, Project, SavedFilter, Section, Task, TimeEntry, Timestamp, ViewOptions,
+};
 
 use crate::report::{Mode, Tally};
 
@@ -41,7 +43,7 @@ macro_rules! timestamped {
     };
 }
 
-timestamped!(Project, Section, Label, Task, SavedFilter);
+timestamped!(Project, Section, Label, Task, SavedFilter, TimeEntry);
 
 impl Record for ViewSetting {
     fn id(&self) -> &str {
@@ -174,6 +176,23 @@ pub(crate) fn diff<T: Record>(current: &[T], next: &[T]) -> Rows<T> {
     }
 }
 
+/// A collection's name as `data.json` spells it: `time_entries` becomes `timeEntries`.
+fn camel(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut upper = false;
+    for c in name.chars() {
+        if c == '_' {
+            upper = true;
+        } else if upper {
+            out.push(c.to_ascii_uppercase());
+            upper = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Declares every collection once. Adding a collection to backups is one line here (plus a
 /// `Record` implementation for a new row type).
 macro_rules! collections {
@@ -211,7 +230,7 @@ macro_rules! collections {
             /// Rows in each collection.
             pub fn counts(&self) -> Counts {
                 let mut counts = Counts::new();
-                $(counts.insert(stringify!($name).to_owned(), self.$name.len());)*
+                $(counts.insert(camel(stringify!($name)), self.$name.len());)*
                 for (name, rows) in &self.other {
                     counts.insert(name.clone(), rows.len());
                 }
@@ -226,7 +245,7 @@ macro_rules! collections {
                     let (rows, count) = unique(&self.$name);
                     self.$name = rows;
                     if count > 0 {
-                        dropped.push((stringify!($name).to_owned(), count));
+                        dropped.push((camel(stringify!($name)), count));
                     }
                 )*
                 for (name, rows) in &mut self.other {
@@ -250,7 +269,7 @@ macro_rules! collections {
                 $(
                     let (rows, tally) = combine(&backup.$name, &current.$name, mode);
                     result.$name = rows;
-                    tallies.insert(stringify!($name).to_owned(), tally);
+                    tallies.insert(camel(stringify!($name)), tally);
                 )*
                 let names: std::collections::BTreeSet<&String> =
                     backup.other.keys().chain(current.other.keys()).collect();
@@ -293,4 +312,5 @@ collections! {
     tasks: Task,
     filters: SavedFilter,
     views: ViewSetting,
+    time_entries: TimeEntry,
 }

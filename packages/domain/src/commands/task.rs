@@ -90,6 +90,28 @@ pub struct TaskPatch {
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<f64>,
+    /// The time estimate in minutes. Outer `None`: unchanged. `Some(None)`: cleared.
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<u32>"))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::commands::double_option"
+    )]
+    pub estimate_minutes: Option<Option<u32>>,
+}
+
+/// The longest time estimate, in minutes (a thousand hours).
+pub const MAX_ESTIMATE: u32 = 60_000;
+
+fn check_estimate(value: Option<u32>) -> Result<Option<u32>, DomainError> {
+    match value {
+        Some(0) => Ok(None),
+        Some(minutes) if minutes > MAX_ESTIMATE => Err(DomainError::invalid(
+            "estimateMinutes",
+            format!("must be at most {} hours", MAX_ESTIMATE / 60),
+        )),
+        other => Ok(other),
+    }
 }
 
 fn check_priority(value: u8) -> Result<u8, DomainError> {
@@ -190,6 +212,7 @@ impl NewTask {
             labels: clean_labels(self.labels),
             reminders: clean_reminders(self.reminders)?,
             reminder_mode: self.reminder_mode,
+            estimate_minutes: None,
             completed_at: None,
             order: self.order,
             created_at: now,
@@ -229,6 +252,9 @@ impl Task {
         }
         if let Some(order) = patch.order {
             next.order = order;
+        }
+        if let Some(estimate) = patch.estimate_minutes {
+            next.estimate_minutes = check_estimate(estimate)?;
         }
         next.updated_at = now;
         *self = next;
@@ -314,6 +340,29 @@ mod tests {
         }
         .create("t1".to_owned(), 100)
         .expect("valid")
+    }
+
+    #[test]
+    fn sets_and_clears_a_time_estimate() {
+        let mut task = task();
+        assert_eq!(task.estimate_minutes, None);
+        let estimate = |value: Option<u32>| TaskPatch {
+            estimate_minutes: Some(value),
+            ..TaskPatch::default()
+        };
+        task.apply(estimate(Some(90)), 200).expect("valid");
+        assert_eq!(task.estimate_minutes, Some(90));
+        assert!(task.apply(estimate(Some(MAX_ESTIMATE + 1)), 300).is_err());
+        assert_eq!(task.estimate_minutes, Some(90));
+        // Zero means none.
+        task.apply(estimate(Some(0)), 400).expect("valid");
+        assert_eq!(task.estimate_minutes, None);
+        task.apply(estimate(Some(5)), 500).expect("valid");
+        task.apply(estimate(None), 600).expect("valid");
+        assert_eq!(task.estimate_minutes, None);
+        // Absent from stored data, and not written when unset.
+        let json = serde_json::to_value(&task).expect("serializes");
+        assert!(json.get("estimateMinutes").is_none());
     }
 
     #[test]

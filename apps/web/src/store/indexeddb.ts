@@ -3,7 +3,7 @@
 // Schema changes add a step to `MIGRATIONS`; never edit a released step. Each step runs inside
 // the upgrade transaction, so a failed upgrade leaves the previous version in place.
 
-import type { Label, Project, SavedFilter, Section, Task } from "@taskies/wasm";
+import type { Label, Project, SavedFilter, Section, Task, TimeEntry } from "@taskies/wasm";
 import {
   type Change,
   emptySnapshot,
@@ -24,6 +24,7 @@ interface Schema extends DBSchema {
   filters: { key: string; value: SavedFilter; indexes: { order: number } };
   views: { key: string; value: ViewSetting };
   settings: { key: string; value: Settings };
+  timeEntries: { key: string; value: TimeEntry; indexes: { taskId: string; startedAt: number } };
   tasks: {
     key: string;
     value: Task;
@@ -57,6 +58,12 @@ const MIGRATIONS: ((database: IDBPDatabase<Schema>, transaction: Upgrade) => voi
   // Version 4: app settings (global task defaults). Project defaults ride on the project rows.
   (database) => {
     database.createObjectStore("settings", { keyPath: "id" });
+  },
+  // Version 5: time entries (#17). A running timer is an entry without `endedAt`.
+  (database) => {
+    const entries = database.createObjectStore("timeEntries", { keyPath: "id" });
+    entries.createIndex("taskId", "taskId");
+    entries.createIndex("startedAt", "startedAt");
   },
 ];
 

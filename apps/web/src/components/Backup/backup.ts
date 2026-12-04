@@ -46,6 +46,7 @@ const NAMES: Record<string, string> = {
   tasks: "Tasks",
   filters: "Filters",
   views: "View settings",
+  timeEntries: "Time entries",
   settings: "Settings",
 };
 

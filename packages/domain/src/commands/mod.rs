@@ -7,7 +7,7 @@ mod view;
 
 pub use crate::commands::label::{NewLabel, NewSection};
 pub use crate::commands::project::{NewProject, ProjectPatch};
-pub use crate::commands::task::{MAX_NOTES, NewTask, TaskPatch};
+pub use crate::commands::task::{MAX_ESTIMATE, MAX_NOTES, NewTask, TaskPatch};
 pub(crate) use crate::commands::task::{check_project, clean_reminders};
 pub use crate::commands::view::FilterInput;
 

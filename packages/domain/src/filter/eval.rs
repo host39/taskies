@@ -41,6 +41,12 @@ enum Plan<'a> {
     Completed,
     Open,
     Search(Vec<String>),
+    /// Time spent is more (or with `true`, less) than the milliseconds.
+    Spent(bool, i64),
+    /// The estimate is more (or with `true`, less) than the minutes; no estimate never matches.
+    Estimate(bool, u32),
+    HasEstimate,
+    OverEstimate,
 }
 
 fn days(date: Date, count: i64) -> Date {
@@ -116,6 +122,13 @@ fn compile<'a>(filter: &Filter, context: &Context<'a>) -> Plan<'a> {
         Filter::Open => Plan::Open,
         Filter::Search { text: value } => Plan::Search(text::words(value)),
         Filter::Recurring => Plan::Recurring,
+        Filter::SpentOver { minutes } => Plan::Spent(false, i64::from(*minutes) * 60_000),
+        Filter::SpentUnder { minutes } => Plan::Spent(true, i64::from(*minutes) * 60_000),
+        Filter::EstimateOver { minutes } => Plan::Estimate(false, *minutes),
+        Filter::EstimateUnder { minutes } => Plan::Estimate(true, *minutes),
+        Filter::HasEstimate => Plan::HasEstimate,
+        Filter::NoEstimate => Plan::Not(Box::new(Plan::HasEstimate)),
+        Filter::OverEstimate => Plan::OverEstimate,
     }
 }
 
@@ -163,6 +176,25 @@ fn eval(plan: &Plan, task: &Task, context: &Context) -> bool {
         Plan::Completed => task.is_completed(),
         Plan::Open => !task.is_completed(),
         Plan::Search(words) => !words.is_empty() && text::contains(task, words, context),
+        Plan::Spent(under, limit) => {
+            let spent = context.spent(&task.id);
+            if *under {
+                spent < *limit
+            } else {
+                spent > *limit
+            }
+        }
+        Plan::Estimate(under, limit) => task.estimate_minutes.is_some_and(|estimate| {
+            if *under {
+                estimate < *limit
+            } else {
+                estimate > *limit
+            }
+        }),
+        Plan::HasEstimate => task.estimate_minutes.is_some(),
+        Plan::OverEstimate => task
+            .estimate_minutes
+            .is_some_and(|estimate| context.spent(&task.id) > i64::from(estimate) * 60_000),
     }
 }
 

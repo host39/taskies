@@ -5,6 +5,7 @@ import { PriorityPicker } from "@web/components/Pickers/PriorityPicker";
 import { RepeatPicker } from "@web/components/Repeat/RepeatPicker";
 import { useUi } from "@web/components/Shell/ui";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
+import { TimeSection } from "@web/components/Time/TimeSection";
 import { shortDate, shortTime } from "@web/views/dates";
 import { projectOptions } from "@web/views/projects";
 import { startsLater } from "@web/views/start";
@@ -247,6 +248,8 @@ function Editor({ task, onClose }: { task: Task; onClose: () => void }) {
         </div>
 
         <Subtasks task={task} />
+
+        <TimeSection task={task} />
       </div>
       <div className="flex items-center justify-between border-t border-line px-4 py-3">
         <span className="text-xs text-faint">

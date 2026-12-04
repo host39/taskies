@@ -138,7 +138,6 @@ describe("IndexedDB migrations", () => {
 
     const upgraded = await IndexedDbStore.open(name);
     opened.push(upgraded);
-    expect(VERSION).toBe(4);
     let snapshot = await upgraded.load();
     expect(snapshot.tasks.map((row) => row.id)).toEqual(["old"]);
     expect(snapshot.settings).toEqual([]);
@@ -148,5 +147,53 @@ describe("IndexedDB migrations", () => {
     expect(snapshot.settings).toEqual([settings]);
     // Older project rows load without defaults.
     expect(snapshot.projects[0]?.defaults ?? null).toBeNull();
+  });
+
+  test("version 4 data gains the time entries store in version 5", async () => {
+    const { openDB } = await import("idb");
+    const name = `test-${++counter}`;
+    // Build a version 4 database by hand, as the fourth release left it.
+    const v4 = await openDB(name, 4, {
+      upgrade(database) {
+        database.createObjectStore("projects", { keyPath: "id" }).createIndex("order", "order");
+        const tasks = database.createObjectStore("tasks", { keyPath: "id" });
+        tasks.createIndex("projectId", "projectId");
+        tasks.createIndex("dueDate", "due.date");
+        tasks.createIndex("completedAt", "completedAt");
+        tasks.createIndex("parentId", "parentId");
+        database
+          .createObjectStore("sections", { keyPath: "id" })
+          .createIndex("projectId", "projectId");
+        database.createObjectStore("labels", { keyPath: "id" }).createIndex("name", "name");
+        database.createObjectStore("filters", { keyPath: "id" }).createIndex("order", "order");
+        database.createObjectStore("views", { keyPath: "id" });
+        database.createObjectStore("settings", { keyPath: "id" });
+      },
+    });
+    await v4.put("tasks", task("old"));
+    await v4.put("settings", { id: "settings", order: 0, defaults: {} });
+    v4.close();
+
+    const upgraded = await IndexedDbStore.open(name);
+    opened.push(upgraded);
+    expect(VERSION).toBe(5);
+    let snapshot = await upgraded.load();
+    expect(snapshot.tasks.map((row) => row.id)).toEqual(["old"]);
+    expect(snapshot.settings).toHaveLength(1);
+    expect(snapshot.timeEntries).toEqual([]);
+    const running = {
+      id: "e1",
+      taskId: "old",
+      startedAt: 1_000,
+      endedAt: null,
+      pausedAt: null,
+      pausedMs: 0,
+      note: "",
+      createdAt: 1_000,
+      updatedAt: 1_000,
+    };
+    await upgraded.write({ timeEntries: { put: [running] } });
+    snapshot = await upgraded.load();
+    expect(snapshot.timeEntries).toEqual([running]);
   });
 });

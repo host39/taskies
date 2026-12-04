@@ -5,6 +5,7 @@ import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { useUi } from "@web/components/Shell/ui";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
 import { TaskMeta } from "@web/components/TaskRow/TaskRow";
+import { timerItems } from "@web/components/Time/timerItems";
 import { dueTone } from "@web/views/select";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type KeyboardEvent, memo } from "react";
@@ -73,6 +74,7 @@ export const BoardCard = memo(function BoardCard({
       disabled: last,
       onSelect: () => onShift(task.id, column, 1),
     },
+    ...timerItems(workspace, run, task.id),
     {
       label: "Delete",
       icon: LuTrash2,

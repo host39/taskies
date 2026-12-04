@@ -4,10 +4,11 @@ import type { Project } from "./Project";
 import type { SavedFilter } from "./SavedFilter";
 import type { Section } from "./Section";
 import type { Task } from "./Task";
+import type { TimeEntry } from "./TimeEntry";
 import type { ViewSetting } from "./ViewSetting";
 
 /**
  * Everything a backup holds (`data.json`), one list per collection. Collections this
  * version does not know are kept in `other` and still exported and imported.
  */
-export type Data = { projects: Array<Project>, sections: Array<Section>, labels: Array<Label>, tasks: Array<Task>, filters: Array<SavedFilter>, views: Array<ViewSetting>, };
+export type Data = { projects: Array<Project>, sections: Array<Section>, labels: Array<Label>, tasks: Array<Task>, filters: Array<SavedFilter>, views: Array<ViewSetting>, timeEntries: Array<TimeEntry>, };

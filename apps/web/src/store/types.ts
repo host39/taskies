@@ -8,6 +8,7 @@ import type {
   Section,
   Task,
   TaskDefaults,
+  TimeEntry,
   ViewOptions,
 } from "@taskies/wasm";
 
@@ -19,9 +20,15 @@ export const SETTINGS = "settings";
 
 /**
  * App settings: one row, id `settings`. `defaults` are the global task defaults (#8); absent
- * fields mean the app's own. Per-project defaults live on each project.
+ * fields mean the app's own. Per-project defaults live on each project. `parallelTimers` lets
+ * several time tracking timers run at once (#17); absent means one at a time.
  */
-export type Settings = { id: string; order: number; defaults: TaskDefaults };
+export type Settings = {
+  id: string;
+  order: number;
+  defaults: TaskDefaults;
+  parallelTimers?: boolean;
+};
 
 /** Everything the UI holds in memory, one list per kind. */
 export type Snapshot = {
@@ -32,6 +39,7 @@ export type Snapshot = {
   filters: SavedFilter[];
   views: ViewSetting[];
   settings: Settings[];
+  timeEntries: TimeEntry[];
 };
 
 export type Kind = keyof Snapshot;
@@ -44,6 +52,7 @@ export const KINDS: Kind[] = [
   "filters",
   "views",
   "settings",
+  "timeEntries",
 ];
 
 /** What a change does to one kind: rows to store (insert or replace) and ids to delete. */
@@ -70,6 +79,7 @@ export function emptySnapshot(): Snapshot {
     filters: [],
     views: [],
     settings: [],
+    timeEntries: [],
   };
 }
 

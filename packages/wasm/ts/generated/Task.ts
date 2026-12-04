@@ -43,6 +43,10 @@ reminders?: Array<Reminder>,
  */
 reminderMode?: ReminderMode, 
 /**
+ * How long the task should take, in minutes (time tracking, #17); absent when not set.
+ */
+estimateMinutes?: number, 
+/**
  * When the task was completed; absent while it is open.
  */
 completedAt: number | null, 

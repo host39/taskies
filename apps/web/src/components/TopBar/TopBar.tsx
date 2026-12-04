@@ -1,5 +1,6 @@
 import { SearchBox } from "@web/components/Search/SearchBox";
 import { ThemeSwitcher } from "@web/components/ThemeSwitcher/ThemeSwitcher";
+import { TimerPill } from "@web/components/Time/TimerPill";
 import path from "@web/routes/path";
 import type { Ref } from "react";
 import { LuKeyboard, LuPanelLeft, LuPlus, LuSettings } from "react-icons/lu";
@@ -30,6 +31,7 @@ export function TopBar({ sidebarOpen, onToggleSidebar, onQuickAdd, onHelp, searc
       <div className="flex min-w-0 flex-1 justify-center px-1">
         <SearchBox ref={search} />
       </div>
+      <TimerPill />
       <button
         type="button"
         className="icon-button"

@@ -359,6 +359,21 @@ body {
     @apply rounded px-2.5 py-1 text-xs font-semibold text-muted transition-colors hover:text-fg aria-pressed:bg-raised aria-pressed:text-fg aria-pressed:shadow-sm;
   }
 
+  /* The running timer in the top bar (#17). */
+  .timer-pill {
+    @apply flex min-w-0 shrink items-center gap-1.5 rounded-full border border-line bg-raised py-0.5 pr-1 pl-2.5 text-sm text-fg;
+  }
+
+  /* A round icon button inside the timer pill. */
+  .timer-button {
+    @apply inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg;
+  }
+
+  /* One cell of a time report's per-day bar. */
+  .time-bar {
+    @apply h-1.5 rounded-full bg-accent;
+  }
+
   /* The task panel slides in at the right edge, full height; it fills the screen on phones. */
   .detail-sheet {
     @apply mt-0 mr-0 mb-0 ml-auto h-dvh max-h-none w-[min(30rem,100vw)] max-w-none rounded-none border-y-0 border-r-0;

@@ -1,0 +1,284 @@
+import {
+  entryDuration,
+  type TimeGroup,
+  type TimePeriod,
+  timeCsv,
+  timePeriod,
+  timeSummary,
+} from "@taskies/wasm";
+import { download } from "@web/components/Backup/backup";
+import { PageTitle } from "@web/components/Layout/PageTitle";
+import { useUi } from "@web/components/Shell/ui";
+import { useNow } from "@web/components/Time/useNow";
+import { EmptyState } from "@web/components/View/EmptyState";
+import { ViewHeader } from "@web/components/View/ViewHeader";
+import { WEEK_START } from "@web/views/calendar";
+import { addDays, shortDate, utcOffset } from "@web/views/dates";
+import {
+  clockLabel,
+  csvName,
+  GROUPS,
+  hoursLabel,
+  PERIODS,
+  rangeTitle,
+  shift,
+  spentLabel,
+} from "@web/views/time";
+import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
+import { useMemo, useState } from "react";
+import {
+  LuChevronLeft,
+  LuChevronRight,
+  LuDownload,
+  LuPause,
+  LuPlay,
+  LuSquare,
+} from "react-icons/lu";
+
+/** Time reports (#17): a day, week or month, by task, project or label, with a CSV download. */
+export default function TimePage() {
+  const { tasks, projects, labels, timeEntries } = useWorkspaceState();
+  const { today } = useUi();
+  const [period, setPeriod] = useState<TimePeriod>("week");
+  const [by, setBy] = useState<TimeGroup>("task");
+  const [anchor, setAnchor] = useState(today);
+  const timers = timeEntries.filter((entry) => entry.endedAt === null);
+  const now = useNow(timers.some((entry) => entry.pausedAt === null));
+  // Reports move on with running timers once a minute; the timers themselves tick each second.
+  const minute = Math.floor(now / 60_000) * 60_000;
+
+  const range = useMemo(() => timePeriod(period, anchor, WEEK_START), [period, anchor]);
+  const scope = useMemo(
+    () => ({ ...range, offsetMinutes: utcOffset(new Date(minute)), now: minute }),
+    [range, minute]
+  );
+  const summary = useMemo(
+    () => timeSummary(tasks, timeEntries, by, scope),
+    [tasks, timeEntries, by, scope]
+  );
+
+  const name = (key: string): string => {
+    if (by === "task") return tasks.find((task) => task.id === key)?.title ?? "Deleted task";
+    if (by === "project") {
+      const project = projects.find((item) => item.id === key);
+      return project ? project.name : "Deleted project";
+    }
+    if (!key) return "No label";
+    return labels.find((label) => label.id === key)?.name ?? "Deleted label";
+  };
+
+  const exportCsv = () => {
+    const text = timeCsv({ tasks, projects, labels, timeEntries }, { ...scope, now: Date.now() });
+    // A byte order mark lets spreadsheet apps read the file as UTF-8.
+    download(new TextEncoder().encode(`﻿${text}`), csvName(range.from, range.to), "text/csv");
+  };
+
+  const max = Math.max(1, ...summary.days);
+  const groupLabel = GROUPS.find((item) => item.value === by)?.label ?? "Task";
+
+  return (
+    <div className="pb-16">
+      <PageTitle page="Time" />
+      <ViewHeader
+        title="Time"
+        subtitle={rangeTitle(period, anchor, range, today)}
+        actions={
+          <button type="button" className="header-button" onClick={exportCsv}>
+            <LuDownload aria-hidden size={14} />
+            Download CSV
+          </button>
+        }
+      />
+      {timers.length > 0 && <Running now={now} />}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={`Previous ${period}`}
+            onClick={() => setAnchor(shift(period, anchor, -1))}
+          >
+            <LuChevronLeft aria-hidden size={18} />
+          </button>
+          <button
+            type="button"
+            className="secondary-button py-1 text-xs"
+            onClick={() => setAnchor(today)}
+          >
+            Today
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={`Next ${period}`}
+            onClick={() => setAnchor(shift(period, anchor, 1))}
+          >
+            <LuChevronRight aria-hidden size={18} />
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <fieldset className="flex rounded-md bg-hover p-0.5">
+            <legend className="sr-only">Period</legend>
+            {PERIODS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                className="segment"
+                aria-pressed={period === item.value}
+                onClick={() => setPeriod(item.value)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </fieldset>
+          <fieldset className="flex rounded-md bg-hover p-0.5">
+            <legend className="sr-only">Group by</legend>
+            {GROUPS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                className="segment"
+                aria-pressed={by === item.value}
+                onClick={() => setBy(item.value)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </fieldset>
+        </div>
+      </div>
+
+      <p className="mb-3 text-sm text-fg">
+        <span className="font-semibold">{spentLabel(summary.total)}</span>
+        <span className="text-muted"> logged ({hoursLabel(summary.total)} h)</span>
+      </p>
+
+      {summary.days.length > 1 && (
+        <ol aria-label="Time per day" className="mb-6 flex items-end gap-1">
+          {summary.days.map((time, index) => {
+            const date = addDays(range.from, index);
+            return (
+              <li key={date} className="flex min-w-0 flex-1 flex-col items-center gap-1">
+                <span className="flex h-16 w-full items-end">
+                  <span
+                    className="time-bar w-full"
+                    style={{ height: `${Math.max(time > 0 ? 6 : 0, (time / max) * 100)}%` }}
+                  />
+                </span>
+                <span className="sr-only">
+                  {shortDate(date, today)}: {spentLabel(time)}
+                </span>
+                {summary.days.length <= 7 && (
+                  <span aria-hidden className="text-[11px] text-muted">
+                    {shortDate(date, today).slice(0, 3)}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      {summary.rows.length === 0 ? (
+        <EmptyState title="No time logged">
+          Start a timer on a task, or add time by hand in its details.
+        </EmptyState>
+      ) : (
+        <table className="w-full text-sm">
+          <caption className="sr-only">Time by {groupLabel.toLowerCase()}</caption>
+          <thead>
+            <tr className="border-b border-line text-left text-xs text-muted">
+              <th scope="col" className="py-2 font-semibold">
+                {groupLabel}
+              </th>
+              <th scope="col" className="py-2 text-right font-semibold">
+                Time
+              </th>
+              <th scope="col" className="py-2 pl-3 text-right font-semibold">
+                Hours
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {summary.rows.map((row) => (
+              <tr key={row.key} className="border-b border-line">
+                <th scope="row" className="max-w-0 truncate py-2 text-left font-normal text-fg">
+                  {name(row.key)}
+                </th>
+                <td className="py-2 text-right tabular-nums">{spentLabel(row.total)}</td>
+                <td className="py-2 pl-3 text-right text-muted tabular-nums">
+                  {hoursLabel(row.total)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {by === "label" && summary.rows.length > 0 && (
+        <p className="mt-2 text-xs text-faint">
+          A task with several labels counts under each of them.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Every running timer, with pause or resume and stop (more than one with parallel timers). */
+function Running({ now }: { now: number }) {
+  const workspace = useWorkspace();
+  const { tasks, timeEntries } = useWorkspaceState();
+  const { run, openTask } = useUi();
+  const timers = timeEntries.filter((entry) => entry.endedAt === null);
+  return (
+    <section aria-labelledby="running-timers" className="mb-6">
+      <h2 id="running-timers" className="section-heading">
+        Running
+      </h2>
+      <ul>
+        {timers.map((entry) => {
+          const task = tasks.find((item) => item.id === entry.taskId);
+          const paused = entry.pausedAt !== null;
+          return (
+            <li
+              key={entry.id}
+              className="flex items-center gap-2 border-b border-line py-2 text-sm"
+            >
+              <button
+                type="button"
+                className="min-w-0 flex-1 truncate rounded-sm text-left"
+                disabled={!task}
+                onClick={() => task && openTask(task.id)}
+              >
+                {task?.title ?? "Deleted task"}
+              </button>
+              <span className="font-mono text-xs tabular-nums text-muted">
+                {paused ? "Paused " : ""}
+                {clockLabel(entryDuration(entry, now))}
+              </span>
+              <button
+                type="button"
+                className="icon-button size-7"
+                aria-label={`${paused ? "Resume" : "Pause"} timer on ${task?.title ?? "deleted task"}`}
+                onClick={() =>
+                  run(() =>
+                    paused ? workspace.resumeTimer(entry.id) : workspace.pauseTimer(entry.id)
+                  )
+                }
+              >
+                {paused ? <LuPlay aria-hidden size={14} /> : <LuPause aria-hidden size={14} />}
+              </button>
+              <button
+                type="button"
+                className="icon-button size-7"
+                aria-label={`Stop timer on ${task?.title ?? "deleted task"}`}
+                onClick={() => run(() => workspace.stopTimer(entry.id))}
+              >
+                <LuSquare aria-hidden size={13} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

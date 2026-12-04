@@ -74,8 +74,9 @@ pub fn file_name(date: Date, encrypted: bool) -> String {
 }
 
 /// The part of `data` that belongs to `projects`: those projects and their sub-projects, their
-/// sections and tasks, the labels those tasks use, and the view options of all of them. Saved
-/// filters and collections this version does not know are left out.
+/// sections and tasks, the time entries of those tasks, the labels those tasks use, and the
+/// view options of all of them. Saved filters and collections this version does not know are
+/// left out.
 pub fn select(data: &Data, projects: &[String]) -> Data {
     let mut chosen: HashSet<&str> = projects.iter().map(String::as_str).collect();
     loop {
@@ -97,6 +98,13 @@ pub fn select(data: &Data, projects: &[String]) -> Data {
         .tasks
         .iter()
         .filter(|task| chosen.contains(task.project_id.as_str()))
+        .cloned()
+        .collect();
+    let picked: HashSet<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
+    let time_entries: Vec<_> = data
+        .time_entries
+        .iter()
+        .filter(|entry| picked.contains(entry.task_id.as_str()))
         .cloned()
         .collect();
     let used: HashSet<&str> = tasks
@@ -135,6 +143,7 @@ pub fn select(data: &Data, projects: &[String]) -> Data {
             .collect(),
         labels,
         tasks,
+        time_entries,
         ..Data::default()
     }
 }

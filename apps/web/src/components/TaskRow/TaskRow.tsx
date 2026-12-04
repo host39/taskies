@@ -7,6 +7,8 @@ import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
 import { useCompact } from "@web/components/TaskRow/density";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
+import { SpentMark, useSpentShown } from "@web/components/Time/SpentMark";
+import { timerItems } from "@web/components/Time/timerItems";
 import { colorHex } from "@web/views/colors";
 import { dueLabel, shortDate } from "@web/views/dates";
 import { dragId } from "@web/views/drag";
@@ -205,7 +207,7 @@ function Row({
       remove: () => run(() => workspace.setRecurrence(task.id, null)),
     })
   );
-  items.push({
+  items.push(...timerItems(workspace, run, task.id), {
     label: "Delete",
     icon: LuTrash2,
     danger: true,
@@ -299,7 +301,9 @@ export function TaskMeta({
   const steps = progress(tasks, task.id);
   const chips = pickLabels(labels, task.labels);
   const later = startsLater(task, today);
-  if (!(steps.total > 0 || task.due || chips.length > 0 || project || parent || later)) {
+  const timed = useSpentShown(task);
+  const parts = [steps.total > 0, task.due, chips.length > 0, project, parent, later, timed];
+  if (!parts.some(Boolean)) {
     return null;
   }
   return (
@@ -328,6 +332,7 @@ export function TaskMeta({
           Starts {shortDate(task.start.date, today)}
         </span>
       )}
+      {timed && <SpentMark task={task} />}
       {chips.map((label) => (
         <span key={label.id} className="inline-flex items-center gap-1 text-muted">
           <LuTag aria-hidden size={12} style={{ color: colorHex(label.color) }} />

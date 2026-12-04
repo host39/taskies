@@ -23,11 +23,22 @@ export function useLists(
       sections: state.sections,
       labels: state.labels,
       tasks: tasks ?? state.tasks,
+      timeEntries: state.timeEntries,
     };
     return runFilter(
       withCompleted(filters, options.showCompleted),
       data,
       runOptions(today, options)
     );
-  }, [filters, options, tasks, state.projects, state.sections, state.labels, state.tasks, today]);
+  }, [
+    filters,
+    options,
+    tasks,
+    state.projects,
+    state.sections,
+    state.labels,
+    state.tasks,
+    state.timeEntries,
+    today,
+  ]);
 }

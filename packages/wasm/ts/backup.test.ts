@@ -49,6 +49,19 @@ function sample(): BackupData {
       },
     ],
     settings: [{ id: "theme", value: "dark", updatedAt: NOW }],
+    timeEntries: [
+      {
+        id: "spent",
+        taskId: "rent",
+        startedAt: NOW - 600_000,
+        endedAt: NOW,
+        pausedAt: null,
+        pausedMs: 60_000,
+        note: "Bank",
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+    ],
   };
 }
 
@@ -59,6 +72,7 @@ const empty: BackupData = {
   tasks: [],
   filters: [],
   views: [],
+  timeEntries: [],
 };
 
 describe("backup in WebAssembly", () => {

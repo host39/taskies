@@ -14,6 +14,7 @@ import type { DateRange } from "#generated/DateRange";
 import type { DateRef } from "#generated/DateRef";
 import type { Due } from "#generated/Due";
 import type { DueDefault } from "#generated/DueDefault";
+import type { EntryPatch } from "#generated/EntryPatch";
 import type { Filter } from "#generated/Filter";
 import type { FilterInput } from "#generated/FilterInput";
 import type { Group } from "#generated/Group";
@@ -22,6 +23,7 @@ import type { Label } from "#generated/Label";
 import type { Layers } from "#generated/Layers";
 import type { Layout } from "#generated/Layout";
 import type { Move } from "#generated/Move";
+import type { NewEntry } from "#generated/NewEntry";
 import type { NewLabel } from "#generated/NewLabel";
 import type { NewProject } from "#generated/NewProject";
 import type { NewSection } from "#generated/NewSection";
@@ -45,6 +47,12 @@ import type { Task } from "#generated/Task";
 import type { TaskDefaults } from "#generated/TaskDefaults";
 import type { TaskPatch } from "#generated/TaskPatch";
 import type { TimeDefault } from "#generated/TimeDefault";
+import type { TimeEntry } from "#generated/TimeEntry";
+import type { TimeGroup } from "#generated/TimeGroup";
+import type { TimePeriod } from "#generated/TimePeriod";
+import type { TimeRow } from "#generated/TimeRow";
+import type { TimeSummary } from "#generated/TimeSummary";
+import type { TimeTotal } from "#generated/TimeTotal";
 import type { Token } from "#generated/Token";
 import type { TokenKind } from "#generated/TokenKind";
 import type { Typed } from "#generated/Typed";
@@ -66,6 +74,7 @@ export type {
   DateRef,
   Due,
   DueDefault,
+  EntryPatch,
   Filter,
   FilterInput,
   Group,
@@ -74,6 +83,7 @@ export type {
   Layers,
   Layout,
   Move,
+  NewEntry,
   NewLabel,
   NewProject,
   NewSection,
@@ -97,6 +107,12 @@ export type {
   TaskDefaults,
   TaskPatch,
   TimeDefault,
+  TimeEntry,
+  TimeGroup,
+  TimePeriod,
+  TimeRow,
+  TimeSummary,
+  TimeTotal,
   Token,
   TokenKind,
   Typed,
@@ -320,6 +336,8 @@ export interface FilterData {
   sections: Section[];
   labels: Label[];
   tasks: Task[];
+  /** For `spent over:`, `over estimate` and sorting by time spent. */
+  timeEntries?: TimeEntry[];
 }
 
 /** The user's clock, and how to sort and group the matches. */
@@ -332,6 +350,8 @@ export interface FilterOptions {
   offsetMinutes: number;
   sort?: Sort[];
   group?: GroupBy;
+  /** The current time in milliseconds, for running timers in `spent` filters and sorts. */
+  instant?: number;
 }
 
 /** A filter query that does not parse. `start` and `end` are string indexes into the query. */
@@ -496,4 +516,105 @@ export function boardPrefill(
   scope: BoardScope
 ): Context {
   return wasm.boardPrefill(by, key, projectId, defined(scope));
+}
+
+/**
+ * Starts a timer on a task: a paused one resumes, a running one carries on, and unless
+ * `parallel` every other running timer stops. Returns every entry it changed or created.
+ */
+export function startTimer(
+  entries: TimeEntry[],
+  taskId: string,
+  id: string,
+  now: number,
+  parallel: boolean
+): TimeEntry[] {
+  return wasm.startTimer(entries, taskId, id, now, parallel);
+}
+
+export function pauseTimer(entry: TimeEntry, now: number): TimeEntry {
+  return wasm.pauseTimer(entry, now);
+}
+
+/** Resumes a paused timer; unless `parallel` every other running timer stops. */
+export function resumeTimer(
+  entries: TimeEntry[],
+  id: string,
+  now: number,
+  parallel: boolean
+): TimeEntry[] {
+  return wasm.resumeTimer(entries, id, now, parallel);
+}
+
+/** Stops a running (or paused) timer at `now`. */
+export function stopTimer(entry: TimeEntry, now: number): TimeEntry {
+  return wasm.stopTimer(entry, now);
+}
+
+/** A time entry added by hand; throws the domain's message when it makes no sense. */
+export function createEntry(input: NewEntry, id: string, now: number): TimeEntry {
+  return wasm.createEntry(defined(input), id, now);
+}
+
+export function updateEntry(entry: TimeEntry, patch: EntryPatch, now: number): TimeEntry {
+  return wasm.updateEntry(entry, defined(patch), now);
+}
+
+/** Milliseconds worked on an entry, up to `now` while it runs, less paused time. */
+export function entryDuration(entry: TimeEntry, now: number): number {
+  return wasm.entryDuration(entry, now);
+}
+
+/** Time per task id (own, and with subtasks rolled in), for tasks with time logged. */
+export function timeTotals(
+  tasks: Task[],
+  entries: TimeEntry[],
+  now: number
+): Record<string, TimeTotal> {
+  return wasm.timeTotals(tasks, entries, now);
+}
+
+/** The day, week (from `weekStart`, 1 Monday to 7 Sunday) or month around `date`. */
+export function timePeriod(period: TimePeriod, date: string, weekStart = 1): DateRange {
+  return wasm.timePeriod(period, date, weekStart);
+}
+
+/** What a time report or CSV export covers. */
+export interface TimeScope {
+  /** `YYYY-MM-DD`. */
+  from: string;
+  /** `YYYY-MM-DD`. */
+  to: string;
+  /** Offset from UTC in minutes. */
+  offsetMinutes: number;
+  /** The current time in milliseconds, for running timers. */
+  now: number;
+}
+
+/** Time logged over a range of local dates, grouped by task, project or label. */
+export function timeSummary(
+  tasks: Task[],
+  entries: TimeEntry[],
+  by: TimeGroup,
+  scope: TimeScope
+): TimeSummary {
+  return wasm.timeSummary(tasks, entries, by, scope);
+}
+
+/** Everything the CSV export names. */
+export interface TimeData {
+  projects: Project[];
+  labels: Label[];
+  tasks: Task[];
+  timeEntries: TimeEntry[];
+}
+
+/** The entries overlapping the range as CSV (RFC 4180, CRLF line ends, a header row). */
+export function timeCsv(data: TimeData, scope: TimeScope): string {
+  return wasm.timeCsv(data, scope);
+}
+
+/** Minutes in a typed duration (`45m`, `1h 30m`, `1:30`, `90`); throws when unreadable. */
+export function parseDuration(text: string): number {
+  return wasm.parseDuration(text);
 }

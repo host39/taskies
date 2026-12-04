@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::filter::ast::{DateRef, Filter};
+use crate::time::parse_duration;
 
 /// The most days `next N days`, `N days` and `+N days` may name (about 27 years).
 pub const MAX_DAYS: u32 = 10_000;
@@ -270,6 +271,7 @@ fn keyword(text: &[Spanned]) -> Result<Filter, FilterError> {
         let head_end = text[colon].1 + 1;
         let tail = trim(&text[colon + 1..]);
         let date = |make: fn(DateRef) -> Filter| date_ref(tail, &head, start, head_end).map(make);
+        let minutes = |make: fn(u32) -> Filter| duration(tail, &head, start, head_end).map(make);
         return match head.as_str() {
             "due" => date(|date| Filter::Due { date }),
             "due before" => date(|date| Filter::DueBefore { date }),
@@ -278,6 +280,10 @@ fn keyword(text: &[Spanned]) -> Result<Filter, FilterError> {
             "created after" => date(|date| Filter::CreatedAfter { date }),
             "modified before" => date(|date| Filter::ModifiedBefore { date }),
             "modified after" => date(|date| Filter::ModifiedAfter { date }),
+            "spent over" => minutes(|minutes| Filter::SpentOver { minutes }),
+            "spent under" => minutes(|minutes| Filter::SpentUnder { minutes }),
+            "estimate over" => minutes(|minutes| Filter::EstimateOver { minutes }),
+            "estimate under" => minutes(|minutes| Filter::EstimateUnder { minutes }),
             "search" if tail.is_empty() => Err(FilterError::new(
                 "Expected words after search:",
                 start,
@@ -312,6 +318,9 @@ fn keyword(text: &[Spanned]) -> Result<Filter, FilterError> {
         "completed" => Filter::Completed,
         "open" => Filter::Open,
         "recurring" => Filter::Recurring,
+        "has estimate" => Filter::HasEstimate,
+        "no estimate" => Filter::NoEstimate,
+        "over estimate" => Filter::OverEstimate,
         _ => return wordy(&phrase, text, start, end),
     };
     Ok(filter)
@@ -354,6 +363,29 @@ fn wordy(phrase: &str, text: &[Spanned], start: usize, end: usize) -> Result<Fil
         start,
         end,
     ))
+}
+
+fn duration(
+    tail: &[Spanned],
+    keyword: &str,
+    start: usize,
+    head_end: usize,
+) -> Result<u32, FilterError> {
+    if tail.is_empty() {
+        return Err(FilterError::new(
+            format!("Expected a duration after {keyword}:"),
+            start,
+            head_end,
+        ));
+    }
+    let (tail_start, tail_end) = span(tail);
+    parse_duration(&plain(tail)).map_err(|_| {
+        FilterError::new(
+            format!("Expected a duration like 30m or 1h 30m after {keyword}:"),
+            tail_start,
+            tail_end,
+        )
+    })
 }
 
 fn date_ref(

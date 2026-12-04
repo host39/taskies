@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use jiff::civil::{date, time};
 use serde_json::json;
 use taskies_domain::{
-    Due, Label, Project, Recurrence, ReminderMode, SavedFilter, Section, Task, Timestamp,
-    ViewOptions,
+    Due, Label, Project, Recurrence, ReminderMode, SavedFilter, Section, Task, TimeEntry,
+    Timestamp, ViewOptions,
 };
 
 use crate::archive::{self, Entry};
@@ -48,6 +48,7 @@ fn task(id: &str, project: &str, title: &str) -> Task {
         labels: Vec::new(),
         reminders: Vec::new(),
         reminder_mode: ReminderMode::default(),
+        estimate_minutes: None,
         completed_at: None,
         order: 1.0,
         created_at: NOW,
@@ -547,6 +548,71 @@ fn selected_projects_bring_what_they_use() {
     let backup = open(&export(&sample(), &[], &options).expect("exports"), None).expect("opens");
     assert_eq!(backup.data.tasks.len(), 1);
     assert_eq!(backup.manifest.projects, Some(vec!["work".to_owned()]));
+}
+
+/// The sample with time entries: a finished one with a pause and a note, and a running timer.
+fn timed() -> Data {
+    let mut data = sample();
+    data.time_entries = vec![
+        TimeEntry {
+            id: "t1".to_owned(),
+            task_id: "rent".to_owned(),
+            started_at: NOW - 3_600_000,
+            ended_at: Some(NOW - 1_800_000),
+            paused_at: None,
+            paused_ms: 300_000,
+            note: "Bank, then post".to_owned(),
+            created_at: NOW - 3_600_000,
+            updated_at: NOW - 1_800_000,
+        },
+        TimeEntry {
+            id: "t2".to_owned(),
+            task_id: "report".to_owned(),
+            started_at: NOW - 600_000,
+            ended_at: None,
+            paused_at: Some(NOW - 60_000),
+            paused_ms: 0,
+            note: String::new(),
+            created_at: NOW - 600_000,
+            updated_at: NOW - 60_000,
+        },
+    ];
+    data
+}
+
+#[test]
+fn time_entries_round_trip() {
+    let data = timed();
+    let bytes = export(&data, &[], &options()).expect("exports");
+    let backup = open(&bytes, None).expect("opens");
+    assert_eq!(backup.data.time_entries, data.time_entries);
+    assert_eq!(backup.data, data);
+    assert_eq!(backup.manifest.counts["timeEntries"], 2);
+    let text = String::from_utf8(data_json(&data).expect("json")).expect("utf-8");
+    assert!(text.contains("\"timeEntries\": ["), "camelCase collection");
+    assert!(
+        text.contains("\"startedAt\": \"2026-12-04T08:30:00Z\""),
+        "ISO 8601"
+    );
+    assert!(text.contains("\"endedAt\": null"), "a running timer");
+
+    // Replacing an empty store brings them back; merging the same data changes nothing.
+    let plan = plan(&backup.data, &Data::default(), &import(Mode::Replace));
+    assert_eq!(plan.change.time_entries.put.len(), 2);
+    let again = crate::plan(&backup.data, &data, &import(Mode::Merge));
+    assert!(again.change.time_entries.is_empty());
+    assert_eq!(again.report.collections["timeEntries"].skipped, 2);
+}
+
+#[test]
+fn selected_projects_bring_their_time_entries() {
+    let selected = select(&timed(), &["home".to_owned()]);
+    let ids: Vec<&str> = selected
+        .time_entries
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
+    assert_eq!(ids, ["t1"]);
 }
 
 #[test]
