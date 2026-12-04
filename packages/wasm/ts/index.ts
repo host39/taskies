@@ -2,6 +2,8 @@
 // before any other function (the web app does it at startup); every function after that is
 // synchronous.
 
+import type { Account } from "#generated/Account";
+import type { AccountKind } from "#generated/AccountKind";
 import type { BoardOptions } from "#generated/BoardOptions";
 import type { CalendarDay } from "#generated/CalendarDay";
 import type { CalendarEntry } from "#generated/CalendarEntry";
@@ -22,7 +24,10 @@ import type { GroupBy } from "#generated/GroupBy";
 import type { Label } from "#generated/Label";
 import type { Layers } from "#generated/Layers";
 import type { Layout } from "#generated/Layout";
+import type { Member } from "#generated/Member";
+import type { Members } from "#generated/Members";
 import type { Move } from "#generated/Move";
+import type { NewAccount } from "#generated/NewAccount";
 import type { NewEntry } from "#generated/NewEntry";
 import type { NewLabel } from "#generated/NewLabel";
 import type { NewProject } from "#generated/NewProject";
@@ -33,6 +38,7 @@ import type { Preset } from "#generated/Preset";
 import type { Project } from "#generated/Project";
 import type { ProjectPatch } from "#generated/ProjectPatch";
 import type { QuickAdd } from "#generated/QuickAdd";
+import type { RecordKind } from "#generated/RecordKind";
 import type { Recurrence } from "#generated/Recurrence";
 import type { Reminder } from "#generated/Reminder";
 import type { ReminderMode } from "#generated/ReminderMode";
@@ -45,6 +51,7 @@ import type { Span } from "#generated/Span";
 import type { StartDefault } from "#generated/StartDefault";
 import type { Task } from "#generated/Task";
 import type { TaskDefaults } from "#generated/TaskDefaults";
+import type { TaskLink } from "#generated/TaskLink";
 import type { TaskPatch } from "#generated/TaskPatch";
 import type { TimeDefault } from "#generated/TimeDefault";
 import type { TimeEntry } from "#generated/TimeEntry";
@@ -62,6 +69,8 @@ import type { WarningKind } from "#generated/WarningKind";
 import init, * as wasm from "#pkg/taskies_wasm.js";
 
 export type {
+  Account,
+  AccountKind,
   BoardOptions,
   CalendarDay,
   CalendarEntry,
@@ -82,7 +91,10 @@ export type {
   Label,
   Layers,
   Layout,
+  Member,
+  Members,
   Move,
+  NewAccount,
   NewEntry,
   NewLabel,
   NewProject,
@@ -93,6 +105,7 @@ export type {
   Project,
   ProjectPatch,
   QuickAdd,
+  RecordKind,
   Recurrence,
   Reminder,
   ReminderMode,
@@ -105,6 +118,7 @@ export type {
   StartDefault,
   Task,
   TaskDefaults,
+  TaskLink,
   TaskPatch,
   TimeDefault,
   TimeEntry,
@@ -617,4 +631,33 @@ export function timeCsv(data: TimeData, scope: TimeScope): string {
 /** Minutes in a typed duration (`45m`, `1h 30m`, `1:30`, `90`); throws when unreadable. */
 export function parseDuration(text: string): number {
   return wasm.parseDuration(text);
+}
+
+// Sync accounts and membership (`docs/sync.md`, "Accounts").
+
+/** Checks a new account's name, URL (https, or http on localhost) and CalDAV user name. */
+export function createAccount(input: NewAccount, id: string, now: number): Account {
+  return wasm.createAccount(defined(input), id, now);
+}
+
+/**
+ * The account each record belongs to (`null` for local), in order: projects, sections, tasks
+ * and time entries follow their top-level project; labels, filters, views and settings the
+ * home account. Records may be whole store rows.
+ */
+export function recordAccounts(records: Member[], members: Members): (string | null)[] {
+  return wasm.recordAccounts(records, defined(members));
+}
+
+/**
+ * Moves a top-level project and its sub-projects to an account, or makes them local with
+ * `null`. Returns the projects that changed.
+ */
+export function moveToAccount(
+  projects: Project[],
+  id: string,
+  account: string | null,
+  now: number
+): Project[] {
+  return wasm.moveToAccount(projects, id, account ?? undefined, now);
 }

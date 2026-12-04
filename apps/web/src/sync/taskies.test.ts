@@ -1,0 +1,197 @@
+import { beforeAll, describe, expect, test } from "@rstest/core";
+import type { Account } from "@taskies/wasm";
+import { emptySnapshot, syncKey } from "@web/store/types";
+import { same, TaskiesAdapter } from "@web/sync/taskies";
+import { type Outgoing, type RunInput, SyncError } from "@web/sync/types";
+import { loadTestDomain } from "@web/testing/domain";
+
+beforeAll(loadTestDomain);
+
+const ACCOUNT: Account = {
+  id: "a1",
+  kind: "taskies",
+  name: "Server",
+  url: "https://tasks.example.com/",
+  username: "",
+  state: { cursor: 40 },
+  order: 0,
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+type Call = { url: string; init: RequestInit; body: { cursor?: number; push?: unknown[] } };
+
+/** A fetch that answers each call with the next response. */
+function server(...responses: (Response | Error)[]) {
+  const calls: Call[] = [];
+  const fetcher = async (url: string, init: RequestInit = {}) => {
+    calls.push({ url, init, body: JSON.parse(String(init.body)) });
+    const next = responses.shift();
+    if (!next || next instanceof Error) throw next ?? new Error("no response");
+    return next;
+  };
+  return { calls, adapter: new TaskiesAdapter(fetcher) };
+}
+
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", ...headers },
+  });
+}
+
+function sync(body: Partial<Record<string, unknown>> = {}): Response {
+  return json({ cursor: 40, accepted: [], rejected: [], pull: [], more: false, ...body });
+}
+
+function change(kind: "tasks" | "labels", id: string, data: object | null): Outgoing {
+  return {
+    entry: { id: syncKey("a1", kind, id), account: "a1", kind, record: id, version: 1 },
+    data: data ? { id, ...data } : null,
+  };
+}
+
+function input(changes: Outgoing[], meta: [string, number][] = []): RunInput {
+  return {
+    account: ACCOUNT,
+    secret: "tok",
+    changes,
+    meta: new Map(meta),
+    snapshot: emptySnapshot(),
+    now: 5_000,
+  };
+}
+
+describe("Taskies adapter", () => {
+  test("pushes with base seqs and stores accepted seqs", async () => {
+    const { calls, adapter } = server(
+      sync({ cursor: 41, accepted: [{ kind: "tasks", id: "t1", seq: 41 }] })
+    );
+    const output = await adapter.run(
+      input(
+        [change("tasks", "t1", { title: "A", updatedAt: 9 }), change("labels", "l1", null)],
+        [[syncKey("a1", "tasks", "t1"), 12]]
+      )
+    );
+    expect(calls[0]?.url).toBe("https://tasks.example.com/api/v1/sync");
+    expect(new Headers(calls[0]?.init.headers).get("authorization")).toBe("Bearer tok");
+    expect(calls[0]?.body).toEqual({
+      cursor: 40,
+      push: [
+        {
+          kind: "tasks",
+          id: "t1",
+          data: { id: "t1", title: "A", updatedAt: 9 },
+          updatedAt: 9,
+          base: 12,
+        },
+        { kind: "labels", id: "l1", data: null, updatedAt: 5_000, base: null },
+      ],
+    });
+    expect(output.state).toEqual({ cursor: 41 });
+    expect(output.done).toEqual([syncKey("a1", "tasks", "t1")]);
+    expect(output.meta).toEqual([{ id: syncKey("a1", "tasks", "t1"), seq: 41 }]);
+  });
+
+  test("a conflict stores the server's copy; an invalid change is dropped with a warning", async () => {
+    const current = { id: "t1", title: "Theirs", updatedAt: 20 };
+    const { adapter } = server(
+      sync({
+        rejected: [
+          {
+            kind: "tasks",
+            id: "t1",
+            reason: "conflict",
+            current: { data: current, seq: 39, updatedAt: 20 },
+          },
+          { kind: "labels", id: "l1", reason: "invalid", message: "name: must not be empty" },
+        ],
+      })
+    );
+    const output = await adapter.run(
+      input([change("tasks", "t1", { title: "Mine" }), change("labels", "l1", { name: "" })])
+    );
+    expect(output.remote.tasks?.put).toEqual([current]);
+    expect(output.meta).toEqual([{ id: syncKey("a1", "tasks", "t1"), seq: 39 }]);
+    expect(output.done.sort()).toEqual(
+      [syncKey("a1", "labels", "l1"), syncKey("a1", "tasks", "t1")].sort()
+    );
+    expect(output.warnings[0]).toContain("name: must not be empty");
+  });
+
+  test("pages while more is true; its own accepted records come back as no-ops", async () => {
+    const mine = { id: "t1", title: "Mine", updatedAt: 9 };
+    const { calls, adapter } = server(
+      sync({
+        cursor: 45,
+        accepted: [{ kind: "tasks", id: "t1", seq: 50 }],
+        pull: [
+          { kind: "projects", id: "p1", data: { id: "p1", name: "P" }, seq: 45, updatedAt: 1 },
+        ],
+        more: true,
+      }),
+      sync({
+        cursor: 50,
+        pull: [
+          { kind: "tasks", id: "t2", data: null, seq: 49, updatedAt: 2 },
+          {
+            kind: "tasks",
+            id: "t1",
+            data: { updatedAt: 9, title: "Mine", id: "t1" },
+            seq: 50,
+            updatedAt: 9,
+          },
+        ],
+      })
+    );
+    const output = await adapter.run(input([change("tasks", "t1", mine)]));
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.body).toEqual({ cursor: 45 });
+    expect(output.state).toEqual({ cursor: 50 });
+    expect(output.remote.projects?.put?.map((row) => row.id)).toEqual(["p1"]);
+    expect(output.remote.tasks).toEqual({ delete: ["t2"] });
+    expect(output.meta).toContainEqual({ id: syncKey("a1", "tasks", "t1"), seq: 50 });
+  });
+
+  test("batches pushes at 500", async () => {
+    const changes = Array.from({ length: 501 }, (_, index) =>
+      change("tasks", `t${index}`, { title: "x" })
+    );
+    const { calls, adapter } = server(sync(), sync());
+    await adapter.run(input(changes));
+    expect(calls.map((call) => call.body.push?.length)).toEqual([500, 1]);
+  });
+
+  test("a 401 signs the account out", async () => {
+    const { adapter } = server(json({ error: "Unauthorized", code: "UNAUTHORIZED" }, 401));
+    await expect(adapter.run(input([]))).rejects.toMatchObject({ status: "signedOut" });
+  });
+
+  test("a 429 waits as long as Retry-After says", async () => {
+    const { adapter } = server(
+      json({ error: "Too many requests", code: "RATE_LIMITED" }, 429, { "retry-after": "12" })
+    );
+    const error = await adapter.run(input([])).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(SyncError);
+    expect(error).toMatchObject({ status: "error", retryAfter: 12_000 });
+  });
+
+  test("an unreachable server is offline; without a token the account is signed out", async () => {
+    const { adapter } = server(new TypeError("Failed to fetch"));
+    await expect(adapter.run(input([]))).rejects.toMatchObject({ status: "offline" });
+    await expect(adapter.run({ ...input([]), secret: undefined })).rejects.toMatchObject({
+      status: "signedOut",
+    });
+  });
+
+  test("an unexpected answer is an error", async () => {
+    const { adapter } = server(json({ cursor: "x" }));
+    await expect(adapter.run(input([]))).rejects.toMatchObject({ status: "error" });
+  });
+
+  test("compares JSON regardless of key order", () => {
+    expect(same({ a: 1, b: [1, { c: 2 }] }, { b: [1, { c: 2 }], a: 1 })).toBe(true);
+    expect(same({ a: 1 }, { a: 2 })).toBe(false);
+    expect(same([1], { 0: 1 })).toBe(false);
+  });
+});

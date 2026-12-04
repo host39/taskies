@@ -13,6 +13,7 @@ pub mod filter;
 pub mod model;
 pub mod quickadd;
 pub mod recurrence;
+pub mod sync;
 pub mod time;
 pub mod tree;
 pub mod views;
@@ -23,8 +24,8 @@ pub use crate::commands::{
 pub use crate::defaults::TaskDefaults;
 pub use crate::error::DomainError;
 pub use crate::model::{
-    BoardOptions, Columns, Due, Label, Layout, Project, Recurrence, Reminder, ReminderMode,
-    SavedFilter, Section, Task, TimeEntry, Timestamp, ViewOptions,
+    Account, AccountKind, BoardOptions, Columns, Due, Label, Layout, Project, Recurrence, Reminder,
+    ReminderMode, SavedFilter, Section, Task, TimeEntry, Timestamp, ViewOptions,
 };
 pub use crate::recurrence::Preset;
 pub use crate::tree::{Completion, Placement};

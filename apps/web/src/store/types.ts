@@ -2,6 +2,7 @@
 // behind the same interface, and sync backends work against whichever store is local.
 
 import type {
+  Account,
   Label,
   Project,
   SavedFilter,
@@ -28,7 +29,17 @@ export type Settings = {
   order: number;
   defaults: TaskDefaults;
   parallelTimers?: boolean;
+  /**
+   * The Taskies account that labels, saved filters, view options and settings follow
+   * (`docs/sync.md`); absent keeps them local. Device-only: never pushed, kept on pulls.
+   */
+  homeAccount?: string;
+  /** The account new projects go to; absent makes them local. Device-only like `homeAccount`. */
+  defaultAccount?: string;
 };
+
+/** Settings fields that name accounts of this device: they never leave it. */
+export const DEVICE_SETTINGS = ["homeAccount", "defaultAccount"] as const;
 
 /** Everything the UI holds in memory, one list per kind. */
 export type Snapshot = {
@@ -61,11 +72,58 @@ export type Rows<T> = { put?: T[]; delete?: string[] };
 /** One atomic write: either every part is stored, or none is. */
 export type Change = { [K in Kind]?: Rows<Snapshot[K][number]> };
 
+/** A sync credential (Taskies session token, CalDAV password), keyed by account id. */
+export type Secret = { id: string; secret: string };
+
+/**
+ * A local change waiting for an account (`docs/sync.md`, "Client Engine"). `id` is
+ * `account|kind|record`; `version` grows on every write, so a run clears only the entries it
+ * pushed and keeps the ones changed again meanwhile.
+ */
+export type OutboxEntry = {
+  id: string;
+  account: string;
+  kind: Kind;
+  record: string;
+  version: number;
+};
+
+/** What an account last saw of a record: the Taskies API `seq` (`base` of the next push). */
+export type SyncMeta = { id: string; seq: number };
+
+/** Data that never leaves the device: not synced, not in backups. */
+export type Device = {
+  accounts: Account[];
+  secrets: Secret[];
+  outbox: OutboxEntry[];
+  meta: SyncMeta[];
+};
+
+export type DeviceKind = keyof Device;
+
+export const DEVICE_KINDS: DeviceKind[] = ["accounts", "secrets", "outbox", "meta"];
+
+export type DeviceChange = { [K in DeviceKind]?: Rows<Device[K][number]> };
+
+/** The outbox and meta key of a record in an account. */
+export function syncKey(account: string, kind: Kind, record: string): string {
+  return `${account}|${kind}|${record}`;
+}
+
+export function emptyDevice(): Device {
+  return { accounts: [], secrets: [], outbox: [], meta: [] };
+}
+
 export interface Store {
   /** Reads everything. Called once at startup. */
   load(): Promise<Snapshot>;
-  /** Applies a change in one transaction. Rejects, changing nothing, if any part fails. */
-  write(change: Change): Promise<void>;
+  /** Reads the device-only data (accounts, secrets, outbox, sync meta). */
+  loadDevice(): Promise<Device>;
+  /**
+   * Applies a change, and device data written with it (outbox entries), in one transaction.
+   * Rejects, changing nothing, if any part fails.
+   */
+  write(change: Change, device?: DeviceChange): Promise<void>;
   /** Releases the connection (tests and shutdown). */
   close(): void;
 }

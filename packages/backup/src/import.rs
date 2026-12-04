@@ -88,7 +88,7 @@ pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Backup, BackupError>
     json::upgrade(version, &mut manifest, &mut data)?;
     let manifest: Manifest = parse(manifest, MANIFEST_PATH)?;
     json::to_millis(&mut data)?;
-    let data: Data = parse(data, DATA_PATH)?;
+    let data = parse::<Data>(data, DATA_PATH)?.portable();
     for (name, rows) in &data.other {
         if !rows
             .iter()
@@ -174,7 +174,8 @@ fn adopt_inbox(backup: &mut Data, current: &Data) {
 /// Plans an import of `backup` into `current` as one change. Nothing is applied: the caller
 /// stores `change` in one transaction, so an import is all or nothing.
 pub fn plan(backup: &Data, current: &Data, options: &ImportOptions) -> Plan {
-    let mut backup = backup.clone();
+    let mut backup = backup.portable();
+    backup.keep_accounts(current);
     let mut warnings: Vec<String> = backup
         .dedupe()
         .into_iter()

@@ -19,6 +19,10 @@ pub struct NewProject {
     pub color: Option<String>,
     #[serde(default)]
     pub order: f64,
+    /// The sync account (`docs/sync.md`); absent for a local project.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 /// A change to a project. Absent fields stay as they are; `parentId: null` makes it top level.
@@ -67,6 +71,7 @@ impl NewProject {
             color: clean_color(self.color.as_deref().unwrap_or_default())?,
             inbox: false,
             defaults: None,
+            account: self.account.filter(|account| !account.is_empty()),
             order: self.order,
             created_at: now,
             updated_at: now,
@@ -84,6 +89,7 @@ impl Project {
             color: String::new(),
             inbox: true,
             defaults: None,
+            account: None,
             order: 0.0,
             created_at: now,
             updated_at: now,

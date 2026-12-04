@@ -1,3 +1,4 @@
+mod account;
 mod due;
 mod entry;
 mod label;
@@ -8,6 +9,7 @@ mod section;
 mod task;
 mod view;
 
+pub use crate::model::account::{Account, AccountKind};
 pub use crate::model::due::Due;
 pub use crate::model::entry::TimeEntry;
 pub use crate::model::label::Label;

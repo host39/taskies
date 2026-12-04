@@ -1,0 +1,92 @@
+// The contract between the sync engine and its adapters (`docs/sync.md`, "Client Engine").
+// An adapter talks to one kind of backend; the engine owns the outbox, the store and the
+// schedule, so adapters stay free of IndexedDB and React.
+
+import type { Account } from "@taskies/wasm";
+import type { Change, OutboxEntry, Snapshot, SyncMeta } from "@web/store/types";
+
+/** What the UI shows for an account. */
+export type Status = "synced" | "syncing" | "offline" | "error" | "signedOut";
+
+export type AccountStatus = {
+  status: Status;
+  /** Why the last run failed, or what it skipped (rejected changes). */
+  message?: string;
+  /** A page that explains the failure (CalDAV CORS). */
+  help?: string;
+  /** When the last run finished without error, in milliseconds. */
+  syncedAt?: number;
+};
+
+/** A stored row: every record has an id; the rest is the kind's own shape. */
+export type Row = { id: string } & Record<string, unknown>;
+
+/** A local change to send: the record as it is now, or `null` when it is gone from the account. */
+export type Outgoing = { entry: OutboxEntry; data: Row | null };
+
+export type RunInput = {
+  account: Account;
+  /** The session token or password from the secret store. */
+  secret: string | undefined;
+  changes: Outgoing[];
+  /** Last seen `seq` by outbox key (`account|kind|id`). */
+  meta: ReadonlyMap<string, number>;
+  /** The device's data now (read-only). */
+  snapshot: Snapshot;
+  now: number;
+};
+
+export type RunOutput = {
+  /** The account's new `state`. */
+  state: unknown;
+  /** Records to store or delete on the device. */
+  remote: Change;
+  /** Sync meta to store. */
+  meta: SyncMeta[];
+  /** Outbox entry ids the backend confirmed (or that need no upload). */
+  done: string[];
+  /** Changes the backend refused, shown with the account. */
+  warnings: string[];
+};
+
+export interface Adapter {
+  run(input: RunInput): Promise<RunOutput>;
+}
+
+/** A failed run. `retryAfter` (milliseconds) holds scheduled runs back, as after a 429. */
+export class SyncError extends Error {
+  constructor(
+    message: string,
+    readonly status: Exclude<Status, "synced" | "syncing">,
+    readonly retryAfter?: number,
+    readonly help?: string
+  ) {
+    super(message);
+    this.name = "SyncError";
+  }
+}
+
+/** `fetch`, injectable for tests. */
+export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** Adds a put or a delete of one record to a change. */
+export function remoteRow(change: Change, kind: keyof Snapshot, id: string, data: unknown): void {
+  const rows = (change[kind] ?? {}) as { put?: Row[]; delete?: string[] };
+  (change[kind] as typeof rows) = rows;
+  rows.put = rows.put?.filter((row) => row.id !== id);
+  rows.delete = rows.delete?.filter((other) => other !== id);
+  if (data && typeof data === "object") {
+    rows.put = [...(rows.put ?? []), data as Row];
+  } else {
+    rows.delete = [...(rows.delete ?? []), id];
+  }
+}
+
+/** Splits a list into chunks of at most `size`. */
+export function chunks<T>(items: T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    result.push(items.slice(index, index + size));
+  }
+  return result;
+}

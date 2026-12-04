@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, test } from "@rstest/core";
 import { createInbox, createTask, type Task } from "@taskies/wasm";
 import { IndexedDbStore, VERSION } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
-import { emptySnapshot, type Store } from "@web/store/types";
+import { emptyDevice, emptySnapshot, type Store } from "@web/store/types";
 import { loadTestDomain } from "@web/testing/domain";
 
 beforeAll(loadTestDomain);
@@ -60,6 +60,27 @@ describe.each(implementations)("%s store", (_name, open) => {
     const db = await store();
     await db.write({ tasks: { put: [task("a")] } });
     expect((await db.load()).tasks[0]?.due).toEqual({ date: "2026-12-04", time: null });
+  });
+
+  test("writes device data with a change and keeps it out of the snapshot", async () => {
+    const db = await store();
+    const entry = {
+      id: "a|tasks|a",
+      account: "a",
+      kind: "tasks" as const,
+      record: "a",
+      version: 1,
+    };
+    await db.write(
+      { tasks: { put: [task("a")] } },
+      { outbox: { put: [entry] }, secrets: { put: [{ id: "a", secret: "token" }] } }
+    );
+    const device = await db.loadDevice();
+    expect(device.outbox).toEqual([entry]);
+    expect(device.secrets).toEqual([{ id: "a", secret: "token" }]);
+    expect(Object.keys(await db.load())).not.toContain("outbox");
+    await db.write({}, { outbox: { delete: [entry.id] }, secrets: { delete: ["a"] } });
+    expect(await db.loadDevice()).toEqual(emptyDevice());
   });
 });
 
@@ -176,7 +197,7 @@ describe("IndexedDB migrations", () => {
 
     const upgraded = await IndexedDbStore.open(name);
     opened.push(upgraded);
-    expect(VERSION).toBe(5);
+    expect(VERSION).toBe(6);
     let snapshot = await upgraded.load();
     expect(snapshot.tasks.map((row) => row.id)).toEqual(["old"]);
     expect(snapshot.settings).toHaveLength(1);
@@ -195,5 +216,56 @@ describe("IndexedDB migrations", () => {
     await upgraded.write({ timeEntries: { put: [running] } });
     snapshot = await upgraded.load();
     expect(snapshot.timeEntries).toEqual([running]);
+  });
+
+  test("version 5 data gains the sync stores in version 6", async () => {
+    const { openDB } = await import("idb");
+    const name = `test-${++counter}`;
+    // Build a version 5 database by hand, as the fifth release left it.
+    const v5 = await openDB(name, 5, {
+      upgrade(database) {
+        database.createObjectStore("projects", { keyPath: "id" }).createIndex("order", "order");
+        const tasks = database.createObjectStore("tasks", { keyPath: "id" });
+        tasks.createIndex("projectId", "projectId");
+        tasks.createIndex("dueDate", "due.date");
+        tasks.createIndex("completedAt", "completedAt");
+        tasks.createIndex("parentId", "parentId");
+        database
+          .createObjectStore("sections", { keyPath: "id" })
+          .createIndex("projectId", "projectId");
+        database.createObjectStore("labels", { keyPath: "id" }).createIndex("name", "name");
+        database.createObjectStore("filters", { keyPath: "id" }).createIndex("order", "order");
+        database.createObjectStore("views", { keyPath: "id" });
+        database.createObjectStore("settings", { keyPath: "id" });
+        const entries = database.createObjectStore("timeEntries", { keyPath: "id" });
+        entries.createIndex("taskId", "taskId");
+        entries.createIndex("startedAt", "startedAt");
+      },
+    });
+    await v5.put("tasks", task("old"));
+    v5.close();
+
+    const upgraded = await IndexedDbStore.open(name);
+    opened.push(upgraded);
+    expect((await upgraded.load()).tasks.map((row) => row.id)).toEqual(["old"]);
+    expect(await upgraded.loadDevice()).toEqual(emptyDevice());
+    const account = {
+      id: "a1",
+      kind: "taskies" as const,
+      name: "Server",
+      url: "https://tasks.example.com",
+      username: "",
+      state: { cursor: 3 },
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    await upgraded.write(
+      {},
+      { accounts: { put: [account] }, meta: { put: [{ id: "x", seq: 3 }] } }
+    );
+    const device = await upgraded.loadDevice();
+    expect(device.accounts).toEqual([account]);
+    expect(device.meta).toEqual([{ id: "x", seq: 3 }]);
   });
 });

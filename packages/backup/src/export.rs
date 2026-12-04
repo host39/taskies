@@ -163,14 +163,11 @@ pub fn export(
     attachments: &[Attachment],
     options: &ExportOptions,
 ) -> Result<Vec<u8>, BackupError> {
-    let selected;
     let data = match &options.projects {
-        Some(projects) => {
-            selected = select(data, projects);
-            &selected
-        }
-        None => data,
+        Some(projects) => select(&data.portable(), projects),
+        None => data.portable(),
     };
+    let data = &data;
     let created_at = jiff::Timestamp::from_millisecond(options.now).map_err(BackupError::write)?;
     let data_bytes = data_json(data)?;
     let attachments: &[Attachment] = if options.attachments {

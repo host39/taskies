@@ -3,4 +3,8 @@
 /**
  * What a user enters to create a project.
  */
-export type NewProject = { name: string, parentId?: string, color?: string, order: number, };
+export type NewProject = { name: string, parentId?: string, color?: string, order: number, 
+/**
+ * The sync account (`docs/sync.md`); absent for a local project.
+ */
+account?: string, };
