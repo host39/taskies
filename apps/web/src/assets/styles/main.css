@@ -1,8 +1,216 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Colour tokens. Both themes keep body text at 7:1 or more and muted text at 4.5:1 or more
+   against their backgrounds. */
+:root {
+  color-scheme: light;
+  --canvas: #ffffff;
+  --sidebar: #fcfaf8;
+  --raised: #ffffff;
+  --hover: #f2efed;
+  --active: #ffefe5;
+  --fg: #202020;
+  --muted: #666666;
+  --faint: #8a8a8a;
+  --line: #e6e6e6;
+  --accent: #dc4c3e;
+  --accent-hover: #c3392c;
+  --accent-fg: #ffffff;
+  --accent-text: #b8382b;
+  --overdue: #d1453b;
+  --today: #058527;
+  --focus: #2563eb;
+  --toast: #282828;
+  --toast-fg: #ffffff;
+  --backdrop: rgb(0 0 0 / 0.4);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #1e1e1e;
+  --sidebar: #262626;
+  --raised: #2a2a2a;
+  --hover: #333333;
+  --active: #3d2a26;
+  --fg: #ececec;
+  --muted: #b3b3b3;
+  --faint: #8f8f8f;
+  --line: #3a3a3a;
+  --accent: #e25a4c;
+  --accent-hover: #ee6d60;
+  --accent-fg: #ffffff;
+  --accent-text: #ff8a7e;
+  --overdue: #ff7b70;
+  --today: #4cc86a;
+  --focus: #7aa7ff;
+  --toast: #f0f0f0;
+  --toast-fg: #1e1e1e;
+  --backdrop: rgb(0 0 0 / 0.6);
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-sidebar: var(--sidebar);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-text: var(--accent-text);
+  --color-overdue: var(--overdue);
+  --color-today: var(--today);
+  --color-toast: var(--toast);
+  --color-toast-fg: var(--toast-fg);
+}
+
+html,
 body {
   margin: 0;
-  color: #0f172a;
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
-  background-color: #f5f5f5;
+  color: var(--fg);
+  background-color: var(--canvas);
+  font-family:
+    Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  dialog::backdrop {
+    background: var(--backdrop);
+  }
+}
+
+/* Shared classes sit in the components layer, so utilities on an element override them. */
+@layer components {
+  .icon-button {
+    @apply inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg;
+  }
+
+  .text-field {
+    @apply w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm text-fg placeholder:text-faint focus:border-faint;
+  }
+
+  .primary-button {
+    @apply inline-flex items-center justify-center rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .secondary-button {
+    @apply inline-flex items-center justify-center rounded-md bg-hover px-3 py-1.5 text-sm font-semibold text-fg transition-colors hover:brightness-95 disabled:opacity-50;
+  }
+
+  .danger-button {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-semibold text-overdue transition-colors hover:bg-hover;
+  }
+
+  .field-label {
+    @apply mb-1 block text-xs font-semibold text-muted;
+  }
+
+  .section-heading {
+    @apply flex items-baseline gap-2 border-b border-line pb-2 text-sm font-bold text-fg;
+  }
+
+  .sheet {
+    @apply m-auto rounded-xl border border-line bg-raised p-0 text-fg shadow-xl;
+  }
+
+  .kbd {
+    @apply inline-flex min-w-6 items-center justify-center rounded border border-line bg-hover px-1.5 py-0.5 font-mono text-xs text-fg;
+  }
+
+  /* A task's round checkbox: the ring fills briefly when it is ticked. */
+  .task-check {
+    @apply relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-faint text-transparent transition-colors;
+  }
+
+  .task-check:hover {
+    @apply text-faint;
+  }
+
+  .task-check[data-done="true"] {
+    @apply border-faint bg-faint text-canvas;
+  }
+
+  .task-check[data-ticking="true"] {
+    animation: tick 0.3s ease-out both;
+    @apply border-accent bg-accent text-accent-fg;
+  }
+
+  .toast {
+    @apply pointer-events-auto flex items-center gap-4 rounded-lg bg-toast px-4 py-3 text-sm text-toast-fg shadow-lg;
+    animation: rise 0.18s ease-out both;
+  }
+
+  .nav-item {
+    @apply flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-hover;
+  }
+
+  .menu {
+    @apply absolute right-0 z-30 mt-1 min-w-36 rounded-lg border border-line bg-raised py-1 text-sm shadow-lg;
+  }
+
+  .menu-item {
+    @apply flex w-full items-center gap-2 px-3 py-1.5 text-left text-fg hover:bg-hover focus-visible:bg-hover focus-visible:outline-none;
+  }
+
+  /* The task panel slides in at the right edge, full height; it fills the screen on phones. */
+  .detail-sheet {
+    @apply mt-0 mr-0 mb-0 ml-auto h-dvh max-h-none w-[min(30rem,100vw)] max-w-none rounded-none border-y-0 border-r-0;
+    animation: slide 0.2s ease-out both;
+  }
+}
+
+@keyframes tick {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.25);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
 }

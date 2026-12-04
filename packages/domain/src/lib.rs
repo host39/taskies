@@ -7,6 +7,7 @@
 pub mod commands;
 pub mod error;
 pub mod model;
+pub mod views;
 
 pub use crate::commands::{NewProject, NewTask, TaskPatch};
 pub use crate::error::DomainError;

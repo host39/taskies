@@ -1,35 +1,65 @@
 import { loadDomain } from "@taskies/wasm";
 import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
-import { Layout } from "@web/components/Layout/Base";
-import { DefaultLoading } from "@web/components/Suspense/DefaultLoading";
+import type { Notices } from "@web/components/Shell/Shell";
 import { log } from "@web/logging";
 import { AppRouter } from "@web/routes";
-import React, { Suspense } from "react";
+import { IndexedDbStore } from "@web/store/indexeddb";
+import { MemoryStore } from "@web/store/memory";
+import { type Persistence, requestPersistence } from "@web/store/persist";
+import type { Store } from "@web/store/types";
+import { applyTheme, readTheme } from "@web/theme";
+import { WorkspaceContext } from "@web/workspace/hooks";
+import { Workspace } from "@web/workspace/workspace";
+import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 
-const rootEl = document.getElementById("root");
+applyTheme(readTheme());
 
-// The task rules run in WebAssembly; load them once before the first render.
-loadDomain()
-  .then(() => {
-    if (!rootEl) {
-      return;
-    }
-    ReactDOM.createRoot(rootEl).render(
-      <React.StrictMode>
-        <BrowserRouter>
-          <ErrorBoundary>
-            <Layout>
-              <Suspense fallback={<DefaultLoading />}>
-                <AppRouter />
-              </Suspense>
-            </Layout>
-          </ErrorBoundary>
-        </BrowserRouter>
-      </React.StrictMode>
-    );
-  })
-  .catch((error: unknown) => {
-    log("error", "web.domain.load.failed", { error: String(error) });
+/** IndexedDB, or memory when the browser refuses it (some private windows). */
+async function openStore(): Promise<{ store: Store; memory: boolean }> {
+  try {
+    return { store: await IndexedDbStore.open(), memory: false };
+  } catch (error) {
+    log("warn", "web.store.open.failed", { error: String(error) });
+    return { store: new MemoryStore(), memory: true };
+  }
+}
+
+async function persistence(memory: boolean): Promise<Persistence> {
+  if (memory) return "unsupported";
+  try {
+    return await requestPersistence();
+  } catch (error) {
+    log("warn", "web.store.persist.failed", { error: String(error) });
+    return "unsupported";
+  }
+}
+
+async function start(root: HTMLElement): Promise<void> {
+  // The task rules run in WebAssembly; load them once before the first render.
+  await loadDomain();
+  const { store, memory } = await openStore();
+  const workspace = await Workspace.open(store);
+  const notices: Notices = { memory, persistence: await persistence(memory) };
+
+  ReactDOM.createRoot(root).render(
+    <React.StrictMode>
+      <BrowserRouter>
+        <ErrorBoundary>
+          <WorkspaceContext.Provider value={workspace}>
+            <AppRouter notices={notices} />
+          </WorkspaceContext.Provider>
+        </ErrorBoundary>
+      </BrowserRouter>
+    </React.StrictMode>
+  );
+}
+
+const root = document.getElementById("root");
+if (root) {
+  start(root).catch((error: unknown) => {
+    log("error", "web.start.failed", { error: String(error) });
+    root.textContent = "Taskies could not start. Reload the page to try again.";
   });
+}

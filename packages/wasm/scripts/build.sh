@@ -9,7 +9,8 @@ profile="${WASM_PROFILE:-release}"
 cd "$root"
 
 if [[ "$profile" == "release" ]]; then
-  cargo build -q -p taskies-wasm --target wasm32-unknown-unknown --release
+  # wasm-bindgen reads the target_features section that `strip = true` would remove.
+  CARGO_PROFILE_RELEASE_STRIP=false cargo build -q -p taskies-wasm --target wasm32-unknown-unknown --release
 else
   cargo build -q -p taskies-wasm --target wasm32-unknown-unknown
 fi

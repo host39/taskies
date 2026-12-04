@@ -1,0 +1,74 @@
+// Date text for the views: the local date, day headings, and due labels. Which tasks belong to a
+// view is the domain's job (`selectView`); this module only turns floating `YYYY-MM-DD` dates
+// into words.
+
+import type { Due } from "@taskies/wasm";
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** `date` as a local `YYYY-MM-DD`. */
+export function localDate(date: Date): string {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** The parts of a `YYYY-MM-DD` date, read at local noon so no time zone shifts the day. */
+function parse(date: string): Date {
+  const [year = 0, month = 1, day = 1] = date.split("-").map(Number);
+  return new Date(year, month - 1, day, 12);
+}
+
+/** `date` moved by `days` (negative goes back). */
+export function addDays(date: string, days: number): string {
+  const moved = parse(date);
+  moved.setDate(moved.getDate() + days);
+  return localDate(moved);
+}
+
+/** Whole days from `from` to `to`. */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((parse(to).getTime() - parse(from).getTime()) / 86_400_000);
+}
+
+/** "Mon 7 Dec", with the year when it is not `today`'s. */
+export function shortDate(date: string, today: string): string {
+  const day = parse(date);
+  const text = `${WEEKDAYS[day.getDay()]} ${day.getDate()} ${MONTHS[day.getMonth()]}`;
+  return date.slice(0, 4) === today.slice(0, 4) ? text : `${text} ${day.getFullYear()}`;
+}
+
+/** A day heading in Upcoming: "Today", "Tomorrow", or "Mon 7 Dec". */
+export function dayHeading(date: string, today: string): string {
+  const offset = daysBetween(today, date);
+  if (offset === 0) return "Today";
+  if (offset === 1) return "Tomorrow";
+  return shortDate(date, today);
+}
+
+/** `HH:MM:SS` as `HH:MM`. */
+export function shortTime(time: string): string {
+  return time.slice(0, 5);
+}
+
+/**
+ * The label of a due date in a task row: "Today", "Tomorrow", "Yesterday", the weekday within the
+ * coming week, else "7 Dec"; with the time when there is one ("Today 09:00").
+ */
+export function dueLabel(due: Due, today: string): string {
+  const offset = daysBetween(today, due.date);
+  let text: string;
+  if (offset === 0) text = "Today";
+  else if (offset === 1) text = "Tomorrow";
+  else if (offset === -1) text = "Yesterday";
+  else if (offset > 1 && offset < 7) text = WEEKDAYS[parse(due.date).getDay()] ?? due.date;
+  else {
+    const day = parse(due.date);
+    text = `${day.getDate()} ${MONTHS[day.getMonth()]}`;
+    if (due.date.slice(0, 4) !== today.slice(0, 4)) text += ` ${day.getFullYear()}`;
+  }
+  return due.time ? `${text} ${shortTime(due.time)}` : text;
+}

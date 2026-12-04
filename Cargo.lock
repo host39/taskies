@@ -1869,6 +1869,7 @@ dependencies = [
 name = "taskies-wasm"
 version = "0.0.0"
 dependencies = [
+ "jiff",
  "serde",
  "serde-wasm-bindgen",
  "taskies-domain",

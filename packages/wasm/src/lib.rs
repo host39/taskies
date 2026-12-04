@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use taskies_domain::{DomainError, NewProject, NewTask, Project, Task, TaskPatch};
+use taskies_domain::{DomainError, NewProject, NewTask, Project, Task, TaskPatch, views};
 use wasm_bindgen::prelude::{JsError, JsValue, wasm_bindgen};
 
 fn read<T: DeserializeOwned>(value: JsValue) -> Result<T, JsError> {
@@ -76,4 +76,38 @@ pub fn rename_project(project: JsValue, name: String, now: f64) -> Result<JsValu
     let mut project: Project = read(project)?;
     project.rename(&name, millis(now)).map_err(reject)?;
     write(&project)
+}
+
+/// Which built-in date view to select.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+enum View {
+    Today,
+    Upcoming { days: i32 },
+    Overdue,
+}
+
+fn parse_date(value: &str) -> Result<jiff::civil::Date, JsError> {
+    value
+        .parse()
+        .map_err(|_| JsError::new(&format!("date: {value} is not a YYYY-MM-DD date")))
+}
+
+/// Returns the ids of the tasks in a built-in date view, in input order. `today` is the user's
+/// local date (`YYYY-MM-DD`).
+#[wasm_bindgen(js_name = selectView)]
+pub fn select_view(tasks: JsValue, view: JsValue, today: &str) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let view: View = read(view)?;
+    let today = parse_date(today)?;
+    let ids: Vec<&str> = tasks
+        .iter()
+        .filter(|task| match view {
+            View::Today => views::today(task, today),
+            View::Upcoming { days } => views::upcoming(task, today, days),
+            View::Overdue => views::overdue(task, today),
+        })
+        .map(|task| task.id.as_str())
+        .collect();
+    write(&ids)
 }

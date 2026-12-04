@@ -1,32 +1,24 @@
-import Home from "@web/routes/home/page";
-import NotFoundPage from "@web/routes/not-found/page";
-import type { ComponentType } from "react";
-import { Route, Routes } from "react-router-dom";
 import "@web/assets/styles/main.css";
+import { type Notices, Shell } from "@web/components/Shell/Shell";
+import InboxPage from "@web/routes/inbox/page";
+import NotFoundPage from "@web/routes/not-found/page";
 import path from "@web/routes/path";
+import ProjectPage from "@web/routes/project/page";
+import TodayPage from "@web/routes/today/page";
+import UpcomingPage from "@web/routes/upcoming/page";
+import { Navigate, Route, Routes } from "react-router-dom";
 
-type RouteConfig = {
-  path: string;
-  element: ComponentType;
-};
-
-export const routes: RouteConfig[] = [
-  {
-    path: path.home,
-    element: Home,
-  },
-  {
-    path: path.notFound,
-    element: NotFoundPage,
-  },
-];
-
-export function AppRouter() {
+export function AppRouter({ notices }: { notices: Notices }) {
   return (
     <Routes>
-      {routes.map(({ path: routePath, element: Element }) => (
-        <Route key={routePath} path={routePath} element={<Element />} />
-      ))}
+      <Route path={path.home} element={<Navigate to={path.inbox} replace />} />
+      <Route element={<Shell notices={notices} />}>
+        <Route path={path.inbox} element={<InboxPage />} />
+        <Route path={path.today} element={<TodayPage />} />
+        <Route path={path.upcoming} element={<UpcomingPage />} />
+        <Route path={path.project} element={<ProjectPage />} />
+      </Route>
+      <Route path={path.notFound} element={<NotFoundPage />} />
     </Routes>
   );
 }
