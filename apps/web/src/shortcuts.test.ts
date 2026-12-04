@@ -29,6 +29,7 @@ describe("shortcuts", () => {
     expect(match(press("i"), true, false).action).toBe("inbox");
     expect(match(press("t"), true, false).action).toBe("today");
     expect(match(press("u"), true, false).action).toBe("upcoming");
+    expect(match(press("c"), true, false).action).toBe("calendar");
     expect(match(press("x"), true, false)).toEqual({ action: null, pending: false });
     expect(match(press("t"), false, false).action).toBeNull();
   });

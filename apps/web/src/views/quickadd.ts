@@ -70,5 +70,7 @@ export function toContext(defaults: Defaults): Context {
     sectionId: defaults.sectionId,
     labels: defaults.labels,
     date: defaults.date,
+    priority: defaults.priority,
+    undated: defaults.undated,
   };
 }

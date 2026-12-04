@@ -34,6 +34,14 @@ pub struct Context {
     #[cfg_attr(feature = "ts", ts(optional, type = "string"))]
     #[serde(default)]
     pub date: Option<Date>,
+    /// No due date, whatever the defaults say (a board's "No date" column).
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undated: bool,
+    /// 1 to 4 (a board's priority column).
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
 }
 
 /// Concrete values for a new task, each optional: what the user typed or picked in the editor,
@@ -221,6 +229,7 @@ pub fn resolve(layers: &Layers, catalog: Catalog<'_>, today: Date) -> NewTask {
 
     let recurrence = match (&typed.recurrence, &parsed.recurrence) {
         (Some(chosen), _) | (None, Some(chosen)) => chosen.clone(),
+        (None, None) if context.undated => None,
         (None, None) => match pick(&levels, |level| level.recurrence.clone()) {
             Some(RepeatDefault::Every { recurrence }) => Some(recurrence),
             _ => None,
@@ -232,6 +241,7 @@ pub fn resolve(layers: &Layers, catalog: Catalog<'_>, today: Date) -> NewTask {
         (None, Some(chosen)) => chosen.map(timed),
         (None, None) => match context.date {
             Some(date) => Some(timed(Due::day(date))),
+            None if context.undated => None,
             None => pick(&levels, |level| level.due)
                 .and_then(|default| default.date(today))
                 .map(|date| timed(Due::day(date))),
@@ -308,6 +318,7 @@ pub fn resolve(layers: &Layers, catalog: Catalog<'_>, today: Date) -> NewTask {
         priority: typed
             .priority
             .or(parsed.priority)
+            .or(context.priority)
             .or_else(|| pick(&levels, |level| level.priority)),
         labels,
         order: 0.0,

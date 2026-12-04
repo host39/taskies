@@ -1,4 +1,6 @@
 import type { Filter } from "@taskies/wasm";
+import { Board } from "@web/components/Board/Board";
+import { useBoardTasks } from "@web/components/Board/useBoardTasks";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { AddTask } from "@web/components/QuickAdd/AddTask";
 import { useUi } from "@web/components/Shell/ui";
@@ -11,6 +13,7 @@ import { SortHint } from "@web/components/View/SortHint";
 import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
+import { isBoard } from "@web/views/board";
 import { sortHint } from "@web/views/options";
 import { inProject } from "@web/views/select";
 import { hideLater } from "@web/views/start";
@@ -33,6 +36,8 @@ export default function InboxPage() {
     () => hideLater(inProject(tasks, inbox.id, options.showCompleted), today, later),
     [tasks, inbox.id, options.showCompleted, today, later]
   );
+  const board = isBoard(VIEW, options);
+  const cards = useBoardTasks(board ? ALL : null, options, listed);
   const empty = (
     <EmptyState title="Your Inbox is clear">
       Capture anything on your mind with Add task, or press Q from anywhere.
@@ -49,10 +54,13 @@ export default function InboxPage() {
             settings={settings}
             natural="Manual"
             later={{ show: later, onChange: (show) => setShowLater(VIEW, show) }}
+            view={VIEW}
           />
         }
       />
-      {hint ? (
+      {board ? (
+        <Board view={VIEW} settings={settings} tasks={cards} label="Inbox" projectId={inbox.id} />
+      ) : hint ? (
         <>
           <SortHint text={hint} onManual={() => settings.change({ sort: [], group: "none" })} />
           <FilterLists

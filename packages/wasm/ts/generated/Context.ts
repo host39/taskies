@@ -8,4 +8,12 @@ export type Context = { projectId?: string, sectionId?: string, labels?: Array<s
 /**
  * `YYYY-MM-DD`: the due date.
  */
-date?: string, };
+date?: string, 
+/**
+ * No due date, whatever the defaults say (a board's "No date" column).
+ */
+undated?: boolean, 
+/**
+ * 1 to 4 (a board's priority column).
+ */
+priority?: number, };

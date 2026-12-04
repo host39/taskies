@@ -14,7 +14,7 @@ pub use crate::model::recurrence::Recurrence;
 pub use crate::model::reminder::{MAX_BEFORE, Reminder, ReminderMode};
 pub use crate::model::section::Section;
 pub use crate::model::task::{NO_PRIORITY, Task};
-pub use crate::model::view::{SavedFilter, ViewOptions};
+pub use crate::model::view::{BoardOptions, Columns, Layout, SavedFilter, ViewOptions};
 
 /// Milliseconds since the Unix epoch, UTC. Callers supply the clock.
 pub type Timestamp = i64;

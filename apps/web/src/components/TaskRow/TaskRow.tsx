@@ -275,7 +275,7 @@ function Row({
           {task.notes && !compact && (
             <span className="block truncate text-xs leading-5 text-muted">{task.notes}</span>
           )}
-          <Meta task={task} project={project} parent={parent} />
+          <TaskMeta task={task} project={project} parent={parent} />
         </button>
         <Menu
           label={`Options for ${task.title}`}
@@ -288,7 +288,11 @@ function Row({
 }
 
 /** The line under a title: subtask progress, due date, labels, and the parent and project. */
-function Meta({ task, project, parent }: Pick<TaskRowProps, "task" | "project" | "parent">) {
+export function TaskMeta({
+  task,
+  project,
+  parent,
+}: Pick<TaskRowProps, "task" | "project" | "parent">) {
   const { tasks, labels } = useWorkspaceState();
   const { today } = useUi();
   const done = task.completedAt !== null;

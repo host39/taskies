@@ -1,4 +1,6 @@
 import type { Filter } from "@taskies/wasm";
+import { Board } from "@web/components/Board/Board";
+import { useBoardTasks } from "@web/components/Board/useBoardTasks";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { useUi } from "@web/components/Shell/ui";
 import { TaskList } from "@web/components/TaskList/TaskList";
@@ -11,6 +13,7 @@ import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
 import path from "@web/routes/path";
+import { isBoard } from "@web/views/board";
 import { colorHex } from "@web/views/colors";
 import { withLabel } from "@web/views/labels";
 import { sortHint } from "@web/views/options";
@@ -40,6 +43,8 @@ function LabelView({ id }: { id: string }) {
     () => hideLater(withLabel(tasks, id, options.showCompleted), today, later),
     [tasks, id, options.showCompleted, today, later]
   );
+  const board = isBoard(view, options);
+  const cards = useBoardTasks(board ? ALL : null, options, listed);
 
   if (!label) {
     return (
@@ -71,10 +76,13 @@ function LabelView({ id }: { id: string }) {
           <ViewOptionsMenu
             settings={settings}
             later={{ show: later, onChange: (show) => setShowLater(view, show) }}
+            view={view}
           />
         }
       />
-      {hint ? (
+      {board ? (
+        <Board view={view} settings={settings} tasks={cards} label={label.name} mixed />
+      ) : hint ? (
         <>
           <SortHint text={hint} onManual={() => settings.change({ sort: [], group: "none" })} />
           <FilterLists

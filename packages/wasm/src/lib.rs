@@ -8,13 +8,15 @@ use std::collections::HashSet;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use taskies_domain::board::{self, Move, Scope};
+use taskies_domain::calendar::{self, Options as CalendarOptions, Range};
 use taskies_domain::defaults::{Catalog, Layers, TaskDefaults};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::quickadd::{self, Span};
 use taskies_domain::{
-    DomainError, Due, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask, Placement,
-    Project, ProjectPatch, Recurrence, SavedFilter, Section, Task, TaskPatch, filter, recurrence,
-    tree, views,
+    Columns, DomainError, Due, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask,
+    Placement, Project, ProjectPatch, Recurrence, SavedFilter, Section, Task, TaskPatch, filter,
+    recurrence, tree, views,
 };
 use wasm_bindgen::prelude::{JsError, JsValue, wasm_bindgen};
 
@@ -258,6 +260,85 @@ pub fn occurrences(task: JsValue, from: &str, to: &str) -> Result<JsValue, JsErr
         .map(ToString::to_string)
         .collect();
     write(&dates)
+}
+
+/// Which calendar view a range is for.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum CalendarView {
+    Week,
+    Month,
+    Year,
+}
+
+/// The days a calendar view around `date` covers. `week_start` is the first day of the week,
+/// 1 (Monday) to 7 (Sunday).
+#[wasm_bindgen(js_name = calendarRange)]
+pub fn calendar_range(view: JsValue, date: &str, week_start: u8) -> Result<JsValue, JsError> {
+    let view: CalendarView = read(view)?;
+    let date = parse_date(date)?;
+    let start = i8::try_from(week_start)
+        .ok()
+        .and_then(|day| jiff::civil::Weekday::from_monday_one_offset(day).ok())
+        .ok_or_else(|| JsError::new("weekStart: must be 1 (Monday) to 7 (Sunday)"))?;
+    let range: Range = match view {
+        CalendarView::Week => calendar::week(date, start),
+        CalendarView::Month => calendar::month(date, start),
+        CalendarView::Year => calendar::year(date),
+    };
+    write(&range)
+}
+
+/// Each day from `from` through `to` with the tasks it shows. `today` is the local date.
+#[wasm_bindgen(js_name = calendarDays)]
+pub fn calendar_days(
+    tasks: JsValue,
+    from: &str,
+    to: &str,
+    today: &str,
+    options: JsValue,
+) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let options: CalendarOptions = read(options)?;
+    let days = calendar::days(
+        &tasks,
+        parse_date(from)?,
+        parse_date(to)?,
+        parse_date(today)?,
+        &options,
+    )
+    .map_err(reject)?;
+    write(&days)
+}
+
+/// How many tasks each day from `from` through `to` shows, for the year view.
+#[wasm_bindgen(js_name = calendarCounts)]
+pub fn calendar_counts(
+    tasks: JsValue,
+    from: &str,
+    to: &str,
+    today: &str,
+    options: JsValue,
+) -> Result<Vec<u32>, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let options: CalendarOptions = read(options)?;
+    calendar::counts(
+        &tasks,
+        parse_date(from)?,
+        parse_date(to)?,
+        parse_date(today)?,
+        &options,
+    )
+    .map_err(reject)
+}
+
+/// Moves a task dropped on `date` in the calendar: the due date moves there with its time, the
+/// start date by the same number of days.
+#[wasm_bindgen(js_name = rescheduleTask)]
+pub fn reschedule_task(task: JsValue, date: &str, now: f64) -> Result<JsValue, JsError> {
+    let mut task: Task = read(task)?;
+    calendar::reschedule(&mut task, parse_date(date)?, millis(now)).map_err(reject)?;
+    write(&task)
 }
 
 /// Reads an RRULE from CalDAV (with or without `RRULE:`, legacy `FROM=COMPLETION` included).
@@ -549,4 +630,71 @@ pub fn parse_quick_add(text: &str, options: JsValue) -> Result<JsValue, JsError>
         token.end = utf16(text, token.end);
     }
     write(&found)
+}
+
+/// What a board needs besides the tasks.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BoardScope {
+    /// Local date, `YYYY-MM-DD`.
+    today: String,
+    /// The first day of the week, 1 (Monday) to 7 (Sunday); Monday when absent.
+    #[serde(default)]
+    week_start: Option<i8>,
+    #[serde(default)]
+    sections: Vec<Section>,
+    #[serde(default)]
+    labels: Vec<Label>,
+}
+
+impl BoardScope {
+    fn scope(&self) -> Result<Scope<'_>, JsError> {
+        let week_start = jiff::civil::Weekday::from_monday_one_offset(self.week_start.unwrap_or(1))
+            .map_err(|_| JsError::new("weekStart: must be 1 (Monday) to 7 (Sunday)"))?;
+        Ok(Scope {
+            today: parse_date(&self.today)?,
+            week_start,
+            sections: &self.sections,
+            labels: &self.labels,
+        })
+    }
+}
+
+/// The columns of a board for tasks already selected and sorted for the view.
+#[wasm_bindgen(js_name = boardColumns)]
+pub fn board_columns(tasks: JsValue, by: JsValue, scope: JsValue) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let by: Columns = read(by)?;
+    let scope: BoardScope = read(scope)?;
+    let refs: Vec<&Task> = tasks.iter().collect();
+    write(&board::columns(&refs, by, &scope.scope()?))
+}
+
+/// What dropping a card in a column does; returns every changed task.
+#[wasm_bindgen(js_name = moveCard)]
+pub fn move_card(
+    tasks: JsValue,
+    by: JsValue,
+    step: JsValue,
+    scope: JsValue,
+    now: f64,
+) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let by: Columns = read(by)?;
+    let step: Move = read(step)?;
+    let scope: BoardScope = read(scope)?;
+    write(&board::place(&tasks, by, &step, &scope.scope()?, millis(now)).map_err(reject)?)
+}
+
+/// The view context of a task added at the bottom of a column.
+#[wasm_bindgen(js_name = boardPrefill)]
+pub fn board_prefill(
+    by: JsValue,
+    key: &str,
+    project_id: Option<String>,
+    scope: JsValue,
+) -> Result<JsValue, JsError> {
+    let by: Columns = read(by)?;
+    let scope: BoardScope = read(scope)?;
+    write(&board::prefill(by, key, project_id.as_deref(), &scope.scope()?).map_err(reject)?)
 }

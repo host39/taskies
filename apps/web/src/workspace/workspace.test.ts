@@ -241,6 +241,21 @@ describe("Workspace recurring tasks", () => {
   });
 });
 
+describe("Workspace calendar", () => {
+  test("rescheduling a task moves its due date, keeps the time, and undoes", async () => {
+    const task = await workspace.addTask({
+      title: "Call the bank",
+      due: { date: "2026-12-04", time: "09:30:00" },
+    });
+    await workspace.rescheduleTask(task.id, "2026-12-09");
+    expect(workspace.task(task.id)?.due).toEqual({ date: "2026-12-09", time: "09:30:00" });
+    expect(workspace.getState().undo?.label).toMatch(/^Rescheduled to Wed 9 Dec/);
+
+    await workspace.undo();
+    expect(workspace.task(task.id)?.due?.date).toBe("2026-12-04");
+  });
+});
+
 describe("Workspace task defaults", () => {
   const today = () => localDate(new Date(clock));
 
@@ -346,5 +361,44 @@ describe("Workspace task defaults", () => {
   test("invalid defaults are rejected and nothing is saved", async () => {
     await expect(workspace.setDefaults({ priority: 9 })).rejects.toThrow("priority");
     expect(workspace.settings().defaults).toEqual({});
+  });
+});
+
+describe("boards", () => {
+  test("moving a card saves the domain's change and undoes as one step", async () => {
+    const project = await workspace.addProject("Work");
+    const section = await workspace.addSection(project.id, "Doing");
+    const parent = await workspace.addTask({ title: "Ship", projectId: project.id });
+    const child = await workspace.addTask({ title: "Test", parentId: parent.id });
+    await workspace.moveCard(
+      "section",
+      { id: parent.id, from: "none", to: section.id, order: 5 },
+      { today: "2026-12-04", sections: [section] }
+    );
+    expect(workspace.getState().undo?.label).toBe("Task moved");
+    expect(workspace.task(parent.id)?.sectionId).toBe(section.id);
+    expect(workspace.task(parent.id)?.order).toBe(5);
+    expect(workspace.task(child.id)?.sectionId).toBe(section.id);
+    await workspace.undo();
+    expect(workspace.task(parent.id)?.sectionId).toBeNull();
+    expect(workspace.task(child.id)?.sectionId).toBeNull();
+  });
+
+  test("a column the task cannot take is refused and nothing changes", async () => {
+    const task = await workspace.addTask({ title: "Ship" });
+    await expect(
+      workspace.moveCard("priority", { id: task.id, from: "p4", to: "p9" }, { today: "2026-12-04" })
+    ).rejects.toThrow("priority");
+    expect(workspace.task(task.id)?.priority).toBe(4);
+  });
+
+  test("a task added in a priority or no-date column takes its value", async () => {
+    await workspace.setDefaults({ due: { kind: "today" } });
+    const urgent = await workspace.addTask(
+      { title: "Urgent" },
+      { context: { priority: 1, undated: true } }
+    );
+    expect(urgent.priority).toBe(1);
+    expect(urgent.due).toBeNull();
   });
 });

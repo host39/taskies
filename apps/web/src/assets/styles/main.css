@@ -235,6 +235,33 @@ body {
     @apply flex max-w-sm cursor-grabbing items-center gap-2 rounded-md border border-line bg-raised px-3 py-2 text-sm font-medium text-fg shadow-xl;
   }
 
+  /* A board: columns side by side, scrolling sideways; one column at a time on a phone. */
+  .board-columns {
+    @apply flex items-start gap-3 overflow-x-auto pb-4;
+  }
+
+  .board-column {
+    @apply w-full shrink-0 flex-col rounded-lg bg-sidebar p-2 md:w-72;
+  }
+
+  .board-column-collapsed {
+    @apply w-10 shrink-0 flex-col items-center gap-2 rounded-lg bg-sidebar py-2;
+  }
+
+  /* A collapsed column's title, read from top to bottom. */
+  .board-column-vertical {
+    @apply text-sm font-bold whitespace-nowrap [writing-mode:vertical-rl];
+  }
+
+  .board-column-over {
+    @apply outline-2 outline-accent;
+  }
+
+  /* A card: overdue ones carry a red edge. */
+  .board-card {
+    @apply relative flex items-start gap-2 rounded-md border border-line bg-canvas py-2 pr-1 pl-4 shadow-xs data-[overdue]:border-l-2 data-[overdue]:border-l-overdue;
+  }
+
   /* "Add section": a line with its label, between and after sections. */
   .section-divider {
     @apply my-2 flex w-full items-center gap-3 rounded text-xs font-semibold text-muted transition before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line hover:text-accent-text hover:before:bg-accent hover:after:bg-accent focus-visible:text-accent-text;
@@ -242,6 +269,94 @@ body {
 
   .sidebar-heading {
     @apply text-xs font-bold uppercase tracking-wide text-muted;
+  }
+
+  /* A task on a calendar day, edged with its priority colour. */
+  .calendar-item {
+    @apply flex min-w-0 items-center gap-1 rounded border-l-[3px] bg-hover px-1.5 py-0.5 text-xs text-fg transition-colors hover:brightness-95;
+    border-left-color: var(--edge, var(--faint));
+  }
+
+  .calendar-item[data-projected="true"] {
+    @apply border border-dashed border-line bg-transparent text-muted;
+    border-left-width: 3px;
+    border-left-style: dashed;
+    border-left-color: var(--edge, var(--faint));
+  }
+
+  .calendar-item[data-overdue="true"] {
+    @apply text-overdue;
+  }
+
+  .calendar-item[data-completed="true"] {
+    @apply bg-transparent text-faint line-through;
+  }
+
+  .calendar-item[data-dragging="true"] {
+    @apply opacity-40;
+  }
+
+  /* A day in the week or month grid: a drop target, ringed while a task is over it. */
+  .calendar-day {
+    @apply relative min-w-0 bg-canvas transition-colors;
+  }
+
+  .calendar-day[data-over="true"] {
+    @apply bg-active ring-2 ring-accent ring-inset;
+  }
+
+  .calendar-day[data-outside="true"] {
+    @apply bg-sidebar;
+  }
+
+  /* The "+" that adds a task on a day; it shows on hover or keyboard focus. */
+  .calendar-add {
+    @apply inline-flex size-6 items-center justify-center rounded text-faint opacity-0 transition-opacity hover:bg-hover hover:text-fg focus-visible:opacity-100;
+  }
+
+  .group\/day:hover .calendar-add {
+    @apply opacity-100;
+  }
+
+  @media (hover: none) {
+    .calendar-add {
+      @apply opacity-100;
+    }
+  }
+
+  /* Today's date in a calendar grid. */
+  .calendar-today {
+    @apply bg-accent font-bold text-accent-fg;
+  }
+
+  /* A day of the year view, shaded by how many tasks it has. */
+  .heat-day {
+    @apply flex aspect-square items-center justify-center rounded-sm text-[10px] text-muted transition-colors hover:ring-1 hover:ring-faint;
+  }
+
+  .heat-day[data-heat="1"] {
+    background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--fg);
+  }
+
+  .heat-day[data-heat="2"] {
+    background-color: color-mix(in srgb, var(--accent) 38%, transparent);
+    color: var(--fg);
+  }
+
+  .heat-day[data-heat="3"] {
+    background-color: color-mix(in srgb, var(--accent) 62%, transparent);
+    color: var(--accent-fg);
+  }
+
+  .heat-day[data-heat="4"] {
+    background-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  /* One button of a segmented switch (Week, Month, Year). */
+  .segment {
+    @apply rounded px-2.5 py-1 text-xs font-semibold text-muted transition-colors hover:text-fg aria-pressed:bg-raised aria-pressed:text-fg aria-pressed:shadow-sm;
   }
 
   /* The task panel slides in at the right edge, full height; it fills the screen on phones. */
@@ -293,6 +408,11 @@ body {
     transform: translateX(0);
     opacity: 1;
   }
+}
+
+/* A board needs the whole width of the page. Unlayered, so it wins over the page's max width. */
+.page:has(.board) {
+  max-width: none;
 }
 
 /* The part of a filter query that does not parse, drawn under the query text. */

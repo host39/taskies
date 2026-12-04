@@ -12,6 +12,7 @@ mod resolve;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use crate::defaults::model::plus;
 pub use crate::defaults::model::{
     DueDefault, MAX_DAYS, RepeatDefault, StartDefault, TaskDefaults, TimeDefault,
 };

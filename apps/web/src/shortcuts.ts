@@ -8,6 +8,7 @@ export type Action =
   | "inbox"
   | "today"
   | "upcoming"
+  | "calendar"
   | "undo"
   | "sidebar"
   | "search";
@@ -24,17 +25,31 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: "inbox", keys: ["g", "i"], label: "Go to Inbox" },
   { action: "today", keys: ["g", "t"], label: "Go to Today" },
   { action: "upcoming", keys: ["g", "u"], label: "Go to Upcoming" },
+  { action: "calendar", keys: ["g", "c"], label: "Go to Calendar" },
   { action: "search", keys: ["/"], label: "Search tasks" },
   { action: "sidebar", keys: ["m"], label: "Show or hide the sidebar" },
   { action: "undo", keys: ["Ctrl+Z"], label: "Undo the last action" },
   { action: "help", keys: ["?"], label: "Show keyboard shortcuts" },
 ];
 
-/** Keys on a focused task row (`components/TaskRow`), listed in the help dialog. */
+/** Keys on a focused task row (`components/TaskRow`) or board card, listed in the help dialog. */
 export const ROW_SHORTCUTS: readonly { keys: string[]; label: string }[] = [
   { keys: ["Ctrl+]"], label: "Make subtask of the task above" },
   { keys: ["Ctrl+["], label: "Move out of parent" },
   { keys: ["Space"], label: "Pick up or drop a dragged row (on its handle)" },
+  { keys: ["Ctrl+←"], label: "Move a board card to the column on the left" },
+  { keys: ["Ctrl+→"], label: "Move a board card to the column on the right" },
+];
+
+/** Keys on the Calendar page (`routes/calendar`), listed in the help dialog. */
+export const CALENDAR_SHORTCUTS: readonly { keys: string[]; label: string }[] = [
+  { keys: ["n"], label: "Calendar: next week, month or year" },
+  { keys: ["p"], label: "Calendar: previous week, month or year" },
+  { keys: ["."], label: "Calendar: go to today" },
+  { keys: ["1"], label: "Calendar: week view" },
+  { keys: ["2"], label: "Calendar: month view" },
+  { keys: ["3"], label: "Calendar: year view" },
+  { keys: ["Arrows"], label: "Calendar: move between days" },
 ];
 
 /** The part of a key press a shortcut reads. */
@@ -61,7 +76,12 @@ export function isTyping(target: Target | EventTarget | null): boolean {
   return tag === "INPUT" && !NOT_TEXT.has(element.type ?? "text");
 }
 
-const SEQUENCES: Record<string, Action> = { i: "inbox", t: "today", u: "upcoming" };
+const SEQUENCES: Record<string, Action> = {
+  i: "inbox",
+  t: "today",
+  u: "upcoming",
+  c: "calendar",
+};
 
 /** Keys that act on their own, by `KeyboardEvent.key` (letters in lower case). */
 const SINGLE: Record<string, Action> = { q: "quickAdd", m: "sidebar", "?": "help", "/": "search" };

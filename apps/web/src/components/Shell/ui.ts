@@ -4,7 +4,16 @@
 import { createContext, useContext } from "react";
 
 /** What a new task starts with: its project, section, due date (`YYYY-MM-DD`), and labels. */
-export type Defaults = { projectId?: string; sectionId?: string; date?: string; labels?: string[] };
+export type Defaults = {
+  projectId?: string;
+  sectionId?: string;
+  date?: string;
+  labels?: string[];
+  /** 1 to 4 (a board's priority column). */
+  priority?: number;
+  /** No due date, whatever the defaults say (a board's "No date" column). */
+  undated?: boolean;
+};
 
 /** What the filter editor opens with: an existing filter's id, or a new filter's fields. */
 export type FilterDraft = { id?: string; name?: string; query?: string };
