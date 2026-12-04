@@ -19,7 +19,6 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `HOST` | No | `127.0.0.1` | Bind address (`0.0.0.0` in containers) |
 | `PORT` | No | `3000` | HTTP port |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, or `error` |
-| `AUTH_DISABLED` | No | `true` for `local`, else `false` | `true` accepts every request (`NoopTokenVerifier`); `false` uses the configured `TokenVerifier`. Refused in `production` |
 | `CORS_ALLOWED_ORIGINS` | No | none | Comma-separated hostnames (`app.example.com`) or suffixes (`.example.com`) browsers may call from. Localhost is always allowed in `local` |
 | `DB_HOST` | Yes | none | Postgres host |
 | `DB_PORT` | Yes | none | Postgres port |
@@ -30,6 +29,7 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `DB_SSL_ROOT_CERT` | No | bundled Mozilla roots | PEM file with the CA that signed the server certificate (for example a cloud provider bundle) |
 | `DB_READONLY_USER` | No | none | Must be `readonly` when set; used by `make migrate` to create the role |
 | `DB_READONLY_PASSWORD` | No | none | Password for the readonly role; `make migrate` skips the role when both readonly variables are unset |
+| `DATABASE_URL` | No | none | Only for `make test-db`: the server where `#[sqlx::test]` makes a throwaway database per test (`postgres://postgres:postgres@localhost:5432/postgres` locally) |
 
 With SSL on, connections use `verify-full`: the certificate must chain to a trusted root and match `DB_HOST`.
 
@@ -47,14 +47,25 @@ Both read the `DB_*` variables above, plus:
 
 ## Authentication
 
-| `AUTH_DISABLED` | Behavior |
-| --- | --- |
-| `true` (default for `local`) | `NoopTokenVerifier`: every route passes; the caller is `dev-user` |
-| `false` | `RejectingTokenVerifier` placeholder: returns `401` until you wire a real provider |
+Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords. Its routes are mounted at `/api/auth` (and `/api/admin` for administrators); every `/api/v1` route needs `Authorization: Bearer <token>` from `POST /api/auth/login` or `POST /api/auth/register`. rsauth reads these variables (blank counts as unset):
 
-Implement the `TokenVerifier` trait from `taskies-core` and pass it to `create_app` (`AppDependencies::token_verifier`) when enabling auth.
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AUTH_METHODS` | `password` | Enabled sign-in methods; Taskies uses `password` |
+| `AUTH_REGISTRATION_OPEN` | `false` | Allow sign-ups after the first (administrator) account. The local sample sets `true` |
+| `AUTH_SETUP_TOKEN` | random, logged once at startup (`rsauth.setup.token-issued`) | Token the first registration needs (16 or more characters). Set it when several instances run |
+| `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
+| `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime |
+| `AUTH_TRUSTED_PROXIES` | empty | IPs or CIDRs whose `X-Forwarded-For` is trusted; list the reverse proxy, or every client shares its address in the per-IP limits |
+| `AUTH_LOCKOUT_THRESHOLD` | `5` | Wrong passwords in a row before the account locks |
+| `AUTH_LOCKOUT_MINUTES` | `15` | First lockout length (doubles each time) |
+| `AUTH_LOCKOUT_MAX_MINUTES` | `1440` | Longest lockout |
+| `AUTH_IP_FAILURE_LIMIT` | `30` | Failed logins per client IP per 15 minutes |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP per minute to the public auth routes |
 
-Public routes (no token required): `/`, `/health`, `/health/ready`, `/doc`, `/ui`.
+The API checks the `auth` schema at startup, so it needs a reachable, migrated database (`make migrate` runs rsauth's migrations before Taskies' own).
+
+Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc`, `/ui`, and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/register`, `POST /api/auth/login`).
 
 ## Web (`apps/web/.env.local`)
 

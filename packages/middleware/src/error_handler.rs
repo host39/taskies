@@ -11,6 +11,9 @@
 //! | `EntityNotFound` | 404 |
 //! | `BusinessRule` | 422 |
 //! | `Internal` | 500 (generic message; details only in logs) |
+//!
+//! rsauth's `AuthError` answers as rsauth's own routes do (status, body, `Retry-After`,
+//! `WWW-Authenticate: Bearer`); the body is the same envelope.
 
 use std::error::Error as _;
 
@@ -26,10 +29,12 @@ use crate::request_id;
 pub enum HttpError {
     /// A domain or infrastructure failure from a service.
     Domain(DomainError),
+    /// An rsauth failure, answered exactly like the auth routes answer it.
+    Auth(Box<rsauth::HttpError>),
     /// A transport-level rejection (for example an oversized body) with a ready-made body.
     Status {
         status: StatusCode,
-        body: ErrorResponse,
+        body: Box<ErrorResponse>,
     },
 }
 
@@ -41,9 +46,15 @@ impl From<DomainError> for HttpError {
 
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
+        if let Self::Auth(error) = self {
+            // rsauth logs its own failures (`rsauth.http.*`).
+            return error.with_request_id(request_id::current()).into_response();
+        }
         let (status, mut body) = match &self {
             Self::Domain(error) => (status_code(error), format_error(error)),
-            Self::Status { status, body } => (*status, body.clone()),
+            Self::Status { status, body } => (*status, (**body).clone()),
+            // Answered above.
+            Self::Auth(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         };
         body.request_id = request_id::current();
         log(&self, status, &body);
@@ -55,7 +66,7 @@ impl IntoResponse for HttpError {
 pub async fn not_found() -> Response {
     HttpError::Status {
         status: StatusCode::NOT_FOUND,
-        body: ErrorResponse::new("Not found", "NOT_FOUND"),
+        body: Box::new(ErrorResponse::new("Not found", "NOT_FOUND")),
     }
     .into_response()
 }
@@ -113,6 +124,7 @@ fn log(error: &HttpError, status: StatusCode, body: &ErrorResponse) {
                 (error.to_string(), error.source().map(ToString::to_string))
             }
             HttpError::Status { body, .. } => (body.error.clone(), None),
+            HttpError::Auth(_) => return,
         };
         tracing::error!(
             status = status_code,

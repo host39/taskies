@@ -24,6 +24,7 @@ required-features = ["lambda"]
 [dependencies]
 axum = { workspace = true }
 lambda_http = { workspace = true, optional = true }
+rsauth = { workspace = true, features = ["axum", "postgres"] }
 taskies-contracts = { workspace = true }
 taskies-core = { workspace = true }
 taskies-database = { workspace = true }
@@ -37,6 +38,8 @@ utoipa-axum = { workspace = true }
 
 [dev-dependencies]
 http-body-util = { workspace = true }
+rsauth = { workspace = true, features = ["axum", "postgres", "testing"] }
+taskies-core = { workspace = true, features = ["testing"] }
 tower = { workspace = true, features = ["util"] }
 
 [lints]

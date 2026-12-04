@@ -1,0 +1,152 @@
+# Sync
+
+Taskies works offline first: the device's store (IndexedDB on the web, SQLite in the apps later) is the source of truth, and sync backends exchange changes with it (issue #4). This page is the contract between the web client, the Taskies API (issue #5) and the CalDAV adapter. Change it here first, then in code.
+
+## Accounts
+
+A sync backend the user connects is an **account** (an "instance" in #4). Any number of accounts of any kind can be connected at once.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Random id, made on the device |
+| `kind` | `taskies` (Taskies API) or `caldav`; more kinds later (EteSync, DecSync, WebDAV) |
+| `name` | What the sidebar shows, for example "Work Nextcloud" |
+| `url` | Server base URL (`https://tasks.example.com` for Taskies, the CalDAV principal or home set URL for CalDAV) |
+| `username` | CalDAV user name; empty for Taskies |
+| `state` | Sync state owned by the adapter (cursor, ETags, last error, last sync time) |
+| `createdAt`, `updatedAt` | Timestamps in milliseconds |
+
+Credentials (a Taskies session token, a CalDAV password or app password) are kept apart from the account, in the device's secret store: a `secrets` store kind keyed by account id in the web app (IndexedDB; the browser has no keychain, so the settings page says so), the OS keychain in the Tauri apps. Accounts and secrets never leave the device: they are not synced and backups leave them out.
+
+Membership:
+
+- Every project has an optional `account` (account id). Empty means local only. Sections, tasks and time entries belong to the account of their project.
+- Labels, saved filters, view options and settings follow the **home account**, a Taskies account chosen in settings (`settings.homeAccount`). Without one they stay local. CalDAV keeps labels as `CATEGORIES` on each task, so labels still travel with CalDAV tasks.
+- Moving a project to another account pushes its contents to the new account and deletes them from the old one, in one sync.
+- Removing an account asks whether to keep its projects as local ones or delete them from this device. Other accounts are never touched.
+- `settings.defaultAccount` picks the account of new projects; the Inbox is always local.
+
+## Client Engine
+
+The web app wraps its store so every local write also records the changed record in an **outbox** (`kind`, `id`), in the same IndexedDB transaction. A sync run, per account and independently of other accounts:
+
+1. Collect the outbox entries that belong to the account.
+2. Call the adapter with them and the account's `state`. The adapter pushes, pulls, and returns remote changes plus the new `state`.
+3. Apply remote changes to the store without adding them to the outbox and without an undo entry, and update the workspace in memory.
+4. Clear the outbox entries that the adapter confirmed. Entries changed again during the run stay.
+
+Runs start on load, two seconds after the last local write, every five minutes, when the window gets focus, when the browser comes back online, and from "Sync now". One failing account shows its error in the sidebar and never blocks another. The status indicator shows synced, syncing, offline or error per account.
+
+## Taskies API
+
+The server stores each record as JSON, the same shape the web store holds (the camelCase serde of `taskies-domain`), so a new field needs no migration.
+
+### Authentication
+
+rsauth with password sign-in (`AUTH_METHODS=password`), mounted at `/api/auth` through its axum adapter. The web app signs in with `POST /api/auth/login` and sends `Authorization: Bearer <token>` on every call. The first account is made with the setup token (`GET /api/auth/setup`). Every `/api/v1` route is behind the rsauth guard, and every query is scoped to the caller's user id.
+
+### Storage
+
+Table `records`: `user_id` (references `auth.users (id)`, cascade on delete), `kind`, `id`, `data` (`jsonb`, null for a deletion), `seq` (`bigint`, from one global sequence, set on every write), `updated_at` (client milliseconds of the change), `created_at`. Primary key (`user_id`, `kind`, `id`); index (`user_id`, `seq`). Deletions stay as tombstones so every device learns about them.
+
+### `POST /api/v1/sync`
+
+Request:
+
+```json
+{
+  "cursor": 0,
+  "push": [
+    { "kind": "tasks", "id": "t1", "data": { "id": "t1", "title": "..." }, "updatedAt": 1796376600000, "base": 41 },
+    { "kind": "labels", "id": "l9", "data": null, "updatedAt": 1796376600000, "base": 40 }
+  ]
+}
+```
+
+- `cursor`: the highest `seq` this device has seen for the account; `0` or absent on first sync.
+- `push`: at most 500 changes. `data: null` deletes. `base` is the `seq` of the record when the device last saw it (`null` for a record it never got from the server).
+
+Rules, applied in one transaction per request:
+
+- `kind` must be one of `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`, `timeEntries`. `id` is 1 to 200 characters and equals `data.id`. `data` is at most 256 KiB. Kinds with a domain type (`Project`, `Section`, `Label`, `Task`, `SavedFilter`, `TimeEntry`) must deserialize into it; `views` and `settings` must be JSON objects. A change that fails is rejected with a reason; the others still apply.
+- **Conflicts.** When `base` equals the stored `seq`, or the record does not exist, the change is accepted. Otherwise someone else wrote the record since this device saw it: the change with the later `updatedAt` wins, and on a tie the server's copy wins. A losing push is answered in `rejected` with the server's copy, which the device then stores.
+- An accepted change gets a new `seq`.
+
+Response:
+
+```json
+{
+  "cursor": 57,
+  "accepted": [{ "kind": "tasks", "id": "t1", "seq": 56 }],
+  "rejected": [{ "kind": "labels", "id": "l9", "reason": "conflict", "current": { "data": { "...": "..." }, "seq": 55, "updatedAt": 1796376700000 } }],
+  "pull": [{ "kind": "projects", "id": "p2", "data": { "...": "..." }, "seq": 57, "updatedAt": 1796376650000 }],
+  "more": false
+}
+```
+
+- `pull`: records with `seq > cursor`, oldest first, at most 1,000, leaving out the ones this request just accepted. `more: true` means call again with the returned `cursor` (and no `push`) to get the rest.
+- `cursor`: the highest `seq` covered by `pull` and `accepted`.
+
+Errors use the API's error envelope: `400` for a malformed body, `401` without a valid token, `413` for too many changes.
+
+### Other Routes
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/health` | Liveness and database check |
+| `GET /api/v1/sync/status` | Highest `seq` and record counts per kind, for the settings page |
+| `DELETE /api/v1/records` | Delete all of the caller's records (with `{ "confirm": true }`), used when an account is reset |
+
+## CalDAV
+
+A CalDAV account maps each task calendar (a collection with `VTODO` in `supported-calendar-component-set`) to one Taskies project, and each `VTODO` resource to one task. The mapping and the protocol pieces are pure Rust in `packages/caldav` (crate `taskies-caldav`): iCalendar parse and print, the WebDAV XML bodies, and the sync plan. The web app reaches it through `@taskies/wasm` and does the HTTP itself with `fetch`.
+
+| Taskies | VTODO |
+| --- | --- |
+| `id` | `UID` (tasks made elsewhere keep their `UID` as id) |
+| `title`, `notes` | `SUMMARY`, `DESCRIPTION` |
+| `due` (date or date and time) | `DUE` (`VALUE=DATE` or local date-time with `TZID`) |
+| `start` | `DTSTART` |
+| `recurrence` | `RRULE` (the subset in `docs/recurrence.md`); "repeat after completion" stays on the device, as in Tasks.org, which defines no property for it (a legacy `FROM=COMPLETION` part is read) |
+| `order` | `X-APPLE-SORT-ORDER` (Tasks.org and Apple), written when the resource has one or Taskies made it |
+| `priority` 1 to 4 | `PRIORITY` 1, 5, 9 and absent (`1` to `4` are p1, `5` is p2, `6` to `9` are p3) |
+| `labels` | `CATEGORIES` |
+| `parentId` | `RELATED-TO;RELTYPE=PARENT` |
+| `completedAt` | `STATUS:COMPLETED` plus `COMPLETED`; open tasks `STATUS:NEEDS-ACTION` |
+| `createdAt`, `updatedAt` | `CREATED`, `LAST-MODIFIED` |
+
+Properties Taskies does not know (alarms, attendees, `X-` properties) are kept and written back unchanged, so editing a task in Taskies never strips what another client stored. Sections, time entries and estimates have no CalDAV form and stay on the device. A completed recurring task follows Tasks.org: the same `VTODO` moves to its next `DUE`, it is never marked completed or duplicated.
+
+Sync uses the collection's `sync-token` (RFC 6578 `sync-collection` REPORT) when the server offers it, and otherwise compares `getctag` and each resource's `getetag`. Pushes use `If-Match` with the stored ETag (or `If-None-Match: *` for new tasks); a `412` means the server copy changed, so the adapter fetches it and the later `LAST-MODIFIED` wins, as on the Taskies API.
+
+Browsers only reach a CalDAV server that answers CORS for the Taskies origin (Nextcloud and Radicale need a reverse proxy rule; the settings page links to the instructions). The Tauri apps make the same requests natively, without CORS.
+
+### Mapping Choices
+
+| Topic | Choice |
+| --- | --- |
+| Unsupported `RRULE` | Kept on the server as it is and reported as `rule` (read-only): the task shows no recurrence, and a write leaves the rule alone until the user sets a supported one. A rule without a `DUE`, or a minute or hour rule without a due time, is treated the same way |
+| Time zones | Timed values in another zone or in UTC are shown in the user's zone (`Mapping.zone`). A changed value keeps the form the server had (its `TZID`, UTC, or floating); a new one gets the user's zone as `TZID` and a `VTIMEZONE` listing each offset change from a year before to five years after it. Without a zone, times float. A `TZID` that is not an IANA name is read as floating |
+| Labels | A category matches a label by name, ignoring case, with spaces as `-` (Taskies labels have no spaces). An unknown category makes a label with the id `caldav-<name>`, the same on every device |
+| Status | `IN-PROCESS` and `CANCELLED` read as open and stay as they are while the task is open; `PERCENT-COMPLETE` becomes `100` on completion and is removed on reopening, when the resource has one |
+| Overrides | `VTODO`s with `RECURRENCE-ID` are kept; the task is the one without it |
+| Unchanged tasks | `write` returns the stored text byte for byte when no Taskies field differs, and `push` skips the upload |
+
+### Adapter API
+
+The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, loaded with `loadCaldav()`), does every request with `fetch`, and keeps one `SyncState` per calendar in the account's `state`. Hrefs in the state and in requests are canonical paths; `joinHref(accountUrl, href)` makes them URLs.
+
+| Step | Request | Functions |
+| --- | --- | --- |
+| Discover | `PROPFIND` `Depth: 0` account URL, then principal; `Depth: 1` home set | `principalBody`, `homeBody`, `calendarsBody`, `parseMultistatus`, `principalHref`, `homeHref`, `taskCalendars`, `newSyncState` |
+| Check | `PROPFIND` `Depth: 0` calendar | `calendarsBody`, `isStale` (skip the pull when false) |
+| List | `REPORT` `sync-collection`, or `PROPFIND` `Depth: 1` without sync support | `syncBody`, `planSync`; `etagsBody`, `planListing`; on a 403 or 409 that `isTokenInvalid`, drop `syncToken` and report again |
+| Fetch | `REPORT` `calendar-multiget` for `pull.fetch`, in batches of 100 | `multigetBody`, `parseMultistatus`, `mergePull`: store `tasks` and `labels`, delete `deleted`, clear the outbox entries in `dropped`, keep `state`; repeat the list step while `pull.more` |
+| Push | `PUT` / `DELETE` per request, `If-Match` or `If-None-Match: *` as given | `planPush` (clear `unchanged`), `confirmPush` with the `ETag` header on 2xx |
+| Conflict | On 412, or 404 to an `If-Match` upload: `GET` the resource | `resolveConflict`: send `retry` if present, else store `task` and `labels` if present; clear the outbox entry |
+
+`Mapping` carries the project of the calendar, the user's IANA zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`), every label, and the clock. `readTask` and `writeTask` are there for single resources (a `GET` after a 412, tests).
+
+## Not Yet
+
+End-to-end encryption (A4), EteSync, DecSync, WebDAV, DAVx⁵, and OIDC sign-in are later steps.

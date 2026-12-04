@@ -1,4 +1,6 @@
-//! Health routes: API info, liveness, and readiness (database connectivity).
+//! Health routes: API info, liveness, and readiness (database connectivity). `/api/health` is the
+//! readiness check under the API prefix that `docs/sync.md` names, for clients that only know the
+//! account's base URL.
 
 use axum::Json;
 use axum::extract::State;
@@ -14,6 +16,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(root))
         .routes(routes!(health))
         .routes(routes!(ready))
+        .routes(routes!(api_health))
 }
 
 #[utoipa::path(
@@ -51,6 +54,23 @@ pub async fn health() -> Json<HealthResponse> {
     )
 )]
 pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadyResponse>) {
+    check(&state).await
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/health",
+    tag = "health",
+    responses(
+        (status = OK, description = "Liveness and database check", body = ReadyResponse),
+        (status = SERVICE_UNAVAILABLE, description = "Service unavailable", body = ReadyResponse)
+    )
+)]
+pub async fn api_health(State(state): State<AppState>) -> (StatusCode, Json<ReadyResponse>) {
+    check(&state).await
+}
+
+async fn check(state: &AppState) -> (StatusCode, Json<ReadyResponse>) {
     if taskies_database::ping(&state.db).await {
         let body = ReadyResponse {
             status: "healthy".to_owned(),
@@ -68,12 +88,9 @@ pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadyResp
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use serde_json::json;
-    use taskies_core::RejectingTokenVerifier;
     use taskies_database::{DbConfig, Env};
     use taskies_middleware::REQUEST_ID_HEADER;
 
@@ -81,7 +98,7 @@ mod tests {
 
     #[tokio::test]
     async fn root_returns_api_info() {
-        let response = get(app(), "/").await;
+        let response = get(app().await, "/").await;
         assert_eq!(response.status, StatusCode::OK);
         assert_eq!(
             response.body,
@@ -91,14 +108,14 @@ mod tests {
 
     #[tokio::test]
     async fn health_returns_healthy_status() {
-        let response = get(app(), "/health").await;
+        let response = get(app().await, "/health").await;
         assert_eq!(response.status, StatusCode::OK);
         assert_eq!(response.body, json!({ "status": "healthy" }));
     }
 
     #[tokio::test]
     async fn ready_returns_503_when_the_database_is_unreachable() {
-        let response = get(app(), "/health/ready").await;
+        let response = get(app().await, "/health/ready").await;
         assert_eq!(response.status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             response.body,
@@ -111,7 +128,7 @@ mod tests {
     async fn ready_returns_healthy_when_the_database_is_reachable() {
         let db = DbConfig::parse(&Env::load()).expect("DB_* variables are set");
         let response = get(
-            app_with(crate::AppConfig { db, ..config() }, None),
+            app_with(crate::AppConfig { db, ..config() }).await,
             "/health/ready",
         )
         .await;
@@ -129,13 +146,13 @@ mod tests {
             .header(REQUEST_ID_HEADER, "ray-health")
             .body(Body::empty())
             .expect("request");
-        let response = send(app(), request).await;
+        let response = send(app().await, request).await;
         assert_eq!(response.headers[REQUEST_ID_HEADER], "ray-health");
     }
 
     #[tokio::test]
     async fn unknown_routes_return_the_error_envelope() {
-        let response = get(app(), "/missing").await;
+        let response = get(app().await, "/missing").await;
         assert_eq!(response.status, StatusCode::NOT_FOUND);
         assert_eq!(response.body["error"], "Not found");
         assert_eq!(response.body["code"], "NOT_FOUND");
@@ -143,17 +160,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn health_stays_public_when_auth_is_enabled() {
-        let verifier = Some(Arc::new(RejectingTokenVerifier) as Arc<_>);
-        let response = get(app_with(config(), verifier), "/health").await;
-        assert_eq!(response.status, StatusCode::OK);
+    async fn api_health_reports_the_database() {
+        let response = get(app().await, "/api/health").await;
+        assert_eq!(response.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.body["database"], "down");
     }
 
     #[tokio::test]
-    async fn other_routes_require_a_token_when_auth_is_enabled() {
-        let verifier = Some(Arc::new(RejectingTokenVerifier) as Arc<_>);
-        let response = get(app_with(config(), verifier), "/missing").await;
-        assert_eq!(response.status, StatusCode::UNAUTHORIZED);
-        assert_eq!(response.body["code"], "UNAUTHORIZED");
+    async fn allows_the_web_dev_origin_with_a_bearer_token() {
+        let request = Request::builder()
+            .method("OPTIONS")
+            .uri("/api/v1/sync")
+            .header("origin", "http://localhost:4000")
+            .header("access-control-request-method", "POST")
+            .header(
+                "access-control-request-headers",
+                "authorization, content-type",
+            )
+            .body(Body::empty())
+            .expect("request");
+        let response = send(app().await, request).await;
+        assert_eq!(
+            response.headers["access-control-allow-origin"],
+            "http://localhost:4000"
+        );
+        let allowed = response.headers["access-control-allow-headers"]
+            .to_str()
+            .expect("ascii");
+        assert!(allowed.contains("authorization"), "{allowed}");
     }
 }

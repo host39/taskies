@@ -1,0 +1,333 @@
+//! Records the Taskies API stores for each user: one JSON document per record of the web store,
+//! the same shape `taskies-domain` serializes. See `docs/sync.md` ("Taskies API").
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde_json::Value;
+use taskies_domain::{Label, Project, SavedFilter, Section, Task, TimeEntry};
+
+/// Most changes one sync request may push.
+pub const MAX_PUSH: usize = 500;
+/// Most records one sync response pulls.
+pub const PULL_LIMIT: usize = 1000;
+/// Largest `data` of one record, in bytes of its JSON.
+pub const MAX_DATA: usize = 256 * 1024;
+/// Longest record id, in characters.
+pub const MAX_ID: usize = 200;
+
+/// The kind of a record: the store it lives in on the device.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum Kind {
+    Projects,
+    Sections,
+    Labels,
+    Tasks,
+    Filters,
+    Views,
+    Settings,
+    TimeEntries,
+}
+
+impl Kind {
+    pub const ALL: [Self; 8] = [
+        Self::Projects,
+        Self::Sections,
+        Self::Labels,
+        Self::Tasks,
+        Self::Filters,
+        Self::Views,
+        Self::Settings,
+        Self::TimeEntries,
+    ];
+
+    /// The wire and storage name (`timeEntries`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Projects => "projects",
+            Self::Sections => "sections",
+            Self::Labels => "labels",
+            Self::Tasks => "tasks",
+            Self::Filters => "filters",
+            Self::Views => "views",
+            Self::Settings => "settings",
+            Self::TimeEntries => "timeEntries",
+        }
+    }
+
+    /// Checks that `data` has the shape of this kind: the domain type for kinds that have one,
+    /// a JSON object for `views` and `settings`.
+    fn accepts(self, data: &Value) -> Result<(), String> {
+        let parsed = match self {
+            Self::Projects => parse::<Project>(data),
+            Self::Sections => parse::<Section>(data),
+            Self::Labels => parse::<Label>(data),
+            Self::Tasks => parse::<Task>(data),
+            Self::Filters => parse::<SavedFilter>(data),
+            Self::TimeEntries => parse::<TimeEntry>(data),
+            Self::Views | Self::Settings => {
+                if data.is_object() {
+                    Ok(())
+                } else {
+                    Err("must be a JSON object".to_owned())
+                }
+            }
+        };
+        parsed.map_err(|reason| format!("The {} record is invalid: {reason}.", self.as_str()))
+    }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(data: &Value) -> Result<(), String> {
+    T::deserialize(data)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+impl fmt::Display for Kind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Kind {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == value)
+            .ok_or_else(|| value.to_owned())
+    }
+}
+
+/// A change a device pushes: `data` is `None` for a deletion, `base` the `seq` the device last
+/// saw (`None` for a record it never got from the server).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub kind: String,
+    pub id: String,
+    pub data: Option<Value>,
+    pub updated_at: i64,
+    pub base: Option<i64>,
+}
+
+impl Change {
+    /// Validates the change and returns its kind, or a human-readable reason.
+    pub fn check(&self) -> Result<Kind, String> {
+        let kind = self
+            .kind
+            .parse::<Kind>()
+            .map_err(|kind| format!("Unknown record kind '{kind}'."))?;
+        let length = self.id.chars().count();
+        if length == 0 || length > MAX_ID {
+            return Err(format!("The id must be 1 to {MAX_ID} characters."));
+        }
+        let Some(data) = &self.data else {
+            return Ok(kind);
+        };
+        let size = serde_json::to_vec(data).map_or(usize::MAX, |bytes| bytes.len());
+        if size > MAX_DATA {
+            return Err(format!(
+                "The record is larger than {} KiB.",
+                MAX_DATA / 1024
+            ));
+        }
+        kind.accepts(data)?;
+        if data.get("id").and_then(Value::as_str) != Some(self.id.as_str()) {
+            return Err("The record's data.id must equal its id.".to_owned());
+        }
+        Ok(kind)
+    }
+}
+
+/// A stored record; `data` is `None` for a deletion (a tombstone).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Record {
+    pub kind: Kind,
+    pub id: String,
+    pub data: Option<Value>,
+    pub seq: i64,
+    pub updated_at: i64,
+}
+
+/// A change the server accepted, ready to store with a new `seq`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Write {
+    pub kind: Kind,
+    pub id: String,
+    pub data: Option<Value>,
+    pub updated_at: i64,
+}
+
+/// Whether a pushed change replaces the stored record.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Verdict {
+    Accept,
+    /// Someone else wrote the record since the device saw it and the stored copy wins.
+    Conflict,
+}
+
+/// The conflict rule: a change is accepted when the record does not exist or the device saw its
+/// latest version (`base` equals the stored `seq`). Otherwise the later `updated_at` wins, and
+/// on a tie the stored copy wins.
+pub fn judge(change: &Change, stored: Option<&Record>) -> Verdict {
+    match stored {
+        None => Verdict::Accept,
+        Some(record) if change.base == Some(record.seq) => Verdict::Accept,
+        Some(record) if change.updated_at > record.updated_at => Verdict::Accept,
+        Some(_) => Verdict::Conflict,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn change(kind: &str, id: &str, data: Option<Value>) -> Change {
+        Change {
+            kind: kind.to_owned(),
+            id: id.to_owned(),
+            data,
+            updated_at: 10,
+            base: None,
+        }
+    }
+
+    fn stored(seq: i64, updated_at: i64) -> Record {
+        Record {
+            kind: Kind::Tasks,
+            id: "t1".to_owned(),
+            data: Some(json!({ "id": "t1" })),
+            seq,
+            updated_at,
+        }
+    }
+
+    fn task(id: &str) -> Value {
+        json!({ "id": id, "projectId": "inbox", "title": "Buy milk", "createdAt": 1, "updatedAt": 2 })
+    }
+
+    #[test]
+    fn kinds_round_trip_their_names() {
+        for kind in Kind::ALL {
+            assert_eq!(kind.as_str().parse::<Kind>(), Ok(kind));
+        }
+        assert!("Tasks".parse::<Kind>().is_err());
+        assert_eq!(Kind::TimeEntries.to_string(), "timeEntries");
+    }
+
+    #[test]
+    fn accepts_a_valid_task() {
+        assert_eq!(
+            change("tasks", "t1", Some(task("t1"))).check(),
+            Ok(Kind::Tasks)
+        );
+    }
+
+    #[test]
+    fn accepts_deletions_without_data() {
+        assert_eq!(change("labels", "l1", None).check(), Ok(Kind::Labels));
+    }
+
+    #[test]
+    fn rejects_unknown_kinds() {
+        let error = change("notes", "n1", None).check().expect_err("unknown");
+        assert_eq!(error, "Unknown record kind 'notes'.");
+    }
+
+    #[test]
+    fn limits_the_id_length() {
+        assert!(change("labels", "", None).check().is_err());
+        assert!(change("labels", &"a".repeat(MAX_ID), None).check().is_ok());
+        assert!(
+            change("labels", &"a".repeat(MAX_ID + 1), None)
+                .check()
+                .is_err()
+        );
+        // Characters, not bytes.
+        assert!(change("labels", &"é".repeat(MAX_ID), None).check().is_ok());
+    }
+
+    #[test]
+    fn requires_data_id_to_match() {
+        let error = change("tasks", "t1", Some(task("t2")))
+            .check()
+            .expect_err("mismatch");
+        assert_eq!(error, "The record's data.id must equal its id.");
+    }
+
+    #[test]
+    fn requires_the_domain_shape() {
+        let error = change("tasks", "t1", Some(json!({ "id": "t1" })))
+            .check()
+            .expect_err("missing fields");
+        assert!(error.starts_with("The tasks record is invalid:"), "{error}");
+        assert!(
+            change("projects", "p1", Some(json!({ "id": "p1", "name": 3 })))
+                .check()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn views_and_settings_must_be_objects() {
+        let view = json!({ "id": "today", "layout": "list" });
+        assert_eq!(
+            change("views", "today", Some(view)).check(),
+            Ok(Kind::Views)
+        );
+        assert!(change("settings", "s", Some(json!(["s"]))).check().is_err());
+    }
+
+    #[test]
+    fn limits_the_data_size() {
+        let notes = "x".repeat(MAX_DATA);
+        let data = json!({ "id": "s", "notes": notes });
+        let error = change("settings", "s", Some(data))
+            .check()
+            .expect_err("too large");
+        assert_eq!(error, "The record is larger than 256 KiB.");
+    }
+
+    #[test]
+    fn new_records_are_accepted() {
+        assert_eq!(judge(&change("tasks", "t1", None), None), Verdict::Accept);
+    }
+
+    #[test]
+    fn a_matching_base_is_accepted_even_when_older() {
+        let pushed = Change {
+            base: Some(41),
+            updated_at: 1,
+            ..change("tasks", "t1", None)
+        };
+        assert_eq!(judge(&pushed, Some(&stored(41, 99))), Verdict::Accept);
+    }
+
+    #[test]
+    fn a_stale_base_falls_back_to_the_later_update() {
+        let newer = Change {
+            base: Some(40),
+            updated_at: 100,
+            ..change("tasks", "t1", None)
+        };
+        assert_eq!(judge(&newer, Some(&stored(41, 99))), Verdict::Accept);
+        let older = Change {
+            updated_at: 98,
+            ..newer.clone()
+        };
+        assert_eq!(judge(&older, Some(&stored(41, 99))), Verdict::Conflict);
+    }
+
+    #[test]
+    fn ties_keep_the_server_copy() {
+        let tie = Change {
+            base: None,
+            updated_at: 99,
+            ..change("tasks", "t1", None)
+        };
+        assert_eq!(judge(&tie, Some(&stored(41, 99))), Verdict::Conflict);
+    }
+}

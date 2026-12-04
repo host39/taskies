@@ -11,29 +11,31 @@ pub mod routes;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::middleware::{from_fn, from_fn_with_state};
-use taskies_core::{NoopTokenVerifier, RejectingTokenVerifier, TokenVerifier};
+use axum::middleware::from_fn;
+use rsauth::RsAuth;
+use taskies_core::{RecordRepository, SyncService};
 use taskies_database::DbPool;
-use taskies_middleware::{CorsOptions, auth, cors, not_found, request_id, request_logger};
+use taskies_middleware::{CorsOptions, cors, not_found, request_id, request_logger};
 
 pub use crate::config::{AppConfig, AppState};
 
 pub struct AppDependencies {
     pub config: AppConfig,
     pub db: DbPool,
-    /// Overrides the verifier chosen from `AUTH_DISABLED`. Pass a real implementation here when
-    /// the project adds authentication.
-    pub token_verifier: Option<Arc<dyn TokenVerifier>>,
+    /// rsauth, built on the same pool: its routes are mounted at `/api/auth` and its guard sits in
+    /// front of `/api/v1`.
+    pub auth: RsAuth,
+    pub records: Arc<dyn RecordRepository>,
 }
 
 pub fn create_app(dependencies: AppDependencies) -> Router {
     let AppDependencies {
         config,
         db,
-        token_verifier,
+        auth,
+        records,
     } = dependencies;
 
-    let verifier = token_verifier.unwrap_or_else(|| default_verifier(&config));
     let cors_options = CorsOptions {
         allow_localhost: config.environment.is_local(),
         allowed_origins: config.cors_allowed_origins.clone(),
@@ -41,25 +43,18 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
     let state = AppState {
         config: Arc::new(config),
         db,
+        sync: Arc::new(SyncService::new(records)),
     };
 
-    let (router, openapi) = routes::router().split_for_parts();
+    let (router, openapi) = routes::router(&auth).split_for_parts();
 
-    // `layer` wraps everything added before it, so the last layer is the outermost.
+    // `layer` wraps everything added before it, so the last layer is the outermost. The request id
+    // runs outside the auth router and the guard, which read it from the request header.
     router
         .merge(routes::docs::router(openapi))
         .fallback(not_found)
-        .layer(from_fn_with_state(verifier, auth))
         .layer(from_fn(request_logger))
         .layer(from_fn(request_id))
         .layer(cors(cors_options))
         .with_state(state)
-}
-
-fn default_verifier(config: &AppConfig) -> Arc<dyn TokenVerifier> {
-    if config.auth_disabled {
-        Arc::new(NoopTokenVerifier)
-    } else {
-        Arc::new(RejectingTokenVerifier)
-    }
 }

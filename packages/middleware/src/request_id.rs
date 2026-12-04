@@ -1,5 +1,6 @@
 //! Request id: reuse the caller's `X-Request-Id` or generate one, expose it to logs and error
-//! bodies for the rest of the request, and echo it on the response.
+//! bodies for the rest of the request, and echo it on the response. A generated id is also written
+//! into the request's header, where rsauth's routes and guard read it.
 
 use axum::extract::Request;
 use axum::http::{HeaderName, HeaderValue};
@@ -28,6 +29,9 @@ pub async fn request_id(mut request: Request, next: Next) -> Response {
         .filter(|value| !value.is_empty() && value.len() <= MAX_LENGTH)
         .map_or_else(|| Uuid::new_v4().to_string(), str::to_owned);
 
+    if let Ok(value) = HeaderValue::from_str(&id) {
+        request.headers_mut().insert(REQUEST_ID_HEADER, value);
+    }
     request.extensions_mut().insert(RequestId(id.clone()));
     let mut response = CURRENT.scope(id.clone(), next.run(request)).await;
 
@@ -54,6 +58,15 @@ mod tests {
     fn app() -> Router {
         Router::new()
             .route("/", get(|| async { current().unwrap_or_default() }))
+            .route(
+                "/header",
+                get(|headers: axum::http::HeaderMap| async move {
+                    headers[REQUEST_ID_HEADER]
+                        .to_str()
+                        .unwrap_or_default()
+                        .to_owned()
+                }),
+            )
             .layer(axum::middleware::from_fn(request_id))
     }
 
@@ -79,5 +92,19 @@ mod tests {
             .to_str()
             .expect("ascii");
         assert!(Uuid::parse_str(header).is_ok());
+    }
+
+    #[tokio::test]
+    async fn writes_a_generated_id_into_the_request() {
+        let request = Request::builder()
+            .uri("/header")
+            .body(Body::empty())
+            .expect("request");
+        let response = app().oneshot(request).await.expect("response");
+        let header = response.headers()[REQUEST_ID_HEADER].clone();
+        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .expect("body");
+        assert_eq!(header.as_bytes(), &bytes[..]);
     }
 }

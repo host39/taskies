@@ -1,0 +1,27 @@
+meta {
+  name: 03-05 Status
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/sync/status
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.seq: eq {{labelSeq}}
+  res.body.data.counts.labels: eq 1
+}
+
+docs {
+  **Endpoint:** `GET /api/v1/sync/status`
+
+  **This test verifies:** the status reports the highest `seq` and the live records per kind.
+}

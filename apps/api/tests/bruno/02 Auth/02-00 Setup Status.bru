@@ -1,0 +1,23 @@
+meta {
+  name: 02-00 Setup Status
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/auth/setup
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.needsSetup: isBoolean
+  res.body.data.methods: isArray
+}
+
+docs {
+  **Endpoint:** `GET /api/auth/setup`
+
+  **This test verifies:** rsauth's first-run status is public and lists the enabled sign-in methods.
+}

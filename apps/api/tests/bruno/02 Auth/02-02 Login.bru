@@ -1,0 +1,35 @@
+meta {
+  name: 02-02 Login
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/auth/login
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "username": "{{username}}",
+    "password": "correct horse battery"
+  }
+}
+
+script:post-response {
+  bru.setVar("token", res.body.data.token);
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.token: isString
+  res.body.data.expiresAt: isString
+  res.body.data.user.id: isString
+}
+
+docs {
+  **Endpoint:** `POST /api/auth/login`
+
+  **This test verifies:** the account signs in with its password; later requests send `Authorization: Bearer <token>`.
+}

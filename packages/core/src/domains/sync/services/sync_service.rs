@@ -1,0 +1,434 @@
+//! The sync use cases of the Taskies API (`docs/sync.md`): push and pull in one transaction,
+//! status, and reset.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use uuid::Uuid;
+
+use crate::domains::sync::entities::{
+    Change, Kind, MAX_PUSH, PULL_LIMIT, Record, Verdict, Write, judge,
+};
+use crate::domains::sync::repositories::{RecordRepository, Status};
+use crate::shared::errors::{DomainError, DomainResult};
+
+/// Why a pushed change was not stored.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Reason {
+    /// Someone else wrote the record since the device saw it, and the stored copy wins.
+    Conflict,
+    /// The change breaks a rule (kind, id, size, or shape).
+    Invalid,
+}
+
+impl Reason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Conflict => "conflict",
+            Self::Invalid => "invalid",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Accepted {
+    pub kind: Kind,
+    pub id: String,
+    pub seq: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rejected {
+    /// The kind as pushed (it may be unknown).
+    pub kind: String,
+    pub id: String,
+    pub reason: Reason,
+    /// What was wrong, for [`Reason::Invalid`].
+    pub message: Option<String>,
+    /// The server's copy, for [`Reason::Conflict`].
+    pub current: Option<Record>,
+}
+
+/// The answer to one sync request.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Synced {
+    pub cursor: i64,
+    pub accepted: Vec<Accepted>,
+    pub rejected: Vec<Rejected>,
+    pub pull: Vec<Record>,
+    pub more: bool,
+}
+
+pub struct SyncService {
+    records: Arc<dyn RecordRepository>,
+}
+
+impl SyncService {
+    pub fn new(records: Arc<dyn RecordRepository>) -> Self {
+        Self { records }
+    }
+
+    /// Applies `push` and pulls the records after `cursor`, in one transaction.
+    ///
+    /// `cursor` in the answer covers the accepted changes only when `more` is `false`: while
+    /// more records wait, it stops at the last pulled one, and the accepted changes come back in
+    /// a later pull (their seqs are higher than every waiting record).
+    pub async fn sync(&self, user: Uuid, cursor: i64, push: Vec<Change>) -> DomainResult<Synced> {
+        if push.len() > MAX_PUSH {
+            return Err(DomainError::business_rule(
+                format!("A sync can push at most {MAX_PUSH} changes."),
+                "TOO_MANY_CHANGES",
+            )
+            .with_context("limit", MAX_PUSH));
+        }
+        if cursor < 0 {
+            return Err(
+                DomainError::validation("The cursor cannot be negative.").with_field("cursor")
+            );
+        }
+
+        let (valid, mut rejected) = sort(push);
+        let mut transaction = self.records.begin(user).await?;
+        let keys: Vec<(Kind, String)> = valid
+            .iter()
+            .map(|(kind, change)| (*kind, change.id.clone()))
+            .collect();
+        let stored: HashMap<(Kind, String), Record> = transaction
+            .lock(&keys)
+            .await?
+            .into_iter()
+            .map(|record| ((record.kind, record.id.clone()), record))
+            .collect();
+
+        let mut writes = Vec::new();
+        for (kind, change) in valid {
+            let current = stored.get(&(kind, change.id.clone()));
+            match judge(&change, current) {
+                Verdict::Accept => writes.push(Write {
+                    kind,
+                    id: change.id,
+                    data: change.data,
+                    updated_at: change.updated_at,
+                }),
+                Verdict::Conflict => rejected.push(Rejected {
+                    kind: change.kind,
+                    id: change.id,
+                    reason: Reason::Conflict,
+                    message: None,
+                    current: current.cloned(),
+                }),
+            }
+        }
+
+        let seqs = if writes.is_empty() {
+            Vec::new()
+        } else {
+            transaction.write(&writes).await?
+        };
+        let accepted: Vec<Accepted> = writes
+            .into_iter()
+            .zip(&seqs)
+            .map(|(write, seq)| Accepted {
+                kind: write.kind,
+                id: write.id,
+                seq: *seq,
+            })
+            .collect();
+
+        let mut pull = transaction.pull(cursor, &seqs, PULL_LIMIT + 1).await?;
+        let more = pull.len() > PULL_LIMIT;
+        pull.truncate(PULL_LIMIT);
+        transaction.commit().await?;
+
+        let pulled = pull.last().map(|record| record.seq);
+        let cursor = if more {
+            pulled.unwrap_or(cursor)
+        } else {
+            seqs.iter().copied().chain(pulled).fold(cursor, i64::max)
+        };
+        Ok(Synced {
+            cursor,
+            accepted,
+            rejected,
+            pull,
+            more,
+        })
+    }
+
+    pub async fn status(&self, user: Uuid) -> DomainResult<Status> {
+        self.records.status(user).await
+    }
+
+    /// Deletes every record of the user. `confirm` must be `true`.
+    pub async fn clear(&self, user: Uuid, confirm: bool) -> DomainResult<u64> {
+        if !confirm {
+            return Err(DomainError::validation(
+                "Confirm deleting every record with \"confirm\": true.",
+            )
+            .with_field("confirm"));
+        }
+        self.records.clear(user).await
+    }
+}
+
+/// Splits pushed changes into valid ones (with their kind) and rejected ones. A record pushed
+/// twice in one request keeps its first change; the later ones are rejected.
+fn sort(push: Vec<Change>) -> (Vec<(Kind, Change)>, Vec<Rejected>) {
+    let mut valid = Vec::new();
+    let mut rejected = Vec::new();
+    let mut seen = HashSet::new();
+    for change in push {
+        let checked = change.check().and_then(|kind| {
+            if seen.insert((kind, change.id.clone())) {
+                Ok(kind)
+            } else {
+                Err("The record appears more than once in this push.".to_owned())
+            }
+        });
+        match checked {
+            Ok(kind) => valid.push((kind, change)),
+            Err(message) => rejected.push(Rejected {
+                kind: change.kind,
+                id: change.id,
+                reason: Reason::Invalid,
+                message: Some(message),
+                current: None,
+            }),
+        }
+    }
+    (valid, rejected)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::testing::MemoryRecords;
+
+    fn label(id: &str, name: &str) -> Value {
+        json!({ "id": id, "name": name, "createdAt": 1, "updatedAt": 2 })
+    }
+
+    fn change(kind: &str, id: &str, data: Option<Value>, updated_at: i64) -> Change {
+        Change {
+            kind: kind.to_owned(),
+            id: id.to_owned(),
+            data,
+            updated_at,
+            base: None,
+        }
+    }
+
+    fn service() -> (SyncService, MemoryRecords) {
+        let records = MemoryRecords::default();
+        (SyncService::new(Arc::new(records.clone())), records)
+    }
+
+    fn user() -> Uuid {
+        Uuid::from_u128(1)
+    }
+
+    #[tokio::test]
+    async fn first_push_is_accepted_and_not_pulled_back() {
+        let (service, _) = service();
+        let synced = service
+            .sync(
+                user(),
+                0,
+                vec![change("labels", "l1", Some(label("l1", "Home")), 10)],
+            )
+            .await
+            .expect("synced");
+        assert_eq!(synced.accepted.len(), 1);
+        assert_eq!(synced.accepted[0].seq, 1);
+        assert!(synced.pull.is_empty());
+        assert_eq!(synced.cursor, 1);
+        assert!(!synced.more);
+    }
+
+    #[tokio::test]
+    async fn other_devices_pull_the_change() {
+        let (service, _) = service();
+        let pushed = change("labels", "l1", Some(label("l1", "Home")), 10);
+        service.sync(user(), 0, vec![pushed]).await.expect("pushed");
+        let synced = service.sync(user(), 0, Vec::new()).await.expect("pulled");
+        assert_eq!(synced.pull.len(), 1);
+        assert_eq!(synced.pull[0].data, Some(label("l1", "Home")));
+        assert_eq!(synced.pull[0].updated_at, 10);
+        assert_eq!(synced.cursor, 1);
+        let again = service.sync(user(), 1, Vec::new()).await.expect("pulled");
+        assert!(again.pull.is_empty());
+        assert_eq!(again.cursor, 1);
+    }
+
+    #[tokio::test]
+    async fn users_never_see_each_other() {
+        let (service, _) = service();
+        let pushed = change("labels", "l1", Some(label("l1", "Home")), 10);
+        service.sync(user(), 0, vec![pushed]).await.expect("pushed");
+        let other = service
+            .sync(Uuid::from_u128(2), 0, Vec::new())
+            .await
+            .expect("pulled");
+        assert!(other.pull.is_empty());
+        assert_eq!(
+            service
+                .status(Uuid::from_u128(2))
+                .await
+                .expect("status")
+                .seq,
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stale_base_loses_to_a_later_server_copy() {
+        let (service, _) = service();
+        let first = change("labels", "l1", Some(label("l1", "Home")), 20);
+        service.sync(user(), 0, vec![first]).await.expect("pushed");
+        let stale = Change {
+            base: None,
+            ..change("labels", "l1", Some(label("l1", "Work")), 15)
+        };
+        let synced = service.sync(user(), 0, vec![stale]).await.expect("synced");
+        assert!(synced.accepted.is_empty());
+        let rejected = &synced.rejected[0];
+        assert_eq!(rejected.reason, Reason::Conflict);
+        let current = rejected.current.as_ref().expect("server copy");
+        assert_eq!(current.data, Some(label("l1", "Home")));
+        assert_eq!(current.seq, 1);
+    }
+
+    #[tokio::test]
+    async fn a_matching_base_overwrites_and_gets_a_new_seq() {
+        let (service, _) = service();
+        let first = change("labels", "l1", Some(label("l1", "Home")), 20);
+        service.sync(user(), 0, vec![first]).await.expect("pushed");
+        let edit = Change {
+            base: Some(1),
+            ..change("labels", "l1", Some(label("l1", "Work")), 5)
+        };
+        let synced = service.sync(user(), 1, vec![edit]).await.expect("synced");
+        assert_eq!(synced.accepted[0].seq, 2);
+        assert_eq!(synced.cursor, 2);
+    }
+
+    #[tokio::test]
+    async fn deletions_stay_as_tombstones() {
+        let (service, _) = service();
+        let first = change("labels", "l1", Some(label("l1", "Home")), 20);
+        service.sync(user(), 0, vec![first]).await.expect("pushed");
+        let delete = Change {
+            base: Some(1),
+            ..change("labels", "l1", None, 30)
+        };
+        service
+            .sync(user(), 1, vec![delete])
+            .await
+            .expect("deleted");
+        let synced = service.sync(user(), 0, Vec::new()).await.expect("pulled");
+        assert_eq!(synced.pull.len(), 1);
+        assert_eq!(synced.pull[0].data, None);
+        let status = service.status(user()).await.expect("status");
+        assert_eq!(status.seq, 2);
+        assert_eq!(status.counts.get(&Kind::Labels), None);
+    }
+
+    #[tokio::test]
+    async fn invalid_changes_are_rejected_and_the_rest_apply() {
+        let (service, _) = service();
+        let synced = service
+            .sync(
+                user(),
+                0,
+                vec![
+                    change("notes", "n1", None, 1),
+                    change("labels", "l1", Some(label("l2", "Home")), 1),
+                    change("labels", "l3", Some(label("l3", "Ok")), 1),
+                    change("labels", "l3", Some(label("l3", "Twice")), 2),
+                ],
+            )
+            .await
+            .expect("synced");
+        assert_eq!(synced.accepted.len(), 1);
+        assert_eq!(synced.accepted[0].id, "l3");
+        let reasons: Vec<_> = synced
+            .rejected
+            .iter()
+            .map(|rejected| (rejected.id.as_str(), rejected.reason))
+            .collect();
+        assert_eq!(
+            reasons,
+            vec![
+                ("n1", Reason::Invalid),
+                ("l1", Reason::Invalid),
+                ("l3", Reason::Invalid)
+            ]
+        );
+        assert!(
+            synced
+                .rejected
+                .iter()
+                .all(|rejected| rejected.message.is_some())
+        );
+    }
+
+    #[tokio::test]
+    async fn refuses_too_many_changes() {
+        let (service, _) = service();
+        let push = (0..=MAX_PUSH)
+            .map(|index| change("labels", &format!("l{index}"), None, 1))
+            .collect();
+        let error = service.sync(user(), 0, push).await.expect_err("refused");
+        assert_eq!(error.code(), "TOO_MANY_CHANGES");
+    }
+
+    #[tokio::test]
+    async fn pages_the_pull_and_keeps_the_cursor_on_the_last_page() {
+        let (service, _) = service();
+        for batch in 0..3 {
+            let push = (0..MAX_PUSH)
+                .map(|index| {
+                    let id = format!("l{batch}-{index}");
+                    change("labels", &id, Some(label(&id, "x")), 1)
+                })
+                .collect();
+            service.sync(user(), 0, push).await.expect("pushed");
+        }
+        // A push in the same request as a paged pull: its seq comes after every waiting record.
+        let pushed = change("labels", "late", Some(label("late", "x")), 1);
+        let first = service.sync(user(), 0, vec![pushed]).await.expect("page");
+        assert!(first.more);
+        assert_eq!(first.pull.len(), PULL_LIMIT);
+        assert_eq!(first.cursor, 1000);
+        let second = service
+            .sync(user(), first.cursor, Vec::new())
+            .await
+            .expect("page");
+        assert!(!second.more);
+        assert_eq!(second.pull.len(), 501);
+        assert_eq!(second.cursor, 1501);
+    }
+
+    #[tokio::test]
+    async fn clear_needs_confirmation() {
+        let (service, records) = service();
+        let pushed = change("labels", "l1", Some(label("l1", "Home")), 10);
+        service.sync(user(), 0, vec![pushed]).await.expect("pushed");
+        let error = service.clear(user(), false).await.expect_err("refused");
+        assert_eq!(error.code(), "VALIDATION_ERROR");
+        assert_eq!(service.clear(user(), true).await.expect("cleared"), 1);
+        assert_eq!(records.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn rejects_a_negative_cursor() {
+        let (service, _) = service();
+        let error = service
+            .sync(user(), -1, Vec::new())
+            .await
+            .expect_err("refused");
+        assert_eq!(error.code(), "VALIDATION_ERROR");
+    }
+}

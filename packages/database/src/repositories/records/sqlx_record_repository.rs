@@ -1,0 +1,419 @@
+//! `sqlx` implementation of the core [`RecordRepository`]: one transaction per sync request,
+//! serialized per user with a transaction-scoped advisory lock, `seq` from the global
+//! `records_seq` sequence.
+
+use std::collections::HashMap;
+
+use async_trait::async_trait;
+use serde_json::Value;
+use sqlx::{Postgres, Transaction};
+use taskies_core::{
+    DomainError, DomainResult, Kind, Record, RecordRepository, RecordTransaction, Status, Write,
+};
+use uuid::Uuid;
+
+use crate::types::DbPool;
+
+/// The first key of the two-key advisory locks that serialize one user's sync requests
+/// (`"task"` in ASCII). Two-key locks never collide with single-key ones such as rsauth's.
+const LOCK_CLASS: i32 = 0x7461_736b;
+
+#[derive(Clone, Debug)]
+pub struct SqlxRecordRepository {
+    pool: DbPool,
+}
+
+impl SqlxRecordRepository {
+    pub fn new(pool: DbPool) -> Self {
+        Self { pool }
+    }
+
+    async fn start(
+        &self,
+        user: Uuid,
+        key: &'static str,
+    ) -> DomainResult<Transaction<'static, Postgres>> {
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| DomainError::internal(key, error))?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))")
+            .bind(LOCK_CLASS)
+            .bind(user)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| DomainError::internal(key, error))?;
+        Ok(transaction)
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct RecordRow {
+    kind: String,
+    id: String,
+    data: Option<Value>,
+    seq: i64,
+    updated_at: i64,
+}
+
+impl TryFrom<RecordRow> for Record {
+    type Error = DomainError;
+
+    fn try_from(row: RecordRow) -> Result<Self, Self::Error> {
+        let kind = row
+            .kind
+            .parse::<Kind>()
+            .map_err(|kind| DomainError::internal("database.records.kind.unknown", kind))?;
+        Ok(Self {
+            kind,
+            id: row.id,
+            data: row.data,
+            seq: row.seq,
+            updated_at: row.updated_at,
+        })
+    }
+}
+
+fn to_records(rows: Vec<RecordRow>) -> DomainResult<Vec<Record>> {
+    rows.into_iter().map(Record::try_from).collect()
+}
+
+#[async_trait]
+impl RecordRepository for SqlxRecordRepository {
+    async fn begin(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
+        let transaction = self.start(user, "database.records.begin.failed").await?;
+        Ok(Box::new(SqlxRecordTransaction { transaction, user }))
+    }
+
+    async fn status(&self, user: Uuid) -> DomainResult<Status> {
+        let rows: Vec<(String, i64, i64)> = sqlx::query_as(
+            "SELECT kind, count(*) FILTER (WHERE data IS NOT NULL), max(seq) \
+             FROM records WHERE user_id = $1 GROUP BY kind",
+        )
+        .bind(user)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| DomainError::internal("database.records.status.failed", error))?;
+
+        let mut status = Status::default();
+        for (kind, count, seq) in rows {
+            let kind = kind
+                .parse::<Kind>()
+                .map_err(|kind| DomainError::internal("database.records.kind.unknown", kind))?;
+            status.seq = status.seq.max(seq);
+            if count > 0 {
+                status.counts.insert(kind, count);
+            }
+        }
+        Ok(status)
+    }
+
+    async fn clear(&self, user: Uuid) -> DomainResult<u64> {
+        let key = "database.records.clear.failed";
+        let mut transaction = self.start(user, key).await?;
+        let deleted = sqlx::query("DELETE FROM records WHERE user_id = $1")
+            .bind(user)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| DomainError::internal(key, error))?
+            .rows_affected();
+        transaction
+            .commit()
+            .await
+            .map_err(|error| DomainError::internal(key, error))?;
+        Ok(deleted)
+    }
+}
+
+struct SqlxRecordTransaction {
+    transaction: Transaction<'static, Postgres>,
+    user: Uuid,
+}
+
+#[async_trait]
+impl RecordTransaction for SqlxRecordTransaction {
+    async fn lock(&mut self, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (kinds, ids): (Vec<&str>, Vec<&str>) = keys
+            .iter()
+            .map(|(kind, id)| (kind.as_str(), id.as_str()))
+            .unzip();
+        let rows: Vec<RecordRow> = sqlx::query_as(
+            "SELECT kind, id, data, seq, updated_at FROM records \
+             WHERE user_id = $1 \
+               AND (kind, id) IN (SELECT * FROM UNNEST($2::text[], $3::text[])) \
+             FOR UPDATE",
+        )
+        .bind(self.user)
+        .bind(kinds)
+        .bind(ids)
+        .fetch_all(&mut *self.transaction)
+        .await
+        .map_err(|error| DomainError::internal("database.records.lock.failed", error))?;
+        to_records(rows)
+    }
+
+    async fn write(&mut self, writes: &[Write]) -> DomainResult<Vec<i64>> {
+        let kinds: Vec<&str> = writes.iter().map(|write| write.kind.as_str()).collect();
+        let ids: Vec<&str> = writes.iter().map(|write| write.id.as_str()).collect();
+        let data: Vec<Option<String>> = writes
+            .iter()
+            .map(|write| write.data.as_ref().map(Value::to_string))
+            .collect();
+        let times: Vec<i64> = writes.iter().map(|write| write.updated_at).collect();
+
+        let rows: Vec<(String, String, i64)> = sqlx::query_as(
+            "INSERT INTO records (user_id, kind, id, data, seq, updated_at) \
+             SELECT $1, change.kind, change.id, change.data::jsonb, nextval('records_seq'), \
+                    change.updated_at \
+             FROM UNNEST($2::text[], $3::text[], $4::text[], $5::bigint[]) \
+                  WITH ORDINALITY AS change (kind, id, data, updated_at, position) \
+             ORDER BY change.position \
+             ON CONFLICT (user_id, kind, id) DO UPDATE \
+             SET data = EXCLUDED.data, seq = EXCLUDED.seq, updated_at = EXCLUDED.updated_at \
+             RETURNING kind, id, seq",
+        )
+        .bind(self.user)
+        .bind(kinds)
+        .bind(ids)
+        .bind(data)
+        .bind(times)
+        .fetch_all(&mut *self.transaction)
+        .await
+        .map_err(|error| DomainError::internal("database.records.write.failed", error))?;
+
+        let seqs: HashMap<(String, String), i64> = rows
+            .into_iter()
+            .map(|(kind, id, seq)| ((kind, id), seq))
+            .collect();
+        writes
+            .iter()
+            .map(|write| {
+                seqs.get(&(write.kind.as_str().to_owned(), write.id.clone()))
+                    .copied()
+                    .ok_or_else(|| {
+                        DomainError::internal("database.records.write.missing", write.id.clone())
+                    })
+            })
+            .collect()
+    }
+
+    async fn pull(&mut self, after: i64, skip: &[i64], limit: usize) -> DomainResult<Vec<Record>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows: Vec<RecordRow> = sqlx::query_as(
+            "SELECT kind, id, data, seq, updated_at FROM records \
+             WHERE user_id = $1 AND seq > $2 AND NOT (seq = ANY($3::bigint[])) \
+             ORDER BY seq LIMIT $4",
+        )
+        .bind(self.user)
+        .bind(after)
+        .bind(skip)
+        .bind(limit)
+        .fetch_all(&mut *self.transaction)
+        .await
+        .map_err(|error| DomainError::internal("database.records.pull.failed", error))?;
+        to_records(rows)
+    }
+
+    async fn commit(self: Box<Self>) -> DomainResult<()> {
+        self.transaction
+            .commit()
+            .await
+            .map_err(|error| DomainError::internal("database.records.commit.failed", error))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use rsauth::{AuthConfig, ClientInfo, Registration, RsAuth, SignedIn};
+    use serde_json::json;
+    use sqlx::PgPool;
+    use taskies_core::{Change, Reason, SyncService};
+
+    use super::*;
+
+    const SETUP: &str = "a-long-enough-setup-token";
+
+    /// Migrates the throwaway database (again, harmlessly) and registers an account to own the
+    /// records. The first account of a database is its administrator.
+    async fn setup(pool: &PgPool, username: &str) -> Uuid {
+        register(pool, username).await.1.user.id.as_uuid()
+    }
+
+    async fn register(pool: &PgPool, username: &str) -> (RsAuth, SignedIn) {
+        crate::operations::migrate::run(pool)
+            .await
+            .expect("migrated");
+        let config = AuthConfig::builder()
+            .setup_token(SETUP)
+            .registration_open(true)
+            .build()
+            .expect("valid config");
+        let auth = RsAuth::builder()
+            .pool(pool.clone())
+            .config(config)
+            .build()
+            .await
+            .expect("built");
+        let registration =
+            Registration::new(username, username, "correct horse battery".to_owned())
+                .expect("valid registration");
+        let signed = auth
+            .password()
+            .expect("password sign-in")
+            .register(registration, Some(SETUP), &ClientInfo::new(None, "test"))
+            .await
+            .expect("registered");
+        (auth, signed)
+    }
+
+    fn label(id: &str, name: &str, updated_at: i64, base: Option<i64>) -> Change {
+        Change {
+            kind: "labels".to_owned(),
+            id: id.to_owned(),
+            data: Some(json!({ "id": id, "name": name, "createdAt": 1, "updatedAt": updated_at })),
+            updated_at,
+            base,
+        }
+    }
+
+    #[sqlx::test(migrations = false)]
+    #[ignore = "requires Postgres: run `make test-db`"]
+    async fn pushes_pulls_and_resolves_conflicts(pool: PgPool) {
+        let user = setup(&pool, "alice").await;
+        let service = SyncService::new(Arc::new(SqlxRecordRepository::new(pool.clone())));
+
+        let first = service
+            .sync(
+                user,
+                0,
+                vec![label("l1", "Home", 10, None), label("l2", "Work", 10, None)],
+            )
+            .await
+            .expect("pushed");
+        assert_eq!(first.accepted.len(), 2);
+        assert!(first.accepted[0].seq < first.accepted[1].seq);
+        assert!(first.pull.is_empty());
+        let l1 = first.accepted[0].seq;
+
+        // Another device with a stale base and an older change loses.
+        let stale = service
+            .sync(user, 0, vec![label("l1", "Old", 5, None)])
+            .await
+            .expect("synced");
+        assert_eq!(stale.rejected[0].reason, Reason::Conflict);
+        assert_eq!(
+            stale.rejected[0].current.as_ref().map(|record| record.seq),
+            Some(l1)
+        );
+        assert_eq!(stale.pull.len(), 2);
+
+        // A matching base wins and gets a new seq; a deletion stays as a tombstone.
+        let mut delete = label("l2", "", 20, Some(first.accepted[1].seq));
+        delete.data = None;
+        let edit = service
+            .sync(
+                user,
+                first.cursor,
+                vec![label("l1", "House", 1, Some(l1)), delete],
+            )
+            .await
+            .expect("synced");
+        assert_eq!(edit.accepted.len(), 2);
+        assert!(edit.accepted[0].seq > first.cursor);
+
+        let pulled = service
+            .sync(user, first.cursor, Vec::new())
+            .await
+            .expect("pulled");
+        assert_eq!(pulled.pull.len(), 2);
+        assert_eq!(pulled.pull[1].data, None);
+        assert_eq!(pulled.cursor, edit.cursor);
+
+        let status = service.status(user).await.expect("status");
+        assert_eq!(status.seq, edit.cursor);
+        assert_eq!(status.counts.get(&Kind::Labels), Some(&1));
+    }
+
+    #[sqlx::test(migrations = false)]
+    #[ignore = "requires Postgres: run `make test-db`"]
+    async fn scopes_records_to_their_user_and_clears_them(pool: PgPool) {
+        let alice = setup(&pool, "alice").await;
+        let bob = setup(&pool, "bob").await;
+        let service = SyncService::new(Arc::new(SqlxRecordRepository::new(pool.clone())));
+
+        service
+            .sync(alice, 0, vec![label("l1", "Home", 10, None)])
+            .await
+            .expect("pushed");
+        // The same id belongs to each user separately.
+        let other = service
+            .sync(bob, 0, vec![label("l1", "Bob's", 1, None)])
+            .await
+            .expect("pushed");
+        assert_eq!(other.accepted.len(), 1);
+        assert!(other.pull.is_empty());
+
+        assert_eq!(service.clear(alice, true).await.expect("cleared"), 1);
+        assert_eq!(service.status(alice).await.expect("status").seq, 0);
+        assert_eq!(service.status(bob).await.expect("status").counts.len(), 1);
+    }
+
+    #[sqlx::test(migrations = false)]
+    #[ignore = "requires Postgres: run `make test-db`"]
+    async fn pages_long_pulls(pool: PgPool) {
+        let user = setup(&pool, "alice").await;
+        let service = SyncService::new(Arc::new(SqlxRecordRepository::new(pool.clone())));
+        for batch in 0..3 {
+            let push = (0..500)
+                .map(|index| label(&format!("l{batch}-{index}"), "x", 1, None))
+                .collect();
+            service.sync(user, 0, push).await.expect("pushed");
+        }
+        let first = service.sync(user, 0, Vec::new()).await.expect("page");
+        assert!(first.more);
+        assert_eq!(first.pull.len(), 1000);
+        assert_eq!(first.cursor, first.pull[999].seq);
+        let second = service
+            .sync(user, first.cursor, Vec::new())
+            .await
+            .expect("page");
+        assert!(!second.more);
+        assert_eq!(second.pull.len(), 500);
+    }
+
+    #[sqlx::test(migrations = false)]
+    #[ignore = "requires Postgres: run `make test-db`"]
+    async fn deleting_the_account_deletes_its_records(pool: PgPool) {
+        let (auth, root) = register(&pool, "root").await;
+        let (_, alice) = register(&pool, "alice").await;
+        let service = SyncService::new(Arc::new(SqlxRecordRepository::new(pool.clone())));
+        service
+            .sync(
+                alice.user.id.as_uuid(),
+                0,
+                vec![label("l1", "Home", 10, None)],
+            )
+            .await
+            .expect("pushed");
+        let administrator = auth
+            .service()
+            .verify(root.token.expose())
+            .await
+            .expect("signed in");
+        auth.admin()
+            .delete(&administrator, alice.user.id)
+            .await
+            .expect("deleted");
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM records")
+            .fetch_one(&pool)
+            .await
+            .expect("counted");
+        assert_eq!(left, 0);
+    }
+}

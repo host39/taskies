@@ -8,6 +8,10 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+# The `auth` schema migrations only: no HTTP, OpenAPI, or hashing crates.
+rsauth = { workspace = true, features = ["migrate"] }
+async-trait = { workspace = true }
+serde_json = { workspace = true }
 taskies-core = { workspace = true }
 taskies-logger = { workspace = true }
 sqlx = { workspace = true, features = [
@@ -23,6 +27,12 @@ sqlx = { workspace = true, features = [
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+# Registers the accounts that own records in the Postgres tests.
+rsauth = { workspace = true, features = ["migrate", "postgres"] }
+uuid = { workspace = true, features = ["v4"] }
 
 [lints]
 workspace = true

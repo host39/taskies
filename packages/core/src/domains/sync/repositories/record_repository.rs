@@ -1,0 +1,45 @@
+//! Storage port for synced records. Every method is scoped to one user.
+
+use std::collections::BTreeMap;
+
+use async_trait::async_trait;
+use uuid::Uuid;
+
+use crate::domains::sync::entities::{Kind, Record, Write};
+use crate::shared::errors::DomainResult;
+
+/// The highest `seq` of a user's records and how many live records (not deletions) each kind
+/// holds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    pub seq: i64,
+    pub counts: BTreeMap<Kind, i64>,
+}
+
+#[async_trait]
+pub trait RecordRepository: Send + Sync {
+    /// Starts the transaction of one sync request. Sync requests of the same user run one at a
+    /// time, so `seq` grows in commit order for every user and no pull misses a record.
+    async fn begin(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>>;
+
+    async fn status(&self, user: Uuid) -> DomainResult<Status>;
+
+    /// Deletes every record of the user, tombstones included, and returns how many.
+    async fn clear(&self, user: Uuid) -> DomainResult<u64>;
+}
+
+/// One sync request's transaction. Dropping it without [`RecordTransaction::commit`] rolls back.
+#[async_trait]
+pub trait RecordTransaction: Send {
+    /// The stored records among `keys`, locked until the transaction ends.
+    async fn lock(&mut self, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>>;
+
+    /// Stores each write (a tombstone when `data` is `None`) with a new `seq` from the global
+    /// sequence, and returns the new seqs in the order of `writes`.
+    async fn write(&mut self, writes: &[Write]) -> DomainResult<Vec<i64>>;
+
+    /// At most `limit` records with `seq > after`, oldest first, leaving out the seqs in `skip`.
+    async fn pull(&mut self, after: i64, skip: &[i64], limit: usize) -> DomainResult<Vec<Record>>;
+
+    async fn commit(self: Box<Self>) -> DomainResult<()>;
+}

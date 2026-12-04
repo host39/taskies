@@ -1,0 +1,29 @@
+meta {
+  name: 03-07 Clear
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/records
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+body:json {
+  { "confirm": true }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  **Endpoint:** `DELETE /api/v1/records`
+
+  **This test verifies:** the caller's records are deleted when confirmed.
+}

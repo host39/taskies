@@ -1,0 +1,31 @@
+meta {
+  name: 03-00 Without Token
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/sync
+  body: json
+  auth: none
+}
+
+headers {
+  X-Request-Id: bruno-sync-anonymous
+}
+
+body:json {
+  {}
+}
+
+assert {
+  res.status: eq 401
+  res.body.code: eq UNAUTHORIZED
+  res.body.requestId: eq bruno-sync-anonymous
+}
+
+docs {
+  **Endpoint:** `POST /api/v1/sync`
+
+  **This test verifies:** every `/api/v1` route sits behind the rsauth guard.
+}
