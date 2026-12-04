@@ -14,7 +14,6 @@ use crate::model::{Task, Timestamp};
 /// A filter with names and dates resolved.
 enum Plan<'a> {
     All,
-    Never,
     And(Vec<Plan<'a>>),
     Or(Vec<Plan<'a>>),
     Not(Box<Plan<'a>>),
@@ -38,6 +37,7 @@ enum Plan<'a> {
     Subtask,
     Parent,
     HasNotes,
+    Recurring,
     Completed,
     Open,
     Search(Vec<String>),
@@ -115,9 +115,7 @@ fn compile<'a>(filter: &Filter, context: &Context<'a>) -> Plan<'a> {
         Filter::Completed => Plan::Completed,
         Filter::Open => Plan::Open,
         Filter::Search { text: value } => Plan::Search(text::words(value)),
-        // Recurrence arrives with issue #6. Until then no task repeats, so saved filters that
-        // name `recurring` parse and simply match nothing.
-        Filter::Recurring => Plan::Never,
+        Filter::Recurring => Plan::Recurring,
     }
 }
 
@@ -133,7 +131,6 @@ fn eval(plan: &Plan, task: &Task, context: &Context) -> bool {
     let due = task.due.map(|due| due.date);
     match plan {
         Plan::All => true,
-        Plan::Never => false,
         Plan::And(plans) => plans.iter().all(|plan| eval(plan, task, context)),
         Plan::Or(plans) => plans.iter().any(|plan| eval(plan, task, context)),
         Plan::Not(plan) => !eval(plan, task, context),
@@ -162,6 +159,7 @@ fn eval(plan: &Plan, task: &Task, context: &Context) -> bool {
         Plan::Subtask => task.parent_id.is_some(),
         Plan::Parent => context.has_subtasks(&task.id),
         Plan::HasNotes => !task.notes.trim().is_empty(),
+        Plan::Recurring => task.is_recurring(),
         Plan::Completed => task.is_completed(),
         Plan::Open => !task.is_completed(),
         Plan::Search(words) => !words.is_empty() && text::contains(task, words, context),

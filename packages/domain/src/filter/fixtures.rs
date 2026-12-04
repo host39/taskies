@@ -62,6 +62,8 @@ pub fn task(id: &str, project_id: &str) -> Task {
         title: id.to_owned(),
         notes: String::new(),
         due: None,
+        start: None,
+        recurrence: None,
         priority: NO_PRIORITY,
         labels: Vec::new(),
         completed_at: None,

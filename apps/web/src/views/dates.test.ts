@@ -1,5 +1,14 @@
 import { describe, expect, test } from "@rstest/core";
-import { addDays, dayHeading, daysBetween, dueLabel, localDate, shortDate } from "@web/views/dates";
+import {
+  addDays,
+  dayHeading,
+  daysBetween,
+  dueLabel,
+  localDate,
+  localDateTime,
+  rescheduledLabel,
+  shortDate,
+} from "@web/views/dates";
 
 const TODAY = "2026-12-04"; // a Friday
 
@@ -32,5 +41,15 @@ describe("dates", () => {
     expect(label("2026-12-11")).toBe("11 Dec");
     expect(label("2026-11-20")).toBe("20 Nov");
     expect(label("2027-02-01")).toBe("1 Feb 2027");
+  });
+
+  test("local wall-clock time and the rescheduled label", () => {
+    expect(localDateTime(new Date(2026, 11, 4, 9, 5, 7))).toBe("2026-12-04T09:05:07");
+    expect(rescheduledLabel({ date: "2026-12-07", time: null }, TODAY)).toBe(
+      "Rescheduled to Mon 7 Dec"
+    );
+    expect(rescheduledLabel({ date: "2027-01-04", time: "09:30:00" }, TODAY)).toBe(
+      "Rescheduled to Mon 4 Jan 2027 09:30"
+    );
   });
 });

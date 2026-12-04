@@ -1,6 +1,7 @@
 mod due;
 mod label;
 mod project;
+mod recurrence;
 mod section;
 mod task;
 mod view;
@@ -8,6 +9,7 @@ mod view;
 pub use crate::model::due::Due;
 pub use crate::model::label::Label;
 pub use crate::model::project::Project;
+pub use crate::model::recurrence::Recurrence;
 pub use crate::model::section::Section;
 pub use crate::model::task::{NO_PRIORITY, Task};
 pub use crate::model::view::{SavedFilter, ViewOptions};

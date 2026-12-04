@@ -49,7 +49,7 @@ A `<date>` is `YYYY-MM-DD`, `today`, `tomorrow`, `yesterday`, `+N days` or `-N d
 | `completed`, `open` | Completed, or not |
 | `search: milk eggs` | Whose title, notes or label names contain every word |
 | `all` | Every task (open ones, under the completed rule) |
-| `recurring` | Reserved: matches nothing until recurrence lands (#6) |
+| `recurring` | Tasks that repeat ([recurrence.md](./recurrence.md)) |
 
 A project, section or label name runs until an operator, a parenthesis or a comma, so `#Work stuff & p1` means the project "Work stuff". Names match in any case. Put `\` before `&`, `|`, `(`, `)`, `,` or `\` to use it in a name: `#R\&D`.
 

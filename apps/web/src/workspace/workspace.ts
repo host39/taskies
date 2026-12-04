@@ -37,6 +37,7 @@ import {
 } from "@taskies/wasm";
 import { log } from "@web/logging";
 import { type Change, KINDS, type Rows, type Snapshot, type Store } from "@web/store/types";
+import { localDate, localDateTime, rescheduledLabel } from "@web/views/dates";
 
 export const INBOX = "inbox";
 
@@ -191,13 +192,21 @@ export class Workspace {
     await this.commit("Task moved", { tasks: { put: changed } });
   }
 
-  /** Completes an open task (and its subtasks) or reopens a completed one (and its parents). */
+  /**
+   * Completes an open task (and its subtasks) or reopens a completed one (and its parents). A
+   * recurring task moves to its next date instead and stays open.
+   */
   async toggleTask(id: string): Promise<void> {
-    const done = this.require(id).completedAt === null;
-    const changed = done
-      ? completeTree(this.state.tasks, id, this.now())
-      : reopenTree(this.state.tasks, id, this.now());
-    await this.commit(done ? "Task completed" : "Task reopened", { tasks: { put: changed } });
+    if (this.require(id).completedAt !== null) {
+      const changed = reopenTree(this.state.tasks, id, this.now());
+      await this.commit("Task reopened", { tasks: { put: changed } });
+      return;
+    }
+    const now = this.now();
+    const clock = new Date(now);
+    const { changed, rescheduled } = completeTree(this.state.tasks, id, now, localDateTime(clock));
+    const label = rescheduled ? rescheduledLabel(rescheduled, localDate(clock)) : "Task completed";
+    await this.commit(label, { tasks: { put: changed } });
   }
 
   /** Deletes a task and its subtasks. */

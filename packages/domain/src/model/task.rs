@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Due, Timestamp};
+use crate::model::{Due, Recurrence, Timestamp};
 
 /// A task. New fields are added with `#[serde(default)]` so stored data from older versions
 /// keeps loading.
@@ -21,6 +21,15 @@ pub struct Task {
     pub notes: String,
     #[serde(default)]
     pub due: Option<Due>,
+    /// Start date (Tasks.org's "hide until"): the task is not meant to be worked on before it.
+    /// It moves with the due date when a recurring task repeats.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[serde(default)]
+    pub start: Option<Due>,
+    /// How the task repeats; absent for a one-off task. A recurring task always has a due date.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[serde(default)]
+    pub recurrence: Option<Recurrence>,
     /// 1 (highest) to 4 (none), as in Todoist's p1 to p4.
     #[serde(default = "crate::model::task::no_priority")]
     pub priority: u8,
@@ -50,5 +59,9 @@ pub(crate) fn no_priority() -> u8 {
 impl Task {
     pub fn is_completed(&self) -> bool {
         self.completed_at.is_some()
+    }
+
+    pub fn is_recurring(&self) -> bool {
+        self.recurrence.is_some()
     }
 }

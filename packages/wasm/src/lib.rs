@@ -10,8 +10,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::{
-    DomainError, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask, Placement, Project,
-    ProjectPatch, SavedFilter, Section, Task, TaskPatch, filter, tree, views,
+    DomainError, Due, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask, Placement,
+    Project, ProjectPatch, Recurrence, SavedFilter, Section, Task, TaskPatch, filter, recurrence,
+    tree, views,
 };
 use wasm_bindgen::prelude::{JsError, JsValue, wasm_bindgen};
 
@@ -180,11 +181,94 @@ pub fn place_task(tasks: JsValue, id: &str, target: JsValue, now: f64) -> Result
     write(&tree::place(&tasks, id, target, millis(now)).map_err(reject)?)
 }
 
-/// Completes a task and its open subtasks; returns every changed task.
+fn parse_local(value: &str) -> Result<jiff::civil::DateTime, JsError> {
+    value
+        .parse()
+        .map_err(|_| JsError::new(&format!("local: {value} is not a YYYY-MM-DDTHH:MM:SS time")))
+}
+
+/// Completes a task and its open subtasks, or moves a recurring task to its next date. `local`
+/// is the user's wall clock (`YYYY-MM-DDTHH:MM:SS`). Returns `{ changed, rescheduled }`.
 #[wasm_bindgen(js_name = completeTree)]
-pub fn complete_tree(tasks: JsValue, id: &str, now: f64) -> Result<JsValue, JsError> {
+pub fn complete_tree(tasks: JsValue, id: &str, now: f64, local: &str) -> Result<JsValue, JsError> {
     let tasks: Vec<Task> = read(tasks)?;
-    write(&tree::complete(&tasks, id, millis(now)).map_err(reject)?)
+    let local = parse_local(local)?;
+    write(&tree::complete(&tasks, id, millis(now), local).map_err(reject)?)
+}
+
+/// Removes a task's recurrence and completes it with its open subtasks.
+#[wasm_bindgen(js_name = completeForever)]
+pub fn complete_forever(
+    tasks: JsValue,
+    id: &str,
+    now: f64,
+    local: &str,
+) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let local = parse_local(local)?;
+    write(&tree::complete_forever(&tasks, id, millis(now), local).map_err(reject)?)
+}
+
+/// Sets (or with `null` removes) how a task repeats. A task without a due date becomes due
+/// `today` (`YYYY-MM-DD`).
+#[wasm_bindgen(js_name = setRecurrence)]
+pub fn set_recurrence(
+    task: JsValue,
+    recurrence: JsValue,
+    today: &str,
+    now: f64,
+) -> Result<JsValue, JsError> {
+    let mut task: Task = read(task)?;
+    let recurrence: Option<Recurrence> = read(recurrence)?;
+    task.set_recurrence(recurrence, parse_date(today)?, millis(now))
+        .map_err(reject)?;
+    write(&task)
+}
+
+/// The next due date after a completion at `local`, or `null` when the series ends.
+#[wasm_bindgen(js_name = nextOccurrence)]
+pub fn next_occurrence(due: JsValue, recurrence: JsValue, local: &str) -> Result<JsValue, JsError> {
+    let due: Due = read(due)?;
+    let recurrence: Recurrence = read(recurrence)?;
+    let local = parse_local(local)?;
+    write(&recurrence::next(due, &recurrence, local).map_err(reject)?)
+}
+
+#[wasm_bindgen(js_name = describeRecurrence)]
+pub fn describe_recurrence(recurrence: JsValue, due: JsValue) -> Result<String, JsError> {
+    let recurrence: Recurrence = read(recurrence)?;
+    let due: Option<Due> = read(due)?;
+    Ok(recurrence::describe(&recurrence, due))
+}
+
+#[wasm_bindgen(js_name = recurrencePresets)]
+pub fn recurrence_presets(due: JsValue) -> Result<JsValue, JsError> {
+    let due: Due = read(due)?;
+    write(&recurrence::presets(due))
+}
+
+/// Dates (`YYYY-MM-DD`) from `from` through `to` on which the task falls due.
+#[wasm_bindgen(js_name = occurrences)]
+pub fn occurrences(task: JsValue, from: &str, to: &str) -> Result<JsValue, JsError> {
+    let task: Task = read(task)?;
+    let dates: Vec<String> = recurrence::occurrences(&task, parse_date(from)?, parse_date(to)?)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    write(&dates)
+}
+
+/// Reads an RRULE from CalDAV (with or without `RRULE:`, legacy `FROM=COMPLETION` included).
+#[wasm_bindgen(js_name = parseRrule)]
+pub fn parse_rrule(text: &str) -> Result<JsValue, JsError> {
+    write(&recurrence::parse_rrule(text).map_err(reject)?)
+}
+
+/// The RRULE value to write to CalDAV.
+#[wasm_bindgen(js_name = toRrule)]
+pub fn to_rrule(recurrence: JsValue) -> Result<String, JsError> {
+    let recurrence: Recurrence = read(recurrence)?;
+    recurrence::to_rrule(&recurrence).map_err(reject)
 }
 
 /// Reopens a task and its completed parents; returns every changed task.

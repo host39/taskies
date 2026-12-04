@@ -2,6 +2,7 @@
 // before any other function (the web app does it at startup); every function after that is
 // synchronous.
 
+import type { Completion } from "#generated/Completion";
 import type { DateRef } from "#generated/DateRef";
 import type { Due } from "#generated/Due";
 import type { Filter } from "#generated/Filter";
@@ -14,8 +15,10 @@ import type { NewProject } from "#generated/NewProject";
 import type { NewSection } from "#generated/NewSection";
 import type { NewTask } from "#generated/NewTask";
 import type { Placement } from "#generated/Placement";
+import type { Preset } from "#generated/Preset";
 import type { Project } from "#generated/Project";
 import type { ProjectPatch } from "#generated/ProjectPatch";
+import type { Recurrence } from "#generated/Recurrence";
 import type { SavedFilter } from "#generated/SavedFilter";
 import type { Section } from "#generated/Section";
 import type { Sort } from "#generated/Sort";
@@ -28,6 +31,7 @@ import type { WarningKind } from "#generated/WarningKind";
 import init, * as wasm from "#pkg/taskies_wasm.js";
 
 export type {
+  Completion,
   DateRef,
   Due,
   Filter,
@@ -40,8 +44,10 @@ export type {
   NewSection,
   NewTask,
   Placement,
+  Preset,
   Project,
   ProjectPatch,
+  Recurrence,
   SavedFilter,
   Section,
   Sort,
@@ -146,9 +152,61 @@ export function placeTask(tasks: Task[], id: string, target: Placement, now: num
   return wasm.placeTask(tasks, id, defined(target), now);
 }
 
-/** Completes a task and its open subtasks. Returns every changed task. */
-export function completeTree(tasks: Task[], id: string, now: number): Task[] {
-  return wasm.completeTree(tasks, id, now);
+/**
+ * Completes a task and its open subtasks. A recurring task is not completed: it moves to its next
+ * date and stays open, and `rescheduled` holds that date. `local` is the user's wall clock,
+ * `YYYY-MM-DDTHH:MM:SS`.
+ */
+export function completeTree(tasks: Task[], id: string, now: number, local: string): Completion {
+  return wasm.completeTree(tasks, id, now, local);
+}
+
+/** Removes a recurring task's recurrence and completes it with its open subtasks. */
+export function completeForever(tasks: Task[], id: string, now: number, local: string): Completion {
+  return wasm.completeForever(tasks, id, now, local);
+}
+
+/**
+ * Sets how a task repeats, or removes it with `null`. A task without a due date becomes due
+ * `today` (`YYYY-MM-DD`). Throws for a rule the domain cannot repeat by.
+ */
+export function setRecurrence(
+  task: Task,
+  recurrence: Recurrence | null,
+  today: string,
+  now: number
+): Task {
+  return wasm.setRecurrence(task, recurrence, today, now);
+}
+
+/** The next due date after a completion at `local`, or `null` when the series ends. */
+export function nextOccurrence(due: Due, recurrence: Recurrence, local: string): Due | null {
+  return wasm.nextOccurrence(due, recurrence, local) ?? null;
+}
+
+/** The recurrence in words ("Every 2 weeks on Mon, Thu"). */
+export function describeRecurrence(recurrence: Recurrence, due: Due | null = null): string {
+  return wasm.describeRecurrence(recurrence, due);
+}
+
+/** The options of the "Does not repeat" menu for a task due on `due`. */
+export function recurrencePresets(due: Due): Preset[] {
+  return wasm.recurrencePresets(due);
+}
+
+/** Dates (`YYYY-MM-DD`) from `from` through `to` on which the task falls due. */
+export function occurrences(task: Task, from: string, to: string): string[] {
+  return wasm.occurrences(task, from, to);
+}
+
+/** Reads a CalDAV RRULE (with or without `RRULE:`, legacy `FROM=COMPLETION` included). */
+export function parseRrule(text: string): Recurrence {
+  return wasm.parseRrule(text);
+}
+
+/** The RRULE value to write to CalDAV. */
+export function toRrule(recurrence: Recurrence): string {
+  return wasm.toRrule(recurrence);
 }
 
 /** Reopens a task and its completed parents. Returns every changed task. */

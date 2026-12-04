@@ -264,6 +264,10 @@ fn rich() -> Data {
     add("p3", "client", &|t| {
         t.priority = 3;
         t.section_id = Some("s-later".to_owned());
+        t.recurrence = Some(crate::model::Recurrence {
+            rule: "FREQ=WEEKLY".to_owned(),
+            from_completion: false,
+        });
     });
     add("deep", "deep", &|t| {
         t.labels = vec!["l-errand".to_owned(), "l-home".to_owned()]
@@ -315,11 +319,13 @@ fn priorities_projects_sections_labels() {
         ("subtask", &["child"]),
         ("parent", &["home"]),
         ("has notes", &["home"]),
-        ("recurring", &[]),
+        ("recurring", &["p3"]),
         (
             "!recurring",
-            &["p1", "p2", "p3", "deep", "stuff", "inbox", "home", "child"],
+            &["p1", "p2", "deep", "stuff", "inbox", "home", "child"],
         ),
+        ("recurring & ##Work", &["p3"]),
+        ("recurring & #Work", &[]),
     ];
     for (query, expected) in cases {
         check_ids(query, &data, now, expected);
