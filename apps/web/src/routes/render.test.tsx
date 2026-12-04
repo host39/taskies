@@ -270,3 +270,73 @@ describe("task defaults", () => {
     expect(html).toContain('aria-label="Task name"');
   });
 });
+
+describe("boards", () => {
+  let boardId: string;
+  let dueBoardId: string;
+
+  beforeAll(async () => {
+    const project = await workspace.addProject("Board");
+    boardId = project.id;
+    const doing = await workspace.addSection(boardId, "Doing");
+    await workspace.addSection(boardId, "Done soon");
+    const card = await workspace.addTask({
+      title: "Card in doing",
+      projectId: boardId,
+      sectionId: doing.id,
+      due: { date: "2000-01-01", time: null },
+    });
+    await workspace.addTask({ title: "Card step", parentId: card.id });
+    await workspace.addTask({ title: "Loose card", projectId: boardId });
+    await workspace.setViewOptions(`project:${boardId}`, {
+      ...workspace.viewOptions(`project:${boardId}`),
+      sort: [],
+      group: "none",
+      showCompleted: false,
+      flat: false,
+      compact: false,
+      layout: "board",
+      board: { columns: "section", collapsed: [] },
+    });
+    dueBoardId = (await workspace.addFilter({ name: "Due board", query: "#Board" })).id;
+    await workspace.setViewOptions(`filter:${dueBoardId}`, {
+      sort: [],
+      group: "none",
+      showCompleted: false,
+      flat: true,
+      compact: false,
+      layout: "board",
+      board: { columns: "due", collapsed: ["later"] },
+    });
+  });
+
+  test("a project board has a column per section, with counts and quick-add", () => {
+    const html = render(`/projects/${boardId}`);
+    expect(html).toContain('class="board"');
+    expect(html).toContain("No section");
+    expect(html).toContain("Doing");
+    expect(html).toContain("Done soon");
+    expect(html).toContain('aria-label="Collapse Doing"');
+    expect(html).toContain('aria-label="Options for section Doing"');
+    expect(html).toContain('aria-label="Complete Card in doing"');
+    expect(html).toContain("data-overdue");
+    expect(html).toContain("0/1");
+    // The subtask rides on its parent's card.
+    expect(html).not.toContain('aria-label="Complete Card step"');
+    expect(html).toContain("Add section");
+    expect(html).toContain('aria-label="Next column"');
+    expect(html.indexOf("Loose card")).toBeLessThan(html.indexOf("Card in doing"));
+  });
+
+  test("a saved filter opens as a board by due date, with collapsed columns", () => {
+    const html = render(`/filters/${dueBoardId}`);
+    expect(html).toContain("Overdue");
+    expect(html).toContain("This week");
+    expect(html).toContain('aria-label="Expand Later"');
+    expect(html).toContain("Card in doing");
+  });
+
+  test("other lists stay lists", () => {
+    expect(render(`/projects/${projectId}`)).not.toContain('class="board"');
+  });
+});

@@ -1,5 +1,7 @@
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import type { Filter, Project, Task, ViewOptions } from "@taskies/wasm";
+import { Board } from "@web/components/Board/Board";
+import { useBoardTasks } from "@web/components/Board/useBoardTasks";
 import { useDragging } from "@web/components/Drag/useDragging";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { AddTask } from "@web/components/QuickAdd/AddTask";
@@ -18,6 +20,7 @@ import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
 import path from "@web/routes/path";
+import { isBoard } from "@web/views/board";
 import { colorHex } from "@web/views/colors";
 import { dragId } from "@web/views/drag";
 import { sortHint } from "@web/views/options";
@@ -52,6 +55,8 @@ function ProjectView({ id }: { id: string }) {
     () => hideLater(inProject(tasks, id, options.showCompleted), today, later),
     [tasks, id, options.showCompleted, today, later]
   );
+  const board = isBoard(view, options);
+  const cards = useBoardTasks(board ? ALL : null, options, listed);
 
   if (project?.inbox) return <Navigate to={path.inbox} replace />;
   if (!project) {
@@ -79,10 +84,19 @@ function ProjectView({ id }: { id: string }) {
             settings={settings}
             natural="Manual"
             later={{ show: later, onChange: (show) => setShowLater(view, show) }}
+            view={view}
           />
         }
       />
-      {hint ? (
+      {board ? (
+        <Board
+          view={view}
+          settings={settings}
+          tasks={cards}
+          label={project.name}
+          projectId={project.id}
+        />
+      ) : hint ? (
         <>
           <SortHint text={hint} onManual={() => settings.change({ sort: [], group: "none" })} />
           <FilterLists

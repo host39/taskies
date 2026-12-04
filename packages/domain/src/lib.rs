@@ -4,6 +4,7 @@
 //! these types and rules, so a task behaves the same everywhere. The crate does no IO: callers
 //! pass in the current time and new ids, and store the results themselves.
 
+pub mod board;
 pub mod calendar;
 pub mod commands;
 pub mod defaults;
@@ -21,8 +22,8 @@ pub use crate::commands::{
 pub use crate::defaults::TaskDefaults;
 pub use crate::error::DomainError;
 pub use crate::model::{
-    Due, Label, Project, Recurrence, Reminder, ReminderMode, SavedFilter, Section, Task, Timestamp,
-    ViewOptions,
+    BoardOptions, Columns, Due, Label, Layout, Project, Recurrence, Reminder, ReminderMode,
+    SavedFilter, Section, Task, Timestamp, ViewOptions,
 };
 pub use crate::recurrence::Preset;
 pub use crate::tree::{Completion, Placement};

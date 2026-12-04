@@ -249,6 +249,7 @@ fn context_sets_date_labels_and_place() {
             section_id: Some("garden".to_owned()),
             labels: vec!["phone".to_owned()],
             date: Some(date(2026, 12, 9)),
+            ..Context::default()
         },
         global: TaskDefaults {
             due: Some(DueDefault::Tomorrow),
@@ -455,4 +456,42 @@ fn defaults_serialize_compactly() {
     );
     let empty: TaskDefaults = serde_json::from_value(serde_json::json!({})).expect("parses");
     assert_eq!(empty, TaskDefaults::default());
+}
+
+#[test]
+fn an_undated_context_drops_default_dates_and_repeats() {
+    let mut layers = global(TaskDefaults {
+        due: Some(DueDefault::Today),
+        recurrence: Some(RepeatDefault::Every {
+            recurrence: Recurrence {
+                rule: "FREQ=WEEKLY".to_owned(),
+                from_completion: false,
+            },
+        }),
+        ..TaskDefaults::default()
+    });
+    layers.context = Context {
+        undated: true,
+        ..Context::default()
+    };
+    let task = run(&layers);
+    assert_eq!((task.due, task.recurrence), (None, None));
+    // A date typed in the title still wins.
+    layers.parsed.due = Some(Some(Due::day(date(2026, 12, 7))));
+    assert_eq!(run(&layers).due, Some(Due::day(date(2026, 12, 7))));
+}
+
+#[test]
+fn a_context_priority_wins_over_project_defaults() {
+    let mut layers = Layers {
+        context: Context {
+            project_id: Some("work".to_owned()),
+            priority: Some(1),
+            ..Context::default()
+        },
+        ..Layers::default()
+    };
+    assert_eq!(run(&layers).priority, Some(1));
+    layers.parsed.priority = Some(3);
+    assert_eq!(run(&layers).priority, Some(3));
 }

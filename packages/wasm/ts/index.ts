@@ -2,9 +2,12 @@
 // before any other function (the web app does it at startup); every function after that is
 // synchronous.
 
+import type { BoardOptions } from "#generated/BoardOptions";
 import type { CalendarDay } from "#generated/CalendarDay";
 import type { CalendarEntry } from "#generated/CalendarEntry";
 import type { CalendarOptions } from "#generated/CalendarOptions";
+import type { Column } from "#generated/Column";
+import type { Columns } from "#generated/Columns";
 import type { Completion } from "#generated/Completion";
 import type { Context } from "#generated/Context";
 import type { DateRange } from "#generated/DateRange";
@@ -17,6 +20,8 @@ import type { Group } from "#generated/Group";
 import type { GroupBy } from "#generated/GroupBy";
 import type { Label } from "#generated/Label";
 import type { Layers } from "#generated/Layers";
+import type { Layout } from "#generated/Layout";
+import type { Move } from "#generated/Move";
 import type { NewLabel } from "#generated/NewLabel";
 import type { NewProject } from "#generated/NewProject";
 import type { NewSection } from "#generated/NewSection";
@@ -49,9 +54,12 @@ import type { WarningKind } from "#generated/WarningKind";
 import init, * as wasm from "#pkg/taskies_wasm.js";
 
 export type {
+  BoardOptions,
   CalendarDay,
   CalendarEntry,
   CalendarOptions,
+  Column,
+  Columns,
   Completion,
   Context,
   DateRange,
@@ -64,6 +72,8 @@ export type {
   GroupBy,
   Label,
   Layers,
+  Layout,
+  Move,
   NewLabel,
   NewProject,
   NewSection,
@@ -441,4 +451,49 @@ export interface QuickAddOptions extends Catalog {
  */
 export function parseQuickAdd(text: string, options: QuickAddOptions): QuickAdd {
   return wasm.parseQuickAdd(text, deep(options));
+}
+
+/** What a board needs besides the tasks. */
+export interface BoardScope {
+  /** Local date, `YYYY-MM-DD`. */
+  today: string;
+  /** The first day of the week, 1 (Monday) to 7 (Sunday); Monday when absent. */
+  weekStart?: number;
+  /** The project's sections (section boards). */
+  sections?: Section[];
+  /** Every label (label boards). */
+  labels?: Label[];
+}
+
+/**
+ * The columns of a board, every one of the kind (empty ones too), for `tasks` already selected
+ * and sorted for the view. A subtask whose parent is on the board rides on its parent's card.
+ */
+export function boardColumns(tasks: Task[], by: Columns, scope: BoardScope): Column[] {
+  return wasm.boardColumns(tasks, by, defined(scope));
+}
+
+/**
+ * What dropping a card on a column (or on its own column, to reorder) does: the new section,
+ * priority, label or due date, and position. Returns every changed task. Throws the domain's
+ * message for a column that cannot take it.
+ */
+export function moveCard(
+  tasks: Task[],
+  by: Columns,
+  step: Move,
+  scope: BoardScope,
+  now: number
+): Task[] {
+  return wasm.moveCard(tasks, by, defined(step), defined(scope), now);
+}
+
+/** The view context of a task added at the bottom of column `key`. */
+export function boardPrefill(
+  by: Columns,
+  key: string,
+  projectId: string | undefined,
+  scope: BoardScope
+): Context {
+  return wasm.boardPrefill(by, key, projectId, defined(scope));
 }

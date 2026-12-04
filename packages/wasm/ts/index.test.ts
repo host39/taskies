@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import {
   appDefaults,
+  boardColumns,
+  boardPrefill,
   calendarCounts,
   calendarDays,
   calendarRange,
@@ -15,6 +17,7 @@ import {
   type FilterData,
   FilterSyntaxError,
   loadDomain,
+  moveCard,
   nextOccurrence,
   occurrences,
   parseFilter,
@@ -378,5 +381,49 @@ describe("recurrence in WebAssembly", () => {
       { kind: "overdue" },
     ]);
     expect(() => cleanDefaults({ priority: 7 })).toThrow("priority");
+  });
+});
+
+describe("boards in WebAssembly", () => {
+  const make = (id: string, date: string | null) =>
+    createTask(
+      {
+        projectId: "inbox",
+        title: id,
+        notes: "",
+        due: date ? { date, time: null } : null,
+        order: 0,
+      },
+      id,
+      1
+    );
+  const scope = { today: "2026-12-04" };
+
+  test("splits tasks into due columns", () => {
+    const columns = boardColumns(
+      [make("a", "2026-12-01"), make("b", "2026-12-06"), make("c", null)],
+      "due",
+      scope
+    );
+    expect(columns.map((column) => [column.key, column.ids])).toEqual([
+      ["overdue", ["a"]],
+      ["today", []],
+      ["this-week", ["b"]],
+      ["later", []],
+      ["no-date", ["c"]],
+    ]);
+  });
+
+  test("moves a card and pre-fills a column", () => {
+    const [moved] = moveCard(
+      [make("a", null)],
+      "due",
+      { id: "a", from: "no-date", to: "later" },
+      scope,
+      5
+    );
+    expect(moved?.due).toEqual({ date: "2026-12-07", time: null });
+    expect(boardPrefill("priority", "p2", undefined, scope)).toMatchObject({ priority: 2 });
+    expect(() => boardColumns([], "due", { ...scope, weekStart: 9 })).toThrow("weekStart");
   });
 });

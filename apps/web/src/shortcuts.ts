@@ -32,11 +32,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: "help", keys: ["?"], label: "Show keyboard shortcuts" },
 ];
 
-/** Keys on a focused task row (`components/TaskRow`), listed in the help dialog. */
+/** Keys on a focused task row (`components/TaskRow`) or board card, listed in the help dialog. */
 export const ROW_SHORTCUTS: readonly { keys: string[]; label: string }[] = [
   { keys: ["Ctrl+]"], label: "Make subtask of the task above" },
   { keys: ["Ctrl+["], label: "Move out of parent" },
   { keys: ["Space"], label: "Pick up or drop a dragged row (on its handle)" },
+  { keys: ["Ctrl+←"], label: "Move a board card to the column on the left" },
+  { keys: ["Ctrl+→"], label: "Move a board card to the column on the right" },
 ];
 
 /** Keys on the Calendar page (`routes/calendar`), listed in the help dialog. */

@@ -8,14 +8,15 @@ use std::collections::HashSet;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use taskies_domain::board::{self, Move, Scope};
 use taskies_domain::calendar::{self, Options as CalendarOptions, Range};
 use taskies_domain::defaults::{Catalog, Layers, TaskDefaults};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::quickadd::{self, Span};
 use taskies_domain::{
-    DomainError, Due, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask, Placement,
-    Project, ProjectPatch, Recurrence, SavedFilter, Section, Task, TaskPatch, filter, recurrence,
-    tree, views,
+    Columns, DomainError, Due, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask,
+    Placement, Project, ProjectPatch, Recurrence, SavedFilter, Section, Task, TaskPatch, filter,
+    recurrence, tree, views,
 };
 use wasm_bindgen::prelude::{JsError, JsValue, wasm_bindgen};
 
@@ -629,4 +630,71 @@ pub fn parse_quick_add(text: &str, options: JsValue) -> Result<JsValue, JsError>
         token.end = utf16(text, token.end);
     }
     write(&found)
+}
+
+/// What a board needs besides the tasks.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BoardScope {
+    /// Local date, `YYYY-MM-DD`.
+    today: String,
+    /// The first day of the week, 1 (Monday) to 7 (Sunday); Monday when absent.
+    #[serde(default)]
+    week_start: Option<i8>,
+    #[serde(default)]
+    sections: Vec<Section>,
+    #[serde(default)]
+    labels: Vec<Label>,
+}
+
+impl BoardScope {
+    fn scope(&self) -> Result<Scope<'_>, JsError> {
+        let week_start = jiff::civil::Weekday::from_monday_one_offset(self.week_start.unwrap_or(1))
+            .map_err(|_| JsError::new("weekStart: must be 1 (Monday) to 7 (Sunday)"))?;
+        Ok(Scope {
+            today: parse_date(&self.today)?,
+            week_start,
+            sections: &self.sections,
+            labels: &self.labels,
+        })
+    }
+}
+
+/// The columns of a board for tasks already selected and sorted for the view.
+#[wasm_bindgen(js_name = boardColumns)]
+pub fn board_columns(tasks: JsValue, by: JsValue, scope: JsValue) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let by: Columns = read(by)?;
+    let scope: BoardScope = read(scope)?;
+    let refs: Vec<&Task> = tasks.iter().collect();
+    write(&board::columns(&refs, by, &scope.scope()?))
+}
+
+/// What dropping a card in a column does; returns every changed task.
+#[wasm_bindgen(js_name = moveCard)]
+pub fn move_card(
+    tasks: JsValue,
+    by: JsValue,
+    step: JsValue,
+    scope: JsValue,
+    now: f64,
+) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let by: Columns = read(by)?;
+    let step: Move = read(step)?;
+    let scope: BoardScope = read(scope)?;
+    write(&board::place(&tasks, by, &step, &scope.scope()?, millis(now)).map_err(reject)?)
+}
+
+/// The view context of a task added at the bottom of a column.
+#[wasm_bindgen(js_name = boardPrefill)]
+pub fn board_prefill(
+    by: JsValue,
+    key: &str,
+    project_id: Option<String>,
+    scope: JsValue,
+) -> Result<JsValue, JsError> {
+    let by: Columns = read(by)?;
+    let scope: BoardScope = read(scope)?;
+    write(&board::prefill(by, key, project_id.as_deref(), &scope.scope()?).map_err(reject)?)
 }

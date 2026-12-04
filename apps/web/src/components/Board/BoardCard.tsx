@@ -1,0 +1,134 @@
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import type { Task } from "@taskies/wasm";
+import { Menu, type MenuItem } from "@web/components/Menu/Menu";
+import { useUi } from "@web/components/Shell/ui";
+import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
+import { TaskMeta } from "@web/components/TaskRow/TaskRow";
+import { dueTone } from "@web/views/select";
+import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
+import { type KeyboardEvent, memo } from "react";
+import { LuArrowLeft, LuArrowRight, LuGripVertical, LuTrash2 } from "react-icons/lu";
+
+type BoardCardProps = {
+  task: Task;
+  /** The key of the column the card is in. */
+  column: string;
+  /** Shows the task's project. */
+  mixed: boolean;
+  /** The column keeps manual order (a sorted board only moves cards between columns). */
+  sortable: boolean;
+  /** The column is the board's first or last: no move further that way. */
+  first: boolean;
+  last: boolean;
+  onShift: (id: string, column: string, step: -1 | 1) => void;
+};
+
+/**
+ * A task on a board: checkbox, title (opens the details), and its due date, priority, labels and
+ * subtask progress. Ctrl (Cmd on a Mac) with Left or Right moves it to the next column.
+ */
+export const BoardCard = memo(function BoardCard({
+  task,
+  column,
+  mixed,
+  sortable,
+  first,
+  last,
+  onShift,
+}: BoardCardProps) {
+  const workspace = useWorkspace();
+  const { projects } = useWorkspaceState();
+  const { openTask, run, today } = useUi();
+  const drag = useSortable({
+    id: `card:${column}:${task.id}`,
+    data: { type: "card", id: task.id, column, label: task.title },
+  });
+  const done = task.completedAt !== null;
+  const overdue = !done && dueTone(task, today) === "overdue";
+  const project = mixed ? projects.find((item) => item.id === task.projectId) : undefined;
+
+  const onKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
+    drag.listeners?.onKeyDown?.(event);
+    if (event.defaultPrevented || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+    if (event.key === "ArrowLeft" && !first) {
+      event.preventDefault();
+      onShift(task.id, column, -1);
+    } else if (event.key === "ArrowRight" && !last) {
+      event.preventDefault();
+      onShift(task.id, column, 1);
+    }
+  };
+
+  const items: MenuItem[] = [
+    {
+      label: "Move to the column on the left",
+      icon: LuArrowLeft,
+      disabled: first,
+      onSelect: () => onShift(task.id, column, -1),
+    },
+    {
+      label: "Move to the column on the right",
+      icon: LuArrowRight,
+      disabled: last,
+      onSelect: () => onShift(task.id, column, 1),
+    },
+    {
+      label: "Delete",
+      icon: LuTrash2,
+      danger: true,
+      onSelect: () => run(() => workspace.deleteTask(task.id)),
+    },
+  ];
+
+  return (
+    <li
+      ref={drag.setNodeRef}
+      style={{
+        transform: CSS.Translate.toString(drag.transform),
+        transition: sortable ? drag.transition : undefined,
+      }}
+      data-card={task.id}
+      data-column={column}
+      data-overdue={overdue || undefined}
+      className={`board-card group/row ${drag.isDragging ? "opacity-40" : ""}`}
+      {...drag.listeners}
+      onKeyDown={onKeyDown}
+    >
+      <button
+        ref={drag.setActivatorNodeRef}
+        type="button"
+        data-grip
+        className="drag-handle absolute top-2 -left-0.5"
+        {...drag.attributes}
+        aria-label={`Move ${task.title}`}
+      >
+        <LuGripVertical aria-hidden size={14} />
+      </button>
+      <TaskCheck
+        title={task.title}
+        checked={done}
+        priority={task.priority}
+        onToggle={() => run(() => workspace.toggleTask(task.id))}
+        className="mt-[3px]"
+      />
+      <button
+        type="button"
+        className="min-w-0 flex-1 rounded-sm text-left"
+        onClick={() => openTask(task.id)}
+      >
+        <span
+          className={`block text-sm leading-6 break-words ${done ? "text-muted line-through" : "text-fg"}`}
+        >
+          {task.title}
+        </span>
+        <TaskMeta task={task} project={project} />
+      </button>
+      <Menu
+        label={`Options for ${task.title}`}
+        items={items}
+        className="-my-0.5 md:opacity-0 md:group-hover/row:opacity-100 md:focus-visible:opacity-100 md:aria-expanded:opacity-100"
+      />
+    </li>
+  );
+});

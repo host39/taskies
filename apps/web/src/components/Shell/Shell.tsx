@@ -200,7 +200,7 @@ export function Shell({ notices }: { notices: Notices }) {
             )}
             <main className="min-h-0 flex-1 overflow-y-auto">
               <div
-                className={`mx-auto w-full px-5 pb-32 md:px-10 ${calendarMatch ? "max-w-[1200px]" : "max-w-[800px]"}`}
+                className={`page mx-auto w-full px-5 pb-32 md:px-10 ${calendarMatch ? "max-w-[1200px]" : "max-w-[800px]"}`}
               >
                 <Outlet />
               </div>

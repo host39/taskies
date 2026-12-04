@@ -1,3 +1,5 @@
+import { Board } from "@web/components/Board/Board";
+import { useBoardTasks } from "@web/components/Board/useBoardTasks";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { useUi } from "@web/components/Shell/ui";
 import { DensityContext } from "@web/components/TaskRow/density";
@@ -7,6 +9,7 @@ import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
 import path from "@web/routes/path";
+import { isBoard } from "@web/views/board";
 import { colorHex } from "@web/views/colors";
 import { tryParse } from "@web/views/filters";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
@@ -29,6 +32,8 @@ function FilterView({ id }: { id: string }) {
   const settings = useViewOptions(view, filter?.options);
   const { options } = settings;
   const filters = useMemo(() => (filter ? tryParse(filter.query) : null), [filter]);
+  const board = isBoard(view, options);
+  const cards = useBoardTasks(board ? filters : null, options);
 
   if (!filter) {
     return (
@@ -61,11 +66,13 @@ function FilterView({ id }: { id: string }) {
               <LuPencil aria-hidden size={13} />
               Edit
             </button>
-            <ViewOptionsMenu settings={settings} />
+            <ViewOptionsMenu settings={settings} view={view} />
           </>
         }
       />
-      {filters ? (
+      {filters && board ? (
+        <Board view={view} settings={settings} tasks={cards} label={filter.name} mixed />
+      ) : filters ? (
         <FilterLists
           filters={filters}
           options={options}

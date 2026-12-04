@@ -1,6 +1,7 @@
-import type { GroupBy, Sort, SortKey } from "@taskies/wasm";
+import type { Columns, GroupBy, Layout, Sort, SortKey } from "@taskies/wasm";
 import { Popover } from "@web/components/Popover/Popover";
 import type { ViewSettings } from "@web/components/View/useViewOptions";
+import { boardOptions, COLUMN_KINDS, columnKinds, hasBoard } from "@web/views/board";
 import { GROUPS, SORT_KEYS, sameOptions } from "@web/views/options";
 import { useId } from "react";
 import { LuArrowDown, LuArrowUp, LuSlidersHorizontal } from "react-icons/lu";
@@ -11,10 +12,17 @@ type ViewOptionsMenuProps = {
   natural?: string;
   /** Offers "Show tasks starting later" (Inbox, projects and labels). */
   later?: { show: boolean; onChange: (show: boolean) => void };
+  /** The view id: views that can be boards offer List or Board and the board's columns. */
+  view?: string;
 };
 
 /** The "View" button and its options: sort, then-by sort, group, and what rows show. */
-export function ViewOptionsMenu({ settings, natural = "Default", later }: ViewOptionsMenuProps) {
+export function ViewOptionsMenu({
+  settings,
+  natural = "Default",
+  later,
+  view,
+}: ViewOptionsMenuProps) {
   const { options } = settings;
   const changed = !sameOptions(options, settings.defaults) || later?.show === true;
   return (
@@ -32,7 +40,7 @@ export function ViewOptionsMenu({ settings, natural = "Default", later }: ViewOp
         </button>
       )}
     >
-      {() => <Options settings={settings} natural={natural} later={later} />}
+      {() => <Options settings={settings} natural={natural} later={later} view={view} />}
     </Popover>
   );
 }
@@ -41,9 +49,13 @@ function Options({
   settings,
   natural,
   later,
-}: Pick<ViewOptionsMenuProps, "settings" | "later"> & { natural: string }) {
+  view,
+}: Pick<ViewOptionsMenuProps, "settings" | "later" | "view"> & { natural: string }) {
   const { options, change, reset } = settings;
-  const ids = { sort: useId(), next: useId(), group: useId() };
+  const ids = { sort: useId(), next: useId(), group: useId(), columns: useId() };
+  const boardable = view !== undefined && hasBoard(view);
+  const board = boardable ? boardOptions(view, options) : null;
+  const isBoard = boardable && options.layout === "board";
   const [first, second] = options.sort;
 
   const setSort = (index: 0 | 1, key: SortKey | "") => {
@@ -78,6 +90,27 @@ function Options({
           Reset
         </button>
       </div>
+      {board && view && (
+        <fieldset className="grid grid-cols-2 gap-1 rounded-md bg-hover p-0.5 text-sm">
+          <legend className="sr-only">Layout</legend>
+          {LAYOUTS.map((item) => (
+            <label
+              key={item.value}
+              className={`cursor-pointer rounded px-2 py-1 text-center font-semibold has-[:focus-visible]:outline-2 ${(options.layout ?? "list") === item.value ? "bg-canvas text-fg shadow-xs" : "text-muted"}`}
+            >
+              <input
+                type="radio"
+                name="layout"
+                className="sr-only"
+                value={item.value}
+                checked={(options.layout ?? "list") === item.value}
+                onChange={() => change({ layout: item.value, board })}
+              />
+              {item.label}
+            </label>
+          ))}
+        </fieldset>
+      )}
       <div className="grid grid-cols-[5rem_1fr_auto] items-center gap-x-2 gap-y-2 text-sm">
         <label htmlFor={ids.sort} className="text-muted">
           Sort by
@@ -115,21 +148,45 @@ function Options({
           ))}
         </select>
         <Direction sort={second} onFlip={() => flip(1)} />
-        <label htmlFor={ids.group} className="text-muted">
-          Group by
-        </label>
-        <select
-          id={ids.group}
-          className="text-field py-1"
-          value={options.group}
-          onChange={(event) => change({ group: event.target.value as GroupBy })}
-        >
-          {GROUPS.map((item) => (
-            <option key={item.value} value={item.value}>
-              {item.label}
-            </option>
-          ))}
-        </select>
+        {isBoard && board && view ? (
+          <>
+            <label htmlFor={ids.columns} className="text-muted">
+              Columns
+            </label>
+            <select
+              id={ids.columns}
+              className="text-field py-1"
+              value={board.columns}
+              onChange={(event) =>
+                change({ board: { columns: event.target.value as Columns, collapsed: [] } })
+              }
+            >
+              {COLUMN_KINDS.filter((item) => columnKinds(view).includes(item.value)).map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : (
+          <>
+            <label htmlFor={ids.group} className="text-muted">
+              Group by
+            </label>
+            <select
+              id={ids.group}
+              className="text-field py-1"
+              value={options.group}
+              onChange={(event) => change({ group: event.target.value as GroupBy })}
+            >
+              {GROUPS.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
         <span />
       </div>
       <div className="space-y-1 border-t border-line pt-2">
@@ -159,6 +216,11 @@ function Options({
     </div>
   );
 }
+
+const LAYOUTS: readonly { value: Layout; label: string }[] = [
+  { value: "list", label: "List" },
+  { value: "board", label: "Board" },
+];
 
 function Direction({ sort, onFlip }: { sort: Sort | undefined; onFlip: () => void }) {
   const Icon = sort?.descending ? LuArrowDown : LuArrowUp;

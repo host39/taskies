@@ -4,6 +4,8 @@
 // memory back as it was. Every action records its inverse, so any action can be undone.
 
 import {
+  type BoardScope,
+  type Columns,
   type Context,
   checkProjectParent,
   cleanDefaults,
@@ -17,6 +19,8 @@ import {
   createTask,
   type FilterInput,
   type Label,
+  type Move,
+  moveCard,
   type NewProject,
   type NewTask,
   type Placement,
@@ -285,6 +289,16 @@ export class Workspace {
   /** Moves a task, with its subtasks, to a project, section, parent, or position. */
   async moveTask(id: string, target: Placement): Promise<void> {
     const changed = placeTask(this.state.tasks, id, target, this.now());
+    await this.commit("Task moved", { tasks: { put: changed } });
+  }
+
+  /**
+   * Moves a board card to another column (new section, priority, label or due date) or another
+   * position, as the domain's `moveCard` says.
+   */
+  async moveCard(by: Columns, step: Move, scope: BoardScope): Promise<void> {
+    this.require(step.id);
+    const changed = moveCard(this.state.tasks, by, step, scope, this.now());
     await this.commit("Task moved", { tasks: { put: changed } });
   }
 
