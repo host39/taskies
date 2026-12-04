@@ -2,6 +2,9 @@ import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import {
   appDefaults,
+  calendarCounts,
+  calendarDays,
+  calendarRange,
   checkFilter,
   cleanDefaults,
   completeForever,
@@ -20,6 +23,7 @@ import {
   printFilter,
   recurrencePresets,
   reopenTask,
+  rescheduleTask,
   resolveDefaults,
   runFilter,
   searchTasks,
@@ -261,6 +265,36 @@ describe("recurrence in WebAssembly", () => {
       "2026-12-05",
       "2026-12-06",
     ]);
+  });
+
+  test("lays tasks out on a calendar", () => {
+    expect(calendarRange("week", "2026-12-04")).toEqual({ from: "2026-11-30", to: "2026-12-06" });
+    expect(calendarRange("month", "2026-12-04", 7)).toEqual({
+      from: "2026-11-29",
+      to: "2027-01-09",
+    });
+    expect(calendarRange("year", "2026-12-04")).toEqual({ from: "2026-01-01", to: "2026-12-31" });
+    expect(() => calendarRange("week", "2026-12-04", 8)).toThrow("weekStart");
+
+    const weekly = task("w", { due, recurrence: { rule: "FREQ=WEEKLY", fromCompletion: false } });
+    const days = calendarDays([weekly], "2026-12-01", "2026-12-14", "2026-12-04");
+    expect(days).toHaveLength(14);
+    const shown = days.flatMap((day) => day.entries.map((entry) => [entry.date, entry.projected]));
+    expect(shown).toEqual([
+      ["2026-12-04", false],
+      ["2026-12-11", true],
+    ]);
+    const counts = calendarCounts([weekly], "2026-12-01", "2026-12-14", "2026-12-04", {
+      completed: false,
+    });
+    expect(counts[3]).toBe(1);
+    expect(counts.reduce((sum, count) => sum + count, 0)).toBe(2);
+
+    const timed = task("t", { due: { date: "2026-12-04", time: "09:30:00" } });
+    expect(rescheduleTask(timed, "2026-12-09", 50)).toMatchObject({
+      due: { date: "2026-12-09", time: "09:30:00" },
+      updatedAt: 50,
+    });
   });
 
   test("reads and writes the CalDAV wire form", () => {

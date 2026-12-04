@@ -18,6 +18,7 @@ import { counts } from "@web/views/select";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo, useState } from "react";
 import {
+  LuCalendar,
   LuCalendarDays,
   LuCalendarOff,
   LuCalendarRange,
@@ -85,6 +86,9 @@ export function Sidebar() {
         </NavItem>
         <NavItem to={path.upcoming} label="Upcoming" count={count.upcoming}>
           <LuCalendarRange aria-hidden size={18} className="text-[#692fc2] dark:text-[#b28cf0]" />
+        </NavItem>
+        <NavItem to={path.calendar} label="Calendar" count={0}>
+          <LuCalendar aria-hidden size={18} className="text-[#eb8909] dark:text-[#f5a83d]" />
         </NavItem>
         <li>
           <button

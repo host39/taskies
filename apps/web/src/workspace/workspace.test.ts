@@ -241,6 +241,21 @@ describe("Workspace recurring tasks", () => {
   });
 });
 
+describe("Workspace calendar", () => {
+  test("rescheduling a task moves its due date, keeps the time, and undoes", async () => {
+    const task = await workspace.addTask({
+      title: "Call the bank",
+      due: { date: "2026-12-04", time: "09:30:00" },
+    });
+    await workspace.rescheduleTask(task.id, "2026-12-09");
+    expect(workspace.task(task.id)?.due).toEqual({ date: "2026-12-09", time: "09:30:00" });
+    expect(workspace.getState().undo?.label).toMatch(/^Rescheduled to Wed 9 Dec/);
+
+    await workspace.undo();
+    expect(workspace.task(task.id)?.due?.date).toBe("2026-12-04");
+  });
+});
+
 describe("Workspace task defaults", () => {
   const today = () => localDate(new Date(clock));
 

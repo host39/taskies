@@ -2,8 +2,12 @@
 // before any other function (the web app does it at startup); every function after that is
 // synchronous.
 
+import type { CalendarDay } from "#generated/CalendarDay";
+import type { CalendarEntry } from "#generated/CalendarEntry";
+import type { CalendarOptions } from "#generated/CalendarOptions";
 import type { Completion } from "#generated/Completion";
 import type { Context } from "#generated/Context";
+import type { DateRange } from "#generated/DateRange";
 import type { DateRef } from "#generated/DateRef";
 import type { Due } from "#generated/Due";
 import type { DueDefault } from "#generated/DueDefault";
@@ -45,8 +49,12 @@ import type { WarningKind } from "#generated/WarningKind";
 import init, * as wasm from "#pkg/taskies_wasm.js";
 
 export type {
+  CalendarDay,
+  CalendarEntry,
+  CalendarOptions,
   Completion,
   Context,
+  DateRange,
   DateRef,
   Due,
   DueDefault,
@@ -225,6 +233,50 @@ export function recurrencePresets(due: Due): Preset[] {
 /** Dates (`YYYY-MM-DD`) from `from` through `to` on which the task falls due. */
 export function occurrences(task: Task, from: string, to: string): string[] {
   return wasm.occurrences(task, from, to);
+}
+
+/** A calendar view: seven days, a six-week month grid, or a year. */
+export type CalendarView = "week" | "month" | "year";
+
+/**
+ * The days `view` covers around `date` (`YYYY-MM-DD`). `weekStart` is the first day of the week,
+ * 1 (Monday) to 7 (Sunday).
+ */
+export function calendarRange(view: CalendarView, date: string, weekStart = 1): DateRange {
+  return wasm.calendarRange(view, date, weekStart);
+}
+
+/**
+ * Each day from `from` through `to` (at most 400) with the tasks it shows: a recurring task on
+ * every date it falls due, later dates marked `projected`. `today` is the local date.
+ */
+export function calendarDays(
+  tasks: Task[],
+  from: string,
+  to: string,
+  today: string,
+  options: CalendarOptions = {}
+): CalendarDay[] {
+  return wasm.calendarDays(tasks, from, to, today, defined(options));
+}
+
+/** How many tasks each day from `from` through `to` shows, in order (the year view's heat map). */
+export function calendarCounts(
+  tasks: Task[],
+  from: string,
+  to: string,
+  today: string,
+  options: CalendarOptions = {}
+): number[] {
+  return Array.from(wasm.calendarCounts(tasks, from, to, today, defined(options)));
+}
+
+/**
+ * Moves a task dropped on `date` in the calendar: its due date moves there, keeping its time, and
+ * its start date moves by the same number of days.
+ */
+export function rescheduleTask(task: Task, date: string, now: number): Task {
+  return wasm.rescheduleTask(task, date, now);
 }
 
 /** Reads a CalDAV RRULE (with or without `RRULE:`, legacy `FROM=COMPLETION` included). */

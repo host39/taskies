@@ -15,7 +15,7 @@
 //!   `created before:` and similar.
 
 mod ast;
-mod context;
+pub(crate) mod context;
 mod eval;
 mod group;
 mod parse;

@@ -83,6 +83,20 @@ describe("pages", () => {
     expect(html).toContain("Buy milk");
   });
 
+  test("Calendar shows the month with tasks, recurring ones on every date", () => {
+    const html = render("/calendar");
+    expect(html).toContain("Taskies | Calendar");
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain("Buy milk");
+    expect(html).toContain("Water plants, repeats");
+    expect(html).toContain('aria-label="Move Buy milk to another day"');
+    expect(html).toContain("Add task on");
+  });
+
+  test("the sidebar links to the calendar", () => {
+    expect(render("/inbox")).toContain('href="/calendar"');
+  });
+
   test("Upcoming has a heading for each day", () => {
     const html = render("/upcoming");
     expect(html).toContain("Tomorrow");

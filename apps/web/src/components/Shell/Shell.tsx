@@ -55,6 +55,7 @@ export function Shell({ notices }: { notices: Notices }) {
   const projectMatch = useMatch(path.project);
   const todayMatch = useMatch(path.today);
   const labelMatch = useMatch(path.label);
+  const calendarMatch = useMatch(path.calendar);
   const [sidebar, setSidebar] = useState(wide);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [adding, setAdding] = useState<Defaults | null>(null);
@@ -124,6 +125,7 @@ export function Shell({ notices }: { notices: Notices }) {
       inbox: () => navigate(path.inbox),
       today: () => navigate(path.today),
       upcoming: () => navigate(path.upcoming),
+      calendar: () => navigate(path.calendar),
       sidebar: () => setSidebar((value) => !value),
       undo: () =>
         run(async () => {
@@ -197,7 +199,9 @@ export function Shell({ notices }: { notices: Notices }) {
               </Banner>
             )}
             <main className="min-h-0 flex-1 overflow-y-auto">
-              <div className="mx-auto w-full max-w-[800px] px-5 pb-32 md:px-10">
+              <div
+                className={`mx-auto w-full px-5 pb-32 md:px-10 ${calendarMatch ? "max-w-[1200px]" : "max-w-[800px]"}`}
+              >
                 <Outlet />
               </div>
             </main>

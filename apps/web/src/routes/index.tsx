@@ -1,6 +1,7 @@
 import "@web/assets/styles/main.css";
 import { type Notices, Shell } from "@web/components/Shell/Shell";
 import { AllTasksPage, CompletedPage, NoDatePage } from "@web/routes/builtin/page";
+import CalendarPage from "@web/routes/calendar/page";
 import FilterPage from "@web/routes/filter/page";
 import InboxPage from "@web/routes/inbox/page";
 import LabelPage from "@web/routes/label/page";
@@ -21,6 +22,7 @@ export function AppRouter({ notices }: { notices: Notices }) {
         <Route path={path.inbox} element={<InboxPage />} />
         <Route path={path.today} element={<TodayPage />} />
         <Route path={path.upcoming} element={<UpcomingPage />} />
+        <Route path={path.calendar} element={<CalendarPage />} />
         <Route path={path.project} element={<ProjectPage />} />
         <Route path={path.label} element={<LabelPage />} />
         <Route path={path.filter} element={<FilterPage />} />

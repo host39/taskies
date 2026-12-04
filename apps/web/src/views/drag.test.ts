@@ -46,7 +46,19 @@ const project = (id: string, inbox = false): DragData => ({
   inbox,
 });
 
+const day = (date: string): DragData => ({ type: "day", date, label: date });
+
 describe("drag", () => {
+  test("a task dropped on a calendar day moves its due date there", () => {
+    expect(accepts(task("x"), day("2026-12-09"))).toBe(true);
+    expect(accepts(section("one"), day("2026-12-09"))).toBe(false);
+    expect(drop(state, task("x"), day("2026-12-09"), false)).toEqual({
+      kind: "due",
+      id: "x",
+      date: "2026-12-09",
+    });
+  });
+
   test("sections and projects only drop on their own kind; never on the Inbox", () => {
     expect(accepts(section("one"), task("x"))).toBe(false);
     expect(accepts(project("a"), project("inbox", true))).toBe(false);

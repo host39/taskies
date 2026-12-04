@@ -1,5 +1,5 @@
 import { Dialog } from "@web/components/Dialog/Dialog";
-import { isMac, keyText, ROW_SHORTCUTS, SHORTCUTS } from "@web/shortcuts";
+import { CALENDAR_SHORTCUTS, isMac, keyText, ROW_SHORTCUTS, SHORTCUTS } from "@web/shortcuts";
 import { LuX } from "react-icons/lu";
 
 type ShortcutsDialogProps = {
@@ -34,6 +34,7 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
           ...SHORTCUTS,
           { action: "escape", keys: ["Esc"], label: "Close a dialog or panel" },
           ...ROW_SHORTCUTS.map((shortcut) => ({ ...shortcut, action: shortcut.label })),
+          ...CALENDAR_SHORTCUTS.map((shortcut) => ({ ...shortcut, action: shortcut.label })),
         ].map((shortcut) => (
           <div key={shortcut.action} className="flex items-center justify-between gap-4 py-2.5">
             <dt className="text-sm text-fg">{shortcut.label}</dt>

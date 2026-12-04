@@ -97,6 +97,10 @@ Due dates and times are floating local values, as in CalDAV `DUE;VALUE=DATE` and
 | `recurrence::describe` | `describeRecurrence` | "Every 2 weeks on Mon, Thu", "Every 4 weeks after completion" |
 | `recurrence::presets` | `recurrencePresets` | The "Does not repeat" menu for a due date |
 | `recurrence::occurrences` | `occurrences` | Due dates in a range for the calendar (#3), at most 1000 |
+| `calendar::days` | `calendarDays` | Each day of a range with its tasks; later dates of a recurring task are `projected`, read-only markers, and skip days before today |
+| `calendar::counts` | `calendarCounts` | Tasks per day, for the year view's heat map |
+| `calendar::week`, `month`, `year` | `calendarRange` | The days a calendar view covers (week start Monday unless given) |
+| `calendar::reschedule` | `rescheduleTask` | A calendar drop: the due date moves, keeping its time; the start date moves with it |
 | `recurrence::parse_rrule` | `parseRrule` | Reads an RRULE from CalDAV |
 | `recurrence::to_rrule` | `toRrule` | The RRULE value to write to CalDAV |
 

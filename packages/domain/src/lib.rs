@@ -4,6 +4,7 @@
 //! these types and rules, so a task behaves the same everywhere. The crate does no IO: callers
 //! pass in the current time and new ids, and store the results themselves.
 
+pub mod calendar;
 pub mod commands;
 pub mod defaults;
 pub mod error;

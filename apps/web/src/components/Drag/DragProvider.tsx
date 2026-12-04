@@ -18,7 +18,7 @@ import {
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { getEventCoordinates } from "@dnd-kit/utilities";
 import { useUi } from "@web/components/Shell/ui";
-import { accepts, type DragData, drop } from "@web/views/drag";
+import { accepts, type DragData, type Drop, drop } from "@web/views/drag";
 import { filterInput } from "@web/views/filters";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type ReactNode, useState } from "react";
@@ -31,19 +31,25 @@ function data(item: Container | null | undefined): DragData | undefined {
 }
 
 /**
- * Drop targets: a task over the sidebar takes the project under the pointer; otherwise the
- * nearest row, section header, or empty group of the kind the drag accepts.
+ * Drop targets: a task over the sidebar or a calendar day takes the project or day under the
+ * pointer; otherwise the nearest row, section header, or empty group of the kind the drag accepts.
  */
 const collide: CollisionDetection = (args) => {
   const active = data(args.active);
   const usable = args.droppableContainers.filter((item) => accepts(active, data(item)));
   if (active?.type === "task") {
-    const projects = usable.filter((item) => data(item)?.type === "project");
+    const projects = usable.filter((item) => {
+      const type = data(item)?.type;
+      return type === "project" || type === "day";
+    });
     const hit = pointerWithin({ ...args, droppableContainers: projects });
     if (hit.length) return hit;
     return closestCenter({
       ...args,
-      droppableContainers: usable.filter((item) => data(item)?.type !== "project"),
+      droppableContainers: usable.filter((item) => {
+        const type = data(item)?.type;
+        return type !== "project" && type !== "day";
+      }),
     });
   }
   return closestCenter({ ...args, droppableContainers: usable });
@@ -120,22 +126,33 @@ export function DragProvider({ children }: { children: ReactNode }) {
     useSensor(KeyboardSensor, { coordinateGetter: keyboardCoordinates })
   );
 
+  const apply = (result: Drop) => {
+    switch (result.kind) {
+      case "due":
+        return run(() => workspace.rescheduleTask(result.id, result.date));
+      case "task":
+        return run(() => workspace.moveTask(result.id, result.placement));
+      case "section":
+        return run(() => workspace.reorderSection(result.id, result.order));
+      case "filter": {
+        const filter = workspace.savedFilter(result.id);
+        if (!filter) return;
+        return run(() =>
+          workspace.updateFilter(result.id, filterInput(filter, { order: result.order }))
+        );
+      }
+      default:
+        return run(() => workspace.updateProject(result.id, result.patch));
+    }
+  };
+
   const end = (event: DragEndEvent) => {
     setActive(null);
     const from = data(event.active);
     const to = data(event.over);
     if (!from || !to || event.active.id === event.over?.id) return;
     const result = drop(workspace.getState(), from, to, movedDown(event));
-    if (!result) return;
-    if (result.kind === "task") run(() => workspace.moveTask(result.id, result.placement));
-    else if (result.kind === "section")
-      run(() => workspace.reorderSection(result.id, result.order));
-    else if (result.kind === "filter") {
-      const filter = workspace.savedFilter(result.id);
-      if (filter) {
-        run(() => workspace.updateFilter(result.id, filterInput(filter, { order: result.order })));
-      }
-    } else run(() => workspace.updateProject(result.id, result.patch));
+    if (result) apply(result);
   };
 
   return (

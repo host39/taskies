@@ -28,6 +28,7 @@ import {
   renameLabel,
   renameSection,
   reopenTree,
+  rescheduleTask,
   resolveDefaults,
   type SavedFilter,
   type Section,
@@ -264,6 +265,20 @@ export class Workspace {
   async updateTask(id: string, patch: TaskPatch): Promise<Task> {
     const after = updateTask(this.require(id), patch, this.now());
     await this.commit("Task updated", { tasks: { put: [after] } });
+    return after;
+  }
+
+  /**
+   * Moves a task to another day (a calendar drop): the due date keeps its time, and the start
+   * date moves by the same number of days.
+   */
+  async rescheduleTask(id: string, date: string): Promise<Task> {
+    const now = this.now();
+    const after = rescheduleTask(this.require(id), date, now);
+    const today = localDate(new Date(now));
+    await this.commit(after.due ? rescheduledLabel(after.due, today) : "Task updated", {
+      tasks: { put: [after] },
+    });
     return after;
   }
 

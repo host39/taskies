@@ -3,6 +3,7 @@ const path = {
   inbox: "/inbox",
   today: "/today",
   upcoming: "/upcoming",
+  calendar: "/calendar",
   project: "/projects/:id",
   label: "/labels/:id",
   filter: "/filters/:id",
