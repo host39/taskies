@@ -1,32 +1,30 @@
 // In-memory store for tests and for browsers where IndexedDB is unavailable (some private
 // windows). Data is lost on reload.
 
-import type { Project, Task } from "@taskies/wasm";
-import type { Change, Snapshot, Store } from "@web/store/types";
+import { type Change, emptySnapshot, KINDS, type Snapshot, type Store } from "@web/store/types";
 
 export class MemoryStore implements Store {
-  private projects = new Map<string, Project>();
-  private tasks = new Map<string, Task>();
+  private data = new Map(KINDS.map((kind) => [kind, new Map<string, { id: string }>()]));
 
   async load(): Promise<Snapshot> {
-    return {
-      projects: structuredClone([...this.projects.values()]),
-      tasks: structuredClone([...this.tasks.values()]),
-    };
+    const snapshot = emptySnapshot();
+    for (const kind of KINDS) {
+      (snapshot[kind] as { id: string }[]) = structuredClone([
+        ...(this.data.get(kind)?.values() ?? []),
+      ]);
+    }
+    return snapshot;
   }
 
   async write(change: Change): Promise<void> {
-    for (const project of change.putProjects ?? []) {
-      this.projects.set(project.id, structuredClone(project));
-    }
-    for (const id of change.deleteProjects ?? []) {
-      this.projects.delete(id);
-    }
-    for (const task of change.putTasks ?? []) {
-      this.tasks.set(task.id, structuredClone(task));
-    }
-    for (const id of change.deleteTasks ?? []) {
-      this.tasks.delete(id);
+    for (const kind of KINDS) {
+      const rows = this.data.get(kind);
+      for (const id of change[kind]?.delete ?? []) {
+        rows?.delete(id);
+      }
+      for (const row of (change[kind]?.put ?? []) as { id: string }[]) {
+        rows?.set(row.id, structuredClone(row));
+      }
     }
   }
 

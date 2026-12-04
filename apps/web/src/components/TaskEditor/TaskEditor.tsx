@@ -1,4 +1,8 @@
+import { LabelPicker } from "@web/components/Pickers/LabelPicker";
+import { PriorityPicker } from "@web/components/Pickers/PriorityPicker";
 import { type Defaults, useUi } from "@web/components/Shell/ui";
+import type { Priority } from "@web/views/priority";
+import { projectOptions } from "@web/views/projects";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useRef, useState } from "react";
 
@@ -11,13 +15,15 @@ type TaskEditorProps = {
   pickProject?: boolean;
 };
 
-/** Title and optional due date for a new task: type and press Enter. */
+/** A new task's title, due date, priority, labels, and (in quick add) project. */
 export function TaskEditor({ defaults, onCancel, onSaved, pickProject = false }: TaskEditorProps) {
   const workspace = useWorkspace();
   const { projects } = useWorkspaceState();
   const { run } = useUi();
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(defaults.date ?? "");
+  const [priority, setPriority] = useState<Priority>(4);
+  const [labels, setLabels] = useState<string[]>(defaults.labels ?? []);
   const [projectId, setProjectId] = useState(defaults.projectId ?? workspace.inbox().id);
   const titleField = useRef<HTMLInputElement>(null);
   const dateId = useId();
@@ -30,11 +36,16 @@ export function TaskEditor({ defaults, onCancel, onSaved, pickProject = false }:
       workspace.addTask({
         title: title.trim(),
         projectId,
+        sectionId: projectId === defaults.projectId ? defaults.sectionId : undefined,
         due: date ? { date, time: null } : null,
+        priority,
+        labels,
       })
     );
     if (!saved) return;
     setTitle("");
+    setPriority(4);
+    setLabels(defaults.labels ?? []);
     titleField.current?.focus();
     onSaved?.();
   };
@@ -43,7 +54,8 @@ export function TaskEditor({ defaults, onCancel, onSaved, pickProject = false }:
     <form
       onSubmit={submit}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !pickProject) {
+        const inPopover = (event.target as HTMLElement).closest?.("[popover]");
+        if (event.key === "Escape" && !pickProject && !inPopover) {
           event.preventDefault();
           onCancel();
         }
@@ -71,10 +83,12 @@ export function TaskEditor({ defaults, onCancel, onSaved, pickProject = false }:
         <input
           id={dateId}
           type="date"
-          className="rounded-md border border-line bg-canvas px-2 py-1 text-xs text-fg"
+          className="chip"
           value={date}
           onChange={(event) => setDate(event.target.value)}
         />
+        <PriorityPicker value={priority} onChange={setPriority} />
+        <LabelPicker selected={labels} onChange={setLabels} />
         {pickProject && (
           <>
             <label htmlFor={projectFieldId} className="sr-only">
@@ -82,13 +96,13 @@ export function TaskEditor({ defaults, onCancel, onSaved, pickProject = false }:
             </label>
             <select
               id={projectFieldId}
-              className="rounded-md border border-line bg-canvas px-2 py-1 text-xs text-fg"
+              className="chip"
               value={projectId}
               onChange={(event) => setProjectId(event.target.value)}
             >
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
+              {projectOptions(projects).map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.name}
                 </option>
               ))}
             </select>

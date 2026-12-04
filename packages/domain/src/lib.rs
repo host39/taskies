@@ -7,8 +7,10 @@
 pub mod commands;
 pub mod error;
 pub mod model;
+pub mod tree;
 pub mod views;
 
-pub use crate::commands::{NewProject, NewTask, TaskPatch};
+pub use crate::commands::{NewLabel, NewProject, NewSection, NewTask, ProjectPatch, TaskPatch};
 pub use crate::error::DomainError;
-pub use crate::model::{Due, Project, Task, Timestamp};
+pub use crate::model::{Due, Label, Project, Section, Task, Timestamp};
+pub use crate::tree::Placement;

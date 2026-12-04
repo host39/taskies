@@ -6,7 +6,10 @@
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use taskies_domain::{DomainError, NewProject, NewTask, Project, Task, TaskPatch, views};
+use taskies_domain::{
+    DomainError, Label, NewLabel, NewProject, NewSection, NewTask, Placement, Project,
+    ProjectPatch, Section, Task, TaskPatch, tree, views,
+};
 use wasm_bindgen::prelude::{JsError, JsValue, wasm_bindgen};
 
 fn read<T: DeserializeOwned>(value: JsValue) -> Result<T, JsError> {
@@ -110,4 +113,92 @@ pub fn select_view(tasks: JsValue, view: JsValue, today: &str) -> Result<JsValue
         .map(|task| task.id.as_str())
         .collect();
     write(&ids)
+}
+
+#[wasm_bindgen(js_name = updateProject)]
+pub fn update_project(project: JsValue, patch: JsValue, now: f64) -> Result<JsValue, JsError> {
+    let mut project: Project = read(project)?;
+    let patch: ProjectPatch = read(patch)?;
+    project.apply(patch, millis(now)).map_err(reject)?;
+    write(&project)
+}
+
+/// Checks that moving project `id` under `parent_id` creates no cycle.
+#[wasm_bindgen(js_name = checkProjectParent)]
+pub fn check_project_parent(projects: JsValue, id: &str, parent_id: &str) -> Result<(), JsError> {
+    let projects: Vec<Project> = read(projects)?;
+    tree::check_project(&projects, id, parent_id).map_err(reject)
+}
+
+#[wasm_bindgen(js_name = subprojects)]
+pub fn subprojects(projects: JsValue, id: &str) -> Result<JsValue, JsError> {
+    let projects: Vec<Project> = read(projects)?;
+    write(&tree::subprojects(&projects, id))
+}
+
+#[wasm_bindgen(js_name = createLabel)]
+pub fn create_label(input: JsValue, id: String, now: f64) -> Result<JsValue, JsError> {
+    let input: NewLabel = read(input)?;
+    write(&input.create(id, millis(now)).map_err(reject)?)
+}
+
+#[wasm_bindgen(js_name = renameLabel)]
+pub fn rename_label(label: JsValue, name: &str, now: f64) -> Result<JsValue, JsError> {
+    let mut label: Label = read(label)?;
+    label.rename(name, millis(now)).map_err(reject)?;
+    write(&label)
+}
+
+#[wasm_bindgen(js_name = recolorLabel)]
+pub fn recolor_label(label: JsValue, color: &str, now: f64) -> Result<JsValue, JsError> {
+    let mut label: Label = read(label)?;
+    label.recolor(color, millis(now)).map_err(reject)?;
+    write(&label)
+}
+
+#[wasm_bindgen(js_name = createSection)]
+pub fn create_section(input: JsValue, id: String, now: f64) -> Result<JsValue, JsError> {
+    let input: NewSection = read(input)?;
+    write(&input.create(id, millis(now)).map_err(reject)?)
+}
+
+#[wasm_bindgen(js_name = renameSection)]
+pub fn rename_section(section: JsValue, name: &str, now: f64) -> Result<JsValue, JsError> {
+    let mut section: Section = read(section)?;
+    section.rename(name, millis(now)).map_err(reject)?;
+    write(&section)
+}
+
+/// Moves a task and its subtasks; returns every changed task.
+#[wasm_bindgen(js_name = placeTask)]
+pub fn place_task(tasks: JsValue, id: &str, target: JsValue, now: f64) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let target: Placement = read(target)?;
+    write(&tree::place(&tasks, id, target, millis(now)).map_err(reject)?)
+}
+
+/// Completes a task and its open subtasks; returns every changed task.
+#[wasm_bindgen(js_name = completeTree)]
+pub fn complete_tree(tasks: JsValue, id: &str, now: f64) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    write(&tree::complete(&tasks, id, millis(now)).map_err(reject)?)
+}
+
+/// Reopens a task and its completed parents; returns every changed task.
+#[wasm_bindgen(js_name = reopenTree)]
+pub fn reopen_tree(tasks: JsValue, id: &str, now: f64) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    write(&tree::reopen(&tasks, id, millis(now)).map_err(reject)?)
+}
+
+/// Ids of a task and all its subtasks.
+#[wasm_bindgen(js_name = subtree)]
+pub fn subtree(tasks: JsValue, id: &str) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    write(&tree::subtree(&tasks, id))
+}
+
+#[wasm_bindgen(js_name = orderBetween)]
+pub fn order_between(before: Option<f64>, after: Option<f64>) -> f64 {
+    tree::order_between(before, after)
 }

@@ -5,7 +5,23 @@ import type { Due } from "./Due";
  * A task. New fields are added with `#[serde(default)]` so stored data from older versions
  * keeps loading.
  */
-export type Task = { id: string, projectId: string, title: string, notes: string, due: Due | null, 
+export type Task = { id: string, projectId: string, 
+/**
+ * The section within the project, if any.
+ */
+sectionId: string | null, 
+/**
+ * The parent task for a subtask. A subtask is always in its parent's project and section.
+ */
+parentId: string | null, title: string, notes: string, due: Due | null, 
+/**
+ * 1 (highest) to 4 (none), as in Todoist's p1 to p4.
+ */
+priority: number, 
+/**
+ * Label ids.
+ */
+labels: Array<string>, 
 /**
  * When the task was completed; absent while it is open.
  */

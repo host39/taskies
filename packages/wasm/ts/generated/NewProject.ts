@@ -3,4 +3,4 @@
 /**
  * What a user enters to create a project.
  */
-export type NewProject = { name: string, order: number, };
+export type NewProject = { name: string, parentId?: string, color?: string, order: number, };

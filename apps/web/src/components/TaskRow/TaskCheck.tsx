@@ -1,3 +1,4 @@
+import { toPriority } from "@web/views/priority";
 import { LuCheck } from "react-icons/lu";
 
 type TaskCheckProps = {
@@ -5,6 +6,8 @@ type TaskCheckProps = {
   checked: boolean;
   /** The tick shows while the completion animation runs. */
   ticking?: boolean;
+  /** 1 (red) to 4 (none, grey): tints the ring and its fill. */
+  priority?: number;
   onToggle: () => void;
   className?: string;
 };
@@ -14,6 +17,7 @@ export function TaskCheck({
   title,
   checked,
   ticking = false,
+  priority = 4,
   onToggle,
   className,
 }: TaskCheckProps) {
@@ -22,6 +26,7 @@ export function TaskCheck({
       className={`task-check has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 ${className ?? ""}`}
       data-done={checked}
       data-ticking={ticking}
+      data-priority={toPriority(priority)}
     >
       <input
         type="checkbox"

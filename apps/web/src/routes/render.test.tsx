@@ -12,6 +12,7 @@ import { MemoryRouter } from "react-router-dom";
 
 let workspace: Workspace;
 let projectId: string;
+let labelId: string;
 
 beforeAll(async () => {
   await loadTestDomain();
@@ -19,6 +20,18 @@ beforeAll(async () => {
   projectId = (await workspace.addProject("Widgets")).id;
   await workspace.addTask({ title: "Buy milk", due: { date: localDate(new Date()), time: null } });
   await workspace.addTask({ title: "Ship widgets", projectId });
+  labelId = (await workspace.addLabel("errands", "teal")).id;
+  await workspace.addProject({ name: "Gadgets", parentId: projectId, color: "blue" });
+  const section = await workspace.addSection(projectId, "Later");
+  const parent = await workspace.addTask({
+    title: "Plan launch",
+    projectId,
+    sectionId: section.id,
+    priority: 1,
+    labels: [labelId],
+  });
+  await workspace.addTask({ title: "Book venue", parentId: parent.id });
+  await workspace.addSection(projectId, "Someday");
 });
 
 function render(path: string): string {
@@ -55,6 +68,35 @@ describe("pages", () => {
     const html = render(`/projects/${projectId}`);
     expect(html).toContain("Taskies | Widgets");
     expect(html).toContain("Ship widgets");
+  });
+
+  test("a project page groups tasks under sections and nests subtasks", () => {
+    const html = render(`/projects/${projectId}`);
+    expect(html).toContain("Later");
+    expect(html).toContain("Someday");
+    expect(html).toContain("Add section");
+    expect(html).toContain('aria-label="Collapse Later"');
+    expect(html).toContain('aria-label="Hide subtasks of Plan launch"');
+    expect(html).toContain('data-priority="1"');
+    expect(html).toContain("0/1");
+    expect(html.indexOf("Ship widgets")).toBeLessThan(html.indexOf("Plan launch"));
+    expect(html.indexOf("Plan launch")).toBeLessThan(html.indexOf("Book venue"));
+  });
+
+  test("the sidebar nests sub-projects and lists labels", () => {
+    const html = render("/inbox");
+    expect(html).toContain("Gadgets");
+    expect(html).toContain('aria-label="Hide sub-projects of Widgets"');
+    expect(html).toContain('id="labels-heading"');
+    expect(html).toContain(`href="/labels/${labelId}"`);
+  });
+
+  test("a label page lists its tasks across projects, flat, with the parent", () => {
+    const html = render(`/labels/${labelId}`);
+    expect(html).toContain("Taskies | errands");
+    expect(html).toContain("Plan launch");
+    expect(html).not.toContain("Book venue");
+    expect(render("/labels/missing")).toContain("This label does not exist");
   });
 
   test("the sidebar marks the active page", () => {

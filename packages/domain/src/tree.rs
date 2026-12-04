@@ -1,0 +1,386 @@
+//! Rules that involve more than one task: subtasks, moving, completing a parent, and ordering.
+//!
+//! Each function takes the current tasks and returns the tasks it changed, so a caller stores
+//! exactly those in one transaction.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::DomainError;
+use crate::model::{Project, Task, Timestamp};
+
+/// The deepest a subtask may be nested: a task, its subtask, and two more levels (Todoist's
+/// limit).
+pub const MAX_DEPTH: usize = 4;
+
+/// Where to put a task.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct Placement {
+    pub project_id: String,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default)]
+    pub section_id: Option<String>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    /// New position; absent keeps the current one.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default)]
+    pub order: Option<f64>,
+}
+
+fn index(tasks: &[Task]) -> HashMap<&str, &Task> {
+    tasks.iter().map(|task| (task.id.as_str(), task)).collect()
+}
+
+/// Children by parent id.
+fn children(tasks: &[Task]) -> HashMap<&str, Vec<&Task>> {
+    let mut map: HashMap<&str, Vec<&Task>> = HashMap::new();
+    for task in tasks {
+        if let Some(parent) = task.parent_id.as_deref() {
+            map.entry(parent).or_default().push(task);
+        }
+    }
+    map
+}
+
+/// Ids of a task's subtasks at every level, parents before children. Excludes `id` itself.
+pub fn descendants(tasks: &[Task], id: &str) -> Vec<String> {
+    let children = children(tasks);
+    let mut found = Vec::new();
+    let mut stack = vec![id];
+    let mut seen = HashSet::from([id]);
+    while let Some(current) = stack.pop() {
+        for child in children.get(current).into_iter().flatten() {
+            if seen.insert(child.id.as_str()) {
+                found.push(child.id.clone());
+                stack.push(child.id.as_str());
+            }
+        }
+    }
+    found
+}
+
+/// Number of levels from the task down to its deepest subtask (1 for a task without subtasks).
+fn height(tasks: &[Task], id: &str) -> usize {
+    let children = children(tasks);
+    fn walk(children: &HashMap<&str, Vec<&Task>>, id: &str, guard: usize) -> usize {
+        if guard > MAX_DEPTH * 4 {
+            return guard;
+        }
+        1 + children
+            .get(id)
+            .into_iter()
+            .flatten()
+            .map(|child| walk(children, &child.id, guard + 1))
+            .max()
+            .unwrap_or(0)
+    }
+    walk(&children, id, 0)
+}
+
+/// Level of a task counted from the top (1 for a top-level task).
+fn depth(tasks: &HashMap<&str, &Task>, id: &str) -> usize {
+    let mut level = 1;
+    let mut current = tasks.get(id).and_then(|task| task.parent_id.as_deref());
+    while let Some(parent) = current {
+        level += 1;
+        if level > MAX_DEPTH * 4 {
+            break;
+        }
+        current = tasks.get(parent).and_then(|task| task.parent_id.as_deref());
+    }
+    level
+}
+
+/// Moves a task, with its subtasks, to a project, section and parent. Subtasks always follow
+/// their parent's project and section. Returns every changed task.
+pub fn place(
+    tasks: &[Task],
+    id: &str,
+    target: Placement,
+    now: Timestamp,
+) -> Result<Vec<Task>, DomainError> {
+    let by_id = index(tasks);
+    let task = by_id
+        .get(id)
+        .ok_or_else(|| DomainError::invalid("id", "this task no longer exists"))?;
+    crate::commands::check_project(&target.project_id)?;
+
+    let mut project_id = target.project_id;
+    let mut section_id = target.section_id;
+    if let Some(parent_id) = target.parent_id.as_deref() {
+        let parent = by_id
+            .get(parent_id)
+            .ok_or_else(|| DomainError::invalid("parentId", "the parent task no longer exists"))?;
+        if parent_id == id || descendants(tasks, id).iter().any(|d| d == parent_id) {
+            return Err(DomainError::invalid(
+                "parentId",
+                "a task cannot become a subtask of itself or of its own subtasks",
+            ));
+        }
+        if depth(&by_id, parent_id) + height(tasks, id) > MAX_DEPTH {
+            return Err(DomainError::invalid(
+                "parentId",
+                format!("subtasks can be nested at most {MAX_DEPTH} levels deep"),
+            ));
+        }
+        project_id.clone_from(&parent.project_id);
+        section_id.clone_from(&parent.section_id);
+    }
+
+    let mut moved = (*task).clone();
+    moved.project_id.clone_from(&project_id);
+    moved.section_id.clone_from(&section_id);
+    moved.parent_id = target.parent_id;
+    if let Some(order) = target.order {
+        moved.order = order;
+    }
+    moved.updated_at = now;
+
+    let mut changed = vec![moved];
+    for child_id in descendants(tasks, id) {
+        if let Some(child) = by_id.get(child_id.as_str())
+            && (child.project_id != project_id || child.section_id != section_id)
+        {
+            let mut child = (*child).clone();
+            child.project_id.clone_from(&project_id);
+            child.section_id.clone_from(&section_id);
+            child.updated_at = now;
+            changed.push(child);
+        }
+    }
+    Ok(changed)
+}
+
+/// Completes a task and its open subtasks, as Todoist does. Returns every changed task.
+pub fn complete(tasks: &[Task], id: &str, now: Timestamp) -> Result<Vec<Task>, DomainError> {
+    let by_id = index(tasks);
+    let task = by_id
+        .get(id)
+        .ok_or_else(|| DomainError::invalid("id", "this task no longer exists"))?;
+    let mut changed = Vec::new();
+    for target in std::iter::once(task.id.clone()).chain(descendants(tasks, id)) {
+        if let Some(found) = by_id.get(target.as_str())
+            && !found.is_completed()
+        {
+            let mut done = (*found).clone();
+            done.complete(now);
+            changed.push(done);
+        }
+    }
+    Ok(changed)
+}
+
+/// Reopens a task, and any completed parents above it so the subtask is visible again.
+pub fn reopen(tasks: &[Task], id: &str, now: Timestamp) -> Result<Vec<Task>, DomainError> {
+    let by_id = index(tasks);
+    let mut current = Some(
+        *by_id
+            .get(id)
+            .ok_or_else(|| DomainError::invalid("id", "this task no longer exists"))?,
+    );
+    let mut changed = Vec::new();
+    let mut guard = 0;
+    while let Some(task) = current {
+        if task.is_completed() {
+            let mut open = task.clone();
+            open.reopen(now);
+            changed.push(open);
+        }
+        guard += 1;
+        if guard > MAX_DEPTH * 4 {
+            break;
+        }
+        current = task
+            .parent_id
+            .as_deref()
+            .and_then(|parent| by_id.get(parent).copied());
+    }
+    Ok(changed)
+}
+
+/// Ids to delete with a task: the task and all its subtasks.
+pub fn subtree(tasks: &[Task], id: &str) -> Vec<String> {
+    std::iter::once(id.to_owned())
+        .chain(descendants(tasks, id))
+        .collect()
+}
+
+/// Ids of the projects inside a project at every level, excluding `id` itself.
+pub fn subprojects(projects: &[Project], id: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut stack = vec![id.to_owned()];
+    while let Some(current) = stack.pop() {
+        for project in projects {
+            if project.parent_id.as_deref() == Some(current.as_str())
+                && !found.contains(&project.id)
+                && project.id != id
+            {
+                found.push(project.id.clone());
+                stack.push(project.id.clone());
+            }
+        }
+    }
+    found
+}
+
+/// Checks that giving project `id` the parent `parent_id` creates no cycle.
+pub fn check_project(projects: &[Project], id: &str, parent_id: &str) -> Result<(), DomainError> {
+    if parent_id == id || subprojects(projects, id).iter().any(|p| p == parent_id) {
+        return Err(DomainError::invalid(
+            "parentId",
+            "a project cannot be inside itself or its own sub-projects",
+        ));
+    }
+    Ok(())
+}
+
+/// An order value between two neighbours, for drag and drop. `None` means the list's start or
+/// end.
+pub fn order_between(before: Option<f64>, after: Option<f64>) -> f64 {
+    match (before, after) {
+        (Some(a), Some(b)) => (a + b) / 2.0,
+        (Some(a), None) => a + 1.0,
+        (None, Some(b)) => b - 1.0,
+        (None, None) => 0.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::NewTask;
+
+    fn task(id: &str, parent: Option<&str>) -> Task {
+        NewTask {
+            project_id: "inbox".to_owned(),
+            parent_id: parent.map(str::to_owned),
+            title: id.to_owned(),
+            ..NewTask::default()
+        }
+        .create(id.to_owned(), 1)
+        .expect("valid")
+    }
+
+    fn tree() -> Vec<Task> {
+        vec![
+            task("a", None),
+            task("b", Some("a")),
+            task("c", Some("b")),
+            task("d", None),
+        ]
+    }
+
+    #[test]
+    fn finds_descendants_parents_first() {
+        assert_eq!(descendants(&tree(), "a"), ["b", "c"]);
+        assert!(descendants(&tree(), "d").is_empty());
+    }
+
+    #[test]
+    fn moving_a_parent_moves_its_subtasks() {
+        let target = Placement {
+            project_id: "work".to_owned(),
+            section_id: Some("s1".to_owned()),
+            ..Placement::default()
+        };
+        let changed = place(&tree(), "a", target, 5).expect("valid");
+        let ids: Vec<_> = changed.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+        assert!(
+            changed
+                .iter()
+                .all(|t| t.project_id == "work" && t.section_id.as_deref() == Some("s1"))
+        );
+        assert_eq!(changed[1].parent_id.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn a_subtask_takes_its_parents_project() {
+        let mut tasks = tree();
+        tasks[3].project_id = "work".to_owned();
+        let target = Placement {
+            project_id: "ignored".to_owned(),
+            parent_id: Some("d".to_owned()),
+            ..Placement::default()
+        };
+        let changed = place(&tasks, "a", target, 5).expect("valid");
+        assert!(changed.iter().all(|t| t.project_id == "work"));
+    }
+
+    #[test]
+    fn rejects_cycles() {
+        let target = Placement {
+            project_id: "inbox".to_owned(),
+            parent_id: Some("c".to_owned()),
+            ..Placement::default()
+        };
+        assert!(place(&tree(), "a", target, 5).is_err());
+    }
+
+    #[test]
+    fn rejects_nesting_past_the_limit() {
+        let mut tasks = tree();
+        tasks.push(task("e", Some("c")));
+        let target = Placement {
+            project_id: "inbox".to_owned(),
+            parent_id: Some("e".to_owned()),
+            ..Placement::default()
+        };
+        // d would be level 5.
+        assert!(place(&tasks, "d", target, 5).is_err());
+    }
+
+    #[test]
+    fn completing_a_parent_completes_open_subtasks() {
+        let mut tasks = tree();
+        tasks[2].complete(2);
+        let changed = complete(&tasks, "a", 5).expect("valid");
+        let ids: Vec<_> = changed.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert!(changed.iter().all(|t| t.completed_at == Some(5)));
+    }
+
+    #[test]
+    fn reopening_a_subtask_reopens_completed_parents() {
+        let mut tasks = tree();
+        for task in &mut tasks {
+            task.complete(2);
+        }
+        let changed = reopen(&tasks, "c", 5).expect("valid");
+        let ids: Vec<_> = changed.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["c", "b", "a"]);
+    }
+
+    #[test]
+    fn orders_between_neighbours() {
+        assert!((order_between(Some(1.0), Some(2.0)) - 1.5).abs() < f64::EPSILON);
+        assert!((order_between(None, Some(0.0)) + 1.0).abs() < f64::EPSILON);
+        assert!((order_between(Some(3.0), None) - 4.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn project_cycles_are_rejected() {
+        let mut child = crate::commands::NewProject {
+            name: "Child".to_owned(),
+            parent_id: Some("p".to_owned()),
+            ..crate::commands::NewProject::default()
+        }
+        .create("c".to_owned(), 1)
+        .expect("valid");
+        let parent = crate::commands::NewProject {
+            name: "Parent".to_owned(),
+            ..crate::commands::NewProject::default()
+        }
+        .create("p".to_owned(), 1)
+        .expect("valid");
+        child.order = 1.0;
+        let projects = vec![parent, child];
+        assert!(check_project(&projects, "p", "c").is_err());
+        assert!(check_project(&projects, "c", "p").is_ok());
+    }
+}

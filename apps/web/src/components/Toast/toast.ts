@@ -3,7 +3,14 @@
 
 import type { Undo } from "@web/workspace/workspace";
 
-const TOASTED = new Set(["Task completed", "Task reopened", "Task deleted", "Project deleted"]);
+const TOASTED = new Set([
+  "Task completed",
+  "Task reopened",
+  "Task deleted",
+  "Project deleted",
+  "Section deleted",
+  "Label deleted",
+]);
 
 /** How long the undo toast stays. */
 export const TOAST_MS = 5000;

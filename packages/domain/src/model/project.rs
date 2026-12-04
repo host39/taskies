@@ -9,6 +9,12 @@ use crate::model::Timestamp;
 pub struct Project {
     pub id: String,
     pub name: String,
+    /// Parent project for a sub-project.
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    /// A colour name from the app palette (for example `red`, `blue`); empty for the default.
+    #[serde(default)]
+    pub color: String,
     /// True for the one project new tasks go to when no other is chosen. It cannot be deleted.
     #[serde(default)]
     pub inbox: bool,

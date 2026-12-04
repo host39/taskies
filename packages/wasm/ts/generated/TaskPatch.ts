@@ -2,10 +2,12 @@
 import type { Due } from "./Due";
 
 /**
- * A change to a task. Absent fields stay as they are; `due: null` clears the due date.
+ * A change to a task's own fields. Absent fields stay as they are; `due: null` clears the due
+ * date. Moving a task (project, section, parent) goes through `crate::tree::place`, which
+ * keeps subtasks with their parent.
  */
-export type TaskPatch = { projectId?: string, title?: string, notes?: string, 
+export type TaskPatch = { title?: string, notes?: string, 
 /**
  * Outer `None`: unchanged. `Some(None)`: cleared.
  */
-due?: Due | null, order?: number, };
+due?: Due | null, priority?: number, labels?: Array<string>, order?: number, };

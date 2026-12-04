@@ -22,6 +22,9 @@
   --overdue: #d1453b;
   --today: #058527;
   --focus: #2563eb;
+  --p1: #d1453b;
+  --p2: #c76e00;
+  --p3: #246fe0;
   --toast: #282828;
   --toast-fg: #ffffff;
   --backdrop: rgb(0 0 0 / 0.4);
@@ -45,6 +48,9 @@
   --overdue: #ff7b70;
   --today: #4cc86a;
   --focus: #7aa7ff;
+  --p1: #ff7066;
+  --p2: #ff9a14;
+  --p3: #5297ff;
   --toast: #f0f0f0;
   --toast-fg: #1e1e1e;
   --backdrop: rgb(0 0 0 / 0.6);
@@ -129,22 +135,45 @@ body {
     @apply inline-flex min-w-6 items-center justify-center rounded border border-line bg-hover px-1.5 py-0.5 font-mono text-xs text-fg;
   }
 
-  /* A task's round checkbox: the ring fills briefly when it is ticked. */
+  /* A task's round checkbox, tinted by priority: the ring fills briefly when it is ticked. */
   .task-check {
-    @apply relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-faint text-transparent transition-colors;
+    --check: var(--faint);
+    @apply relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px] text-transparent transition-colors;
+    border-color: var(--check);
+  }
+
+  .task-check[data-priority="1"] {
+    --check: var(--p1);
+    border-width: 2px;
+    background-color: color-mix(in srgb, var(--p1) 12%, transparent);
+  }
+
+  .task-check[data-priority="2"] {
+    --check: var(--p2);
+    border-width: 2px;
+    background-color: color-mix(in srgb, var(--p2) 12%, transparent);
+  }
+
+  .task-check[data-priority="3"] {
+    --check: var(--p3);
+    border-width: 2px;
+    background-color: color-mix(in srgb, var(--p3) 12%, transparent);
   }
 
   .task-check:hover {
-    @apply text-faint;
+    color: var(--check);
   }
 
   .task-check[data-done="true"] {
-    @apply border-faint bg-faint text-canvas;
+    background-color: var(--check);
+    color: var(--canvas);
   }
 
   .task-check[data-ticking="true"] {
     animation: tick 0.3s ease-out both;
-    @apply border-accent bg-accent text-accent-fg;
+    border-color: var(--accent);
+    background-color: var(--accent);
+    color: var(--accent-fg);
   }
 
   .toast {
@@ -161,7 +190,48 @@ body {
   }
 
   .menu-item {
-    @apply flex w-full items-center gap-2 px-3 py-1.5 text-left text-fg hover:bg-hover focus-visible:bg-hover focus-visible:outline-none;
+    @apply flex w-full items-center gap-2 px-3 py-1.5 text-left text-fg hover:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent;
+  }
+
+  /* A popover in the top layer, placed next to its trigger by `Popover.tsx`. */
+  .popover {
+    @apply fixed m-0 rounded-lg border border-line bg-raised p-0 text-sm text-fg shadow-lg;
+    inset: auto;
+  }
+
+  /* A compact field or picker button in an editor's toolbar. */
+  .chip {
+    @apply inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-canvas px-2 text-xs text-fg transition-colors hover:bg-hover;
+  }
+
+  /* The grip that drags a row; it shows on hover or keyboard focus. */
+  .drag-handle {
+    @apply inline-flex h-6 w-5 cursor-grab items-center justify-center rounded text-faint opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100;
+  }
+
+  .group:hover > .drag-handle,
+  .group\/row:hover .drag-handle,
+  .group\/section:hover .drag-handle {
+    @apply opacity-100;
+  }
+
+  @media (hover: none) {
+    .drag-handle {
+      @apply hidden;
+    }
+  }
+
+  .drag-ghost {
+    @apply flex max-w-sm cursor-grabbing items-center gap-2 rounded-md border border-line bg-raised px-3 py-2 text-sm font-medium text-fg shadow-xl;
+  }
+
+  /* "Add section": a line with its label, between and after sections. */
+  .section-divider {
+    @apply my-2 flex w-full items-center gap-3 rounded text-xs font-semibold text-muted transition before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line hover:text-accent-text hover:before:bg-accent hover:after:bg-accent focus-visible:text-accent-text;
+  }
+
+  .sidebar-heading {
+    @apply text-xs font-bold uppercase tracking-wide text-muted;
   }
 
   /* The task panel slides in at the right edge, full height; it fills the screen on phones. */

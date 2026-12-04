@@ -87,3 +87,85 @@ describe("Workspace", () => {
     expect(workspace.getState().tasks).toHaveLength(0);
   });
 });
+
+describe("Workspace with sections, labels and subtasks", () => {
+  test("a subtask joins its parent's project and section", async () => {
+    const project = await workspace.addProject("Work");
+    const section = await workspace.addSection(project.id, "Doing");
+    const parent = await workspace.addTask({
+      title: "Launch",
+      projectId: project.id,
+      sectionId: section.id,
+    });
+    const child = await workspace.addTask({ title: "Write notes", parentId: parent.id });
+    expect([child.projectId, child.sectionId, child.parentId]).toEqual([
+      project.id,
+      section.id,
+      parent.id,
+    ]);
+  });
+
+  test("completing a parent completes its subtasks, and one undo reopens all", async () => {
+    const parent = await workspace.addTask({ title: "Trip" });
+    const child = await workspace.addTask({ title: "Pack", parentId: parent.id });
+    await workspace.toggleTask(parent.id);
+    expect(workspace.task(child.id)?.completedAt).not.toBeNull();
+    await workspace.undo();
+    expect(workspace.task(parent.id)?.completedAt).toBeNull();
+    expect(workspace.task(child.id)?.completedAt).toBeNull();
+  });
+
+  test("moving a parent to another project takes its subtasks along", async () => {
+    const project = await workspace.addProject("Home");
+    const parent = await workspace.addTask({ title: "Clean" });
+    const child = await workspace.addTask({ title: "Kitchen", parentId: parent.id });
+    await workspace.moveTask(parent.id, { projectId: project.id });
+    expect(workspace.task(child.id)?.projectId).toBe(project.id);
+    expect((await store.load()).tasks.every((task) => task.projectId === project.id)).toBe(true);
+  });
+
+  test("deleting a task deletes its subtasks; undo brings them back", async () => {
+    const parent = await workspace.addTask({ title: "Plan" });
+    await workspace.addTask({ title: "Step", parentId: parent.id });
+    await workspace.deleteTask(parent.id);
+    expect(workspace.getState().tasks).toHaveLength(0);
+    await workspace.undo();
+    expect(workspace.getState().tasks).toHaveLength(2);
+  });
+
+  test("deleting a label removes it from tasks", async () => {
+    const label = await workspace.addLabel("errands");
+    const task = await workspace.addTask({ title: "Post office", labels: [label.id] });
+    await workspace.deleteLabel(label.id);
+    expect(workspace.task(task.id)?.labels).toEqual([]);
+    await expect(workspace.addLabel("errands")).resolves.toBeDefined();
+    await expect(workspace.addLabel("Errands")).rejects.toThrow("already exists");
+  });
+
+  test("recolouring a label checks the colour and can be undone", async () => {
+    const label = await workspace.addLabel("home", "red");
+    await workspace.recolorLabel(label.id, "blue");
+    expect(workspace.label(label.id)?.color).toBe("blue");
+    await expect(workspace.recolorLabel(label.id, "#ff0000")).rejects.toThrow();
+    await workspace.undo();
+    expect(workspace.label(label.id)?.color).toBe("red");
+  });
+
+  test("deleting a project removes its sub-projects, sections and tasks", async () => {
+    const parent = await workspace.addProject("Parent");
+    const child = await workspace.addProject({ name: "Child", parentId: parent.id });
+    await workspace.addSection(child.id, "Later");
+    await workspace.addTask({ title: "Deep", projectId: child.id });
+    await workspace.deleteProject(parent.id);
+    const state = workspace.getState();
+    expect([state.projects.length, state.sections.length, state.tasks.length]).toEqual([1, 0, 0]);
+  });
+
+  test("a project cannot move inside its own sub-project", async () => {
+    const parent = await workspace.addProject("Parent");
+    const child = await workspace.addProject({ name: "Child", parentId: parent.id });
+    await expect(workspace.updateProject(parent.id, { parentId: child.id })).rejects.toThrow(
+      "cannot be inside"
+    );
+  });
+});

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::commands::clean_title;
+use crate::commands::{clean_color, clean_title, double_option};
 use crate::error::DomainError;
 use crate::model::{Project, Timestamp};
 
@@ -10,15 +10,52 @@ use crate::model::{Project, Timestamp};
 #[serde(rename_all = "camelCase")]
 pub struct NewProject {
     pub name: String,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default)]
+    pub color: Option<String>,
     #[serde(default)]
     pub order: f64,
 }
 
+/// A change to a project. Absent fields stay as they are; `parentId: null` makes it top level.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectPatch {
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<String>"))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub parent_id: Option<Option<String>>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<f64>,
+}
+
 impl NewProject {
     pub fn create(self, id: String, now: Timestamp) -> Result<Project, DomainError> {
+        if self.parent_id.as_deref() == Some(id.as_str()) {
+            return Err(DomainError::invalid(
+                "parentId",
+                "a project cannot contain itself",
+            ));
+        }
         Ok(Project {
             id,
             name: clean_title("name", &self.name)?,
+            parent_id: self.parent_id,
+            color: clean_color(self.color.as_deref().unwrap_or_default())?,
             inbox: false,
             order: self.order,
             created_at: now,
@@ -33,6 +70,8 @@ impl Project {
         Self {
             id,
             name: "Inbox".to_owned(),
+            parent_id: None,
+            color: String::new(),
             inbox: true,
             order: 0.0,
             created_at: now,
@@ -41,8 +80,45 @@ impl Project {
     }
 
     pub fn rename(&mut self, name: &str, now: Timestamp) -> Result<(), DomainError> {
-        self.name = clean_title("name", name)?;
-        self.updated_at = now;
+        self.apply(
+            ProjectPatch {
+                name: Some(name.to_owned()),
+                ..ProjectPatch::default()
+            },
+            now,
+        )
+    }
+
+    /// Applies a patch, all or nothing. The Inbox cannot become a sub-project. Cycles across
+    /// several projects are checked by `crate::tree::check_project`.
+    pub fn apply(&mut self, patch: ProjectPatch, now: Timestamp) -> Result<(), DomainError> {
+        let mut next = self.clone();
+        if let Some(name) = patch.name {
+            next.name = clean_title("name", &name)?;
+        }
+        if let Some(parent_id) = patch.parent_id {
+            if parent_id.is_some() && self.inbox {
+                return Err(DomainError::invalid(
+                    "parentId",
+                    "the Inbox stays at the top level",
+                ));
+            }
+            if parent_id.as_deref() == Some(self.id.as_str()) {
+                return Err(DomainError::invalid(
+                    "parentId",
+                    "a project cannot contain itself",
+                ));
+            }
+            next.parent_id = parent_id;
+        }
+        if let Some(color) = patch.color {
+            next.color = clean_color(&color)?;
+        }
+        if let Some(order) = patch.order {
+            next.order = order;
+        }
+        next.updated_at = now;
+        *self = next;
         Ok(())
     }
 }
@@ -56,6 +132,7 @@ mod tests {
         let input = NewProject {
             name: "  Work ".to_owned(),
             order: 2.0,
+            ..NewProject::default()
         };
         let project = input.create("p1".to_owned(), 10).expect("valid");
         assert_eq!(project.name, "Work");
@@ -70,5 +147,25 @@ mod tests {
             input.create("p1".to_owned(), 10),
             Err(DomainError::invalid("name", "must not be empty"))
         );
+    }
+
+    #[test]
+    fn the_inbox_stays_at_the_top_level() {
+        let mut inbox = Project::inbox("inbox".to_owned(), 1);
+        let patch = ProjectPatch {
+            parent_id: Some(Some("p1".to_owned())),
+            ..ProjectPatch::default()
+        };
+        assert!(inbox.apply(patch, 2).is_err());
+    }
+
+    #[test]
+    fn rejects_unknown_colors() {
+        let input = NewProject {
+            name: "Work".to_owned(),
+            color: Some("#ff0000; x".to_owned()),
+            ..NewProject::default()
+        };
+        assert!(input.create("p1".to_owned(), 1).is_err());
     }
 }

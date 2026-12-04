@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::clean_title;
 use crate::error::DomainError;
+use crate::model::NO_PRIORITY;
 use crate::model::{Due, Task, Timestamp};
 
 /// Longest notes, in characters.
@@ -13,23 +14,35 @@ pub const MAX_NOTES: usize = 100_000;
 #[serde(rename_all = "camelCase")]
 pub struct NewTask {
     pub project_id: String,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default)]
+    pub section_id: Option<String>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default)]
+    pub parent_id: Option<String>,
     pub title: String,
     #[serde(default)]
     pub notes: String,
     #[serde(default)]
     pub due: Option<Due>,
+    /// 1 (highest) to 4 (none); absent means 4.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default)]
+    pub priority: Option<u8>,
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    #[serde(default)]
+    pub labels: Vec<String>,
     #[serde(default)]
     pub order: f64,
 }
 
-/// A change to a task. Absent fields stay as they are; `due: null` clears the due date.
+/// A change to a task's own fields. Absent fields stay as they are; `due: null` clears the due
+/// date. Moving a task (project, section, parent) goes through `crate::tree::place`, which
+/// keeps subtasks with their parent.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskPatch {
-    #[cfg_attr(feature = "ts", ts(optional))]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<String>,
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -41,12 +54,35 @@ pub struct TaskPatch {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        with = "crate::commands::task::double_option"
+        with = "crate::commands::double_option"
     )]
     pub due: Option<Option<Due>>,
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<String>>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<f64>,
+}
+
+fn check_priority(value: u8) -> Result<u8, DomainError> {
+    if (1..=NO_PRIORITY).contains(&value) {
+        Ok(value)
+    } else {
+        Err(DomainError::invalid("priority", "must be 1, 2, 3 or 4"))
+    }
+}
+
+/// Keeps the first of each label id, in order.
+fn clean_labels(labels: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    labels
+        .into_iter()
+        .filter(|label| !label.is_empty() && seen.insert(label.clone()))
+        .collect()
 }
 
 fn clean_notes(value: &str) -> Result<String, DomainError> {
@@ -59,7 +95,7 @@ fn clean_notes(value: &str) -> Result<String, DomainError> {
     Ok(value.to_owned())
 }
 
-fn check_project(value: &str) -> Result<String, DomainError> {
+pub(crate) fn check_project(value: &str) -> Result<String, DomainError> {
     if value.trim().is_empty() {
         return Err(DomainError::invalid("projectId", "must not be empty"));
     }
@@ -71,9 +107,13 @@ impl NewTask {
         Ok(Task {
             id,
             project_id: check_project(&self.project_id)?,
+            section_id: self.section_id,
+            parent_id: self.parent_id,
             title: clean_title("title", &self.title)?,
             notes: clean_notes(&self.notes)?,
             due: self.due,
+            priority: check_priority(self.priority.unwrap_or(NO_PRIORITY))?,
+            labels: clean_labels(self.labels),
             completed_at: None,
             order: self.order,
             created_at: now,
@@ -86,9 +126,6 @@ impl Task {
     /// Applies a patch, all or nothing: on an error the task is unchanged.
     pub fn apply(&mut self, patch: TaskPatch, now: Timestamp) -> Result<(), DomainError> {
         let mut next = self.clone();
-        if let Some(project_id) = patch.project_id {
-            next.project_id = check_project(&project_id)?;
-        }
         if let Some(title) = patch.title {
             next.title = clean_title("title", &title)?;
         }
@@ -97,6 +134,12 @@ impl Task {
         }
         if let Some(due) = patch.due {
             next.due = due;
+        }
+        if let Some(priority) = patch.priority {
+            next.priority = check_priority(priority)?;
+        }
+        if let Some(labels) = patch.labels {
+            next.labels = clean_labels(labels);
         }
         if let Some(order) = patch.order {
             next.order = order;
@@ -118,27 +161,6 @@ impl Task {
             self.completed_at = None;
             self.updated_at = now;
         }
-    }
-}
-
-/// Serde helper that tells an absent field (`None`) from an explicit `null` (`Some(None)`).
-pub(crate) mod double_option {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub fn serialize<T: Serialize, S: Serializer>(
-        value: &Option<Option<T>>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        match value {
-            Some(inner) => inner.serialize(serializer),
-            None => serializer.serialize_none(),
-        }
-    }
-
-    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<Option<T>>, D::Error> {
-        Option::<T>::deserialize(deserializer).map(Some)
     }
 }
 
@@ -225,5 +247,51 @@ mod tests {
         let task: Task = serde_json::from_str(json).expect("parses");
         assert_eq!(task.notes, "");
         assert_eq!(task.due, None);
+    }
+}
+
+#[cfg(test)]
+mod field_tests {
+    use super::*;
+
+    #[test]
+    fn priority_defaults_to_none_and_is_checked() {
+        let input = NewTask {
+            project_id: "inbox".to_owned(),
+            title: "Task".to_owned(),
+            ..NewTask::default()
+        };
+        assert_eq!(
+            input
+                .clone()
+                .create("t".to_owned(), 1)
+                .expect("valid")
+                .priority,
+            4
+        );
+        let bad = NewTask {
+            priority: Some(0),
+            ..input
+        };
+        assert!(bad.create("t".to_owned(), 1).is_err());
+    }
+
+    #[test]
+    fn labels_drop_duplicates_and_blanks() {
+        let input = NewTask {
+            project_id: "inbox".to_owned(),
+            title: "Task".to_owned(),
+            labels: vec![
+                "a".to_owned(),
+                String::new(),
+                "b".to_owned(),
+                "a".to_owned(),
+            ],
+            ..NewTask::default()
+        };
+        assert_eq!(
+            input.create("t".to_owned(), 1).expect("valid").labels,
+            ["a", "b"]
+        );
     }
 }
