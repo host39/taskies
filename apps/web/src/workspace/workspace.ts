@@ -11,21 +11,25 @@ import {
   cleanDefaults,
   completeForever,
   completeTree,
+  createEntry,
   createFilter,
   createInbox,
   createLabel,
   createProject,
   createSection,
   createTask,
+  type EntryPatch,
   type FilterInput,
   type Label,
   type Move,
   moveCard,
+  type NewEntry,
   type NewProject,
   type NewTask,
   type Placement,
   type Project,
   type ProjectPatch,
+  pauseTimer,
   placeTask,
   type Recurrence,
   recolorLabel,
@@ -34,15 +38,20 @@ import {
   reopenTree,
   rescheduleTask,
   resolveDefaults,
+  resumeTimer,
   type SavedFilter,
   type Section,
   setRecurrence,
+  startTimer,
+  stopTimer,
   subprojects,
   subtree,
   type Task,
   type TaskDefaults,
   type TaskPatch,
+  type TimeEntry,
   type Typed,
+  updateEntry,
   updateFilter,
   updateProject,
   updateTask,
@@ -139,6 +148,7 @@ export class Workspace {
       filters: byOrder(snapshot.filters),
       views: snapshot.views,
       settings: snapshot.settings,
+      timeEntries: [...snapshot.timeEntries].sort((a, b) => a.startedAt - b.startedAt),
       undo: null,
       error: null,
     };
@@ -342,7 +352,92 @@ export class Workspace {
   /** Deletes a task and its subtasks. */
   async deleteTask(id: string): Promise<void> {
     this.require(id);
-    await this.commit("Task deleted", { tasks: { delete: subtree(this.state.tasks, id) } });
+    const ids = subtree(this.state.tasks, id);
+    await this.commit("Task deleted", {
+      tasks: { delete: ids },
+      timeEntries: { delete: this.entriesFor(ids) },
+    });
+  }
+
+  // Time tracking (#17)
+
+  /** Ids of the time entries of these tasks, deleted with them. */
+  private entriesFor(taskIds: string[]): string[] {
+    const tasks = new Set(taskIds);
+    return this.state.timeEntries.filter((entry) => tasks.has(entry.taskId)).map((e) => e.id);
+  }
+
+  entry(id: string): TimeEntry | undefined {
+    return this.state.timeEntries.find((entry) => entry.id === id);
+  }
+
+  /** Timers that run now, paused or not, oldest first. */
+  timers(): TimeEntry[] {
+    return this.state.timeEntries.filter((entry) => entry.endedAt === null);
+  }
+
+  /** True when several timers may run at once (a setting); otherwise one at a time. */
+  parallelTimers(): boolean {
+    return this.settings().parallelTimers ?? false;
+  }
+
+  async setParallelTimers(parallel: boolean): Promise<void> {
+    await this.commit("Setting saved", {
+      settings: { put: [{ ...this.settings(), parallelTimers: parallel }] },
+    });
+  }
+
+  /**
+   * Starts a timer on a task. A paused one resumes; unless parallel timers are allowed, the
+   * running one stops first. Nothing changes when the task's timer already runs.
+   */
+  async startTimer(taskId: string): Promise<void> {
+    this.require(taskId);
+    const changed = startTimer(
+      this.state.timeEntries,
+      taskId,
+      this.id(),
+      this.now(),
+      this.parallelTimers()
+    );
+    if (changed.length) {
+      await this.commit("Timer started", { timeEntries: { put: changed } });
+    }
+  }
+
+  async pauseTimer(id: string): Promise<void> {
+    const paused = pauseTimer(this.requireEntry(id), this.now());
+    await this.commit("Timer paused", { timeEntries: { put: [paused] } });
+  }
+
+  async resumeTimer(id: string): Promise<void> {
+    this.requireEntry(id);
+    const changed = resumeTimer(this.state.timeEntries, id, this.now(), this.parallelTimers());
+    await this.commit("Timer resumed", { timeEntries: { put: changed } });
+  }
+
+  async stopTimer(id: string): Promise<void> {
+    const stopped = stopTimer(this.requireEntry(id), this.now());
+    await this.commit("Timer stopped", { timeEntries: { put: [stopped] } });
+  }
+
+  /** Adds time by hand: a start, and an end or a duration in minutes. */
+  async addEntry(input: NewEntry): Promise<TimeEntry> {
+    this.require(input.taskId);
+    const entry = createEntry(input, this.id(), this.now());
+    await this.commit("Time added", { timeEntries: { put: [entry] } });
+    return entry;
+  }
+
+  async updateEntry(id: string, patch: EntryPatch): Promise<TimeEntry> {
+    const after = updateEntry(this.requireEntry(id), patch, this.now());
+    await this.commit("Time updated", { timeEntries: { put: [after] } });
+    return after;
+  }
+
+  async deleteEntry(id: string): Promise<void> {
+    this.requireEntry(id);
+    await this.commit("Time deleted", { timeEntries: { delete: [id] } });
   }
 
   // Projects
@@ -386,14 +481,14 @@ export class Workspace {
       throw new Error("The Inbox cannot be deleted");
     }
     const projects = new Set([id, ...subprojects(this.state.projects, id)]);
+    const tasks = this.state.tasks.filter((t) => projects.has(t.projectId)).map((t) => t.id);
     await this.commit("Project deleted", {
       projects: { delete: [...projects] },
       sections: {
         delete: this.state.sections.filter((s) => projects.has(s.projectId)).map((s) => s.id),
       },
-      tasks: {
-        delete: this.state.tasks.filter((t) => projects.has(t.projectId)).map((t) => t.id),
-      },
+      tasks: { delete: tasks },
+      timeEntries: { delete: this.entriesFor(tasks) },
     });
   }
 
@@ -425,9 +520,11 @@ export class Workspace {
   /** Deletes a section and the tasks in it. */
   async deleteSection(id: string): Promise<void> {
     this.requireSection(id);
+    const tasks = this.state.tasks.filter((t) => t.sectionId === id).map((t) => t.id);
     await this.commit("Section deleted", {
       sections: { delete: [id] },
-      tasks: { delete: this.state.tasks.filter((t) => t.sectionId === id).map((t) => t.id) },
+      tasks: { delete: tasks },
+      timeEntries: { delete: this.entriesFor(tasks) },
     });
   }
 
@@ -608,6 +705,14 @@ export class Workspace {
     return task;
   }
 
+  private requireEntry(id: string): TimeEntry {
+    const entry = this.entry(id);
+    if (!entry) {
+      throw new Error("This time entry no longer exists");
+    }
+    return entry;
+  }
+
   private requireProject(id: string): Project {
     const project = this.project(id);
     if (!project) {
@@ -673,6 +778,7 @@ export function pick(state: State): Snapshot {
     filters: state.filters,
     views: state.views,
     settings: state.settings,
+    timeEntries: state.timeEntries,
   };
 }
 
@@ -706,7 +812,7 @@ export function apply(state: Snapshot, change: Change): Snapshot {
   return next;
 }
 
-function merge<T extends Row>(items: T[], put?: T[], remove?: string[]): T[] {
+function merge<T extends Row | TimeEntry>(items: T[], put?: T[], remove?: string[]): T[] {
   if (!put?.length && !remove?.length) {
     return items;
   }
@@ -717,5 +823,10 @@ function merge<T extends Row>(items: T[], put?: T[], remove?: string[]): T[] {
   for (const item of put ?? []) {
     byId.set(item.id, item);
   }
-  return byOrder([...byId.values()]);
+  return [...byId.values()].sort((a, b) => position(a) - position(b));
+}
+
+/** Where a row sorts: by `order`, or a time entry (which has none) by its start. */
+function position(row: Row | TimeEntry): number {
+  return "startedAt" in row ? row.startedAt : row.order;
 }

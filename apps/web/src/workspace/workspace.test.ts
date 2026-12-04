@@ -402,3 +402,90 @@ describe("boards", () => {
     expect(urgent.due).toBeNull();
   });
 });
+
+describe("time tracking", () => {
+  const MINUTE = 60_000;
+
+  test("a timer starts, pauses, resumes and stops, saved as it goes", async () => {
+    const task = await workspace.addTask({ title: "Write report" });
+    clock = 1_000_000;
+    await workspace.startTimer(task.id);
+    const [timer] = workspace.timers();
+    expect(timer?.taskId).toBe(task.id);
+    expect(workspace.getState().undo?.label).toBe("Timer started");
+    // A running timer is stored, so it survives a reload.
+    expect((await store.load()).timeEntries).toEqual([timer]);
+
+    clock = 1_000_000 + 10 * MINUTE;
+    await workspace.pauseTimer(timer?.id ?? "");
+    clock = 1_000_000 + 25 * MINUTE;
+    await workspace.resumeTimer(timer?.id ?? "");
+    clock = 1_000_000 + 40 * MINUTE;
+    await workspace.stopTimer(timer?.id ?? "");
+    const stopped = workspace.entry(timer?.id ?? "");
+    expect(stopped?.endedAt).not.toBeNull();
+    expect(stopped?.pausedMs).toBeGreaterThanOrEqual(15 * MINUTE);
+    expect(workspace.timers()).toEqual([]);
+  });
+
+  test("starting a timer stops the running one, unless parallel timers are on", async () => {
+    const first = await workspace.addTask({ title: "First" });
+    const second = await workspace.addTask({ title: "Second" });
+    await workspace.startTimer(first.id);
+    await workspace.startTimer(second.id);
+    expect(workspace.timers().map((entry) => entry.taskId)).toEqual([second.id]);
+    // One undo step takes back the start and the stop together.
+    await workspace.undo();
+    expect(workspace.timers().map((entry) => entry.taskId)).toEqual([first.id]);
+
+    await workspace.setParallelTimers(true);
+    expect(workspace.parallelTimers()).toBe(true);
+    await workspace.startTimer(second.id);
+    expect(workspace.timers().map((entry) => entry.taskId)).toEqual([first.id, second.id]);
+  });
+
+  test("time entries are added, edited and deleted by hand", async () => {
+    const task = await workspace.addTask({ title: "Call" });
+    clock = 10 * 60 * MINUTE;
+    const entry = await workspace.addEntry({ taskId: task.id, startedAt: MINUTE, minutes: 45 });
+    expect(entry.endedAt).toBe(46 * MINUTE);
+    await workspace.updateEntry(entry.id, { note: "Plumber" });
+    expect(workspace.entry(entry.id)?.note).toBe("Plumber");
+    await expect(workspace.updateEntry(entry.id, { endedAt: 0 })).rejects.toThrow(
+      "after the start"
+    );
+    expect(workspace.entry(entry.id)?.endedAt).toBe(46 * MINUTE);
+    await workspace.deleteEntry(entry.id);
+    expect(workspace.getState().timeEntries).toEqual([]);
+    await workspace.undo();
+    expect(workspace.entry(entry.id)?.note).toBe("Plumber");
+  });
+
+  test("deleting a task deletes its time and its subtasks' time", async () => {
+    const parent = await workspace.addTask({ title: "Parent" });
+    const child = await workspace.addTask({ title: "Child", parentId: parent.id });
+    const other = await workspace.addTask({ title: "Other" });
+    clock = 10 * 60 * MINUTE;
+    await workspace.addEntry({ taskId: parent.id, startedAt: 0, minutes: 5 });
+    await workspace.addEntry({ taskId: child.id, startedAt: 0, minutes: 5 });
+    const kept = await workspace.addEntry({ taskId: other.id, startedAt: 0, minutes: 5 });
+    await workspace.deleteTask(parent.id);
+    expect(workspace.getState().timeEntries).toEqual([kept]);
+    expect((await store.load()).timeEntries).toEqual([kept]);
+    await workspace.undo();
+    expect(workspace.getState().timeEntries).toHaveLength(3);
+  });
+
+  test("an estimate is set and cleared on the task", async () => {
+    const task = await workspace.addTask({ title: "Estimate me" });
+    await workspace.updateTask(task.id, { estimateMinutes: 90 });
+    expect(workspace.task(task.id)?.estimateMinutes).toBe(90);
+    await workspace.updateTask(task.id, { estimateMinutes: null });
+    expect(workspace.task(task.id)?.estimateMinutes).toBeUndefined();
+  });
+
+  test("a timer needs a task that exists", async () => {
+    await expect(workspace.startTimer("missing")).rejects.toThrow("no longer exists");
+    await expect(workspace.stopTimer("missing")).rejects.toThrow("no longer exists");
+  });
+});

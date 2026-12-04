@@ -13,10 +13,11 @@ use taskies_domain::calendar::{self, Options as CalendarOptions, Range};
 use taskies_domain::defaults::{Catalog, Layers, TaskDefaults};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::quickadd::{self, Span};
+use taskies_domain::time::{self, By, EntryPatch, NewEntry, Period};
 use taskies_domain::{
     Columns, DomainError, Due, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask,
-    Placement, Project, ProjectPatch, Recurrence, SavedFilter, Section, Task, TaskPatch, filter,
-    recurrence, tree, views,
+    Placement, Project, ProjectPatch, Recurrence, SavedFilter, Section, Task, TaskPatch, TimeEntry,
+    filter, recurrence, tree, views,
 };
 use wasm_bindgen::prelude::{JsError, JsValue, wasm_bindgen};
 
@@ -385,10 +386,13 @@ struct FilterData {
     labels: Vec<Label>,
     #[serde(default)]
     tasks: Vec<Task>,
+    /// Time entries, for `spent over:`, `over estimate` and sorting by time spent.
+    #[serde(default)]
+    time_entries: Vec<TimeEntry>,
 }
 
 impl FilterData {
-    fn context(&self, clock: Clock) -> Context<'_> {
+    fn context(&self, clock: Clock, instant: i64) -> Context<'_> {
         Context::new(
             clock,
             &self.projects,
@@ -396,6 +400,7 @@ impl FilterData {
             &self.labels,
             &self.tasks,
         )
+        .with_time(&self.tasks, &self.time_entries, instant)
     }
 }
 
@@ -413,6 +418,9 @@ struct FilterOptions {
     sort: Vec<Sort>,
     #[serde(default)]
     group: GroupBy,
+    /// The current time in milliseconds, for running timers; 0 when absent.
+    #[serde(default)]
+    instant: f64,
 }
 
 impl FilterOptions {
@@ -460,7 +468,7 @@ pub fn run_filter(filters: JsValue, data: JsValue, options: JsValue) -> Result<J
     let filters: Vec<Filter> = read(filters)?;
     let data: FilterData = read(data)?;
     let options: FilterOptions = read(options)?;
-    let context = data.context(options.clock()?);
+    let context = data.context(options.clock()?, millis(options.instant));
     write(&filter::run(
         &filters,
         &data.tasks,
@@ -481,7 +489,7 @@ pub fn check_filter(filters: JsValue, data: JsValue) -> Result<JsValue, JsError>
         now: jiff::civil::Time::midnight(),
         offset_minutes: 0,
     };
-    write(&filter::check(&filters, &data.context(clock)))
+    write(&filter::check(&filters, &data.context(clock, 0)))
 }
 
 /// Ids of the open tasks whose title, notes or labels contain every word, in input order, or
@@ -490,7 +498,7 @@ pub fn check_filter(filters: JsValue, data: JsValue) -> Result<JsValue, JsError>
 pub fn search_tasks(query: &str, data: JsValue, options: JsValue) -> Result<JsValue, JsError> {
     let data: FilterData = read(data)?;
     let options: FilterOptions = read(options)?;
-    let context = data.context(options.clock()?);
+    let context = data.context(options.clock()?, millis(options.instant));
     let ids = filter::search(query, &data.tasks, &context);
     if options.sort.is_empty() {
         return write(&ids);
@@ -697,4 +705,170 @@ pub fn board_prefill(
     let by: Columns = read(by)?;
     let scope: BoardScope = read(scope)?;
     write(&board::prefill(by, key, project_id.as_deref(), &scope.scope()?).map_err(reject)?)
+}
+
+/// Starts a timer on a task: a paused one resumes, and unless `parallel` every other running
+/// timer stops. Returns every entry it changed or created.
+#[wasm_bindgen(js_name = startTimer)]
+pub fn start_timer(
+    entries: JsValue,
+    task_id: &str,
+    id: String,
+    now: f64,
+    parallel: bool,
+) -> Result<JsValue, JsError> {
+    let entries: Vec<TimeEntry> = read(entries)?;
+    write(&time::start(&entries, task_id, id, millis(now), parallel).map_err(reject)?)
+}
+
+#[wasm_bindgen(js_name = pauseTimer)]
+pub fn pause_timer(entry: JsValue, now: f64) -> Result<JsValue, JsError> {
+    let entry: TimeEntry = read(entry)?;
+    write(&time::pause(&entry, millis(now)).map_err(reject)?)
+}
+
+/// Resumes a paused timer; unless `parallel` every other running timer stops. Returns every
+/// entry it changed.
+#[wasm_bindgen(js_name = resumeTimer)]
+pub fn resume_timer(
+    entries: JsValue,
+    id: &str,
+    now: f64,
+    parallel: bool,
+) -> Result<JsValue, JsError> {
+    let entries: Vec<TimeEntry> = read(entries)?;
+    write(&time::resume(&entries, id, millis(now), parallel).map_err(reject)?)
+}
+
+#[wasm_bindgen(js_name = stopTimer)]
+pub fn stop_timer(entry: JsValue, now: f64) -> Result<JsValue, JsError> {
+    let entry: TimeEntry = read(entry)?;
+    write(&time::stop(&entry, millis(now)).map_err(reject)?)
+}
+
+#[wasm_bindgen(js_name = createEntry)]
+pub fn create_entry(input: JsValue, id: String, now: f64) -> Result<JsValue, JsError> {
+    let input: NewEntry = read(input)?;
+    write(&input.create(id, millis(now)).map_err(reject)?)
+}
+
+#[wasm_bindgen(js_name = updateEntry)]
+pub fn update_entry(entry: JsValue, patch: JsValue, now: f64) -> Result<JsValue, JsError> {
+    let mut entry: TimeEntry = read(entry)?;
+    let patch: EntryPatch = read(patch)?;
+    entry.apply(patch, millis(now)).map_err(reject)?;
+    write(&entry)
+}
+
+/// Milliseconds worked on an entry, up to `now` while it runs.
+#[wasm_bindgen(js_name = entryDuration)]
+pub fn entry_duration(entry: JsValue, now: f64) -> Result<f64, JsError> {
+    let entry: TimeEntry = read(entry)?;
+    // Durations are far below 2^53 milliseconds.
+    #[allow(clippy::cast_precision_loss)]
+    Ok(entry.duration(millis(now)) as f64)
+}
+
+/// Time per task id (own, and with subtasks), for tasks with any time logged.
+#[wasm_bindgen(js_name = timeTotals)]
+pub fn time_totals(tasks: JsValue, entries: JsValue, now: f64) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let entries: Vec<TimeEntry> = read(entries)?;
+    write(&time::totals(&tasks, &entries, millis(now)))
+}
+
+/// The day, week or month around `date`. `week_start` is 1 (Monday) to 7 (Sunday).
+#[wasm_bindgen(js_name = timePeriod)]
+pub fn time_period(period: JsValue, date: &str, week_start: u8) -> Result<JsValue, JsError> {
+    let period: Period = read(period)?;
+    let start = i8::try_from(week_start)
+        .ok()
+        .and_then(|day| jiff::civil::Weekday::from_monday_one_offset(day).ok())
+        .ok_or_else(|| JsError::new("weekStart: must be 1 (Monday) to 7 (Sunday)"))?;
+    write(&time::period(period, parse_date(date)?, start))
+}
+
+/// What a time report or CSV export covers.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TimeScope {
+    /// `YYYY-MM-DD`.
+    from: String,
+    /// `YYYY-MM-DD`.
+    to: String,
+    #[serde(default)]
+    offset_minutes: i32,
+    /// The current time in milliseconds.
+    now: f64,
+}
+
+impl TimeScope {
+    fn range(&self) -> Result<Range, JsError> {
+        Ok(Range {
+            from: parse_date(&self.from)?,
+            to: parse_date(&self.to)?,
+        })
+    }
+}
+
+/// Time logged over a range of local dates, grouped by task, project or label.
+#[wasm_bindgen(js_name = timeSummary)]
+pub fn time_summary(
+    tasks: JsValue,
+    entries: JsValue,
+    by: JsValue,
+    scope: JsValue,
+) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let entries: Vec<TimeEntry> = read(entries)?;
+    let by: By = read(by)?;
+    let scope: TimeScope = read(scope)?;
+    write(
+        &time::summary(
+            &tasks,
+            &entries,
+            scope.range()?,
+            by,
+            scope.offset_minutes,
+            millis(scope.now),
+        )
+        .map_err(reject)?,
+    )
+}
+
+/// Everything the CSV export names.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TimeData {
+    #[serde(default)]
+    projects: Vec<Project>,
+    #[serde(default)]
+    labels: Vec<Label>,
+    #[serde(default)]
+    tasks: Vec<Task>,
+    #[serde(default)]
+    time_entries: Vec<TimeEntry>,
+}
+
+/// The entries overlapping the range as CSV (RFC 4180).
+#[wasm_bindgen(js_name = timeCsv)]
+pub fn time_csv(data: JsValue, scope: JsValue) -> Result<String, JsError> {
+    let data: TimeData = read(data)?;
+    let scope: TimeScope = read(scope)?;
+    time::csv(
+        &data.tasks,
+        &data.projects,
+        &data.labels,
+        &data.time_entries,
+        scope.range()?,
+        scope.offset_minutes,
+        millis(scope.now),
+    )
+    .map_err(reject)
+}
+
+/// Minutes in a typed duration (`45m`, `1h 30m`, `1:30`, `90`).
+#[wasm_bindgen(js_name = parseDuration)]
+pub fn parse_duration(text: &str) -> Result<u32, JsError> {
+    time::parse_duration(text).map_err(reject)
 }

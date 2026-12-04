@@ -44,6 +44,10 @@ pub struct Task {
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<ReminderMode>"))]
     #[serde(default, skip_serializing_if = "ReminderMode::is_once")]
     pub reminder_mode: ReminderMode,
+    /// How long the task should take, in minutes (time tracking, #17); absent when not set.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate_minutes: Option<u32>,
     /// When the task was completed; absent while it is open.
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     #[serde(default)]

@@ -14,4 +14,8 @@ due?: Due | null,
 /**
  * The start (hide until) date. Outer `None`: unchanged. `Some(None)`: cleared.
  */
-start?: Due | null, priority?: number, labels?: Array<string>, order?: number, };
+start?: Due | null, priority?: number, labels?: Array<string>, order?: number, 
+/**
+ * The time estimate in minutes. Outer `None`: unchanged. `Some(None)`: cleared.
+ */
+estimateMinutes?: number | null, };

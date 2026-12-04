@@ -11,6 +11,8 @@ export const SORT_KEYS: readonly { key: SortKey; label: string }[] = [
   { key: "created", label: "Date added" },
   { key: "modified", label: "Date changed" },
   { key: "project", label: "Project" },
+  { key: "spent", label: "Time spent" },
+  { key: "estimate", label: "Estimate" },
   { key: "order", label: "Manual order" },
 ];
 

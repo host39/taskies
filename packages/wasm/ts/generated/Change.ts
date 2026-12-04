@@ -5,9 +5,10 @@ import type { Rows } from "./Rows";
 import type { SavedFilter } from "./SavedFilter";
 import type { Section } from "./Section";
 import type { Task } from "./Task";
+import type { TimeEntry } from "./TimeEntry";
 import type { ViewSetting } from "./ViewSetting";
 
 /**
  * One atomic store write: rows to put and ids to delete in each collection.
  */
-export type Change = { projects: Rows<Project>, sections: Rows<Section>, labels: Rows<Label>, tasks: Rows<Task>, filters: Rows<SavedFilter>, views: Rows<ViewSetting>, };
+export type Change = { projects: Rows<Project>, sections: Rows<Section>, labels: Rows<Label>, tasks: Rows<Task>, filters: Rows<SavedFilter>, views: Rows<ViewSetting>, timeEntries: Rows<TimeEntry>, };

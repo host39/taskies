@@ -1,4 +1,5 @@
 mod due;
+mod entry;
 mod label;
 mod project;
 mod recurrence;
@@ -8,6 +9,7 @@ mod task;
 mod view;
 
 pub use crate::model::due::Due;
+pub use crate::model::entry::TimeEntry;
 pub use crate::model::label::Label;
 pub use crate::model::project::Project;
 pub use crate::model::recurrence::Recurrence;

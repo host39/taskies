@@ -43,6 +43,7 @@ export function runOptions(
     offsetMinutes: utcOffset(clock),
     sort: options?.sort ?? [],
     group: options?.group ?? "none",
+    instant: clock.getTime(),
   };
 }
 

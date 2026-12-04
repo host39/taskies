@@ -30,7 +30,15 @@ taskies-backup-2026-12-04.zip
   "app": "0.0.0",
   "createdAt": "2026-12-04T09:30:00Z",
   "projects": null,
-  "counts": { "filters": 1, "labels": 1, "projects": 4, "sections": 1, "tasks": 5, "views": 1 },
+  "counts": {
+    "filters": 1,
+    "labels": 1,
+    "projects": 4,
+    "sections": 1,
+    "tasks": 5,
+    "timeEntries": 2,
+    "views": 1
+  },
   "data": { "path": "data.json", "size": 4383, "sha256": "19d65b..." },
   "attachments": [
     {
@@ -58,7 +66,7 @@ taskies-backup-2026-12-04.zip
 
 ## Data
 
-`data.json` holds one array per collection, with the same camelCase field names as the domain types in `packages/domain/src/model` (`Task`, `Project`, `Section`, `Label`, `SavedFilter`) and the web store's view settings:
+`data.json` holds one array per collection, with the same camelCase field names as the domain types in `packages/domain/src/model` (`Task`, `Project`, `Section`, `Label`, `SavedFilter`, `TimeEntry`) and the web store's view settings:
 
 | Collection | Rows |
 | --- | --- |
@@ -68,11 +76,13 @@ taskies-backup-2026-12-04.zip
 | `tasks` | Tasks and subtasks (`parentId`), with priority, due and start dates, recurrence (`rule`, `fromCompletion`), labels, and completion |
 | `filters` | Saved filters with their query and view options |
 | `views` | Display options per list (`today`, `project:<id>`, `label:<id>`, `filter:<id>`) |
+| `timeEntries` | Time spent on tasks (`taskId`, `startedAt`, `endedAt`, `pausedAt`, `pausedMs`, `note`); a running timer has `endedAt: null` and keeps running after a restore |
 
 Rules:
 
 - Pretty printed with two spaces; keys are sorted alphabetically inside each object, so two backups of the same data are byte for byte the same.
-- Every field named `...At` (`createdAt`, `updatedAt`, `completedAt`) is an ISO 8601 timestamp in UTC (`2026-12-04T09:30:00.123Z`); in memory these are milliseconds. Due and start dates stay as the domain writes them: `{ "date": "2026-12-05", "time": "09:00:00" }`, floating, without a time zone.
+- Collection names in `data.json`, `counts` and the import report are camelCase (`timeEntries`).
+- Every field named `...At` (`createdAt`, `updatedAt`, `completedAt`, `startedAt`, `endedAt`, `pausedAt`) is an ISO 8601 timestamp in UTC (`2026-12-04T09:30:00.123Z`); in memory these are milliseconds. Due and start dates stay as the domain writes them: `{ "date": "2026-12-05", "time": "09:00:00" }`, floating, without a time zone.
 - A collection this version does not know (for example `settings`, added by a later version) is kept as it is: it is exported, counted, and imported by id like the others. Its rows must be objects with a string `id`; a numeric `updatedAt` takes part in merging.
 - Adding a collection to the Rust side is one line in the `collections!` list in `packages/backup/src/data.rs` (plus a `Record` implementation for a new row type).
 
@@ -133,7 +143,7 @@ Importing into a chosen backend instance is not offered yet: only the local back
 
 ## Selected Projects
 
-"Selected projects" exports those projects with their sub-projects, their sections and tasks, the labels those tasks use, and the view settings of those projects and labels. Saved filters and unknown collections are left out, and `manifest.projects` lists the chosen ids. Imported into another device, references to projects outside the backup are repaired as above.
+"Selected projects" exports those projects with their sub-projects, their sections and tasks, the time entries of those tasks, the labels those tasks use, and the view settings of those projects and labels. Saved filters and unknown collections are left out, and `manifest.projects` lists the chosen ids. Imported into another device, references to projects outside the backup are repaired as above.
 
 ## Versions
 

@@ -27,6 +27,10 @@ pub enum SortKey {
     Project,
     /// The manual (drag) order.
     Order,
+    /// Time spent, subtasks included.
+    Spent,
+    /// The time estimate. Tasks without one come last in both directions.
+    Estimate,
 }
 
 /// One sort level. A list of them sorts by the first, then the next on ties; remaining ties
@@ -61,6 +65,7 @@ struct Keyed<'t> {
     task: &'t Task,
     title: String,
     project: usize,
+    spent: i64,
 }
 
 fn due(task: &Task) -> Option<(Date, Time)> {
@@ -83,6 +88,13 @@ fn compare(a: &Keyed, b: &Keyed, sort: Sort) -> Ordering {
         SortKey::Modified => a.task.updated_at.cmp(&b.task.updated_at),
         SortKey::Project => a.project.cmp(&b.project),
         SortKey::Order => a.task.order.total_cmp(&b.task.order),
+        SortKey::Spent => a.spent.cmp(&b.spent),
+        SortKey::Estimate => match (a.task.estimate_minutes, b.task.estimate_minutes) {
+            (Some(left), Some(right)) => left.cmp(&right),
+            (Some(_), None) => return Ordering::Less,
+            (None, Some(_)) => return Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        },
     };
     if sort.descending {
         order.reverse()
@@ -106,6 +118,7 @@ pub fn sort(tasks: &mut [&Task], sorts: &[Sort], context: &Context) {
             project: context
                 .project(&task.project_id)
                 .map_or(usize::MAX, |(_, rank)| rank),
+            spent: context.spent(&task.id),
         })
         .collect();
     keyed.sort_by(|a, b| {

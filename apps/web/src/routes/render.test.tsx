@@ -57,6 +57,12 @@ beforeAll(async () => {
   });
   const done = await workspace.addTask({ title: "Filed taxes" });
   await workspace.toggleTask(done.id);
+  const ship = workspace.getState().tasks.find((task) => task.title === "Ship widgets");
+  if (ship) {
+    await workspace.updateTask(ship.id, { estimateMinutes: 120 });
+    await workspace.addEntry({ taskId: ship.id, startedAt: Date.now() - 60_000, minutes: 1 });
+  }
+  await workspace.startTimer(done.id);
 });
 
 function render(path: string): string {
@@ -91,6 +97,34 @@ describe("pages", () => {
     expect(html).toContain("Water plants, repeats");
     expect(html).toContain('aria-label="Move Buy milk to another day"');
     expect(html).toContain("Add task on");
+  });
+
+  test("Time reports the week by task with a CSV download and the running timer", () => {
+    const html = render("/time");
+    expect(html).toContain("Taskies | Time");
+    expect(html).toContain("Download CSV");
+    expect(html).toContain("Ship widgets");
+    expect(html).toContain('id="running-timers"');
+    expect(html).toContain("Stop timer on Filed taxes");
+    expect(html).toContain('aria-pressed="true">Week');
+    expect(html).toContain('aria-pressed="true">Task');
+  });
+
+  test("a running timer shows in the top bar on every page", () => {
+    const html = render("/today");
+    expect(html).toContain('aria-label="Running timer"');
+    expect(html).toContain('aria-label="Pause timer"');
+  });
+
+  test("task rows show time spent against the estimate", () => {
+    const html = render(`/projects/${projectId}`);
+    expect(html).toContain("Time spent: ");
+    expect(html).toContain("1m");
+    expect(html).toContain("2h");
+  });
+
+  test("settings offer parallel timers", () => {
+    expect(render("/settings")).toContain("Allow parallel timers");
   });
 
   test("the sidebar links to the calendar", () => {

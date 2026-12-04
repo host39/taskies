@@ -73,6 +73,7 @@ export function ExportBackup() {
     count(state.tasks.length, "task"),
     count(state.labels.length, "label"),
     count(state.filters.length, "filter"),
+    `${state.timeEntries.length} time ${state.timeEntries.length === 1 ? "entry" : "entries"}`,
   ];
 
   return (

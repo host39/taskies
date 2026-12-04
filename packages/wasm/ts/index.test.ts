@@ -12,26 +12,37 @@ import {
   completeForever,
   completeTask,
   completeTree,
+  createEntry,
   createTask,
   describeRecurrence,
+  entryDuration,
   type FilterData,
   FilterSyntaxError,
   loadDomain,
   moveCard,
   nextOccurrence,
   occurrences,
+  parseDuration,
   parseFilter,
   parseQuickAdd,
   parseRrule,
+  pauseTimer,
   printFilter,
   recurrencePresets,
   reopenTask,
   rescheduleTask,
   resolveDefaults,
+  resumeTimer,
   runFilter,
   searchTasks,
   setRecurrence,
+  startTimer,
+  stopTimer,
   type Task,
+  timeCsv,
+  timePeriod,
+  timeSummary,
+  timeTotals,
   toRrule,
   updateTask,
 } from "#ts/index";
@@ -425,5 +436,76 @@ describe("boards in WebAssembly", () => {
     expect(moved?.due).toEqual({ date: "2026-12-07", time: null });
     expect(boardPrefill("priority", "p2", undefined, scope)).toMatchObject({ priority: 2 });
     expect(() => boardColumns([], "due", { ...scope, weekStart: 9 })).toThrow("weekStart");
+  });
+});
+
+describe("time tracking in WebAssembly", () => {
+  const MINUTE = 60_000;
+  const t0 = Date.UTC(2026, 11, 4, 9);
+
+  test("a timer runs from its stored start, pauses and stops", () => {
+    const task = createTask(
+      { projectId: "inbox", title: "Write", notes: "", due: null, order: 0 },
+      "t1",
+      1
+    );
+    const [timer] = startTimer([], task.id, "e1", t0, false);
+    if (!timer) throw new Error("no timer");
+    expect(entryDuration(timer, t0 + 5 * MINUTE)).toBe(5 * MINUTE);
+    const paused = pauseTimer(timer, t0 + 5 * MINUTE);
+    const [resumed] = resumeTimer([paused], "e1", t0 + 15 * MINUTE, false);
+    if (!resumed) throw new Error("not resumed");
+    const stopped = stopTimer(resumed, t0 + 20 * MINUTE);
+    expect(entryDuration(stopped, t0 + 99 * MINUTE)).toBe(10 * MINUTE);
+    expect(timeTotals([task], [stopped], t0)).toEqual({
+      t1: { own: 10 * MINUTE, total: 10 * MINUTE },
+    });
+  });
+
+  test("manual entries, reports, CSV and durations", () => {
+    const task = createTask(
+      { projectId: "inbox", title: "Call, then write", notes: "", due: null, order: 0 },
+      "t1",
+      1
+    );
+    const entry = createEntry({ taskId: "t1", startedAt: t0, minutes: 30 }, "e1", t0 + 60 * MINUTE);
+    expect(() => createEntry({ taskId: "t1", startedAt: t0, endedAt: t0 }, "e2", t0)).toThrow(
+      "after the start"
+    );
+    const range = timePeriod("week", "2026-12-04");
+    expect(range).toEqual({ from: "2026-11-30", to: "2026-12-06" });
+    const scope = { ...range, offsetMinutes: 0, now: t0 + 60 * MINUTE };
+    const summary = timeSummary([task], [entry], "task", scope);
+    expect(summary.total).toBe(30 * MINUTE);
+    expect(summary.rows).toEqual([
+      { key: "t1", total: 30 * MINUTE, days: [0, 0, 0, 0, 30 * MINUTE, 0, 0] },
+    ]);
+    const csv = timeCsv({ tasks: [task], projects: [], labels: [], timeEntries: [entry] }, scope);
+    expect(csv.split("\r\n")[1]).toBe(
+      '2026-12-04,2026-12-04 09:00,2026-12-04 09:30,0:30:00,0.50,"Call, then write",,,'
+    );
+    expect(parseDuration("1h 30m")).toBe(90);
+    expect(() => parseDuration("soon")).toThrow();
+  });
+
+  test("filters count time spent when given the entries", () => {
+    const task = createTask(
+      { projectId: "inbox", title: "Long", notes: "", due: null, order: 0 },
+      "t1",
+      1
+    );
+    const entry = createEntry(
+      { taskId: "t1", startedAt: t0, minutes: 90 },
+      "e1",
+      t0 + 2 * 60 * MINUTE
+    );
+    const data = { projects: [], sections: [], labels: [], tasks: [task], timeEntries: [entry] };
+    const options = { today: "2026-12-04", now: "12:00:00", offsetMinutes: 0, instant: t0 };
+    const ids = (query: string) =>
+      runFilter(parseFilter(query), data, options).flatMap((groups) =>
+        groups.flatMap((group) => group.ids)
+      );
+    expect(ids("spent over: 1h")).toEqual(["t1"]);
+    expect(ids("spent over: 2h")).toEqual([]);
   });
 });

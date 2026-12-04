@@ -27,6 +27,7 @@ import {
   LuInbox,
   LuListTodo,
   LuPlus,
+  LuTimer,
 } from "react-icons/lu";
 
 const NONE: ReadonlySet<string> = new Set();
@@ -40,7 +41,7 @@ const MORE = "sidebar:more";
  */
 export function Sidebar() {
   const workspace = useWorkspace();
-  const { projects, sections, labels, tasks, filters } = useWorkspaceState();
+  const { projects, sections, labels, tasks, filters, timeEntries } = useWorkspaceState();
   const { today, editFilter } = useUi();
   const keys = useCollapsed();
   const dragging = useDragging();
@@ -50,10 +51,10 @@ export function Sidebar() {
   const perLabel = useMemo(() => labelCounts(tasks), [tasks]);
   const sortedFilters = useMemo(() => orderedFilters(filters), [filters]);
   const perFilter = useMemo(() => {
-    const data = { projects, sections, labels, tasks };
+    const data = { projects, sections, labels, tasks, timeEntries };
     const options = runOptions(today);
     return new Map(filters.map((filter) => [filter.id, filterCount(filter.query, data, options)]));
-  }, [filters, projects, sections, labels, tasks, today]);
+  }, [filters, projects, sections, labels, tasks, timeEntries, today]);
   const more = keys.has(MORE);
   const draggedProject = dragging?.type === "project" ? dragging.id : null;
   const rows = useMemo(() => {
@@ -118,6 +119,9 @@ export function Sidebar() {
               </NavItem>
               <NavItem to={path.noDate} label="No due date" count={0}>
                 <LuCalendarOff aria-hidden size={18} className="text-muted" />
+              </NavItem>
+              <NavItem to={path.time} label="Time" count={0}>
+                <LuTimer aria-hidden size={18} className="text-muted" />
               </NavItem>
             </ul>
           </li>

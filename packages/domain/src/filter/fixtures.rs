@@ -69,6 +69,7 @@ pub fn task(id: &str, project_id: &str) -> Task {
         labels: Vec::new(),
         reminders: Vec::new(),
         reminder_mode: ReminderMode::Once,
+        estimate_minutes: None,
         completed_at: None,
         order: 0.0,
         created_at: 0,

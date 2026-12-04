@@ -4,6 +4,7 @@ const path = {
   today: "/today",
   upcoming: "/upcoming",
   calendar: "/calendar",
+  time: "/time",
   project: "/projects/:id",
   label: "/labels/:id",
   filter: "/filters/:id",

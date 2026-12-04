@@ -68,6 +68,17 @@ fn date(keyword: &str, value: DateRef, out: &mut String) {
     }
 }
 
+/// Minutes as the parser reads them back: `45m`, `2h`, `1h 30m`.
+fn minutes(keyword: &str, value: u32, out: &mut String) {
+    out.push_str(keyword);
+    out.push_str(": ");
+    match (value / 60, value % 60) {
+        (0, minutes) => out.push_str(&format!("{minutes}m")),
+        (hours, 0) => out.push_str(&format!("{hours}h")),
+        (hours, minutes) => out.push_str(&format!("{hours}h {minutes}m")),
+    }
+}
+
 fn write(filter: &Filter, out: &mut String) {
     let word = match filter {
         Filter::And { filters } => return join(filters, " & ", "all", out),
@@ -84,6 +95,12 @@ fn write(filter: &Filter, out: &mut String) {
         Filter::CreatedAfter { date: value } => return date("created after", *value, out),
         Filter::ModifiedBefore { date: value } => return date("modified before", *value, out),
         Filter::ModifiedAfter { date: value } => return date("modified after", *value, out),
+        Filter::SpentOver { minutes: value } => return minutes("spent over", *value, out),
+        Filter::SpentUnder { minutes: value } => return minutes("spent under", *value, out),
+        Filter::EstimateOver { minutes: value } => return minutes("estimate over", *value, out),
+        Filter::EstimateUnder { minutes: value } => {
+            return minutes("estimate under", *value, out);
+        }
         Filter::Priority { level } => return out.push_str(&format!("p{level}")),
         Filter::Project { name, subprojects } => {
             out.push_str(if *subprojects { "##" } else { "#" });
@@ -119,6 +136,9 @@ fn write(filter: &Filter, out: &mut String) {
         Filter::Completed => "completed",
         Filter::Open => "open",
         Filter::Recurring => "recurring",
+        Filter::HasEstimate => "has estimate",
+        Filter::NoEstimate => "no estimate",
+        Filter::OverEstimate => "over estimate",
     };
     out.push_str(word);
 }

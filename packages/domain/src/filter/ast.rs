@@ -78,6 +78,20 @@ pub enum Filter {
     Search { text: String },
     /// Repeats. Reserved until recurrence lands (issue #6); matches nothing for now.
     Recurring,
+    /// Time spent (subtasks included) is more than `minutes` (`spent over: 1h`).
+    SpentOver { minutes: u32 },
+    /// Time spent (subtasks included) is less than `minutes` (`spent under: 30m`).
+    SpentUnder { minutes: u32 },
+    /// The estimate is more than `minutes` (`estimate over: 2h`).
+    EstimateOver { minutes: u32 },
+    /// Has an estimate of less than `minutes` (`estimate under: 15m`).
+    EstimateUnder { minutes: u32 },
+    /// Has a time estimate.
+    HasEstimate,
+    /// No time estimate.
+    NoEstimate,
+    /// Time spent (subtasks included) is more than the estimate.
+    OverEstimate,
 }
 
 /// A date in a filter: a fixed calendar date, or a number of days from today.

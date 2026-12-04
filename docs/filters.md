@@ -57,6 +57,20 @@ A project, section or label name runs until an operator, a parenthesis or a comm
 
 A name that matches no project, section or label is not an error, since it may be created later; the query then matches nothing for that name, and `checkFilter` lists the name so the UI can warn.
 
+## Time
+
+Time tracking (issue #17, `packages/domain/src/time`) adds these. Time spent counts subtasks into their parents, and running timers up to now.
+
+| Query | Matches tasks |
+| --- | --- |
+| `spent over: 1h` | With more than an hour spent |
+| `spent under: 30m` | With less than 30 minutes spent (none counts) |
+| `estimate over: 2h`, `estimate under: 15m` | With an estimate above, or below, the duration |
+| `has estimate`, `no estimate` | With, or without, a time estimate |
+| `over estimate` | Whose time spent is more than their estimate |
+
+A duration is `45m`, `2h`, `1h 30m`, `1:30` or `90` (minutes); it prints as `45m`, `2h` or `1h 30m`. The visual builder does not offer these yet: a query that uses them is edited as text. To count time, pass `timeEntries` with the data and `instant` (milliseconds) with the options; without them every task has spent nothing.
+
 ## Operators
 
 | Operator | Meaning |
@@ -114,6 +128,8 @@ That tree prints as `##Work & !due before: today & p1`. Dates are `{ "kind": "da
 | `title` | Alphabetical, ignoring case and accents |
 | `created`, `modified` | Oldest first |
 | `project` | Sidebar order |
+| `spent` | Least time spent first (subtasks included) |
+| `estimate` | Smallest estimate first; tasks without one always last |
 | `order` | Manual (drag) order |
 
 Several sort keys apply in turn; remaining ties fall back to manual order, then id.

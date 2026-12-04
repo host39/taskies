@@ -3,4 +3,4 @@
 /**
  * What to sort by.
  */
-export type SortKey = "due" | "priority" | "title" | "created" | "modified" | "project" | "order";
+export type SortKey = "due" | "priority" | "title" | "created" | "modified" | "project" | "order" | "spent" | "estimate";

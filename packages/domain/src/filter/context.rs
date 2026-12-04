@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use jiff::civil::{Date, Time};
 
-use crate::model::{Label, Project, Section, Task, Timestamp};
+use crate::model::{Label, Project, Section, Task, TimeEntry, Timestamp};
 
 /// The user's clock. The domain does no IO, so the caller passes it in.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +51,8 @@ pub struct Context<'a> {
     labels: HashMap<&'a str, (&'a Label, usize)>,
     label_names: HashMap<String, Vec<&'a str>>,
     parents: HashSet<&'a str>,
+    /// Milliseconds spent per task id, subtasks included (`with_time`).
+    spent: HashMap<String, i64>,
 }
 
 fn key(name: &str) -> String {
@@ -188,7 +190,24 @@ impl<'a> Context<'a> {
                 .iter()
                 .filter_map(|task| task.parent_id.as_deref())
                 .collect(),
+            spent: HashMap::new(),
         }
+    }
+
+    /// Adds the time spent on each task, for `spent over:`, `over estimate` and sorting by
+    /// time spent. Without it every task has spent nothing. Running timers count up to `now`.
+    #[must_use]
+    pub fn with_time(mut self, tasks: &[Task], entries: &[TimeEntry], now: Timestamp) -> Self {
+        self.spent = crate::time::totals(tasks, entries, now)
+            .into_iter()
+            .map(|(id, total)| (id, total.total))
+            .collect();
+        self
+    }
+
+    /// Milliseconds spent on the task and its subtasks (see `with_time`).
+    pub fn spent(&self, id: &str) -> i64 {
+        self.spent.get(id).copied().unwrap_or_default()
     }
 
     /// Ids of the projects with this name (any case; `inbox` also finds the Inbox), and with
