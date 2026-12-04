@@ -2,14 +2,16 @@ import type { Task, TaskPatch } from "@taskies/wasm";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { LabelPicker } from "@web/components/Pickers/LabelPicker";
 import { PriorityPicker } from "@web/components/Pickers/PriorityPicker";
+import { RepeatPicker } from "@web/components/Repeat/RepeatPicker";
 import { useUi } from "@web/components/Shell/ui";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
-import { shortTime } from "@web/views/dates";
+import { shortDate, shortTime } from "@web/views/dates";
 import { projectOptions } from "@web/views/projects";
+import { startsLater } from "@web/views/start";
 import { progress } from "@web/views/tree";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useRef, useState } from "react";
-import { LuCornerLeftUp, LuPlus, LuTrash2, LuX } from "react-icons/lu";
+import { LuCalendarCheck2, LuCornerLeftUp, LuPlus, LuTrash2, LuX } from "react-icons/lu";
 
 type TaskDetailProps = {
   /** The open task's id, or `null` when the panel is closed. */
@@ -191,6 +193,10 @@ function Editor({ task, onClose }: { task: Task; onClose: () => void }) {
           </div>
         </div>
 
+        <RepeatField task={task} />
+
+        <StartField task={task} onSave={save} />
+
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor={ids.project} className="field-label">
@@ -327,5 +333,86 @@ function Subtasks({ task }: { task: Task }) {
         />
       </form>
     </section>
+  );
+}
+
+/** How the task repeats, with "Remove repeat" and "Complete forever" once it does. */
+function RepeatField({ task }: { task: Task }) {
+  const workspace = useWorkspace();
+  const { run, today } = useUi();
+  const done = task.completedAt !== null;
+  return (
+    <div>
+      <span className="field-label">Repeat</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <RepeatPicker
+          value={task.recurrence ?? null}
+          due={task.due}
+          today={today}
+          onChange={(recurrence) => run(() => workspace.setRecurrence(task.id, recurrence))}
+        />
+        {task.recurrence && (
+          <button
+            type="button"
+            className="chip"
+            onClick={() => run(() => workspace.setRecurrence(task.id, null))}
+          >
+            Remove repeat
+          </button>
+        )}
+        {task.recurrence && !done && (
+          <button
+            type="button"
+            className="chip"
+            onClick={() => run(() => workspace.completeForever(task.id))}
+          >
+            <LuCalendarCheck2 aria-hidden size={13} />
+            Complete forever
+          </button>
+        )}
+      </div>
+      {!task.due && !task.recurrence && (
+        <p className="mt-1 text-xs text-faint">A repeating task needs a due date: it gets today.</p>
+      )}
+    </div>
+  );
+}
+
+/** The start date (hide until): the task waits out of the Inbox, projects and labels. */
+function StartField({ task, onSave }: { task: Task; onSave: (patch: TaskPatch) => void }) {
+  const { today } = useUi();
+  const id = useId();
+  return (
+    <div>
+      <label htmlFor={id} className="field-label">
+        Start date
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          id={id}
+          type="date"
+          className="text-field w-auto"
+          value={task.start?.date ?? ""}
+          onChange={(event) => {
+            const date = event.target.value;
+            onSave({ start: date ? { date, time: task.start?.time ?? null } : null });
+          }}
+        />
+        {task.start && (
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => onSave({ start: null })}
+          >
+            Clear
+          </button>
+        )}
+      </div>
+      <p className="mt-1 text-xs text-faint">
+        {startsLater(task, today) && task.start
+          ? `Hidden from the Inbox, projects and labels until ${shortDate(task.start.date, today)}.`
+          : "Hide the task from the Inbox, projects and labels until this date."}
+      </p>
+    </div>
   );
 }

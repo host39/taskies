@@ -1,10 +1,13 @@
 import "@web/assets/styles/main.css";
 import { type Notices, Shell } from "@web/components/Shell/Shell";
+import { AllTasksPage, CompletedPage, NoDatePage } from "@web/routes/builtin/page";
+import FilterPage from "@web/routes/filter/page";
 import InboxPage from "@web/routes/inbox/page";
 import LabelPage from "@web/routes/label/page";
 import NotFoundPage from "@web/routes/not-found/page";
 import path from "@web/routes/path";
 import ProjectPage from "@web/routes/project/page";
+import SearchPage from "@web/routes/search/page";
 import TodayPage from "@web/routes/today/page";
 import UpcomingPage from "@web/routes/upcoming/page";
 import { Navigate, Route, Routes } from "react-router-dom";
@@ -19,6 +22,11 @@ export function AppRouter({ notices }: { notices: Notices }) {
         <Route path={path.upcoming} element={<UpcomingPage />} />
         <Route path={path.project} element={<ProjectPage />} />
         <Route path={path.label} element={<LabelPage />} />
+        <Route path={path.filter} element={<FilterPage />} />
+        <Route path={path.search} element={<SearchPage />} />
+        <Route path={path.completed} element={<CompletedPage />} />
+        <Route path={path.all} element={<AllTasksPage />} />
+        <Route path={path.noDate} element={<NoDatePage />} />
       </Route>
       <Route path={path.notFound} element={<NotFoundPage />} />
     </Routes>

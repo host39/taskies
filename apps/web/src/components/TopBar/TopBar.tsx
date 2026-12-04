@@ -1,4 +1,6 @@
+import { SearchBox } from "@web/components/Search/SearchBox";
 import { ThemeSwitcher } from "@web/components/ThemeSwitcher/ThemeSwitcher";
+import type { Ref } from "react";
 import { LuKeyboard, LuPanelLeft, LuPlus } from "react-icons/lu";
 
 type TopBarProps = {
@@ -6,9 +8,10 @@ type TopBarProps = {
   onToggleSidebar: () => void;
   onQuickAdd: () => void;
   onHelp: () => void;
+  search?: Ref<HTMLInputElement>;
 };
 
-export function TopBar({ sidebarOpen, onToggleSidebar, onQuickAdd, onHelp }: TopBarProps) {
+export function TopBar({ sidebarOpen, onToggleSidebar, onQuickAdd, onHelp, search }: TopBarProps) {
   return (
     <header className="sticky top-0 z-20 flex h-12 items-center gap-1 bg-canvas/90 px-3 backdrop-blur">
       <button
@@ -22,7 +25,9 @@ export function TopBar({ sidebarOpen, onToggleSidebar, onQuickAdd, onHelp }: Top
       >
         <LuPanelLeft aria-hidden size={18} />
       </button>
-      <div className="flex-1" />
+      <div className="flex min-w-0 flex-1 justify-center px-1">
+        <SearchBox ref={search} />
+      </div>
       <button
         type="button"
         className="icon-button"

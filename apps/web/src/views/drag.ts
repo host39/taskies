@@ -10,7 +10,8 @@ export type DragData =
   | { type: "task"; id: string; label: string }
   | { type: "section"; id: string; projectId: string; label: string }
   | { type: "project"; id: string; label: string; inbox?: boolean }
-  | { type: "group"; projectId: string; sectionId: string | null; label: string };
+  | { type: "group"; projectId: string; sectionId: string | null; label: string }
+  | { type: "filter"; id: string; label: string; favorite: boolean };
 
 export type DragType = DragData["type"];
 
@@ -22,16 +23,20 @@ export function dragId(type: DragType, id: string): string {
 /** Whether a drag of `active` may end on `target`. */
 export function accepts(active: DragData | undefined, target: DragData | undefined): boolean {
   if (!active || !target) return false;
-  if (active.type === "task") return true;
+  if (active.type === "task") return target.type !== "filter";
   if (active.type === "section") return target.type === "section";
   if (active.type === "project") return target.type === "project" && !target.inbox;
+  if (active.type === "filter") {
+    return target.type === "filter" && target.favorite === active.favorite;
+  }
   return false;
 }
 
 export type Drop =
   | { kind: "task"; id: string; placement: Placement }
   | { kind: "section"; id: string; order: number }
-  | { kind: "project"; id: string; patch: ProjectPatch };
+  | { kind: "project"; id: string; patch: ProjectPatch }
+  | { kind: "filter"; id: string; order: number };
 
 function taskPlacement(
   state: Snapshot,
@@ -48,6 +53,8 @@ function taskPlacement(
       return dropInSection(state.tasks, id, target.projectId, target.sectionId);
     case "project":
       return dropOnProject(state.tasks, id, target.id);
+    default:
+      return null;
   }
 }
 
@@ -73,6 +80,10 @@ export function drop(
   if (active.type === "project" && target.type === "project") {
     const patch = dropProject(state.projects, active.id, target.id, after);
     return patch ? { kind: "project", id: active.id, patch } : null;
+  }
+  if (active.type === "filter" && target.type === "filter" && active.id !== target.id) {
+    const peers = state.filters.filter((filter) => filter.favorite === target.favorite);
+    return { kind: "filter", id: active.id, order: orderNear(peers, active.id, target.id, after) };
   }
   return null;
 }

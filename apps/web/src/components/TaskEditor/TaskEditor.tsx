@@ -1,5 +1,7 @@
+import type { Recurrence } from "@taskies/wasm";
 import { LabelPicker } from "@web/components/Pickers/LabelPicker";
 import { PriorityPicker } from "@web/components/Pickers/PriorityPicker";
+import { RepeatPicker } from "@web/components/Repeat/RepeatPicker";
 import { type Defaults, useUi } from "@web/components/Shell/ui";
 import type { Priority } from "@web/views/priority";
 import { projectOptions } from "@web/views/projects";
@@ -19,10 +21,11 @@ type TaskEditorProps = {
 export function TaskEditor({ defaults, onCancel, onSaved, pickProject = false }: TaskEditorProps) {
   const workspace = useWorkspace();
   const { projects } = useWorkspaceState();
-  const { run } = useUi();
+  const { run, today } = useUi();
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(defaults.date ?? "");
   const [priority, setPriority] = useState<Priority>(4);
+  const [recurrence, setRecurrence] = useState<Recurrence | null>(null);
   const [labels, setLabels] = useState<string[]>(defaults.labels ?? []);
   const [projectId, setProjectId] = useState(defaults.projectId ?? workspace.inbox().id);
   const titleField = useRef<HTMLInputElement>(null);
@@ -40,11 +43,13 @@ export function TaskEditor({ defaults, onCancel, onSaved, pickProject = false }:
         due: date ? { date, time: null } : null,
         priority,
         labels,
+        recurrence,
       })
     );
     if (!saved) return;
     setTitle("");
     setPriority(4);
+    setRecurrence(null);
     setLabels(defaults.labels ?? []);
     titleField.current?.focus();
     onSaved?.();
@@ -85,7 +90,20 @@ export function TaskEditor({ defaults, onCancel, onSaved, pickProject = false }:
           type="date"
           className="chip"
           value={date}
-          onChange={(event) => setDate(event.target.value)}
+          onChange={(event) => {
+            setDate(event.target.value);
+            // A recurring task always has a due date, as in Tasks.org.
+            if (!event.target.value) setRecurrence(null);
+          }}
+        />
+        <RepeatPicker
+          value={recurrence}
+          due={date ? { date, time: null } : null}
+          today={today}
+          onChange={(next) => {
+            setRecurrence(next);
+            if (next && !date) setDate(today);
+          }}
         />
         <PriorityPicker value={priority} onChange={setPriority} />
         <LabelPicker selected={labels} onChange={setLabels} />

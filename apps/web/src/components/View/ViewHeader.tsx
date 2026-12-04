@@ -1,23 +1,17 @@
-import { LuCircleCheck } from "react-icons/lu";
+import type { ReactNode } from "react";
 
 type ViewHeaderProps = {
   title: string;
   /** A line under the title ("Fri 4 Dec"). */
-  subtitle?: string;
-  /** A colour dot before the title (projects and labels). */
+  subtitle?: ReactNode;
+  /** A colour dot before the title (projects, labels and filters). */
   color?: string;
-  completed: boolean;
-  onToggleCompleted: () => void;
+  /** Buttons at the right: the view options menu, and edit buttons. */
+  actions?: ReactNode;
 };
 
-/** A page's heading with its "Show completed" toggle. */
-export function ViewHeader({
-  title,
-  subtitle,
-  color,
-  completed,
-  onToggleCompleted,
-}: ViewHeaderProps) {
+/** A page's heading with its actions. */
+export function ViewHeader({ title, subtitle, color, actions }: ViewHeaderProps) {
   return (
     <header className="mb-4 flex items-end justify-between gap-4 pt-2 md:pt-8">
       <div className="min-w-0">
@@ -31,17 +25,9 @@ export function ViewHeader({
           )}
           <span className="truncate">{title}</span>
         </h1>
-        {subtitle && <p className="mt-0.5 text-sm text-muted">{subtitle}</p>}
+        {subtitle && <div className="mt-0.5 text-sm text-muted">{subtitle}</div>}
       </div>
-      <button
-        type="button"
-        aria-pressed={completed}
-        onClick={onToggleCompleted}
-        className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold transition-colors hover:bg-hover ${completed ? "text-accent-text" : "text-muted"}`}
-      >
-        <LuCircleCheck aria-hidden size={14} />
-        {completed ? "Hide completed" : "Show completed"}
-      </button>
+      {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
     </header>
   );
 }

@@ -1,17 +1,19 @@
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import type { Task } from "@taskies/wasm";
+import { describeRecurrence, type Task } from "@taskies/wasm";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
+import { useCompact } from "@web/components/TaskRow/density";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
 import { colorHex } from "@web/views/colors";
-import { dueLabel } from "@web/views/dates";
+import { dueLabel, shortDate } from "@web/views/dates";
 import { dragId } from "@web/views/drag";
 import { pickLabels } from "@web/views/labels";
 import { indent, outdent } from "@web/views/order";
 import { dueTone, type Tone } from "@web/views/select";
+import { startsLater } from "@web/views/start";
 import { progress } from "@web/views/tree";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import {
@@ -24,14 +26,17 @@ import {
 } from "react";
 import {
   LuCalendar,
+  LuCalendarCheck2,
   LuChevronDown,
   LuCornerDownRight,
   LuGripVertical,
   LuHash,
+  LuHourglass,
   LuInbox,
   LuIndentDecrease,
   LuIndentIncrease,
   LuListTree,
+  LuRepeat,
   LuTag,
   LuTrash2,
 } from "react-icons/lu";
@@ -111,6 +116,21 @@ function SortableRow(props: TaskRowProps) {
   );
 }
 
+/** "Complete forever" and "Remove repeat" for an open recurring task. */
+function repeatItems(task: Task, act: { forever: () => void; remove: () => void }): MenuItem[] {
+  if (!task.recurrence || task.completedAt !== null) return [];
+  return [
+    { label: "Complete forever", icon: LuCalendarCheck2, onSelect: act.forever },
+    { label: "Remove repeat", icon: LuRepeat, onSelect: act.remove },
+  ];
+}
+
+/** The title's colour: struck through when done, muted while it starts later. */
+function titleTone(done: boolean, later: boolean): string {
+  if (done) return "text-muted line-through";
+  return later ? "text-muted" : "text-fg";
+}
+
 function Row({
   task,
   depth = 0,
@@ -123,10 +143,12 @@ function Row({
 }: TaskRowProps & { drag?: Drag }) {
   const workspace = useWorkspace();
   const { tasks } = useWorkspaceState();
-  const { openTask, run } = useUi();
+  const { openTask, run, today } = useUi();
+  const compact = useCompact();
   const [ticking, setTicking] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const done = task.completedAt !== null;
+  const later = startsLater(task, today);
   const canIndent = sortable && indent(tasks, task.id) !== null;
   const canOutdent = sortable && task.parentId !== null;
 
@@ -177,6 +199,12 @@ function Row({
       }
     );
   }
+  items.push(
+    ...repeatItems(task, {
+      forever: () => run(() => workspace.completeForever(task.id)),
+      remove: () => run(() => workspace.setRecurrence(task.id, null)),
+    })
+  );
   items.push({
     label: "Delete",
     icon: LuTrash2,
@@ -193,7 +221,7 @@ function Row({
       onKeyDown={onKeyDown}
     >
       <div
-        className="relative flex items-start gap-3 border-b border-line py-2"
+        className={`relative flex items-start gap-3 border-b border-line ${compact ? "py-1" : "py-2"}`}
         style={depth ? { marginLeft: depth * INDENT } : undefined}
       >
         {drag?.line && (
@@ -234,19 +262,17 @@ function Row({
           ticking={ticking}
           priority={task.priority}
           onToggle={toggle}
-          className="mt-[3px]"
+          className={compact ? "mt-[2px]" : "mt-[3px]"}
         />
         <button
           type="button"
           className="min-w-0 flex-1 rounded-sm text-left"
           onClick={() => openTask(task.id)}
         >
-          <span
-            className={`block text-sm leading-6 break-words ${done ? "text-muted line-through" : "text-fg"}`}
-          >
+          <span className={`block text-sm leading-6 break-words ${titleTone(done, later)}`}>
             {task.title}
           </span>
-          {task.notes && (
+          {task.notes && !compact && (
             <span className="block truncate text-xs leading-5 text-muted">{task.notes}</span>
           )}
           <Meta task={task} project={project} parent={parent} />
@@ -268,7 +294,10 @@ function Meta({ task, project, parent }: Pick<TaskRowProps, "task" | "project" |
   const done = task.completedAt !== null;
   const steps = progress(tasks, task.id);
   const chips = pickLabels(labels, task.labels);
-  if (!(steps.total > 0 || task.due || chips.length > 0 || project || parent)) return null;
+  const later = startsLater(task, today);
+  if (!(steps.total > 0 || task.due || chips.length > 0 || project || parent || later)) {
+    return null;
+  }
   return (
     <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs leading-5">
       {steps.total > 0 && (
@@ -284,6 +313,15 @@ function Meta({ task, project, parent }: Pick<TaskRowProps, "task" | "project" |
         >
           <LuCalendar aria-hidden size={12} />
           {dueLabel(task.due, today)}
+          {task.recurrence && (
+            <RepeatMark summary={describeRecurrence(task.recurrence, task.due)} />
+          )}
+        </span>
+      )}
+      {later && task.start && (
+        <span className="inline-flex items-center gap-1 text-muted">
+          <LuHourglass aria-hidden size={12} />
+          Starts {shortDate(task.start.date, today)}
         </span>
       )}
       {chips.map((label) => (
@@ -318,6 +356,16 @@ function Meta({ task, project, parent }: Pick<TaskRowProps, "task" | "project" |
           )}
         </span>
       )}
+    </span>
+  );
+}
+
+/** The small repeat icon after a recurring task's due date; the summary is its tooltip. */
+function RepeatMark({ summary }: { summary: string }) {
+  return (
+    <span className="inline-flex items-center" title={summary}>
+      <LuRepeat aria-hidden size={11} />
+      <span className="sr-only">{`, repeats ${summary}`}</span>
     </span>
   );
 }

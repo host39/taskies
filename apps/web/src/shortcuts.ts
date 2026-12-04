@@ -2,7 +2,15 @@
 // and draws the help dialog (`components/Shortcuts/ShortcutsDialog`). Pure functions, so tests
 // check every rule without a browser.
 
-export type Action = "quickAdd" | "help" | "inbox" | "today" | "upcoming" | "undo" | "sidebar";
+export type Action =
+  | "quickAdd"
+  | "help"
+  | "inbox"
+  | "today"
+  | "upcoming"
+  | "undo"
+  | "sidebar"
+  | "search";
 
 export type Shortcut = {
   action: Action;
@@ -16,6 +24,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: "inbox", keys: ["g", "i"], label: "Go to Inbox" },
   { action: "today", keys: ["g", "t"], label: "Go to Today" },
   { action: "upcoming", keys: ["g", "u"], label: "Go to Upcoming" },
+  { action: "search", keys: ["/"], label: "Search tasks" },
   { action: "sidebar", keys: ["m"], label: "Show or hide the sidebar" },
   { action: "undo", keys: ["Ctrl+Z"], label: "Undo the last action" },
   { action: "help", keys: ["?"], label: "Show keyboard shortcuts" },
@@ -54,6 +63,9 @@ export function isTyping(target: Target | EventTarget | null): boolean {
 
 const SEQUENCES: Record<string, Action> = { i: "inbox", t: "today", u: "upcoming" };
 
+/** Keys that act on their own, by `KeyboardEvent.key` (letters in lower case). */
+const SINGLE: Record<string, Action> = { q: "quickAdd", m: "sidebar", "?": "help", "/": "search" };
+
 /** The result of a key press: the action it names, and whether it starts a `g` sequence. */
 export type Match = { action: Action | null; pending: boolean };
 
@@ -72,10 +84,7 @@ export function match(press: KeyPress, pending: boolean, typing: boolean): Match
   if (press.ctrlKey || press.metaKey || press.altKey) return none;
   if (pending) return { action: SEQUENCES[key] ?? null, pending: false };
   if (key === "g") return { action: null, pending: true };
-  if (key === "q") return { action: "quickAdd", pending: false };
-  if (key === "m") return { action: "sidebar", pending: false };
-  if (press.key === "?") return { action: "help", pending: false };
-  return none;
+  return { action: SINGLE[key] ?? null, pending: false };
 }
 
 /** Whether the keyboard is a Mac's, where Cmd stands in for Ctrl. */

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
-import { createInbox, createProject, createSection, createTask } from "@taskies/wasm";
+import { createFilter, createInbox, createProject, createSection, createTask } from "@taskies/wasm";
 import type { Snapshot } from "@web/store/types";
 import { loadTestDomain } from "@web/testing/domain";
 import { accepts, type DragData, drop } from "@web/views/drag";
@@ -9,7 +9,11 @@ let state: Snapshot;
 beforeAll(async () => {
   await loadTestDomain();
   state = {
-    filters: [],
+    filters: [
+      createFilter({ name: "F1", query: "p1", order: 0 }, "f1", 1),
+      createFilter({ name: "F2", query: "p2", order: 1 }, "f2", 1),
+      createFilter({ name: "F3", query: "p3", order: 0, favorite: true }, "f3", 1),
+    ],
     views: [],
     projects: [
       createInbox("inbox", 1),
@@ -76,5 +80,21 @@ describe("drag", () => {
       patch: { parentId: null, order: -1 },
     });
     expect(drop(state, section("one"), section("one"), true)).toBeNull();
+  });
+
+  test("saved filters reorder among their own group; tasks never drop on them", () => {
+    const filter = (id: string, favorite = false): DragData => ({
+      type: "filter",
+      id,
+      label: id,
+      favorite,
+    });
+    expect(drop(state, filter("f2"), filter("f1"), false)).toEqual({
+      kind: "filter",
+      id: "f2",
+      order: -1,
+    });
+    expect(accepts(filter("f1"), filter("f3", true))).toBe(false);
+    expect(accepts(task("x"), filter("f1"))).toBe(false);
   });
 });

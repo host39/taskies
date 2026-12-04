@@ -5,6 +5,7 @@
 
 import {
   checkProjectParent,
+  completeForever,
   completeTree,
   createFilter,
   createInbox,
@@ -20,12 +21,14 @@ import {
   type Project,
   type ProjectPatch,
   placeTask,
+  type Recurrence,
   recolorLabel,
   renameLabel,
   renameSection,
   reopenTree,
   type SavedFilter,
   type Section,
+  setRecurrence,
   subprojects,
   subtree,
   type Task,
@@ -60,8 +63,8 @@ export type State = Snapshot & {
 export type Clock = () => number;
 export type Ids = () => string;
 
-/** Fields a caller may leave out when adding a task. */
-export type TaskInput = Partial<NewTask> & { title: string };
+/** Fields a caller may leave out when adding a task, plus how it repeats. */
+export type TaskInput = Partial<NewTask> & { title: string; recurrence?: Recurrence | null };
 
 /** Fields a caller may leave out when adding a project. */
 export type ProjectInput = Partial<NewProject> & { name: string };
@@ -161,7 +164,8 @@ export class Workspace {
         task.sectionId === sectionId &&
         task.parentId === (input.parentId ?? null)
     );
-    const task = createTask(
+    const now = this.now();
+    let task = createTask(
       {
         projectId,
         sectionId: sectionId ?? undefined,
@@ -174,8 +178,11 @@ export class Workspace {
         order: input.order ?? nextOrder(siblings),
       },
       this.id(),
-      this.now()
+      now
     );
+    if (input.recurrence) {
+      task = setRecurrence(task, input.recurrence, localDate(new Date(now)), now);
+    }
     await this.commit("Task added", { tasks: { put: [task] } });
     return task;
   }
@@ -207,6 +214,26 @@ export class Workspace {
     const { changed, rescheduled } = completeTree(this.state.tasks, id, now, localDateTime(clock));
     const label = rescheduled ? rescheduledLabel(rescheduled, localDate(clock)) : "Task completed";
     await this.commit(label, { tasks: { put: changed } });
+  }
+
+  /**
+   * Sets how a task repeats, or stops it repeating with `null`. A task without a due date
+   * becomes due today, as in Tasks.org.
+   */
+  async setRecurrence(id: string, recurrence: Recurrence | null): Promise<Task> {
+    const now = this.now();
+    const after = setRecurrence(this.require(id), recurrence, localDate(new Date(now)), now);
+    await this.commit(recurrence ? "Repeat set" : "Repeat removed", { tasks: { put: [after] } });
+    return after;
+  }
+
+  /** Stops a recurring task repeating and completes it, with its open subtasks. */
+  async completeForever(id: string): Promise<void> {
+    this.require(id);
+    const now = this.now();
+    const clock = new Date(now);
+    const { changed } = completeForever(this.state.tasks, id, now, localDateTime(clock));
+    await this.commit("Task completed", { tasks: { put: changed } });
   }
 
   /** Deletes a task and its subtasks. */

@@ -5,6 +5,11 @@ const path = {
   upcoming: "/upcoming",
   project: "/projects/:id",
   label: "/labels/:id",
+  filter: "/filters/:id",
+  search: "/search",
+  completed: "/completed",
+  all: "/all",
+  noDate: "/no-date",
   notFound: "*",
 };
 
@@ -16,6 +21,16 @@ export function projectPath(id: string): string {
 /** The address of a label's page. */
 export function labelPath(id: string): string {
   return `/labels/${encodeURIComponent(id)}`;
+}
+
+/** The address of a saved filter's page. */
+export function filterPath(id: string): string {
+  return `/filters/${encodeURIComponent(id)}`;
+}
+
+/** The address of the search page for `query`. */
+export function searchPath(query: string): string {
+  return query ? `/search?q=${encodeURIComponent(query)}` : "/search";
 }
 
 export default path;

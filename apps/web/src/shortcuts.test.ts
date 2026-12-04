@@ -18,6 +18,8 @@ describe("shortcuts", () => {
     expect(match(press("q"), false, false).action).toBe("quickAdd");
     expect(match(press("Q"), false, false).action).toBe("quickAdd");
     expect(match(press("?"), false, false).action).toBe("help");
+    expect(match(press("/"), false, false).action).toBe("search");
+    expect(match(press("/"), false, true).action).toBeNull();
     expect(match(press("x"), false, false).action).toBeNull();
   });
 

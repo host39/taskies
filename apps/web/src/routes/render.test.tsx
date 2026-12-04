@@ -13,6 +13,8 @@ import { MemoryRouter } from "react-router-dom";
 let workspace: Workspace;
 let projectId: string;
 let labelId: string;
+let filterId: string;
+let sortedId: string;
 
 beforeAll(async () => {
   await loadTestDomain();
@@ -32,6 +34,27 @@ beforeAll(async () => {
   });
   await workspace.addTask({ title: "Book venue", parentId: parent.id });
   await workspace.addSection(projectId, "Someday");
+  await workspace.addTask({
+    title: "Water plants",
+    due: { date: localDate(new Date()), time: null },
+    recurrence: { rule: "FREQ=WEEKLY;BYDAY=MO,TH", fromCompletion: false },
+  });
+  const holidays = await workspace.addTask({ title: "Plan holidays" });
+  await workspace.updateTask(holidays.id, { start: { date: "2999-01-01", time: null } });
+  filterId = (await workspace.addFilter({ name: "Urgent", query: "p1, #Widgets", favorite: true }))
+    .id;
+  const sorted = await workspace.addProject("Sorted");
+  sortedId = sorted.id;
+  await workspace.addTask({ title: "Sorted task", projectId: sorted.id, priority: 2 });
+  await workspace.setViewOptions(`project:${sorted.id}`, {
+    sort: [{ key: "priority" }],
+    group: "priority",
+    showCompleted: false,
+    flat: false,
+    compact: true,
+  });
+  const done = await workspace.addTask({ title: "Filed taxes" });
+  await workspace.toggleTask(done.id);
 });
 
 function render(path: string): string {
@@ -107,5 +130,68 @@ describe("pages", () => {
 
   test("unknown addresses show the not-found page", () => {
     expect(render("/nope")).toContain("Page not found");
+  });
+
+  test("the sidebar lists saved filters with their counts and the More views", () => {
+    const html = render("/inbox");
+    expect(html).toContain('id="filters-heading"');
+    expect(html).toContain(`href="/filters/${filterId}"`);
+    expect(html).toContain('aria-label="Add filter"');
+    expect(html).toContain("More");
+  });
+
+  test("a filter page shows one list per query, headed by its query", () => {
+    const html = render(`/filters/${filterId}`);
+    expect(html).toContain("Taskies | Urgent");
+    expect(html).toContain("p1, #Widgets");
+    expect(html).toContain("Plan launch");
+    expect(html).toContain("Ship widgets");
+    expect(html).toContain(">#Widgets</h2>");
+    expect(render("/filters/missing")).toContain("This filter does not exist");
+  });
+
+  test("search shows matches and offers to save them as a filter", () => {
+    const html = render("/search?q=milk");
+    expect(html).toContain("Taskies | Search");
+    expect(html).toContain("Buy milk");
+    expect(html).not.toContain("Ship widgets");
+    expect(html).toContain("Save as filter");
+    expect(render("/search")).toContain("Search your tasks");
+  });
+
+  test("the built-in Completed, All tasks and No due date pages run their queries", () => {
+    const completed = render("/completed");
+    expect(completed).toContain("Taskies | Completed");
+    expect(completed).toContain("Filed taxes");
+    expect(completed).not.toContain("Buy milk");
+    expect(render("/all")).toContain("Ship widgets");
+    const undated = render("/no-date");
+    expect(undated).toContain("Ship widgets");
+    expect(undated).not.toContain("Buy milk");
+  });
+
+  test("a recurring task shows its repeat next to the due date", () => {
+    const html = render("/today");
+    expect(html).toContain("Water plants");
+    expect(html).toContain("repeats Every week on Mon, Thu");
+  });
+
+  test("tasks starting later stay out of the Inbox", () => {
+    expect(render("/inbox")).not.toContain("Plan holidays");
+    expect(render("/all")).toContain("Plan holidays");
+  });
+
+  test("a sorted project shows groups and says drag is off", () => {
+    const html = render(`/projects/${sortedId}`);
+    expect(html).toContain("Sorted by priority and grouped by priority, drag is off");
+    expect(html).toContain("Back to manual order");
+    expect(html).toContain("Priority 2");
+    expect(html).not.toContain('aria-label="Move Sorted task"');
+  });
+
+  test("list pages have a view options menu", () => {
+    for (const page of ["/inbox", "/today", "/upcoming", `/projects/${projectId}`]) {
+      expect(render(page)).toContain('aria-label="View options"');
+    }
   });
 });

@@ -2,6 +2,7 @@ import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
 import { MemoryStore } from "@web/store/memory";
 import type { Change } from "@web/store/types";
 import { loadTestDomain } from "@web/testing/domain";
+import { localDate } from "@web/views/dates";
 import { INBOX, Workspace } from "@web/workspace/workspace";
 
 beforeAll(loadTestDomain);
@@ -188,5 +189,54 @@ describe("Workspace saved filters", () => {
     expect(workspace.viewOptions(`filter:${filter.id}`)).toBeUndefined();
     const stored = await store.load();
     expect([stored.filters.length, stored.views.length]).toEqual([0, 0]);
+  });
+});
+
+describe("Workspace recurring tasks", () => {
+  const weekly = { rule: "FREQ=WEEKLY;BYDAY=MO,TH", fromCompletion: false };
+
+  test("completing a recurring task moves it to its next date and keeps it open", async () => {
+    const task = await workspace.addTask({
+      title: "Water plants",
+      due: { date: "2026-12-03", time: null },
+      recurrence: weekly,
+    });
+    expect(workspace.task(task.id)?.recurrence).toEqual(weekly);
+    await workspace.toggleTask(task.id);
+    const after = workspace.task(task.id);
+    expect(after?.completedAt).toBeNull();
+    expect(after?.due?.date).toBe("2026-12-07");
+    expect(workspace.getState().undo?.label).toMatch(/^Rescheduled to Mon 7 Dec/);
+    expect(workspace.getState().tasks).toHaveLength(1);
+
+    await workspace.undo();
+    expect(workspace.task(task.id)?.due?.date).toBe("2026-12-03");
+  });
+
+  test("setting a repeat on a task without a due date makes it due today", async () => {
+    const task = await workspace.addTask({ title: "Stretch" });
+    const after = await workspace.setRecurrence(task.id, {
+      rule: "FREQ=DAILY",
+      fromCompletion: false,
+    });
+    expect(after.due?.date).toBe(localDate(new Date(clock - 1)));
+    expect(workspace.getState().undo?.label).toBe("Repeat set");
+
+    await workspace.setRecurrence(task.id, null);
+    expect(workspace.task(task.id)?.recurrence ?? null).toBeNull();
+    expect(workspace.task(task.id)?.due).not.toBeNull();
+  });
+
+  test("complete forever completes the task and stops the repeat", async () => {
+    const task = await workspace.addTask({
+      title: "Haircut",
+      due: { date: "2026-12-04", time: null },
+      recurrence: { rule: "FREQ=WEEKLY;INTERVAL=4", fromCompletion: true },
+    });
+    await workspace.completeForever(task.id);
+    const after = workspace.task(task.id);
+    expect(after?.completedAt).not.toBeNull();
+    expect(after?.recurrence ?? null).toBeNull();
+    expect(after?.due?.date).toBe("2026-12-04");
   });
 });

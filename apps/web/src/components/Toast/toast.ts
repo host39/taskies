@@ -17,5 +17,7 @@ export const TOAST_MS = 5000;
 
 /** The undo toast's text, or `null` when the action gets none. */
 export function toastLabel(undo: Undo | null): string | null {
-  return undo && TOASTED.has(undo.label) ? undo.label : null;
+  if (!undo) return null;
+  // A recurring task that moved to its next date: "Rescheduled to Mon 7 Dec".
+  return TOASTED.has(undo.label) || undo.label.startsWith("Rescheduled to ") ? undo.label : null;
 }

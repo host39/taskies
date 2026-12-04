@@ -19,6 +19,7 @@ import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { getEventCoordinates } from "@dnd-kit/utilities";
 import { useUi } from "@web/components/Shell/ui";
 import { accepts, type DragData, drop } from "@web/views/drag";
+import { filterInput } from "@web/views/filters";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type ReactNode, useState } from "react";
 import { LuGripVertical } from "react-icons/lu";
@@ -129,7 +130,12 @@ export function DragProvider({ children }: { children: ReactNode }) {
     if (result.kind === "task") run(() => workspace.moveTask(result.id, result.placement));
     else if (result.kind === "section")
       run(() => workspace.reorderSection(result.id, result.order));
-    else run(() => workspace.updateProject(result.id, result.patch));
+    else if (result.kind === "filter") {
+      const filter = workspace.savedFilter(result.id);
+      if (filter) {
+        run(() => workspace.updateFilter(result.id, filterInput(filter, { order: result.order })));
+      }
+    } else run(() => workspace.updateProject(result.id, result.patch));
   };
 
   return (

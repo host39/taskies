@@ -284,3 +284,20 @@ body {
     opacity: 1;
   }
 }
+
+/* The part of a filter query that does not parse, drawn under the query text. */
+.query-error {
+  text-decoration: underline wavy var(--overdue);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 4px;
+}
+
+/* A syntax error at a single point (a missing word): a short wavy mark that takes no room. */
+.query-error-point {
+  display: inline-block;
+  width: 1ch;
+  margin-right: -1ch;
+  height: 1em;
+  vertical-align: text-bottom;
+  border-bottom: 2px dotted var(--overdue);
+}
