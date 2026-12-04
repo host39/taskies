@@ -4,7 +4,9 @@
 // memory back as it was. Every action records its inverse, so any action can be undone.
 
 import {
+  type Context,
   checkProjectParent,
+  cleanDefaults,
   completeForever,
   completeTree,
   createFilter,
@@ -26,20 +28,32 @@ import {
   renameLabel,
   renameSection,
   reopenTree,
+  resolveDefaults,
   type SavedFilter,
   type Section,
   setRecurrence,
   subprojects,
   subtree,
   type Task,
+  type TaskDefaults,
   type TaskPatch,
+  type Typed,
   updateFilter,
   updateProject,
   updateTask,
   type ViewOptions,
 } from "@taskies/wasm";
 import { log } from "@web/logging";
-import { type Change, KINDS, type Rows, type Snapshot, type Store } from "@web/store/types";
+import {
+  type Change,
+  isEmpty,
+  KINDS,
+  type Rows,
+  SETTINGS,
+  type Settings,
+  type Snapshot,
+  type Store,
+} from "@web/store/types";
 import { localDate, localDateTime, rescheduledLabel } from "@web/views/dates";
 
 export const INBOX = "inbox";
@@ -63,8 +77,26 @@ export type State = Snapshot & {
 export type Clock = () => number;
 export type Ids = () => string;
 
-/** Fields a caller may leave out when adding a task, plus how it repeats. */
-export type TaskInput = Partial<NewTask> & { title: string; recurrence?: Recurrence | null };
+/**
+ * What the user typed or picked for a new task. Absent fields come from the defaults; `null`
+ * for `due`, `start` or `recurrence` means "none" even when a default sets one.
+ */
+export type TaskInput = Partial<Omit<NewTask, "sectionId" | "parentId">> & {
+  title: string;
+  sectionId?: string | null;
+  parentId?: string | null;
+  recurrence?: Recurrence | null;
+};
+
+/** Where a new task comes from besides what the user typed. */
+export type AddOptions = {
+  /** The view it is added from (Today, a label, a project section, an Upcoming day). */
+  context?: Context;
+  /** Fields read from quick-add syntax in the title. */
+  parsed?: Typed;
+  /** Labels named in the title that do not exist yet: created in the same undo step. */
+  newLabels?: string[];
+};
 
 /** Fields a caller may leave out when adding a project. */
 export type ProjectInput = Partial<NewProject> & { name: string };
@@ -101,6 +133,7 @@ export class Workspace {
       tasks: byOrder(snapshot.tasks),
       filters: byOrder(snapshot.filters),
       views: snapshot.views,
+      settings: snapshot.settings,
       undo: null,
       error: null,
     };
@@ -154,37 +187,78 @@ export class Workspace {
 
   // Tasks
 
-  async addTask(input: TaskInput): Promise<Task> {
+  /**
+   * Adds a task. Fields the user did not type come from quick-add syntax (`options.parsed`),
+   * then the view (`options.context`), then the project's defaults, then the global ones
+   * (`resolveDefaults`). A subtask always goes to its parent's project and section.
+   */
+  async addTask(input: TaskInput, options: AddOptions = {}): Promise<Task> {
     const parent = input.parentId ? this.require(input.parentId) : undefined;
-    const projectId = parent?.projectId ?? input.projectId ?? this.inbox().id;
-    const sectionId = parent ? parent.sectionId : (input.sectionId ?? null);
+    const now = this.now();
+    const { order, sectionId: typedSection, parentId, ...rest } = input;
+    const created = this.newLabels(options.newLabels ?? [], now);
+    const typed: Typed = {
+      ...rest,
+      sectionId: typedSection ?? undefined,
+      projectId: parent?.projectId ?? input.projectId,
+    };
+    const context: Context | undefined = parent
+      ? { projectId: parent.projectId, sectionId: parent.sectionId ?? undefined }
+      : options.context;
+    const fields = resolveDefaults(
+      { global: this.settings().defaults, context, parsed: options.parsed, typed },
+      {
+        projects: this.state.projects,
+        sections: this.state.sections,
+        labels: [...this.state.labels, ...created.labels],
+      },
+      localDate(new Date(now))
+    );
+    const projectId = parent?.projectId ?? fields.projectId;
+    const sectionId = parent ? parent.sectionId : (fields.sectionId ?? null);
     const siblings = this.state.tasks.filter(
       (task) =>
         task.projectId === projectId &&
         task.sectionId === sectionId &&
-        task.parentId === (input.parentId ?? null)
+        task.parentId === (parentId ?? null)
     );
-    const now = this.now();
-    let task = createTask(
+    const task = createTask(
       {
+        ...fields,
         projectId,
         sectionId: sectionId ?? undefined,
-        parentId: input.parentId ?? undefined,
-        title: input.title,
-        notes: input.notes ?? "",
-        due: input.due ?? null,
-        priority: input.priority,
-        labels: input.labels,
-        order: input.order ?? nextOrder(siblings),
+        parentId: parentId ?? undefined,
+        labels: [...new Set([...(fields.labels ?? []), ...created.ids])],
+        order: order ?? nextOrder(siblings),
       },
       this.id(),
       now
     );
-    if (input.recurrence) {
-      task = setRecurrence(task, input.recurrence, localDate(new Date(now)), now);
-    }
-    await this.commit("Task added", { tasks: { put: [task] } });
+    const change: Change = { tasks: { put: [task] } };
+    if (created.labels.length) change.labels = { put: created.labels };
+    await this.commit("Task added", change);
     return task;
+  }
+
+  /** Labels for `names`: existing ones by name (any case), new ones created but not stored. */
+  private newLabels(names: string[], now: number): { ids: string[]; labels: Label[] } {
+    const ids: string[] = [];
+    const labels: Label[] = [];
+    let order = nextOrder(this.state.labels);
+    for (const name of names) {
+      const key = name.trim().toLowerCase();
+      const existing = [...this.state.labels, ...labels].find(
+        (label) => label.name.toLowerCase() === key
+      );
+      if (existing) {
+        ids.push(existing.id);
+        continue;
+      }
+      const label = createLabel({ name, order: order++ }, this.id(), now);
+      labels.push(label);
+      ids.push(label.id);
+    }
+    return { ids, labels };
   }
 
   async updateTask(id: string, patch: TaskPatch): Promise<Task> {
@@ -412,6 +486,39 @@ export class Workspace {
     });
   }
 
+  // Settings and task defaults
+
+  /** The settings row, or empty settings before anything was saved. */
+  settings(): Settings {
+    return (
+      this.state.settings.find((row) => row.id === SETTINGS) ?? {
+        id: SETTINGS,
+        order: 0,
+        defaults: {},
+      }
+    );
+  }
+
+  /** Sets the global task defaults. New tasks use them; existing tasks stay as they are. */
+  async setDefaults(defaults: TaskDefaults): Promise<void> {
+    const clean = cleanDefaults(defaults);
+    await this.commit("Defaults saved", {
+      settings: { put: [{ ...this.settings(), defaults: clean }] },
+    });
+  }
+
+  /** "Reset to app defaults": clears every global default. */
+  async resetDefaults(): Promise<void> {
+    await this.commit("Defaults reset", {
+      settings: { put: [{ ...this.settings(), defaults: {} }] },
+    });
+  }
+
+  /** Sets a project's task defaults, or removes them with `null`. */
+  async setProjectDefaults(id: string, defaults: TaskDefaults | null): Promise<Project> {
+    return this.updateProject(id, { defaults: defaults ? cleanDefaults(defaults) : null });
+  }
+
   /** Display options for a list (`today`, `project:<id>`, `label:<id>`, `filter:<id>`). */
   viewOptions(view: string): ViewOptions | undefined {
     return this.state.views.find((setting) => setting.id === view)?.options;
@@ -419,6 +526,24 @@ export class Workspace {
 
   async setViewOptions(view: string, options: ViewOptions): Promise<void> {
     await this.commit("View changed", { views: { put: [{ id: view, order: 0, options }] } });
+  }
+
+  // Backup and restore
+
+  /** Everything the workspace holds, as the store keeps it (for backups). */
+  snapshot(): Snapshot {
+    return pick(this.state);
+  }
+
+  /**
+   * Applies an imported backup (`planImport` in `@taskies/wasm/backup`) as one store write: all
+   * of it is stored, or nothing is. It is undoable as one step.
+   */
+  async importBackup(change: Change): Promise<void> {
+    if (isEmpty(change)) {
+      return;
+    }
+    await this.commit("Backup imported", change);
   }
 
   // Undo and messages
@@ -509,7 +634,8 @@ export class Workspace {
   }
 }
 
-function pick(state: State): Snapshot {
+/** The stored part of the state: every collection, without undo and error. */
+export function pick(state: State): Snapshot {
   return {
     projects: state.projects,
     sections: state.sections,
@@ -517,6 +643,7 @@ function pick(state: State): Snapshot {
     tasks: state.tasks,
     filters: state.filters,
     views: state.views,
+    settings: state.settings,
   };
 }
 

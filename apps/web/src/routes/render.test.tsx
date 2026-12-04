@@ -1,6 +1,8 @@
 // Smoke tests: every page renders inside the shell with real data, without a browser.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
+import { type Ui, UiContext } from "@web/components/Shell/ui";
+import { TaskEditor } from "@web/components/TaskEditor/TaskEditor";
 import { AppRouter } from "@web/routes";
 import { MemoryStore } from "@web/store/memory";
 import { loadTestDomain } from "@web/testing/domain";
@@ -193,5 +195,64 @@ describe("pages", () => {
     for (const page of ["/inbox", "/today", "/upcoming", `/projects/${projectId}`]) {
       expect(render(page)).toContain('aria-label="View options"');
     }
+  });
+
+  test("Settings offers backup download and import", () => {
+    const html = render("/settings");
+    expect(html).toContain("Taskies | Settings");
+    expect(html).toContain("Download backup");
+    expect(html).toContain("Import backup");
+    expect(html).toContain("Encrypt with a password");
+    expect(html).toContain('aria-label="Settings"');
+  });
+});
+
+describe("task defaults", () => {
+  test("Settings lists every task default with a reset button", () => {
+    const html = render("/settings");
+    expect(html).toContain("Taskies | Settings");
+    expect(html).toContain("Task defaults");
+    expect(html).toContain("Reset to app defaults");
+    for (const field of [
+      "Project",
+      "Labels",
+      "Due date",
+      "Due time",
+      "Start date",
+      "Start time",
+      "Repeat",
+      "Notes template",
+      "Reminders",
+      "Ring mode",
+    ]) {
+      expect(html).toContain(field);
+    }
+    expect(html).toContain('aria-label="Settings"');
+  });
+
+  test("the editor starts from the defaults and the view", () => {
+    const ui: Ui = {
+      today: "2026-12-04",
+      openTask: () => undefined,
+      quickAdd: () => undefined,
+      editFilter: () => undefined,
+      run: async () => true,
+    };
+    const html = renderToString(
+      <MemoryRouter>
+        <WorkspaceContext.Provider value={workspace}>
+          <UiContext.Provider value={ui}>
+            <TaskEditor
+              defaults={{ date: "2026-12-04", labels: [labelId] }}
+              onCancel={() => undefined}
+              pickProject
+            />
+          </UiContext.Provider>
+        </WorkspaceContext.Provider>
+      </MemoryRouter>
+    );
+    expect(html).toContain('value="2026-12-04"');
+    expect(html).toContain("Labels: errands");
+    expect(html).toContain('aria-label="Task name"');
   });
 });

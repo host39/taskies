@@ -1,10 +1,27 @@
 // The storage port of the web UI. The browser uses IndexedDB; the Tauri apps will use SQLite
 // behind the same interface, and sync backends work against whichever store is local.
 
-import type { Label, Project, SavedFilter, Section, Task, ViewOptions } from "@taskies/wasm";
+import type {
+  Label,
+  Project,
+  SavedFilter,
+  Section,
+  Task,
+  TaskDefaults,
+  ViewOptions,
+} from "@taskies/wasm";
 
 /** Display options of one list (`today`, `project:<id>`, `label:<id>`, `filter:<id>`). */
 export type ViewSetting = { id: string; order: number; options: ViewOptions };
+
+/** The id of the one settings row. */
+export const SETTINGS = "settings";
+
+/**
+ * App settings: one row, id `settings`. `defaults` are the global task defaults (#8); absent
+ * fields mean the app's own. Per-project defaults live on each project.
+ */
+export type Settings = { id: string; order: number; defaults: TaskDefaults };
 
 /** Everything the UI holds in memory, one list per kind. */
 export type Snapshot = {
@@ -14,11 +31,20 @@ export type Snapshot = {
   tasks: Task[];
   filters: SavedFilter[];
   views: ViewSetting[];
+  settings: Settings[];
 };
 
 export type Kind = keyof Snapshot;
 
-export const KINDS: Kind[] = ["projects", "sections", "labels", "tasks", "filters", "views"];
+export const KINDS: Kind[] = [
+  "projects",
+  "sections",
+  "labels",
+  "tasks",
+  "filters",
+  "views",
+  "settings",
+];
 
 /** What a change does to one kind: rows to store (insert or replace) and ids to delete. */
 export type Rows<T> = { put?: T[]; delete?: string[] };
@@ -36,7 +62,15 @@ export interface Store {
 }
 
 export function emptySnapshot(): Snapshot {
-  return { projects: [], sections: [], labels: [], tasks: [], filters: [], views: [] };
+  return {
+    projects: [],
+    sections: [],
+    labels: [],
+    tasks: [],
+    filters: [],
+    views: [],
+    settings: [],
+  };
 }
 
 export function isEmpty(change: Change): boolean {

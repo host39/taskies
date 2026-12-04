@@ -8,7 +8,9 @@ use std::collections::HashSet;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use taskies_domain::defaults::{Catalog, Layers, TaskDefaults};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
+use taskies_domain::quickadd::{self, Span};
 use taskies_domain::{
     DomainError, Due, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask, Placement,
     Project, ProjectPatch, Recurrence, SavedFilter, Section, Task, TaskPatch, filter, recurrence,
@@ -435,4 +437,116 @@ pub fn update_filter(filter: JsValue, input: JsValue, now: f64) -> Result<JsValu
     let input: FilterInput = read(input)?;
     filter.apply(input, millis(now)).map_err(reject)?;
     write(&filter)
+}
+
+/// Projects, sections and labels, to check ids and match names against.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogData {
+    #[serde(default)]
+    projects: Vec<Project>,
+    #[serde(default)]
+    sections: Vec<Section>,
+    #[serde(default)]
+    labels: Vec<Label>,
+}
+
+impl CatalogData {
+    fn catalog(&self) -> Catalog<'_> {
+        Catalog {
+            projects: &self.projects,
+            sections: &self.sections,
+            labels: &self.labels,
+        }
+    }
+}
+
+/// The app's own task defaults: what every unset field means.
+#[wasm_bindgen(js_name = appDefaults)]
+pub fn app_defaults() -> Result<JsValue, JsError> {
+    write(&TaskDefaults::app())
+}
+
+/// Checks task defaults and returns them in canonical form.
+#[wasm_bindgen(js_name = cleanDefaults)]
+pub fn clean_defaults(defaults: JsValue) -> Result<JsValue, JsError> {
+    let defaults: TaskDefaults = read(defaults)?;
+    write(&defaults.clean().map_err(reject)?)
+}
+
+/// The fields a new task starts with: typed values, then quick-add syntax, then the view's
+/// context, then the project's defaults, then the global ones. `today` is `YYYY-MM-DD`.
+#[wasm_bindgen(js_name = resolveDefaults)]
+pub fn resolve_defaults(
+    layers: JsValue,
+    catalog: JsValue,
+    today: &str,
+) -> Result<JsValue, JsError> {
+    let layers: Layers = read(layers)?;
+    let data: CatalogData = read(catalog)?;
+    write(&taskies_domain::defaults::resolve(
+        &layers,
+        data.catalog(),
+        parse_date(today)?,
+    ))
+}
+
+/// What `parseQuickAdd` needs besides the text. Ranges are UTF-16 string indexes.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuickAddOptions {
+    #[serde(flatten)]
+    catalog: CatalogData,
+    today: String,
+    now: String,
+    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
+    ignore: Vec<Span>,
+}
+
+/// UTF-16 offset to character offset.
+fn chars(text: &str, offset: usize) -> usize {
+    let mut units = 0;
+    for (index, c) in text.chars().enumerate() {
+        if units >= offset {
+            return index;
+        }
+        units += c.len_utf16();
+    }
+    text.chars().count()
+}
+
+/// Reads Todoist-style quick-add syntax. Token ranges in the result, and `ignore` ranges in the
+/// options, are UTF-16 string indexes.
+#[wasm_bindgen(js_name = parseQuickAdd)]
+pub fn parse_quick_add(text: &str, options: JsValue) -> Result<JsValue, JsError> {
+    let options: QuickAddOptions = read(options)?;
+    let now = options
+        .now
+        .parse()
+        .map_err(|_| JsError::new(&format!("now: {} is not a HH:MM:SS time", options.now)))?;
+    let ignore: Vec<Span> = options
+        .ignore
+        .iter()
+        .map(|span| Span {
+            start: chars(text, span.start),
+            end: chars(text, span.end),
+        })
+        .collect();
+    let mut found = quickadd::parse(
+        text,
+        options.catalog.catalog(),
+        &quickadd::Options {
+            today: parse_date(&options.today)?,
+            now,
+            project_id: options.project_id.as_deref(),
+            ignore: &ignore,
+        },
+    );
+    for token in &mut found.tokens {
+        token.start = utf16(text, token.start);
+        token.end = utf16(text, token.end);
+    }
+    write(&found)
 }

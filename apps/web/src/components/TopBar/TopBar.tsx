@@ -1,7 +1,9 @@
 import { SearchBox } from "@web/components/Search/SearchBox";
 import { ThemeSwitcher } from "@web/components/ThemeSwitcher/ThemeSwitcher";
+import path from "@web/routes/path";
 import type { Ref } from "react";
-import { LuKeyboard, LuPanelLeft, LuPlus } from "react-icons/lu";
+import { LuKeyboard, LuPanelLeft, LuPlus, LuSettings } from "react-icons/lu";
+import { Link } from "react-router-dom";
 
 type TopBarProps = {
   sidebarOpen: boolean;
@@ -46,6 +48,9 @@ export function TopBar({ sidebarOpen, onToggleSidebar, onQuickAdd, onHelp, searc
       >
         <LuKeyboard aria-hidden size={18} />
       </button>
+      <Link to={path.settings} className="icon-button" aria-label="Settings" title="Settings">
+        <LuSettings aria-hidden size={18} />
+      </Link>
       <div className="ml-1">
         <ThemeSwitcher />
       </div>

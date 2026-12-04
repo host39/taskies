@@ -3,13 +3,16 @@
 // synchronous.
 
 import type { Completion } from "#generated/Completion";
+import type { Context } from "#generated/Context";
 import type { DateRef } from "#generated/DateRef";
 import type { Due } from "#generated/Due";
+import type { DueDefault } from "#generated/DueDefault";
 import type { Filter } from "#generated/Filter";
 import type { FilterInput } from "#generated/FilterInput";
 import type { Group } from "#generated/Group";
 import type { GroupBy } from "#generated/GroupBy";
 import type { Label } from "#generated/Label";
+import type { Layers } from "#generated/Layers";
 import type { NewLabel } from "#generated/NewLabel";
 import type { NewProject } from "#generated/NewProject";
 import type { NewSection } from "#generated/NewSection";
@@ -18,13 +21,24 @@ import type { Placement } from "#generated/Placement";
 import type { Preset } from "#generated/Preset";
 import type { Project } from "#generated/Project";
 import type { ProjectPatch } from "#generated/ProjectPatch";
+import type { QuickAdd } from "#generated/QuickAdd";
 import type { Recurrence } from "#generated/Recurrence";
+import type { Reminder } from "#generated/Reminder";
+import type { ReminderMode } from "#generated/ReminderMode";
+import type { RepeatDefault } from "#generated/RepeatDefault";
 import type { SavedFilter } from "#generated/SavedFilter";
 import type { Section } from "#generated/Section";
 import type { Sort } from "#generated/Sort";
 import type { SortKey } from "#generated/SortKey";
+import type { Span } from "#generated/Span";
+import type { StartDefault } from "#generated/StartDefault";
 import type { Task } from "#generated/Task";
+import type { TaskDefaults } from "#generated/TaskDefaults";
 import type { TaskPatch } from "#generated/TaskPatch";
+import type { TimeDefault } from "#generated/TimeDefault";
+import type { Token } from "#generated/Token";
+import type { TokenKind } from "#generated/TokenKind";
+import type { Typed } from "#generated/Typed";
 import type { ViewOptions } from "#generated/ViewOptions";
 import type { Warning } from "#generated/Warning";
 import type { WarningKind } from "#generated/WarningKind";
@@ -32,13 +46,16 @@ import init, * as wasm from "#pkg/taskies_wasm.js";
 
 export type {
   Completion,
+  Context,
   DateRef,
   Due,
+  DueDefault,
   Filter,
   FilterInput,
   Group,
   GroupBy,
   Label,
+  Layers,
   NewLabel,
   NewProject,
   NewSection,
@@ -47,13 +64,24 @@ export type {
   Preset,
   Project,
   ProjectPatch,
+  QuickAdd,
   Recurrence,
+  Reminder,
+  ReminderMode,
+  RepeatDefault,
   SavedFilter,
   Section,
   Sort,
   SortKey,
+  Span,
+  StartDefault,
   Task,
+  TaskDefaults,
   TaskPatch,
+  TimeDefault,
+  Token,
+  TokenKind,
+  Typed,
   ViewOptions,
   Warning,
   WarningKind,
@@ -304,4 +332,61 @@ export function createFilter(input: FilterInput, id: string, now: number): Saved
 
 export function updateFilter(filter: SavedFilter, input: FilterInput, now: number): SavedFilter {
   return wasm.updateFilter(filter, defined(input), now);
+}
+
+/** Drops `undefined` values at every level, for inputs with nested optional fields. */
+function deep<T>(input: T): T {
+  if (Array.isArray(input)) return input.map(deep) as T;
+  if (typeof input !== "object" || input === null) return input;
+  return Object.fromEntries(
+    Object.entries(input)
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => [key, deep(value)])
+  ) as T;
+}
+
+/** Projects, sections and labels to check ids and match names against. */
+export interface Catalog {
+  projects: Project[];
+  sections: Section[];
+  labels: Label[];
+}
+
+/** The app's own task defaults: what every unset field means. */
+export function appDefaults(): TaskDefaults {
+  return wasm.appDefaults();
+}
+
+/** Checks task defaults and returns them in canonical form. Throws the domain's message. */
+export function cleanDefaults(defaults: TaskDefaults): TaskDefaults {
+  return wasm.cleanDefaults(deep(defaults));
+}
+
+/**
+ * The fields a new task starts with: typed values, then quick-add syntax, then the view's
+ * context, then the project's defaults (and its parents'), then the global ones, then the app's.
+ * `today` is the local date, `YYYY-MM-DD`. `order` is 0.
+ */
+export function resolveDefaults(layers: Layers, catalog: Catalog, today: string): NewTask {
+  return wasm.resolveDefaults(deep(layers), catalog, today);
+}
+
+/** What quick-add parsing needs besides the text. */
+export interface QuickAddOptions extends Catalog {
+  /** Local date, `YYYY-MM-DD`. */
+  today: string;
+  /** Local time, `HH:MM:SS`. */
+  now: string;
+  /** The view's project, for `/Section` without `#Project`. */
+  projectId?: string;
+  /** String ranges to keep as plain text. */
+  ignore?: Span[];
+}
+
+/**
+ * Reads Todoist-style quick-add syntax (`#Project /Section @label p1 tomorrow 5pm every week`).
+ * Token ranges are string indexes into `text`.
+ */
+export function parseQuickAdd(text: string, options: QuickAddOptions): QuickAdd {
+  return wasm.parseQuickAdd(text, deep(options));
 }

@@ -3,7 +3,7 @@
 use jiff::civil::{Date, Time, date, time};
 
 use crate::filter::context::{Clock, Context};
-use crate::model::{Due, Label, NO_PRIORITY, Project, Section, Task};
+use crate::model::{Due, Label, NO_PRIORITY, Project, ReminderMode, Section, Task};
 
 pub fn clock(today: Date) -> Clock {
     Clock {
@@ -25,6 +25,7 @@ pub fn project(id: &str, name: &str, parent: Option<&str>, order: f64) -> Projec
         parent_id: parent.map(str::to_owned),
         color: String::new(),
         inbox: false,
+        defaults: None,
         order,
         created_at: 0,
         updated_at: 0,
@@ -66,6 +67,8 @@ pub fn task(id: &str, project_id: &str) -> Task {
         recurrence: None,
         priority: NO_PRIORITY,
         labels: Vec::new(),
+        reminders: Vec::new(),
+        reminder_mode: ReminderMode::Once,
         completed_at: None,
         order: 0.0,
         created_at: 0,

@@ -1,0 +1,106 @@
+import { beforeAll, describe, expect, test } from "@rstest/core";
+import { exportBackup, openBackup, planImport } from "@taskies/wasm/backup";
+import { collectionName, collectionOrder, formatSize } from "@web/components/Backup/backup";
+import { MemoryStore } from "@web/store/memory";
+import { loadTestBackup, loadTestDomain } from "@web/testing/domain";
+import { INBOX, Workspace } from "@web/workspace/workspace";
+
+beforeAll(async () => {
+  await loadTestDomain();
+  await loadTestBackup();
+});
+
+async function filled(): Promise<{ workspace: Workspace; store: MemoryStore }> {
+  const store = new MemoryStore();
+  const workspace = await Workspace.open(store);
+  const project = await workspace.addProject("Widgets");
+  const label = await workspace.addLabel("errands");
+  const section = await workspace.addSection(project.id, "Later");
+  const parent = await workspace.addTask({
+    title: "Plan launch",
+    projectId: project.id,
+    sectionId: section.id,
+    labels: [label.id],
+    priority: 1,
+  });
+  await workspace.addTask({ title: "Book venue", parentId: parent.id });
+  await workspace.addTask({
+    title: "Water plants",
+    due: { date: "2026-12-04", time: null },
+    recurrence: { rule: "FREQ=WEEKLY", fromCompletion: false },
+  });
+  await workspace.addFilter({ name: "Urgent", query: "p1" });
+  return { workspace, store };
+}
+
+describe("backup import", () => {
+  test("a backup replaces everything in one write and restores the same data", async () => {
+    const { workspace: source } = await filled();
+    const bytes = exportBackup(source.snapshot(), { app: "test", now: Date.now() });
+
+    const store = new MemoryStore();
+    const target = await Workspace.open(store);
+    await target.addTask({ title: "Only here" });
+    let writes = 0;
+    const write = store.write.bind(store);
+    store.write = async (change) => {
+      writes += 1;
+      await write(change);
+    };
+
+    const { data } = openBackup(bytes);
+    const plan = planImport(data, target.snapshot(), { mode: "replace", now: 1, inbox: INBOX });
+    await target.importBackup(plan.change);
+
+    expect(writes).toBe(1);
+    expect(target.snapshot()).toEqual(source.snapshot());
+    expect(await store.load()).toEqual(source.snapshot());
+    expect(target.getState().undo?.label).toBe("Backup imported");
+
+    await target.undo();
+    expect(target.getState().tasks.map((task) => task.title)).toEqual(["Only here"]);
+  });
+
+  test("merging the same backup twice changes nothing the second time", async () => {
+    const { workspace: source } = await filled();
+    const bytes = exportBackup(source.snapshot(), { app: "test", now: Date.now() });
+    const target = await Workspace.open(new MemoryStore());
+    const { data } = openBackup(bytes);
+
+    const first = planImport(data, target.snapshot(), { mode: "merge", now: 1, inbox: INBOX });
+    await target.importBackup(first.change);
+    expect(target.getState().tasks).toHaveLength(3);
+    expect(target.getState().projects.filter((project) => project.inbox)).toHaveLength(1);
+
+    const second = planImport(data, target.snapshot(), { mode: "merge", now: 2, inbox: INBOX });
+    expect(second.report.collections.tasks?.skipped).toBe(3);
+    expect(second.change.tasks.put).toHaveLength(0);
+  });
+
+  test("a failed write leaves the data as it was", async () => {
+    const { workspace: source } = await filled();
+    const store = new MemoryStore();
+    const target = await Workspace.open(store);
+    const before = target.snapshot();
+    store.write = async () => {
+      throw new Error("disk full");
+    };
+    const plan = planImport(source.snapshot(), before, { mode: "replace", now: 1, inbox: INBOX });
+    await expect(target.importBackup(plan.change)).rejects.toThrow("disk full");
+    expect(target.snapshot()).toEqual(before);
+  });
+});
+
+describe("backup labels", () => {
+  test("names and orders collections for people", () => {
+    expect(collectionOrder(["tasks", "zebras", "projects", "views"])).toEqual([
+      "projects",
+      "tasks",
+      "views",
+      "zebras",
+    ]);
+    expect(collectionName("views")).toBe("View settings");
+    expect(collectionName("zebras")).toBe("Zebras");
+    expect(formatSize(2048)).toBe("2 KB");
+  });
+});

@@ -1,6 +1,7 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Project } from "@taskies/wasm";
+import { ProjectDefaultsDialog } from "@web/components/Defaults/ProjectDefaultsDialog";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { useDragging } from "@web/components/Drag/useDragging";
 import { Menu } from "@web/components/Menu/Menu";
@@ -21,6 +22,7 @@ import {
   LuGripVertical,
   LuPalette,
   LuPencil,
+  LuSlidersHorizontal,
   LuTrash2,
 } from "react-icons/lu";
 import { NavLink, useMatch, useNavigate } from "react-router-dom";
@@ -34,7 +36,7 @@ type ProjectItemProps = {
   collapsed: boolean;
 };
 
-type Dialog = "delete" | "color" | "move" | null;
+type Dialog = "delete" | "color" | "move" | "defaults" | null;
 
 /** Indentation per sub-project level, in pixels. */
 const INDENT = 16;
@@ -177,6 +179,11 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
                 { label: "Change colour", icon: LuPalette, onSelect: () => setDialog("color") },
                 { label: "Move to", icon: LuFolderInput, onSelect: () => setDialog("move") },
                 {
+                  label: "Project defaults",
+                  icon: LuSlidersHorizontal,
+                  onSelect: () => setDialog("defaults"),
+                },
+                {
                   label: "Delete",
                   icon: LuTrash2,
                   danger: true,
@@ -198,6 +205,11 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
         onClose={() => setDialog(null)}
       />
       <MoveDialog open={dialog === "move"} project={project} onClose={() => setDialog(null)} />
+      <ProjectDefaultsDialog
+        open={dialog === "defaults"}
+        project={project}
+        onClose={() => setDialog(null)}
+      />
       <ConfirmDialog
         open={dialog === "delete"}
         title="Delete project?"

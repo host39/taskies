@@ -8,6 +8,7 @@ import {
   type Change,
   emptySnapshot,
   KINDS,
+  type Settings,
   type Snapshot,
   type Store,
   type ViewSetting,
@@ -22,6 +23,7 @@ interface Schema extends DBSchema {
   labels: { key: string; value: Label; indexes: { name: string } };
   filters: { key: string; value: SavedFilter; indexes: { order: number } };
   views: { key: string; value: ViewSetting };
+  settings: { key: string; value: Settings };
   tasks: {
     key: string;
     value: Task;
@@ -51,6 +53,10 @@ const MIGRATIONS: ((database: IDBPDatabase<Schema>, transaction: Upgrade) => voi
   (database) => {
     database.createObjectStore("filters", { keyPath: "id" }).createIndex("order", "order");
     database.createObjectStore("views", { keyPath: "id" });
+  },
+  // Version 4: app settings (global task defaults). Project defaults ride on the project rows.
+  (database) => {
+    database.createObjectStore("settings", { keyPath: "id" });
   },
 ];
 

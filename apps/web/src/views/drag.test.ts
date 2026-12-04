@@ -15,6 +15,7 @@ beforeAll(async () => {
       createFilter({ name: "F3", query: "p3", order: 0, favorite: true }, "f3", 1),
     ],
     views: [],
+    settings: [],
     projects: [
       createInbox("inbox", 1),
       createProject({ name: "A", order: 0 }, "a", 1),
