@@ -8,6 +8,7 @@ describe("toastLabel", () => {
     expect(toastLabel(undo("Task deleted"))).toBe("Task deleted");
     expect(toastLabel(undo("Task updated"))).toBeNull();
     expect(toastLabel(undo("Task added"))).toBeNull();
+    expect(toastLabel(undo("Rescheduled to Mon 7 Dec"))).toBe("Rescheduled to Mon 7 Dec");
     expect(toastLabel(null)).toBeNull();
   });
 });

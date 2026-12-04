@@ -84,3 +84,13 @@ export function dueLabel(due: Due, today: string): string {
   }
   return due.time ? `${text} ${shortTime(due.time)}` : text;
 }
+
+/** `date` as a local `HH:MM:SS` wall-clock time. */
+export function localTime(date: Date): string {
+  return localDateTime(date).slice(11);
+}
+
+/** The local offset from UTC in minutes (east is positive). */
+export function utcOffset(date: Date): number {
+  return -date.getTimezoneOffset();
+}

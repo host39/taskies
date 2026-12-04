@@ -110,10 +110,11 @@ type TaskListProps = {
   /** What a task added at the bottom starts with; no "Add task" row when absent. */
   defaults?: Defaults;
   /**
-   * `tree` nests subtasks and lets rows be dragged (one project's list); `flat` lists every
-   * task on its own row with its parent's title (date and label views).
+   * `tree` nests subtasks and lets rows be dragged (one project's list); `nested` nests them
+   * without dragging (views that mix projects); `flat` lists every task on its own row with its
+   * parent's title.
    */
-  layout?: "tree" | "flat";
+  layout?: "tree" | "nested" | "flat";
   /** Shows each task's project (views that mix projects). */
   mixed?: boolean;
 };
@@ -130,6 +131,8 @@ export function TaskList({
     <div>
       {layout === "tree" ? (
         <TreeList tasks={tasks} label={label} />
+      ) : layout === "nested" ? (
+        <NestedList tasks={tasks} label={label} mixed={mixed} />
       ) : (
         <TaskRows
           rows={tasks.map((task) => ({ task, depth: 0, children: 0 }))}
@@ -141,6 +144,11 @@ export function TaskList({
       {defaults && <AddTask defaults={defaults} />}
     </div>
   );
+}
+
+function NestedList({ tasks, label, mixed }: { tasks: Task[]; label: string; mixed: boolean }) {
+  const rows = useTreeRows(tasks);
+  return <TaskRows rows={rows} label={label} mixed={mixed} />;
 }
 
 function TreeList({ tasks, label }: { tasks: Task[]; label: string }) {

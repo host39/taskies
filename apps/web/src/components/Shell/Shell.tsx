@@ -1,7 +1,14 @@
 import { Banner } from "@web/components/Banner/Banner";
 import { DragProvider } from "@web/components/Drag/DragProvider";
+import { FilterEditor } from "@web/components/Filters/FilterEditor";
 import { QuickAddDialog } from "@web/components/QuickAdd/QuickAddDialog";
-import { type Defaults, message, type Ui, UiContext } from "@web/components/Shell/ui";
+import {
+  type Defaults,
+  type FilterDraft,
+  message,
+  type Ui,
+  UiContext,
+} from "@web/components/Shell/ui";
 import { useShortcuts } from "@web/components/Shell/useShortcuts";
 import { useToday } from "@web/components/Shell/useToday";
 import { ShortcutsDialog } from "@web/components/Shortcuts/ShortcutsDialog";
@@ -14,7 +21,7 @@ import path from "@web/routes/path";
 import type { Action } from "@web/shortcuts";
 import type { Persistence } from "@web/store/persist";
 import { useWorkspace } from "@web/workspace/hooks";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
 
 /** What the app learned while opening storage, shown as notices. */
@@ -52,6 +59,8 @@ export function Shell({ notices }: { notices: Notices }) {
   const [taskId, setTaskId] = useState<string | null>(null);
   const [adding, setAdding] = useState<Defaults | null>(null);
   const [help, setHelp] = useState(false);
+  const [filterDraft, setFilterDraft] = useState<FilterDraft | null>(null);
+  const search = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [memoryNotice, setMemoryNotice] = useState(notices.memory);
   const [persistNotice, setPersistNotice] = useState(
@@ -97,23 +106,32 @@ export function Shell({ notices }: { notices: Notices }) {
   );
 
   const ui = useMemo<Ui>(
-    () => ({ today, openTask: setTaskId, quickAdd, run }),
+    () => ({
+      today,
+      openTask: setTaskId,
+      quickAdd,
+      run,
+      editFilter: (draft?: FilterDraft) => setFilterDraft(draft ?? {}),
+    }),
     [today, quickAdd, run]
   );
 
   useShortcuts((action: Action) => {
-    if (action === "quickAdd") quickAdd();
-    else if (action === "help") setHelp(true);
-    else if (action === "inbox") navigate(path.inbox);
-    else if (action === "today") navigate(path.today);
-    else if (action === "upcoming") navigate(path.upcoming);
-    else if (action === "sidebar") setSidebar((value) => !value);
-    else if (action === "undo") {
-      run(async () => {
-        await workspace.undo();
-        workspace.dismissUndo();
-      });
-    }
+    const handlers: Record<Action, () => void> = {
+      quickAdd: () => quickAdd(),
+      help: () => setHelp(true),
+      search: () => search.current?.focus(),
+      inbox: () => navigate(path.inbox),
+      today: () => navigate(path.today),
+      upcoming: () => navigate(path.upcoming),
+      sidebar: () => setSidebar((value) => !value),
+      undo: () =>
+        run(async () => {
+          await workspace.undo();
+          workspace.dismissUndo();
+        }),
+    };
+    handlers[action]();
   });
 
   // Escape closes the drawer (dialogs close themselves).
@@ -165,6 +183,7 @@ export function Shell({ notices }: { notices: Notices }) {
               onToggleSidebar={() => setSidebar((value) => !value)}
               onQuickAdd={() => quickAdd()}
               onHelp={() => setHelp(true)}
+              search={search}
             />
             {memoryNotice && (
               <Banner onDismiss={() => setMemoryNotice(false)}>
@@ -188,6 +207,7 @@ export function Shell({ notices }: { notices: Notices }) {
       <TaskDetail taskId={taskId} onClose={() => setTaskId(null)} />
       <QuickAddDialog defaults={adding} onClose={() => setAdding(null)} />
       <ShortcutsDialog open={help} onClose={() => setHelp(false)} />
+      <FilterEditor draft={filterDraft} onClose={() => setFilterDraft(null)} />
       <Toasts error={error} onDismissError={() => setError(null)} />
     </UiContext.Provider>
   );

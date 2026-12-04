@@ -1,35 +1,59 @@
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { subprojects } from "@taskies/wasm";
 import { useDragging } from "@web/components/Drag/useDragging";
+import { FilterItem } from "@web/components/Filters/FilterItem";
 import { AddLabel } from "@web/components/Labels/AddLabel";
 import { LabelItem } from "@web/components/Labels/LabelItem";
-import { collapsedIds, useCollapsed } from "@web/components/Shell/collapsed";
+import { collapsedIds, toggleCollapsed, useCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
 import { AddProject } from "@web/components/Sidebar/AddProject";
 import { NavItem } from "@web/components/Sidebar/NavItem";
 import { ProjectItem } from "@web/components/Sidebar/ProjectItem";
 import path from "@web/routes/path";
 import { dragId } from "@web/views/drag";
+import { filterCount, orderedFilters, runOptions } from "@web/views/filters";
 import { labelCounts } from "@web/views/labels";
 import { projectRows } from "@web/views/projects";
 import { counts } from "@web/views/select";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo, useState } from "react";
-import { LuCalendarDays, LuCalendarRange, LuInbox, LuPlus } from "react-icons/lu";
+import {
+  LuCalendarDays,
+  LuCalendarOff,
+  LuCalendarRange,
+  LuChevronDown,
+  LuCircleCheckBig,
+  LuInbox,
+  LuListTodo,
+  LuPlus,
+} from "react-icons/lu";
 
 const NONE: ReadonlySet<string> = new Set();
 
-/** Inbox, Today, Upcoming, the projects as a tree, and the labels, with open-task counts. */
+/** The key that keeps "More" open (`collapsed.ts` stores it). */
+const MORE = "sidebar:more";
+
+/**
+ * Inbox, Today, Upcoming and "More" built-in views, the projects as a tree, the saved filters
+ * (favourites first), and the labels, with counts.
+ */
 export function Sidebar() {
   const workspace = useWorkspace();
-  const { projects, labels, tasks } = useWorkspaceState();
-  const { today } = useUi();
+  const { projects, sections, labels, tasks, filters } = useWorkspaceState();
+  const { today, editFilter } = useUi();
   const keys = useCollapsed();
   const dragging = useDragging();
   const [adding, setAdding] = useState<"project" | "label" | null>(null);
   const inbox = workspace.inbox();
   const count = useMemo(() => counts(tasks, today, inbox.id), [tasks, today, inbox.id]);
   const perLabel = useMemo(() => labelCounts(tasks), [tasks]);
+  const sortedFilters = useMemo(() => orderedFilters(filters), [filters]);
+  const perFilter = useMemo(() => {
+    const data = { projects, sections, labels, tasks };
+    const options = runOptions(today);
+    return new Map(filters.map((filter) => [filter.id, filterCount(filter.query, data, options)]));
+  }, [filters, projects, sections, labels, tasks, today]);
+  const more = keys.has(MORE);
   const draggedProject = dragging?.type === "project" ? dragging.id : null;
   const rows = useMemo(() => {
     const hidden = draggedProject ? new Set(subprojects(projects, draggedProject)) : NONE;
@@ -62,6 +86,38 @@ export function Sidebar() {
         <NavItem to={path.upcoming} label="Upcoming" count={count.upcoming}>
           <LuCalendarRange aria-hidden size={18} className="text-[#692fc2] dark:text-[#b28cf0]" />
         </NavItem>
+        <li>
+          <button
+            type="button"
+            className="nav-item w-full text-muted"
+            aria-expanded={more}
+            aria-controls="sidebar-more"
+            onClick={() => toggleCollapsed(MORE)}
+          >
+            <span aria-hidden className="inline-flex size-[18px] items-center justify-center">
+              <LuChevronDown
+                size={16}
+                className={`transition-transform ${more ? "" : "-rotate-90"}`}
+              />
+            </span>
+            <span className="flex-1 text-left">More</span>
+          </button>
+        </li>
+        {more && (
+          <li>
+            <ul id="sidebar-more" aria-label="More views" className="space-y-0.5">
+              <NavItem to={path.completed} label="Completed" count={0}>
+                <LuCircleCheckBig aria-hidden size={18} className="text-muted" />
+              </NavItem>
+              <NavItem to={path.all} label="All tasks" count={0}>
+                <LuListTodo aria-hidden size={18} className="text-muted" />
+              </NavItem>
+              <NavItem to={path.noDate} label="No due date" count={0}>
+                <LuCalendarOff aria-hidden size={18} className="text-muted" />
+              </NavItem>
+            </ul>
+          </li>
+        )}
       </ul>
       <section aria-labelledby="projects-heading">
         <div className="flex items-center justify-between px-2 pb-1">
@@ -99,6 +155,33 @@ export function Sidebar() {
         {adding !== "project" && rows.length === 0 && (
           <p className="px-2 py-1 text-sm text-faint">No projects yet.</p>
         )}
+      </section>
+      <section aria-labelledby="filters-heading">
+        <div className="flex items-center justify-between px-2 pb-1">
+          <h2 id="filters-heading" className="sidebar-heading">
+            Filters
+          </h2>
+          <button
+            type="button"
+            className="icon-button size-7"
+            aria-label="Add filter"
+            onClick={() => editFilter()}
+          >
+            <LuPlus aria-hidden size={16} />
+          </button>
+        </div>
+        <SortableContext
+          id="sidebar-filters"
+          items={sortedFilters.map((filter) => dragId("filter", filter.id))}
+          strategy={verticalListSortingStrategy}
+        >
+          <ul className="space-y-0.5">
+            {sortedFilters.map((filter) => (
+              <FilterItem key={filter.id} filter={filter} count={perFilter.get(filter.id) ?? 0} />
+            ))}
+          </ul>
+        </SortableContext>
+        {filters.length === 0 && <p className="px-2 py-1 text-sm text-faint">No filters yet.</p>}
       </section>
       <section aria-labelledby="labels-heading">
         <div className="flex items-center justify-between px-2 pb-1">
