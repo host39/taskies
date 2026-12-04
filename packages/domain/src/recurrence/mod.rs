@@ -6,6 +6,7 @@
 //! `describe`, `presets` and `occurrences` serve the UI.
 
 mod describe;
+mod first;
 mod next;
 mod rule;
 
@@ -13,6 +14,7 @@ mod rule;
 mod tests;
 
 pub use crate::recurrence::describe::{Preset, describe, presets};
+pub use crate::recurrence::first::first;
 pub use crate::recurrence::next::next;
 pub(crate) use crate::recurrence::next::{shift, step};
 pub use crate::recurrence::rule::{ByDay, Frequency, MAX_NUMBER, Rule, Until};

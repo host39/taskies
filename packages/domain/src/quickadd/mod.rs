@@ -1,0 +1,391 @@
+//! Quick-add syntax (Todoist style, English): reads a task's fields from its title.
+//!
+//! `Pay rent every month on the 1st #Home @bills p1` becomes the title `Pay rent` in project
+//! Home with the label `bills`, priority 1, repeating monthly on the 1st. Every recognised token
+//! comes back with its character range so an editor can highlight it, and ranges listed in
+//! `ignore` stay plain text (the user clicked the highlight to keep it). See `docs/defaults.md`.
+
+mod phrases;
+mod words;
+
+#[cfg(test)]
+mod tests;
+
+use jiff::civil::{Date, Time};
+use serde::{Deserialize, Serialize};
+
+use crate::defaults::{Catalog, Typed};
+use crate::model::{Due, Recurrence};
+use crate::quickadd::words::{Word, fold, longest, split};
+
+/// What a token is.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "TokenKind"))]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    Project,
+    Section,
+    Label,
+    Priority,
+    Date,
+    Time,
+    Recurrence,
+    Start,
+}
+
+/// A recognised part of the text: `start..end` in characters (the WebAssembly binding converts
+/// to UTF-16 string indexes).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct Token {
+    pub kind: Kind,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// A range of the text to keep as plain text.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+/// The parse: the fields read from the text (the cleaned title included), the names of labels
+/// that do not exist yet (the caller creates them), and the tokens in text order.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct QuickAdd {
+    pub fields: Typed,
+    pub new_labels: Vec<String>,
+    pub tokens: Vec<Token>,
+}
+
+/// The user's clock and what to leave alone.
+#[derive(Clone, Debug)]
+pub struct Options<'a> {
+    pub today: Date,
+    pub now: Time,
+    /// The project of the view, for `/Section` without `#Project`.
+    pub project_id: Option<&'a str>,
+    pub ignore: &'a [Span],
+}
+
+struct Parser<'a> {
+    lower: Vec<char>,
+    words: Vec<Word>,
+    catalog: Catalog<'a>,
+    options: &'a Options<'a>,
+    tokens: Vec<Token>,
+    found: QuickAdd,
+    date: Option<Date>,
+    time: Option<Time>,
+    rule: Option<(crate::recurrence::Rule, bool)>,
+}
+
+impl Parser<'_> {
+    fn ignored(&self, start: usize, end: usize) -> bool {
+        self.options
+            .ignore
+            .iter()
+            .any(|span| span.start < end && start < span.end)
+    }
+
+    /// Index of the first word that starts at or after `offset`.
+    fn word_after(&self, offset: usize) -> usize {
+        self.words
+            .iter()
+            .position(|word| word.start >= offset)
+            .unwrap_or(self.words.len())
+    }
+
+    /// Records a token over words `from..to` (exclusive); false if it touches an ignored range.
+    fn take(&mut self, kind: Kind, from: usize, to: usize) -> bool {
+        let start = self.words[from].start;
+        let end = self.words[to - 1].end;
+        if self.ignored(start, end) {
+            return false;
+        }
+        self.tokens.push(Token { kind, start, end });
+        true
+    }
+
+    /// `#Project`: the longest known project name after the `#`.
+    fn project(&mut self, index: usize) -> Option<usize> {
+        let word = &self.words[index];
+        if !word.core.starts_with('#') || self.found.fields.project_id.is_some() {
+            return None;
+        }
+        let names = self
+            .catalog
+            .projects
+            .iter()
+            .map(|project| (project.id.as_str(), project.name.as_str()));
+        let (id, end) = longest(&self.lower, word.start + 1, names)?;
+        let id = id.to_owned();
+        let next = self.word_after(end);
+        self.take(Kind::Project, index, next).then(|| {
+            self.found.fields.project_id = Some(id);
+            next
+        })
+    }
+
+    /// `/Section`, in the project named in the text, else the view's, else any project.
+    fn section(&mut self, index: usize) -> Option<usize> {
+        let word = &self.words[index];
+        if !word.core.starts_with('/') || self.found.fields.section_id.is_some() {
+            return None;
+        }
+        let project = self
+            .found
+            .fields
+            .project_id
+            .clone()
+            .or_else(|| self.options.project_id.map(str::to_owned));
+        let names = self
+            .catalog
+            .sections
+            .iter()
+            .filter(|section| project.as_ref().is_none_or(|id| section.project_id == *id))
+            .map(|section| (section.id.as_str(), section.name.as_str()));
+        let (id, end) = longest(&self.lower, word.start + 1, names)?;
+        let id = id.to_owned();
+        let next = self.word_after(end);
+        if !self.take(Kind::Section, index, next) {
+            return None;
+        }
+        if project.is_none()
+            && let Some(section) = self.catalog.sections.iter().find(|item| item.id == id)
+        {
+            self.found.fields.project_id = Some(section.project_id.clone());
+        }
+        self.found.fields.section_id = Some(id);
+        Some(next)
+    }
+
+    /// `@label`: the longest known label name, else a new label named by the word.
+    fn label(&mut self, index: usize, text: &[char]) -> Option<usize> {
+        let word = &self.words[index];
+        if !word.core.starts_with('@') || word.core.chars().count() < 2 {
+            return None;
+        }
+        let names = self
+            .catalog
+            .labels
+            .iter()
+            .map(|label| (label.id.as_str(), label.name.as_str()));
+        if let Some((id, end)) = longest(&self.lower, word.start + 1, names) {
+            let id = id.to_owned();
+            let next = self.word_after(end);
+            if !self.take(Kind::Label, index, next) {
+                return None;
+            }
+            let labels = self.found.fields.labels.get_or_insert_with(Vec::new);
+            if !labels.contains(&id) {
+                labels.push(id);
+            }
+            return Some(next);
+        }
+        let name: String = text[word.start + 1..word.end].iter().collect();
+        if !self.take(Kind::Label, index, index + 1) {
+            return None;
+        }
+        let folded = name.to_lowercase();
+        if !self
+            .found
+            .new_labels
+            .iter()
+            .any(|other| other.to_lowercase() == folded)
+        {
+            self.found.new_labels.push(name);
+        }
+        Some(index + 1)
+    }
+
+    fn priority(&mut self, index: usize) -> Option<usize> {
+        if self.found.fields.priority.is_some() {
+            return None;
+        }
+        let value = match self.words[index].core.as_str() {
+            "p1" => 1,
+            "p2" => 2,
+            "p3" => 3,
+            "p4" => 4,
+            _ => return None,
+        };
+        self.take(Kind::Priority, index, index + 1).then(|| {
+            self.found.fields.priority = Some(value);
+            index + 1
+        })
+    }
+
+    fn repeat(&mut self, index: usize) -> Option<usize> {
+        if self.rule.is_some() {
+            return None;
+        }
+        let (count, repeat) = phrases::repeat(&self.words[index..])?;
+        if !self.take(Kind::Recurrence, index, index + count) {
+            return None;
+        }
+        if self.time.is_none() {
+            self.time = repeat.time;
+        }
+        self.rule = Some((repeat.rule, repeat.from_completion));
+        Some(index + count)
+    }
+
+    /// `start <date> [time]`.
+    fn start(&mut self, index: usize) -> Option<usize> {
+        if self.words[index].core != "start" || self.found.fields.start.is_some() {
+            return None;
+        }
+        let rest = &self.words[index + 1..];
+        let (count, date) = phrases::date(rest, self.options.today).or_else(|| {
+            let first = rest.first()?;
+            let day = phrases::weekday(&first.core, true)?;
+            Some((1, phrases::next_weekday(self.options.today, day)))
+        })?;
+        let mut used = 1 + count;
+        let time = phrases::time(&self.words[index + used..]).map(|(count, time)| {
+            used += count;
+            time
+        });
+        self.take(Kind::Start, index, index + used).then(|| {
+            self.found.fields.start = Some(Some(Due { date, time }));
+            index + used
+        })
+    }
+
+    fn date(&mut self, index: usize) -> Option<usize> {
+        if self.date.is_some() {
+            return None;
+        }
+        let (count, date) = phrases::date(&self.words[index..], self.options.today)?;
+        self.take(Kind::Date, index, index + count).then(|| {
+            self.date = Some(date);
+            index + count
+        })
+    }
+
+    fn time(&mut self, index: usize) -> Option<usize> {
+        if self.time.is_some() {
+            return None;
+        }
+        let (count, time) = phrases::time(&self.words[index..])?;
+        self.take(Kind::Time, index, index + count).then(|| {
+            self.time = Some(time);
+            index + count
+        })
+    }
+}
+
+/// Removes the tokens from the text and tidies the spaces and punctuation they leave behind.
+fn clean(text: &[char], tokens: &[Token]) -> String {
+    let mut kept = String::new();
+    for (index, c) in text.iter().enumerate() {
+        if !tokens
+            .iter()
+            .any(|token| token.start <= index && index < token.end)
+        {
+            kept.push(*c);
+        }
+    }
+    let mut title = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    for mark in [",", ";", "."] {
+        title = title.replace(&format!(" {mark}"), mark);
+    }
+    for (double, single) in [
+        (",,", ","),
+        (",.", "."),
+        (";.", "."),
+        (",;", ";"),
+        (";,", ";"),
+    ] {
+        while title.contains(double) {
+            title = title.replace(double, single);
+        }
+    }
+    while let Some(rest) = title.strip_suffix([',', ';']) {
+        title = rest.trim_end().to_owned();
+    }
+    while let Some(rest) = title.strip_prefix([',', ';']) {
+        title = rest.trim_start().to_owned();
+    }
+    title.trim().to_owned()
+}
+
+/// Parses quick-add text. Known projects, sections and labels come from `catalog`; dates count
+/// from `options.today`. A time without a date is today, or tomorrow once that time has passed;
+/// a repeat without a date starts on its first matching day from today.
+pub fn parse(text: &str, catalog: Catalog<'_>, options: &Options<'_>) -> QuickAdd {
+    let chars: Vec<char> = text.chars().collect();
+    let lower = fold(text);
+    let words = split(&lower);
+    let mut parser = Parser {
+        lower,
+        words,
+        catalog,
+        options,
+        tokens: Vec::new(),
+        found: QuickAdd::default(),
+        date: None,
+        time: None,
+        rule: None,
+    };
+    // The project first, so `/Section` before `#Project` still finds its section.
+    let mut index = 0;
+    while index < parser.words.len() {
+        index = parser.project(index).unwrap_or(index + 1);
+    }
+    let mut index = 0;
+    while index < parser.words.len() {
+        let start = parser.words[index].start;
+        let project = parser
+            .tokens
+            .iter()
+            .find(|token| token.kind == Kind::Project && token.start == start)
+            .copied();
+        if let Some(token) = project {
+            index = parser.word_after(token.end);
+            continue;
+        }
+        index = parser
+            .section(index)
+            .or_else(|| parser.label(index, &chars))
+            .or_else(|| parser.priority(index))
+            .or_else(|| parser.repeat(index))
+            .or_else(|| parser.start(index))
+            .or_else(|| parser.date(index))
+            .or_else(|| parser.time(index))
+            .unwrap_or(index + 1);
+    }
+
+    let today = options.today;
+    let date = match (parser.date, &parser.rule, parser.time) {
+        (Some(date), _, _) => Some(date),
+        (None, Some((rule, _)), _) => Some(crate::recurrence::first(rule, today)),
+        (None, None, Some(time)) if time <= options.now => today.tomorrow().ok(),
+        (None, None, Some(_)) => Some(today),
+        (None, None, None) => None,
+    };
+    if let Some(date) = date {
+        parser.found.fields.due = Some(Some(Due {
+            date,
+            time: parser.time,
+        }));
+    }
+    if let Some((rule, from_completion)) = parser.rule.take() {
+        parser.found.fields.recurrence = Some(Some(Recurrence {
+            rule: rule.to_string(),
+            from_completion,
+        }));
+    }
+    parser.tokens.sort_by_key(|token| token.start);
+    let mut found = parser.found;
+    found.fields.title = Some(clean(&chars, &parser.tokens));
+    found.tokens = parser.tokens;
+    found
+}

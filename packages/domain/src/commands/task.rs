@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::clean_title;
 use crate::error::DomainError;
 use crate::model::NO_PRIORITY;
-use crate::model::{Due, Recurrence, Task, Timestamp};
+use crate::model::{Due, MAX_BEFORE, Recurrence, Reminder, ReminderMode, Task, Timestamp};
 use crate::recurrence::Rule;
 
 /// Longest notes, in characters.
@@ -36,6 +36,20 @@ pub struct NewTask {
     pub labels: Vec<String>,
     #[serde(default)]
     pub order: f64,
+    /// The start (hide until) date.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[serde(default)]
+    pub start: Option<Due>,
+    /// How the task repeats. A recurring task needs a due date.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[serde(default)]
+    pub recurrence: Option<Recurrence>,
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Reminder>>"))]
+    #[serde(default)]
+    pub reminders: Vec<Reminder>,
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<ReminderMode>"))]
+    #[serde(default)]
+    pub reminder_mode: ReminderMode,
 }
 
 /// A change to a task's own fields. Absent fields stay as they are; `due: null` clears the due
@@ -120,6 +134,25 @@ fn check_timed(recurrence: &Recurrence, due: Option<Due>) -> Result<(), DomainEr
     Ok(())
 }
 
+/// Keeps the first of each reminder, in order, and checks "before due" offsets.
+pub(crate) fn clean_reminders(reminders: Vec<Reminder>) -> Result<Vec<Reminder>, DomainError> {
+    let mut kept: Vec<Reminder> = Vec::new();
+    for reminder in reminders {
+        if let Reminder::BeforeDue { minutes } = reminder
+            && !(1..=MAX_BEFORE).contains(&minutes)
+        {
+            return Err(DomainError::invalid(
+                "reminders",
+                format!("a reminder before due must be 1 to {MAX_BEFORE} minutes before"),
+            ));
+        }
+        if !kept.contains(&reminder) {
+            kept.push(reminder);
+        }
+    }
+    Ok(kept)
+}
+
 pub(crate) fn check_project(value: &str) -> Result<String, DomainError> {
     if value.trim().is_empty() {
         return Err(DomainError::invalid("projectId", "must not be empty"));
@@ -129,6 +162,20 @@ pub(crate) fn check_project(value: &str) -> Result<String, DomainError> {
 
 impl NewTask {
     pub fn create(self, id: String, now: Timestamp) -> Result<Task, DomainError> {
+        let recurrence = match self.recurrence {
+            Some(recurrence) => {
+                if self.due.is_none() {
+                    return Err(DomainError::invalid(
+                        "recurrence",
+                        "a recurring task needs a due date",
+                    ));
+                }
+                let recurrence = Recurrence::new(&recurrence.rule, recurrence.from_completion)?;
+                check_timed(&recurrence, self.due)?;
+                Some(recurrence)
+            }
+            None => None,
+        };
         Ok(Task {
             id,
             project_id: check_project(&self.project_id)?,
@@ -137,10 +184,12 @@ impl NewTask {
             title: clean_title("title", &self.title)?,
             notes: clean_notes(&self.notes)?,
             due: self.due,
-            start: None,
-            recurrence: None,
+            start: self.start,
+            recurrence,
             priority: check_priority(self.priority.unwrap_or(NO_PRIORITY))?,
             labels: clean_labels(self.labels),
+            reminders: clean_reminders(self.reminders)?,
+            reminder_mode: self.reminder_mode,
             completed_at: None,
             order: self.order,
             created_at: now,
@@ -286,6 +335,52 @@ mod tests {
             input.create("t1".to_owned(), 1),
             Err(DomainError::invalid("title", "must not be empty"))
         );
+    }
+
+    #[test]
+    fn creates_with_start_recurrence_and_reminders() {
+        let input = NewTask {
+            project_id: "inbox".to_owned(),
+            title: "Rent".to_owned(),
+            due: Some(Due::day(date(2026, 12, 1))),
+            start: Some(Due::day(date(2026, 11, 30))),
+            recurrence: Some(Recurrence {
+                rule: "freq=monthly".to_owned(),
+                from_completion: false,
+            }),
+            reminders: vec![Reminder::AtDue, Reminder::AtDue, Reminder::Overdue],
+            reminder_mode: ReminderMode::FiveTimes,
+            ..NewTask::default()
+        };
+        let task = input.create("t1".to_owned(), 1).expect("valid");
+        assert_eq!(task.start, Some(Due::day(date(2026, 11, 30))));
+        assert_eq!(
+            task.recurrence.map(|r| r.rule).as_deref(),
+            Some("FREQ=MONTHLY")
+        );
+        assert_eq!(task.reminders, vec![Reminder::AtDue, Reminder::Overdue]);
+        assert_eq!(task.reminder_mode, ReminderMode::FiveTimes);
+    }
+
+    #[test]
+    fn a_recurring_new_task_needs_a_due_date() {
+        let input = NewTask {
+            project_id: "inbox".to_owned(),
+            title: "Rent".to_owned(),
+            recurrence: Some(Recurrence {
+                rule: "FREQ=MONTHLY".to_owned(),
+                from_completion: false,
+            }),
+            ..NewTask::default()
+        };
+        assert!(input.create("t1".to_owned(), 1).is_err());
+        let bad = NewTask {
+            project_id: "inbox".to_owned(),
+            title: "Rent".to_owned(),
+            reminders: vec![Reminder::BeforeDue { minutes: 0 }],
+            ..NewTask::default()
+        };
+        assert!(bad.create("t1".to_owned(), 1).is_err());
     }
 
     #[test]

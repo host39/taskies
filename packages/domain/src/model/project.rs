@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::defaults::TaskDefaults;
 use crate::model::Timestamp;
 
 /// A list of tasks. Every task belongs to exactly one project; the Inbox is a project too.
@@ -18,6 +19,11 @@ pub struct Project {
     /// True for the one project new tasks go to when no other is chosen. It cannot be deleted.
     #[serde(default)]
     pub inbox: bool,
+    /// Defaults for tasks added to this project; they override the global ones. Changing them
+    /// never changes existing tasks.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defaults: Option<TaskDefaults>,
     /// Position in the sidebar, ascending.
     #[serde(default)]
     pub order: f64,

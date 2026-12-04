@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::commands::{clean_color, clean_title, double_option};
+use crate::defaults::TaskDefaults;
 use crate::error::DomainError;
 use crate::model::{Project, Timestamp};
 
@@ -41,6 +42,14 @@ pub struct ProjectPatch {
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<f64>,
+    /// The project's task defaults. Outer `None`: unchanged. `Some(None)`: removed.
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<TaskDefaults>"))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub defaults: Option<Option<TaskDefaults>>,
 }
 
 impl NewProject {
@@ -57,6 +66,7 @@ impl NewProject {
             parent_id: self.parent_id,
             color: clean_color(self.color.as_deref().unwrap_or_default())?,
             inbox: false,
+            defaults: None,
             order: self.order,
             created_at: now,
             updated_at: now,
@@ -73,6 +83,7 @@ impl Project {
             parent_id: None,
             color: String::new(),
             inbox: true,
+            defaults: None,
             order: 0.0,
             created_at: now,
             updated_at: now,
@@ -116,6 +127,9 @@ impl Project {
         }
         if let Some(order) = patch.order {
             next.order = order;
+        }
+        if let Some(defaults) = patch.defaults {
+            next.defaults = defaults.map(TaskDefaults::clean).transpose()?;
         }
         next.updated_at = now;
         *self = next;

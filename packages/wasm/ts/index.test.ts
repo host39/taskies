@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import {
+  appDefaults,
   checkFilter,
+  cleanDefaults,
   completeForever,
   completeTask,
   completeTree,
@@ -13,10 +15,12 @@ import {
   nextOccurrence,
   occurrences,
   parseFilter,
+  parseQuickAdd,
   parseRrule,
   printFilter,
   recurrencePresets,
   reopenTask,
+  resolveDefaults,
   runFilter,
   searchTasks,
   setRecurrence,
@@ -263,5 +267,82 @@ describe("recurrence in WebAssembly", () => {
     const legacy = parseRrule("RRULE:FREQ=MONTHLY;BYDAY=-1FR;FROM=COMPLETION");
     expect(legacy).toEqual({ rule: "FREQ=MONTHLY;BYDAY=-1FR", fromCompletion: true });
     expect(toRrule(legacy)).toBe("FREQ=MONTHLY;BYDAY=-1FR");
+  });
+
+  test("parses quick-add text with string offsets", () => {
+    const projects = [
+      {
+        id: "home",
+        name: "Home",
+        parentId: null,
+        color: "",
+        inbox: false,
+        order: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ];
+    const text = "☕ Pay rent every month on the 1st #Home @bills p1";
+    const found = parseQuickAdd(text, {
+      projects,
+      sections: [],
+      labels: [],
+      today: "2026-12-04",
+      now: "12:00:00",
+    });
+    expect(found.fields.title).toBe("☕ Pay rent");
+    expect(found.fields.projectId).toBe("home");
+    expect(found.fields.priority).toBe(1);
+    expect(found.newLabels).toEqual(["bills"]);
+    expect(found.fields.recurrence).toEqual({
+      rule: "FREQ=MONTHLY;BYMONTHDAY=1",
+      fromCompletion: false,
+    });
+    expect(found.fields.due).toEqual({ date: "2027-01-01", time: null });
+    // "☕" is two UTF-16 units: offsets index the JavaScript string.
+    expect(found.tokens.map((token) => text.slice(token.start, token.end))).toEqual([
+      "every month on the 1st",
+      "#Home",
+      "@bills",
+      "p1",
+    ]);
+    const kept = parseQuickAdd(text, {
+      projects,
+      sections: [],
+      labels: [],
+      today: "2026-12-04",
+      now: "12:00:00",
+      ignore: [found.tokens[3] ?? { start: 0, end: 0 }],
+    });
+    expect(kept.fields.priority).toBeUndefined();
+    expect(kept.fields.title).toBe("☕ Pay rent p1");
+  });
+
+  test("resolves defaults in order and checks them", () => {
+    const catalog = { projects: [], sections: [], labels: [] };
+    const task = resolveDefaults(
+      {
+        global: {
+          due: { kind: "tomorrow" },
+          dueTime: { kind: "at", time: "09:00:00" },
+          priority: 3,
+        },
+        context: { date: "2026-12-10" },
+        typed: { title: "Plan", priority: 1, due: undefined },
+      },
+      catalog,
+      "2026-12-04"
+    );
+    expect(task).toMatchObject({
+      title: "Plan",
+      priority: 1,
+      due: { date: "2026-12-10", time: "09:00:00" },
+    });
+    expect(appDefaults().reminders).toEqual([
+      { kind: "atStart" },
+      { kind: "atDue" },
+      { kind: "overdue" },
+    ]);
+    expect(() => cleanDefaults({ priority: 7 })).toThrow("priority");
   });
 });

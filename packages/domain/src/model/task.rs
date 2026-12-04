@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Due, Recurrence, Timestamp};
+use crate::model::{Due, Recurrence, Reminder, ReminderMode, Timestamp};
 
 /// A task. New fields are added with `#[serde(default)]` so stored data from older versions
 /// keeps loading.
@@ -36,6 +36,14 @@ pub struct Task {
     /// Label ids.
     #[serde(default)]
     pub labels: Vec<String>,
+    /// When the task reminds the user (scheduled by the reminders step, #7).
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Reminder>>"))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reminders: Vec<Reminder>,
+    /// How its reminders ring.
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<ReminderMode>"))]
+    #[serde(default, skip_serializing_if = "ReminderMode::is_once")]
+    pub reminder_mode: ReminderMode,
     /// When the task was completed; absent while it is open.
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     #[serde(default)]

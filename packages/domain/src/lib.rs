@@ -5,9 +5,11 @@
 //! pass in the current time and new ids, and store the results themselves.
 
 pub mod commands;
+pub mod defaults;
 pub mod error;
 pub mod filter;
 pub mod model;
+pub mod quickadd;
 pub mod recurrence;
 pub mod tree;
 pub mod views;
@@ -15,9 +17,11 @@ pub mod views;
 pub use crate::commands::{
     FilterInput, NewLabel, NewProject, NewSection, NewTask, ProjectPatch, TaskPatch,
 };
+pub use crate::defaults::TaskDefaults;
 pub use crate::error::DomainError;
 pub use crate::model::{
-    Due, Label, Project, Recurrence, SavedFilter, Section, Task, Timestamp, ViewOptions,
+    Due, Label, Project, Recurrence, Reminder, ReminderMode, SavedFilter, Section, Task, Timestamp,
+    ViewOptions,
 };
 pub use crate::recurrence::Preset;
 pub use crate::tree::{Completion, Placement};

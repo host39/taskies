@@ -7,8 +7,8 @@ mod view;
 
 pub use crate::commands::label::{NewLabel, NewSection};
 pub use crate::commands::project::{NewProject, ProjectPatch};
-pub(crate) use crate::commands::task::check_project;
-pub use crate::commands::task::{NewTask, TaskPatch};
+pub use crate::commands::task::{MAX_NOTES, NewTask, TaskPatch};
+pub(crate) use crate::commands::task::{check_project, clean_reminders};
 pub use crate::commands::view::FilterInput;
 
 /// Longest title, in characters, for tasks and projects.
