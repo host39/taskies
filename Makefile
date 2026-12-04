@@ -83,6 +83,7 @@ contracts:
 	rm -rf $(CONTRACTS_TS) $(DOMAIN_TS)
 	cargo test -q -p taskies-contracts export_bindings
 	TS_RS_EXPORT_DIR=$(CURDIR)/$(DOMAIN_TS) cargo test -q -p taskies-domain --features ts export_bindings
+	TS_RS_EXPORT_DIR=$(CURDIR)/$(DOMAIN_TS) cargo test -q -p taskies-backup --features ts export_bindings
 
 wasm:
 	pnpm --filter @taskies/wasm build

@@ -1,0 +1,168 @@
+# Backup and Restore
+
+Backups (issue #11) are ZIP files with the data as readable JSON, optionally encrypted as a whole with a password. The format and its rules live in `packages/backup` (crate `taskies-backup`): bytes in, bytes out, no filesystem and no network, so the web app, the desktop and mobile apps, and the server all read and write the same files. The web app reaches it through `@taskies/wasm/backup`, a WebAssembly module of its own that loads only on the settings page (see [Size](#size)).
+
+## Files
+
+| Name | Content |
+| --- | --- |
+| `taskies-backup-YYYY-MM-DD.zip` | A backup; the date is the local date it was written |
+| `taskies-backup-YYYY-MM-DD.zip.age` | The same ZIP, encrypted with a password ([Encryption](#encryption)) |
+
+Inside the ZIP:
+
+```text
+taskies-backup-2026-12-04.zip
+├── manifest.json        format, version, app version, created at, counts, checksums
+├── data.json            every collection, pretty printed
+└── attachments/
+    └── <id>.<ext>       one file per attachment (none exist yet)
+```
+
+`manifest.json` and `data.json` are compressed (deflate); attachments that are images are stored as they are.
+
+## Manifest
+
+```json
+{
+  "format": "taskies-backup",
+  "version": 1,
+  "app": "0.0.0",
+  "createdAt": "2026-12-04T09:30:00Z",
+  "projects": null,
+  "counts": { "filters": 1, "labels": 1, "projects": 4, "sections": 1, "tasks": 5, "views": 1 },
+  "data": { "path": "data.json", "size": 4383, "sha256": "19d65b..." },
+  "attachments": [
+    {
+      "id": "photo-1",
+      "name": "Boiler.PNG",
+      "mimeType": "image/png",
+      "path": "attachments/photo-1.png",
+      "size": 8,
+      "sha256": "cc1cdc..."
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `format` | Always `taskies-backup`; any other value means the file is not a Taskies backup |
+| `version` | The backup format version, 1 so far ([Versions](#versions)) |
+| `app` | The version of the app that wrote it |
+| `createdAt` | When it was written, ISO 8601 in UTC |
+| `projects` | The project ids a partial backup was limited to, or `null` for everything |
+| `counts` | Rows in each collection of `data.json` |
+| `data` | Path, size in bytes, and SHA-256 (lowercase hex) of `data.json` |
+| `attachments` | Per attachment: id, original file name, MIME type, path, size, SHA-256 |
+
+## Data
+
+`data.json` holds one array per collection, with the same camelCase field names as the domain types in `packages/domain/src/model` (`Task`, `Project`, `Section`, `Label`, `SavedFilter`) and the web store's view settings:
+
+| Collection | Rows |
+| --- | --- |
+| `projects` | Projects, sub-projects (`parentId`), and the Inbox (`inbox: true`) |
+| `sections` | Sections of a project |
+| `labels` | Labels; tasks refer to them by id |
+| `tasks` | Tasks and subtasks (`parentId`), with priority, due and start dates, recurrence (`rule`, `fromCompletion`), labels, and completion |
+| `filters` | Saved filters with their query and view options |
+| `views` | Display options per list (`today`, `project:<id>`, `label:<id>`, `filter:<id>`) |
+
+Rules:
+
+- Pretty printed with two spaces; keys are sorted alphabetically inside each object, so two backups of the same data are byte for byte the same.
+- Every field named `...At` (`createdAt`, `updatedAt`, `completedAt`) is an ISO 8601 timestamp in UTC (`2026-12-04T09:30:00.123Z`); in memory these are milliseconds. Due and start dates stay as the domain writes them: `{ "date": "2026-12-05", "time": "09:00:00" }`, floating, without a time zone.
+- A collection this version does not know (for example `settings`, added by a later version) is kept as it is: it is exported, counted, and imported by id like the others. Its rows must be objects with a string `id`; a numeric `updatedAt` takes part in merging.
+- Adding a collection to the Rust side is one line in the `collections!` list in `packages/backup/src/data.rs` (plus a `Record` implementation for a new row type).
+
+Not in backups yet:
+
+| What | Why, and the plan |
+| --- | --- |
+| Backend instances and their credentials | Only the local backend exists. When sync backends arrive (#4), their list goes into `data.json` as a collection, and passwords, tokens and keys are never written to a backup, encrypted or not |
+| Reminders, task defaults, app settings | Not built yet (#7, #8); they arrive as collections and need no format change |
+| Attachment files | Tasks have no attachments yet. The archive layout, the manifest entries, and their checksums are in place and tested (`Attachment` in the crate); the web bindings pass none |
+| Inline images in task notes | When attachments arrive, images embedded in notes are exported as attachments and their links rewritten to `attachments/<id>.<ext>`, then back on import. That needs a format version 2 with an upgrade step |
+
+## Encryption
+
+An encrypted backup is a standard [age](https://age-encryption.org/v1) file that holds the whole ZIP, data and attachments alike. It uses age's passphrase recipient: scrypt derives the key from the password, and the payload is encrypted with ChaCha20-Poly1305 in 64 KiB chunks. The [`age`](https://crates.io/crates/age) crate (0.13) does the work; it builds for `wasm32-unknown-unknown` with its `web-sys` feature, and randomness comes from `getrandom` with its `wasm_js` backend there. Because the file is plain age, `age -d` or `rage -d` on a computer opens it too.
+
+| Setting | Value |
+| --- | --- |
+| Detection | The file starts with `age-encryption.org/v1` |
+| scrypt work factor when writing | `N = 2^18` (256 MiB, about 0.9 s in WebAssembly on a laptop); fixed, not measured, so a backup made on a fast desktop also opens on a phone |
+| Largest work factor accepted when reading | `N = 2^20`, so a hostile file cannot make the app work for hours |
+| Wrong password | "The password is wrong, or the backup is damaged." Nothing changes |
+| No password given | "This backup is encrypted. Enter its password to open it." |
+
+There is no way to recover a lost password; the export screen says so next to the password fields.
+
+## Import
+
+Import has two steps, and only the second changes anything.
+
+1. `open(bytes, password)` decrypts when needed and checks the backup: the `format` marker, the format version (a newer version is refused with "Update Taskies to import it"), that `manifest.json`, `data.json` and every listed attachment are present, their sizes and SHA-256 checksums, the ISO timestamps, and the JSON shape of every row. Older format versions are upgraded here.
+2. `plan(backup, current, options)` returns one change (rows to put and ids to delete per collection) and a report. The app stores the change in one transaction (`Workspace.importBackup`, one IndexedDB transaction on the web), so an import is all or nothing, and it is undoable as one step.
+
+Modes:
+
+| Mode | What happens |
+| --- | --- |
+| Merge | Rows are matched by id. A row only in the backup is added. A row in both takes the backup's version only when its `updatedAt` is newer; otherwise the current row stays (skipped). Rows without `updatedAt` (view settings) keep the current version. Nothing is deleted |
+| Replace | The backup's rows replace everything; current rows that the backup lacks are deleted. The UI asks to type `REPLACE` first |
+
+The report counts, per collection, rows added, updated, skipped, and removed, and lists every repair. Repairs make a backup consistent instead of refusing it (a backup of selected projects points at rows it does not hold, and a hand-edited file can be wrong):
+
+| Found | Fixed as |
+| --- | --- |
+| Two rows with the same id | The first is kept |
+| A task or section in a missing project | Moved to the Inbox |
+| A task in a missing section, or in a section of another project | Taken out of the section |
+| A subtask whose parent is missing, or a parent cycle | Becomes a task of its own |
+| A subtask in another project or section than its parent | Moved to its parent's place |
+| A project whose parent is missing, or a parent cycle | Becomes a top-level project |
+| A label id that no label has | Removed from the task |
+| A priority outside 1 to 4 | No priority (4) |
+| A repeat rule that does not parse, or a repeating task without a due date | The task stops repeating |
+| No Inbox after a replace | The current Inbox is kept, or a new one is made; extra Inbox projects become ordinary projects |
+| Merging a backup whose Inbox has another id | Its tasks and sections go to the current Inbox |
+
+Importing into a chosen backend instance is not offered yet: only the local backend exists, so imported data goes to this device. With sync backends (#4) the import screen gains a target choice.
+
+## Selected Projects
+
+"Selected projects" exports those projects with their sub-projects, their sections and tasks, the labels those tasks use, and the view settings of those projects and labels. Saved filters and unknown collections are left out, and `manifest.projects` lists the chosen ids. Imported into another device, references to projects outside the backup are repaired as above.
+
+## Versions
+
+`FORMAT_VERSION` in `packages/backup/src/json.rs` is the version this code writes. A change to the format bumps it and adds one upgrade step to `STEPS`: a function that rewrites a version `n` manifest and `data.json` into version `n + 1`. Opening a backup runs every step from its version up, then reads it with the current types, so every older backup keeps importing. `packages/backup/tests/fixtures/backup-v1.zip` is a checked-in version 1 backup; the test `version_one_fixture_still_imports` must keep passing, and the fixture never changes.
+
+## Size
+
+The format adds ZIP, deflate, SHA-256 and age to the WebAssembly build. To keep app startup as it was, it is a separate module, `taskies_backup_wasm` (crate `taskies-backup-wasm` in `packages/wasm/backup`), which the settings page loads on first use (`loadBackupModule` in `apps/web/src/components/Backup/backup.ts`). The domain module does not depend on it (`make boundaries`).
+
+| Module | Release size | Gzip |
+| --- | --- | --- |
+| `taskies_wasm` (domain), before and after | 1,068 KB | 279 KB |
+| `taskies_backup_wasm` (loaded on demand) | 2,024 KB | 565 KB |
+
+## Memory and Large Backups
+
+Today the whole archive is built and read in memory: the data is small, and WebAssembly gets the file as one byte array. Encrypted archives are held twice for a moment (ZIP and age). Before attachments make backups large:
+
+- Export: write the ZIP to a `std::io::Write` sink instead of a `Vec` (the `zip` and `age` writers already stream), and on the web pass a sink that forwards chunks to a `WritableStream` (File System Access API, or a service worker download); attachments are read one at a time from the store.
+- Import: read through `std::io::Read + Seek` from a `Blob` with ranged reads instead of one array, check each attachment's checksum while streaming it into the store, and keep only `data.json` in memory.
+- Run export and import in a Web Worker so encryption and compression do not block the page; the import transaction then writes attachments in batches before the one data write.
+
+## API
+
+| Rust (`taskies_backup`) | WebAssembly (`@taskies/wasm/backup`) | Does |
+| --- | --- | --- |
+| `export(data, attachments, options)` | `exportBackup(data, options)` | Writes the ZIP, or the age file when `options.password` is set |
+| `file_name(date, encrypted)` | `backupFileName(today, encrypted)` | `taskies-backup-YYYY-MM-DD.zip` or `.zip.age` |
+| `is_encrypted(bytes)` | `isEncryptedBackup(bytes)` | True for an age file |
+| `open(bytes, password)` | `openBackup(bytes, password?)` | Decrypts and checks; returns manifest and data (and attachments in Rust) |
+| `plan(backup, current, options)` | `planImport(backup, current, options)` | One change and a report; changes nothing |
+| `select(data, projects)` | (through `options.projects`) | The part of the data that belongs to some projects |

@@ -1,0 +1,34 @@
+[package]
+name = "taskies-backup"
+description = "The Taskies backup format: ZIP archives with readable JSON, optional age encryption, and import rules. Bytes in, bytes out, no IO; builds for WebAssembly."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+# TypeScript bindings for the web app (`make contracts`).
+ts = ["dep:ts-rs", "taskies-domain/ts"]
+
+[dependencies]
+age = { workspace = true }
+# Deflate through miniz_oxide (pure Rust, smaller in WebAssembly than zlib-rs).
+flate2 = { workspace = true, features = ["rust_backend"] }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+taskies-domain = { workspace = true }
+thiserror = { workspace = true }
+ts-rs = { workspace = true, optional = true }
+zip = { workspace = true, features = ["deflate-flate2"] }
+
+# In the browser, randomness comes from `crypto.getRandomValues` and age times scrypt with
+# `performance.now()`.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+age = { workspace = true, features = ["web-sys"] }
+getrandom = { workspace = true, features = ["wasm_js"] }
+
+[lints]
+workspace = true

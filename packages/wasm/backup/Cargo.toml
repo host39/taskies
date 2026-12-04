@@ -1,0 +1,21 @@
+[package]
+name = "taskies-backup-wasm"
+description = "WebAssembly bindings to the Taskies backup format, a separate module the web app loads only when backing up or restoring."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jiff = { workspace = true }
+serde = { workspace = true }
+serde-wasm-bindgen = { workspace = true }
+taskies-backup = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+[lints]
+workspace = true

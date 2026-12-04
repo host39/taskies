@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./ts/index.ts",
+    "./backup": "./ts/backup.ts",
     "./pkg/*": "./pkg/*"
   },
   "imports": {
