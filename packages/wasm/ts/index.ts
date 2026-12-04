@@ -49,3 +49,11 @@ export function createInbox(id: string, now: number): Project {
 export function renameProject(project: Project, name: string, now: number): Project {
   return wasm.renameProject(project, name, now);
 }
+
+/** A built-in date view (#12 adds saved filters on top). */
+export type DateView = { kind: "today" } | { kind: "upcoming"; days: number } | { kind: "overdue" };
+
+/** Ids of the tasks in `view`, in input order. `today` is the local date, `YYYY-MM-DD`. */
+export function selectView(tasks: Task[], view: DateView, today: string): string[] {
+  return wasm.selectView(tasks, view, today);
+}

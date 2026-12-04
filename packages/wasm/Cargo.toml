@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 serde = { workspace = true }
 serde-wasm-bindgen = { workspace = true }
+jiff = { workspace = true }
 taskies-domain = { workspace = true }
 wasm-bindgen = { workspace = true }
 

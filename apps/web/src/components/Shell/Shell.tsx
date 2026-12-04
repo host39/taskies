@@ -1,0 +1,183 @@
+import { Banner } from "@web/components/Banner/Banner";
+import { QuickAddDialog } from "@web/components/QuickAdd/QuickAddDialog";
+import { type Defaults, message, type Ui, UiContext } from "@web/components/Shell/ui";
+import { useShortcuts } from "@web/components/Shell/useShortcuts";
+import { useToday } from "@web/components/Shell/useToday";
+import { ShortcutsDialog } from "@web/components/Shortcuts/ShortcutsDialog";
+import { Sidebar } from "@web/components/Sidebar/Sidebar";
+import { TaskDetail } from "@web/components/TaskDetail/TaskDetail";
+import { Toasts } from "@web/components/Toast/Toasts";
+import { TopBar } from "@web/components/TopBar/TopBar";
+import { log } from "@web/logging";
+import path from "@web/routes/path";
+import type { Action } from "@web/shortcuts";
+import type { Persistence } from "@web/store/persist";
+import { useWorkspace } from "@web/workspace/hooks";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
+
+/** What the app learned while opening storage, shown as notices. */
+export type Notices = {
+  /** IndexedDB failed to open: tasks live in memory only. */
+  memory: boolean;
+  persistence: Persistence;
+};
+
+const NOTICE_KEY = "taskies.notice.best-effort";
+const DESKTOP = "(min-width: 768px)";
+
+function wide(): boolean {
+  return globalThis.matchMedia?.(DESKTOP).matches ?? true;
+}
+
+function seen(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(NOTICE_KEY) === "seen";
+  } catch {
+    return false;
+  }
+}
+
+/** The app's frame: sidebar, top bar, the page, the task panel, dialogs, and toasts. */
+export function Shell({ notices }: { notices: Notices }) {
+  const workspace = useWorkspace();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const today = useToday();
+  const projectMatch = useMatch(path.project);
+  const todayMatch = useMatch(path.today);
+  const [sidebar, setSidebar] = useState(wide);
+  const [taskId, setTaskId] = useState<string | null>(null);
+  const [adding, setAdding] = useState<Defaults | null>(null);
+  const [help, setHelp] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [memoryNotice, setMemoryNotice] = useState(notices.memory);
+  const [persistNotice, setPersistNotice] = useState(
+    !notices.memory && notices.persistence === "best-effort" && !seen()
+  );
+
+  // On a phone the sidebar is a drawer: close it after moving to another page.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on every navigation
+  useEffect(() => {
+    if (!wide()) setSidebar(false);
+  }, [location.pathname]);
+
+  const run = useCallback(
+    async (action: () => Promise<unknown>) => {
+      try {
+        await action();
+        setError(null);
+        return true;
+      } catch (reason) {
+        // A failed write already shows as the workspace's error; anything else is a rule the
+        // domain rejected.
+        if (workspace.getState().error === null) setError(message(reason));
+        log("warn", "web.action.failed", { error: message(reason) });
+        return false;
+      }
+    },
+    [workspace]
+  );
+
+  const quickAdd = useCallback(
+    (defaults?: Defaults) => {
+      const projectId = projectMatch?.params.id;
+      setAdding(defaults ?? { projectId, date: todayMatch ? today : undefined });
+    },
+    [projectMatch, todayMatch, today]
+  );
+
+  const ui = useMemo<Ui>(
+    () => ({ today, openTask: setTaskId, quickAdd, run }),
+    [today, quickAdd, run]
+  );
+
+  useShortcuts((action: Action) => {
+    if (action === "quickAdd") quickAdd();
+    else if (action === "help") setHelp(true);
+    else if (action === "inbox") navigate(path.inbox);
+    else if (action === "today") navigate(path.today);
+    else if (action === "upcoming") navigate(path.upcoming);
+    else if (action === "sidebar") setSidebar((value) => !value);
+    else if (action === "undo") {
+      run(async () => {
+        await workspace.undo();
+        workspace.dismissUndo();
+      });
+    }
+  });
+
+  // Escape closes the drawer (dialogs close themselves).
+  useEffect(() => {
+    if (!sidebar) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !wide() && !document.querySelector("dialog[open]")) {
+        setSidebar(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sidebar]);
+
+  const dismissPersist = () => {
+    setPersistNotice(false);
+    try {
+      globalThis.localStorage?.setItem(NOTICE_KEY, "seen");
+    } catch {
+      // Storage is blocked: the notice shows again next time, which is harmless.
+    }
+  };
+
+  return (
+    <UiContext.Provider value={ui}>
+      <div className="flex h-dvh overflow-hidden bg-canvas text-fg">
+        {sidebar && (
+          <button
+            type="button"
+            aria-label="Close sidebar"
+            tabIndex={-1}
+            className="fixed inset-0 z-30 bg-black/40 md:hidden"
+            onClick={() => setSidebar(false)}
+          />
+        )}
+        <aside
+          id="sidebar"
+          className={`fixed inset-y-0 left-0 z-40 w-72 border-r border-line bg-sidebar transition-transform duration-200 md:static md:z-auto md:transition-[margin] ${
+            sidebar ? "translate-x-0" : "-translate-x-full md:translate-x-0 md:-ml-72"
+          }`}
+          inert={!sidebar}
+        >
+          <Sidebar />
+        </aside>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <TopBar
+            sidebarOpen={sidebar}
+            onToggleSidebar={() => setSidebar((value) => !value)}
+            onQuickAdd={() => quickAdd()}
+            onHelp={() => setHelp(true)}
+          />
+          {memoryNotice && (
+            <Banner onDismiss={() => setMemoryNotice(false)}>
+              This browser does not let Taskies store data, so your tasks will be lost when you
+              close or reload this page.
+            </Banner>
+          )}
+          {persistNotice && (
+            <Banner onDismiss={dismissPersist}>
+              Your tasks are stored in this browser. Clearing site data for Taskies deletes them.
+            </Banner>
+          )}
+          <main className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto w-full max-w-[800px] px-5 pb-32 md:px-10">
+              <Outlet />
+            </div>
+          </main>
+        </div>
+      </div>
+      <TaskDetail taskId={taskId} onClose={() => setTaskId(null)} />
+      <QuickAddDialog defaults={adding} onClose={() => setAdding(null)} />
+      <ShortcutsDialog open={help} onClose={() => setHelp(false)} />
+      <Toasts error={error} onDismissError={() => setError(null)} />
+    </UiContext.Provider>
+  );
+}

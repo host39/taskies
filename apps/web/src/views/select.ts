@@ -1,0 +1,84 @@
+// What each page lists, built on the domain's views (`selectView`). Completed tasks leave every
+// date view in the domain; "Show completed" asks the domain which view a completed task would be
+// in if it were open, so the date rules stay in one place.
+
+import { type DateView, selectView, type Task } from "@taskies/wasm";
+
+/** Tasks in Upcoming: today and the 6 days after it. */
+export const UPCOMING_DAYS = 6;
+
+export type Tone = "overdue" | "today" | "later";
+
+function pick(tasks: Task[], ids: string[]): Task[] {
+  const wanted = new Set(ids);
+  return tasks.filter((task) => wanted.has(task.id));
+}
+
+function reopened(tasks: Task[]): Task[] {
+  return tasks
+    .filter((task) => task.completedAt !== null)
+    .map((task) => ({ ...task, completedAt: null }));
+}
+
+/**
+ * The tasks of a date view, in input order. With `completed`, the completed tasks that would be
+ * in it if they were open follow the open ones.
+ */
+export function inView(tasks: Task[], view: DateView, today: string, completed = false): Task[] {
+  const open = pick(tasks, selectView(tasks, view, today));
+  if (!completed) return open;
+  const done = pick(tasks, selectView(reopened(tasks), view, today));
+  return [...open, ...done];
+}
+
+/** The tasks of a project: open ones, then completed ones when asked. */
+export function inProject(tasks: Task[], projectId: string, completed = false): Task[] {
+  const mine = tasks.filter((task) => task.projectId === projectId);
+  const open = mine.filter((task) => task.completedAt === null);
+  return completed ? [...open, ...mine.filter((task) => task.completedAt !== null)] : open;
+}
+
+/** Today's page: overdue tasks, then the rest due today. */
+export function todaySections(tasks: Task[], today: string, completed = false) {
+  const overdue = inView(tasks, { kind: "overdue" }, today, completed);
+  const late = new Set(overdue.map((task) => task.id));
+  const due = inView(tasks, { kind: "today" }, today, completed).filter(
+    (task) => !late.has(task.id)
+  );
+  return { overdue, today: due };
+}
+
+/** Upcoming's tasks by day, one entry for every day in the range (empty days included). */
+export function upcomingDays(
+  tasks: Task[],
+  today: string,
+  dates: string[],
+  completed = false
+): { date: string; tasks: Task[] }[] {
+  const listed = inView(tasks, { kind: "upcoming", days: UPCOMING_DAYS }, today, completed);
+  return dates.map((date) => ({ date, tasks: listed.filter((task) => task.due?.date === date) }));
+}
+
+/** How a due date reads: red when overdue, green for today, grey otherwise. */
+export function dueTone(task: Task, today: string): Tone {
+  const open = task.completedAt === null ? task : { ...task, completedAt: null };
+  if (selectView([open], { kind: "overdue" }, today).length) return "overdue";
+  if (selectView([open], { kind: "today" }, today).length) return "today";
+  return "later";
+}
+
+/** Open-task counts for the sidebar. */
+export function counts(tasks: Task[], today: string, inboxId: string) {
+  const perProject = new Map<string, number>();
+  for (const task of tasks) {
+    if (task.completedAt === null) {
+      perProject.set(task.projectId, (perProject.get(task.projectId) ?? 0) + 1);
+    }
+  }
+  return {
+    inbox: perProject.get(inboxId) ?? 0,
+    today: selectView(tasks, { kind: "today" }, today).length,
+    upcoming: selectView(tasks, { kind: "upcoming", days: UPCOMING_DAYS }, today).length,
+    projects: perProject,
+  };
+}
