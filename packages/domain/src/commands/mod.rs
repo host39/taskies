@@ -3,11 +3,13 @@
 mod label;
 mod project;
 mod task;
+mod view;
 
 pub use crate::commands::label::{NewLabel, NewSection};
 pub use crate::commands::project::{NewProject, ProjectPatch};
 pub(crate) use crate::commands::task::check_project;
 pub use crate::commands::task::{NewTask, TaskPatch};
+pub use crate::commands::view::FilterInput;
 
 /// Longest title, in characters, for tasks and projects.
 pub const MAX_TITLE: usize = 500;

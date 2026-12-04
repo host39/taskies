@@ -169,3 +169,24 @@ describe("Workspace with sections, labels and subtasks", () => {
     );
   });
 });
+
+describe("Workspace saved filters", () => {
+  test("saves a filter, rejects a broken query, and deletes it with its view options", async () => {
+    const filter = await workspace.addFilter({ name: "Urgent", query: "p1 & (today | overdue)" });
+    await workspace.setViewOptions(`filter:${filter.id}`, {
+      sort: [{ key: "due" }],
+      group: "priority",
+      showCompleted: false,
+      flat: false,
+      compact: false,
+    });
+    expect(workspace.viewOptions(`filter:${filter.id}`)?.group).toBe("priority");
+    await expect(workspace.addFilter({ name: "Bad", query: "p1 &" })).rejects.toThrow("query");
+
+    await workspace.deleteFilter(filter.id);
+    expect(workspace.getState().filters).toHaveLength(0);
+    expect(workspace.viewOptions(`filter:${filter.id}`)).toBeUndefined();
+    const stored = await store.load();
+    expect([stored.filters.length, stored.views.length]).toEqual([0, 0]);
+  });
+});

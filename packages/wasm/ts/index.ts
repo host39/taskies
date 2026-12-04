@@ -5,6 +5,7 @@
 import type { DateRef } from "#generated/DateRef";
 import type { Due } from "#generated/Due";
 import type { Filter } from "#generated/Filter";
+import type { FilterInput } from "#generated/FilterInput";
 import type { Group } from "#generated/Group";
 import type { GroupBy } from "#generated/GroupBy";
 import type { Label } from "#generated/Label";
@@ -15,11 +16,13 @@ import type { NewTask } from "#generated/NewTask";
 import type { Placement } from "#generated/Placement";
 import type { Project } from "#generated/Project";
 import type { ProjectPatch } from "#generated/ProjectPatch";
+import type { SavedFilter } from "#generated/SavedFilter";
 import type { Section } from "#generated/Section";
 import type { Sort } from "#generated/Sort";
 import type { SortKey } from "#generated/SortKey";
 import type { Task } from "#generated/Task";
 import type { TaskPatch } from "#generated/TaskPatch";
+import type { ViewOptions } from "#generated/ViewOptions";
 import type { Warning } from "#generated/Warning";
 import type { WarningKind } from "#generated/WarningKind";
 import init, * as wasm from "#pkg/taskies_wasm.js";
@@ -28,6 +31,7 @@ export type {
   DateRef,
   Due,
   Filter,
+  FilterInput,
   Group,
   GroupBy,
   Label,
@@ -38,11 +42,13 @@ export type {
   Placement,
   Project,
   ProjectPatch,
+  SavedFilter,
   Section,
   Sort,
   SortKey,
   Task,
   TaskPatch,
+  ViewOptions,
   Warning,
   WarningKind,
 };
@@ -231,4 +237,13 @@ export function checkFilter(filters: Filter[], data: FilterData): Warning[] {
 /** Ids of the open tasks whose title, notes or label names contain every word of `query`. */
 export function searchTasks(query: string, data: FilterData, options: FilterOptions): string[] {
   return wasm.searchTasks(query, data, defined(options));
+}
+
+/** Saves a filter; throws if the query does not parse. */
+export function createFilter(input: FilterInput, id: string, now: number): SavedFilter {
+  return wasm.createFilter(defined(input), id, now);
+}
+
+export function updateFilter(filter: SavedFilter, input: FilterInput, now: number): SavedFilter {
+  return wasm.updateFilter(filter, defined(input), now);
 }

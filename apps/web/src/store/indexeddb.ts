@@ -3,8 +3,15 @@
 // Schema changes add a step to `MIGRATIONS`; never edit a released step. Each step runs inside
 // the upgrade transaction, so a failed upgrade leaves the previous version in place.
 
-import type { Label, Project, Section, Task } from "@taskies/wasm";
-import { type Change, emptySnapshot, KINDS, type Snapshot, type Store } from "@web/store/types";
+import type { Label, Project, SavedFilter, Section, Task } from "@taskies/wasm";
+import {
+  type Change,
+  emptySnapshot,
+  KINDS,
+  type Snapshot,
+  type Store,
+  type ViewSetting,
+} from "@web/store/types";
 import { type DBSchema, type IDBPDatabase, type IDBPTransaction, openDB } from "idb";
 
 export const DATABASE = "taskies";
@@ -13,6 +20,8 @@ interface Schema extends DBSchema {
   projects: { key: string; value: Project; indexes: { order: number } };
   sections: { key: string; value: Section; indexes: { projectId: string } };
   labels: { key: string; value: Label; indexes: { name: string } };
+  filters: { key: string; value: SavedFilter; indexes: { order: number } };
+  views: { key: string; value: ViewSetting };
   tasks: {
     key: string;
     value: Task;
@@ -37,6 +46,11 @@ const MIGRATIONS: ((database: IDBPDatabase<Schema>, transaction: Upgrade) => voi
     database.createObjectStore("sections", { keyPath: "id" }).createIndex("projectId", "projectId");
     database.createObjectStore("labels", { keyPath: "id" }).createIndex("name", "name");
     transaction.objectStore("tasks").createIndex("parentId", "parentId");
+  },
+  // Version 3: saved filters and per-view display options.
+  (database) => {
+    database.createObjectStore("filters", { keyPath: "id" }).createIndex("order", "order");
+    database.createObjectStore("views", { keyPath: "id" });
   },
 ];
 

@@ -10,8 +10,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::{
-    DomainError, Label, NewLabel, NewProject, NewSection, NewTask, Placement, Project,
-    ProjectPatch, Section, Task, TaskPatch, filter, tree, views,
+    DomainError, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask, Placement, Project,
+    ProjectPatch, SavedFilter, Section, Task, TaskPatch, filter, tree, views,
 };
 use wasm_bindgen::prelude::{JsError, JsValue, wasm_bindgen};
 
@@ -337,4 +337,18 @@ pub fn search_tasks(query: &str, data: JsValue, options: JsValue) -> Result<JsVa
     filter::sort(&mut found, &options.sort, &context);
     let ids: Vec<&str> = found.iter().map(|task| task.id.as_str()).collect();
     write(&ids)
+}
+
+#[wasm_bindgen(js_name = createFilter)]
+pub fn create_filter(input: JsValue, id: String, now: f64) -> Result<JsValue, JsError> {
+    let input: FilterInput = read(input)?;
+    write(&input.create(id, millis(now)).map_err(reject)?)
+}
+
+#[wasm_bindgen(js_name = updateFilter)]
+pub fn update_filter(filter: JsValue, input: JsValue, now: f64) -> Result<JsValue, JsError> {
+    let mut filter: SavedFilter = read(filter)?;
+    let input: FilterInput = read(input)?;
+    filter.apply(input, millis(now)).map_err(reject)?;
+    write(&filter)
 }

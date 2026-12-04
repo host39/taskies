@@ -3,12 +3,14 @@ mod label;
 mod project;
 mod section;
 mod task;
+mod view;
 
 pub use crate::model::due::Due;
 pub use crate::model::label::Label;
 pub use crate::model::project::Project;
 pub use crate::model::section::Section;
 pub use crate::model::task::{NO_PRIORITY, Task};
+pub use crate::model::view::{SavedFilter, ViewOptions};
 
 /// Milliseconds since the Unix epoch, UTC. Callers supply the clock.
 pub type Timestamp = i64;

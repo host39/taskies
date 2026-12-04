@@ -6,11 +6,13 @@
 import {
   checkProjectParent,
   completeTree,
+  createFilter,
   createInbox,
   createLabel,
   createProject,
   createSection,
   createTask,
+  type FilterInput,
   type Label,
   type NewProject,
   type NewTask,
@@ -22,13 +24,16 @@ import {
   renameLabel,
   renameSection,
   reopenTree,
+  type SavedFilter,
   type Section,
   subprojects,
   subtree,
   type Task,
   type TaskPatch,
+  updateFilter,
   updateProject,
   updateTask,
+  type ViewOptions,
 } from "@taskies/wasm";
 import { log } from "@web/logging";
 import { type Change, KINDS, type Rows, type Snapshot, type Store } from "@web/store/types";
@@ -90,6 +95,8 @@ export class Workspace {
       sections: byOrder(snapshot.sections),
       labels: byOrder(snapshot.labels),
       tasks: byOrder(snapshot.tasks),
+      filters: byOrder(snapshot.filters),
+      views: snapshot.views,
       undo: null,
       error: null,
     };
@@ -332,6 +339,52 @@ export class Workspace {
     await this.commit("Label deleted", { labels: { delete: [id] }, tasks: { put: tasks } });
   }
 
+  // Saved filters and view options
+
+  savedFilter(id: string): SavedFilter | undefined {
+    return this.state.filters.find((filter) => filter.id === id);
+  }
+
+  /** Saves a filter. Throws, saving nothing, if the query does not parse. */
+  async addFilter(input: FilterInput): Promise<SavedFilter> {
+    const filter = createFilter(
+      { ...input, order: input.order ?? nextOrder(this.state.filters) },
+      this.id(),
+      this.now()
+    );
+    await this.commit("Filter added", { filters: { put: [filter] } });
+    return filter;
+  }
+
+  async updateFilter(id: string, input: FilterInput): Promise<SavedFilter> {
+    const before = this.savedFilter(id);
+    if (!before) {
+      throw new Error("This filter no longer exists");
+    }
+    const after = updateFilter(before, input, this.now());
+    await this.commit("Filter updated", { filters: { put: [after] } });
+    return after;
+  }
+
+  async deleteFilter(id: string): Promise<void> {
+    if (!this.savedFilter(id)) {
+      throw new Error("This filter no longer exists");
+    }
+    await this.commit("Filter deleted", {
+      filters: { delete: [id] },
+      views: { delete: [`filter:${id}`] },
+    });
+  }
+
+  /** Display options for a list (`today`, `project:<id>`, `label:<id>`, `filter:<id>`). */
+  viewOptions(view: string): ViewOptions | undefined {
+    return this.state.views.find((setting) => setting.id === view)?.options;
+  }
+
+  async setViewOptions(view: string, options: ViewOptions): Promise<void> {
+    await this.commit("View changed", { views: { put: [{ id: view, order: 0, options }] } });
+  }
+
   // Undo and messages
 
   /** Takes back the latest action. */
@@ -426,6 +479,8 @@ function pick(state: State): Snapshot {
     sections: state.sections,
     labels: state.labels,
     tasks: state.tasks,
+    filters: state.filters,
+    views: state.views,
   };
 }
 
