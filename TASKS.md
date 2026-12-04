@@ -3,7 +3,7 @@
 This is the current order of work. The step is the order of work, and the issue number is the original GitHub issue number.
 
 | Step | Issue | Title | Notes |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 1 | #1 | Initial project scaffolding for cross-platform task manager | Starts from the RustInit template; shared core in Rust |
 | 2 | #10 | Work fully offline without any backend (IndexedDB on web, SQLite on mobile and desktop) | Linux is the minimum desktop platform |
 | 3 | #11 | Backup and restore as a ZIP (readable JSON + attachments) with optional encryption | |
