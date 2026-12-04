@@ -1,4 +1,5 @@
 import { appDefaults } from "@taskies/wasm";
+import { BackupSettings } from "@web/components/Backup/BackupSettings";
 import { DefaultsForm } from "@web/components/Defaults/DefaultsForm";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { useUi } from "@web/components/Shell/ui";
@@ -8,7 +9,7 @@ import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo } from "react";
 import { LuRotateCcw } from "react-icons/lu";
 
-/** App settings. Task defaults (#8) for now: what new tasks start with. */
+/** App settings: task defaults (#8), then backup and restore (#11). */
 export default function SettingsPage() {
   const workspace = useWorkspace();
   const { settings } = useWorkspaceState();
@@ -18,7 +19,7 @@ export default function SettingsPage() {
   const changed = Object.keys(defaults).length > 0;
 
   return (
-    <>
+    <div className="pb-16">
       <PageTitle page="Settings" />
       <ViewHeader title="Settings" />
       <section aria-labelledby="task-defaults" className="mb-10">
@@ -46,6 +47,7 @@ export default function SettingsPage() {
           onChange={(next) => run(() => workspace.setDefaults(next))}
         />
       </section>
-    </>
+      <BackupSettings />
+    </div>
   );
 }

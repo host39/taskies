@@ -46,6 +46,7 @@ import {
 import { log } from "@web/logging";
 import {
   type Change,
+  isEmpty,
   KINDS,
   type Rows,
   SETTINGS,
@@ -527,6 +528,24 @@ export class Workspace {
     await this.commit("View changed", { views: { put: [{ id: view, order: 0, options }] } });
   }
 
+  // Backup and restore
+
+  /** Everything the workspace holds, as the store keeps it (for backups). */
+  snapshot(): Snapshot {
+    return pick(this.state);
+  }
+
+  /**
+   * Applies an imported backup (`planImport` in `@taskies/wasm/backup`) as one store write: all
+   * of it is stored, or nothing is. It is undoable as one step.
+   */
+  async importBackup(change: Change): Promise<void> {
+    if (isEmpty(change)) {
+      return;
+    }
+    await this.commit("Backup imported", change);
+  }
+
   // Undo and messages
 
   /** Takes back the latest action. */
@@ -615,7 +634,8 @@ export class Workspace {
   }
 }
 
-function pick(state: State): Snapshot {
+/** The stored part of the state: every collection, without undo and error. */
+export function pick(state: State): Snapshot {
   return {
     projects: state.projects,
     sections: state.sections,

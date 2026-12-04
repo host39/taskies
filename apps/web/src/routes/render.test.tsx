@@ -196,6 +196,15 @@ describe("pages", () => {
       expect(render(page)).toContain('aria-label="View options"');
     }
   });
+
+  test("Settings offers backup download and import", () => {
+    const html = render("/settings");
+    expect(html).toContain("Taskies | Settings");
+    expect(html).toContain("Download backup");
+    expect(html).toContain("Import backup");
+    expect(html).toContain("Encrypt with a password");
+    expect(html).toContain('aria-label="Settings"');
+  });
 });
 
 describe("task defaults", () => {
