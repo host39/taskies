@@ -107,7 +107,8 @@ A CalDAV account maps each task calendar (a collection with `VTODO` in `supporte
 | `title`, `notes` | `SUMMARY`, `DESCRIPTION` |
 | `due` (date or date and time) | `DUE` (`VALUE=DATE` or local date-time with `TZID`) |
 | `start` | `DTSTART` |
-| `recurrence` | `RRULE` (the subset in `docs/recurrence.md`; Tasks.org's `X-APPLE-SORT-ORDER` and from-completion flag as `X-TASKS-ORG-*` properties where Tasks.org defines them) |
+| `recurrence` | `RRULE` (the subset in `docs/recurrence.md`); "repeat after completion" stays on the device, as in Tasks.org, which defines no property for it (a legacy `FROM=COMPLETION` part is read) |
+| `order` | `X-APPLE-SORT-ORDER` (Tasks.org and Apple), written when the resource has one or Taskies made it |
 | `priority` 1 to 4 | `PRIORITY` 1, 5, 9 and absent (`1` to `4` are p1, `5` is p2, `6` to `9` are p3) |
 | `labels` | `CATEGORIES` |
 | `parentId` | `RELATED-TO;RELTYPE=PARENT` |
@@ -119,6 +120,32 @@ Properties Taskies does not know (alarms, attendees, `X-` properties) are kept a
 Sync uses the collection's `sync-token` (RFC 6578 `sync-collection` REPORT) when the server offers it, and otherwise compares `getctag` and each resource's `getetag`. Pushes use `If-Match` with the stored ETag (or `If-None-Match: *` for new tasks); a `412` means the server copy changed, so the adapter fetches it and the later `LAST-MODIFIED` wins, as on the Taskies API.
 
 Browsers only reach a CalDAV server that answers CORS for the Taskies origin (Nextcloud and Radicale need a reverse proxy rule; the settings page links to the instructions). The Tauri apps make the same requests natively, without CORS.
+
+### Mapping Choices
+
+| Topic | Choice |
+| --- | --- |
+| Unsupported `RRULE` | Kept on the server as it is and reported as `rule` (read-only): the task shows no recurrence, and a write leaves the rule alone until the user sets a supported one. A rule without a `DUE`, or a minute or hour rule without a due time, is treated the same way |
+| Time zones | Timed values in another zone or in UTC are shown in the user's zone (`Mapping.zone`). A changed value keeps the form the server had (its `TZID`, UTC, or floating); a new one gets the user's zone as `TZID` and a `VTIMEZONE` listing each offset change from a year before to five years after it. Without a zone, times float. A `TZID` that is not an IANA name is read as floating |
+| Labels | A category matches a label by name, ignoring case, with spaces as `-` (Taskies labels have no spaces). An unknown category makes a label with the id `caldav-<name>`, the same on every device |
+| Status | `IN-PROCESS` and `CANCELLED` read as open and stay as they are while the task is open; `PERCENT-COMPLETE` becomes `100` on completion and is removed on reopening, when the resource has one |
+| Overrides | `VTODO`s with `RECURRENCE-ID` are kept; the task is the one without it |
+| Unchanged tasks | `write` returns the stored text byte for byte when no Taskies field differs, and `push` skips the upload |
+
+### Adapter API
+
+The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, loaded with `loadCaldav()`), does every request with `fetch`, and keeps one `SyncState` per calendar in the account's `state`. Hrefs in the state and in requests are canonical paths; `joinHref(accountUrl, href)` makes them URLs.
+
+| Step | Request | Functions |
+| --- | --- | --- |
+| Discover | `PROPFIND` `Depth: 0` account URL, then principal; `Depth: 1` home set | `principalBody`, `homeBody`, `calendarsBody`, `parseMultistatus`, `principalHref`, `homeHref`, `taskCalendars`, `newSyncState` |
+| Check | `PROPFIND` `Depth: 0` calendar | `calendarsBody`, `isStale` (skip the pull when false) |
+| List | `REPORT` `sync-collection`, or `PROPFIND` `Depth: 1` without sync support | `syncBody`, `planSync`; `etagsBody`, `planListing`; on a 403 or 409 that `isTokenInvalid`, drop `syncToken` and report again |
+| Fetch | `REPORT` `calendar-multiget` for `pull.fetch`, in batches of 100 | `multigetBody`, `parseMultistatus`, `mergePull`: store `tasks` and `labels`, delete `deleted`, clear the outbox entries in `dropped`, keep `state`; repeat the list step while `pull.more` |
+| Push | `PUT` / `DELETE` per request, `If-Match` or `If-None-Match: *` as given | `planPush` (clear `unchanged`), `confirmPush` with the `ETag` header on 2xx |
+| Conflict | On 412, or 404 to an `If-Match` upload: `GET` the resource | `resolveConflict`: send `retry` if present, else store `task` and `labels` if present; clear the outbox entry |
+
+`Mapping` carries the project of the calendar, the user's IANA zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`), every label, and the clock. `readTask` and `writeTask` are there for single resources (a `GET` after a 412, tests).
 
 ## Not Yet
 

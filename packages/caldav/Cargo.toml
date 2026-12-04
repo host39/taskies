@@ -1,0 +1,27 @@
+[package]
+name = "taskies-caldav"
+description = "CalDAV sync for Taskies without the network: iCalendar parse and print, the Task to VTODO mapping, WebDAV request bodies and responses, and sync plans. Pure Rust, no IO; builds for WebAssembly."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+# TypeScript bindings for the web app (`make contracts`).
+ts = ["dep:ts-rs", "taskies-domain/ts"]
+
+[dependencies]
+# Time zones of `TZID` values; the bundled database works the same in the browser.
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+roxmltree = { workspace = true }
+serde = { workspace = true }
+taskies-domain = { workspace = true }
+thiserror = { workspace = true }
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

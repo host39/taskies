@@ -1,0 +1,21 @@
+[package]
+name = "taskies-caldav-wasm"
+description = "WebAssembly bindings to Taskies CalDAV sync, a separate module the web app loads only for CalDAV accounts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { workspace = true }
+serde-wasm-bindgen = { workspace = true }
+taskies-caldav = { workspace = true }
+taskies-domain = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+[lints]
+workspace = true
