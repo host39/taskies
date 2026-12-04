@@ -1,5 +1,5 @@
-//! Built-in views that pick tasks by date. Filters with a query language come later (#12) and
-//! build on the same rules.
+//! Built-in views that pick tasks by date. The filter query language (`crate::filter`) offers
+//! the same views as `today | overdue`, `next 7 days` and `overdue`.
 
 use jiff::civil::Date;
 

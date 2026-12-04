@@ -4,11 +4,14 @@
 //! `ts/generated/`). The typed wrapper in `ts/index.ts` is what the web app imports. Callers pass
 //! the clock and new ids, so the domain stays deterministic.
 
-use serde::Serialize;
+use std::collections::HashSet;
+
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::{
     DomainError, Label, NewLabel, NewProject, NewSection, NewTask, Placement, Project,
-    ProjectPatch, Section, Task, TaskPatch, tree, views,
+    ProjectPatch, Section, Task, TaskPatch, filter, tree, views,
 };
 use wasm_bindgen::prelude::{JsError, JsValue, wasm_bindgen};
 
@@ -201,4 +204,137 @@ pub fn subtree(tasks: JsValue, id: &str) -> Result<JsValue, JsError> {
 #[wasm_bindgen(js_name = orderBetween)]
 pub fn order_between(before: Option<f64>, after: Option<f64>) -> f64 {
     tree::order_between(before, after)
+}
+
+/// What filters run over: everything the app has loaded.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilterData {
+    #[serde(default)]
+    projects: Vec<Project>,
+    #[serde(default)]
+    sections: Vec<Section>,
+    #[serde(default)]
+    labels: Vec<Label>,
+    #[serde(default)]
+    tasks: Vec<Task>,
+}
+
+impl FilterData {
+    fn context(&self, clock: Clock) -> Context<'_> {
+        Context::new(
+            clock,
+            &self.projects,
+            &self.sections,
+            &self.labels,
+            &self.tasks,
+        )
+    }
+}
+
+/// The user's clock plus how to sort and group.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilterOptions {
+    /// Local date, `YYYY-MM-DD`.
+    today: String,
+    /// Local time, `HH:MM:SS`.
+    now: String,
+    #[serde(default)]
+    offset_minutes: i32,
+    #[serde(default)]
+    sort: Vec<Sort>,
+    #[serde(default)]
+    group: GroupBy,
+}
+
+impl FilterOptions {
+    fn clock(&self) -> Result<Clock, JsError> {
+        let now = self
+            .now
+            .parse()
+            .map_err(|_| JsError::new(&format!("now: {} is not a HH:MM:SS time", self.now)))?;
+        Ok(Clock {
+            today: parse_date(&self.today)?,
+            now,
+            offset_minutes: self.offset_minutes,
+        })
+    }
+}
+
+/// Character offset to UTF-16 offset, the unit of JavaScript string indexes.
+fn utf16(query: &str, offset: usize) -> usize {
+    query.chars().take(offset).map(char::len_utf16).sum()
+}
+
+/// Parses a query into one filter per comma-separated part. A syntax error is thrown as a
+/// plain `{ message, start, end }` object (UTF-16 offsets) that `ts/index.ts` wraps.
+#[wasm_bindgen(js_name = parseFilter)]
+pub fn parse_filter(query: &str) -> Result<JsValue, JsValue> {
+    match filter::parse(query) {
+        Ok(filters) => Ok(write(&filters)?),
+        Err(error) => Err(write(&FilterError {
+            start: utf16(query, error.start),
+            end: utf16(query, error.end),
+            message: error.message,
+        })?),
+    }
+}
+
+#[wasm_bindgen(js_name = printFilter)]
+pub fn print_filter(filters: JsValue) -> Result<String, JsError> {
+    let filters: Vec<Filter> = read(filters)?;
+    Ok(filter::print(&filters))
+}
+
+/// Selects, sorts and groups: one list of groups per query.
+#[wasm_bindgen(js_name = runFilter)]
+pub fn run_filter(filters: JsValue, data: JsValue, options: JsValue) -> Result<JsValue, JsError> {
+    let filters: Vec<Filter> = read(filters)?;
+    let data: FilterData = read(data)?;
+    let options: FilterOptions = read(options)?;
+    let context = data.context(options.clock()?);
+    write(&filter::run(
+        &filters,
+        &data.tasks,
+        &context,
+        &options.sort,
+        options.group,
+    ))
+}
+
+/// Project, section and label names in the filters that match nothing.
+#[wasm_bindgen(js_name = checkFilter)]
+pub fn check_filter(filters: JsValue, data: JsValue) -> Result<JsValue, JsError> {
+    let filters: Vec<Filter> = read(filters)?;
+    let data: FilterData = read(data)?;
+    // Names do not depend on the clock; any date will do.
+    let clock = Clock {
+        today: jiff::civil::date(2000, 1, 1),
+        now: jiff::civil::Time::midnight(),
+        offset_minutes: 0,
+    };
+    write(&filter::check(&filters, &data.context(clock)))
+}
+
+/// Ids of the open tasks whose title, notes or labels contain every word, in input order, or
+/// sorted by `options.sort` when it is not empty.
+#[wasm_bindgen(js_name = searchTasks)]
+pub fn search_tasks(query: &str, data: JsValue, options: JsValue) -> Result<JsValue, JsError> {
+    let data: FilterData = read(data)?;
+    let options: FilterOptions = read(options)?;
+    let context = data.context(options.clock()?);
+    let ids = filter::search(query, &data.tasks, &context);
+    if options.sort.is_empty() {
+        return write(&ids);
+    }
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let mut found: Vec<&Task> = data
+        .tasks
+        .iter()
+        .filter(|task| wanted.contains(task.id.as_str()))
+        .collect();
+    filter::sort(&mut found, &options.sort, &context);
+    let ids: Vec<&str> = found.iter().map(|task| task.id.as_str()).collect();
+    write(&ids)
 }

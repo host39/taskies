@@ -2,7 +2,11 @@
 // before any other function (the web app does it at startup); every function after that is
 // synchronous.
 
+import type { DateRef } from "#generated/DateRef";
 import type { Due } from "#generated/Due";
+import type { Filter } from "#generated/Filter";
+import type { Group } from "#generated/Group";
+import type { GroupBy } from "#generated/GroupBy";
 import type { Label } from "#generated/Label";
 import type { NewLabel } from "#generated/NewLabel";
 import type { NewProject } from "#generated/NewProject";
@@ -12,12 +16,20 @@ import type { Placement } from "#generated/Placement";
 import type { Project } from "#generated/Project";
 import type { ProjectPatch } from "#generated/ProjectPatch";
 import type { Section } from "#generated/Section";
+import type { Sort } from "#generated/Sort";
+import type { SortKey } from "#generated/SortKey";
 import type { Task } from "#generated/Task";
 import type { TaskPatch } from "#generated/TaskPatch";
+import type { Warning } from "#generated/Warning";
+import type { WarningKind } from "#generated/WarningKind";
 import init, * as wasm from "#pkg/taskies_wasm.js";
 
 export type {
+  DateRef,
   Due,
+  Filter,
+  Group,
+  GroupBy,
   Label,
   NewLabel,
   NewProject,
@@ -27,8 +39,12 @@ export type {
   Project,
   ProjectPatch,
   Section,
+  Sort,
+  SortKey,
   Task,
   TaskPatch,
+  Warning,
+  WarningKind,
 };
 
 /** What `loadDomain` accepts: nothing in the browser, or the module's bytes in tests. */
@@ -142,4 +158,77 @@ export function subtree(tasks: Task[], id: string): string[] {
 /** An order value between two neighbours (undefined is the start or end of the list). */
 export function orderBetween(before?: number, after?: number): number {
   return wasm.orderBetween(before, after);
+}
+
+/** Everything a filter runs over. */
+export interface FilterData {
+  projects: Project[];
+  sections: Section[];
+  labels: Label[];
+  tasks: Task[];
+}
+
+/** The user's clock, and how to sort and group the matches. */
+export interface FilterOptions {
+  /** Local date, `YYYY-MM-DD`. */
+  today: string;
+  /** Local time, `HH:MM:SS`. */
+  now: string;
+  /** Offset from UTC in minutes (`new Date().getTimezoneOffset()` negated). */
+  offsetMinutes: number;
+  sort?: Sort[];
+  group?: GroupBy;
+}
+
+/** A filter query that does not parse. `start` and `end` are string indexes into the query. */
+export class FilterSyntaxError extends Error {
+  readonly start: number;
+  readonly end: number;
+
+  constructor(message: string, start: number, end: number) {
+    super(message);
+    this.name = "FilterSyntaxError";
+    this.start = start;
+    this.end = end;
+  }
+}
+
+function isSyntaxError(value: unknown): value is { message: string; start: number; end: number } {
+  if (typeof value !== "object" || value === null || value instanceof Error) {
+    return false;
+  }
+  const { message, start, end } = value as Record<string, unknown>;
+  return typeof message === "string" && typeof start === "number" && typeof end === "number";
+}
+
+/** Parses a query into one filter per comma-separated part. Throws `FilterSyntaxError`. */
+export function parseFilter(query: string): Filter[] {
+  try {
+    return wasm.parseFilter(query);
+  } catch (error) {
+    if (isSyntaxError(error)) {
+      throw new FilterSyntaxError(error.message, error.start, error.end);
+    }
+    throw error;
+  }
+}
+
+/** Canonical query text for filters (`parseFilter(printFilter(f))` gives `f` back). */
+export function printFilter(filters: Filter[]): string {
+  return wasm.printFilter(filters);
+}
+
+/** Selects, sorts and groups the tasks: one list of groups per query. */
+export function runFilter(filters: Filter[], data: FilterData, options: FilterOptions): Group[][] {
+  return wasm.runFilter(filters, data, defined(options));
+}
+
+/** Project, section and label names in the filters that match nothing right now. */
+export function checkFilter(filters: Filter[], data: FilterData): Warning[] {
+  return wasm.checkFilter(filters, data);
+}
+
+/** Ids of the open tasks whose title, notes or label names contain every word of `query`. */
+export function searchTasks(query: string, data: FilterData, options: FilterOptions): string[] {
+  return wasm.searchTasks(query, data, defined(options));
 }

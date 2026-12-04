@@ -6,6 +6,7 @@
 
 pub mod commands;
 pub mod error;
+pub mod filter;
 pub mod model;
 pub mod tree;
 pub mod views;
