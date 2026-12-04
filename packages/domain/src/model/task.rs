@@ -10,11 +10,23 @@ use crate::model::{Due, Timestamp};
 pub struct Task {
     pub id: String,
     pub project_id: String,
+    /// The section within the project, if any.
+    #[serde(default)]
+    pub section_id: Option<String>,
+    /// The parent task for a subtask. A subtask is always in its parent's project and section.
+    #[serde(default)]
+    pub parent_id: Option<String>,
     pub title: String,
     #[serde(default)]
     pub notes: String,
     #[serde(default)]
     pub due: Option<Due>,
+    /// 1 (highest) to 4 (none), as in Todoist's p1 to p4.
+    #[serde(default = "crate::model::task::no_priority")]
+    pub priority: u8,
+    /// Label ids.
+    #[serde(default)]
+    pub labels: Vec<String>,
     /// When the task was completed; absent while it is open.
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     #[serde(default)]
@@ -26,6 +38,13 @@ pub struct Task {
     pub created_at: Timestamp,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub updated_at: Timestamp,
+}
+
+/// Priority 4 means none.
+pub const NO_PRIORITY: u8 = 4;
+
+pub(crate) fn no_priority() -> u8 {
+    NO_PRIORITY
 }
 
 impl Task {

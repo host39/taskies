@@ -21,7 +21,7 @@ export default function InboxPage() {
         completed={completed}
         onToggleCompleted={() => setCompleted((value) => !value)}
       />
-      <TaskList label="Inbox" tasks={listed} defaults={{ projectId: inbox.id }} />
+      <TaskList label="Inbox" tasks={listed} layout="tree" defaults={{ projectId: inbox.id }} />
       {listed.length === 0 && (
         <EmptyState title="Your Inbox is clear">
           Capture anything on your mind with Add task, or press Q from anywhere.

@@ -1,27 +1,60 @@
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import type { Project } from "@taskies/wasm";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
+import { useDragging } from "@web/components/Drag/useDragging";
+import { Menu } from "@web/components/Menu/Menu";
+import { ColorDialog } from "@web/components/Pickers/ColorDialog";
+import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
-import { ProjectMenu } from "@web/components/Sidebar/ProjectMenu";
+import { AddProject } from "@web/components/Sidebar/AddProject";
+import { MoveDialog } from "@web/components/Sidebar/MoveDialog";
 import { projectPath } from "@web/routes/path";
+import { colorHex } from "@web/views/colors";
+import { dragId } from "@web/views/drag";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type FormEvent, useState } from "react";
-import { LuHash } from "react-icons/lu";
+import {
+  LuChevronDown,
+  LuFolderInput,
+  LuFolderPlus,
+  LuGripVertical,
+  LuPalette,
+  LuPencil,
+  LuTrash2,
+} from "react-icons/lu";
 import { NavLink, useMatch, useNavigate } from "react-router-dom";
 
 type ProjectItemProps = {
   project: Project;
   count: number;
+  depth: number;
+  /** How many sub-projects it has; a chevron collapses them. */
+  subprojects: number;
+  collapsed: boolean;
 };
 
-/** A project in the sidebar, with a menu to rename or delete it. */
-export function ProjectItem({ project, count }: ProjectItemProps) {
+type Dialog = "delete" | "color" | "move" | null;
+
+/** Indentation per sub-project level, in pixels. */
+const INDENT = 16;
+
+/** A project in the sidebar: drag to reorder, drop a task on it to move the task there. */
+export function ProjectItem({ project, count, depth, subprojects, collapsed }: ProjectItemProps) {
   const workspace = useWorkspace();
   const { run } = useUi();
   const navigate = useNavigate();
+  const dragging = useDragging();
   const here = useMatch(projectPath(project.id)) !== null;
   const [renaming, setRenaming] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [name, setName] = useState(project.name);
-  const [deleting, setDeleting] = useState(false);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const sortable = useSortable({
+    id: dragId("project", project.id),
+    data: { type: "project", id: project.id, label: project.name },
+  });
+  const target = sortable.isOver && dragging?.type === "task";
 
   const rename = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -33,15 +66,24 @@ export function ProjectItem({ project, count }: ProjectItemProps) {
   };
 
   const remove = async () => {
-    setDeleting(false);
+    setDialog(null);
     if (here) navigate("/inbox");
     await run(() => workspace.deleteProject(project.id));
   };
 
-  if (renaming) {
-    return (
-      <li className="px-1">
-        <form onSubmit={rename}>
+  const indent = { paddingLeft: 8 + depth * INDENT };
+
+  return (
+    <li
+      ref={sortable.setNodeRef}
+      style={{
+        transform: CSS.Translate.toString(sortable.transform),
+        transition: sortable.transition,
+      }}
+      className={sortable.isDragging ? "opacity-40" : undefined}
+    >
+      {renaming ? (
+        <form onSubmit={rename} className="px-1" style={{ paddingLeft: 4 + depth * INDENT }}>
           <input
             // biome-ignore lint/a11y/noAutofocus: the field appears because the user chose Rename
             autoFocus
@@ -61,46 +103,113 @@ export function ProjectItem({ project, count }: ProjectItemProps) {
             }}
           />
         </form>
-      </li>
-    );
-  }
-
-  return (
-    <li className="group relative">
-      <NavLink
-        to={projectPath(project.id)}
-        className={({ isActive }) =>
-          `nav-item pr-9 ${isActive ? "bg-active font-semibold text-accent-text" : "text-fg"}`
-        }
-      >
-        <LuHash aria-hidden size={16} className="text-muted" />
-        <span className="flex-1 truncate">{project.name}</span>
-        {count > 0 && (
-          <span className="text-xs text-muted">
-            <span className="sr-only">, open tasks: </span>
-            {count}
-          </span>
-        )}
-      </NavLink>
-      <div className="absolute top-0.5 right-0.5">
-        <ProjectMenu
-          name={project.name}
-          onRename={() => {
-            setName(project.name);
-            setRenaming(true);
-          }}
-          onDelete={() => setDeleting(true)}
-        />
-      </div>
+      ) : (
+        <div className="group relative" {...sortable.listeners}>
+          <button
+            ref={sortable.setActivatorNodeRef}
+            type="button"
+            className="drag-handle absolute top-1.5 -left-3 w-3"
+            {...sortable.attributes}
+            aria-label={`Move project ${project.name}`}
+          >
+            <LuGripVertical aria-hidden size={14} />
+          </button>
+          <NavLink
+            to={projectPath(project.id)}
+            style={indent}
+            className={({ isActive }) =>
+              `nav-item ${subprojects ? "pr-16" : "pr-9"} ${target ? "bg-active ring-2 ring-accent ring-inset" : isActive ? "bg-active font-semibold text-accent-text" : "text-fg"}`
+            }
+          >
+            <span
+              aria-hidden
+              className="inline-flex size-[18px] shrink-0 items-center justify-center"
+            >
+              <span
+                className="size-2.5 rounded-full"
+                style={{ background: colorHex(project.color) }}
+              />
+            </span>
+            <span className="flex-1 truncate">{project.name}</span>
+            {count > 0 && (
+              <span className="text-xs text-muted">
+                <span className="sr-only">, open tasks: </span>
+                {count}
+              </span>
+            )}
+          </NavLink>
+          {subprojects > 0 && (
+            <button
+              type="button"
+              className="icon-button absolute top-0.5 right-8 size-7"
+              aria-expanded={!collapsed}
+              aria-label={`${collapsed ? "Show" : "Hide"} sub-projects of ${project.name}`}
+              onClick={() => toggleCollapsed(`project:${project.id}`)}
+            >
+              <LuChevronDown
+                aria-hidden
+                size={16}
+                className={`transition-transform ${collapsed ? "-rotate-90" : ""}`}
+              />
+            </button>
+          )}
+          <div className="absolute top-0.5 right-0.5">
+            <Menu
+              label={`Options for ${project.name}`}
+              className="md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:aria-expanded:opacity-100"
+              items={[
+                {
+                  label: "Rename",
+                  icon: LuPencil,
+                  onSelect: () => {
+                    setName(project.name);
+                    setRenaming(true);
+                  },
+                },
+                {
+                  label: "Add sub-project",
+                  icon: LuFolderPlus,
+                  onSelect: () => {
+                    toggleCollapsed(`project:${project.id}`, false);
+                    setAdding(true);
+                  },
+                },
+                { label: "Change colour", icon: LuPalette, onSelect: () => setDialog("color") },
+                { label: "Move to", icon: LuFolderInput, onSelect: () => setDialog("move") },
+                {
+                  label: "Delete",
+                  icon: LuTrash2,
+                  danger: true,
+                  onSelect: () => setDialog("delete"),
+                },
+              ]}
+            />
+          </div>
+        </div>
+      )}
+      {adding && (
+        <AddProject parentId={project.id} depth={depth + 1} onDone={() => setAdding(false)} />
+      )}
+      <ColorDialog
+        open={dialog === "color"}
+        title={`Colour for ${project.name}`}
+        value={project.color}
+        onPick={(color) => run(() => workspace.updateProject(project.id, { color }))}
+        onClose={() => setDialog(null)}
+      />
+      <MoveDialog open={dialog === "move"} project={project} onClose={() => setDialog(null)} />
       <ConfirmDialog
-        open={deleting}
+        open={dialog === "delete"}
         title="Delete project?"
         confirm="Delete"
         onConfirm={remove}
-        onCancel={() => setDeleting(false)}
+        onCancel={() => setDialog(null)}
       >
         <p>
-          <strong className="text-fg">{project.name}</strong> and all of its tasks will be deleted.
+          <strong className="text-fg">{project.name}</strong>
+          {subprojects > 0
+            ? ", its sub-projects, and all of their tasks will be deleted."
+            : " and all of its tasks will be deleted."}
         </p>
       </ConfirmDialog>
     </li>

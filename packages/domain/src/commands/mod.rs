@@ -1,9 +1,12 @@
 //! Inputs that create or change domain objects, and the rules they follow.
 
+mod label;
 mod project;
 mod task;
 
-pub use crate::commands::project::NewProject;
+pub use crate::commands::label::{NewLabel, NewSection};
+pub use crate::commands::project::{NewProject, ProjectPatch};
+pub(crate) use crate::commands::task::check_project;
 pub use crate::commands::task::{NewTask, TaskPatch};
 
 /// Longest title, in characters, for tasks and projects.
@@ -22,4 +25,42 @@ pub(crate) fn clean_title(field: &'static str, value: &str) -> Result<String, cr
         ));
     }
     Ok(title.to_owned())
+}
+
+/// Colour names the apps know how to draw. Empty means the default colour.
+pub const COLORS: [&str; 12] = [
+    "red", "orange", "yellow", "olive", "green", "teal", "sky", "blue", "violet", "grape",
+    "magenta", "grey",
+];
+
+pub(crate) fn clean_color(value: &str) -> Result<String, crate::DomainError> {
+    if value.is_empty() || COLORS.contains(&value) {
+        Ok(value.to_owned())
+    } else {
+        Err(crate::DomainError::invalid(
+            "color",
+            format!("must be one of {}", COLORS.join(", ")),
+        ))
+    }
+}
+
+/// Serde helper that tells an absent field (`None`) from an explicit `null` (`Some(None)`).
+pub(crate) mod double_option {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<T: Serialize, S: Serializer>(
+        value: &Option<Option<T>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match value {
+            Some(inner) => inner.serialize(serializer),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Option<T>>, D::Error> {
+        Option::<T>::deserialize(deserializer).map(Some)
+    }
 }

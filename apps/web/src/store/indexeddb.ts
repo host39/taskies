@@ -3,22 +3,24 @@
 // Schema changes add a step to `MIGRATIONS`; never edit a released step. Each step runs inside
 // the upgrade transaction, so a failed upgrade leaves the previous version in place.
 
-import type { Project, Task } from "@taskies/wasm";
-import type { Change, Snapshot, Store } from "@web/store/types";
+import type { Label, Project, Section, Task } from "@taskies/wasm";
+import { type Change, emptySnapshot, KINDS, type Snapshot, type Store } from "@web/store/types";
 import { type DBSchema, type IDBPDatabase, type IDBPTransaction, openDB } from "idb";
 
 export const DATABASE = "taskies";
 
 interface Schema extends DBSchema {
   projects: { key: string; value: Project; indexes: { order: number } };
+  sections: { key: string; value: Section; indexes: { projectId: string } };
+  labels: { key: string; value: Label; indexes: { name: string } };
   tasks: {
     key: string;
     value: Task;
-    indexes: { projectId: string; dueDate: string; completedAt: number };
+    indexes: { projectId: string; dueDate: string; completedAt: number; parentId: string };
   };
 }
 
-type Upgrade = IDBPTransaction<Schema, ("projects" | "tasks")[], "versionchange">;
+type Upgrade = IDBPTransaction<Schema, (typeof KINDS)[number][], "versionchange">;
 
 /** Step `n` upgrades the database from version `n` to `n + 1`. */
 const MIGRATIONS: ((database: IDBPDatabase<Schema>, transaction: Upgrade) => void)[] = [
@@ -29,6 +31,12 @@ const MIGRATIONS: ((database: IDBPDatabase<Schema>, transaction: Upgrade) => voi
     tasks.createIndex("projectId", "projectId");
     tasks.createIndex("dueDate", "due.date");
     tasks.createIndex("completedAt", "completedAt");
+  },
+  // Version 2: sections, labels, and subtasks.
+  (database, transaction) => {
+    database.createObjectStore("sections", { keyPath: "id" }).createIndex("projectId", "projectId");
+    database.createObjectStore("labels", { keyPath: "id" }).createIndex("name", "name");
+    transaction.objectStore("tasks").createIndex("parentId", "parentId");
   },
 ];
 
@@ -49,19 +57,18 @@ export class IndexedDbStore implements Store {
   }
 
   async load(): Promise<Snapshot> {
-    const transaction = this.database.transaction(["projects", "tasks"], "readonly");
-    const [projects, tasks] = await Promise.all([
-      transaction.objectStore("projects").getAll(),
-      transaction.objectStore("tasks").getAll(),
-    ]);
+    const transaction = this.database.transaction(KINDS, "readonly");
+    const rows = await Promise.all(KINDS.map((kind) => transaction.objectStore(kind).getAll()));
     await transaction.done;
-    return { projects, tasks };
+    const snapshot = emptySnapshot();
+    KINDS.forEach((kind, index) => {
+      (snapshot[kind] as unknown[]) = rows[index] ?? [];
+    });
+    return snapshot;
   }
 
   async write(change: Change): Promise<void> {
-    const transaction = this.database.transaction(["projects", "tasks"], "readwrite");
-    const projects = transaction.objectStore("projects");
-    const tasks = transaction.objectStore("tasks");
+    const transaction = this.database.transaction(KINDS, "readwrite");
     // Every request and `done` reject when the transaction aborts; keep handlers on all of
     // them so an abort never surfaces as an unhandled rejection.
     const pending: Promise<unknown>[] = [];
@@ -73,10 +80,11 @@ export class IndexedDbStore implements Store {
     try {
       // Requests are created inside the try: a bad key throws synchronously, and the
       // transaction must still be aborted so earlier puts in it are not committed.
-      for (const project of change.putProjects ?? []) track(projects.put(project));
-      for (const id of change.deleteProjects ?? []) track(projects.delete(id));
-      for (const task of change.putTasks ?? []) track(tasks.put(task));
-      for (const id of change.deleteTasks ?? []) track(tasks.delete(id));
+      for (const kind of KINDS) {
+        const store = transaction.objectStore(kind);
+        for (const id of change[kind]?.delete ?? []) track(store.delete(id));
+        for (const row of change[kind]?.put ?? []) track(store.put(row as never));
+      }
       await Promise.all(pending);
       await transaction.done;
     } catch (error) {

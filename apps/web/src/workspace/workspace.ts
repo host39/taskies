@@ -1,23 +1,37 @@
-// The UI's in-memory model of the user's tasks and projects. It loads everything from the local
-// store once, applies every change through the shared domain (WebAssembly), updates memory
-// first so the UI reacts at once, and writes the change to the store in one transaction. A
-// failed write puts memory back as it was.
+// The UI's in-memory model of the user's data. It loads everything from the local store once,
+// applies every change through the shared domain (WebAssembly), updates memory first so the UI
+// reacts at once, and writes the change to the store in one transaction. A failed write puts
+// memory back as it was. Every action records its inverse, so any action can be undone.
 
 import {
-  completeTask,
+  checkProjectParent,
+  completeTree,
   createInbox,
+  createLabel,
   createProject,
+  createSection,
   createTask,
+  type Label,
+  type NewProject,
   type NewTask,
+  type Placement,
   type Project,
-  renameProject,
-  reopenTask,
+  type ProjectPatch,
+  placeTask,
+  recolorLabel,
+  renameLabel,
+  renameSection,
+  reopenTree,
+  type Section,
+  subprojects,
+  subtree,
   type Task,
   type TaskPatch,
+  updateProject,
   updateTask,
 } from "@taskies/wasm";
 import { log } from "@web/logging";
-import type { Change, Snapshot, Store } from "@web/store/types";
+import { type Change, KINDS, type Rows, type Snapshot, type Store } from "@web/store/types";
 
 export const INBOX = "inbox";
 
@@ -30,9 +44,7 @@ export type Undo = {
   change: Change;
 };
 
-export type State = {
-  projects: Project[];
-  tasks: Task[];
+export type State = Snapshot & {
   /** The latest action that can be undone, if any. */
   undo: Undo | null;
   /** The latest failed write, shown to the user. */
@@ -44,6 +56,11 @@ export type Ids = () => string;
 
 /** Fields a caller may leave out when adding a task. */
 export type TaskInput = Partial<NewTask> & { title: string };
+
+/** Fields a caller may leave out when adding a project. */
+export type ProjectInput = Partial<NewProject> & { name: string };
+
+type Row = { id: string; order: number };
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -70,6 +87,8 @@ export class Workspace {
   ) {
     this.state = {
       projects: byOrder(snapshot.projects),
+      sections: byOrder(snapshot.sections),
+      labels: byOrder(snapshot.labels),
       tasks: byOrder(snapshot.tasks),
       undo: null,
       error: null,
@@ -85,7 +104,7 @@ export class Workspace {
     const snapshot = await store.load();
     if (!snapshot.projects.some((project) => project.inbox)) {
       const inbox = createInbox(INBOX, now());
-      await store.write({ putProjects: [inbox] });
+      await store.write({ projects: { put: [inbox] } });
       snapshot.projects.push(inbox);
     }
     return new Workspace(store, snapshot, now, id);
@@ -114,92 +133,206 @@ export class Workspace {
     return this.state.projects.find((project) => project.id === id);
   }
 
+  section(id: string): Section | undefined {
+    return this.state.sections.find((section) => section.id === id);
+  }
+
+  label(id: string): Label | undefined {
+    return this.state.labels.find((label) => label.id === id);
+  }
+
+  // Tasks
+
   async addTask(input: TaskInput): Promise<Task> {
-    const projectId = input.projectId ?? this.inbox().id;
-    const siblings = this.state.tasks.filter((task) => task.projectId === projectId);
+    const parent = input.parentId ? this.require(input.parentId) : undefined;
+    const projectId = parent?.projectId ?? input.projectId ?? this.inbox().id;
+    const sectionId = parent ? parent.sectionId : (input.sectionId ?? null);
+    const siblings = this.state.tasks.filter(
+      (task) =>
+        task.projectId === projectId &&
+        task.sectionId === sectionId &&
+        task.parentId === (input.parentId ?? null)
+    );
     const task = createTask(
       {
         projectId,
+        sectionId: sectionId ?? undefined,
+        parentId: input.parentId ?? undefined,
         title: input.title,
         notes: input.notes ?? "",
         due: input.due ?? null,
+        priority: input.priority,
+        labels: input.labels,
         order: input.order ?? nextOrder(siblings),
       },
       this.id(),
       this.now()
     );
-    await this.commit(
-      { putTasks: [task] },
-      { label: "Task added", change: { deleteTasks: [task.id] } }
-    );
+    await this.commit("Task added", { tasks: { put: [task] } });
     return task;
   }
 
   async updateTask(id: string, patch: TaskPatch): Promise<Task> {
-    const before = this.require(id);
-    const after = updateTask(before, patch, this.now());
-    await this.commit(
-      { putTasks: [after] },
-      { label: "Task updated", change: { putTasks: [before] } }
-    );
+    const after = updateTask(this.require(id), patch, this.now());
+    await this.commit("Task updated", { tasks: { put: [after] } });
     return after;
   }
 
-  /** Completes an open task or reopens a completed one. */
-  async toggleTask(id: string): Promise<Task> {
-    const before = this.require(id);
-    const done = before.completedAt === null;
-    const after = done ? completeTask(before, this.now()) : reopenTask(before, this.now());
-    await this.commit(
-      { putTasks: [after] },
-      { label: done ? "Task completed" : "Task reopened", change: { putTasks: [before] } }
-    );
-    return after;
+  /** Moves a task, with its subtasks, to a project, section, parent, or position. */
+  async moveTask(id: string, target: Placement): Promise<void> {
+    const changed = placeTask(this.state.tasks, id, target, this.now());
+    await this.commit("Task moved", { tasks: { put: changed } });
   }
 
+  /** Completes an open task (and its subtasks) or reopens a completed one (and its parents). */
+  async toggleTask(id: string): Promise<void> {
+    const done = this.require(id).completedAt === null;
+    const changed = done
+      ? completeTree(this.state.tasks, id, this.now())
+      : reopenTree(this.state.tasks, id, this.now());
+    await this.commit(done ? "Task completed" : "Task reopened", { tasks: { put: changed } });
+  }
+
+  /** Deletes a task and its subtasks. */
   async deleteTask(id: string): Promise<void> {
-    const before = this.require(id);
-    await this.commit(
-      { deleteTasks: [id] },
-      { label: "Task deleted", change: { putTasks: [before] } }
-    );
+    this.require(id);
+    await this.commit("Task deleted", { tasks: { delete: subtree(this.state.tasks, id) } });
   }
 
-  async addProject(name: string): Promise<Project> {
+  // Projects
+
+  async addProject(input: string | ProjectInput): Promise<Project> {
+    const fields = typeof input === "string" ? { name: input } : input;
+    const siblings = this.state.projects.filter(
+      (project) => project.parentId === (fields.parentId ?? null)
+    );
     const project = createProject(
-      { name, order: nextOrder(this.state.projects) },
+      {
+        name: fields.name,
+        parentId: fields.parentId ?? undefined,
+        color: fields.color ?? undefined,
+        order: fields.order ?? nextOrder(siblings),
+      },
       this.id(),
       this.now()
     );
-    await this.commit(
-      { putProjects: [project] },
-      { label: "Project added", change: { deleteProjects: [project.id] } }
-    );
+    await this.commit("Project added", { projects: { put: [project] } });
     return project;
   }
 
-  async renameProject(id: string, name: string): Promise<Project> {
-    const before = this.requireProject(id);
-    const after = renameProject(before, name, this.now());
-    await this.commit(
-      { putProjects: [after] },
-      { label: "Project renamed", change: { putProjects: [before] } }
-    );
+  async updateProject(id: string, patch: ProjectPatch): Promise<Project> {
+    if (patch.parentId) {
+      checkProjectParent(this.state.projects, id, patch.parentId);
+    }
+    const after = updateProject(this.requireProject(id), patch, this.now());
+    await this.commit("Project updated", { projects: { put: [after] } });
     return after;
   }
 
-  /** Deletes a project and every task in it. The Inbox cannot be deleted. */
+  async renameProject(id: string, name: string): Promise<Project> {
+    return this.updateProject(id, { name });
+  }
+
+  /** Deletes a project with its sub-projects, sections and tasks. The Inbox stays. */
   async deleteProject(id: string): Promise<void> {
     const project = this.requireProject(id);
     if (project.inbox) {
       throw new Error("The Inbox cannot be deleted");
     }
-    const tasks = this.state.tasks.filter((task) => task.projectId === id);
-    await this.commit(
-      { deleteProjects: [id], deleteTasks: tasks.map((task) => task.id) },
-      { label: "Project deleted", change: { putProjects: [project], putTasks: tasks } }
-    );
+    const projects = new Set([id, ...subprojects(this.state.projects, id)]);
+    await this.commit("Project deleted", {
+      projects: { delete: [...projects] },
+      sections: {
+        delete: this.state.sections.filter((s) => projects.has(s.projectId)).map((s) => s.id),
+      },
+      tasks: {
+        delete: this.state.tasks.filter((t) => projects.has(t.projectId)).map((t) => t.id),
+      },
+    });
   }
+
+  // Sections
+
+  async addSection(projectId: string, name: string): Promise<Section> {
+    this.requireProject(projectId);
+    const siblings = this.state.sections.filter((section) => section.projectId === projectId);
+    const section = createSection(
+      { projectId, name, order: nextOrder(siblings) },
+      this.id(),
+      this.now()
+    );
+    await this.commit("Section added", { sections: { put: [section] } });
+    return section;
+  }
+
+  async renameSection(id: string, name: string): Promise<Section> {
+    const after = renameSection(this.requireSection(id), name, this.now());
+    await this.commit("Section renamed", { sections: { put: [after] } });
+    return after;
+  }
+
+  async reorderSection(id: string, order: number): Promise<void> {
+    const section = { ...this.requireSection(id), order, updatedAt: this.now() };
+    await this.commit("Section moved", { sections: { put: [section] } });
+  }
+
+  /** Deletes a section and the tasks in it. */
+  async deleteSection(id: string): Promise<void> {
+    this.requireSection(id);
+    await this.commit("Section deleted", {
+      sections: { delete: [id] },
+      tasks: { delete: this.state.tasks.filter((t) => t.sectionId === id).map((t) => t.id) },
+    });
+  }
+
+  // Labels
+
+  async addLabel(name: string, color?: string): Promise<Label> {
+    const label = createLabel(
+      { name, color, order: nextOrder(this.state.labels) },
+      this.id(),
+      this.now()
+    );
+    if (this.state.labels.some((other) => other.name.toLowerCase() === label.name.toLowerCase())) {
+      throw new Error(`A label named ${label.name} already exists`);
+    }
+    await this.commit("Label added", { labels: { put: [label] } });
+    return label;
+  }
+
+  async renameLabel(id: string, name: string): Promise<Label> {
+    const after = renameLabel(this.requireLabel(id), name, this.now());
+    if (
+      this.state.labels.some(
+        (other) => other.id !== id && other.name.toLowerCase() === after.name.toLowerCase()
+      )
+    ) {
+      throw new Error(`A label named ${after.name} already exists`);
+    }
+    await this.commit("Label renamed", { labels: { put: [after] } });
+    return after;
+  }
+
+  /** Gives a label another palette colour (empty for the default). */
+  async recolorLabel(id: string, color: string): Promise<Label> {
+    const after = recolorLabel(this.requireLabel(id), color, this.now());
+    await this.commit("Label updated", { labels: { put: [after] } });
+    return after;
+  }
+
+  /** Deletes a label and removes it from every task. */
+  async deleteLabel(id: string): Promise<void> {
+    this.requireLabel(id);
+    const now = this.now();
+    const tasks = this.state.tasks
+      .filter((task) => task.labels.includes(id))
+      .map((task) =>
+        updateTask(task, { labels: task.labels.filter((label) => label !== id) }, now)
+      );
+    await this.commit("Label deleted", { labels: { delete: [id] }, tasks: { put: tasks } });
+  }
+
+  // Undo and messages
 
   /** Takes back the latest action. */
   async undo(): Promise<void> {
@@ -213,7 +346,7 @@ export class Workspace {
       this.history.push(last);
       throw error;
     }
-    this.set({ undo: this.history.at(-1) ?? null });
+    this.set({ undo: null });
   }
 
   dismissError(): void {
@@ -240,7 +373,24 @@ export class Workspace {
     return project;
   }
 
-  private async commit(change: Change, undo: Undo): Promise<void> {
+  private requireSection(id: string): Section {
+    const section = this.section(id);
+    if (!section) {
+      throw new Error("This section no longer exists");
+    }
+    return section;
+  }
+
+  private requireLabel(id: string): Label {
+    const label = this.label(id);
+    if (!label) {
+      throw new Error("This label no longer exists");
+    }
+    return label;
+  }
+
+  private async commit(label: string, change: Change): Promise<void> {
+    const undo: Undo = { label, change: inverse(this.state, change) };
     await this.write(change);
     this.history.push(undo);
     if (this.history.length > UNDO_LIMIT) {
@@ -257,11 +407,7 @@ export class Workspace {
       await this.store.write(change);
     } catch (error) {
       log("error", "web.store.write.failed", { error: message(error) });
-      this.set({
-        projects: before.projects,
-        tasks: before.tasks,
-        error: `Could not save: ${message(error)}`,
-      });
+      this.set({ ...pick(before), error: `Could not save: ${message(error)}` });
       throw error;
     }
   }
@@ -274,22 +420,46 @@ export class Workspace {
   }
 }
 
-/** Applies a change to in-memory lists, keeping them sorted by `order`. */
-export function apply(
-  state: Pick<State, "projects" | "tasks">,
-  change: Change
-): Pick<State, "projects" | "tasks"> {
+function pick(state: State): Snapshot {
   return {
-    projects: merge(state.projects, change.putProjects, change.deleteProjects),
-    tasks: merge(state.tasks, change.putTasks, change.deleteTasks),
+    projects: state.projects,
+    sections: state.sections,
+    labels: state.labels,
+    tasks: state.tasks,
   };
 }
 
-function merge<T extends { id: string; order: number }>(
-  items: T[],
-  put?: T[],
-  remove?: string[]
-): T[] {
+/** The change that takes `change` back, given the state before it. */
+export function inverse(state: Snapshot, change: Change): Change {
+  const result: Change = {};
+  for (const kind of KINDS) {
+    const rows = change[kind] as Rows<Row> | undefined;
+    if (!rows) continue;
+    const current = new Map((state[kind] as Row[]).map((row) => [row.id, row]));
+    const put: Row[] = [];
+    const remove: string[] = [];
+    const touched = new Set([...(rows.put ?? []).map((row) => row.id), ...(rows.delete ?? [])]);
+    for (const id of touched) {
+      const before = current.get(id);
+      if (before) put.push(before);
+      else remove.push(id);
+    }
+    (result[kind] as Rows<Row>) = { put, delete: remove };
+  }
+  return result;
+}
+
+/** Applies a change to in-memory lists, keeping them sorted by `order`. */
+export function apply(state: Snapshot, change: Change): Snapshot {
+  const next = pick({ ...state, undo: null, error: null });
+  for (const kind of KINDS) {
+    const rows = change[kind] as Rows<Row> | undefined;
+    (next[kind] as Row[]) = merge(state[kind] as Row[], rows?.put, rows?.delete);
+  }
+  return next;
+}
+
+function merge<T extends Row>(items: T[], put?: T[], remove?: string[]): T[] {
   if (!put?.length && !remove?.length) {
     return items;
   }

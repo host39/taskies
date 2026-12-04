@@ -41,13 +41,21 @@ describe.each(implementations)("%s store", (_name, open) => {
   }
 
   test("starts empty", async () => {
-    expect(await (await store()).load()).toEqual({ projects: [], tasks: [] });
+    expect(await (await store()).load()).toEqual({
+      projects: [],
+      sections: [],
+      labels: [],
+      tasks: [],
+    });
   });
 
   test("writes, overwrites and deletes", async () => {
     const db = await store();
-    await db.write({ putProjects: [createInbox("inbox", 1)], putTasks: [task("a"), task("b")] });
-    await db.write({ putTasks: [task("a", "renamed")], deleteTasks: ["b"] });
+    await db.write({
+      projects: { put: [createInbox("inbox", 1)] },
+      tasks: { put: [task("a"), task("b")] },
+    });
+    await db.write({ tasks: { put: [task("a", "renamed")], delete: ["b"] } });
     const { projects, tasks } = await db.load();
     expect(projects.map((project) => project.id)).toEqual(["inbox"]);
     expect(tasks).toEqual([task("a", "renamed")]);
@@ -55,7 +63,7 @@ describe.each(implementations)("%s store", (_name, open) => {
 
   test("keeps nested values intact", async () => {
     const db = await store();
-    await db.write({ putTasks: [task("a")] });
+    await db.write({ tasks: { put: [task("a")] } });
     expect((await db.load()).tasks[0]?.due).toEqual({ date: "2026-12-04", time: null });
   });
 });
@@ -64,20 +72,48 @@ describe("IndexedDB store", () => {
   test("a failed write changes nothing", async () => {
     const db = await IndexedDbStore.open(`test-${++counter}`);
     opened.push(db);
-    await db.write({ putTasks: [task("a")] });
+    await db.write({ tasks: { put: [task("a")] } });
     // A task without an id violates the key path and aborts the whole transaction.
     const broken = { ...task("b"), id: undefined } as unknown as Task;
-    await expect(db.write({ putTasks: [task("a", "changed"), broken] })).rejects.toBeDefined();
+    await expect(
+      db.write({ tasks: { put: [task("a", "changed"), broken] } })
+    ).rejects.toBeDefined();
     expect((await db.load()).tasks).toEqual([task("a")]);
   });
 
   test("data survives closing and reopening", async () => {
     const name = `test-${++counter}`;
     const first = await IndexedDbStore.open(name);
-    await first.write({ putTasks: [task("a")] });
+    await first.write({ tasks: { put: [task("a")] } });
     first.close();
     const second = await IndexedDbStore.open(name);
     opened.push(second);
     expect((await second.load()).tasks).toEqual([task("a")]);
+  });
+});
+
+describe("IndexedDB migrations", () => {
+  test("version 1 data survives the upgrade to the current version", async () => {
+    const { openDB } = await import("idb");
+    const name = `test-${++counter}`;
+    // Build a version 1 database by hand, as the first release created it.
+    const v1 = await openDB(name, 1, {
+      upgrade(database) {
+        database.createObjectStore("projects", { keyPath: "id" }).createIndex("order", "order");
+        const tasks = database.createObjectStore("tasks", { keyPath: "id" });
+        tasks.createIndex("projectId", "projectId");
+        tasks.createIndex("dueDate", "due.date");
+        tasks.createIndex("completedAt", "completedAt");
+      },
+    });
+    await v1.put("tasks", task("old"));
+    v1.close();
+
+    const upgraded = await IndexedDbStore.open(name);
+    opened.push(upgraded);
+    const snapshot = await upgraded.load();
+    expect(snapshot.tasks.map((row) => row.id)).toEqual(["old"]);
+    expect(snapshot.labels).toEqual([]);
+    await upgraded.write({ labels: { put: [] }, sections: { put: [] } });
   });
 });

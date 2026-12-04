@@ -1,4 +1,5 @@
 import { Banner } from "@web/components/Banner/Banner";
+import { DragProvider } from "@web/components/Drag/DragProvider";
 import { QuickAddDialog } from "@web/components/QuickAdd/QuickAddDialog";
 import { type Defaults, message, type Ui, UiContext } from "@web/components/Shell/ui";
 import { useShortcuts } from "@web/components/Shell/useShortcuts";
@@ -46,6 +47,7 @@ export function Shell({ notices }: { notices: Notices }) {
   const today = useToday();
   const projectMatch = useMatch(path.project);
   const todayMatch = useMatch(path.today);
+  const labelMatch = useMatch(path.label);
   const [sidebar, setSidebar] = useState(wide);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [adding, setAdding] = useState<Defaults | null>(null);
@@ -82,9 +84,16 @@ export function Shell({ notices }: { notices: Notices }) {
   const quickAdd = useCallback(
     (defaults?: Defaults) => {
       const projectId = projectMatch?.params.id;
-      setAdding(defaults ?? { projectId, date: todayMatch ? today : undefined });
+      const label = labelMatch?.params.id;
+      setAdding(
+        defaults ?? {
+          projectId,
+          date: todayMatch ? today : undefined,
+          labels: label ? [label] : undefined,
+        }
+      );
     },
-    [projectMatch, todayMatch, today]
+    [projectMatch, todayMatch, labelMatch, today]
   );
 
   const ui = useMemo<Ui>(
@@ -130,50 +139,52 @@ export function Shell({ notices }: { notices: Notices }) {
 
   return (
     <UiContext.Provider value={ui}>
-      <div className="flex h-dvh overflow-hidden bg-canvas text-fg">
-        {sidebar && (
-          <button
-            type="button"
-            aria-label="Close sidebar"
-            tabIndex={-1}
-            className="fixed inset-0 z-30 bg-black/40 md:hidden"
-            onClick={() => setSidebar(false)}
-          />
-        )}
-        <aside
-          id="sidebar"
-          className={`fixed inset-y-0 left-0 z-40 w-72 border-r border-line bg-sidebar transition-transform duration-200 md:static md:z-auto md:transition-[margin] ${
-            sidebar ? "translate-x-0" : "-translate-x-full md:translate-x-0 md:-ml-72"
-          }`}
-          inert={!sidebar}
-        >
-          <Sidebar />
-        </aside>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar
-            sidebarOpen={sidebar}
-            onToggleSidebar={() => setSidebar((value) => !value)}
-            onQuickAdd={() => quickAdd()}
-            onHelp={() => setHelp(true)}
-          />
-          {memoryNotice && (
-            <Banner onDismiss={() => setMemoryNotice(false)}>
-              This browser does not let Taskies store data, so your tasks will be lost when you
-              close or reload this page.
-            </Banner>
+      <DragProvider>
+        <div className="flex h-dvh overflow-hidden bg-canvas text-fg">
+          {sidebar && (
+            <button
+              type="button"
+              aria-label="Close sidebar"
+              tabIndex={-1}
+              className="fixed inset-0 z-30 bg-black/40 md:hidden"
+              onClick={() => setSidebar(false)}
+            />
           )}
-          {persistNotice && (
-            <Banner onDismiss={dismissPersist}>
-              Your tasks are stored in this browser. Clearing site data for Taskies deletes them.
-            </Banner>
-          )}
-          <main className="min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-[800px] px-5 pb-32 md:px-10">
-              <Outlet />
-            </div>
-          </main>
+          <aside
+            id="sidebar"
+            className={`fixed inset-y-0 left-0 z-40 w-72 border-r border-line bg-sidebar transition-transform duration-200 md:static md:z-auto md:transition-[margin] ${
+              sidebar ? "translate-x-0" : "-translate-x-full md:translate-x-0 md:-ml-72"
+            }`}
+            inert={!sidebar}
+          >
+            <Sidebar />
+          </aside>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <TopBar
+              sidebarOpen={sidebar}
+              onToggleSidebar={() => setSidebar((value) => !value)}
+              onQuickAdd={() => quickAdd()}
+              onHelp={() => setHelp(true)}
+            />
+            {memoryNotice && (
+              <Banner onDismiss={() => setMemoryNotice(false)}>
+                This browser does not let Taskies store data, so your tasks will be lost when you
+                close or reload this page.
+              </Banner>
+            )}
+            {persistNotice && (
+              <Banner onDismiss={dismissPersist}>
+                Your tasks are stored in this browser. Clearing site data for Taskies deletes them.
+              </Banner>
+            )}
+            <main className="min-h-0 flex-1 overflow-y-auto">
+              <div className="mx-auto w-full max-w-[800px] px-5 pb-32 md:px-10">
+                <Outlet />
+              </div>
+            </main>
+          </div>
         </div>
-      </div>
+      </DragProvider>
       <TaskDetail taskId={taskId} onClose={() => setTaskId(null)} />
       <QuickAddDialog defaults={adding} onClose={() => setAdding(null)} />
       <ShortcutsDialog open={help} onClose={() => setHelp(false)} />

@@ -21,6 +21,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: "help", keys: ["?"], label: "Show keyboard shortcuts" },
 ];
 
+/** Keys on a focused task row (`components/TaskRow`), listed in the help dialog. */
+export const ROW_SHORTCUTS: readonly { keys: string[]; label: string }[] = [
+  { keys: ["Ctrl+]"], label: "Make subtask of the task above" },
+  { keys: ["Ctrl+["], label: "Move out of parent" },
+  { keys: ["Space"], label: "Pick up or drop a dragged row (on its handle)" },
+];
+
 /** The part of a key press a shortcut reads. */
 export type KeyPress = Pick<
   KeyboardEvent,

@@ -3,8 +3,8 @@
 
 import { createContext, useContext } from "react";
 
-/** What a new task starts with: its project and due date (`YYYY-MM-DD`). */
-export type Defaults = { projectId?: string; date?: string };
+/** What a new task starts with: its project, section, due date (`YYYY-MM-DD`), and labels. */
+export type Defaults = { projectId?: string; sectionId?: string; date?: string; labels?: string[] };
 
 export type Ui = {
   /** The local date, `YYYY-MM-DD`; changes at midnight. */

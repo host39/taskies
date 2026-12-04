@@ -30,3 +30,23 @@ describe("domain in WebAssembly", () => {
     ).toThrow("title: must not be empty");
   });
 });
+
+describe("optional inputs", () => {
+  test("undefined fields count as missing", () => {
+    const task = createTask(
+      {
+        projectId: "inbox",
+        title: "Task",
+        notes: "",
+        due: null,
+        order: 0,
+        labels: undefined,
+        priority: undefined,
+      },
+      "t1",
+      1
+    );
+    expect(task.labels).toEqual([]);
+    expect(task.priority).toBe(4);
+  });
+});

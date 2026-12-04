@@ -5,6 +5,14 @@
  */
 export type Project = { id: string, name: string, 
 /**
+ * Parent project for a sub-project.
+ */
+parentId: string | null, 
+/**
+ * A colour name from the app palette (for example `red`, `blue`); empty for the default.
+ */
+color: string, 
+/**
  * True for the one project new tasks go to when no other is chosen. It cannot be deleted.
  */
 inbox: boolean, 

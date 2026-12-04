@@ -4,4 +4,8 @@ import type { Due } from "./Due";
 /**
  * What a user enters to create a task.
  */
-export type NewTask = { projectId: string, title: string, notes: string, due: Due | null, order: number, };
+export type NewTask = { projectId: string, sectionId?: string, parentId?: string, title: string, notes: string, due: Due | null, 
+/**
+ * 1 (highest) to 4 (none); absent means 4.
+ */
+priority?: number, labels?: Array<string>, order: number, };
