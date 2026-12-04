@@ -54,7 +54,7 @@ pub async fn sync(
         error.details = Some([("limit".to_owned(), MAX_PUSH.into())].into());
         return Err(HttpError::Status {
             status: StatusCode::PAYLOAD_TOO_LARGE,
-            body: error,
+            body: Box::new(error),
         });
     }
     let push = body.push.into_iter().map(to_change).collect();

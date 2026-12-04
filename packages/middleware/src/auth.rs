@@ -26,7 +26,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Caller {
         // Answers `500` (and logs `rsauth.guard.missing`) on a route without the guard in front.
         let user = AuthUser::from_request_parts(parts, state)
             .await
-            .map_err(HttpError::Auth)?;
+            .map_err(|error| HttpError::Auth(Box::new(error)))?;
         Ok(Self {
             user_id: user.user_id.as_uuid(),
         })
@@ -35,6 +35,6 @@ impl<S: Send + Sync> FromRequestParts<S> for Caller {
 
 impl From<AuthError> for HttpError {
     fn from(error: AuthError) -> Self {
-        Self::Auth(rsauth::HttpError::from(error))
+        Self::Auth(Box::new(rsauth::HttpError::from(error)))
     }
 }
