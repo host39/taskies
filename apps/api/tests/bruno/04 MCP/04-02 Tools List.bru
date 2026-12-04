@@ -1,0 +1,31 @@
+meta {
+  name: 04-02 Tools List
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/mcp
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+  Accept: application/json, text/event-stream
+}
+
+body:json {
+  { "jsonrpc": "2.0", "id": 2, "method": "tools/list" }
+}
+
+assert {
+  res.status: eq 200
+  res.body.result.tools: isArray
+}
+
+docs {
+  **Endpoint:** `POST /api/mcp` (MCP Streamable HTTP, JSON-RPC)
+
+  **This test verifies:** tools/list returns every tool with its input schema.
+}

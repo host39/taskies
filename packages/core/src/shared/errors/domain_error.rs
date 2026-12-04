@@ -167,6 +167,18 @@ impl DomainError {
     }
 }
 
+/// A task rule that rejected an input becomes a validation error with the same message.
+impl From<taskies_domain::DomainError> for DomainError {
+    fn from(error: taskies_domain::DomainError) -> Self {
+        match error {
+            taskies_domain::DomainError::Invalid { field, message } => {
+                Self::validation(format!("{field}: {message}.")).with_field(field)
+            }
+            other => Self::validation(other.to_string()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

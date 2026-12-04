@@ -103,6 +103,10 @@ Errors use the API's error envelope: `400` for a malformed body, `401` without a
 | `GET /api/v1/sync/status` | Highest `seq` and record counts per kind, for the settings page |
 | `DELETE /api/v1/records` | Delete all of the caller's records (with `{ "confirm": true }`), used when an account is reset |
 
+### MCP
+
+The server also exposes the records to AI clients as MCP tools at `POST /api/mcp` ([mcp.md](./mcp.md)). The tools write through the same path as `POST /api/v1/sync`, so every change gets a `seq` and reaches the devices.
+
 ## CalDAV
 
 A CalDAV account maps each task calendar (a collection with `VTODO` in `supported-calendar-component-set`) to one Taskies project, and each `VTODO` resource to one task. The mapping and the protocol pieces are pure Rust in `packages/caldav` (crate `taskies-caldav`): iCalendar parse and print, the WebDAV XML bodies, and the sync plan. The web app reaches it through `@taskies/wasm` and does the HTTP itself with `fetch`.

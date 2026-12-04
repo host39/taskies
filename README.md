@@ -42,7 +42,7 @@ make dev            # Postgres, API on :3000 + web on :4000
 
 Open <http://localhost:4000>; the home page calls the API's `/health` endpoint and shows its status. The OpenAPI document is at <http://localhost:3000/doc> and Swagger UI at <http://localhost:3000/ui>.
 
-The API signs in with [rsauth](https://github.com/host39/rsauth) passwords. Locally, the first account registers with the setup token from `apps/api/.env.local` (`AUTH_SETUP_TOKEN`); later sign-ups are open there. See [docs/env.md](./docs/env.md#authentication) and [docs/sync.md](./docs/sync.md).
+The API signs in with [rsauth](https://github.com/host39/rsauth) passwords. Locally, the first account registers with the setup token from `apps/api/.env.local` (`AUTH_SETUP_TOKEN`); later sign-ups are open there. See [docs/env.md](./docs/env.md#authentication) and [docs/sync.md](./docs/sync.md). AI clients connect to the MCP endpoint described in [docs/mcp.md](./docs/mcp.md).
 
 For a single app:
 

@@ -1,0 +1,25 @@
+meta {
+  name: 04-00 Without Token
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/mcp
+  body: json
+  auth: none
+}
+
+body:json {
+  { "jsonrpc": "2.0", "id": 1, "method": "ping" }
+}
+
+assert {
+  res.status: eq 401
+}
+
+docs {
+  **Endpoint:** `POST /api/mcp` (MCP Streamable HTTP, JSON-RPC)
+
+  **This test verifies:** the MCP endpoint is behind the rsauth guard.
+}

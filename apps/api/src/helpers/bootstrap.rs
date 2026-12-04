@@ -11,6 +11,7 @@ use taskies_database::{DbPool, Env, SqlxRecordRepository};
 use taskies_logger::LoggerOptions;
 
 use crate::config::AppConfig;
+use crate::helpers::system::{RandomIds, SystemClock};
 use crate::{AppDependencies, create_app};
 
 /// How often expired sessions and stale sign-in failures are purged.
@@ -46,6 +47,8 @@ impl ApiContext {
             db: db.clone(),
             auth: auth.clone(),
             records: Arc::new(SqlxRecordRepository::new(db.clone())),
+            clock: Arc::new(SystemClock),
+            ids: Arc::new(RandomIds),
         });
 
         Ok(Self {

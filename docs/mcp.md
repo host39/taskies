@@ -1,0 +1,86 @@
+# MCP
+
+Issue #13. The Taskies API serves a remote MCP endpoint, so an AI client such as Claude can read and manage a user's tasks. This is the server part: the desktop MCP (for data the server cannot see) and OAuth come later.
+
+## Endpoint
+
+| Item | Value |
+| --- | --- |
+| URL | `POST /api/mcp` (for example `https://tasks.example.com/api/mcp`) |
+| Transport | MCP Streamable HTTP, one JSON-RPC message per POST, answered with one JSON object |
+| Protocol versions | `2025-11-25`, `2025-06-18`, `2025-03-26` (negotiated in `initialize`) |
+| Auth | `Authorization: Bearer <rsauth session token>` |
+| Other methods | `405`: there is no GET stream and no session, so a request never depends on an earlier one |
+
+Notifications (`notifications/initialized`) get `202`. The endpoint answers `initialize`, `ping`, `tools/list` and `tools/call`. The `2026-07-28` revision of the spec drops the `initialize` handshake; clients that speak it fall back to the earlier flow when the server does not know the revision.
+
+The endpoint is in `apps/api/src/routes/mcp.rs` and only speaks JSON-RPC. The tools live in `taskies-core` (`domains/mcp`), so the desktop MCP and the in-app AI helper (#14) can reuse them. Every tool reads the caller's records through the `RecordRepository` port and writes through `SyncService`, so each change gets a `seq` and reaches every device on its next sync. Tools never reach another user's records.
+
+## Connecting a Client
+
+1. Get a session token: `POST /api/auth/login` with the username and password returns `data.token`.
+2. Add the server to the client with that token as a bearer header.
+
+Claude Code:
+
+```sh
+claude mcp add --transport http taskies https://tasks.example.com/api/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+Any client that takes a JSON config (the field names differ a little between clients):
+
+```json
+{
+  "mcpServers": {
+    "taskies": {
+      "type": "http",
+      "url": "https://tasks.example.com/api/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+A quick check with curl:
+
+```sh
+curl -s https://tasks.example.com/api/mcp \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+A token is a normal rsauth session: it expires with the session and signing out revokes it, so treat it like a password. Connectors that only offer OAuth (Claude.ai and ChatGPT custom connectors) cannot connect yet.
+
+## OAuth
+
+MCP's authorization flow (OAuth 2.1 with discovery and dynamic client registration) needs an authorization server. rsauth has none, and rsauth is used as it is for now, so the endpoint takes bearer tokens only. OAuth for MCP needs changes in rsauth and is deferred until rsauth gets them.
+
+## Tools
+
+Dates are `YYYY-MM-DD`, optionally with a time (`YYYY-MM-DDTHH:MM`). The server has no user time zone, so tools that depend on "today" take `utcOffsetMinutes` (default 0, UTC). Results carry a readable text and `structuredContent` (JSON). A failed rule (an invalid date, an unknown id) comes back as a result with `isError: true` and a human-readable message; an unknown tool or a malformed request is a JSON-RPC error.
+
+| Tool | Does |
+| --- | --- |
+| `list_projects` | Projects with their sections |
+| `list_labels` | Labels |
+| `search_tasks` | `query` (the [filter language](./filters.md)) and/or `text` (words in title, notes, labels), `limit` |
+| `get_task` | One task with its subtasks, project and label names |
+| `add_task` | `text` with quick-add syntax, plus `notes`, `projectId`, `sectionId`, `parentId`, `due`, `priority`, `labels` |
+| `update_task` | Any field; `null` clears `due`, `start`, `estimateMinutes`, `recurrence`; moving with `projectId`, `sectionId`, `parentId` |
+| `complete_task` | Domain completion; `forever` ends a repeating task |
+| `reopen_task` | Reopens a task and its completed parents |
+| `delete_task` | Deletes a task and its subtasks |
+| `get_today` | Open tasks due today or earlier |
+| `get_upcoming` | Open tasks due in the next `days` days (default 7) |
+| `get_overdue` | Open tasks due before today |
+
+Rules the tools follow:
+
+- **Defaults.** `add_task` resolves the new task with `taskies_domain::defaults::resolve`: typed fields, then quick-add syntax, then project defaults, then the user's global defaults (the synced `settings` record), then the app's own ([defaults](./defaults.md)). A label that does not exist yet is created. An account that has no Inbox yet gets one (id `inbox`, as the apps use).
+- **Recurring tasks.** `complete_task` moves a repeating task to its next date and keeps it open; it is never deleted, copied or crossed out ([recurrence](./recurrence.md)). Repeats after completion count from the day in the caller's `utcOffsetMinutes`.
+- **Conflicts.** Writes use the `seq` read a moment earlier as `base`; if a device changed the record in between, the later change wins as in [sync](./sync.md).
+
+## Not Yet
+
+Sections, projects and labels cannot be created or changed, and reminders, time entries and saved filters have no tools. Resources (today, upcoming), scopes (read-only tokens), a confirmation setting for deletes and an action log from the issue are still open. Servers that have E2EE turned on cannot be read by this endpoint, by design.

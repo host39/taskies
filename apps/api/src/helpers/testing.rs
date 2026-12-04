@@ -11,7 +11,7 @@ use http_body_util::BodyExt;
 use rsauth::testing::Fakes;
 use rsauth::{AuthConfig, RsAuth};
 use serde_json::{Value, json};
-use taskies_core::testing::MemoryRecords;
+use taskies_core::testing::{CountingIds, FixedClock, MemoryRecords};
 use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
 use tower::ServiceExt;
@@ -65,6 +65,8 @@ pub async fn app_with(config: AppConfig) -> Router {
         db,
         auth: auth().await,
         records: Arc::new(MemoryRecords::default()),
+        clock: Arc::new(FixedClock::new(1_796_378_400_000)),
+        ids: Arc::new(CountingIds::default()),
     })
 }
 

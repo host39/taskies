@@ -155,6 +155,47 @@ impl SyncService {
         })
     }
 
+    /// Every live record of the user (deletions left out), read in one transaction.
+    pub async fn load(&self, user: Uuid) -> DomainResult<Vec<Record>> {
+        let mut transaction = self.records.begin(user).await?;
+        let mut all = Vec::new();
+        let mut after = 0;
+        loop {
+            let page = transaction.pull(after, &[], PULL_LIMIT).await?;
+            let last = page.last().map(|record| record.seq);
+            let full = page.len() >= PULL_LIMIT;
+            all.extend(page.into_iter().filter(|record| record.data.is_some()));
+            match last {
+                Some(seq) if full => after = seq,
+                _ => break,
+            }
+        }
+        transaction.commit().await?;
+        Ok(all)
+    }
+
+    /// Writes changes through the sync path, so each gets a `seq` and reaches every device. A
+    /// change that fails a rule, or that lost a conflict, fails the whole call with a message the
+    /// caller can show; changes accepted before it stay written.
+    pub async fn write(&self, user: Uuid, changes: Vec<Change>) -> DomainResult<Vec<Accepted>> {
+        // A cursor past every seq pulls nothing back.
+        let synced = self.sync(user, i64::MAX, changes).await?;
+        if let Some(rejected) = synced.rejected.first() {
+            let message = match rejected.reason {
+                Reason::Conflict => format!(
+                    "The {} '{}' was changed somewhere else at the same time. Read it again and retry.",
+                    rejected.kind, rejected.id
+                ),
+                Reason::Invalid => rejected
+                    .message
+                    .clone()
+                    .unwrap_or_else(|| "The change is invalid.".to_owned()),
+            };
+            return Err(DomainError::validation(message));
+        }
+        Ok(synced.accepted)
+    }
+
     pub async fn status(&self, user: Uuid) -> DomainResult<Status> {
         self.records.status(user).await
     }
@@ -409,6 +450,38 @@ mod tests {
         assert!(!second.more);
         assert_eq!(second.pull.len(), 501);
         assert_eq!(second.cursor, 1501);
+    }
+
+    #[tokio::test]
+    async fn load_reads_every_live_record_across_pages() {
+        let (service, _) = service();
+        for batch in 0..3 {
+            let push = (0..MAX_PUSH)
+                .map(|index| {
+                    let id = format!("l{batch}-{index}");
+                    change("labels", &id, Some(label(&id, "x")), 1)
+                })
+                .collect();
+            service.sync(user(), 0, push).await.expect("pushed");
+        }
+        let gone = Change {
+            base: Some(1),
+            ..change("labels", "l0-0", None, 5)
+        };
+        service.sync(user(), 0, vec![gone]).await.expect("deleted");
+        assert_eq!(service.load(user()).await.expect("loaded").len(), 1499);
+    }
+
+    #[tokio::test]
+    async fn write_fails_with_the_reason_of_a_rejected_change() {
+        let (service, _) = service();
+        let invalid = change("labels", "l1", Some(label("other", "x")), 1);
+        let error = service
+            .write(user(), vec![invalid])
+            .await
+            .expect_err("invalid");
+        assert_eq!(error.code(), "VALIDATION_ERROR");
+        assert!(error.to_string().contains("data.id"), "{error}");
     }
 
     #[tokio::test]
