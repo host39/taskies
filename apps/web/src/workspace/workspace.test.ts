@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
 import { MemoryStore } from "@web/store/memory";
 import type { Change } from "@web/store/types";
 import { loadTestDomain } from "@web/testing/domain";
-import { localDate } from "@web/views/dates";
+import { addDays, localDate } from "@web/views/dates";
 import { INBOX, Workspace } from "@web/workspace/workspace";
 
 beforeAll(loadTestDomain);
@@ -238,5 +238,113 @@ describe("Workspace recurring tasks", () => {
     expect(after?.completedAt).not.toBeNull();
     expect(after?.recurrence ?? null).toBeNull();
     expect(after?.due?.date).toBe("2026-12-04");
+  });
+});
+
+describe("Workspace task defaults", () => {
+  const today = () => localDate(new Date(clock));
+
+  test("new tasks start from the global defaults; changing them leaves old tasks alone", async () => {
+    const before = await workspace.addTask({ title: "Before" });
+    expect(before.due).toBeNull();
+    await workspace.setDefaults({
+      due: { kind: "tomorrow" },
+      dueTime: { kind: "at", time: "09:00:00" },
+      priority: 2,
+    });
+    const day = addDays(today(), 1);
+    const task = await workspace.addTask({ title: "After" });
+    expect(task.due).toEqual({ date: day, time: "09:00:00" });
+    expect(task.priority).toBe(2);
+    expect(workspace.task(before.id)?.due).toBeNull();
+    expect((await store.load()).settings[0]?.defaults.priority).toBe(2);
+
+    await workspace.resetDefaults();
+    expect((await workspace.addTask({ title: "Reset" })).due).toBeNull();
+  });
+
+  test("project defaults override the global ones, and typed values override both", async () => {
+    await workspace.setDefaults({ priority: 3, due: { kind: "today" } });
+    const project = await workspace.addProject("Work");
+    const office = await workspace.addLabel("office");
+    await workspace.setProjectDefaults(project.id, {
+      priority: 1,
+      labels: [office.id],
+      due: { kind: "none" },
+    });
+    const task = await workspace.addTask(
+      { title: "Report" },
+      { context: { projectId: project.id } }
+    );
+    expect(task.projectId).toBe(project.id);
+    expect(task.priority).toBe(1);
+    expect(task.labels).toEqual([office.id]);
+    expect(task.due).toBeNull();
+
+    const typed = await workspace.addTask(
+      { title: "Urgent", priority: 4, due: { date: "2026-12-24", time: null } },
+      { context: { projectId: project.id } }
+    );
+    expect(typed.priority).toBe(4);
+    expect(typed.due).toEqual({ date: "2026-12-24", time: null });
+
+    await workspace.setProjectDefaults(project.id, null);
+    expect(workspace.project(project.id)?.defaults ?? null).toBeNull();
+  });
+
+  test("context and quick-add syntax fill in what was not typed", async () => {
+    const errands = await workspace.addLabel("errands");
+    const task = await workspace.addTask(
+      { title: "Buy stamps" },
+      {
+        context: { date: "2026-12-09", labels: [errands.id] },
+        parsed: { priority: 1, due: { date: "2026-12-10", time: "17:00:00" } },
+      }
+    );
+    expect(task.due).toEqual({ date: "2026-12-10", time: "17:00:00" });
+    expect(task.priority).toBe(1);
+    expect(task.labels).toEqual([errands.id]);
+  });
+
+  test("new labels from the title are created in the same undo step", async () => {
+    const existing = await workspace.addLabel("Bills");
+    const task = await workspace.addTask(
+      { title: "Pay rent" },
+      { newLabels: ["home", "bills", "Home"] }
+    );
+    const labels = workspace.getState().labels;
+    const home = labels.find((label) => label.name === "home");
+    expect(labels).toHaveLength(2);
+    expect(task.labels).toEqual([home?.id, existing.id]);
+
+    await workspace.undo();
+    expect(workspace.getState().labels.map((label) => label.name)).toEqual(["Bills"]);
+    expect(workspace.task(task.id)).toBeUndefined();
+  });
+
+  test("a default repeat gives the task a due date", async () => {
+    await workspace.setDefaults({
+      recurrence: { kind: "every", recurrence: { rule: "FREQ=DAILY", fromCompletion: false } },
+    });
+    const task = await workspace.addTask({ title: "Journal" });
+    expect(task.recurrence?.rule).toBe("FREQ=DAILY");
+    expect(task.due?.date).toBe(today());
+    const plain = await workspace.addTask({ title: "Once", recurrence: null });
+    expect(plain.recurrence ?? null).toBeNull();
+  });
+
+  test("subtasks stay with their parent whatever the defaults say", async () => {
+    const project = await workspace.addProject("Garden");
+    await workspace.setDefaults({ projectId: project.id });
+    const parent = await workspace.addTask({ title: "Plan" }, { context: { projectId: INBOX } });
+    const child = await workspace.addTask({ title: "Seeds", parentId: parent.id });
+    expect(parent.projectId).toBe(INBOX);
+    expect(child.projectId).toBe(INBOX);
+    expect(child.parentId).toBe(parent.id);
+  });
+
+  test("invalid defaults are rejected and nothing is saved", async () => {
+    await expect(workspace.setDefaults({ priority: 9 })).rejects.toThrow("priority");
+    expect(workspace.settings().defaults).toEqual({});
   });
 });

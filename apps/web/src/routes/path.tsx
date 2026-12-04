@@ -10,6 +10,7 @@ const path = {
   completed: "/completed",
   all: "/all",
   noDate: "/no-date",
+  settings: "/settings",
   notFound: "*",
 };
 

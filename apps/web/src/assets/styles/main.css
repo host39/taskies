@@ -204,6 +204,16 @@ body {
     @apply inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-canvas px-2 text-xs text-fg transition-colors hover:bg-hover;
   }
 
+  /* A recognised quick-add token in the task name; a click keeps it as text. */
+  .quick-token {
+    @apply pointer-events-auto cursor-pointer rounded-sm bg-accent/15 text-accent-text hover:bg-accent/25;
+  }
+
+  /* A small text button in a page or section header. */
+  .header-button {
+    @apply inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50;
+  }
+
   /* The grip that drags a row; it shows on hover or keyboard focus. */
   .drag-handle {
     @apply inline-flex h-6 w-5 cursor-grab items-center justify-center rounded text-faint opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100;

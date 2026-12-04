@@ -3,7 +3,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeAll, describe, expect, test } from "@rstest/core";
 import { createInbox, createTask, type Task } from "@taskies/wasm";
-import { IndexedDbStore } from "@web/store/indexeddb";
+import { IndexedDbStore, VERSION } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
 import { emptySnapshot, type Store } from "@web/store/types";
 import { loadTestDomain } from "@web/testing/domain";
@@ -110,5 +110,43 @@ describe("IndexedDB migrations", () => {
     expect(snapshot.tasks.map((row) => row.id)).toEqual(["old"]);
     expect(snapshot.labels).toEqual([]);
     await upgraded.write({ labels: { put: [] }, sections: { put: [] } });
+  });
+
+  test("version 3 data gains the settings store in version 4", async () => {
+    const { openDB } = await import("idb");
+    const name = `test-${++counter}`;
+    // Build a version 3 database by hand, as the third release left it.
+    const v3 = await openDB(name, 3, {
+      upgrade(database) {
+        database.createObjectStore("projects", { keyPath: "id" }).createIndex("order", "order");
+        const tasks = database.createObjectStore("tasks", { keyPath: "id" });
+        tasks.createIndex("projectId", "projectId");
+        tasks.createIndex("dueDate", "due.date");
+        tasks.createIndex("completedAt", "completedAt");
+        tasks.createIndex("parentId", "parentId");
+        database
+          .createObjectStore("sections", { keyPath: "id" })
+          .createIndex("projectId", "projectId");
+        database.createObjectStore("labels", { keyPath: "id" }).createIndex("name", "name");
+        database.createObjectStore("filters", { keyPath: "id" }).createIndex("order", "order");
+        database.createObjectStore("views", { keyPath: "id" });
+      },
+    });
+    await v3.put("tasks", task("old"));
+    await v3.put("projects", createInbox("inbox", 1));
+    v3.close();
+
+    const upgraded = await IndexedDbStore.open(name);
+    opened.push(upgraded);
+    expect(VERSION).toBe(4);
+    let snapshot = await upgraded.load();
+    expect(snapshot.tasks.map((row) => row.id)).toEqual(["old"]);
+    expect(snapshot.settings).toEqual([]);
+    const settings = { id: "settings", order: 0, defaults: { priority: 2 } };
+    await upgraded.write({ settings: { put: [settings] } });
+    snapshot = await upgraded.load();
+    expect(snapshot.settings).toEqual([settings]);
+    // Older project rows load without defaults.
+    expect(snapshot.projects[0]?.defaults ?? null).toBeNull();
   });
 });
