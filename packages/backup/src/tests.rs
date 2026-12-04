@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use jiff::civil::{date, time};
 use serde_json::json;
 use taskies_domain::{
-    Due, Label, Project, Recurrence, SavedFilter, Section, Task, Timestamp, ViewOptions,
+    Due, Label, Project, Recurrence, ReminderMode, SavedFilter, Section, Task, Timestamp,
+    ViewOptions,
 };
 
 use crate::archive::{self, Entry};
@@ -25,6 +26,7 @@ fn project(id: &str, name: &str, parent: Option<&str>) -> Project {
         parent_id: parent.map(str::to_owned),
         color: String::new(),
         inbox: false,
+        defaults: None,
         order: 1.0,
         created_at: NOW,
         updated_at: NOW,
@@ -44,6 +46,8 @@ fn task(id: &str, project: &str, title: &str) -> Task {
         recurrence: None,
         priority: 4,
         labels: Vec::new(),
+        reminders: Vec::new(),
+        reminder_mode: ReminderMode::default(),
         completed_at: None,
         order: 1.0,
         created_at: NOW,
