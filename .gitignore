@@ -34,3 +34,6 @@ Thumbs.db
 
 # Python (hook scripts)
 __pycache__/
+
+# wasm-bindgen output (packages/wasm/scripts/build.sh)
+packages/wasm/pkg

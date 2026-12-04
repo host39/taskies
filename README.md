@@ -17,13 +17,15 @@
 
 </div>
 
-A monorepo starter for full-stack projects: a Rust (axum) API and a React web app on top of shared packages that follow a clean / domain-driven architecture. It ships with health-check endpoints only: a clean starting point rather than a specific product.
+Taskies is a task manager in the spirit of [Todoist](https://todoist.com) and [Tasks.org](https://tasks.org) that runs in the browser, on Linux, Windows and macOS, and on Android and iOS. It works fully offline with no account, and can sync through its own self-hosted server.
+
+The task rules live once in Rust (`packages/domain`): the web app runs them as WebAssembly, and the desktop and mobile apps (Tauri 2 around the same React UI) and the server run them natively. The roadmap is in [TASKS.md](./TASKS.md), and the stack is recorded in [ADR 005](./docs/adr/005-cross-platform-stack.md).
 
 ---
 
 ## Prerequisites
 
-- Rust stable (see `rust-toolchain.toml`; rustup installs it on first build)
+- Rust stable (see `rust-toolchain.toml`; rustup installs it on first build), plus the `wasm32-unknown-unknown` target and the matching `wasm-bindgen` CLI: `make tools` installs both
 - Node.js 22 (see `.nvmrc`) and pnpm 10
 - Docker (for the local Postgres database)
 - Make (optional, recommended)
@@ -53,7 +55,9 @@ make dev-web        # web only on :4000
 
 | Command | Description |
 | --- | --- |
-| `make install` | Install pnpm and Cargo dependencies |
+| `make tools` | Install the wasm32 target and the matching `wasm-bindgen` CLI (once) |
+| `make install` | Install pnpm and Cargo dependencies, then build the domain to WebAssembly |
+| `make wasm` | Rebuild the domain to WebAssembly (`packages/wasm/pkg`) after changing `packages/domain` |
 | `make update` | Update dependencies within semver ranges |
 | `make update-latest` | Update pnpm dependencies to latest stable; bump Cargo versions in `Cargo.toml` by hand |
 | `make setup` | Install, copy env, start DB, migrate, seed |
@@ -63,7 +67,7 @@ make dev-web        # web only on :4000
 | `make migrate` | Apply migrations + readonly grants |
 | `make seed` | Apply local SQL seed files |
 | `make migrations` | Scaffold a migration pair (`name=create_widgets`) |
-| `make contracts` | Regenerate TypeScript bindings from the Rust contracts |
+| `make contracts` | Regenerate TypeScript bindings from the Rust contracts and the domain types |
 | `pnpm db:stop` / `pnpm db:reset` | Stop or reset the Postgres container |
 | `make test` | Rust and TypeScript unit tests |
 | `make test-db` | Tests that need Postgres |
@@ -81,34 +85,15 @@ After `make update` or `make update-latest`, run `make check` to catch breaking 
 
 ---
 
-## Bootstrapping a New Project
-
-Use the bootstrap script to copy the template into a new repository with your own names:
-
-```bash
-node scripts/create-project.mjs ../my-app \
-  --name my-app \
-  --title "My App"
-```
-
-This copies everything (excluding `target`, `node_modules`, `.git`, and build output) and rewrites:
-
-- `@taskies/` npm scope -> `@my-app/` (or `--scope`)
-- `taskies-` crate names -> `my-app-` and `taskies_` crate paths -> `my_app_`
-- `taskies` database and package name -> `my_app`
-- `Taskies` display name -> the `--title` value
-
-Pass `--skip-git-init` to keep your own git setup.
-
----
-
 ## Package Map
 
 | Path | Package | Responsibility |
 | --- | --- | --- |
 | `apps/api` | `taskies-api` | axum HTTP adapter; composition root, OpenAPI routes, server and Lambda entrypoints |
-| `apps/web` | `@taskies/web` | Rsbuild + React Router SPA (minimal placeholder) |
-| `packages/core` | `taskies-core` | Domain entities, services, ports, shared errors and types |
+| `apps/web` | `@taskies/web` | Rsbuild + React Router SPA: the Taskies UI for the browser and for every Tauri app |
+| `packages/domain` | `taskies-domain` | Shared task rules (tasks, projects, and later recurrence, filters, defaults): pure Rust, no IO, also builds for WebAssembly |
+| `packages/wasm` | `taskies-wasm` + `@taskies/wasm` | wasm-bindgen bindings to the domain, and the typed TypeScript entry point the web app imports |
+| `packages/core` | `taskies-core` | Server services, ports, shared errors and types |
 | `packages/database` | `taskies-database` | Postgres pool, env, migrations, seed, sqlx repositories |
 | `packages/middleware` | `taskies-middleware` | CORS, auth, error handler, request id, request logger |
 | `packages/logger` | `taskies-logger` | tracing subscriber (readable locally, JSON elsewhere) |
@@ -140,5 +125,3 @@ See [docs/env.md](./docs/env.md) for the full reference. `make setup` copies `ap
 ## License
 
 [PolyForm Noncommercial License 1.0.0](./LICENSE.md). Noncommercial use, changes, and redistribution are allowed as long as the license terms and the `Required Notice` line travel with the code. Commercial use needs a separate license from the copyright holder.
-
-Projects created with `scripts/create-project.mjs` copy this `LICENSE`; replace it if a new project needs different terms.

@@ -1,63 +1,60 @@
-import { fetchHealth } from "@web/api/routes/health";
+import type { Task } from "@taskies/wasm";
 import { PageTitle } from "@web/components/Layout/PageTitle";
-import { API_URL } from "@web/config";
-import { useEffect, useState } from "react";
+import { addTask, toggleTask } from "@web/tasks/list";
+import { type FormEvent, useState } from "react";
 
 const HomePage = () => {
-  const [status, setStatus] = useState("checking...");
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [title, setTitle] = useState("");
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    fetchHealth()
-      .then((data) => {
-        if (!cancelled) {
-          setStatus(data.status);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setStatus("unreachable");
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const isHealthy = status === "healthy";
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    try {
+      setTasks(addTask(tasks, title, crypto.randomUUID(), Date.now()));
+      setTitle("");
+      setError(null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
 
   return (
-    <div className="flex min-h-[calc(100vh-4rem)] flex-col items-center justify-center gap-6 p-8">
-      <PageTitle />
-      <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-8 shadow-sm">
-        <h1 className="text-2xl font-bold">Taskies</h1>
-        <p className="mt-2 text-sm text-gray-600">
-          A starter with a Rust (axum) API and a React web app.
+    <div className="mx-auto max-w-xl p-8">
+      <PageTitle page="Inbox" />
+      <h1 className="text-2xl font-bold">Inbox</h1>
+      <form onSubmit={submit} className="mt-6 flex gap-2">
+        <input
+          aria-label="Task name"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="Add a task"
+          className="flex-1 rounded-md border border-gray-300 bg-white px-3 py-2"
+        />
+        <button type="submit" className="rounded-md bg-red-600 px-4 py-2 font-medium text-white">
+          Add
+        </button>
+      </form>
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-red-700">
+          {error}
         </p>
-
-        <div className="mt-6 flex items-center justify-between rounded-lg bg-gray-50 px-4 py-3">
-          <span className="text-sm font-medium text-gray-700">API health</span>
-          <span
-            className={`inline-flex items-center gap-2 text-sm font-semibold ${
-              isHealthy ? "text-emerald-600" : "text-amber-600"
-            }`}
-          >
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${
-                isHealthy ? "bg-emerald-500" : "bg-amber-500"
-              }`}
-              aria-hidden
+      )}
+      <ul className="mt-6 divide-y divide-gray-200">
+        {tasks.map((task) => (
+          <li key={task.id} className="flex items-center gap-3 py-2">
+            <input
+              type="checkbox"
+              aria-label={`Complete ${task.title}`}
+              checked={task.completedAt !== null}
+              onChange={() => setTasks(toggleTask(tasks, task.id, Date.now()))}
             />
-            {status}
-          </span>
-        </div>
-
-        <p className="mt-4 text-xs text-gray-500">
-          Fetched from <code>{API_URL}/health</code>
-        </p>
-      </div>
+            <span className={task.completedAt === null ? "" : "text-gray-400 line-through"}>
+              {task.title}
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 };

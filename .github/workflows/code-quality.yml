@@ -5,7 +5,7 @@ name: Code quality
 on:
   pull_request:
   push:
-    branches: ["main"]
+    branches: ["main", "ccr-60b76a63-1np6q6"]
   workflow_dispatch:
 
 concurrency:
@@ -45,8 +45,60 @@ jobs:
       - name: Run markdownlint
         run: pnpm check:markdown
 
+
+  # The web app needs the domain compiled to WebAssembly before it type-checks, tests, or builds.
+  web:
+    name: Web and WebAssembly
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: wasm
+
+      - name: Read the wasm-bindgen version
+        id: bindgen
+        run: echo "version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the domain to WebAssembly
+        run: make wasm
+
       - name: Type check
         run: pnpm type-check
+
+      - name: Run TypeScript tests
+        run: pnpm test
 
       - name: Build web
         run: pnpm --filter @taskies/web build
@@ -128,8 +180,8 @@ jobs:
       - name: Check contract bindings are current
         run: |
           make contracts
-          git diff --exit-code -- packages/contracts/ts/generated
-          test -z "$(git ls-files --others --exclude-standard -- packages/contracts/ts/generated)"
+          git diff --exit-code -- packages/contracts/ts/generated packages/wasm/ts/generated
+          test -z "$(git ls-files --others --exclude-standard -- packages/contracts/ts/generated packages/wasm/ts/generated)"
 
       - name: Build API
         run: cargo build --release --locked -p taskies-api -p taskies-database

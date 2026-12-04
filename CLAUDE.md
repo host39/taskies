@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Monorepo starter: Rust (axum) API + Rsbuild/React web on clean/DDD layering. Health-check endpoints only; the structure is the product.
+Taskies: a Todoist / Tasks.org style task manager for the web, desktop and mobile. Rust (axum) API + Rsbuild/React web on clean/DDD layering, started from the RustInit template. Task rules live once in `packages/domain` (pure Rust) and reach the web app as WebAssembly; desktop and mobile are Tauri 2 shells around the web app ([ADR 005](./docs/adr/005-cross-platform-stack.md)). The roadmap is [TASKS.md](./TASKS.md).
 
 ## Commands
 
@@ -12,7 +12,9 @@ Run these yourself from the repo root to verify work:
 | `make type-check` | `cargo check` (all targets, all features) + `tsc` |
 | `make test` | `cargo test --workspace` + TypeScript tests |
 | `make boundaries` | Crate dependency rules in `boundaries.config.mjs` |
-| `make contracts` | Regenerates `packages/contracts/ts/generated/` after contract changes |
+| `make contracts` | Regenerates `packages/contracts/ts/generated/` and `packages/wasm/ts/generated/` after contract or domain type changes |
+| `make wasm` | Rebuilds the domain to WebAssembly (`packages/wasm/pkg`); `make test` and `make type-check` run it first |
+| `make tools` | Installs the wasm32 target and the `wasm-bindgen` CLI matching the pinned crate |
 | `make check` | format + lint + type-check + test + boundaries |
 | `make test-db` | Tests marked `#[ignore]` that need Postgres |
 | `make test-bruno` | Bruno API tests (needs Postgres; starts the API when it is not running) |
@@ -36,8 +38,10 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 | Path | Role |
 | --- | --- |
 | `apps/api` | axum HTTP adapter: composition root (`helpers/bootstrap.rs`), OpenAPI routes, `server` and `lambda` binaries |
-| `apps/web` | Rsbuild + React Router SPA |
-| `packages/core` | Domain entities, services, repository traits (ports), `DomainError` |
+| `apps/web` | Rsbuild + React Router SPA: the Taskies UI for the browser and every Tauri app |
+| `packages/domain` | Shared task rules (`Task`, `Project`, commands, later recurrence, filters, defaults): pure Rust, no IO, builds for wasm32 |
+| `packages/wasm` | wasm-bindgen bindings to the domain + `@taskies/wasm` (typed wrapper in `ts/index.ts`, generated types in `ts/generated/`) |
+| `packages/core` | Server services, repository traits (ports), `DomainError` |
 | `packages/database` | Postgres pool, env parsing, sqlx migrations, seed, repository implementations, `migrate` and `seed` binaries |
 | `packages/contracts` | Shared DTOs: Rust structs (source of truth, OpenAPI schemas) + generated TS types + Zod schemas |
 | `packages/middleware` | CORS, auth guard, error handler, request id, request logger, `JsonBody` extractor |
@@ -45,12 +49,14 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 
 ## Non-Negotiables
 
-- Domain logic lives in `taskies-core`; sqlx adapters in `taskies-database`. No domain logic in repositories or handlers.
+- Task rules (validation, recurrence, filters, defaults) live in `taskies-domain` and nowhere else: the web app calls them through `@taskies/wasm`, never reimplements them in TypeScript. `taskies-domain` does no IO and takes the clock and ids as arguments (`make boundaries`).
+- Server services live in `taskies-core`; sqlx adapters in `taskies-database`. No domain logic in repositories or handlers.
 - `taskies-core` must not depend on `axum`, `sqlx`, `utoipa`, contracts, database, middleware, logger, or apps (`make boundaries`).
 - Services fail with `DomainError` variants carrying human-readable messages; HTTP mapping lives in `taskies-middleware` (`HttpError`). Infrastructure failures use `DomainError::internal("<dotted.key>", error)`.
 - Wire services in the composition root (`ApiContext::create` / `create_app`), store them in `AppState`, and never construct repositories in handlers.
 - Contracts are for the API and the web app; core does not depend on contracts. After changing a contract struct, run `make contracts` and update the Zod schema in `packages/contracts/ts/index.ts` (it must `satisfies` the generated type).
-- `apps/web` only imports `@taskies/contracts` and talks to the API over HTTP.
+- `apps/web` imports `@taskies/contracts` (API) and `@taskies/wasm` (domain), and talks to the API over HTTP. After changing a domain type, run `make contracts`; after changing domain code, `make wasm`.
+- Recurring tasks follow Tasks.org: completing one moves the same task to its next date; it is never deleted, copied, or shown crossed out.
 - Log with `tracing` macros and dotted keys; no `println!` / `eprintln!` / `dbg!` (Clippy denies them) and no `console.*` outside `apps/web/src/logging.ts` (Biome denies it).
 - TypeScript uses alias imports only (no `./` or `../`); Rust uses `crate::` paths (no `super::` outside test modules).
 - Committed migrations are immutable and only the developer applies migrations (see `no-migration-edits`).

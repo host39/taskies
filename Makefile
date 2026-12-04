@@ -1,10 +1,13 @@
-.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts test test-db test-bruno lint format type-check boundaries check ci build clean
+.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-db test-bruno lint format type-check boundaries check ci build clean
 
 .DEFAULT_GOAL := help
 
 API_ENV := apps/api/.env.local
 WITH_API_ENV := bash scripts/with-env.sh $(API_ENV)
 CONTRACTS_TS := packages/contracts/ts/generated
+DOMAIN_TS := packages/wasm/ts/generated
+# The wasm-bindgen CLI must match the crate version pinned in Cargo.toml.
+WASM_BINDGEN := $(shell sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' Cargo.toml)
 
 help:
 	@echo "Targets:"
@@ -18,7 +21,9 @@ help:
 	@echo "  migrate        Apply migrations + readonly grants"
 	@echo "  seed           Apply local SQL seed files"
 	@echo "  migrations     Scaffold a migration pair (name=<name>)"
-	@echo "  contracts      Regenerate TypeScript bindings from Rust contracts"
+	@echo "  contracts      Regenerate TypeScript bindings from the contracts and the domain"
+	@echo "  wasm           Build the domain to WebAssembly for the web app"
+	@echo "  tools          Install the wasm32 target and the matching wasm-bindgen CLI"
 	@echo "  test           Rust and TypeScript unit tests"
 	@echo "  test-db        Tests that need Postgres (ignored by default)"
 	@echo "  test-bruno     Bruno API tests (starts the API if needed)"
@@ -34,6 +39,7 @@ help:
 install:
 	pnpm install
 	cargo fetch
+	$(MAKE) --no-print-directory wasm
 
 update:
 	pnpm update
@@ -74,10 +80,18 @@ migrations:
 	bash packages/database/scripts/generate-migration.sh $(name)
 
 contracts:
-	rm -rf $(CONTRACTS_TS)
+	rm -rf $(CONTRACTS_TS) $(DOMAIN_TS)
 	cargo test -q -p taskies-contracts export_bindings
+	TS_RS_EXPORT_DIR=$(CURDIR)/$(DOMAIN_TS) cargo test -q -p taskies-domain --features ts export_bindings
 
-test:
+wasm:
+	pnpm --filter @taskies/wasm build
+
+tools:
+	rustup target add wasm32-unknown-unknown
+	cargo install wasm-bindgen-cli --version $(WASM_BINDGEN) --locked
+
+test: wasm
 	cargo test --workspace
 	pnpm test
 
@@ -99,7 +113,7 @@ format:
 	pnpm check:fix:all
 	pnpm check:markdown:fix
 
-type-check:
+type-check: wasm
 	cargo check --workspace --all-targets --all-features
 	pnpm type-check
 
@@ -109,11 +123,12 @@ boundaries:
 check: format lint type-check test boundaries
 
 ci: lint type-check test boundaries contracts
-	git diff --exit-code -- $(CONTRACTS_TS) || (echo "Run 'make contracts' and commit the result." && false)
-	@test -z "$$(git ls-files --others --exclude-standard -- $(CONTRACTS_TS))" || (echo "Untracked bindings: run 'make contracts' and commit." && false)
+	git diff --exit-code -- $(CONTRACTS_TS) $(DOMAIN_TS) || (echo "Run 'make contracts' and commit the result." && false)
+	@test -z "$$(git ls-files --others --exclude-standard -- $(CONTRACTS_TS) $(DOMAIN_TS))" || (echo "Untracked bindings: run 'make contracts' and commit." && false)
 
 build:
 	cargo build --release -p taskies-api -p taskies-database
+	$(MAKE) --no-print-directory wasm
 	pnpm --filter @taskies/web build
 
 clean:
