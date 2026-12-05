@@ -149,11 +149,14 @@ Add `email` to `AUTH_METHODS` and configure a mailer ([Mail](#mail)); without on
 | Variable | Default | Description |
 | --- | --- | --- |
 | `AUTH_EMAIL_LINK_URL` | required | The web app's link page: `https://<web app>/auth/email` (`http://localhost:4000/auth/email` in development). rsauth appends `#token=...` as a fragment, which never reaches a server |
+| `AUTH_EMAIL_SECRET` | required | Server secret that keys the HMAC-SHA256 hashes codes and link tokens are stored as, so a copy of the database alone does not reveal them. At least 32 bytes of random text (`openssl rand -base64 32`), the same on every instance, from the secret store. Weak values (short, repetitive, placeholder words) stop the API at startup |
+| `AUTH_EMAIL_SECRET_PREVIOUS` | empty | The secret before a rotation: mail sent under it still works. To rotate, move the old value here, set a new `AUTH_EMAIL_SECRET` everywhere, and remove this after `AUTH_EMAIL_TTL_MINUTES` |
 | `AUTH_EMAIL_PRODUCT_NAME` | empty | Named in the mails, for example `Taskies` |
 | `AUTH_EMAIL_NEW_ACCOUNTS` | `off` | `off`: only addresses that an account confirmed get mail; `pending`: a first sign-in creates an account that waits for approval; `open`: an active account |
 | `AUTH_EMAIL_TTL_MINUTES` | `15` | How long a code and its link work (1 to 60) |
 | `AUTH_EMAIL_PER_HOUR` | `5` | Mails per address per hour |
 | `AUTH_EMAIL_IP_PER_HOUR` | `30` | Requests for a mail per client IP per hour |
+| `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be to change the account's email address (1 to 1440); older sessions get `REAUTH_REQUIRED` and must sign in again |
 
 ### Mail
 
