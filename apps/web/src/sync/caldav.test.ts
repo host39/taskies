@@ -170,6 +170,49 @@ describe("CalDAV adapter", () => {
     ]);
   });
 
+  test("a newer server copy settles a pending change in the pull and is not overwritten", async () => {
+    const newer = VTODO.replace("Call the plumber", "Plumber called").replace(
+      "20261201T100000Z",
+      "20261210T100000Z"
+    );
+    const multiget = MULTIGET.replace(VTODO, newer);
+    const stored = {
+      ...account(),
+      state: {
+        calendars: [
+          {
+            projectId: "work",
+            name: "Chores",
+            state: {
+              ...newSyncState("/cal/tasks/"),
+              items: {
+                "/cal/tasks/remote-1.ics": { etag: '"e0"', taskId: "remote-1", ics: VTODO },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const { calls, fetcher } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      on("REPORT", "/cal/tasks/", () => multistatus(REPORT), "sync-collection"),
+      on("REPORT", "/cal/tasks/", () => multistatus(multiget), "calendar-multiget"),
+      on("PUT", "/cal/tasks/remote-1.ics", () => new Response(null, { status: 204 })),
+    ]);
+    const edited = createTask(
+      { projectId: "work", title: "Mine", notes: "", due: null, order: 0 },
+      "remote-1",
+      NOW
+    );
+    const output = await new CaldavAdapter(fetcher).run({
+      ...input([outgoing(edited)], [edited]),
+      account: stored,
+    });
+    expect(calls.some((call) => call.method === "PUT")).toBe(false);
+    expect(output.remote.tasks?.put?.map((row) => row.title)).toEqual(["Plumber called"]);
+    expect(output.done).toEqual([syncKey("c1", "tasks", "remote-1")]);
+  });
+
   test("a 412 fetches the server copy and the later change wins", async () => {
     const stored = {
       ...account(),

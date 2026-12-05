@@ -1,0 +1,591 @@
+// Opt-in tests of the CalDAV adapter against a real server (`docs/sync.md`, "Testing Against a
+// Server"). They run only when CALDAV_TEST_URL, CALDAV_TEST_USER and CALDAV_TEST_PASSWORD are
+// set (`make test-caldav`). Each test makes its own calendar with MKCALENDAR and removes it
+// afterwards, so a server can be reused.
+
+import { afterAll, beforeAll, describe, expect, test } from "@rstest/core";
+import {
+  type Account,
+  completeTree,
+  createInbox,
+  createLabel,
+  createProject,
+  createTask,
+  type Label,
+  type Project,
+  type Task,
+  updateTask,
+} from "@taskies/wasm";
+import { joinHref } from "@taskies/wasm/caldav";
+import { emptySnapshot, syncKey } from "@web/store/types";
+import { CaldavAdapter, type CaldavState, discover, readState } from "@web/sync/caldav";
+import type { Fetch, RunOutput } from "@web/sync/types";
+import { loadTestCaldav, loadTestDomain } from "@web/testing/domain";
+
+const URL_ = process.env.CALDAV_TEST_URL ?? "";
+const USER = process.env.CALDAV_TEST_USER ?? "";
+const PASSWORD = process.env.CALDAV_TEST_PASSWORD ?? "";
+const live = Boolean(URL_ && USER && PASSWORD);
+
+const AUTH = `Basic ${btoa(`${USER}:${PASSWORD}`)}`;
+const ACCOUNT = "live";
+const real: Fetch = (input, init) => fetch(input, init);
+
+let clock = Date.UTC(2026, 11, 4, 9, 0);
+const tick = () => {
+  clock += 60_000;
+  return clock;
+};
+
+/** A request the test makes itself, as another client would. */
+async function dav(
+  method: string,
+  href: string,
+  body?: string,
+  headers: Record<string, string> = {}
+): Promise<Response> {
+  return fetch(joinHref(URL_, href), {
+    method,
+    headers: { authorization: AUTH, ...headers },
+    body,
+  });
+}
+
+function vtodo(uid: string, lines: string[]): string {
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Other Client//EN",
+    "BEGIN:VTODO",
+    `UID:${uid}`,
+    "DTSTAMP:20261201T100000Z",
+    ...lines,
+    "END:VTODO",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+}
+
+/** One test's calendar and the devices syncing it. */
+class Place {
+  readonly project: Project;
+  home = "";
+  href = "";
+  devices: Device[] = [];
+
+  constructor(name: string) {
+    const id = `davtest-${name}-${Math.random().toString(36).slice(2, 8)}`;
+    this.project = {
+      ...createProject({ name: `Live ${name}`, order: 1 }, id, 1),
+      account: ACCOUNT,
+    };
+  }
+
+  device(fetcher: Fetch = real): Device {
+    const device = new Device(this.project, fetcher);
+    this.devices.push(device);
+    return device;
+  }
+
+  /** Syncs the first device so the calendar exists, and returns its href. */
+  async open(device: Device): Promise<Device> {
+    await device.sync();
+    const state = readState(device.state);
+    this.home = state.home ?? "";
+    this.href = state.calendars[0]?.state.href ?? "";
+    expect(this.href).not.toBe("");
+    return device;
+  }
+
+  /** The text of a resource on the server, or null when it is gone. */
+  async text(uid: string): Promise<string | null> {
+    const response = await dav("GET", `${this.href}${uid}.ics`);
+    return response.ok ? (await response.text()).replace(/\r\n[ \t]/g, "") : null;
+  }
+
+  /** Writes a resource the way another client would, with `If-Match` when it exists. */
+  async put(uid: string, lines: string[]): Promise<void> {
+    const url = `${this.href}${uid}.ics`;
+    const old = await dav("GET", url);
+    const headers: Record<string, string> = { "content-type": "text/calendar; charset=utf-8" };
+    if (old.ok) {
+      const etag = old.headers.get("etag");
+      if (etag) headers["if-match"] = etag;
+    } else {
+      headers["if-none-match"] = "*";
+    }
+    await old.text();
+    const response = await dav("PUT", url, vtodo(uid, lines), headers);
+    expect(response.status, `PUT ${url}`).toBeLessThan(300);
+  }
+
+  async remove(): Promise<void> {
+    if (this.href) await dav("DELETE", this.href);
+  }
+}
+
+/** The device's side: its tasks, its sync state and its outbox. */
+class Device {
+  tasks: Task[] = [];
+  labels: Label[] = [];
+  state: unknown = { calendars: [] };
+  outbox = new Map<string, Task | null>();
+  warnings: string[] = [];
+  last: RunOutput | undefined;
+
+  constructor(
+    private readonly project: Project,
+    private readonly fetcher: Fetch
+  ) {}
+
+  /** A local change: store the task and queue its upload. */
+  save(task: Task): Task {
+    this.tasks = [...this.tasks.filter((row) => row.id !== task.id), task];
+    this.outbox.set(task.id, task);
+    return task;
+  }
+
+  /** A local deletion. */
+  remove(id: string): void {
+    this.tasks = this.tasks.filter((row) => row.id !== id);
+    this.outbox.set(id, null);
+  }
+
+  find(id: string): Task | undefined {
+    return this.tasks.find((task) => task.id === id);
+  }
+
+  async sync(): Promise<RunOutput> {
+    const account: Account = {
+      id: ACCOUNT,
+      kind: "caldav",
+      name: "Live",
+      url: URL_,
+      username: USER,
+      state: this.state,
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const changes = [...this.outbox].map(([record, data]) => ({
+      entry: {
+        id: syncKey(ACCOUNT, "tasks", record),
+        account: ACCOUNT,
+        kind: "tasks" as const,
+        record,
+        version: 1,
+      },
+      data: data as never,
+    }));
+    const output = await new CaldavAdapter(this.fetcher).run({
+      account,
+      secret: PASSWORD,
+      changes,
+      meta: new Map(),
+      snapshot: {
+        ...emptySnapshot(),
+        projects: [createInbox("inbox", 1), this.project],
+        tasks: this.tasks,
+        labels: this.labels,
+      },
+      now: tick(),
+    });
+    this.state = output.state;
+    for (const id of output.remote.tasks?.delete ?? []) {
+      this.tasks = this.tasks.filter((task) => task.id !== id);
+    }
+    for (const row of output.remote.tasks?.put ?? []) {
+      this.tasks = [...this.tasks.filter((task) => task.id !== row.id), row as Task];
+    }
+    for (const row of output.remote.labels?.put ?? []) {
+      this.labels = [...this.labels.filter((label) => label.id !== row.id), row as Label];
+    }
+    for (const id of output.done) {
+      const prefix = syncKey(ACCOUNT, "tasks", "");
+      if (id.startsWith(prefix)) this.outbox.delete(id.slice(prefix.length));
+    }
+    this.warnings = output.warnings;
+    this.last = output;
+    expect(output.warnings).toEqual([]);
+    return output;
+  }
+
+  calendar() {
+    return readState(this.state).calendars[0]?.state;
+  }
+}
+
+const places: Place[] = [];
+function place(name: string): Place {
+  const made = new Place(name);
+  places.push(made);
+  return made;
+}
+
+/** Hides `sync-token` from PROPFIND answers, so the adapter takes the ctag and ETag path. */
+const withoutTokens: Fetch = async (input, init) => {
+  const response = await fetch(input, init);
+  if (init?.method !== "PROPFIND") return response;
+  const text = (await response.text()).replace(
+    /<(\w+:)?sync-token>[^<]*<\/(\w+:)?sync-token>/g,
+    ""
+  );
+  return new Response(text, { status: response.status, headers: response.headers });
+};
+
+function newTask(project: string, id: string, title: string, extra: Partial<Task> = {}): Task {
+  return {
+    ...createTask({ projectId: project, title, notes: "", due: null, order: 1 }, id, tick()),
+    ...extra,
+  };
+}
+
+(live ? describe : describe.skip)("CalDAV against a real server", () => {
+  beforeAll(async () => {
+    await loadTestDomain();
+    await loadTestCaldav();
+  });
+
+  afterAll(async () => {
+    for (const made of places) await made.remove();
+  });
+
+  test("discovers the principal, the home set and the task calendars", async () => {
+    const found = await discover(URL_, USER, PASSWORD);
+    expect(found.home).toMatch(/^\//);
+    expect(Array.isArray(found.calendars)).toBe(true);
+    for (const calendar of found.calendars) expect(calendar.href.startsWith(found.home)).toBe(true);
+  });
+
+  test("makes a calendar from a project, pushes a task and pulls it on another device", async () => {
+    const here = place("push");
+    const first = await here.open(here.device());
+    const task = first.save(
+      newTask(here.project.id, "push-1", "Buy stamps", { notes: "Books of ten" })
+    );
+    await first.sync();
+    expect(first.outbox.size).toBe(0);
+
+    const found = await discover(URL_, USER, PASSWORD);
+    expect(found.calendars.map((calendar) => calendar.href)).toContain(here.href);
+    expect(found.calendars.find((calendar) => calendar.href === here.href)?.name).toBe(
+      here.project.name
+    );
+
+    const raw = await here.text(task.id);
+    expect(raw).toContain("SUMMARY:Buy stamps");
+    expect(raw).toContain("DESCRIPTION:Books of ten");
+    expect(raw).toContain("STATUS:NEEDS-ACTION");
+
+    const second = here.device();
+    second.state = first.state;
+    second.tasks = [];
+    // A fresh device knows the calendar but has none of its tasks yet.
+    const fresh = readState(first.state);
+    second.state = {
+      home: fresh.home,
+      calendars: [
+        {
+          ...fresh.calendars[0],
+          state: { href: here.href, items: {} },
+        },
+      ],
+    } satisfies CaldavState;
+    await second.sync();
+    expect(second.find("push-1")).toMatchObject({ title: "Buy stamps", notes: "Books of ten" });
+  });
+
+  test("a server side edit is pulled, and unknown properties survive a Taskies edit", async () => {
+    const here = place("edit");
+    const device = await here.open(here.device());
+    device.save(newTask(here.project.id, "edit-1", "Original"));
+    await device.sync();
+
+    await here.put("edit-1", [
+      "SUMMARY:Edited elsewhere",
+      "LAST-MODIFIED:20270101T100000Z",
+      "STATUS:NEEDS-ACTION",
+      "X-CUSTOM-FLAG:keep-me",
+      "X-OTHER;PARAM=1:also",
+      "BEGIN:VALARM",
+      "ACTION:DISPLAY",
+      "DESCRIPTION:Reminder",
+      "TRIGGER:-PT15M",
+      "END:VALARM",
+    ]);
+    await device.sync();
+    expect(device.find("edit-1")?.title).toBe("Edited elsewhere");
+
+    const task = device.find("edit-1") as Task;
+    device.save(updateTask(task, { title: "Edited here", notes: "More" }, tick()));
+    await device.sync();
+
+    const raw = (await here.text("edit-1")) ?? "";
+    expect(raw).toContain("SUMMARY:Edited here");
+    expect(raw).toContain("DESCRIPTION:More");
+    expect(raw).toContain("X-CUSTOM-FLAG:keep-me");
+    expect(raw).toContain("X-OTHER;PARAM=1:also");
+    expect(raw).toContain("BEGIN:VALARM");
+    expect(raw).toContain("TRIGGER:-PT15M");
+  });
+
+  test("completing a recurring task moves its DUE and never completes it", async () => {
+    const here = place("repeat");
+    const device = await here.open(here.device());
+    const base = newTask(here.project.id, "repeat-1", "Water plants", {
+      due: { date: "2026-12-10", time: null },
+      recurrence: { rule: "FREQ=WEEKLY", fromCompletion: false },
+    });
+    device.save(base);
+    await device.sync();
+    expect(await here.text("repeat-1")).toContain("RRULE:FREQ=WEEKLY");
+
+    const { changed, rescheduled } = completeTree(
+      device.tasks,
+      "repeat-1",
+      tick(),
+      "2026-12-10T08:00:00"
+    );
+    expect(rescheduled?.date).toBe("2026-12-17");
+    for (const task of changed) device.save(task);
+    await device.sync();
+
+    const raw = (await here.text("repeat-1")) ?? "";
+    expect(raw).toContain("DUE;VALUE=DATE:20261217");
+    expect(raw).not.toContain("STATUS:COMPLETED");
+    expect(raw).not.toContain("COMPLETED:");
+    expect(raw).toContain("STATUS:NEEDS-ACTION");
+    expect(raw).toContain("RRULE:FREQ=WEEKLY");
+
+    const other = here.device();
+    const state = readState(device.state);
+    other.state = {
+      home: state.home,
+      calendars: [{ ...state.calendars[0], state: { href: here.href, items: {} } }],
+    } satisfies CaldavState;
+    await other.sync();
+    expect(other.find("repeat-1")).toMatchObject({
+      due: { date: "2026-12-17", time: null },
+      completedAt: null,
+    });
+  });
+
+  test("a pull settles pending changes: the later change wins and is not uploaded twice", async () => {
+    const here = place("conflict");
+    const device = await here.open(here.device());
+    device.save(newTask(here.project.id, "conflict-1", "Start"));
+    device.save(newTask(here.project.id, "conflict-2", "Start two"));
+    await device.sync();
+
+    await here.put("conflict-1", ["SUMMARY:Server wins", "LAST-MODIFIED:20300101T000000Z"]);
+    device.save(updateTask(device.find("conflict-1") as Task, { title: "Device loses" }, tick()));
+    await here.put("conflict-2", ["SUMMARY:Server loses", "LAST-MODIFIED:20200101T000000Z"]);
+    device.save(updateTask(device.find("conflict-2") as Task, { title: "Device wins" }, tick()));
+    await device.sync();
+
+    expect(await here.text("conflict-1")).toContain("SUMMARY:Server wins");
+    expect(await here.text("conflict-2")).toContain("SUMMARY:Device wins");
+    expect(device.find("conflict-1")?.title).toBe("Server wins");
+    expect(device.find("conflict-2")?.title).toBe("Device wins");
+    expect(device.outbox.size).toBe(0);
+  });
+
+  test("a 412 between pull and push gives the later change", async () => {
+    const here = place("race");
+    const racing = new Map<string, string[]>();
+    const statuses: number[] = [];
+    // Another client writes just before the device's PUT, after the device pulled.
+    const racer: Fetch = async (input, init) => {
+      const uid = /\/([^/]+)\.ics$/.exec(String(input))?.[1];
+      const lines = uid ? racing.get(uid) : undefined;
+      if (init?.method === "PUT" && uid && lines) {
+        racing.delete(uid);
+        await here.put(uid, lines);
+      }
+      const response = await fetch(input, init);
+      if (init?.method === "PUT") statuses.push(response.status);
+      return response;
+    };
+    const device = await here.open(here.device(racer));
+    device.save(newTask(here.project.id, "race-1", "Start"));
+    device.save(newTask(here.project.id, "race-2", "Start two"));
+    await device.sync();
+
+    racing.set("race-1", ["SUMMARY:Server wins", "LAST-MODIFIED:20300101T000000Z"]);
+    racing.set("race-2", ["SUMMARY:Server loses", "LAST-MODIFIED:20200101T000000Z"]);
+    device.save(updateTask(device.find("race-1") as Task, { title: "Device loses" }, tick()));
+    device.save(updateTask(device.find("race-2") as Task, { title: "Device wins" }, tick()));
+    statuses.length = 0;
+    await device.sync();
+
+    expect(statuses).toContain(412);
+    expect(await here.text("race-1")).toContain("SUMMARY:Server wins");
+    expect(await here.text("race-2")).toContain("SUMMARY:Device wins");
+    expect(device.find("race-1")?.title).toBe("Server wins");
+    expect(device.find("race-2")?.title).toBe("Device wins");
+    expect(device.outbox.size).toBe(0);
+  });
+
+  test("deletes travel both ways", async () => {
+    const here = place("delete");
+    const device = await here.open(here.device());
+    device.save(newTask(here.project.id, "del-1", "Local delete"));
+    device.save(newTask(here.project.id, "del-2", "Remote delete"));
+    await device.sync();
+    expect(await here.text("del-1")).not.toBeNull();
+
+    device.remove("del-1");
+    await device.sync();
+    expect(await here.text("del-1")).toBeNull();
+
+    const response = await dav("DELETE", `${here.href}del-2.ics`);
+    expect(response.status).toBeLessThan(300);
+    await device.sync();
+    expect(device.find("del-2")).toBeUndefined();
+    expect(device.find("del-1")).toBeUndefined();
+  });
+
+  test("the sync-token path pulls only changes and a quiet run pulls nothing", async () => {
+    const here = place("token");
+    const device = await here.open(here.device());
+    device.save(newTask(here.project.id, "token-1", "One"));
+    await device.sync();
+    const marker = device.calendar();
+    if (!marker?.syncToken) return; // The server has no sync-collection: the ctag test covers it.
+
+    await device.sync();
+    expect(device.last?.remote.tasks?.put ?? []).toEqual([]);
+
+    await here.put("token-2", ["SUMMARY:Two", "LAST-MODIFIED:20261202T100000Z"]);
+    await device.sync();
+    expect(device.last?.remote.tasks?.put?.map((task) => task.id)).toEqual(["token-2"]);
+    expect(device.calendar()?.syncToken).not.toBe(marker.syncToken);
+    expect(Object.keys(device.calendar()?.items ?? {}).length).toBe(2);
+  });
+
+  test("the ctag and ETag listing path finds changes and skips quiet runs", async () => {
+    const here = place("ctag");
+    const device = await here.open(here.device(withoutTokens));
+    device.save(newTask(here.project.id, "ctag-1", "One"));
+    await device.sync();
+
+    await device.sync();
+    expect(device.last?.remote.tasks?.put ?? []).toEqual([]);
+
+    await here.put("ctag-2", ["SUMMARY:Two", "LAST-MODIFIED:20261202T100000Z"]);
+    await device.sync();
+    expect(device.find("ctag-2")?.title).toBe("Two");
+
+    await here.put("ctag-2", ["SUMMARY:Two changed", "LAST-MODIFIED:20261203T100000Z"]);
+    await device.sync();
+    expect(device.find("ctag-2")?.title).toBe("Two changed");
+
+    await dav("DELETE", `${here.href}ctag-2.ics`);
+    await device.sync();
+    expect(device.find("ctag-2")).toBeUndefined();
+  });
+
+  test("all-day, timed and time zone dues round trip", async () => {
+    const here = place("dues");
+    const device = await here.open(here.device());
+    device.save(
+      newTask(here.project.id, "due-day", "All day", { due: { date: "2026-12-11", time: null } })
+    );
+    device.save(
+      newTask(here.project.id, "due-time", "Timed", {
+        due: { date: "2026-12-12", time: "09:30:00" },
+      })
+    );
+    await device.sync();
+    expect(await here.text("due-day")).toContain("DUE;VALUE=DATE:20261211");
+    expect(await here.text("due-time")).toMatch(/DUE(;TZID=[^:]+)?:20261212T093000/);
+
+    // Another client: a timed due in Tokyo and one in UTC, shown in the device's zone.
+    await here.put("due-tz", [
+      "SUMMARY:Tokyo",
+      "LAST-MODIFIED:20261202T100000Z",
+      "DUE;TZID=Asia/Tokyo:20261210T090000",
+    ]);
+    await here.put("due-utc", [
+      "SUMMARY:Utc",
+      "LAST-MODIFIED:20261202T100000Z",
+      "DUE:20261210T120000Z",
+    ]);
+    await here.put("due-date", [
+      "SUMMARY:Date",
+      "LAST-MODIFIED:20261202T100000Z",
+      "DUE;VALUE=DATE:20261215",
+    ]);
+    await device.sync();
+
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const shown = (iso: string) => {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: zone,
+        hourCycle: "h23",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }).formatToParts(new Date(iso));
+      const part = (type: string) => parts.find((item) => item.type === type)?.value;
+      return {
+        date: `${part("year")}-${part("month")}-${part("day")}`,
+        time: `${part("hour")}:${part("minute")}:${part("second")}`,
+      };
+    };
+    expect(device.find("due-tz")?.due).toEqual(shown("2026-12-10T00:00:00Z"));
+    expect(device.find("due-utc")?.due).toEqual(shown("2026-12-10T12:00:00Z"));
+    expect(device.find("due-date")?.due).toEqual({ date: "2026-12-15", time: null });
+
+    // Editing a title keeps each due in the form the server had.
+    const tokyo = device.find("due-tz") as Task;
+    device.save(updateTask(tokyo, { title: "Tokyo edited" }, tick()));
+    const utc = device.find("due-utc") as Task;
+    device.save(updateTask(utc, { title: "Utc edited" }, tick()));
+    await device.sync();
+    expect(await here.text("due-tz")).toContain("DUE;TZID=Asia/Tokyo:20261210T090000");
+    expect(await here.text("due-utc")).toContain("DUE:20261210T120000Z");
+  });
+
+  test("categories become labels and labels become categories", async () => {
+    const here = place("labels");
+    const device = await here.open(here.device());
+    const errands = createLabel({ name: "errands", order: 1 }, "errands", tick());
+    device.labels = [errands];
+    device.save(newTask(here.project.id, "cat-1", "Labelled", { labels: ["errands"] }));
+    await device.sync();
+    expect(await here.text("cat-1")).toMatch(/CATEGORIES:errands/);
+
+    await here.put("cat-2", [
+      "SUMMARY:From elsewhere",
+      "LAST-MODIFIED:20261202T100000Z",
+      "CATEGORIES:Errands,Home Office",
+    ]);
+    await device.sync();
+    const task = device.find("cat-2");
+    expect(task?.labels).toContain("errands");
+    expect(task?.labels).toContain("caldav-home-office");
+    expect(device.labels.map((label) => label.id)).toContain("caldav-home-office");
+  });
+
+  test("a subtask travels as RELATED-TO", async () => {
+    const here = place("subtask");
+    const device = await here.open(here.device());
+    device.save(newTask(here.project.id, "parent-1", "Parent"));
+    device.save(newTask(here.project.id, "child-1", "Child", { parentId: "parent-1" }));
+    await device.sync();
+    const raw = (await here.text("child-1")) ?? "";
+    expect(raw).toMatch(/RELATED-TO(;RELTYPE=PARENT)?:parent-1/);
+
+    await here.put("child-2", [
+      "SUMMARY:Second child",
+      "LAST-MODIFIED:20261202T100000Z",
+      "RELATED-TO;RELTYPE=PARENT:parent-1",
+    ]);
+    await device.sync();
+    expect(device.find("child-2")?.parentId).toBe("parent-1");
+  });
+});
