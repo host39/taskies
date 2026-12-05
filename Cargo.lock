@@ -3045,7 +3045,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-api"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -3072,7 +3072,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-backup"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "age",
  "flate2",
@@ -3089,7 +3089,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-backup-wasm"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "jiff",
  "js-sys",
@@ -3101,7 +3101,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-caldav"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "jiff",
  "roxmltree",
@@ -3114,7 +3114,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-caldav-wasm"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "serde",
  "serde-wasm-bindgen",
@@ -3125,7 +3125,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-contracts"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3135,7 +3135,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-core"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3154,7 +3154,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-crypto"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3169,7 +3169,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-crypto-wasm"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
@@ -3182,7 +3182,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-database"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "async-trait",
  "rsauth",
@@ -3198,7 +3198,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-domain"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "jiff",
  "serde",
@@ -3209,7 +3209,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-logger"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "taskies-core",
  "thiserror 2.0.21",
@@ -3219,7 +3219,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-middleware"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "axum",
  "http-body-util",
@@ -3237,7 +3237,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-storage"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3259,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-tools"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "jiff",
  "serde",
@@ -3270,7 +3270,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-tools-wasm"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "serde",
  "serde-wasm-bindgen",
@@ -3281,7 +3281,7 @@ dependencies = [
 
 [[package]]
 name = "taskies-wasm"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "jiff",
  "serde",
