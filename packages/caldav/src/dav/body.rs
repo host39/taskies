@@ -52,6 +52,30 @@ pub fn multiget(hrefs: &[String]) -> String {
     )
 }
 
+/// `MKCALENDAR` (RFC 4791) at a new collection href ([`crate::dav::collection`]): a task
+/// calendar named `name`, with `color` (`#RRGGBB`, written with Apple's alpha) when it is one,
+/// that holds only `VTODO`s. The server answers `201 Created`.
+pub fn mkcalendar(name: &str, color: Option<&str>) -> String {
+    let name = escape(name.trim());
+    let color = color
+        .map(str::trim)
+        .filter(|color| {
+            color.len() == 7
+                && color.starts_with('#')
+                && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        .map(|color| {
+            format!(
+                "<a:calendar-color>{}FF</a:calendar-color>",
+                color.to_ascii_uppercase()
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        r#"{HEAD}<c:mkcalendar xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/"><d:set><d:prop><d:displayname>{name}</d:displayname>{color}<c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set></d:prop></d:set></c:mkcalendar>"#
+    )
+}
+
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for char in text.chars() {

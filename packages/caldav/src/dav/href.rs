@@ -49,6 +49,23 @@ pub fn resource(collection: &str, id: &str) -> String {
     format!("{base}{}.ics", encode(id.replace('/', "-").as_bytes()))
 }
 
+/// The href of a new calendar for a project in the calendar home set at `home`: the project id
+/// as one encoded segment, with a trailing `/`. An id that would read as `.` or `..` (or is
+/// empty) becomes `project`, so the href never leaves the home set.
+pub fn collection(home: &str, id: &str) -> String {
+    let mut base = canonical(home);
+    if !base.ends_with('/') {
+        base.push('/');
+    }
+    let segment = id.replace('/', "-");
+    let segment = if segment.bytes().all(|byte| byte == b'.') {
+        "project".to_owned()
+    } else {
+        segment
+    };
+    format!("{base}{}/", encode(segment.as_bytes()))
+}
+
 fn strip_origin(href: &str) -> &str {
     match href.find("://") {
         Some(scheme) => {

@@ -1,3 +1,4 @@
+import type { Account } from "@taskies/wasm";
 import type { Sync, SyncState } from "@web/sync/engine";
 import type { Status } from "@web/sync/types";
 import { createContext, useContext, useSyncExternalStore } from "react";
@@ -21,6 +22,16 @@ export function useSyncState(): SyncState {
     sync?.getState ?? empty,
     sync?.getState ?? empty
   );
+}
+
+/**
+ * The accounts a project may be made in or moved to: Taskies accounts, and CalDAV accounts
+ * unless end-to-end encryption is on for a Taskies account.
+ */
+export function useProjectAccounts(): Account[] {
+  const sync = useSync();
+  useSyncState();
+  return sync?.projectAccounts() ?? [];
 }
 
 /** Words for a status, as the indicator and the settings page show them. */

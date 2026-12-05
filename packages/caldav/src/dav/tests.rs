@@ -1,8 +1,8 @@
 use roxmltree::Document;
 
 use crate::dav::{
-    calendars, canonical, etags, home, is_token_invalid, join, multiget, parse, principal,
-    resource, sync_collection,
+    calendars, canonical, collection, condition, etags, home, is_token_invalid, join, mkcalendar,
+    multiget, parse, principal, resource, sync_collection,
 };
 
 const PRINCIPAL: &str = r#"<?xml version="1.0"?>
@@ -140,6 +140,8 @@ fn bodies_are_well_formed() {
         sync_collection(None),
         sync_collection(Some("http://x/sync?a=1&b=2")),
         multiget(&hrefs),
+        mkcalendar("Home & <Garden>", Some("#4073ff")),
+        mkcalendar("", None),
     ] {
         Document::parse(&body).unwrap_or_else(|error| panic!("{error}: {body}"));
     }
@@ -266,4 +268,66 @@ fn joins_hrefs_to_the_request_url() {
 fn names_new_resources_after_the_task() {
     assert_eq!(resource("/alex/tasks/", "t1"), "/alex/tasks/t1.ics");
     assert_eq!(resource("/alex/tasks", "a b/c"), "/alex/tasks/a%20b-c.ics");
+}
+
+#[test]
+fn makes_task_calendars() {
+    let body = mkcalendar("  Home & <Garden> ", Some("#4073ff"));
+    let document = Document::parse(&body).expect("xml");
+    let root = document.root_element();
+    assert_eq!(root.tag_name().name(), "mkcalendar");
+    assert_eq!(
+        root.tag_name().namespace(),
+        Some("urn:ietf:params:xml:ns:caldav")
+    );
+    let text = |name: &str| {
+        document
+            .descendants()
+            .find(|node| node.tag_name().name() == name)
+            .and_then(|node| node.text())
+            .map(str::to_owned)
+    };
+    assert_eq!(text("displayname").as_deref(), Some("Home & <Garden>"));
+    assert_eq!(text("calendar-color").as_deref(), Some("#4073FFFF"));
+    let components: Vec<&str> = document
+        .descendants()
+        .filter(|node| node.tag_name().name() == "comp")
+        .filter_map(|node| node.attribute("name"))
+        .collect();
+    assert_eq!(components, vec!["VTODO"]);
+    // Anything but `#RRGGBB` is left out rather than sent.
+    for color in [None, Some("blue"), Some("#12345"), Some("#GGGGGG")] {
+        assert!(
+            !mkcalendar("Work", color).contains("calendar-color"),
+            "{color:?}"
+        );
+    }
+}
+
+#[test]
+fn names_new_calendars_after_the_project() {
+    assert_eq!(collection("/cal/alex/", "p1"), "/cal/alex/p1/");
+    assert_eq!(
+        collection("https://dav.example.com/cal/alex", "a b/c"),
+        "/cal/alex/a%20b-c/"
+    );
+    assert_eq!(collection("/cal/", ".."), "/cal/project/");
+    assert_eq!(collection("/cal/", ""), "/cal/project/");
+}
+
+#[test]
+fn reads_error_conditions() {
+    let refused = r#"<?xml version="1.0"?><d:error xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><c:calendar-collection-location-ok/></d:error>"#;
+    assert_eq!(
+        condition(refused).as_deref(),
+        Some("calendar-collection-location-ok")
+    );
+    let sabre = r#"<?xml version="1.0" encoding="utf-8"?>
+<d:error xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns">
+  <s:exception>Sabre\DAV\Exception\MethodNotAllowed</s:exception>
+  <s:message>The resource you tried to create already exists</s:message>
+</d:error>"#;
+    assert_eq!(condition(sabre).as_deref(), Some("exception"));
+    assert_eq!(condition("<html/>"), None);
+    assert_eq!(condition("not xml"), None);
 }

@@ -164,6 +164,20 @@ pub fn is_token_invalid(body: &str) -> bool {
     }
 }
 
+/// The condition an error body names (RFC 4918 `DAV:error`), such as
+/// `calendar-collection-location-ok` or `resource-must-be-null` for a refused `MKCALENDAR`:
+/// the local name of the first element inside `error`.
+pub fn condition(body: &str) -> Option<String> {
+    let document = Document::parse(body).ok()?;
+    let root = document.root_element();
+    if !is(root, DAV, "error") {
+        return None;
+    }
+    root.children()
+        .find(Node::is_element)
+        .map(|node| node.tag_name().name().to_owned())
+}
+
 fn response(node: Node) -> Vec<DavResponse> {
     let mut base = DavResponse::default();
     let hrefs: Vec<String> = node

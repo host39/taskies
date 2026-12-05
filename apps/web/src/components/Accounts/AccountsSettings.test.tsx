@@ -1,12 +1,13 @@
 // The accounts section and the sidebar's account groups render with a sync engine.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
+import { createProject } from "@taskies/wasm";
 import { createKeyring } from "@taskies/wasm/crypto";
 import { AppRouter } from "@web/routes";
 import { MemoryStore } from "@web/store/memory";
 import { Sync } from "@web/sync/engine";
 import { SyncContext } from "@web/sync/hooks";
-import { SyncError } from "@web/sync/types";
+import { type RunInput, SyncError } from "@web/sync/types";
 import { loadTestCrypto, loadTestDomain } from "@web/testing/domain";
 import { WorkspaceContext } from "@web/workspace/hooks";
 import { Workspace } from "@web/workspace/workspace";
@@ -118,5 +119,45 @@ describe("accounts", () => {
     const html = render("/settings", false);
     expect(html).toContain("No accounts yet");
     expect(html).not.toContain("Add CalDAV account");
+  });
+
+  test("a CalDAV account lists its task lists with stop and add actions", async () => {
+    const store = new MemoryStore();
+    const space = await Workspace.open(store);
+    const keep = {
+      run: async (input: RunInput) => ({
+        state: input.account.state,
+        remote: {},
+        meta: [],
+        done: [],
+        warnings: [],
+      }),
+    };
+    const engine = await Sync.open(space, store, { caldav: keep });
+    const chores = createProject({ name: "Chores", order: 1 }, "chores", 1);
+    const account = await engine.addAccount(
+      {
+        kind: "caldav",
+        name: "Nextcloud",
+        url: "https://dav.example.com",
+        username: "sam",
+        order: 0,
+      },
+      "app-password",
+      {
+        home: "/cal/sam/",
+        calendars: [{ projectId: "chores", name: "Chores", state: { href: "/cal/sam/chores/" } }],
+      },
+      { projects: { put: [chores] } }
+    );
+    await space.addProject({ name: "Sub", parentId: "chores" });
+    const html = render("/settings", true, engine, space);
+    expect(html).toContain("Task lists");
+    expect(html).toContain('aria-label="Stop syncing Chores"');
+    expect(html).toContain("Add task lists");
+    // New projects may go to the CalDAV account; shared data only to Taskies accounts.
+    expect(html).toContain("New projects go to");
+    expect(html).toContain(`value="${account.id}"`);
+    expect(html).not.toContain("Labels, filters and settings sync with");
   });
 });

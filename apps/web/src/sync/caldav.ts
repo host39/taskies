@@ -1,16 +1,20 @@
 // The CalDAV adapter (`docs/sync.md`, "Adapter API"). Every protocol decision (bodies, parsing,
 // sync plans, conflict rules, the VTODO mapping) is in `@taskies/wasm/caldav`; this module does
 // the HTTP with `fetch` and Basic auth, and keeps one `SyncState` per calendar in the account.
+// A project that joins the account without a calendar (new, or moved in) gets one made with
+// MKCALENDAR in the next run, which then pushes its tasks.
 
-import type { Label, Task } from "@taskies/wasm";
+import { createProject, type Label, type Project, type Task } from "@taskies/wasm";
 import {
   type Collection,
+  calendarHref,
   calendarsBody,
   canonicalHref,
   confirmPush,
   type Outgoing as DavOutgoing,
   type DavRequest,
   type DavResponse,
+  errorCondition,
   etagsBody,
   homeBody,
   homeHref,
@@ -21,6 +25,7 @@ import {
   type Mapping,
   type Multistatus,
   mergePull,
+  mkcalendarBody,
   multigetBody,
   newSyncState,
   type Pull,
@@ -47,6 +52,7 @@ import {
   remoteRow,
   SyncError,
 } from "@web/sync/types";
+import { colorHex } from "@web/views/colors";
 
 /** Where the settings page sends users whose CalDAV server does not allow this site. */
 export const CORS_HELP = "https://github.com/host39/taskies/blob/main/docs/sync.md#caldav";
@@ -54,26 +60,64 @@ export const CORS_HELP = "https://github.com/host39/taskies/blob/main/docs/sync.
 /** One synced task calendar and the project it maps to. */
 export type Calendar = { projectId: string; name: string; state: SyncState };
 
-/** What a CalDAV account keeps in `state`. */
-export type CaldavState = { calendars: Calendar[] };
+/**
+ * What a CalDAV account keeps in `state`: the synced calendars and the calendar home set (a
+ * canonical href), where new calendars are made. Accounts added before `home` was kept find it
+ * again when they first need it.
+ */
+export type CaldavState = { home?: string; calendars: Calendar[] };
+
+/** What discovery finds: the calendar home set and its task calendars. */
+export type Discovery = { home: string; calendars: Collection[] };
+
+/** A calendar picked to sync and the new project it maps to. */
+export type Picked = { calendar: Collection; project: Project };
 
 /** Multiget batch size (`docs/sync.md`). */
 const BATCH = 100;
 
 export function readState(state: unknown): CaldavState {
-  const calendars = (state as Partial<CaldavState> | null)?.calendars;
-  return { calendars: Array.isArray(calendars) ? calendars : [] };
+  const read = state as Partial<CaldavState> | null;
+  const calendars = Array.isArray(read?.calendars) ? read.calendars : [];
+  return typeof read?.home === "string" ? { home: read.home, calendars } : { calendars };
+}
+
+/** The calendars of picked task lists, to add to an account's state. */
+export function startCalendars(picked: { calendar: Collection; projectId: string }[]): Calendar[] {
+  return picked.map(({ calendar, projectId }) => ({
+    projectId,
+    name: calendar.name,
+    state: newSyncState(canonicalHref(calendar.href)),
+  }));
 }
 
 /** The starting state for the calendars picked when the account is added. */
-export function startState(picked: { calendar: Collection; projectId: string }[]): CaldavState {
-  return {
-    calendars: picked.map(({ calendar, projectId }) => ({
-      projectId,
-      name: calendar.name,
-      state: newSyncState(canonicalHref(calendar.href)),
-    })),
-  };
+export function startState(
+  picked: { calendar: Collection; projectId: string }[],
+  home?: string
+): CaldavState {
+  const calendars = startCalendars(picked);
+  return home ? { home, calendars } : { calendars };
+}
+
+/** A new top-level project for each picked calendar, after the existing projects. */
+export function calendarProjects(
+  calendars: Collection[],
+  projects: Project[],
+  now: number,
+  id: () => string
+): Picked[] {
+  let order = projects.reduce((max, project) => Math.max(max, project.order + 1), 0);
+  return calendars.map((calendar) => ({
+    calendar,
+    project: createProject({ name: calendar.name, order: order++ }, id(), now),
+  }));
+}
+
+/** The task calendars of an account that it does not sync yet. */
+export function unsynced(found: Collection[], state: unknown): Collection[] {
+  const synced = new Set(readState(state).calendars.map((calendar) => calendar.state.href));
+  return found.filter((calendar) => !synced.has(canonicalHref(calendar.href)));
 }
 
 function basic(username: string, password: string): string {
@@ -142,17 +186,10 @@ class Client {
 }
 
 /**
- * Finds the user's task calendars from a URL: the principal, its calendar home set, and the
- * collections there that hold `VTODO`s.
+ * The calendar home set of the account URL (a canonical href): the URL may be a principal, a
+ * home set, or a server root that names the principal.
  */
-export async function discover(
-  url: string,
-  username: string,
-  password: string,
-  fetcher: Fetch = (input, init) => fetch(input, init)
-): Promise<Collection[]> {
-  await loadCaldav();
-  const client = new Client(fetcher, url, basic(username, password));
+async function findHome(client: Client, url: string): Promise<string> {
   const start = await client.multistatus("PROPFIND", url, { depth: 0, body: principalBody() });
   const principal = principalHref(start);
   let home = homeHref(start);
@@ -161,14 +198,31 @@ export async function discover(
       await client.multistatus("PROPFIND", principal, { depth: 0, body: homeBody() })
     );
   }
-  const listing = await client.multistatus("PROPFIND", home ?? url, {
+  return canonicalHref(home ?? url);
+}
+
+/**
+ * Finds the user's task calendars from a URL: the principal, its calendar home set, and the
+ * collections there that hold `VTODO`s.
+ */
+export async function discover(
+  url: string,
+  username: string,
+  password: string,
+  fetcher: Fetch = (input, init) => fetch(input, init)
+): Promise<Discovery> {
+  await loadCaldav();
+  const client = new Client(fetcher, url, basic(username, password));
+  const home = await findHome(client, url);
+  const listing = await client.multistatus("PROPFIND", home, {
     depth: 1,
     body: calendarsBody(),
   });
-  return taskCalendars(listing).map((calendar) => ({
+  const calendars = taskCalendars(listing).map((calendar) => ({
     ...calendar,
     href: canonicalHref(calendar.href),
   }));
+  return { home, calendars };
 }
 
 function resource(href: string, response: Response, data: string): DavResponse {
@@ -203,6 +257,12 @@ function uploads(
   });
 }
 
+/** A task change of a project whose calendar could not be made: it waits for the next run. */
+function held(kind: string, data: unknown, waiting: Set<string>): boolean {
+  const project = (data as Task | null)?.projectId;
+  return kind === "tasks" && project !== undefined && waiting.has(project);
+}
+
 type PushContext = {
   mapping: () => Mapping;
   remote: Change;
@@ -227,8 +287,16 @@ export class CaldavAdapter implements Adapter {
     const pendingIds = pending.map(({ entry }) => entry.record);
     const calendars: Calendar[] = [];
     const uploading = new Set<string>();
+    const start = readState(account.state);
+    const { home, created, waiting } = await this.prepare(
+      client,
+      account,
+      start,
+      snapshot,
+      warnings
+    );
 
-    for (const calendar of readState(account.state).calendars) {
+    for (const calendar of [...start.calendars, ...created]) {
       const project = snapshot.projects.find((row) => row.id === calendar.projectId);
       const member = project?.account === account.id;
       const mapping = (): Mapping => ({
@@ -269,15 +337,78 @@ export class CaldavAdapter implements Adapter {
     }
     // Sections, time entries, project fields and records of other kinds have no CalDAV form:
     // they stay on the device. Tasks outside any synced calendar have nothing to upload.
-    // A failed upload keeps its entry for the next run.
-    for (const { entry } of changes) if (!uploading.has(entry.id)) done.add(entry.id);
+    // A failed upload keeps its entry for the next run, and so do the tasks of a project whose
+    // calendar could not be made.
+    for (const { entry, data } of changes) {
+      if (!uploading.has(entry.id) && !held(entry.kind, data, waiting)) done.add(entry.id);
+    }
+    const state: CaldavState = home ? { home, calendars } : { calendars };
     return {
-      state: { calendars } satisfies CaldavState,
+      state,
       remote,
       meta: [],
       done: [...done],
       warnings,
     };
+  }
+
+  /**
+   * Makes a calendar for each project that joined the account without one (made in it, or
+   * moved in), finding the home set first when the account has none stored. `waiting` holds
+   * the projects whose calendar could not be made.
+   */
+  private async prepare(
+    client: Client,
+    account: RunInput["account"],
+    start: CaldavState,
+    snapshot: RunInput["snapshot"],
+    warnings: string[]
+  ): Promise<{ home?: string; created: Calendar[]; waiting: Set<string> }> {
+    let home = start.home;
+    const mapped = new Set(start.calendars.map((calendar) => calendar.projectId));
+    const created: Calendar[] = [];
+    const waiting = new Set<string>();
+    for (const project of snapshot.projects) {
+      if (project.account !== account.id || project.inbox || mapped.has(project.id)) continue;
+      home ??= await findHome(client, account.url);
+      const made = await this.create(client, home, project);
+      if (typeof made === "string") {
+        warnings.push(made);
+        waiting.add(project.id);
+      } else {
+        created.push(made);
+      }
+    }
+    return { home, created, waiting };
+  }
+
+  /**
+   * Makes the calendar of a project (MKCALENDAR) in the home set. When one already exists at
+   * that href (a project that left the account and came back), it is used if it holds tasks.
+   * Returns a warning when there is no calendar to sync.
+   */
+  private async create(client: Client, home: string, project: Project): Promise<Calendar | string> {
+    const href = calendarHref(home, project.id);
+    const response = await client.send("MKCALENDAR", href, {
+      body: mkcalendarBody(project.name, project.color ? colorHex(project.color) : null),
+    });
+    const text = await response.text();
+    const calendar = (): Calendar => ({
+      projectId: project.id,
+      name: project.name,
+      state: newSyncState(href),
+    });
+    if (response.ok) return calendar();
+    if (response.status === 405) {
+      const existing = await client.multistatus("PROPFIND", href, {
+        depth: 0,
+        body: calendarsBody(),
+      });
+      if (taskCalendars(existing).length) return calendar();
+    }
+    const condition = errorCondition(text);
+    log("warn", "web.sync.caldav.mkcalendar.failed", { status: response.status, condition });
+    return `The task list for ${project.name} could not be made on the server (${response.status}${condition ? `, ${condition}` : ""}). Its tasks stay on this device until it can.`;
   }
 
   private async pull(

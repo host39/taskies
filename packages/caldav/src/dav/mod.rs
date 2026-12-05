@@ -11,9 +11,13 @@ mod multistatus;
 #[cfg(test)]
 mod tests;
 
-pub use crate::dav::body::{calendars, etags, home, multiget, principal, sync_collection};
-pub use crate::dav::href::{canonical, join, resource};
-pub use crate::dav::multistatus::{Collection, DavResponse, Multistatus, is_token_invalid, parse};
+pub use crate::dav::body::{
+    calendars, etags, home, mkcalendar, multiget, principal, sync_collection,
+};
+pub use crate::dav::href::{canonical, collection, join, resource};
+pub use crate::dav::multistatus::{
+    Collection, DavResponse, Multistatus, condition, is_token_invalid, parse,
+};
 
 pub(crate) const DAV: &str = "DAV:";
 pub(crate) const CALDAV: &str = "urn:ietf:params:xml:ns:caldav";
