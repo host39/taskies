@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to Taskies are recorded here. Until `1.0.0`, versions change only when the owner asks for one.
+
+## [Unreleased]
+
+## [0.1.0-alpha.1] - 2026-12-05
+
+The first pre-release: the web app, the self-hosted API, the Linux desktop app, and the Android app. Expect rough edges and breaking changes before `1.0.0`.
+
+### Added
+
+- Tasks, subtasks, projects, sections and labels, with quick add, task defaults, and an undo for every change (#2, #8).
+- Recurring tasks that move to their next date when completed, as in Tasks.org (#6).
+- Filters, sorting, grouping, saved filters and search (#12); calendar views for week, month and year (#3); a board view (#16); time tracking (#17).
+- Works fully offline with no account: IndexedDB in the browser, SQLite in the apps (#10).
+- Backup and restore as a ZIP of readable JSON and attachments, with optional encryption (#11).
+- Sync with the Taskies API and with CalDAV servers, several accounts at once (#4), attachments in Postgres or S3, and optional end-to-end encryption for Taskies accounts (#5).
+- Sign-in with a password, OpenID Connect (for example Authelia), or an email code or link, through rsauth (#15).
+- MCP for AI apps: on the server, and in the desktop app for local, CalDAV and encrypted data (#13).
+- An in-app AI helper with your own Anthropic, OpenAI or self-hosted model, which asks before deleting or changing many tasks (#14).
+- Reminders with Complete and Snooze from the notification, start on login, and a tray timer on Linux; exact alarms on Android (#7).
+- Android home screen widgets: a task list and quick add (#9).
+
+### Builds
+
+- Linux: `.deb` and AppImage.
+- Android: a debug-signed APK for arm64 (`aarch64`). A release-signed build needs a signing key.
+- iOS, Windows and macOS are not built yet; iOS only compiles in CI.
+
+### Upgrade Notes
+
+- First release: run the API migrations before starting the server (`make migrate`, or the `migrate` binary in production; see `docs/deployment-container.md`).
+- The API needs `AUTH_EMAIL_SECRET` when email sign-in is enabled (`docs/env.md`).
+
+[Unreleased]: https://github.com/host39/taskies/compare/v0.1.0-alpha.1...HEAD
+[0.1.0-alpha.1]: https://github.com/host39/taskies/releases/tag/v0.1.0-alpha.1

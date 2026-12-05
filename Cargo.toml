@@ -12,7 +12,7 @@ members = [
 exclude = ["apps/native/src-tauri"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 edition = "2024"
 rust-version = "1.94"
 publish = false
