@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use taskies_domain::Due;
 
-use crate::shared::errors::{DomainError, DomainResult};
+use crate::error::ToolError;
 
 /// Tells an absent field (`None`) from an explicit `null` (`Some(None)`).
 fn nullable<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
@@ -14,20 +14,20 @@ fn nullable<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-pub fn parse<T: serde::de::DeserializeOwned>(arguments: Value) -> DomainResult<T> {
+pub fn parse<T: serde::de::DeserializeOwned>(arguments: Value) -> Result<T, ToolError> {
     let arguments = if arguments.is_null() {
         Value::Object(serde_json::Map::new())
     } else {
         arguments
     };
     serde_json::from_value(arguments)
-        .map_err(|error| DomainError::validation(format!("Invalid arguments: {error}.")))
+        .map_err(|error| ToolError::validation(format!("Invalid arguments: {error}.")))
 }
 
 /// Reads `YYYY-MM-DD`, with an optional `THH:MM[:SS]` (or a space instead of `T`).
-pub fn due(field: &str, value: &str) -> DomainResult<Due> {
+pub fn due(field: &str, value: &str) -> Result<Due, ToolError> {
     let wrong = || {
-        DomainError::validation(format!(
+        ToolError::validation(format!(
             "{field} must be YYYY-MM-DD, optionally with a time: YYYY-MM-DDTHH:MM."
         ))
         .with_field(field)
@@ -51,7 +51,7 @@ pub fn due(field: &str, value: &str) -> DomainResult<Due> {
 pub fn nullable_due(
     field: &str,
     value: Option<Option<String>>,
-) -> DomainResult<Option<Option<Due>>> {
+) -> Result<Option<Option<Due>>, ToolError> {
     match value {
         None => Ok(None),
         Some(None) => Ok(Some(None)),

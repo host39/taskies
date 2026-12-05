@@ -6,6 +6,7 @@ members = [
   "packages/wasm/backup",
   "packages/wasm/caldav",
   "packages/wasm/crypto",
+  "packages/wasm/tools",
 ]
 # The Tauri apps are their own workspace (`apps/native/README.md`).
 exclude = ["apps/native/src-tauri"]
@@ -29,6 +30,7 @@ taskies-domain = { path = "packages/domain" }
 taskies-logger = { path = "packages/logger" }
 taskies-middleware = { path = "packages/middleware" }
 taskies-storage = { path = "packages/storage" }
+taskies-tools = { path = "packages/tools" }
 
 # Authentication (https://github.com/host39/rsauth): pinned to a commit until the first release
 # tag. Each member enables only the features it uses.

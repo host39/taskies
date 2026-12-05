@@ -2,7 +2,8 @@
 //!
 //! It answers every request with one JSON object (no SSE stream, no sessions), which the
 //! initialize-based protocol versions allow, so there is no GET stream: other methods get `405`.
-//! The tools live in `taskies-core` (`McpService`); this module only speaks JSON-RPC.
+//! The tools and the JSON-RPC messages live in `taskies-tools`; `McpService` in `taskies-core`
+//! runs a tool on the caller's records. This module only handles HTTP.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -10,38 +11,17 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use serde_json::{Value, json};
+use serde_json::Value;
 use taskies_core::DomainError;
 use taskies_middleware::Caller;
+use taskies_tools::rpc::{self, Outcome, Step, VERSIONS};
 use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
 
 use crate::config::AppState;
 
-/// Protocol versions the endpoint speaks, newest first.
-pub const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
-
-const INSTRUCTIONS: &str = "Taskies task manager. Use search_tasks with the filter language for \
-queries, add_task with quick-add syntax to create tasks, and complete_task to finish them (a \
-repeating task moves to its next date instead of closing). Dates are YYYY-MM-DD; pass \
-utcOffsetMinutes when 'today' matters.";
-
-const PARSE_ERROR: i64 = -32700;
-const INVALID_REQUEST: i64 = -32600;
-const NO_METHOD: i64 = -32601;
-const INVALID_PARAMS: i64 = -32602;
-const INTERNAL: i64 = -32603;
-
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().route("/mcp", post(mcp))
-}
-
-fn failure(id: Value, code: i64, message: impl Into<String>) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message.into() } })
-}
-
-fn success(id: Value, result: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
 async fn mcp(
@@ -51,10 +31,7 @@ async fn mcp(
     body: Bytes,
 ) -> Response {
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
-        return reply(
-            StatusCode::BAD_REQUEST,
-            failure(Value::Null, PARSE_ERROR, "The body is not valid JSON."),
-        );
+        return reply(StatusCode::BAD_REQUEST, rpc::unparsable());
     };
     if let Some(version) = headers
         .get("mcp-protocol-version")
@@ -62,13 +39,7 @@ async fn mcp(
         && !VERSIONS.contains(&version)
         && !calls(&message, "initialize")
     {
-        let mut error = failure(
-            Value::Null,
-            INVALID_PARAMS,
-            format!("Unsupported protocol version '{version}'."),
-        );
-        error["error"]["data"] = json!({ "supported": VERSIONS });
-        return reply(StatusCode::BAD_REQUEST, error);
+        return reply(StatusCode::BAD_REQUEST, rpc::unsupported(version));
     }
     match message {
         Value::Array(batch) => {
@@ -99,95 +70,26 @@ fn calls(message: &Value, method: &str) -> bool {
 
 /// Answers one JSON-RPC message; `None` for notifications and responses (nothing to answer).
 async fn handle(state: &AppState, user: Uuid, message: Value) -> Option<Value> {
-    let Some(method) = message.get("method").and_then(Value::as_str) else {
-        // A client response or something that is no request at all.
-        return if message.get("result").is_some() || message.get("error").is_some() {
-            None
-        } else {
-            Some(failure(
-                Value::Null,
-                INVALID_REQUEST,
-                "Not a JSON-RPC request.",
-            ))
-        };
+    let call = match rpc::handle(message) {
+        Step::Silent => return None,
+        Step::Answer(answer) => return Some(answer),
+        Step::Call(call) => call,
     };
-    // A request without an id is a notification: never answered.
-    let id = message.get("id").cloned()?;
-    let params = message.get("params").cloned().unwrap_or(Value::Null);
-    Some(match method {
-        "initialize" => success(id, initialize(&params)),
-        "ping" => success(id, json!({})),
-        "tools/list" => success(id, list(state)),
-        "tools/call" => call(state, user, id, params).await,
-        other => failure(id, NO_METHOD, format!("Method not found: {other}.")),
-    })
-}
-
-fn initialize(params: &Value) -> Value {
-    let asked = params.get("protocolVersion").and_then(Value::as_str);
-    let version = asked
-        .filter(|asked| VERSIONS.contains(asked))
-        .unwrap_or(VERSIONS[0]);
-    json!({
-        "protocolVersion": version,
-        "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": { "name": "taskies", "title": "Taskies", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": INSTRUCTIONS,
-    })
-}
-
-fn list(state: &AppState) -> Value {
-    let tools: Vec<Value> = state
-        .mcp
-        .tools()
-        .into_iter()
-        .map(|tool| {
-            json!({
-                "name": tool.name,
-                "description": tool.description,
-                "inputSchema": tool.schema,
-                "annotations": {
-                    "readOnlyHint": tool.read_only,
-                    "destructiveHint": tool.name == "delete_task",
-                    "openWorldHint": false,
-                },
-            })
-        })
-        .collect();
-    json!({ "tools": tools })
-}
-
-async fn call(state: &AppState, user: Uuid, id: Value, params: Value) -> Value {
-    let Some(name) = params.get("name").and_then(Value::as_str) else {
-        return failure(id, INVALID_PARAMS, "tools/call needs a tool name.");
-    };
-    let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
-    match state.mcp.call(user, name, arguments).await {
+    let name = call.name.as_str();
+    let outcome = match state.mcp.call(user, name, call.arguments).await {
         Ok(Some(output)) => {
             tracing::info!(user_id = %user, tool = name, "api.mcp.tool-called");
-            success(
-                id,
-                json!({
-                    "content": [{ "type": "text", "text": output.text }],
-                    "structuredContent": output.data,
-                    "isError": false,
-                }),
-            )
+            Outcome::Done(output)
         }
-        Ok(None) => failure(id, INVALID_PARAMS, format!("Unknown tool: {name}.")),
+        Ok(None) => Outcome::Unknown,
         Err(error @ DomainError::Internal { .. }) => {
             tracing::error!(user_id = %user, tool = name, error = %error, "api.mcp.tool-failed");
-            failure(id, INTERNAL, "The tool failed. Try again later.")
+            Outcome::Failed
         }
         // Rule and validation failures are results the model can read and act on.
-        Err(error) => success(
-            id,
-            json!({
-                "content": [{ "type": "text", "text": error.to_string() }],
-                "isError": true,
-            }),
-        ),
-    }
+        Err(error) => Outcome::Refused(error.to_string()),
+    };
+    Some(rpc::answer(call.id, name, outcome))
 }
 
 #[cfg(test)]

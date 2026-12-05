@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use taskies_domain::{Due, Task};
 
-use crate::domains::mcp::service::Data;
+use crate::data::Data;
 
 fn due_text(due: Due) -> String {
     match due.time {

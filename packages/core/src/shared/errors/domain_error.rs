@@ -179,6 +179,25 @@ impl From<taskies_domain::DomainError> for DomainError {
     }
 }
 
+/// A tool failure keeps its message, field, and code.
+impl From<taskies_tools::ToolError> for DomainError {
+    fn from(error: taskies_tools::ToolError) -> Self {
+        use taskies_tools::ToolError;
+        match error {
+            ToolError::Validation { message, field } => Self::Validation {
+                message,
+                field,
+                context: Context::new(),
+            },
+            ToolError::NotFound { entity, id } => Self::not_found(entity, id),
+            ToolError::Rule { message, code } => Self::business_rule(message, code),
+            ToolError::Internal { key, detail } => Self::internal(key, detail),
+            // A variant added later still reaches the client as a readable message.
+            other => Self::validation(other.to_string()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +239,24 @@ mod tests {
         assert_eq!(error.code(), "INTERNAL_ERROR");
         assert!(error.context().is_empty());
         assert_eq!(error.to_string(), "database.users.insert.failed");
+    }
+
+    #[test]
+    fn keeps_tool_messages_fields_and_codes() {
+        use taskies_tools::ToolError;
+
+        let error = DomainError::from(ToolError::validation("Bad.").with_field("due"));
+        assert!(
+            matches!(&error, DomainError::Validation { field: Some(field), .. } if field == "due")
+        );
+        assert_eq!(error.to_string(), "Bad.");
+        let error = DomainError::from(ToolError::not_found("Task", "t1"));
+        assert_eq!(error.to_string(), "Task with id 't1' not found");
+        assert_eq!(error.code(), "ENTITY_NOT_FOUND");
+        let error = DomainError::from(ToolError::rule("No.", "NO"));
+        assert_eq!(error.code(), "NO");
+        let error = DomainError::from(ToolError::internal("mcp.clock.range", "out of range"));
+        assert_eq!(error.to_string(), "mcp.clock.range");
+        assert_eq!(error.code(), "INTERNAL_ERROR");
     }
 }
