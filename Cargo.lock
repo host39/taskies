@@ -3061,6 +3061,7 @@ dependencies = [
  "taskies-logger",
  "taskies-middleware",
  "taskies-storage",
+ "taskies-tools",
  "tokio",
  "tower",
  "tracing",
@@ -3145,6 +3146,7 @@ dependencies = [
  "sha2 0.10.9",
  "taskies-crypto",
  "taskies-domain",
+ "taskies-tools",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -3253,6 +3255,17 @@ dependencies = [
  "url",
  "uuid",
  "webpki-roots",
+]
+
+[[package]]
+name = "taskies-tools"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "taskies-domain",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

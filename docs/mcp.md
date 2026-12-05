@@ -14,7 +14,17 @@ Issue #13. The Taskies API serves a remote MCP endpoint, so an AI client such as
 
 Notifications (`notifications/initialized`) get `202`. The endpoint answers `initialize`, `ping`, `tools/list` and `tools/call`. The `2026-07-28` revision of the spec drops the `initialize` handshake; clients that speak it fall back to the earlier flow when the server does not know the revision.
 
-The endpoint is in `apps/api/src/routes/mcp.rs` and only speaks JSON-RPC. The tools live in `taskies-core` (`domains/mcp`), so the desktop MCP and the in-app AI helper (#14) can reuse them. Every tool reads the caller's records through the `RecordRepository` port and writes through `SyncService`, so each change gets a `seq` and reaches every device on its next sync. Tools never reach another user's records.
+The endpoint is in `apps/api/src/routes/mcp.rs` and only handles HTTP (status codes, the `mcp-protocol-version` header, batches). The tools and the JSON-RPC messages live in `taskies-tools` (`packages/tools`), pure Rust that builds for WebAssembly, so the desktop app can run the same tools on the records it holds locally:
+
+| Item | Does |
+| --- | --- |
+| `taskies_tools::call` | Runs a tool on the caller's records with the clock and an id source; returns the output and the writes (`Put`), or `None` for an unknown tool |
+| `taskies_tools::tools` | The tools with their input schemas |
+| `taskies_tools::encrypted` | True when the records hold a keyring with end-to-end encryption on |
+| `taskies_tools::rpc::handle` | Answers one JSON-RPC message (`initialize`, `ping`, `tools/list`, notifications, errors); a `tools/call` comes back as `Step::Call` for the caller to run |
+| `taskies_tools::rpc::answer` | The response to a tool call: a result, a result with `isError`, or a JSON-RPC error |
+
+On the server, `McpService` in `taskies-core` loads the caller's records through `SyncService`, runs the tool, and writes each `Put` back through `SyncService` with the `seq` the record had when read as `base`, so each change gets a `seq` and reaches every device on its next sync. Tools never reach another user's records.
 
 ## Connecting a Client
 
