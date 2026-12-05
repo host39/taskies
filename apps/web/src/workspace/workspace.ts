@@ -810,6 +810,13 @@ export class Workspace {
     );
   }
 
+  /** Sets when all-day reminders and daily overdue reminders ring (`HH:MM:SS`). */
+  async setReminderTime(time: string): Promise<void> {
+    await this.commit("Setting saved", {
+      settings: { put: [{ ...this.settings(), reminderTime: time }] },
+    });
+  }
+
   /** Sets the global task defaults. New tasks use them; existing tasks stay as they are. */
   async setDefaults(defaults: TaskDefaults): Promise<void> {
     const clean = cleanDefaults(defaults);

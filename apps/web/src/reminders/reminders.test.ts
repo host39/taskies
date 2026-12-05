@@ -1,0 +1,173 @@
+import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  type Action,
+  type Memory,
+  type Notifier,
+  Reminders,
+  type Ring,
+} from "@web/reminders/reminders";
+import { MemoryStore } from "@web/store/memory";
+import { loadTestDomain } from "@web/testing/domain";
+import { Workspace } from "@web/workspace/workspace";
+
+beforeAll(loadTestDomain);
+
+class FakeNotifier implements Notifier {
+  rings: Ring[] = [];
+  handler: ((taskId: string, action: Action) => void) | undefined;
+  async permission(): Promise<NotificationPermission> {
+    return "granted";
+  }
+  async request(): Promise<NotificationPermission> {
+    return "granted";
+  }
+  async show(ring: Ring): Promise<void> {
+    this.rings.push(ring);
+  }
+  listen(handler: (taskId: string, action: Action) => void): () => void {
+    this.handler = handler;
+    return () => undefined;
+  }
+}
+
+function memory(): Memory {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      values.set(key, value);
+    },
+  };
+}
+
+/** Local wall-clock time on 2026-12-10. */
+function at(hours: number, minutes = 0): number {
+  return new Date(2026, 11, 10, hours, minutes).getTime();
+}
+
+let clock: number;
+let workspace: Workspace;
+let notifier: FakeNotifier;
+let reminders: Reminders;
+
+beforeEach(async () => {
+  clock = at(8);
+  let next = 0;
+  workspace = await Workspace.open(
+    new MemoryStore(),
+    () => clock,
+    () => `id-${++next}`
+  );
+  notifier = new FakeNotifier();
+  reminders = new Reminders(workspace, notifier, () => clock, memory());
+});
+
+async function check(time: number): Promise<void> {
+  clock = time;
+  await reminders.check();
+}
+
+describe("Reminders", () => {
+  test("rings a task at its due time, once, and nothing from before the first check", async () => {
+    await workspace.addTask({
+      title: "Call the bank",
+      due: { date: "2026-12-10", time: "09:30:00" },
+      reminders: [{ kind: "atDue" }],
+    });
+    await workspace.addTask({
+      title: "Yesterday",
+      due: { date: "2026-12-09", time: "09:30:00" },
+      reminders: [{ kind: "atDue" }],
+    });
+    await check(at(8));
+    await check(at(9, 29));
+    expect(notifier.rings).toEqual([]);
+    await check(at(9, 31));
+    expect(notifier.rings.map((ring) => [ring.task.title, ring.body, ring.sticky])).toEqual([
+      ["Call the bank", "Due at 09:30", false],
+    ]);
+    await check(at(9, 40));
+    expect(notifier.rings).toHaveLength(1);
+  });
+
+  test("repeats five-times rings each minute until handled", async () => {
+    const task = await workspace.addTask({
+      title: "Stretch",
+      due: { date: "2026-12-10", time: "10:00:00" },
+      reminders: [{ kind: "atDue" }],
+      reminderMode: "fiveTimes",
+    });
+    await check(at(8));
+    await check(at(10, 0));
+    await check(at(10, 0) + 30_000);
+    await check(at(10, 1));
+    expect(notifier.rings).toHaveLength(2);
+    expect(notifier.rings[0]?.sticky).toBe(true);
+    await reminders.handle(task.id, "dismiss");
+    await check(at(10, 5));
+    expect(notifier.rings).toHaveLength(2);
+  });
+
+  test("completes from a notification, the Tasks.org way for recurring tasks", async () => {
+    const task = await workspace.addTask({
+      title: "Water plants",
+      due: { date: "2026-12-10", time: null },
+      reminders: [{ kind: "atDue" }],
+    });
+    await reminders.handle(task.id, "complete");
+    expect(workspace.task(task.id)?.completedAt).not.toBeNull();
+  });
+
+  test("snoozes on this device and rings again after the snooze", async () => {
+    const task = await workspace.addTask({
+      title: "Reply to Sam",
+      due: { date: "2026-12-10", time: "11:00:00" },
+      reminders: [{ kind: "atDue" }],
+    });
+    await check(at(8));
+    await check(at(11, 0));
+    expect(notifier.rings).toHaveLength(1);
+    await reminders.handle(task.id, "snooze");
+    expect(reminders.snoozes()).toEqual([{ taskId: task.id, until: "2026-12-10T11:15:00" }]);
+    expect(reminders.next()).toBe("2026-12-10T11:15:00");
+    await check(at(11, 10));
+    expect(notifier.rings).toHaveLength(1);
+    await check(at(11, 16));
+    expect(notifier.rings.map((ring) => ring.body)).toEqual(["Due at 11:00", "Snoozed reminder"]);
+    expect(reminders.snoozes()).toEqual([]);
+  });
+
+  test("opens the task from a notification", async () => {
+    const opened: string[] = [];
+    reminders.onOpen((id) => opened.push(id));
+    const task = await workspace.addTask({ title: "Read", reminders: [{ kind: "atDue" }] });
+    await reminders.handle(task.id, "open");
+    expect(opened).toEqual([task.id]);
+  });
+
+  test("uses the reminder time setting for all-day tasks", async () => {
+    await workspace.setReminderTime("07:00:00");
+    await workspace.addTask({
+      title: "Early",
+      due: { date: "2026-12-11", time: null },
+      reminders: [{ kind: "atDue" }],
+    });
+    expect(reminders.next()).toBe("2026-12-11T07:00:00");
+  });
+});
+
+describe("reminder edits", () => {
+  test("a task's reminders and ring mode save through the workspace", async () => {
+    const task = await workspace.addTask({
+      title: "Plan",
+      due: { date: "2026-12-10", time: null },
+    });
+    await workspace.updateTask(task.id, {
+      reminders: [{ kind: "beforeDue", minutes: 30 }],
+      reminderMode: "nonstop",
+    });
+    const saved = workspace.task(task.id);
+    expect(saved?.reminders).toEqual([{ kind: "beforeDue", minutes: 30 }]);
+    expect(saved?.reminderMode).toBe("nonstop");
+  });
+});

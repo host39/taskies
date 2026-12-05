@@ -17,6 +17,7 @@ import { TaskDetail } from "@web/components/TaskDetail/TaskDetail";
 import { Toasts } from "@web/components/Toast/Toasts";
 import { TopBar } from "@web/components/TopBar/TopBar";
 import { log } from "@web/logging";
+import { useReminders } from "@web/reminders/hooks";
 import path from "@web/routes/path";
 import type { Action } from "@web/shortcuts";
 import type { Persistence } from "@web/store/persist";
@@ -58,6 +59,9 @@ export function Shell({ notices }: { notices: Notices }) {
   const calendarMatch = useMatch(path.calendar);
   const [sidebar, setSidebar] = useState(wide);
   const [taskId, setTaskId] = useState<string | null>(null);
+  const reminders = useReminders();
+  // A notification's Open shows its task.
+  useEffect(() => reminders?.reminders.onOpen(setTaskId), [reminders]);
   const [adding, setAdding] = useState<Defaults | null>(null);
   const [help, setHelp] = useState(false);
   const [filterDraft, setFilterDraft] = useState<FilterDraft | null>(null);

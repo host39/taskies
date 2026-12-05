@@ -6,7 +6,8 @@ The Tauri 2 apps ([ADR 005](../../docs/adr/005-cross-platform-stack.md)): the we
 | --- | --- |
 | Store | `src-tauri/src/store.rs`: the web app's `Store` port on SQLite; the web side is `apps/web/src/store/native.ts` |
 | Store commands | `src-tauri/src/commands.rs` |
-| Tray and window | `src-tauri/src/tray.rs`: closing the window hides it; the tray's Quit ends the app |
+| Tray and window | `src-tauri/src/tray.rs`: closing the window hides it; the tray shows a running timer and has Stop timer and Quit |
+| Reminders | `src-tauri/src/notify.rs`: notifications with Open, Complete, and Snooze on Linux ([docs/reminders.md](../../docs/reminders.md)); start on login with `tauri-plugin-autostart` (started with `--hidden`, it stays in the tray) |
 | Outbound HTTP | `tauri-plugin-http`: `apps/web/src/native.ts` sends requests to other origins through the app, so CalDAV servers without CORS headers work |
 | Configuration | `src-tauri/tauri.conf.json`, permissions in `src-tauri/capabilities/` |
 
@@ -47,4 +48,3 @@ The tray needs a desktop with status icons: KDE, Xfce, Cinnamon, and GNOME with 
 ## Limits
 
 - OpenID Connect sign-in (Authelia) needs a browser redirect to the web app and does not work in the app yet; use password or email sign-in. An email link opens in the browser; type the code from the mail into the app instead.
-- Reminders, start on login, and the tray timer come next ([TASKS.md](../../TASKS.md), #7).

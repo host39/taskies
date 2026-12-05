@@ -4,6 +4,7 @@ import { useFileDrop } from "@web/components/Attachments/files";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { LabelPicker } from "@web/components/Pickers/LabelPicker";
 import { PriorityPicker } from "@web/components/Pickers/PriorityPicker";
+import { RemindersEditor } from "@web/components/Reminders/RemindersEditor";
 import { RepeatPicker } from "@web/components/Repeat/RepeatPicker";
 import { useUi } from "@web/components/Shell/ui";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
@@ -201,6 +202,8 @@ function Editor({ task, onClose }: { task: Task; onClose: () => void }) {
         <RepeatField task={task} />
 
         <StartField task={task} onSave={save} />
+
+        <RemindersField task={task} onSave={save} />
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
@@ -423,5 +426,26 @@ function StartField({ task, onSave }: { task: Task; onSave: (patch: TaskPatch) =
           : "Hide the task from the Inbox, projects and labels until this date."}
       </p>
     </div>
+  );
+}
+
+/** When the task rings: the reminders and the ring mode, with a hint while no date can fire them. */
+function RemindersField({ task, onSave }: { task: Task; onSave: (patch: TaskPatch) => void }) {
+  const headingId = useId();
+  const reminders = task.reminders ?? [];
+  return (
+    <section aria-labelledby={headingId}>
+      <h3 id={headingId} className="field-label">
+        Reminders
+      </h3>
+      <RemindersEditor
+        reminders={reminders}
+        mode={task.reminderMode ?? "once"}
+        onChange={(reminders, reminderMode) => onSave({ reminders, reminderMode })}
+      />
+      {reminders.length > 0 && !task.due && !task.start && (
+        <p className="mt-1 text-xs text-faint">Add a date for these reminders to ring.</p>
+      )}
+    </section>
   );
 }

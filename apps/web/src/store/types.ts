@@ -31,6 +31,11 @@ export type Settings = {
   defaults: TaskDefaults;
   parallelTimers?: boolean;
   /**
+   * When reminders of all-day tasks ring, and when "when overdue" rings each day (`HH:MM:SS`,
+   * #7); absent means 09:00, as in Tasks.org.
+   */
+  reminderTime?: string;
+  /**
    * The Taskies account that labels, saved filters, view options and settings follow
    * (`docs/sync.md`); absent keeps them local. Device-only: never pushed, kept on pulls.
    */
