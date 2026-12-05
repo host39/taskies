@@ -63,9 +63,64 @@ export function watchSystem(theme: Theme): () => void {
  */
 export function followTheme(): () => void {
   applyTheme(readTheme());
+  applyAccent(readAccent());
   const query = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
   if (!query) return () => undefined;
   const listener = () => applyTheme(readTheme());
   query.addEventListener("change", listener);
   return () => query.removeEventListener("change", listener);
+}
+
+/** The accent colour: red by default, like the app icon. `main.css` maps each to its colours. */
+export type Accent =
+  | "red"
+  | "orange"
+  | "green"
+  | "blue"
+  | "indigo"
+  | "purple"
+  | "pink"
+  | "graphite";
+
+export const ACCENTS: readonly Accent[] = [
+  "red",
+  "orange",
+  "green",
+  "blue",
+  "indigo",
+  "purple",
+  "pink",
+  "graphite",
+];
+
+export const ACCENT_KEY = "taskies.accent";
+
+/** Reads a stored value; anything unknown reads as `red`. */
+export function parseAccent(value: string | null | undefined): Accent {
+  return ACCENTS.find((accent) => accent === value) ?? "red";
+}
+
+export function readAccent(): Accent {
+  try {
+    return parseAccent(globalThis.localStorage?.getItem(ACCENT_KEY));
+  } catch {
+    return "red";
+  }
+}
+
+/** Shows `accent` on this page. */
+export function applyAccent(accent: Accent): void {
+  const root = globalThis.document?.documentElement;
+  if (root) root.dataset.accent = accent;
+}
+
+/** Stores and shows `accent`. */
+export function saveAccent(accent: Accent): void {
+  try {
+    if (accent === "red") globalThis.localStorage?.removeItem(ACCENT_KEY);
+    else globalThis.localStorage?.setItem(ACCENT_KEY, accent);
+  } catch {
+    // Storage is blocked: the colour still applies to this page.
+  }
+  applyAccent(accent);
 }
