@@ -82,6 +82,16 @@ function render(path: string): string {
 }
 
 describe("pages", () => {
+  test("the sign-in pages render outside the shell and do nothing on their own", () => {
+    const callback = render("/auth/callback");
+    expect(callback).toContain("Finishing sign-in");
+    expect(callback).toContain('content="no-referrer"');
+    expect(callback).not.toContain("Inbox");
+    const link = render("/auth/email");
+    expect(link).toContain("Reading the link");
+    expect(link).not.toContain("Continue signing in");
+  });
+
   test("Inbox lists its tasks with labelled checkboxes", () => {
     const html = render("/inbox");
     expect(html).toContain("Taskies | Inbox");

@@ -1,0 +1,29 @@
+meta {
+  name: 02-05 Email Wrong Code
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/auth/email/verify
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "email": "{{email}}",
+    "code": "AAAA-AAAA"
+  }
+}
+
+assert {
+  res.status: eq 401
+  res.body.code: eq INVALID_CODE
+}
+
+docs {
+  **Endpoint:** `POST /api/auth/email/verify`
+
+  **This test verifies:** a wrong code answers `401 INVALID_CODE`, whatever the reason, so the answer never tells whether the address has an account.
+}

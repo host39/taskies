@@ -1,48 +1,294 @@
+import { EmailSignIn } from "@web/components/Accounts/EmailSignIn";
+import { describe, Failure, Field } from "@web/components/Accounts/Field";
 import { useUi } from "@web/components/Shell/ui";
-import { AuthError, register, type Setup, setupStatus, signIn } from "@web/sync/auth";
+import {
+  AuthError,
+  type Method,
+  type Provider,
+  register,
+  type Setup,
+  type SignIn,
+  setupStatus,
+  signIn,
+} from "@web/sync/auth";
+import { startOidc } from "@web/sync/oidc";
+import { browserStore, type Intent, PENDING_NOTICE } from "@web/sync/signin";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 
 type TaskiesSignInProps = {
   url: string;
+  /** What the session is for, also after a redirect to the provider or a mailed link. */
+  intent: Intent;
   /** Called with the session token once signed in. */
   onToken: (token: string) => Promise<void>;
   onCancel: () => void;
   /** Sign-in only (an account that was signed out): no sign-up. */
   again?: boolean;
+  /** The server's sign-in methods when already known (tests); fetched otherwise. */
+  initial?: Setup;
 };
 
-/**
- * Sign in to a Taskies server, or create an account: the first one with the server's setup
- * token (first run), later ones when the server allows sign-up.
- */
-export function TaskiesSignIn({ url, onToken, onCancel, again = false }: TaskiesSignInProps) {
-  const { run } = useUi();
-  const [setup, setSetup] = useState<Setup | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [setupToken, setSetupToken] = useState("");
-  const [error, setError] = useState<{ message: string; field?: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [waitUntil, setWaitUntil] = useState(0);
-  const id = useId();
+type Problem = { message: string; field?: string } | null;
 
+/**
+ * Sign in to a Taskies server with the methods it offers (`GET /api/auth/setup`): a password,
+ * its OpenID Connect provider ("Sign in with Authelia"), or a code mailed to an address. On a
+ * first run the setup token makes the first account the server's administrator; later, a
+ * password account can be created when the server allows sign-up.
+ */
+export function TaskiesSignIn({
+  url,
+  intent,
+  onToken,
+  onCancel,
+  again = false,
+  initial,
+}: TaskiesSignInProps) {
+  const { run } = useUi();
+  const [setupToken, setSetupToken] = useState("");
+  const [error, setError] = useState<Problem>(null);
+  const [pending, setPending] = useState<string | null>(null);
+  const id = useId();
+  const setup = useSetup(url, initial, setError);
+  const [picked, setPicked] = useState<Method | null>(null);
+
+  /** Hands the session on, after showing that a new account waits for approval. */
+  const finish = async (session: SignIn, claimed: boolean) => {
+    const waits = session.user.pending && !claimed;
+    await (waits ? setPending(session.token) : run(() => onToken(session.token)));
+  };
+
+  const { methods, method, form, provider, firstRun, canCreate } = shape(setup, picked, again);
+  // A first run sends the setup token along with whichever method signs in.
+  const claim = firstRun ? setupToken : undefined;
+
+  if (pending) {
+    return <PendingNotice onContinue={() => run(() => onToken(pending))} />;
+  }
+
+  const setupField = firstRun && (
+    <SetupField
+      id={`${id}-setup`}
+      value={setupToken}
+      invalid={error?.field === "setupToken"}
+      onChange={setSetupToken}
+    />
+  );
+
+  return (
+    <div className="space-y-3">
+      <h3 id={`${id}-title`} className="text-sm font-semibold">
+        {firstRun ? "Set up this server" : "Sign in"}
+      </h3>
+      <Intro setup={setup} />
+      {form !== "password" && setupField}
+      {provider && (
+        <ProviderButton
+          url={url}
+          provider={provider}
+          intent={intent}
+          claim={claim}
+          onError={setError}
+        />
+      )}
+      {form === "password" && (
+        <PasswordSignIn
+          url={url}
+          labelledBy={`${id}-title`}
+          canCreate={canCreate}
+          firstRun={firstRun}
+          setupToken={setupToken}
+          setupField={setupField}
+          onSession={(session) => finish(session, false)}
+          onCancel={onCancel}
+        />
+      )}
+      {form === "email" && (
+        <EmailSignIn
+          url={url}
+          intent={intent}
+          setupToken={claim}
+          onSession={finish}
+          onCancel={onCancel}
+        />
+      )}
+      {form !== "password" && <Failure error={error} />}
+      <Cancel shown={form === "oidc" || form === null} onCancel={onCancel} />
+      <OtherMethods
+        methods={methods}
+        current={method}
+        onPick={(next) => {
+          setError(null);
+          setPicked(next);
+        }}
+      />
+    </div>
+  );
+}
+
+/** "Sign in with <provider>": leaves for the provider; the callback page finishes. */
+function ProviderButton({
+  url,
+  provider,
+  intent,
+  claim,
+  onError,
+}: {
+  url: string;
+  provider: Provider;
+  intent: Intent;
+  claim: string | undefined;
+  onError: (problem: Problem) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const redirect = async () => {
+    setBusy(true);
+    onError(null);
+    const problem = await leave(url, provider, intent, claim);
+    onError(problem);
+    // Stays busy while the browser leaves.
+    setBusy(problem === null);
+  };
+  return (
+    <button type="button" className="secondary-button w-full" disabled={busy} onClick={redirect}>
+      {`Sign in with ${provider.name}`}
+    </button>
+  );
+}
+
+/** Cancel, for the screens without a form of their own. */
+function Cancel({ shown, onCancel }: { shown: boolean; onCancel: () => void }) {
+  if (!shown) return null;
+  return (
+    <div className="flex justify-end">
+      <button type="button" className="secondary-button" onClick={onCancel}>
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+/** The server's sign-in methods: `initial`, or fetched from `GET /api/auth/setup`. */
+function useSetup(
+  url: string,
+  initial: Setup | undefined,
+  onError: (problem: Problem) => void
+): Setup | null {
+  const [setup, setSetup] = useState<Setup | null>(initial ?? null);
   useEffect(() => {
+    if (initial) return;
     let current = true;
     setupStatus(url)
-      .then((status) => {
-        if (!current) return;
-        setSetup(status);
-        setCreating(status.needsSetup);
-      })
-      .catch((caught: unknown) => {
-        if (current) setError({ message: describe(caught) });
-      });
+      .then((status) => current && setSetup(status))
+      .catch((caught: unknown) => current && onError({ message: describe(caught) }));
     return () => {
       current = false;
     };
-  }, [url]);
+  }, [url, initial, onError]);
+  return setup;
+}
+
+/** What the server needs: its first administrator, or a method this app supports. */
+function Intro({ setup }: { setup: Setup | null }) {
+  if (setup?.needsSetup) {
+    return (
+      <p className="text-xs text-muted">
+        This server has no administrator yet. The first account to sign in with the setup token from
+        the server's configuration becomes its administrator.
+      </p>
+    );
+  }
+  const supported = setup?.methods.some((item) => ["password", "oidc", "email"].includes(item));
+  if (setup && !supported) {
+    return <p className="text-sm text-muted">This server offers no sign-in this app supports.</p>;
+  }
+  return null;
+}
+
+/**
+ * Sends the browser to the provider to sign in; the callback page finishes. Returns what went
+ * wrong when it cannot leave.
+ */
+async function leave(
+  url: string,
+  provider: Provider,
+  intent: Intent,
+  setupToken: string | undefined
+): Promise<Problem> {
+  if (setupToken !== undefined && !setupToken.trim()) {
+    return { message: "Enter the setup token first.", field: "setupToken" };
+  }
+  const storage = browserStore("session");
+  if (!storage) return { message: "This browser blocks the storage sign-in needs." };
+  try {
+    const target = await startOidc(url, provider, intent, {
+      storage,
+      origin: window.location.origin,
+      setupToken,
+    });
+    window.location.assign(target.toString());
+    return null;
+  } catch (caught) {
+    return { message: describe(caught) };
+  }
+}
+
+function SetupField({
+  id,
+  value,
+  invalid,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  invalid: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Field id={id} label="Setup token">
+      <input
+        id={id}
+        className="text-field"
+        required
+        autoComplete="off"
+        value={value}
+        aria-invalid={invalid ? true : undefined}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </Field>
+  );
+}
+
+/** The form for a password: sign in, or create an account (the first one with the setup token). */
+function PasswordSignIn({
+  url,
+  labelledBy,
+  canCreate,
+  firstRun,
+  setupToken,
+  setupField,
+  onSession,
+  onCancel,
+}: {
+  url: string;
+  labelledBy: string;
+  canCreate: boolean;
+  firstRun: boolean;
+  setupToken: string;
+  setupField: ReactNode;
+  onSession: (session: SignIn) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  const [creating, setCreating] = useState(firstRun);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [error, setError] = useState<Problem>(null);
+  const [busy, setBusy] = useState(false);
+  const [waitUntil, setWaitUntil] = useState(0);
+
+  useEffect(() => setCreating(firstRun), [firstRun]);
 
   useEffect(() => {
     if (!waitUntil) return;
@@ -63,7 +309,7 @@ export function TaskiesSignIn({ url, onToken, onCancel, again = false }: Taskies
             setupToken,
           })
         : await signIn(url, { username, password });
-      await run(() => onToken(session.token));
+      await onSession(session);
     } catch (caught) {
       setError({ message: describe(caught), field: (caught as AuthError).field });
       if (caught instanceof AuthError && caught.wait) setWaitUntil(Date.now() + caught.wait * 1000);
@@ -72,21 +318,10 @@ export function TaskiesSignIn({ url, onToken, onCancel, again = false }: Taskies
     }
   };
 
-  const first = setup?.needsSetup ?? false;
-  const canCreate = !again && (first || (setup?.registrationOpen ?? false));
   const invalid = (field: string) => (error?.field === field ? true : undefined);
 
   return (
-    <form onSubmit={submit} className="space-y-3" aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`} className="text-sm font-semibold">
-        {title(first, creating)}
-      </h3>
-      {first && (
-        <p className="text-xs text-muted">
-          This server has no accounts yet. The first one becomes its administrator; enter the setup
-          token from the server's configuration.
-        </p>
-      )}
+    <form onSubmit={submit} className="space-y-3" aria-labelledby={labelledBy}>
       <Field id={`${id}-user`} label="User name">
         <input
           id={`${id}-user`}
@@ -123,26 +358,10 @@ export function TaskiesSignIn({ url, onToken, onCancel, again = false }: Taskies
           onChange={(event) => setPassword(event.target.value)}
         />
       </Field>
-      {first && (
-        <Field id={`${id}-setup`} label="Setup token">
-          <input
-            id={`${id}-setup`}
-            className="text-field"
-            required
-            autoComplete="off"
-            value={setupToken}
-            aria-invalid={invalid("setupToken")}
-            onChange={(event) => setSetupToken(event.target.value)}
-          />
-        </Field>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-overdue">
-          {error.message}
-        </p>
-      )}
+      {creating && setupField}
+      <Failure error={error} />
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {canCreate && !first && (
+        {canCreate && !firstRun && (
           <button
             type="button"
             className="mr-auto text-sm text-accent-text hover:underline"
@@ -154,7 +373,7 @@ export function TaskiesSignIn({ url, onToken, onCancel, again = false }: Taskies
         <button type="button" className="secondary-button" onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit" className="primary-button" disabled={busy || !setup || waitUntil > 0}>
+        <button type="submit" className="primary-button" disabled={busy || waitUntil > 0}>
           {creating ? "Create account" : "Sign in"}
         </button>
       </div>
@@ -162,23 +381,76 @@ export function TaskiesSignIn({ url, onToken, onCancel, again = false }: Taskies
   );
 }
 
-function title(first: boolean, creating: boolean): string {
-  if (first) return "Set up this server";
-  return creating ? "Create an account" : "Sign in";
-}
-
-/** A labelled field of the form. */
-function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+/** A new account waits for an administrator's approval. */
+function PendingNotice({ onContinue }: { onContinue: () => void }) {
   return (
-    <div>
-      <label htmlFor={id} className="field-label">
-        {label}
-      </label>
-      {children}
+    <div className="space-y-3" role="status">
+      <p className="text-sm">{PENDING_NOTICE}</p>
+      <div className="flex justify-end">
+        <button
+          type="button"
+          className="primary-button"
+          // biome-ignore lint/a11y/noAutofocus: the notice replaces the form the user just sent
+          autoFocus
+          onClick={onContinue}
+        >
+          Continue
+        </button>
+      </div>
     </div>
   );
 }
 
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : "Something went wrong.";
+/** Links to the server's other forms: a password or an email code. */
+function OtherMethods({
+  methods,
+  current,
+  onPick,
+}: {
+  methods: string[];
+  current: Method;
+  onPick: (method: Method) => void;
+}) {
+  const others = methods.filter(
+    (other): other is "password" | "email" =>
+      other !== current && (other === "password" || other === "email")
+  );
+  if (!others.length) return null;
+  return (
+    <p className="flex flex-wrap gap-3 text-sm">
+      {others.map((other) => (
+        <button
+          key={other}
+          type="button"
+          className="text-accent-text hover:underline"
+          onClick={() => onPick(other)}
+        >
+          {other === "email" ? "Sign in with an email code instead" : "Use a password instead"}
+        </button>
+      ))}
+    </p>
+  );
+}
+
+/** What the screen offers for the server's answer and the method the person picked. */
+function shape(setup: Setup | null, picked: Method | null, again: boolean) {
+  const methods = setup?.methods ?? [];
+  const method = picked ?? (setup ? first(setup) : "password");
+  const firstRun = setup?.needsSetup ?? false;
+  return {
+    methods,
+    method,
+    /** The form on show; `null` until the server answers. */
+    form: methods.includes(method) ? method : null,
+    provider: methods.includes("oidc") ? setup?.oidc : undefined,
+    firstRun,
+    canCreate: !again && (firstRun || (setup?.registrationOpen ?? false)),
+  };
+}
+
+/** The form a sign-in starts with: a password where offered, then email, then the provider. */
+function first(setup: Setup): Method {
+  if (setup.methods.includes("password")) return "password";
+  if (setup.methods.includes("email")) return "email";
+  return "oidc";
 }

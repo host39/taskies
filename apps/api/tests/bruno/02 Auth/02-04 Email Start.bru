@@ -1,0 +1,32 @@
+meta {
+  name: 02-04 Email Start
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/auth/email/start
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "email": "{{email}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("email", `bruno.${Date.now()}@example.com`);
+}
+
+assert {
+  res.status: eq 202
+  res.body.data.expiresInSecs: isNumber
+}
+
+docs {
+  **Endpoint:** `POST /api/auth/email/start`
+
+  **This test verifies:** email sign-in answers `202` with the code's lifetime, the same for every address, before it looks the address up (local mail is only logged, never sent).
+}

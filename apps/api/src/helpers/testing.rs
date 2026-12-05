@@ -8,15 +8,15 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
-use rsauth::testing::Fakes;
-use rsauth::{AuthConfig, RsAuth};
+use rsauth::testing::{FAKE_ISSUER, Fakes};
+use rsauth::{AuthConfig, AuthMethod, EmailAccounts, EmailConfig, OidcConfig, RsAuth};
 use serde_json::{Value, json};
 use taskies_core::testing::{CountingIds, FixedClock, MemoryBlobs, MemoryRecords};
 use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
 use tower::ServiceExt;
 
-use crate::config::{AppConfig, AttachmentConfig};
+use crate::config::{AppConfig, AttachmentConfig, MailConfig};
 use crate::{AppDependencies, create_app};
 
 /// The setup token of the first account in tests.
@@ -44,6 +44,7 @@ pub fn config() -> AppConfig {
             quota: 64,
             ..AttachmentConfig::default()
         },
+        mail: MailConfig::Log { messages: false },
     }
 }
 
@@ -62,12 +63,52 @@ pub async fn auth() -> RsAuth {
         .expect("built")
 }
 
+/// rsauth on in-memory fakes with every sign-in method Taskies offers: passwords, OpenID Connect
+/// (the fakes' issuer, named "Authelia"), and email (new accounts open). The fakes keep the mail
+/// and accept the ID tokens a test registers.
+pub async fn signin_app() -> (Router, Fakes) {
+    let fakes = Fakes::new();
+    let settings = AuthConfig::builder()
+        .methods(vec![
+            AuthMethod::Password,
+            AuthMethod::Oidc,
+            AuthMethod::Email,
+        ])
+        .setup_token(SETUP)
+        .oidc(
+            OidcConfig::builder(FAKE_ISSUER, "taskies")
+                .name("Authelia")
+                .build()
+                .expect("valid oidc config"),
+        )
+        .email(
+            EmailConfig::builder("http://localhost:4000/auth/email")
+                .product("Taskies")
+                .new_accounts(EmailAccounts::Open)
+                .build()
+                .expect("valid email config"),
+        )
+        .build()
+        .expect("valid auth config");
+    let auth = RsAuth::builder()
+        .ports(fakes.ports())
+        .config(settings)
+        .build()
+        .await
+        .expect("built");
+    (app_on(config(), auth), fakes)
+}
+
 pub async fn app_with(config: AppConfig) -> Router {
+    app_on(config, auth().await)
+}
+
+fn app_on(config: AppConfig, auth: RsAuth) -> Router {
     let db = taskies_database::create_pool(&config.db);
     create_app(AppDependencies {
         config,
         db,
-        auth: auth().await,
+        auth,
         records: Arc::new(MemoryRecords::default()),
         blobs: Arc::new(MemoryBlobs::default()),
         clock: Arc::new(FixedClock::new(1_796_378_400_000)),

@@ -51,7 +51,13 @@ The server stores each record as JSON, the same shape the web store holds (the c
 
 ### Authentication
 
-rsauth with password sign-in (`AUTH_METHODS=password`), mounted at `/api/auth` through its axum adapter. The web app signs in with `POST /api/auth/login` and sends `Authorization: Bearer <token>` on every call. The first account is made with the setup token (`GET /api/auth/setup`). Every `/api/v1` route is behind the rsauth guard, and every query is scoped to the caller's user id.
+rsauth, mounted at `/api/auth` through its axum adapter, with the methods `AUTH_METHODS` enables ([env.md](./env.md#authentication)): passwords, OpenID Connect (Authelia and other providers), and email codes and links. The web app's sign-in screen shows the methods `GET /api/auth/setup` reports, and every method ends in the same RsAuth session token, which the web app keeps in the account's secret and sends as `Authorization: Bearer <token>` on every call. Every `/api/v1` route is behind the rsauth guard, and every query is scoped to the caller's user id.
+
+- **Password:** `POST /api/auth/login`; the first account is made with the setup token (`POST /api/auth/register`).
+- **OpenID Connect:** "Sign in with `AUTH_OIDC_NAME`" runs the authorization code flow with PKCE (`S256`) in the browser (`oauth4webapi`): discovery from the issuer the server reports, a random `state`, `nonce` and verifier in the tab's sessionStorage, the redirect to the provider, and the callback route `/auth/callback`, which removes the flow from storage, checks `state`, redeems the code at the provider's token endpoint, and posts `{ idToken, nonce }` to `POST /api/auth/oidc/session`. The account being added (its server and name) or signed in again travels in the same flow; after sign-in the app returns to Settings, never to an address from the request.
+- **Email:** the address goes to `POST /api/auth/email/start`; the code from the mail to `POST /api/auth/email/verify` `{ email, code }`. The mail's link opens `/auth/email#token=...`, which removes the token from the address bar, sends no referrer, and posts `{ token }` only when "Continue signing in" is pressed, and only to the server this browser asked for the mail (kept in localStorage without any secret until the code expires).
+- **First run without passwords:** the setup token is entered on the sign-in screen and sent with `POST /api/auth/oidc/setup` or `/api/auth/email/setup` right after sign-in (email: with the code, not the link).
+- **Pending accounts:** new OpenID Connect and email accounts may wait for approval; the app adds the account and says so, and it syncs once an administrator approves it.
 
 ### Storage
 

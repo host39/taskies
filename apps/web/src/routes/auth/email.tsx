@@ -1,0 +1,120 @@
+import { AuthPanel } from "@web/routes/auth/callback";
+import path from "@web/routes/path";
+import { emailVerify } from "@web/sync/auth";
+import { forget, linkToken, masked, type Waiting, waiting } from "@web/sync/email";
+import { useSync } from "@web/sync/hooks";
+import { browserStore, complete, host, PENDING_NOTICE } from "@web/sync/signin";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+
+export type LinkState =
+  | { step: "loading" }
+  | { step: "ready"; waiting: Waiting }
+  | { step: "busy"; waiting: Waiting }
+  | { step: "pending" }
+  | { step: "failed"; message: string };
+
+/**
+ * The page of the mailed sign-in link (`AUTH_EMAIL_LINK_URL`, `/auth/email#token=...`). Mail
+ * scanners open links before people do, so it never signs in on load: it takes the token out of
+ * the address bar and waits for "Continue signing in". The token goes only to the server this
+ * browser asked for the mail.
+ */
+export default function EmailLinkPage() {
+  const sync = useSync();
+  const navigate = useNavigate();
+  const token = useRef<string | null>(null);
+  const [state, setState] = useState<LinkState>({ step: "loading" });
+
+  useEffect(() => {
+    if (token.current === null) token.current = linkToken(window.location.hash);
+    window.history.replaceState(null, "", window.location.pathname);
+    const storage = browserStore("local");
+    setState(read(token.current, storage ? waiting(storage) : null));
+  }, []);
+
+  const proceed = async () => {
+    if (state.step !== "ready" || !token.current || !sync) return;
+    const found = state.waiting;
+    setState({ step: "busy", waiting: found });
+    try {
+      const session = await emailVerify(found.server, { token: token.current });
+      token.current = null;
+      const storage = browserStore("local");
+      if (storage) forget(storage);
+      const outcome = await complete(sync, {
+        server: found.server,
+        intent: found.intent,
+        session,
+        method: "email",
+      });
+      if (outcome.pending) setState({ step: "pending" });
+      else navigate(path.settings, { replace: true });
+    } catch (error) {
+      setState({
+        step: "failed",
+        message: error instanceof Error ? error.message : "Sign-in failed. Request a new link.",
+      });
+    }
+  };
+
+  return <EmailLinkView state={state} onContinue={proceed} />;
+}
+
+/** What the page can do with the token and the sign-in this browser waits for. */
+export function read(token: string | null, found: Waiting | null): LinkState {
+  if (!token) return { step: "failed", message: "This sign-in link is incomplete." };
+  if (!found) {
+    return {
+      step: "failed",
+      message:
+        "This browser did not ask for this link, or it expired. Open it in the browser where you asked for it, or type the code from the mail there.",
+    };
+  }
+  if (found.setup) {
+    return {
+      step: "failed",
+      message:
+        "Setting up a server needs the code: type it in the tab where you entered the setup token.",
+    };
+  }
+  return { step: "ready", waiting: found };
+}
+
+export function EmailLinkView({ state, onContinue }: { state: LinkState; onContinue: () => void }) {
+  return (
+    <AuthPanel title="Continue Signing In">
+      {state.step === "loading" && <p className="text-sm">Reading the link...</p>}
+      {(state.step === "ready" || state.step === "busy") && (
+        <>
+          <p className="text-sm">
+            Sign in to {host(state.waiting.server)} as {masked(state.waiting.email)}?
+          </p>
+          <button
+            type="button"
+            className="primary-button"
+            disabled={state.step === "busy"}
+            onClick={onContinue}
+          >
+            Continue signing in
+          </button>
+        </>
+      )}
+      {state.step === "pending" && (
+        <p role="status" className="text-sm">
+          {PENDING_NOTICE}
+        </p>
+      )}
+      {state.step === "failed" && (
+        <p role="alert" className="text-sm text-overdue">
+          {state.message}
+        </p>
+      )}
+      {(state.step === "pending" || state.step === "failed") && (
+        <Link to={path.settings} className="secondary-button inline-block">
+          Go to settings
+        </Link>
+      )}
+    </AuthPanel>
+  );
+}

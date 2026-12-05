@@ -14,10 +14,12 @@ assert {
   res.status: eq 200
   res.body.data.needsSetup: isBoolean
   res.body.data.methods: isArray
+  res.body.data.methods: contains password
+  res.body.data.methods: contains email
 }
 
 docs {
   **Endpoint:** `GET /api/auth/setup`
 
-  **This test verifies:** rsauth's first-run status is public and lists the enabled sign-in methods.
+  **This test verifies:** rsauth's first-run status is public and lists the enabled sign-in methods: passwords and email in the local sample (`AUTH_METHODS=password,email`), plus `oidc` with a `data.oidc` provider (name, issuer, client id) when configured.
 }

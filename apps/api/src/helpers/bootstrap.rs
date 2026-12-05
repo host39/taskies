@@ -12,6 +12,7 @@ use taskies_logger::LoggerOptions;
 use taskies_storage::{LocalBlobs, S3Blobs};
 
 use crate::config::{AppConfig, StorageConfig};
+use crate::helpers::mail::mailer;
 use crate::helpers::system::{RandomIds, SystemClock};
 use crate::{AppDependencies, create_app};
 
@@ -42,11 +43,15 @@ impl ApiContext {
         })?;
 
         let db = taskies_database::create_pool(&config.db);
-        let auth = RsAuth::builder()
+        // Email sign-in needs a mailer; rsauth uses it only while `email` is in `AUTH_METHODS`
+        // and fails to start without one then.
+        let mut builder = RsAuth::builder()
             .pool(db.clone())
-            .config(AuthConfig::parse(env.vars())?)
-            .build()
-            .await?;
+            .config(AuthConfig::parse(env.vars())?);
+        if let Some(mailer) = mailer(&config.mail)? {
+            builder = builder.mailer(mailer);
+        }
+        let auth = builder.build().await?;
         let records = Arc::new(SqlxRecordRepository::new(db.clone()));
         let blobs: Arc<dyn BlobStore> = match &config.attachments.storage {
             StorageConfig::Local(dir) => Arc::new(LocalBlobs::new(dir.clone())),

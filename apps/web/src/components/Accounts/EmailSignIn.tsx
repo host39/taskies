@@ -1,0 +1,161 @@
+import { describe, Failure, Field } from "@web/components/Accounts/Field";
+import { AuthError, claimSetup, emailStart, emailVerify, type SignIn } from "@web/sync/auth";
+import { forget, remember } from "@web/sync/email";
+import { browserStore, type Intent } from "@web/sync/signin";
+import { type FormEvent, useEffect, useId, useState } from "react";
+
+type EmailSignInProps = {
+  url: string;
+  intent: Intent;
+  /** A first run: the account becomes the administrator with this token after the code. */
+  setupToken?: string;
+  /** Called with the session; `claimed` once the setup token made it the administrator. */
+  onSession: (session: SignIn, claimed: boolean) => Promise<void>;
+  onCancel: () => void;
+  /** Starts on the code step for this address (tests). */
+  sentTo?: string;
+};
+
+/**
+ * Email sign-in: the address, then the code from the mail. The mail's link opens the
+ * `/auth/email` page instead, which finishes the same sign-in in whichever tab opens it.
+ */
+export function EmailSignIn({
+  url,
+  intent,
+  setupToken,
+  onSession,
+  onCancel,
+  sentTo,
+}: EmailSignInProps) {
+  const id = useId();
+  const [email, setEmail] = useState(sentTo ?? "");
+  const [sent, setSent] = useState(sentTo !== undefined);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ message: string; field?: string } | null>(null);
+  const [waitUntil, setWaitUntil] = useState(0);
+
+  useEffect(() => {
+    if (!waitUntil) return;
+    const timer = setTimeout(() => setWaitUntil(0), Math.max(0, waitUntil - Date.now()));
+    return () => clearTimeout(timer);
+  }, [waitUntil]);
+
+  const attempt = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (caught) {
+      setError({ message: describe(caught), field: (caught as AuthError).field });
+      if (caught instanceof AuthError && caught.wait) setWaitUntil(Date.now() + caught.wait * 1000);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const start = (event: FormEvent) => {
+    event.preventDefault();
+    if (setupToken !== undefined && !setupToken.trim()) {
+      setError({ message: "Enter the setup token first.", field: "setupToken" });
+      return;
+    }
+    void attempt(async () => {
+      const ttl = await emailStart(url, email);
+      const storage = browserStore("local");
+      if (storage) {
+        remember(
+          storage,
+          { server: url, email: email.trim(), intent, setup: setupToken !== undefined },
+          ttl
+        );
+      }
+      setSent(true);
+    });
+  };
+
+  const verify = (event: FormEvent) => {
+    event.preventDefault();
+    void attempt(async () => {
+      const session = await emailVerify(url, { email, code });
+      const storage = browserStore("local");
+      if (storage) forget(storage);
+      const claimed = setupToken !== undefined;
+      if (claimed) await claimSetup(url, "email", session.token, setupToken);
+      await onSession(session, claimed);
+    });
+  };
+
+  if (!sent) {
+    return (
+      <form onSubmit={start} className="space-y-3" aria-label="Sign in with an email code">
+        <Field id={`${id}-email`} label="Email address">
+          <input
+            id={`${id}-email`}
+            type="email"
+            className="text-field"
+            autoComplete="email"
+            required
+            value={email}
+            aria-invalid={error?.field === "email" ? true : undefined}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+        </Field>
+        <Failure error={error} />
+        <div className="flex justify-end gap-2">
+          <button type="button" className="secondary-button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="submit" className="primary-button" disabled={busy || waitUntil > 0}>
+            Email me a code
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <form onSubmit={verify} className="space-y-3" aria-label="Enter the code from the mail">
+      <p className="text-sm text-muted" role="status">
+        If {email.trim()} can sign in here, a code is on its way. Type it below, or open the link in
+        the mail in this browser.
+      </p>
+      <Field id={`${id}-code`} label="Code">
+        <input
+          id={`${id}-code`}
+          className="text-field font-mono uppercase tracking-widest"
+          autoComplete="one-time-code"
+          // biome-ignore lint/a11y/noAutofocus: the code step follows the address the user just sent
+          autoFocus
+          required
+          placeholder="ABCD-EFGH"
+          maxLength={16}
+          value={code}
+          aria-invalid={error ? true : undefined}
+          onChange={(event) => setCode(event.target.value)}
+        />
+      </Field>
+      <Failure error={error} />
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <button
+          type="button"
+          className="mr-auto text-sm text-accent-text hover:underline"
+          onClick={() => {
+            setSent(false);
+            setCode("");
+            setError(null);
+          }}
+        >
+          Use another address
+        </button>
+        <button type="button" className="secondary-button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="primary-button" disabled={busy || waitUntil > 0}>
+          Sign in
+        </button>
+      </div>
+    </form>
+  );
+}
