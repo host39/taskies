@@ -4,6 +4,14 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ## [Unreleased]
 
+### Changed
+
+- The apps talk only to the servers a person connects ([privacy.md](./docs/privacy.md)): the browser build carries a Content Security Policy, the Android web view sends nothing to Safe Browsing or Google metrics and app data stays out of cloud backups, and `pnpm egress` in `make lint` rejects third-party hosts and tracking libraries.
+
+### Removed
+
+- The API's Swagger UI page (`/ui`), which loaded its assets from a CDN. The OpenAPI document stays at `/doc`.
+
 ## [0.1.0-alpha.1] - 2026-12-05
 
 The first pre-release: the web app, the self-hosted API, the Linux desktop app, and the Android app. Expect rough edges and breaking changes before `1.0.0`.

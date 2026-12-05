@@ -20,6 +20,7 @@
     "db:stop": "docker compose down",
     "db:reset": "docker compose down -v && docker compose up -d --wait",
     "boundaries": "node scripts/boundaries.mjs",
+    "egress": "node scripts/check-egress.mjs",
     "update": "pnpm up -r",
     "update-latest": "pnpm up -r --latest"
   },

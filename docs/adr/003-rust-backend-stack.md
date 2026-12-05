@@ -14,7 +14,7 @@ The template keeps the layout and tooling of our TypeScript starter (Hono API, R
 | --- | --- | --- |
 | HTTP framework | Hono | axum on Tokio |
 | Middleware | Hono middleware | axum `from_fn` middleware + `tower-http` CORS |
-| OpenAPI | `@hono/zod-openapi` + Swagger UI | `utoipa` + `utoipa-axum`; Swagger UI page loads assets from a CDN |
+| OpenAPI | `@hono/zod-openapi` + Swagger UI | `utoipa` + `utoipa-axum`; the document only, no Swagger UI page (it would load from a CDN) |
 | Database | Drizzle + `pg` | sqlx (Postgres, runtime-checked queries, embedded migrations) |
 | Logging | `Logger` port + console / pino | `tracing` facade + `tracing-subscriber` (readable locally, JSON elsewhere) |
 | Errors | `DomainError` subclasses | `DomainError` enum (`thiserror`) mapped by `HttpError` |

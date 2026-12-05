@@ -7,9 +7,9 @@ The API uses [`utoipa`](https://docs.rs/utoipa) and [`utoipa-axum`](https://docs
 With the API running locally:
 
 - **OpenAPI JSON**: <http://localhost:3000/doc>
-- **Swagger UI**: <http://localhost:3000/ui> (assets load from the jsDelivr CDN)
+- No Swagger UI page: it would load its assets from a CDN, and Taskies talks to no third party ([privacy.md](./privacy.md)). Open `/doc` in a local OpenAPI viewer or use the Bruno collection.
 
-Both endpoints are public (no token required).
+The endpoint is public (no token required).
 
 ## Adding a Documented Route
 
@@ -50,7 +50,7 @@ Both endpoints are public (no token required).
    ```
 
 3. Merge the router in `apps/api/src/routes/mod.rs` (`.merge(widgets::router())`) and add a tag to `ApiDoc` in `apps/api/src/routes/docs.rs`.
-4. Restart the API and refresh `/ui` to see the new operation.
+4. Restart the API and check `/doc` for the new operation.
 
 Routes registered with `routes!` share one handler function per path and method, and `split_for_parts` turns the collected router into the axum `Router` plus the OpenAPI document.
 

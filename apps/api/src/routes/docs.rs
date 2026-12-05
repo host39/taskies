@@ -1,8 +1,10 @@
-//! OpenAPI document (`/doc`) and Swagger UI (`/ui`). See `docs/openapi.md`.
+//! OpenAPI document (`/doc`). See `docs/openapi.md`.
+//!
+//! No Swagger UI page: it would load its assets from a CDN, and Taskies talks to no third party
+//! (`docs/privacy.md`). Open `/doc` in any local OpenAPI viewer, or use the Bruno collection.
 
 use std::sync::Arc;
 
-use axum::response::Html;
 use axum::routing::get;
 use axum::{Json, Router};
 use taskies_contracts::ErrorResponse;
@@ -27,36 +29,15 @@ use crate::config::AppState;
 )]
 pub struct ApiDoc;
 
-/// Swagger UI loads its assets from a CDN; only the spec is served by the API.
-const SWAGGER_UI: &str = r##"<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Taskies API</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui.css" />
-  </head>
-  <body>
-    <div id="swagger-ui"></div>
-    <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js" crossorigin></script>
-    <script>
-      window.ui = SwaggerUIBundle({ url: "/doc", dom_id: "#swagger-ui" });
-    </script>
-  </body>
-</html>
-"##;
-
 pub fn router(openapi: OpenApiDocument) -> Router<AppState> {
     let openapi = Arc::new(openapi);
-    Router::new()
-        .route(
-            "/doc",
-            get(move || {
-                let openapi = Arc::clone(&openapi);
-                async move { Json(openapi) }
-            }),
-        )
-        .route("/ui", get(|| async { Html(SWAGGER_UI) }))
+    Router::new().route(
+        "/doc",
+        get(move || {
+            let openapi = Arc::clone(&openapi);
+            async move { Json(openapi) }
+        }),
+    )
 }
 
 #[cfg(test)]
@@ -90,7 +71,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn serves_swagger_ui() {
-        assert_eq!(get(app().await, "/ui").await.status, StatusCode::OK);
+    async fn serves_no_swagger_ui() {
+        assert_eq!(get(app().await, "/ui").await.status, StatusCode::NOT_FOUND);
     }
 }
