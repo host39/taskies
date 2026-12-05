@@ -2,6 +2,7 @@ import type { Account, AccountKind } from "@taskies/wasm";
 import { AddAccount } from "@web/components/Accounts/AddAccount";
 import { Calendars } from "@web/components/Accounts/Calendars";
 import { Encryption } from "@web/components/Accounts/Encryption";
+import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { useUi } from "@web/components/Shell/ui";
@@ -136,7 +137,7 @@ export function AccountsSettings() {
 function AccountRow({ account, status }: { account: Account; status?: AccountStatus }) {
   const sync = useSync();
   const { run } = useUi();
-  const [mode, setMode] = useState<"signIn" | "remove" | null>(null);
+  const [mode, setMode] = useState<"signIn" | "rename" | "remove" | null>(null);
   const current = status?.status ?? "syncing";
   // After a 401 the token is still stored but no longer works: offer to sign in again.
   const signedIn = (sync?.hasSecret(account.id) ?? false) && current !== "signedOut";
@@ -179,6 +180,14 @@ function AccountRow({ account, status }: { account: Account; status?: AccountSta
             {account.kind === "taskies" ? "Sign in" : "Enter password"}
           </button>
         )}
+        <button
+          type="button"
+          className="header-button"
+          aria-label={`Rename ${account.name}`}
+          onClick={() => setMode("rename")}
+        >
+          Rename
+        </button>
         <button type="button" className="danger-button" onClick={() => setMode("remove")}>
           Remove
         </button>
@@ -208,6 +217,7 @@ function AccountRow({ account, status }: { account: Account; status?: AccountSta
       )}
       {account.kind === "taskies" && <Encryption account={account} />}
       {account.kind === "caldav" && <Calendars account={account} />}
+      <RenameDialog open={mode === "rename"} account={account} onClose={() => setMode(null)} />
       <RemoveDialog
         open={mode === "remove"}
         account={account}

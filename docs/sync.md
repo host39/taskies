@@ -10,7 +10,7 @@ A sync backend the user connects is an **account** (an "instance" in #4). Any nu
 | --- | --- |
 | `id` | Random id, made on the device |
 | `kind` | `taskies` (Taskies API) or `caldav`; more kinds later (EteSync, DecSync, WebDAV) |
-| `name` | What the sidebar shows, for example "Work Nextcloud" |
+| `name` | What the sidebar shows, for example "Work Nextcloud"; renamed from Settings, Accounts or the menu of the account's sidebar heading, without changing anything on the server |
 | `url` | Server base URL (`https://tasks.example.com` for Taskies, the CalDAV principal or home set URL for CalDAV) |
 | `username` | CalDAV user name; empty for Taskies |
 | `state` | Sync state owned by the adapter: `{ cursor }` for Taskies, `{ calendars: [{ projectId, name, state }] }` for CalDAV |

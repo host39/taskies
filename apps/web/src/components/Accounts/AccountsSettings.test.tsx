@@ -3,6 +3,8 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { createProject } from "@taskies/wasm";
 import { createKeyring } from "@taskies/wasm/crypto";
+import { RenameDialog } from "@web/components/Accounts/RenameDialog";
+import { type Ui, UiContext } from "@web/components/Shell/ui";
 import { AppRouter } from "@web/routes";
 import { MemoryStore } from "@web/store/memory";
 import { Sync } from "@web/sync/engine";
@@ -159,5 +161,40 @@ describe("accounts", () => {
     expect(html).toContain("New projects go to");
     expect(html).toContain(`value="${account.id}"`);
     expect(html).not.toContain("Labels, filters and settings sync with");
+  });
+
+  test("accounts can be renamed from settings and from the sidebar heading", async () => {
+    expect(render("/settings")).toContain('aria-label="Rename Work server"');
+    const sidebar = render("/inbox");
+    expect(sidebar).toContain('aria-label="Options for Work server"');
+    // The local group has no menu.
+    expect(sidebar).not.toContain('aria-label="Options for On this device"');
+
+    const account = sync?.getState().accounts[0];
+    if (!account || !sync) throw new Error("account expected");
+    const ui: Ui = {
+      today: "2026-12-05",
+      openTask: () => undefined,
+      quickAdd: () => undefined,
+      editFilter: () => undefined,
+      run: async (action) => {
+        await action();
+        return true;
+      },
+    };
+    const dialog = renderToString(
+      <UiContext.Provider value={ui}>
+        <SyncContext.Provider value={sync}>
+          <RenameDialog open account={account} onClose={() => undefined} />
+        </SyncContext.Provider>
+      </UiContext.Provider>
+    );
+    expect(dialog).toContain("Rename Work server");
+    expect(dialog).toContain('value="Work server"');
+    expect(dialog).toContain("Name in the sidebar");
+
+    await sync.renameAccount(account.id, "  Office  ");
+    expect(render("/inbox")).toContain("Options for Office");
+    await sync.renameAccount(account.id, "Work server");
   });
 });
