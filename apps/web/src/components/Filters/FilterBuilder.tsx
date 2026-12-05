@@ -44,7 +44,7 @@ export function FilterBuilder({ queries, onChange, names }: FilterBuilderProps) 
             {queries.length > 1 && (
               <button
                 type="button"
-                className="icon-button size-6"
+                className="icon-button size-6 pointer-coarse:size-10"
                 aria-label={`Remove list ${index + 1}`}
                 onClick={() => onChange(queries.filter((_, at) => at !== index))}
               >
@@ -159,7 +159,7 @@ function JoinToggle({ join, onJoin }: { join: Join; onJoin: (join: Join) => void
           key={value}
           type="button"
           aria-pressed={join === value}
-          className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide transition-colors ${join === value ? "bg-active text-accent-text" : "text-faint hover:bg-hover hover:text-fg"}`}
+          className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide transition-colors pointer-coarse:min-h-10 pointer-coarse:px-3 pointer-coarse:text-xs ${join === value ? "bg-active text-accent-text" : "text-faint hover:bg-hover hover:text-fg"}`}
           onClick={() => onJoin(value)}
         >
           {value}
@@ -184,7 +184,7 @@ function NotToggle({
       aria-pressed={negate}
       aria-label={label}
       title={negate ? "Not: matches tasks this does not match" : "Turn into NOT"}
-      className={`h-8 shrink-0 rounded-md border px-2 text-[11px] font-bold uppercase tracking-wide transition-colors ${negate ? "border-accent bg-active text-accent-text" : "border-line text-faint hover:bg-hover hover:text-fg"}`}
+      className={`h-8 shrink-0 rounded-md border px-2 text-[11px] font-bold uppercase tracking-wide transition-colors pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-xs ${negate ? "border-accent bg-active text-accent-text" : "border-line text-faint hover:bg-hover hover:text-fg"}`}
       onClick={() => onChange(!negate)}
     >
       Not
@@ -212,7 +212,7 @@ function GroupBox({
         <span className="flex-1 text-xs font-semibold text-muted">Group</span>
         <button
           type="button"
-          className="icon-button size-7"
+          className="icon-button size-7 pointer-coarse:size-11"
           aria-label="Remove group"
           onClick={() => onChange(null)}
         >
@@ -252,59 +252,62 @@ function RuleRow({
   const kind = condition(rule.field, rule.op).value;
   const showOps = info.conditions.length > 1 || info.conditions[0]?.label;
 
+  // The remove button keeps the first line's end; the fields wrap beside it on a narrow screen.
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <NotToggle
-        negate={rule.negate}
-        label="Not"
-        onChange={(negate) => onChange({ ...rule, negate })}
-      />
-      <label htmlFor={ids.field} className="sr-only">
-        Field
-      </label>
-      <select
-        id={ids.field}
-        className="text-field h-8 w-auto py-0"
-        value={rule.field}
-        onChange={(event) => onChange(retarget(rule, event.target.value as Field))}
-      >
-        {FIELDS.map((item) => (
-          <option key={item.field} value={item.field}>
-            {item.label}
-          </option>
-        ))}
-      </select>
-      {showOps && (
-        <>
-          <label htmlFor={ids.op} className="sr-only">
-            Condition
-          </label>
-          <select
-            id={ids.op}
-            className="text-field h-8 w-auto py-0"
-            value={rule.op}
-            onChange={(event) => onChange(retarget(rule, rule.field, event.target.value))}
-          >
-            {info.conditions.map((item) => (
-              <option key={item.op} value={item.op}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </>
-      )}
-      {kind !== "none" && (
-        <ValueInput
-          id={ids.value}
-          kind={kind}
-          rule={rule}
-          lists={lists}
-          onChange={(value) => onChange({ ...rule, value })}
+    <div className="flex items-start gap-1.5">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+        <NotToggle
+          negate={rule.negate}
+          label="Not"
+          onChange={(negate) => onChange({ ...rule, negate })}
         />
-      )}
+        <label htmlFor={ids.field} className="sr-only">
+          Field
+        </label>
+        <select
+          id={ids.field}
+          className="text-field h-8 w-auto py-0"
+          value={rule.field}
+          onChange={(event) => onChange(retarget(rule, event.target.value as Field))}
+        >
+          {FIELDS.map((item) => (
+            <option key={item.field} value={item.field}>
+              {item.label}
+            </option>
+          ))}
+        </select>
+        {showOps && (
+          <>
+            <label htmlFor={ids.op} className="sr-only">
+              Condition
+            </label>
+            <select
+              id={ids.op}
+              className="text-field h-8 w-auto py-0"
+              value={rule.op}
+              onChange={(event) => onChange(retarget(rule, rule.field, event.target.value))}
+            >
+              {info.conditions.map((item) => (
+                <option key={item.op} value={item.op}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+        {kind !== "none" && (
+          <ValueInput
+            id={ids.value}
+            kind={kind}
+            rule={rule}
+            lists={lists}
+            onChange={(value) => onChange({ ...rule, value })}
+          />
+        )}
+      </div>
       <button
         type="button"
-        className="icon-button ml-auto size-7"
+        className="icon-button ml-auto size-7 pointer-coarse:size-11 md:self-center"
         aria-label="Remove condition"
         onClick={() => onChange(null)}
       >

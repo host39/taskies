@@ -19,7 +19,7 @@ export function BottomBar({ sidebarOpen, onToggleSidebar, onQuickAdd }: BottomBa
   return (
     <nav
       aria-label="Phone"
-      className="fixed inset-x-0 bottom-0 z-20 flex items-center gap-1 bg-sidebar pt-2 pr-[calc(1rem+var(--safe-right))] pb-[calc(0.5rem+var(--safe-bottom))] pl-[calc(0.5rem+var(--safe-left))] shadow-[0_-1px_0_var(--line)] md:hidden"
+      className="bottom-bar fixed inset-x-0 bottom-0 z-20 flex items-center gap-1 bg-sidebar pt-2 pr-[calc(1rem+var(--safe-right))] pb-[calc(0.5rem+var(--safe-bottom))] pl-[calc(0.5rem+var(--safe-left))] shadow-[0_-1px_0_var(--line)] md:hidden"
     >
       <button
         type="button"

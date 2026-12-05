@@ -428,9 +428,98 @@ body {
     @apply size-[22px] rounded-[5px];
   }
 
+  /* Phone screens */
+  /* Touch screens get 44px targets: icon buttons, text buttons, and menu rows. Utilities on an
+     element (a `size-7` icon button) still win, so small ones opt in with `pointer-coarse:`. */
+  /* The not-found and error illustrations draw in dark ink: light ink on a dark page. */
+  [data-theme="dark"] .illustration {
+    filter: invert(0.88) hue-rotate(180deg);
+  }
+
+  @media (pointer: coarse) {
+    .icon-button {
+      @apply size-11;
+    }
+
+    .primary-button,
+    .secondary-button,
+    .danger-button {
+      @apply min-h-11 px-4;
+    }
+
+    .menu-item {
+      @apply min-h-12;
+    }
+
+    /* A board card's checkbox matches a list row's: a 22px ring in a 44px target. */
+    .board-card .task-check {
+      @apply size-[22px];
+    }
+
+    .board-card .task-check svg {
+      @apply size-[13px];
+    }
+
+    .board-card .task-check input {
+      inset: -11px;
+    }
+  }
+
+  @media (max-width: 767px) {
+    /* 16px text in fields, so they read well and a phone never zooms in on focus. */
+    .text-field {
+      @apply min-h-11 text-base;
+    }
+
+    /* A popover rises from the bottom edge as a sheet (`Popover.tsx`), as a dialog does here. */
+    .popover-sheet {
+      @apply max-h-[85dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-3xl rounded-b-none border-x-0 border-b-0 pt-3 text-base shadow-2xl;
+      inset: auto 0 0;
+      padding-bottom: calc(0.5rem + var(--safe-bottom));
+      animation: rise 0.2s ease-out both;
+    }
+
+    .popover-sheet::backdrop {
+      background: var(--backdrop);
+    }
+
+    /* The grip line at the top of a sheet. */
+    .popover-sheet::before {
+      @apply mx-auto mb-2 block h-1 w-8 rounded-full bg-line;
+      content: "";
+    }
+
+    .popover-sheet .menu-item {
+      @apply min-h-14 gap-5 px-6 text-base;
+    }
+
+    .popover-sheet .menu-item > svg {
+      @apply size-5;
+    }
+
+    .popover-sheet .field-label {
+      @apply text-sm;
+    }
+
+    /* While a field in the page has focus the keyboard is up: the bottom bar steps aside, so a
+       field at the bottom (the AI helper's message) sits right above the keyboard. */
+    body:has(main :is(input:not([type="checkbox"], [type="radio"]), textarea):focus) .bottom-bar {
+      display: none !important;
+    }
+
+    body:has(main :is(input:not([type="checkbox"], [type="radio"]), textarea):focus) main {
+      padding-bottom: var(--safe-bottom) !important;
+    }
+
+    /* Toasts float above the bottom bar, full width, like Android's snackbars. */
+    .toast {
+      @apply w-full;
+    }
+  }
+
   /* A compact field or picker button in an editor's toolbar. */
   .chip {
-    @apply inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-canvas px-2 text-xs text-fg transition-colors hover:bg-hover;
+    @apply inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-canvas px-2 text-xs text-fg transition-colors hover:bg-hover pointer-coarse:h-10 pointer-coarse:px-3 pointer-coarse:text-sm;
   }
 
   /* A recognised quick-add token in the task name; a click keeps it as text. */
@@ -440,7 +529,7 @@ body {
 
   /* A small text button in a page or section header. */
   .header-button {
-    @apply inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50;
+    @apply inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:px-3 pointer-coarse:text-sm;
   }
 
   /* The grip that drags a row; it shows on hover or keyboard focus. */
@@ -464,17 +553,18 @@ body {
     @apply flex max-w-sm cursor-grabbing items-center gap-2 rounded-md border border-line bg-raised px-3 py-2 text-sm font-medium text-fg shadow-xl;
   }
 
-  /* A board: columns side by side, scrolling sideways; one column at a time on a phone. */
+  /* A board: columns side by side, scrolling sideways. On a phone each column takes the screen
+     but a sliver, and a swipe snaps to the next one. */
   .board-columns {
-    @apply flex items-start gap-3 overflow-x-auto pb-4;
+    @apply relative flex items-start gap-3 overflow-x-auto pb-4 max-md:-mx-5 max-md:snap-x max-md:snap-mandatory max-md:scroll-px-5 max-md:px-5;
   }
 
   .board-column {
-    @apply w-full shrink-0 flex-col rounded-lg bg-sidebar p-2 md:w-72;
+    @apply flex w-72 shrink-0 flex-col rounded-lg bg-sidebar p-2 max-md:w-[calc(100vw-3.5rem)] max-md:snap-start;
   }
 
   .board-column-collapsed {
-    @apply w-10 shrink-0 flex-col items-center gap-2 rounded-lg bg-sidebar py-2;
+    @apply flex w-10 shrink-0 flex-col items-center gap-2 rounded-lg bg-sidebar py-2 max-md:w-12 max-md:snap-start;
   }
 
   /* A collapsed column's title, read from top to bottom. */
@@ -488,12 +578,19 @@ body {
 
   /* A card: overdue ones carry a red edge. */
   .board-card {
-    @apply relative flex items-start gap-2 rounded-md border border-line bg-canvas py-2 pr-1 pl-4 shadow-xs data-[overdue]:border-l-2 data-[overdue]:border-l-overdue;
+    @apply relative flex items-start gap-2 rounded-md border border-line bg-canvas py-2 pr-1 pl-4 shadow-xs data-[overdue]:border-l-2 data-[overdue]:border-l-overdue pointer-coarse:gap-3 pointer-coarse:py-3 pointer-coarse:pl-3;
   }
 
   /* "Add section": a line with its label, between and after sections. */
   .section-divider {
-    @apply my-2 flex w-full items-center gap-3 rounded text-xs font-semibold text-muted transition before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line hover:text-accent-text hover:before:bg-accent hover:after:bg-accent focus-visible:text-accent-text;
+    @apply my-2 flex w-full items-center gap-3 rounded text-xs font-semibold text-muted transition before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line hover:text-accent-text hover:before:bg-accent hover:after:bg-accent focus-visible:text-accent-text pointer-coarse:min-h-11 pointer-coarse:text-sm;
+  }
+
+  /* The dividers between sections show on hover; a touch screen keeps only the one at the end. */
+  @media (hover: none) {
+    .section-divider[data-subtle] {
+      @apply hidden;
+    }
   }
 
   /* An account's sync status (sidebar, top bar, settings): `data-status` picks the colour. */
@@ -863,7 +960,7 @@ body {
 
   /* One button of a segmented switch (Week, Month, Year). */
   .segment {
-    @apply rounded px-2.5 py-1 text-xs font-semibold text-muted transition-colors hover:text-fg aria-pressed:bg-raised aria-pressed:text-fg aria-pressed:shadow-sm;
+    @apply rounded px-2.5 py-1 text-xs font-semibold text-muted transition-colors hover:text-fg aria-pressed:bg-raised aria-pressed:text-fg aria-pressed:shadow-sm pointer-coarse:min-h-10 pointer-coarse:px-3 pointer-coarse:text-sm;
   }
 
   /* The running timer in the top bar (#17). */
@@ -873,12 +970,12 @@ body {
 
   /* A round icon button inside the timer pill. */
   .timer-button {
-    @apply inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg;
+    @apply inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg pointer-coarse:-my-2 pointer-coarse:size-10;
   }
 
   /* One cell of a time report's per-day bar. */
   .time-bar {
-    @apply h-1.5 rounded-full bg-accent;
+    @apply h-1.5 rounded-full bg-accent max-md:mx-auto max-md:max-w-7;
   }
 
   .attachment-thumb {

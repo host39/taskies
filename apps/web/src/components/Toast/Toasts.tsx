@@ -25,14 +25,14 @@ export function Toasts({ error, onDismissError }: ToastsProps) {
   }, [label, workspace]);
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4">
+    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(5.5rem+var(--safe-bottom))] z-50 flex flex-col items-center gap-2 px-4 md:bottom-4">
       <div aria-live="polite" className="contents">
         {label && (
           <div className="toast">
-            <span>{label}</span>
+            <span className="flex-1">{label}</span>
             <button
               type="button"
-              className="font-semibold text-accent hover:underline"
+              className="font-semibold text-accent hover:underline pointer-coarse:-my-3 pointer-coarse:min-h-11 pointer-coarse:px-2"
               onClick={() =>
                 run(async () => {
                   await workspace.undo();
@@ -45,7 +45,7 @@ export function Toasts({ error, onDismissError }: ToastsProps) {
             <button
               type="button"
               aria-label="Dismiss"
-              className="-mr-1 rounded p-1 opacity-70 hover:opacity-100"
+              className="-mr-1 inline-flex items-center justify-center rounded p-1 opacity-70 hover:opacity-100 pointer-coarse:-my-3 pointer-coarse:size-11"
               onClick={() => workspace.dismissUndo()}
             >
               <LuX aria-hidden size={14} />
@@ -54,12 +54,12 @@ export function Toasts({ error, onDismissError }: ToastsProps) {
         )}
       </div>
       {shown && (
-        <div role="alert" className="toast max-w-md">
-          <span className="text-overdue">{shown}</span>
+        <div role="alert" className="toast md:max-w-md">
+          <span className="flex-1 text-overdue">{shown}</span>
           <button
             type="button"
             aria-label="Dismiss error"
-            className="-mr-1 rounded p-1 opacity-70 hover:opacity-100"
+            className="-mr-1 inline-flex items-center justify-center rounded p-1 opacity-70 hover:opacity-100 pointer-coarse:-my-3 pointer-coarse:size-11"
             onClick={() => {
               workspace.dismissError();
               onDismissError();

@@ -60,7 +60,7 @@ export function CalendarItem({ entry, task, className }: CalendarItemProps) {
       )}
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-1 text-left"
+        className="flex min-w-0 flex-1 items-center gap-1 self-stretch text-left"
         aria-label={describe(entry, task)}
         onClick={() => openTask(task.id)}
         {...(entry.projected ? {} : pointer)}

@@ -450,6 +450,13 @@ describe("boards", () => {
     expect(html.indexOf("Loose card")).toBeLessThan(html.indexOf("Card in doing"));
   });
 
+  test("every board column renders for a phone to swipe between, each marked for the switcher", () => {
+    const html = render(`/projects/${boardId}`);
+    expect(html).not.toContain("hidden md:flex");
+    expect(html).toContain('data-column-key="');
+    expect(html.match(/data-column-key="/g)?.length).toBeGreaterThanOrEqual(3);
+  });
+
   test("a saved filter opens as a board by due date, with collapsed columns", () => {
     const html = render(`/filters/${dueBoardId}`);
     expect(html).toContain("Overdue");

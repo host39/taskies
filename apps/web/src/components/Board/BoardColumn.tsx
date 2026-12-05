@@ -22,8 +22,6 @@ type BoardColumnProps = {
   column: Column;
   tasks: Map<string, Task>;
   collapsed: boolean;
-  /** The column the phone layout shows. */
-  shown: boolean;
   mixed: boolean;
   /** Cards keep the manual order, so they can be reordered within the column. */
   sortable: boolean;
@@ -44,7 +42,6 @@ export function BoardColumn({
   column,
   tasks,
   collapsed,
-  shown,
   mixed,
   sortable,
   defaults,
@@ -62,7 +59,6 @@ export function BoardColumn({
     data: { type: "column", key: column.key, label: column.title },
   });
   const items = column.ids.map((id) => `card:${column.key}:${id}`);
-  const visibility = shown ? "flex" : "hidden md:flex";
   const over = droppable.isOver ? "board-column-over" : "";
 
   if (collapsed) {
@@ -70,7 +66,8 @@ export function BoardColumn({
       <section
         ref={droppable.setNodeRef}
         aria-labelledby={headingId}
-        className={`board-column-collapsed ${visibility} ${over}`}
+        data-column-key={column.key}
+        className={`board-column-collapsed ${over}`}
       >
         <button
           type="button"
@@ -96,9 +93,10 @@ export function BoardColumn({
     <section
       ref={droppable.setNodeRef}
       aria-labelledby={headingId}
-      className={`board-column ${visibility} ${over}`}
+      data-column-key={column.key}
+      className={`board-column ${over}`}
     >
-      <header className="group/section flex items-center gap-1 px-1 pb-2">
+      <header className="group/section flex items-center gap-1 px-1 pb-2 pointer-coarse:pb-1">
         {section ? (
           <SectionTitle section={section} headingId={headingId} count={column.count} />
         ) : (
@@ -106,7 +104,7 @@ export function BoardColumn({
         )}
         <button
           type="button"
-          className="icon-button size-7"
+          className="icon-button size-7 pointer-coarse:size-11"
           aria-expanded
           aria-controls={listId}
           aria-label={`Collapse ${column.title}`}
@@ -148,7 +146,10 @@ export function BoardColumn({
 
 function Title({ id, title, count }: { id: string; title: string; count: number }) {
   return (
-    <h2 id={id} className="flex min-w-0 flex-1 items-baseline gap-2 text-sm font-bold">
+    <h2
+      id={id}
+      className="flex min-w-0 flex-1 items-baseline gap-2 text-sm font-bold max-md:text-base"
+    >
       <span className="truncate">{title}</span>
       <span className="text-xs font-normal text-muted">
         <span className="sr-only">, cards: </span>
@@ -224,7 +225,7 @@ function RenameButton({ name, onRename }: { name: string; onRename: () => void }
   return (
     <button
       type="button"
-      className="icon-button size-7 md:opacity-0 md:group-hover/section:opacity-100 md:focus-visible:opacity-100"
+      className="icon-button size-7 pointer-coarse:size-11 md:opacity-0 md:group-hover/section:opacity-100 md:focus-visible:opacity-100"
       aria-label={`Rename section ${name}`}
       onClick={onRename}
     >

@@ -45,12 +45,12 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
   const ids = { project: useId(), label: useId(), priority: useId() };
   const set = (patch: Partial<CalendarFilter>) => onChange({ ...filter, ...patch });
   return (
-    <div className="space-y-3 p-3">
+    <div className="space-y-3 p-3 max-md:space-y-4 max-md:px-5 max-md:pb-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-bold">Filter</h2>
+        <h2 className="text-sm font-bold max-md:text-lg">Filter</h2>
         <button
           type="button"
-          className="rounded px-1.5 py-0.5 text-xs font-semibold text-muted hover:bg-hover hover:text-fg"
+          className="header-button px-1.5 py-0.5"
           onClick={() => onChange(NO_FILTER)}
         >
           Reset
@@ -109,9 +109,10 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
           ))}
         </select>
       </div>
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex items-center gap-2 text-sm max-md:min-h-12 max-md:gap-3 max-md:text-base">
         <input
           type="checkbox"
+          className="size-4 accent-[var(--accent)] max-md:size-5"
           checked={filter.completed}
           onChange={(event) => set({ completed: event.target.checked })}
         />

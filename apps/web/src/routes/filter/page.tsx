@@ -60,7 +60,7 @@ function FilterView({ id }: { id: string }) {
           <>
             <button
               type="button"
-              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-muted transition-colors hover:bg-hover hover:text-fg"
+              className="header-button"
               onClick={() => editFilter({ id: filter.id })}
             >
               <LuPencil aria-hidden size={13} />

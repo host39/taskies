@@ -32,8 +32,11 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
     ViewCompat.setOnApplyWindowInsetsListener(webView) { _, windowInsets ->
+      // The keyboard counts as a bar at the bottom: edge to edge, the window no longer shrinks
+      // for it, so the page lifts its bottom bar, sheets and fields above it instead.
       val bars = windowInsets.getInsets(
-        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
+          WindowInsetsCompat.Type.ime()
       )
       val density = resources.displayMetrics.density
       insets = floatArrayOf(bars.top / density, bars.right / density, bars.bottom / density, bars.left / density)

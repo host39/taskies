@@ -77,7 +77,7 @@ function Choices({ selected, onChange }: LabelPickerProps) {
 
   return (
     <div className="flex flex-col">
-      <div className="border-b border-line p-2">
+      <div className="border-b border-line p-2 max-md:px-5 max-md:pb-3">
         <input
           aria-label="Search or create a label"
           aria-controls={listId}
@@ -95,7 +95,11 @@ function Choices({ selected, onChange }: LabelPickerProps) {
           }}
         />
       </div>
-      <ul id={listId} aria-label="Labels" className="max-h-60 overflow-y-auto py-1">
+      <ul
+        id={listId}
+        aria-label="Labels"
+        className="max-h-60 overflow-y-auto py-1 max-md:max-h-[50dvh]"
+      >
         {found.map((label) => (
           <li key={label.id}>
             <label className="menu-item cursor-pointer">
@@ -103,7 +107,7 @@ function Choices({ selected, onChange }: LabelPickerProps) {
               <span className="flex-1 truncate">{label.name}</span>
               <input
                 type="checkbox"
-                className="size-4 accent-[var(--accent)]"
+                className="size-4 shrink-0 accent-[var(--accent)] max-md:size-5"
                 checked={selected.includes(label.id)}
                 onChange={() => toggle(label.id)}
               />
@@ -111,7 +115,9 @@ function Choices({ selected, onChange }: LabelPickerProps) {
           </li>
         ))}
         {found.length === 0 && !create && (
-          <li className="px-3 py-2 text-sm text-muted">No labels yet. Type a name to add one.</li>
+          <li className="px-3 py-2 text-sm text-muted max-md:px-6 max-md:text-base">
+            No labels yet. Type a name to add one.
+          </li>
         )}
       </ul>
       {create && (

@@ -112,7 +112,7 @@ export const BoardCard = memo(function BoardCard({
         checked={done}
         priority={task.priority}
         onToggle={() => run(() => workspace.toggleTask(task.id))}
-        className="mt-[3px]"
+        className="mt-[3px] pointer-coarse:mt-px"
       />
       <button
         type="button"
@@ -120,7 +120,7 @@ export const BoardCard = memo(function BoardCard({
         onClick={() => openTask(task.id)}
       >
         <span
-          className={`block text-sm leading-6 break-words ${done ? "text-muted line-through" : "text-fg"}`}
+          className={`block text-sm leading-6 break-words pointer-coarse:text-base ${done ? "text-muted line-through" : "text-fg"}`}
         >
           {task.title}
         </span>
