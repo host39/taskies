@@ -59,6 +59,10 @@ iOS needs a Mac with Xcode: run `pnpm --filter @taskies/native tauri ios init` o
 
 A phone does not keep the app running, so the app hands the system the reminders of the coming week (at most 50, since iOS keeps 64) whenever tasks change or the app comes back to the front ([docs/reminders.md](../../docs/reminders.md)). Android rings them as exact alarms on the Reminders channel, also in Doze; Android 14 and newer ask the person to allow alarms and reminders for Taskies in the system settings. The notifications carry Complete and Snooze. Ring modes other than once ring once on phones.
 
+### Home Screen Widgets
+
+Android has a task list widget (Today, Upcoming, the Inbox, or a project, chosen per widget) and a one-cell quick add widget, built with Jetpack Glance in `src-tauri/gen/android`. The app publishes its lists to them whenever tasks change; a task ticked on a widget is completed by the app the next time it runs, with the normal task rules ([docs/widgets.md](../../docs/widgets.md)).
+
 ## Tray
 
 The tray needs a desktop with status icons: KDE, Xfce, Cinnamon, and GNOME with the AppIndicator extension. Without one, closing the window still hides it; start Taskies again to bring it back (a second launch shows the running window).

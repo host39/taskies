@@ -13,6 +13,11 @@ export function isMobile(): boolean {
   return /Android|iPhone|iPad|iPod/.test(globalThis.navigator?.userAgent ?? "");
 }
 
+/** True in the Android app (home screen widgets, `docs/widgets.md`). */
+export function isAndroid(): boolean {
+  return /Android/.test(globalThis.navigator?.userAgent ?? "");
+}
+
 /** The URL a `fetch` call asks for, whatever form its input takes. */
 function target(input: RequestInfo | URL): URL | undefined {
   const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

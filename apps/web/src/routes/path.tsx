@@ -39,4 +39,18 @@ export function searchPath(query: string): string {
   return query ? `/search?q=${encodeURIComponent(query)}` : "/search";
 }
 
+/**
+ * What a link into the app asks for besides its page (the Android widgets use these):
+ * `?task=<id>` opens a task, `?add=1` opens quick add. `rest` is the query without them.
+ */
+export function linkActions(search: string): { task: string | null; add: boolean; rest: string } {
+  const params = new URLSearchParams(search);
+  const task = params.get("task") || null;
+  const add = params.has("add");
+  params.delete("task");
+  params.delete("add");
+  const rest = params.toString();
+  return { task, add, rest: rest ? `?${rest}` : "" };
+}
+
 export default path;
