@@ -21,6 +21,8 @@
     "@tailwindcss/postcss": "^4.3.5",
     "@taskies/contracts": "workspace:*",
     "@taskies/wasm": "workspace:*",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-http": "^2.10.0",
     "idb": "^8.0.4",
     "oauth4webapi": "^3.8.9",
     "react": "^19.3.1",

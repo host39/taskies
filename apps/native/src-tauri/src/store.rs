@@ -1,0 +1,335 @@
+//! The SQLite store of the Tauri apps: the web app's `Store` port (`apps/web/src/store/types.ts`)
+//! on a file in the app's data folder (`$XDG_DATA_HOME/app.taskies` on Linux).
+//!
+//! It keeps records as the JSON the web app wrote, keyed by kind and id, and never reads their
+//! fields: the task rules stay in the domain that the web app runs as WebAssembly. Schema changes
+//! add a step to `MIGRATIONS`; never edit a released step.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Mutex;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+
+/// Record kinds (`KINDS` in the web app): synced, in backups and undo.
+pub const KINDS: [&str; 9] = [
+    "projects",
+    "sections",
+    "labels",
+    "tasks",
+    "filters",
+    "views",
+    "settings",
+    "timeEntries",
+    "attachments",
+];
+
+/// Device-only kinds (`DEVICE_KINDS` in the web app): never synced, never in backups.
+pub const DEVICE_KINDS: [&str; 4] = ["accounts", "secrets", "outbox", "meta"];
+
+/// Schema steps, applied in order; `PRAGMA user_version` counts the applied ones.
+const MIGRATIONS: [&str; 1] = ["CREATE TABLE records (
+        kind  text NOT NULL,
+        id    text NOT NULL,
+        value text NOT NULL,
+        PRIMARY KEY (kind, id)
+    ) WITHOUT ROWID;
+    CREATE TABLE blobs (
+        id    text PRIMARY KEY,
+        bytes blob NOT NULL
+    ) WITHOUT ROWID;"];
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("SQLite failed: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("Unknown record kind `{0}`.")]
+    Kind(String),
+    #[error("A record has no string `id`: {0}")]
+    Record(#[from] serde_json::Error),
+    #[error("The store's schema ({0}) is newer than this app knows; update Taskies.")]
+    Newer(u32),
+}
+
+// Commands answer the web app with the message; the details went to the log.
+impl Serialize for StoreError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+/// Rows of one kind to store (insert or replace) and ids to delete.
+#[derive(Debug, Default, Deserialize)]
+pub struct Rows {
+    #[serde(default)]
+    pub put: Vec<Box<RawValue>>,
+    #[serde(default)]
+    pub delete: Vec<String>,
+}
+
+/// One atomic write, by kind (`Change` and `DeviceChange` in the web app).
+pub type Change = BTreeMap<String, Rows>;
+
+/// Records by kind, as the JSON the web app stored.
+pub type Records = BTreeMap<String, Vec<Box<RawValue>>>;
+
+#[derive(Deserialize)]
+struct Id<'a> {
+    #[serde(borrow)]
+    id: std::borrow::Cow<'a, str>,
+}
+
+pub struct Store {
+    connection: Mutex<Connection>,
+}
+
+impl Store {
+    /// Opens (or creates) the store file and brings its schema up to date.
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        Self::prepare(Connection::open(path)?)
+    }
+
+    /// A store that lives only in memory (tests).
+    pub fn memory() -> Result<Self, StoreError> {
+        Self::prepare(Connection::open_in_memory()?)
+    }
+
+    fn prepare(mut connection: Connection) -> Result<Self, StoreError> {
+        // WAL keeps reads going while a write commits; NORMAL sync is durable in WAL mode
+        // except for the last commits on power loss, never corrupting the file.
+        connection.pragma_update(None, "journal_mode", "WAL")?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let known = MIGRATIONS.len() as u32;
+        if version > known {
+            return Err(StoreError::Newer(version));
+        }
+        for (step, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+            let transaction = connection.transaction()?;
+            transaction.execute_batch(sql)?;
+            transaction.pragma_update(None, "user_version", step as u32 + 1)?;
+            transaction.commit()?;
+        }
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
+        // A panic while holding the lock cannot leave a half-written transaction behind:
+        // SQLite rolls back an open transaction when it is dropped.
+        self.connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Every record of the given kinds, each kind present even when empty.
+    pub fn load(&self, kinds: &[&str]) -> Result<Records, StoreError> {
+        let connection = self.lock();
+        let mut statement =
+            connection.prepare_cached("SELECT value FROM records WHERE kind = ?1 ORDER BY id")?;
+        let mut records = Records::new();
+        for kind in kinds {
+            let rows = statement
+                .query_map([kind], |row| row.get::<_, String>(0))?
+                .map(|value| Ok(RawValue::from_string(value?)?))
+                .collect::<Result<Vec<_>, StoreError>>()?;
+            records.insert((*kind).to_owned(), rows);
+        }
+        Ok(records)
+    }
+
+    /// Applies every part in one transaction: either all of it is stored, or none.
+    pub fn write(&self, change: Change) -> Result<(), StoreError> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        {
+            let mut put = transaction.prepare_cached(
+                "INSERT INTO records (kind, id, value) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (kind, id) DO UPDATE SET value = excluded.value",
+            )?;
+            let mut delete =
+                transaction.prepare_cached("DELETE FROM records WHERE kind = ?1 AND id = ?2")?;
+            for (kind, rows) in &change {
+                if !KINDS.contains(&kind.as_str()) && !DEVICE_KINDS.contains(&kind.as_str()) {
+                    return Err(StoreError::Kind(kind.clone()));
+                }
+                for id in &rows.delete {
+                    delete.execute(params![kind, id])?;
+                }
+                for row in &rows.put {
+                    let Id { id } = serde_json::from_str(row.get())?;
+                    put.execute(params![kind, id, row.get()])?;
+                }
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn blob(&self, id: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        let connection = self.lock();
+        Ok(connection
+            .query_row("SELECT bytes FROM blobs WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    pub fn put_blob(&self, id: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        self.lock().execute(
+            "INSERT INTO blobs (id, bytes) VALUES (?1, ?2)
+             ON CONFLICT (id) DO UPDATE SET bytes = excluded.bytes",
+            params![id, bytes],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_blobs(&self, ids: &[String]) -> Result<(), StoreError> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        {
+            let mut delete = transaction.prepare_cached("DELETE FROM blobs WHERE id = ?1")?;
+            for id in ids {
+                delete.execute([id])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn blob_ids(&self) -> Result<Vec<String>, StoreError> {
+        let connection = self.lock();
+        let mut statement = connection.prepare_cached("SELECT id FROM blobs ORDER BY id")?;
+        let ids = statement
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(ids)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw(json: &str) -> Box<RawValue> {
+        RawValue::from_string(json.to_owned()).expect("valid JSON")
+    }
+
+    fn put(kind: &str, rows: &[&str]) -> Change {
+        let mut change = Change::new();
+        change.insert(
+            kind.to_owned(),
+            Rows {
+                put: rows.iter().map(|row| raw(row)).collect(),
+                delete: vec![],
+            },
+        );
+        change
+    }
+
+    fn texts(records: &Records, kind: &str) -> Vec<String> {
+        records[kind]
+            .iter()
+            .map(|row| row.get().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn stores_replaces_and_deletes_records() {
+        let store = Store::memory().expect("store");
+        store
+            .write(put(
+                "tasks",
+                &[r#"{"id":"a","title":"One"}"#, r#"{"id":"b"}"#],
+            ))
+            .expect("write");
+        store
+            .write(put("tasks", &[r#"{"id":"a","title":"Two"}"#]))
+            .expect("replace");
+        let mut change = Change::new();
+        change.insert(
+            "tasks".to_owned(),
+            Rows {
+                put: vec![],
+                delete: vec!["b".to_owned()],
+            },
+        );
+        store.write(change).expect("delete");
+
+        let records = store.load(&["tasks", "projects"]).expect("load");
+        assert_eq!(texts(&records, "tasks"), [r#"{"id":"a","title":"Two"}"#]);
+        assert!(records["projects"].is_empty());
+    }
+
+    #[test]
+    fn keeps_kinds_apart() {
+        let store = Store::memory().expect("store");
+        let mut change = put("tasks", &[r#"{"id":"x"}"#]);
+        change.extend(put("outbox", &[r#"{"id":"x","version":1}"#]));
+        store.write(change).expect("write");
+
+        let records = store.load(&KINDS).expect("load");
+        assert_eq!(texts(&records, "tasks"), [r#"{"id":"x"}"#]);
+        let device = store.load(&DEVICE_KINDS).expect("load device");
+        assert_eq!(texts(&device, "outbox"), [r#"{"id":"x","version":1}"#]);
+    }
+
+    #[test]
+    fn a_failed_part_rolls_back_the_whole_write() {
+        let store = Store::memory().expect("store");
+        let mut change = put("projects", &[r#"{"id":"p"}"#]);
+        change.extend(put("tasks", &[r#"{"title":"no id"}"#]));
+        assert!(matches!(store.write(change), Err(StoreError::Record(_))));
+
+        let mut change = put("projects", &[r#"{"id":"p"}"#]);
+        change.extend(put("unknown", &[r#"{"id":"u"}"#]));
+        assert!(matches!(store.write(change), Err(StoreError::Kind(_))));
+
+        let records = store.load(&["projects"]).expect("load");
+        assert!(records["projects"].is_empty());
+    }
+
+    #[test]
+    fn stores_blobs() {
+        let store = Store::memory().expect("store");
+        store.put_blob("a", b"hello").expect("put");
+        store.put_blob("b", &[0, 255]).expect("put");
+        store.put_blob("a", b"again").expect("replace");
+
+        assert_eq!(store.blob("a").expect("get"), Some(b"again".to_vec()));
+        assert_eq!(store.blob("missing").expect("get"), None);
+        assert_eq!(store.blob_ids().expect("ids"), ["a", "b"]);
+        store.delete_blobs(&["a".to_owned()]).expect("delete");
+        assert_eq!(store.blob_ids().expect("ids"), ["b"]);
+    }
+
+    #[test]
+    fn reopens_a_file_and_refuses_a_newer_schema() {
+        let folder = std::env::temp_dir().join(format!("taskies-store-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let path = folder.join("taskies.sqlite3");
+        Store::open(&path)
+            .expect("open")
+            .write(put("labels", &[r#"{"id":"l"}"#]))
+            .expect("write");
+
+        let store = Store::open(&path).expect("reopen");
+        assert_eq!(
+            texts(&store.load(&["labels"]).expect("load"), "labels"),
+            [r#"{"id":"l"}"#]
+        );
+        drop(store);
+
+        let connection = Connection::open(&path).expect("connection");
+        connection
+            .pragma_update(None, "user_version", 99)
+            .expect("bump");
+        drop(connection);
+        assert!(matches!(Store::open(&path), Err(StoreError::Newer(99))));
+        std::fs::remove_dir_all(&folder).expect("cleanup");
+    }
+}

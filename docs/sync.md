@@ -17,7 +17,7 @@ A sync backend the user connects is an **account** (an "instance" in #4). Any nu
 | `order` | Position in the sidebar and settings |
 | `createdAt`, `updatedAt` | Timestamps in milliseconds |
 
-Credentials (a Taskies session token, a CalDAV password or app password) are kept apart from the account, in the device's secret store: a `secrets` store kind keyed by account id in the web app (IndexedDB; the browser has no keychain, so the settings page says so), the OS keychain in the Tauri apps. Accounts and secrets never leave the device: they are not synced and backups leave them out.
+Credentials (a Taskies session token, a CalDAV password or app password) are kept apart from the account, in the device's secret store: a `secrets` store kind keyed by account id in the web app (IndexedDB; the browser has no keychain, so the settings page says so), the same `secrets` kind in the Tauri apps' SQLite file, in a folder only the person's account can read (the system keychain is planned). Accounts and secrets never leave the device: they are not synced and backups leave them out.
 
 Membership:
 

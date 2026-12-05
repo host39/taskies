@@ -1,0 +1,104 @@
+name: Desktop app
+
+# The Tauri apps (`apps/native`) need WebKitGTK and a longer build, so they run only when the app,
+# the web UI it wraps, or the domain changes. Packages are built on the default branch and on
+# demand, and kept as workflow artifacts.
+on:
+  pull_request:
+    paths:
+      - "apps/native/**"
+      - "apps/web/**"
+      - "packages/domain/**"
+      - "packages/wasm/**"
+      - ".github/workflows/native.yml"
+  push:
+    branches: ["main", "ccr-60b76a63-1np6q6"]
+    paths:
+      - "apps/native/**"
+      - "apps/web/**"
+      - "packages/domain/**"
+      - "packages/wasm/**"
+      - ".github/workflows/native.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux desktop
+    # The oldest supported Ubuntu: an AppImage runs on systems with this glibc or newer.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev file
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: native
+          workspaces: |
+            . -> target
+            apps/native/src-tauri -> target
+
+      - name: Read the wasm-bindgen version
+        id: bindgen
+        run: echo "version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check the app (rustfmt, Clippy, tests)
+        run: |
+          mkdir -p apps/web/dist
+          make native-check
+
+      - name: Build the .deb and the AppImage
+        if: github.event_name != 'pull_request'
+        run: make native
+
+      - name: Keep the packages
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taskies-linux
+          path: |
+            apps/native/src-tauri/target/release/bundle/deb/*.deb
+            apps/native/src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
