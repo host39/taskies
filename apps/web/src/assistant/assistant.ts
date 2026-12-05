@@ -1,0 +1,193 @@
+// The helper's conversation loop: send the conversation to the provider, run the tools it asks
+// for, send the results back, until it answers. The conversation and the action log stay on
+// this device, in local storage, until the person clears them.
+
+import type { Action, Confirm, Toolbox } from "@web/assistant/tools";
+import type { Provider, Reply, ToolCall, ToolResult, ToolSpec, Turn } from "@web/assistant/types";
+
+const CHAT = "taskies.assistant.chat";
+const HIDDEN = "taskies.assistant.hidden";
+
+/** Most model calls for one message, so a model that keeps calling tools stops. */
+export const MAX_ROUNDS = 12;
+
+/** Most turns kept; older ones are dropped from the start of a user message. */
+const MAX_TURNS = 200;
+
+/** Most action log lines kept. */
+const MAX_ACTIONS = 500;
+
+export type Chat = { turns: Turn[]; actions: Action[] };
+
+type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
+
+/** The system prompt: what the helper is, and the date and offset the tools need. */
+export function systemPrompt(now: Date): string {
+  const offset = -now.getTimezoneOffset();
+  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return [
+    "You are the assistant inside Taskies, a task manager. You help the person plan and manage their tasks with the tools you have.",
+    `Today is ${date} (${now.toLocaleDateString("en", { weekday: "long" })}); the person's UTC offset is ${offset} minutes. Pass utcOffsetMinutes: ${offset} to tools that take it.`,
+    "Look tasks up before changing them, and use their ids. add_task understands quick-add syntax (dates, #project, @label, p1 to p4, every ...).",
+    "Recurring tasks move to their next date when completed; they are never deleted or copied.",
+    "Deleting and changing many tasks at once needs the person's confirmation, which the app asks for. If a tool says the person declined, do not try again; say what was not done.",
+    "Answer briefly and in plain language. Never claim a change you did not make.",
+  ].join("\n");
+}
+
+/** Projects hidden from the helper, on this device. */
+export function hiddenProjects(storage: Pick<Storage, "getItem"> = localStorage): Set<string> {
+  try {
+    const ids = JSON.parse(storage.getItem(HIDDEN) ?? "[]") as unknown;
+    return new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function setHiddenProjects(ids: Iterable<string>, storage: Storage = localStorage): void {
+  storage.setItem(HIDDEN, JSON.stringify([...ids]));
+}
+
+/** Drops whole exchanges from the start until at most `MAX_TURNS` remain. */
+function trim(turns: Turn[]): Turn[] {
+  if (turns.length <= MAX_TURNS) return turns;
+  let start = turns.length - MAX_TURNS;
+  while (start < turns.length && turns[start]?.role !== "user") start++;
+  return turns.slice(start);
+}
+
+export type SendOptions = {
+  confirm: Confirm;
+  onText?: (delta: string) => void;
+  /** Called whenever the conversation or the log changes, to redraw. */
+  onChange?: (chat: Chat) => void;
+  signal?: AbortSignal;
+  now?: () => Date;
+};
+
+export class Assistant {
+  private chat: Chat;
+
+  constructor(
+    private readonly toolbox: Toolbox,
+    private readonly storage: Storage = localStorage
+  ) {
+    this.chat = load(storage);
+  }
+
+  current(): Chat {
+    return this.chat;
+  }
+
+  clear(): void {
+    this.chat = { turns: [], actions: [] };
+    this.storage.removeItem(CHAT);
+  }
+
+  /** Clears the conversation but keeps the action log. */
+  clearConversation(): void {
+    this.update({ turns: [], actions: this.chat.actions });
+  }
+
+  /** Sends one message and runs the tools until the provider answers. */
+  async send(provider: Provider, text: string, options: SendOptions): Promise<void> {
+    const specs = this.toolbox.specs();
+    const byName = new Map(specs.map((spec) => [spec.name, spec]));
+    const now = options.now ?? (() => new Date());
+    this.update({ ...this.chat, turns: [...this.chat.turns, { role: "user", text }] });
+    options.onChange?.(this.chat);
+
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const reply = await provider.reply({
+        system: systemPrompt(now()),
+        turns: this.chat.turns,
+        tools: specs,
+        onText: options.onText,
+        signal: options.signal,
+      });
+      this.update({ ...this.chat, turns: [...this.chat.turns, toTurn(reply)] });
+      options.onChange?.(this.chat);
+      if (reply.stop !== "tools") return;
+
+      const { results, actions } = await this.runCalls(reply.calls, byName, options);
+      this.update({
+        turns: [...this.chat.turns, { role: "tools", results }],
+        actions: [...this.chat.actions, ...actions].slice(-MAX_ACTIONS),
+      });
+      options.onChange?.(this.chat);
+      if (options.signal?.aborted) return;
+    }
+    this.update({
+      ...this.chat,
+      turns: [
+        ...this.chat.turns,
+        {
+          role: "assistant",
+          text: "I stopped after too many steps. Ask again to go on.",
+          calls: [],
+        },
+      ],
+    });
+    options.onChange?.(this.chat);
+  }
+
+  /** Runs a reply's tool calls in order; a stop answers the rest without running them. */
+  private async runCalls(
+    calls: ToolCall[],
+    byName: Map<string, ToolSpec>,
+    options: SendOptions
+  ): Promise<{ results: ToolResult[]; actions: Action[] }> {
+    const results: ToolResult[] = [];
+    const actions: Action[] = [];
+    for (const call of calls) {
+      if (options.signal?.aborted) {
+        results.push({ id: call.id, text: "Stopped by the person.", isError: true });
+        continue;
+      }
+      try {
+        const { result, action } = await this.toolbox.run(
+          call,
+          byName.get(call.name),
+          options.confirm
+        );
+        results.push(result);
+        if (action) actions.push(action);
+      } catch (error) {
+        results.push({ id: call.id, text: `The change failed: ${String(error)}`, isError: true });
+      }
+    }
+    return { results, actions };
+  }
+
+  private update(chat: Chat): void {
+    this.chat = { turns: trim(chat.turns), actions: chat.actions };
+    try {
+      this.storage.setItem(CHAT, JSON.stringify(this.chat));
+    } catch {
+      // Storage full: the conversation still works for this session.
+    }
+  }
+}
+
+/** A reply as a turn, with a note when the provider declined or ran out of room. */
+function toTurn(reply: Reply): Turn {
+  const turn: Turn = { role: "assistant", text: reply.text, calls: reply.calls };
+  if (reply.raw) turn.raw = reply.raw;
+  if (reply.stop === "refused" && !reply.text) {
+    turn.text = "The provider declined to answer this request.";
+  } else if (reply.stop === "truncated") {
+    turn.text = `${reply.text}\n\n(The answer was cut off.)`.trim();
+  }
+  return turn;
+}
+
+function load(storage: Pick<Storage, "getItem">): Chat {
+  try {
+    const chat = JSON.parse(storage.getItem(CHAT) ?? "null") as Chat | null;
+    if (chat && Array.isArray(chat.turns) && Array.isArray(chat.actions)) return chat;
+  } catch {
+    // A damaged conversation starts over.
+  }
+  return { turns: [], actions: [] };
+}

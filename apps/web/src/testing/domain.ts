@@ -6,6 +6,7 @@ import { loadDomain } from "@taskies/wasm";
 import { loadBackup } from "@taskies/wasm/backup";
 import { loadCaldav } from "@taskies/wasm/caldav";
 import { loadCrypto } from "@taskies/wasm/crypto";
+import { loadTools } from "@taskies/wasm/tools";
 
 async function bytes(file: string): Promise<Buffer> {
   return readFile(createRequire(import.meta.url).resolve(`@taskies/wasm/pkg/${file}`));
@@ -28,4 +29,9 @@ export async function loadTestCaldav(): Promise<void> {
 /** The encryption module, which the app loads on demand for accounts with E2EE. */
 export async function loadTestCrypto(): Promise<void> {
   await loadCrypto({ module_or_path: await bytes("taskies_crypto_wasm_bg.wasm") });
+}
+
+/** The MCP tools module, which the desktop app and the AI helper load on demand. */
+export async function loadTestTools(): Promise<void> {
+  await loadTools({ module_or_path: await bytes("taskies_tools_wasm_bg.wasm") });
 }

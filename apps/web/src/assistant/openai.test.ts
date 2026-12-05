@@ -1,0 +1,104 @@
+import { describe, expect, test } from "@rstest/core";
+import { OpenAiProvider, toMessages } from "@web/assistant/openai";
+import { ProviderError } from "@web/assistant/types";
+
+function sse(chunks: unknown[]): Response {
+  const text = `${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`;
+  return new Response(text, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
+describe("OpenAI-compatible provider", () => {
+  test("streams text and joins tool call fragments", async () => {
+    let sent: { url: string; body: Record<string, unknown>; auth: string | null } | undefined;
+    const provider = new OpenAiProvider(
+      "k",
+      "m",
+      "http://local/v1/",
+      "Local",
+      async (input, init) => {
+        sent = {
+          url: String(input),
+          body: JSON.parse(String(init?.body)),
+          auth: new Headers(init?.headers).get("authorization"),
+        };
+        return sse([
+          { choices: [{ delta: { content: "Look" } }] },
+          { choices: [{ delta: { content: "ing" } }] },
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    { index: 0, id: "c1", function: { name: "get_task", arguments: '{"id":' } },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"t1"}' } }] } }],
+          },
+          { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+        ]);
+      }
+    );
+    let streamed = "";
+    const reply = await provider.reply({
+      system: "s",
+      turns: [{ role: "user", text: "hi" }],
+      tools: [
+        {
+          name: "get_task",
+          description: "d",
+          inputSchema: { type: "object" },
+          readOnly: true,
+          destructive: false,
+        },
+      ],
+      onText: (delta) => {
+        streamed += delta;
+      },
+    });
+    expect(sent?.url).toBe("http://local/v1/chat/completions");
+    expect(sent?.auth).toBe("Bearer k");
+    expect(sent?.body.tools).toHaveLength(1);
+    expect(streamed).toBe("Looking");
+    expect(reply).toEqual({
+      text: "Looking",
+      calls: [{ id: "c1", name: "get_task", input: { id: "t1" } }],
+      stop: "tools",
+    });
+  });
+
+  test("a self-hosted server needs no key, and errors say what to fix", async () => {
+    const provider = new OpenAiProvider(
+      "",
+      "m",
+      "http://local/v1",
+      "Local",
+      async (_input, init) => {
+        expect(new Headers(init?.headers).has("authorization")).toBe(false);
+        return new Response(JSON.stringify({ error: { message: "model not found" } }), {
+          status: 404,
+        });
+      }
+    );
+    const failure = provider.reply({ system: "s", turns: [], tools: [] });
+    await expect(failure).rejects.toBeInstanceOf(ProviderError);
+    await expect(failure).rejects.toThrow("model not found");
+  });
+
+  test("tool results become tool messages after the call", () => {
+    const messages = toMessages("s", [
+      { role: "user", text: "hi" },
+      { role: "assistant", text: "", calls: [{ id: "c1", name: "get_today", input: {} }] },
+      { role: "tools", results: [{ id: "c1", text: "Today: 0", isError: false }] },
+    ]);
+    expect(messages.map((message) => message.role)).toEqual([
+      "system",
+      "user",
+      "assistant",
+      "tool",
+    ]);
+  });
+});
