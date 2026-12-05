@@ -1,8 +1,8 @@
 import { type Due, describeRecurrence, type Recurrence, recurrencePresets } from "@taskies/wasm";
 import { moveFocus } from "@web/components/Menu/Menu";
-import { Popover } from "@web/components/Popover/Popover";
+import { Popover, type TriggerProps } from "@web/components/Popover/Popover";
 import { RepeatDialog } from "@web/components/Repeat/RepeatDialog";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { LuCheck, LuRepeat, LuSlidersHorizontal, LuX } from "react-icons/lu";
 
 type RepeatPickerProps = {
@@ -11,6 +11,8 @@ type RepeatPickerProps = {
   due: Due | null;
   today: string;
   onChange: (recurrence: Recurrence | null) => void;
+  /** Draws another button that opens the menu (the phone sheet's row), given the rule in words. */
+  trigger?: (props: TriggerProps, text: string) => ReactNode;
 };
 
 function same(a: Recurrence | null, b: Recurrence | null): boolean {
@@ -21,7 +23,7 @@ function same(a: Recurrence | null, b: Recurrence | null): boolean {
  * The repeat button, as in Tasks.org: "Does not repeat" opens the presets for the due date and
  * "Custom..."; once set, the button reads the rule in words ("Every week on Mon, Thu").
  */
-export function RepeatPicker({ value, due, today, onChange }: RepeatPickerProps) {
+export function RepeatPicker({ value, due, today, onChange, trigger }: RepeatPickerProps) {
   const [custom, setCustom] = useState(false);
   const anchor = due ?? { date: today, time: null };
   const text = value ? describeRecurrence(value, due) : "Does not repeat";
@@ -33,17 +35,21 @@ export function RepeatPicker({ value, due, today, onChange }: RepeatPickerProps)
         label="Repeat"
         align="start"
         className="min-w-64 py-1"
-        trigger={(props) => (
-          <button
-            type="button"
-            className={`chip max-w-72 ${value ? "text-accent-text" : ""}`}
-            aria-label={`Repeat: ${text}`}
-            {...props}
-          >
-            <LuRepeat aria-hidden size={14} className={value ? undefined : "text-muted"} />
-            <span className="truncate">{text}</span>
-          </button>
-        )}
+        trigger={(props) =>
+          trigger ? (
+            trigger(props, text)
+          ) : (
+            <button
+              type="button"
+              className={`chip max-w-72 ${value ? "text-accent-text" : ""}`}
+              aria-label={`Repeat: ${text}`}
+              {...props}
+            >
+              <LuRepeat aria-hidden size={14} className={value ? undefined : "text-muted"} />
+              <span className="truncate">{text}</span>
+            </button>
+          )
+        }
       >
         {(close) => (
           // biome-ignore lint/a11y/noStaticElementInteractions: arrow keys move between the items

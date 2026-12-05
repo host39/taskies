@@ -258,6 +258,87 @@ body {
     inset: auto;
   }
 
+  /* Phone task sheet */
+  /* The task editor on phones (`TaskSheet.tsx`), as in Tasks.org: the whole screen, a bar with
+     Save and Close, then one field per row with its icon in a fixed column. */
+  .sheet.task-sheet {
+    @apply m-0 h-dvh max-h-none w-full max-w-none rounded-none border-0 bg-canvas;
+    padding-top: var(--safe-top);
+    padding-bottom: var(--safe-bottom);
+    animation: rise 0.2s ease-out both;
+  }
+
+  .sheet-bar {
+    @apply flex h-14 shrink-0 items-center justify-between border-b border-line px-1;
+  }
+
+  .sheet-bar-button {
+    @apply inline-flex size-12 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent;
+  }
+
+  .sheet-row {
+    @apply flex min-h-14 w-full items-start border-b border-line text-left text-base text-fg;
+  }
+
+  button.sheet-row {
+    @apply transition-colors hover:bg-hover active:bg-active;
+  }
+
+  .sheet-icon {
+    @apply flex h-14 w-14 shrink-0 items-center justify-center text-muted;
+  }
+
+  .sheet-field {
+    @apply flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-1 py-3 pr-4;
+  }
+
+  .sheet-input {
+    @apply w-full bg-transparent text-base text-fg placeholder:text-muted focus-visible:outline-none;
+  }
+
+  .sheet-chip {
+    @apply inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-sm text-fg;
+  }
+
+  /* A choice in the sheet's pickers (date shortcuts, project list). */
+  .sheet-choice {
+    @apply flex min-h-12 w-full items-center gap-3 px-5 text-left text-base text-fg transition-colors hover:bg-hover aria-pressed:bg-active aria-pressed:text-accent-text;
+  }
+
+  /* A priority radio: a circle in the priority's colour, ringed in the accent when chosen. */
+  .sheet-radio {
+    --radio: var(--faint);
+    @apply relative inline-flex size-11 items-center justify-center;
+  }
+
+  .sheet-radio input {
+    @apply absolute inset-0 m-0 cursor-pointer appearance-none rounded-full focus-visible:outline-none;
+  }
+
+  .sheet-radio span {
+    @apply pointer-events-none size-7 rounded-full border-2 transition-colors;
+    border-color: var(--radio);
+    background-color: color-mix(in srgb, var(--radio) 14%, transparent);
+  }
+
+  .sheet-radio input:checked + span {
+    background-color: var(--radio);
+    box-shadow:
+      0 0 0 2px var(--canvas),
+      0 0 0 4px var(--accent);
+  }
+
+  .sheet-radio input:focus-visible + span {
+    outline: 2px solid var(--focus);
+    outline-offset: 5px;
+  }
+
+  /* Tasks.org draws the sheet's checkbox square. */
+  .task-sheet .task-check,
+  .task-sheet .task-check input {
+    @apply size-[22px] rounded-[5px];
+  }
+
   /* A compact field or picker button in an editor's toolbar. */
   .chip {
     @apply inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-canvas px-2 text-xs text-fg transition-colors hover:bg-hover;

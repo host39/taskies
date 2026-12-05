@@ -12,6 +12,16 @@ const FIXED: readonly { kind: "atStart" | "atDue" | "overdue"; label: string }[]
 /** The longest "before due" offset: 30 days, in minutes. */
 const MAX_MINUTES = 43200;
 
+/** A reminder in words: "When due", "2 hours before due". */
+export function reminderText(reminder: Reminder): string {
+  if (reminder.kind !== "beforeDue") {
+    return FIXED.find((item) => item.kind === reminder.kind)?.label ?? reminder.kind;
+  }
+  const { amount, unit } = splitMinutes(reminder.minutes);
+  const name = UNITS.find((item) => item.value === unit) ?? UNITS[0];
+  return `${amount} ${amount === 1 ? name.one : name.many} before due`;
+}
+
 /** `reminders` with `reminder` added, or removed when it is already there. */
 export function toggled(reminders: Reminder[], reminder: Reminder): Reminder[] {
   return reminders.some((item) => sameReminder(item, reminder))
@@ -111,9 +121,7 @@ export function ModeSelect({
 }
 
 function BeforeDue({ minutes, onRemove }: { minutes: number; onRemove: () => void }) {
-  const { amount, unit } = splitMinutes(minutes);
-  const name = UNITS.find((item) => item.value === unit) ?? UNITS[0];
-  const text = `${amount} ${amount === 1 ? name.one : name.many} before due`;
+  const text = reminderText({ kind: "beforeDue", minutes });
   return (
     <span className="inline-flex w-fit items-center gap-1 rounded-md bg-hover py-0.5 pr-1 pl-2 text-xs">
       {text}
