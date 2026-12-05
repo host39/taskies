@@ -17,7 +17,7 @@
 
 </div>
 
-Taskies is a task manager in the spirit of [Todoist](https://todoist.com) and [Tasks.org](https://tasks.org) that runs in the browser, on Linux, Windows and macOS, and on Android and iOS. It works fully offline with no account, and can sync through its own self-hosted server.
+Taskies is a task manager in the spirit of [Todoist](https://todoist.com) and [Tasks.org](https://tasks.org) that runs in the browser, on Linux, and on Android and iOS (Windows and macOS builds are planned). It works fully offline with no account, and can sync through its own self-hosted server or any CalDAV server.
 
 The task rules live once in Rust (`packages/domain`): the web app runs them as WebAssembly, and the desktop and mobile apps (Tauri 2 around the same React UI) and the server run them natively. The roadmap is in [TASKS.md](./TASKS.md), and the stack is recorded in [ADR 005](./docs/adr/005-cross-platform-stack.md).
 
