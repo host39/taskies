@@ -19,7 +19,7 @@ assert {
   res.headers["content-type"]: eq application/octet-stream
   res.headers["x-content-type-options"]: eq nosniff
   res.headers["content-disposition"]: startsWith attachment;
-  res.headers["content-length"]: eq 5
+  res.headers["content-length"]: eq "5"
 }
 
 docs {
