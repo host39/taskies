@@ -74,7 +74,7 @@ pub fn file_name(date: Date, encrypted: bool) -> String {
 }
 
 /// The part of `data` that belongs to `projects`: those projects and their sub-projects, their
-/// sections and tasks, the time entries of those tasks, the labels those tasks use, and the
+/// sections and tasks, the time entries and attachments of those tasks, the labels those tasks use, and the
 /// view options of all of them. Saved filters and collections this version does not know are
 /// left out.
 pub fn select(data: &Data, projects: &[String]) -> Data {
@@ -105,6 +105,12 @@ pub fn select(data: &Data, projects: &[String]) -> Data {
         .time_entries
         .iter()
         .filter(|entry| picked.contains(entry.task_id.as_str()))
+        .cloned()
+        .collect();
+    let attachments: Vec<_> = data
+        .attachments
+        .iter()
+        .filter(|attachment| picked.contains(attachment.task_id.as_str()))
         .cloned()
         .collect();
     let used: HashSet<&str> = tasks
@@ -144,6 +150,7 @@ pub fn select(data: &Data, projects: &[String]) -> Data {
         labels,
         tasks,
         time_entries,
+        attachments,
         ..Data::default()
     }
 }
@@ -170,13 +177,15 @@ pub fn export(
     let data = &data;
     let created_at = jiff::Timestamp::from_millisecond(options.now).map_err(BackupError::write)?;
     let data_bytes = data_json(data)?;
-    let attachments: &[Attachment] = if options.attachments {
-        attachments
-    } else {
-        &[]
-    };
+    // A partial backup carries the files of its attachment records only.
+    let chosen: HashSet<&str> = data.attachments.iter().map(|row| row.id.as_str()).collect();
+    let attachments: Vec<&Attachment> = attachments
+        .iter()
+        .filter(|_| options.attachments)
+        .filter(|file| options.projects.is_none() || chosen.contains(file.id.as_str()))
+        .collect();
     let mut entries = Vec::with_capacity(attachments.len());
-    for attachment in attachments {
+    for attachment in &attachments {
         if !is_safe_id(&attachment.id) {
             return Err(BackupError::Write(format!(
                 "attachment id {} is not a plain id",
@@ -220,7 +229,7 @@ pub fn export(
             compress: true,
         },
     ];
-    for (entry, attachment) in manifest.attachments.iter().zip(attachments) {
+    for (entry, attachment) in manifest.attachments.iter().zip(&attachments) {
         files.push(Entry {
             path: entry.file.path.clone(),
             bytes: &attachment.bytes,

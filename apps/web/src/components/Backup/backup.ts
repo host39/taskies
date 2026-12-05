@@ -1,4 +1,8 @@
-// What the backup screens share: loading the backup module, downloading a file, and labels.
+// What the backup screens share: loading the backup module, downloading a file, attachment
+// files, and labels.
+
+import type { BackupFile } from "@taskies/wasm/backup";
+import type { Workspace } from "@web/workspace/workspace";
 
 type BackupModule = typeof import("@taskies/wasm/backup");
 
@@ -32,6 +36,27 @@ export function download(bytes: Uint8Array, name: string, type: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+/**
+ * The files of every attachment whose bytes are on this device, for an export, and how many
+ * are not (attachments of a Taskies account that this device never opened).
+ */
+export async function attachmentFiles(
+  workspace: Workspace
+): Promise<{ files: BackupFile[]; missing: number }> {
+  const files: BackupFile[] = [];
+  let missing = 0;
+  for (const attachment of workspace.snapshot().attachments) {
+    const bytes = await workspace.blob(attachment.id);
+    if (!bytes) {
+      missing++;
+      continue;
+    }
+    const { id, name, mimeType } = attachment;
+    files.push({ id, name, mimeType, bytes: new Uint8Array(bytes) });
+  }
+  return { files, missing };
+}
+
 /** "12 KB", "3.4 MB". */
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -47,6 +72,7 @@ const NAMES: Record<string, string> = {
   filters: "Filters",
   views: "View settings",
   timeEntries: "Time entries",
+  attachments: "Attachments",
   settings: "Settings",
 };
 

@@ -1,4 +1,10 @@
-import { download, formatSize, loadBackupModule, nextFrame } from "@web/components/Backup/backup";
+import {
+  attachmentFiles,
+  download,
+  formatSize,
+  loadBackupModule,
+  nextFrame,
+} from "@web/components/Backup/backup";
 import { message, useUi } from "@web/components/Shell/ui";
 import { log } from "@web/logging";
 import { APP_VERSION } from "@web/version";
@@ -11,6 +17,15 @@ type Scope = "all" | "selected";
 type Status = { kind: "done" | "error"; text: string };
 
 /** "1 task", "3 tasks". */
+/** Says how many attached files were not on this device and so not in the backup. */
+function leftOut(missing: number): string {
+  if (!missing) return "";
+  if (missing === 1) {
+    return " 1 attached file is not on this device and was left out; open it once to download.";
+  }
+  return ` ${missing} attached files are not on this device and were left out; open them once to download.`;
+}
+
 function count(amount: number, noun: string): string {
   return `${amount} ${noun}${amount === 1 ? "" : "s"}`;
 }
@@ -47,17 +62,27 @@ export function ExportBackup() {
     setStatus(null);
     try {
       const backup = await loadBackupModule();
+      const { files, missing } = attachments
+        ? await attachmentFiles(workspace)
+        : { files: [], missing: 0 };
       await nextFrame();
-      const bytes = backup.exportBackup(workspace.snapshot(), {
-        app: APP_VERSION,
-        now: Date.now(),
-        projects: scope === "selected" ? [...chosen] : null,
-        attachments,
-        password: encrypt ? password : null,
-      });
+      const bytes = backup.exportBackup(
+        workspace.snapshot(),
+        {
+          app: APP_VERSION,
+          now: Date.now(),
+          projects: scope === "selected" ? [...chosen] : null,
+          attachments,
+          password: encrypt ? password : null,
+        },
+        files
+      );
       const name = backup.backupFileName(today, encrypt);
       download(bytes, name, encrypt ? "application/octet-stream" : "application/zip");
-      setStatus({ kind: "done", text: `Saved ${name} (${formatSize(bytes.length)}).` });
+      setStatus({
+        kind: "done",
+        text: `Saved ${name} (${formatSize(bytes.length)}).${leftOut(missing)}`,
+      });
       setPassword("");
       setRepeat("");
     } catch (error) {
@@ -96,8 +121,8 @@ export function ExportBackup() {
           checked={attachments}
           onChange={(event) => setAttachments(event.target.checked)}
         />
-        Include attachments
-        <span className="text-xs text-muted">(no tasks have attachments yet)</span>
+        Include attachment files
+        <span className="text-xs text-muted">({count(state.attachments.length, "file")})</span>
       </label>
 
       <div className="space-y-2">

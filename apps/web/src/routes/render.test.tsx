@@ -1,6 +1,7 @@
 // Smoke tests: every page renders inside the shell with real data, without a browser.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
+import { AttachmentSection } from "@web/components/Attachments/AttachmentSection";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
 import { TaskEditor } from "@web/components/TaskEditor/TaskEditor";
 import { AppRouter } from "@web/routes";
@@ -61,6 +62,11 @@ beforeAll(async () => {
   if (ship) {
     await workspace.updateTask(ship.id, { estimateMinutes: 120 });
     await workspace.addEntry({ taskId: ship.id, startedAt: Date.now() - 60_000, minutes: 1 });
+    await workspace.addAttachment(ship.id, {
+      name: "Spec.pdf",
+      type: "application/pdf",
+      bytes: new TextEncoder().encode("%PDF").buffer,
+    });
   }
   await workspace.startTimer(done.id);
 });
@@ -302,6 +308,34 @@ describe("task defaults", () => {
     expect(html).toContain('value="2026-12-04"');
     expect(html).toContain("Labels: errands");
     expect(html).toContain('aria-label="Task name"');
+  });
+});
+
+describe("attachments", () => {
+  test("task rows show a paperclip and the panel lists the files", () => {
+    expect(render(`/projects/${projectId}`)).toContain("Attachments: </span>1");
+    const ship = workspace.getState().tasks.find((task) => task.title === "Ship widgets");
+    if (!ship) throw new Error("missing task");
+    const ui: Ui = {
+      today: "2026-12-04",
+      openTask: () => undefined,
+      quickAdd: () => undefined,
+      editFilter: () => undefined,
+      run: async () => true,
+    };
+    const html = renderToString(
+      <WorkspaceContext.Provider value={workspace}>
+        <UiContext.Provider value={ui}>
+          <AttachmentSection task={ship} attach={() => undefined} />
+        </UiContext.Provider>
+      </WorkspaceContext.Provider>
+    );
+    expect(html).toContain("Spec.pdf");
+    expect(html).toContain("4 B");
+    expect(html).toContain('aria-label="Download Spec.pdf"');
+    expect(html).toContain('aria-label="Delete Spec.pdf"');
+    expect(html).toContain("Attach files");
+    expect(html).toContain("Files stay on this device.");
   });
 });
 

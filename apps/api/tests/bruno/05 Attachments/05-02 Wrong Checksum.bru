@@ -1,0 +1,31 @@
+meta {
+  name: 05-02 Wrong Checksum
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/api/v1/attachments/bruno-file
+  body: text
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+  Content-Type: application/octet-stream
+}
+
+body:text {
+  jello
+}
+
+assert {
+  res.status: eq 400
+  res.body.code: eq CHECKSUM_MISMATCH
+}
+
+docs {
+  **Endpoint:** `PUT /api/v1/attachments/{id}`
+
+  **This test verifies:** bytes that differ from the record's size or SHA-256 are refused and nothing is stored.
+}

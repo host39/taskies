@@ -1,4 +1,6 @@
 import type { Task, TaskPatch } from "@taskies/wasm";
+import { AttachmentSection, useAttach } from "@web/components/Attachments/AttachmentSection";
+import { useFileDrop } from "@web/components/Attachments/files";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { LabelPicker } from "@web/components/Pickers/LabelPicker";
 import { PriorityPicker } from "@web/components/Pickers/PriorityPicker";
@@ -22,7 +24,7 @@ type TaskDetailProps = {
 
 /**
  * The task panel: title, priority, labels, notes, due date and time, project and section,
- * subtasks, complete, and delete.
+ * subtasks, time, attachments (also by dropping files on the panel), complete, and delete.
  */
 export function TaskDetail({ taskId, onClose }: TaskDetailProps) {
   const { tasks } = useWorkspaceState();
@@ -59,6 +61,8 @@ function Editor({ task, onClose }: { task: Task; onClose: () => void }) {
   const ownSections = sections.filter((section) => section.projectId === task.projectId);
 
   const save = (patch: TaskPatch) => run(() => workspace.updateTask(task.id, patch));
+  const attach = useAttach(task.id);
+  const drop = useFileDrop(attach);
 
   const saveTitle = async () => {
     const trimmed = title.trim();
@@ -77,7 +81,7 @@ function Editor({ task, onClose }: { task: Task; onClose: () => void }) {
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="file-drop flex h-full flex-col" {...drop.props}>
       <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
         <h2 className="text-sm font-semibold text-muted">Task details</h2>
         <button
@@ -250,6 +254,8 @@ function Editor({ task, onClose }: { task: Task; onClose: () => void }) {
         <Subtasks task={task} />
 
         <TimeSection task={task} />
+
+        <AttachmentSection task={task} attach={attach} />
       </div>
       <div className="flex items-center justify-between border-t border-line px-4 py-3">
         <span className="text-xs text-faint">

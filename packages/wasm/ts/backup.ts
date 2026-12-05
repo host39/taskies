@@ -43,8 +43,11 @@ export type BackupSource = Parameters<typeof init>[0];
  */
 export type BackupData = Data & { [collection: string]: unknown[] };
 
-/** A backup that opened and passed every check. */
-export type OpenedBackup = { manifest: Manifest; data: BackupData };
+/** An attachment file in a backup: its record's id, name and MIME type, and its bytes. */
+export type BackupFile = { id: string; name: string; mimeType: string; bytes: Uint8Array };
+
+/** A backup that opened and passed every check, with its attachment files. */
+export type OpenedBackup = { manifest: Manifest; data: BackupData; attachments: BackupFile[] };
 
 let loading: Promise<unknown> | undefined;
 
@@ -58,9 +61,22 @@ function defined<T extends object>(input: T): T {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as T;
 }
 
-/** Writes a backup archive: a ZIP, or an age encrypted ZIP when `options.password` is set. */
-export function exportBackup(data: BackupData, options: ExportOptions): Uint8Array {
-  return wasm.exportBackup(data, defined(options));
+/**
+ * Writes a backup archive: a ZIP, or an age encrypted ZIP when `options.password` is set. Each
+ * file is stored as `attachments/<id>.<ext>`.
+ */
+export function exportBackup(
+  data: BackupData,
+  options: ExportOptions,
+  files: BackupFile[] = []
+): Uint8Array {
+  const info = files.map(({ id, name, mimeType }) => ({ id, name, mimeType }));
+  return wasm.exportBackup(
+    data,
+    defined(options),
+    info,
+    files.map((file) => file.bytes)
+  );
 }
 
 /** `taskies-backup-YYYY-MM-DD.zip`, or `.zip.age` when encrypted; `today` is the local date. */

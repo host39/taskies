@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::domains::mcp::McpService;
-use crate::domains::sync::{Change, SyncService};
+use crate::domains::sync::{Change, Kind, SyncService};
 use crate::testing::{CountingIds, FixedClock, MemoryRecords};
 
 struct Harness {
@@ -271,11 +271,27 @@ async fn deleting_a_task_removes_its_subtree_as_tombstones() {
     harness
         .call("add_task", json!({ "text": "Pack", "parentId": parent_id }))
         .await;
+    let file = json!({
+        "id": "a1", "taskId": parent_id, "name": "map.png", "mimeType": "image/png", "size": 3,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "createdAt": 1, "updatedAt": 1
+    });
+    harness
+        .sync
+        .write(user(), vec![record("attachments", "a1", file)])
+        .await
+        .expect("attached");
     let deleted = harness
         .call("delete_task", json!({ "id": parent_id }))
         .await;
     assert_eq!(deleted["deleted"].as_array().expect("ids").len(), 2);
     assert_eq!(harness.call("search_tasks", json!({})).await["count"], 0);
+    let status = harness.sync.status(user()).await.expect("status");
+    assert_eq!(
+        status.counts.get(&Kind::Attachments),
+        None,
+        "attachments go too"
+    );
     let error = harness.fails("get_task", json!({ "id": parent_id })).await;
     assert!(error.contains("not found"), "{error}");
 }

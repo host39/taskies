@@ -3,8 +3,18 @@
 // Schema changes add a step to `MIGRATIONS`; never edit a released step. Each step runs inside
 // the upgrade transaction, so a failed upgrade leaves the previous version in place.
 
-import type { Account, Label, Project, SavedFilter, Section, Task, TimeEntry } from "@taskies/wasm";
+import type {
+  Account,
+  Attachment,
+  Label,
+  Project,
+  SavedFilter,
+  Section,
+  Task,
+  TimeEntry,
+} from "@taskies/wasm";
 import {
+  type BlobRow,
   type Change,
   DEVICE_KINDS,
   type Device,
@@ -42,11 +52,13 @@ interface Schema extends DBSchema {
   secrets: { key: string; value: Secret };
   outbox: { key: string; value: OutboxEntry; indexes: { account: string } };
   meta: { key: string; value: SyncMeta };
+  attachments: { key: string; value: Attachment; indexes: { taskId: string } };
+  blobs: { key: string; value: BlobRow };
 }
 
 type Name = (typeof KINDS)[number] | (typeof DEVICE_KINDS)[number];
 
-type Upgrade = IDBPTransaction<Schema, Name[], "versionchange">;
+type Upgrade = IDBPTransaction<Schema, (Name | "blobs")[], "versionchange">;
 
 const NAMES: Name[] = [...KINDS, ...DEVICE_KINDS];
 
@@ -88,6 +100,12 @@ const MIGRATIONS: ((database: IDBPDatabase<Schema>, transaction: Upgrade) => voi
     database.createObjectStore("secrets", { keyPath: "id" });
     database.createObjectStore("outbox", { keyPath: "id" }).createIndex("account", "account");
     database.createObjectStore("meta", { keyPath: "id" });
+  },
+  // Version 7: attachments (#5). Their records sync like other kinds; their bytes live in
+  // `blobs`, keyed by attachment id, apart from the record kinds.
+  (database) => {
+    database.createObjectStore("attachments", { keyPath: "id" }).createIndex("taskId", "taskId");
+    database.createObjectStore("blobs", { keyPath: "id" });
   },
 ];
 
@@ -162,6 +180,24 @@ export class IndexedDbStore implements Store {
       }
       throw error;
     }
+  }
+
+  async getBlob(id: string): Promise<ArrayBuffer | undefined> {
+    return (await this.database.get("blobs", id))?.bytes;
+  }
+
+  async putBlob(row: BlobRow): Promise<void> {
+    await this.database.put("blobs", row);
+  }
+
+  async deleteBlobs(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    const transaction = this.database.transaction("blobs", "readwrite");
+    await Promise.all([...ids.map((id) => transaction.store.delete(id)), transaction.done]);
+  }
+
+  async blobIds(): Promise<string[]> {
+    return this.database.getAllKeys("blobs");
   }
 
   close(): void {

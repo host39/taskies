@@ -20,7 +20,7 @@ function members(snapshot: Snapshot, withTasks: boolean): Members {
   const settings = snapshot.settings.find((row) => row.id === SETTINGS) as Settings | undefined;
   return {
     projects: snapshot.projects,
-    // Only time entries look tasks up; leave the list out when none changed.
+    // Only time entries and attachments look tasks up; leave the list out when none changed.
     tasks: withTasks
       ? snapshot.tasks.map((task) => ({ id: task.id, projectId: task.projectId }))
       : [],
@@ -41,7 +41,7 @@ export function accountsFor(
     present,
     members(
       snapshot,
-      rows.some(([kind]) => kind === "timeEntries")
+      rows.some(([kind]) => kind === "timeEntries" || kind === "attachments")
     )
   );
   let next = 0;

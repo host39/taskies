@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use taskies_domain::{
-    Label, Project, SavedFilter, Section, Task, TimeEntry, Timestamp, ViewOptions,
+    Attachment, Label, Project, SavedFilter, Section, Task, TimeEntry, Timestamp, ViewOptions,
 };
 
 use crate::report::{Mode, Tally};
@@ -43,7 +43,15 @@ macro_rules! timestamped {
     };
 }
 
-timestamped!(Project, Section, Label, Task, SavedFilter, TimeEntry);
+timestamped!(
+    Project,
+    Section,
+    Label,
+    Task,
+    SavedFilter,
+    TimeEntry,
+    Attachment
+);
 
 impl Record for ViewSetting {
     fn id(&self) -> &str {
@@ -349,4 +357,5 @@ collections! {
     filters: SavedFilter,
     views: ViewSetting,
     time_entries: TimeEntry,
+    attachments: Attachment,
 }

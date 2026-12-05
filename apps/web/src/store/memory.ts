@@ -2,6 +2,7 @@
 // windows). Data is lost on reload.
 
 import {
+  type BlobRow,
   type Change,
   DEVICE_KINDS,
   type Device,
@@ -53,6 +54,24 @@ export class MemoryStore implements Store {
     for (const kind of DEVICE_KINDS) {
       apply(this.data.get(kind), device[kind] as Rows<{ id: string }> | undefined);
     }
+  }
+
+  private blobs = new Map<string, ArrayBuffer>();
+
+  async getBlob(id: string): Promise<ArrayBuffer | undefined> {
+    return this.blobs.get(id)?.slice(0);
+  }
+
+  async putBlob(row: BlobRow): Promise<void> {
+    this.blobs.set(row.id, row.bytes.slice(0));
+  }
+
+  async deleteBlobs(ids: string[]): Promise<void> {
+    for (const id of ids) this.blobs.delete(id);
+  }
+
+  async blobIds(): Promise<string[]> {
+    return [...this.blobs.keys()];
   }
 
   close(): void {}

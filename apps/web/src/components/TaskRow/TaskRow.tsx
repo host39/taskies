@@ -38,6 +38,7 @@ import {
   LuIndentDecrease,
   LuIndentIncrease,
   LuListTree,
+  LuPaperclip,
   LuRepeat,
   LuTag,
   LuTrash2,
@@ -289,20 +290,33 @@ function Row({
   );
 }
 
-/** The line under a title: subtask progress, due date, labels, and the parent and project. */
+/**
+ * The line under a title: subtask progress, due date, time, attachments, labels, and the parent
+ * and project. Task rows and board cards share it.
+ */
 export function TaskMeta({
   task,
   project,
   parent,
 }: Pick<TaskRowProps, "task" | "project" | "parent">) {
-  const { tasks, labels } = useWorkspaceState();
+  const { tasks, labels, attachments } = useWorkspaceState();
   const { today } = useUi();
+  const files = attachments.filter((attachment) => attachment.taskId === task.id).length;
   const done = task.completedAt !== null;
   const steps = progress(tasks, task.id);
   const chips = pickLabels(labels, task.labels);
   const later = startsLater(task, today);
   const timed = useSpentShown(task);
-  const parts = [steps.total > 0, task.due, chips.length > 0, project, parent, later, timed];
+  const parts = [
+    steps.total > 0,
+    task.due,
+    chips.length > 0,
+    project,
+    parent,
+    later,
+    timed,
+    files > 0,
+  ];
   if (!parts.some(Boolean)) {
     return null;
   }
@@ -333,6 +347,7 @@ export function TaskMeta({
         </span>
       )}
       {timed && <SpentMark task={task} />}
+      <FilesMark count={files} />
       {chips.map((label) => (
         <span key={label.id} className="inline-flex items-center gap-1 text-muted">
           <LuTag aria-hidden size={12} style={{ color: colorHex(label.color) }} />
@@ -365,6 +380,18 @@ export function TaskMeta({
           )}
         </span>
       )}
+    </span>
+  );
+}
+
+/** A paperclip with the number of attached files; nothing without any. */
+function FilesMark({ count }: { count: number }) {
+  if (!count) return null;
+  return (
+    <span className="inline-flex items-center gap-1 text-muted">
+      <LuPaperclip aria-hidden size={12} />
+      <span className="sr-only">Attachments: </span>
+      {count}
     </span>
   );
 }

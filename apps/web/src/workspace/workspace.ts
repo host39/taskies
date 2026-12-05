@@ -4,6 +4,7 @@
 // memory back as it was. Every action records its inverse, so any action can be undone.
 
 import {
+  type Attachment,
   type BoardScope,
   type Columns,
   type Context,
@@ -11,6 +12,7 @@ import {
   cleanDefaults,
   completeForever,
   completeTree,
+  createAttachment,
   createEntry,
   createFilter,
   createInbox,
@@ -162,6 +164,7 @@ export class Workspace {
       views: snapshot.views,
       settings: snapshot.settings,
       timeEntries: [...snapshot.timeEntries].sort((a, b) => a.startedAt - b.startedAt),
+      attachments: [...snapshot.attachments].sort((a, b) => a.createdAt - b.createdAt),
       undo: null,
       error: null,
     };
@@ -178,6 +181,15 @@ export class Workspace {
       const inbox = createInbox(INBOX, now());
       await store.write({ projects: { put: [inbox] } });
       snapshot.projects.push(inbox);
+    }
+    // Blobs outlive their attachment while an undo may bring it back; undo history ends with
+    // the page, so blobs without an attachment are dropped here.
+    const attached = new Set(snapshot.attachments.map((attachment) => attachment.id));
+    try {
+      const orphans = (await store.blobIds()).filter((blob) => !attached.has(blob));
+      await store.deleteBlobs(orphans);
+    } catch (error) {
+      log("warn", "web.store.blobs.clean-failed", { error: message(error) });
     }
     return new Workspace(store, snapshot, now, id);
   }
@@ -374,6 +386,7 @@ export class Workspace {
     await this.commit("Task deleted", {
       tasks: { delete: ids },
       timeEntries: { delete: this.entriesFor(ids) },
+      attachments: { delete: this.attachmentsFor(ids) },
     });
   }
 
@@ -458,6 +471,67 @@ export class Workspace {
     await this.commit("Time deleted", { timeEntries: { delete: [id] } });
   }
 
+  // Attachments (#5)
+
+  /** Ids of the attachments of these tasks, deleted with them. */
+  private attachmentsFor(taskIds: string[]): string[] {
+    const tasks = new Set(taskIds);
+    return this.state.attachments.filter((row) => tasks.has(row.taskId)).map((row) => row.id);
+  }
+
+  attachment(id: string): Attachment | undefined {
+    return this.state.attachments.find((attachment) => attachment.id === id);
+  }
+
+  /**
+   * Attaches a file to a task. The domain checks the size and cleans the name and type; the
+   * bytes go to the blob store first, so a stored record always has its file on this device.
+   */
+  async addAttachment(
+    taskId: string,
+    file: { name: string; type: string; bytes: ArrayBuffer }
+  ): Promise<Attachment> {
+    this.require(taskId);
+    const digest = await crypto.subtle.digest("SHA-256", file.bytes);
+    const attachment = createAttachment(
+      {
+        taskId,
+        name: file.name,
+        mimeType: file.type,
+        size: file.bytes.byteLength,
+        sha256: hex(digest),
+      },
+      this.id(),
+      this.now()
+    );
+    await this.store.putBlob({ id: attachment.id, bytes: file.bytes });
+    await this.commit("File attached", { attachments: { put: [attachment] } });
+    return attachment;
+  }
+
+  /** Removes an attachment. Undoable: its bytes stay on the device until the next start. */
+  async deleteAttachment(id: string): Promise<void> {
+    if (!this.attachment(id)) {
+      throw new Error("This attachment no longer exists");
+    }
+    await this.commit("Attachment deleted", { attachments: { delete: [id] } });
+  }
+
+  /** An attachment's bytes, or `undefined` when they are not on this device. */
+  blob(id: string): Promise<ArrayBuffer | undefined> {
+    return this.store.getBlob(id);
+  }
+
+  /** Keeps bytes fetched from a sync account (or a backup) on this device. */
+  saveBlob(id: string, bytes: ArrayBuffer): Promise<void> {
+    return this.store.putBlob({ id, bytes });
+  }
+
+  /** The ids of the attachments whose bytes are on this device. */
+  blobIds(): Promise<string[]> {
+    return this.store.blobIds();
+  }
+
   // Projects
 
   async addProject(input: string | ProjectInput): Promise<Project> {
@@ -513,6 +587,7 @@ export class Workspace {
       },
       tasks: { delete: tasks },
       timeEntries: { delete: this.entriesFor(tasks) },
+      attachments: { delete: this.attachmentsFor(tasks) },
     });
   }
 
@@ -532,10 +607,16 @@ export class Workspace {
       sections: { put: this.state.sections.filter((section) => ids.has(section.projectId)) },
       tasks: { put: tasks },
       timeEntries: { put: this.state.timeEntries.filter((entry) => taskIds.has(entry.taskId)) },
+      attachments: {
+        put: this.state.attachments.filter((attachment) => taskIds.has(attachment.taskId)),
+      },
     });
   }
 
-  /** The ids of the projects, sections, tasks and time entries that belong to an account. */
+  /**
+   * The ids of the projects, sections, tasks, time entries and attachments that belong to an
+   * account.
+   */
   accountRecords(account: string): Change {
     const members = {
       projects: this.state.projects,
@@ -553,6 +634,7 @@ export class Workspace {
       sections: { delete: owned("sections", this.state.sections) },
       tasks: { delete: owned("tasks", this.state.tasks) },
       timeEntries: { delete: owned("timeEntries", this.state.timeEntries) },
+      attachments: { delete: owned("attachments", this.state.attachments) },
     };
   }
 
@@ -627,6 +709,7 @@ export class Workspace {
       sections: { delete: [id] },
       tasks: { delete: tasks },
       timeEntries: { delete: this.entriesFor(tasks) },
+      attachments: { delete: this.attachmentsFor(tasks) },
     });
   }
 
@@ -765,11 +848,19 @@ export class Workspace {
 
   /**
    * Applies an imported backup (`planImport` in `@taskies/wasm/backup`) as one store write: all
-   * of it is stored, or nothing is. It is undoable as one step.
+   * of it is stored, or nothing is. It is undoable as one step. The files of the attachments it
+   * puts are stored first, so every imported attachment has its bytes.
    */
-  async importBackup(change: Change): Promise<void> {
+  async importBackup(
+    change: Change,
+    files: { id: string; bytes: ArrayBuffer }[] = []
+  ): Promise<void> {
     if (isEmpty(change)) {
       return;
+    }
+    const wanted = new Set((change.attachments?.put ?? []).map((attachment) => attachment.id));
+    for (const file of files) {
+      if (wanted.has(file.id)) await this.store.putBlob(file);
     }
     await this.commit("Backup imported", change);
   }
@@ -883,7 +974,13 @@ export function pick(state: State): Snapshot {
     views: state.views,
     settings: state.settings,
     timeEntries: state.timeEntries,
+    attachments: state.attachments,
   };
+}
+
+/** Lowercase hexadecimal. */
+function hex(buffer: ArrayBuffer): string {
+  return [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** The change that takes `change` back, given the state before it. */
@@ -916,7 +1013,11 @@ export function apply(state: Snapshot, change: Change): Snapshot {
   return next;
 }
 
-function merge<T extends Row | TimeEntry>(items: T[], put?: T[], remove?: string[]): T[] {
+function merge<T extends Row | TimeEntry | Attachment>(
+  items: T[],
+  put?: T[],
+  remove?: string[]
+): T[] {
   if (!put?.length && !remove?.length) {
     return items;
   }
@@ -930,7 +1031,12 @@ function merge<T extends Row | TimeEntry>(items: T[], put?: T[], remove?: string
   return [...byId.values()].sort((a, b) => position(a) - position(b));
 }
 
-/** Where a row sorts: by `order`, or a time entry (which has none) by its start. */
-function position(row: Row | TimeEntry): number {
-  return "startedAt" in row ? row.startedAt : row.order;
+/**
+ * Where a row sorts: by `order`, a time entry (which has none) by its start, an attachment by
+ * when it was added.
+ */
+function position(row: Row | TimeEntry | Attachment): number {
+  if ("startedAt" in row) return row.startedAt;
+  if ("sha256" in row) return row.createdAt;
+  return row.order;
 }

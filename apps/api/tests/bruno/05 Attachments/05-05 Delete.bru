@@ -1,0 +1,25 @@
+meta {
+  name: 05-05 Delete
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/attachments/bruno-file
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  **Endpoint:** `DELETE /api/v1/attachments/{id}`
+
+  **This test verifies:** the caller deletes the file of their own attachment.
+}

@@ -3,6 +3,7 @@
 
 import type {
   Account,
+  Attachment,
   Label,
   Project,
   SavedFilter,
@@ -51,6 +52,7 @@ export type Snapshot = {
   views: ViewSetting[];
   settings: Settings[];
   timeEntries: TimeEntry[];
+  attachments: Attachment[];
 };
 
 export type Kind = keyof Snapshot;
@@ -64,6 +66,7 @@ export const KINDS: Kind[] = [
   "views",
   "settings",
   "timeEntries",
+  "attachments",
 ];
 
 /** What a change does to one kind: rows to store (insert or replace) and ids to delete. */
@@ -114,6 +117,18 @@ export function emptyDevice(): Device {
   return { accounts: [], secrets: [], outbox: [], meta: [] };
 }
 
+/**
+ * The bytes of an attachment, keyed by the attachment's id. Not a record kind: blobs are not in
+ * snapshots, the outbox or undo. A blob outlives its record until `Workspace.open` drops blobs
+ * without one, so undoing a delete brings the file back.
+ */
+export type BlobRow = { id: string; bytes: ArrayBuffer };
+
+/** The sync meta key that says an account's server has an attachment's file. */
+export function blobKey(account: string, id: string): string {
+  return `${account}|blobs|${id}`;
+}
+
 export interface Store {
   /** Reads everything. Called once at startup. */
   load(): Promise<Snapshot>;
@@ -124,6 +139,12 @@ export interface Store {
    * Rejects, changing nothing, if any part fails.
    */
   write(change: Change, device?: DeviceChange): Promise<void>;
+  /** An attachment's bytes, or `undefined` when they are not on this device. */
+  getBlob(id: string): Promise<ArrayBuffer | undefined>;
+  putBlob(row: BlobRow): Promise<void>;
+  deleteBlobs(ids: string[]): Promise<void>;
+  /** The ids of every stored blob, without reading the bytes. */
+  blobIds(): Promise<string[]>;
   /** Releases the connection (tests and shutdown). */
   close(): void;
 }
@@ -138,6 +159,7 @@ export function emptySnapshot(): Snapshot {
     views: [],
     settings: [],
     timeEntries: [],
+    attachments: [],
   };
 }
 

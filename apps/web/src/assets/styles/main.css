@@ -397,6 +397,15 @@ body {
     @apply h-1.5 rounded-full bg-accent;
   }
 
+  .attachment-thumb {
+    @apply inline-flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-line bg-hover text-muted;
+  }
+
+  /* A panel that takes dropped files shows a dashed outline while files hover over it. */
+  .file-drop[data-active="true"] {
+    @apply outline-2 outline-dashed outline-accent -outline-offset-4;
+  }
+
   /* The task panel slides in at the right edge, full height; it fills the screen on phones. */
   .detail-sheet {
     @apply mt-0 mr-0 mb-0 ml-auto h-dvh max-h-none w-[min(30rem,100vw)] max-w-none rounded-none border-y-0 border-r-0;

@@ -1,0 +1,22 @@
+meta {
+  name: 05-00 Without Token
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/attachments/bruno-file
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 401
+  res.body.code: eq UNAUTHORIZED
+}
+
+docs {
+  **Endpoint:** `GET /api/v1/attachments/{id}`
+
+  **This test verifies:** attachment files need a signed-in caller.
+}

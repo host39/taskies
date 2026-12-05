@@ -52,6 +52,8 @@ pub struct Data {
     pub tasks: Vec<Task>,
     defaults: TaskDefaults,
     seqs: HashMap<(Kind, String), i64>,
+    /// Time entries and attachments as `(kind, id, task id)`: deleted with their task.
+    owned: Vec<(Kind, String, String)>,
 }
 
 impl Data {
@@ -63,6 +65,7 @@ impl Data {
             tasks: Vec::new(),
             defaults: TaskDefaults::default(),
             seqs: HashMap::new(),
+            owned: Vec::new(),
         };
         for record in records {
             let Some(value) = record.data else { continue };
@@ -73,6 +76,12 @@ impl Data {
                 Kind::Sections => push(&mut data.sections, value),
                 Kind::Labels => push(&mut data.labels, value),
                 Kind::Tasks => push(&mut data.tasks, value),
+                Kind::TimeEntries | Kind::Attachments => {
+                    if let Some(task) = value.get("taskId").and_then(Value::as_str) {
+                        data.owned
+                            .push((record.kind, record.id.clone(), task.to_owned()));
+                    }
+                }
                 Kind::Settings if record.id == "settings" => {
                     if let Some(defaults) = value
                         .get("defaults")
@@ -728,14 +737,22 @@ impl McpService {
         let data = self.load(user).await?;
         let title = data.task(&input.id)?.title.clone();
         let ids = tree::subtree(&data.tasks, &input.id);
+        // Their time entries and attachments go with them, as on the devices.
+        let owned = data
+            .owned
+            .iter()
+            .filter(|(_, _, task)| ids.contains(task))
+            .map(|(kind, id, _)| (*kind, id.clone()));
         let changes = ids
             .iter()
-            .map(|id| Change {
-                kind: Kind::Tasks.as_str().to_owned(),
-                id: id.clone(),
+            .map(|id| (Kind::Tasks, id.clone()))
+            .chain(owned)
+            .map(|(kind, id)| Change {
+                kind: kind.as_str().to_owned(),
+                base: data.seqs.get(&(kind, id.clone())).copied(),
+                id,
                 data: None,
                 updated_at: moment.now,
-                base: data.seqs.get(&(Kind::Tasks, id.clone())).copied(),
             })
             .collect();
         self.save(user, changes).await?;
