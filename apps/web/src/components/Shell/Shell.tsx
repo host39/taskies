@@ -1,3 +1,4 @@
+import type { Task } from "@taskies/wasm";
 import type { ChatState } from "@web/components/Assistant/Chat";
 import { askText } from "@web/components/Assistant/items";
 import { Banner } from "@web/components/Banner/Banner";
@@ -11,11 +12,13 @@ import {
   type Ui,
   UiContext,
 } from "@web/components/Shell/ui";
+import { usePhone } from "@web/components/Shell/usePhone";
 import { useShortcuts } from "@web/components/Shell/useShortcuts";
 import { useToday } from "@web/components/Shell/useToday";
 import { ShortcutsDialog } from "@web/components/Shortcuts/ShortcutsDialog";
 import { Sidebar } from "@web/components/Sidebar/Sidebar";
 import { TaskDetail } from "@web/components/TaskDetail/TaskDetail";
+import { NewTaskSheet, TaskSheet } from "@web/components/TaskSheet/TaskSheet";
 import { Toasts } from "@web/components/Toast/Toasts";
 import { BottomBar } from "@web/components/TopBar/BottomBar";
 import { TopBar } from "@web/components/TopBar/TopBar";
@@ -57,6 +60,7 @@ export function Shell({ notices }: { notices: Notices }) {
   const navigate = useNavigate();
   const location = useLocation();
   const today = useToday();
+  const phone = usePhone();
   const projectMatch = useMatch(path.project);
   const todayMatch = useMatch(path.today);
   const labelMatch = useMatch(path.label);
@@ -171,6 +175,11 @@ export function Shell({ notices }: { notices: Notices }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [sidebar]);
 
+  const ask = (task: Task) => {
+    setTaskId(null);
+    navigate(path.assistant, { state: { draft: askText(task) } satisfies ChatState });
+  };
+
   const dismissPersist = () => {
     setPersistNotice(false);
     try {
@@ -235,15 +244,18 @@ export function Shell({ notices }: { notices: Notices }) {
           onQuickAdd={settingsMatch || assistantMatch ? undefined : () => quickAdd()}
         />
       </DragProvider>
-      <TaskDetail
-        taskId={taskId}
-        onClose={() => setTaskId(null)}
-        onAsk={(task) => {
-          setTaskId(null);
-          navigate(path.assistant, { state: { draft: askText(task) } satisfies ChatState });
-        }}
-      />
-      <QuickAddDialog defaults={adding} onClose={() => setAdding(null)} />
+      {/* Phones edit a task on a full screen sheet, as in Tasks.org; wider screens in the panel. */}
+      {phone ? (
+        <>
+          <TaskSheet taskId={taskId} onClose={() => setTaskId(null)} onAsk={ask} />
+          <NewTaskSheet defaults={adding} onClose={() => setAdding(null)} />
+        </>
+      ) : (
+        <>
+          <TaskDetail taskId={taskId} onClose={() => setTaskId(null)} onAsk={ask} />
+          <QuickAddDialog defaults={adding} onClose={() => setAdding(null)} />
+        </>
+      )}
       <ShortcutsDialog open={help} onClose={() => setHelp(false)} />
       <FilterEditor draft={filterDraft} onClose={() => setFilterDraft(null)} />
       <Toasts error={error} onDismissError={() => setError(null)} />

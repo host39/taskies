@@ -7,13 +7,13 @@ import { PriorityPicker } from "@web/components/Pickers/PriorityPicker";
 import { RemindersEditor } from "@web/components/Reminders/RemindersEditor";
 import { RepeatPicker } from "@web/components/Repeat/RepeatPicker";
 import { useUi } from "@web/components/Shell/ui";
+import { useEdits, useSubtasks } from "@web/components/TaskDetail/edits";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
 import { TimeSection } from "@web/components/Time/TimeSection";
 import { shortDate, shortTime } from "@web/views/dates";
 import { projectOptions } from "@web/views/projects";
 import { startsLater } from "@web/views/start";
-import { progress } from "@web/views/tree";
-import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
+import { useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useRef, useState } from "react";
 import {
   LuCalendarCheck2,
@@ -61,11 +61,10 @@ function Editor({
   onClose: () => void;
   onAsk?: (task: Task) => void;
 }) {
-  const workspace = useWorkspace();
   const { projects, sections, tasks } = useWorkspaceState();
-  const { run, openTask } = useUi();
-  const [title, setTitle] = useState(task.title);
-  const [notes, setNotes] = useState(task.notes);
+  const { openTask } = useUi();
+  const edits = useEdits(task);
+  const { title, setTitle, notes, setNotes, save, saveTitle } = edits;
   const ids = {
     notes: useId(),
     date: useId(),
@@ -78,24 +77,12 @@ function Editor({
   const parent = task.parentId ? tasks.find((item) => item.id === task.parentId) : undefined;
   const ownSections = sections.filter((section) => section.projectId === task.projectId);
 
-  const save = (patch: TaskPatch) => run(() => workspace.updateTask(task.id, patch));
   const attach = useAttach(task.id);
   const drop = useFileDrop(attach);
 
-  const saveTitle = async () => {
-    const trimmed = title.trim();
-    if (!trimmed) {
-      setTitle(task.title);
-      return;
-    }
-    if (trimmed !== task.title) {
-      if (!(await save({ title: trimmed }))) setTitle(task.title);
-    }
-  };
-
   const remove = async () => {
     onClose();
-    await run(() => workspace.deleteTask(task.id));
+    await edits.remove();
   };
 
   return (
@@ -137,7 +124,7 @@ function Editor({
             title={task.title}
             checked={done}
             priority={task.priority}
-            onToggle={() => run(() => workspace.toggleTask(task.id))}
+            onToggle={edits.toggle}
             className="mt-2.5"
           />
           <textarea
@@ -173,9 +160,7 @@ function Editor({
             className="text-field field-sizing-content min-h-24 resize-y"
             value={notes}
             onChange={(event) => setNotes(event.target.value)}
-            onBlur={() => {
-              if (notes !== task.notes) save({ notes });
-            }}
+            onBlur={edits.saveNotes}
           />
         </div>
 
@@ -239,9 +224,7 @@ function Editor({
               id={ids.project}
               className="text-field"
               value={task.projectId}
-              onChange={(event) =>
-                run(() => workspace.moveTask(task.id, { projectId: event.target.value }))
-              }
+              onChange={(event) => edits.move(event.target.value)}
             >
               {projectOptions(projects).map((option) => (
                 <option key={option.id} value={option.id}>
@@ -259,14 +242,7 @@ function Editor({
                 id={ids.section}
                 className="text-field"
                 value={task.sectionId ?? ""}
-                onChange={(event) =>
-                  run(() =>
-                    workspace.moveTask(task.id, {
-                      projectId: task.projectId,
-                      sectionId: event.target.value || undefined,
-                    })
-                  )
-                }
+                onChange={(event) => edits.move(task.projectId, event.target.value || undefined)}
               >
                 <option value="">No section</option>
                 {ownSections.map((section) => (
@@ -300,23 +276,15 @@ function Editor({
 
 /** The task's direct subtasks with their checkboxes, and a field to add one. */
 function Subtasks({ task }: { task: Task }) {
-  const workspace = useWorkspace();
-  const { tasks } = useWorkspaceState();
-  const { run, openTask } = useUi();
+  const { openTask } = useUi();
   const [title, setTitle] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const headingId = useId();
-  const children = tasks.filter((item) => item.parentId === task.id);
-  const listed = [
-    ...children.filter((item) => item.completedAt === null),
-    ...children.filter((item) => item.completedAt !== null),
-  ];
-  const { done, total } = progress(tasks, task.id);
+  const { listed, done, total, toggle, add: addSubtask } = useSubtasks(task);
 
   const add = async (event: FormEvent) => {
     event.preventDefault();
-    if (!title.trim()) return;
-    if (await run(() => workspace.addTask({ title: title.trim(), parentId: task.id }))) {
+    if (await addSubtask(title)) {
       setTitle("");
       field.current?.focus();
     }
@@ -342,7 +310,7 @@ function Subtasks({ task }: { task: Task }) {
                   title={child.title}
                   checked={closed}
                   priority={child.priority}
-                  onToggle={() => run(() => workspace.toggleTask(child.id))}
+                  onToggle={() => toggle(child.id)}
                   className="mt-[3px]"
                 />
                 <button
@@ -375,8 +343,8 @@ function Subtasks({ task }: { task: Task }) {
 
 /** How the task repeats, with "Remove repeat" and "Complete forever" once it does. */
 function RepeatField({ task }: { task: Task }) {
-  const workspace = useWorkspace();
-  const { run, today } = useUi();
+  const { today } = useUi();
+  const { repeat, completeForever } = useEdits(task);
   const done = task.completedAt !== null;
   return (
     <div>
@@ -386,23 +354,15 @@ function RepeatField({ task }: { task: Task }) {
           value={task.recurrence ?? null}
           due={task.due}
           today={today}
-          onChange={(recurrence) => run(() => workspace.setRecurrence(task.id, recurrence))}
+          onChange={repeat}
         />
         {task.recurrence && (
-          <button
-            type="button"
-            className="chip"
-            onClick={() => run(() => workspace.setRecurrence(task.id, null))}
-          >
+          <button type="button" className="chip" onClick={() => repeat(null)}>
             Remove repeat
           </button>
         )}
         {task.recurrence && !done && (
-          <button
-            type="button"
-            className="chip"
-            onClick={() => run(() => workspace.completeForever(task.id))}
-          >
+          <button type="button" className="chip" onClick={completeForever}>
             <LuCalendarCheck2 aria-hidden size={13} />
             Complete forever
           </button>

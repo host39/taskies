@@ -1,9 +1,9 @@
-import { Popover } from "@web/components/Popover/Popover";
+import { Popover, type TriggerProps } from "@web/components/Popover/Popover";
 import { useUi } from "@web/components/Shell/ui";
 import { colorHex } from "@web/views/colors";
 import { pickLabels, searchLabels } from "@web/views/labels";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { LuPlus, LuTag } from "react-icons/lu";
 
 type LabelPickerProps = {
@@ -12,8 +12,13 @@ type LabelPickerProps = {
   onChange: (ids: string[]) => void;
 };
 
+type PickerProps = LabelPickerProps & {
+  /** Draws another button that opens the list (the phone sheet's row); a chip otherwise. */
+  trigger?: (props: TriggerProps) => ReactNode;
+};
+
 /** The labels button: a searchable list of checkboxes, and "Create" for a new name. */
-export function LabelPicker({ selected, onChange }: LabelPickerProps) {
+export function LabelPicker({ selected, onChange, trigger }: PickerProps) {
   const { labels } = useWorkspaceState();
   const chosen = pickLabels(labels, selected);
   const text =
@@ -28,17 +33,20 @@ export function LabelPicker({ selected, onChange }: LabelPickerProps) {
       label="Labels"
       align="start"
       className="w-64"
-      trigger={(props) => (
-        <button
-          type="button"
-          className="chip max-w-56"
-          aria-label={chosen.length ? `Labels: ${text}` : "Labels"}
-          {...props}
-        >
-          <LuTag aria-hidden size={14} className="text-muted" />
-          <span className="truncate">{text}</span>
-        </button>
-      )}
+      trigger={
+        trigger ??
+        ((props) => (
+          <button
+            type="button"
+            className="chip max-w-56"
+            aria-label={chosen.length ? `Labels: ${text}` : "Labels"}
+            {...props}
+          >
+            <LuTag aria-hidden size={14} className="text-muted" />
+            <span className="truncate">{text}</span>
+          </button>
+        ))
+      }
     >
       {() => <Choices selected={selected} onChange={onChange} />}
     </Popover>

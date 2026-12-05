@@ -11,14 +11,14 @@ export default defineConfig({
     meta: {
       viewport: "width=device-width, initial-scale=1, viewport-fit=cover",
     },
-    // Applies the stored theme before the first paint, so a dark page never flashes white. It
+    // Applies the stored theme and accent colour before the first paint, so a dark page never flashes white. It
     // mirrors `src/theme.ts`.
     tags: [
       {
         tag: "script",
         head: true,
         append: false,
-        children: `try{var t=localStorage.getItem("taskies.theme");if(t!=="light"&&t!=="dark")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}`,
+        children: `try{var t=localStorage.getItem("taskies.theme");if(t!=="light"&&t!=="dark")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t;var a=localStorage.getItem("taskies.accent");if(a)document.documentElement.dataset.accent=a}catch(e){}`,
       },
     ],
   },

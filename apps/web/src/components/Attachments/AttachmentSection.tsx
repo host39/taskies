@@ -93,7 +93,8 @@ async function bytes(
   return (await workspace.blob(attachment.id)) ?? (await sync?.download(attachment.id));
 }
 
-function AttachmentItem({ attachment }: { attachment: Attachment }) {
+/** One attached file: its thumbnail or icon, name and size, download and delete. */
+export function AttachmentItem({ attachment }: { attachment: Attachment }) {
   const workspace = useWorkspace();
   const sync = useSync();
   const { run } = useUi();

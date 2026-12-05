@@ -2,36 +2,34 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-/* Colour tokens. Both themes keep body text at 7:1 or more and muted text at 4.5:1 or more
-   against their backgrounds. */
-/* Colour tokens: calm neutrals with one indigo accent. Both themes keep body text at 7:1 or more
-   and muted text at 4.5:1 or more against their backgrounds. `card` is the tinted surface of
-   grouped cards (the drawer, settings). */
+/* Colour tokens: warm neutrals plus one accent the user picks (Settings, Look and feel); red by
+   default. Both themes keep body text at 7:1 or more and muted text at 4.5:1 or more against
+   their backgrounds. `card` is the tinted surface of grouped cards (the drawer, settings). */
 :root {
   color-scheme: light;
   --canvas: #ffffff;
-  --sidebar: #f7f6fa;
-  --card: #f4f3f8;
+  --sidebar: #fcfaf8;
+  --card: #f6f4f1;
   --raised: #ffffff;
-  --hover: #edecf3;
-  --active: #e9e8fb;
-  --fg: #1b1b1f;
-  --muted: #62626b;
-  --faint: #8a8a93;
-  --line: #e7e6ec;
-  --accent: #5856d6;
-  --accent-hover: #4f4bc9;
+  --hover: #f2efed;
+  --active: color-mix(in srgb, var(--accent) 12%, var(--canvas));
+  --fg: #202020;
+  --muted: #666666;
+  --faint: #8a8a8a;
+  --line: #e6e6e6;
+  --accent: #dc4c3e;
+  --accent-hover: #c3392c;
   --accent-fg: #ffffff;
-  --accent-text: #4f4bc9;
-  --overdue: #c8372d;
-  --today: #1a7f4b;
-  --focus: #5856d6;
-  --p1: #d63a2f;
-  --p2: #d97706;
-  --p3: #2f6fdb;
-  --toast: #26262b;
+  --accent-text: #b8382b;
+  --overdue: #d1453b;
+  --today: #058527;
+  --focus: #2563eb;
+  --p1: #d1453b;
+  --p2: #eb8909;
+  --p3: #246fe0;
+  --toast: #282828;
   --toast-fg: #ffffff;
-  --backdrop: rgb(16 16 24 / 0.4);
+  --backdrop: rgb(0 0 0 / 0.4);
   /* Room the system bars take on phones: env() in browsers, set by the Android app otherwise. */
   --safe-top: max(env(safe-area-inset-top, 0px), var(--inset-top, 0px));
   --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--inset-bottom, 0px));
@@ -41,29 +39,120 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #16161a;
-  --sidebar: #1b1b20;
-  --card: #222228;
-  --raised: #24242a;
-  --hover: #2b2b32;
-  --active: #2c2b4d;
-  --fg: #ececf1;
-  --muted: #a6a6b0;
-  --faint: #868690;
-  --line: #303037;
-  --accent: #8b88ff;
-  --accent-hover: #a09eff;
-  --accent-fg: #16161a;
-  --accent-text: #a5a3ff;
+  --canvas: #1e1e1e;
+  --sidebar: #262626;
+  --card: #2a2a2a;
+  --raised: #2a2a2a;
+  --hover: #333333;
+  --active: color-mix(in srgb, var(--accent) 18%, var(--canvas));
+  --fg: #ececec;
+  --muted: #b3b3b3;
+  --faint: #8f8f8f;
+  --line: #3a3a3a;
+  --accent: #e25a4c;
+  --accent-hover: #ee6d60;
+  --accent-fg: #1e1e1e;
+  --accent-text: #ff8a7e;
   --overdue: #ff7b70;
   --today: #4cc86a;
-  --focus: #a5a3ff;
+  --focus: #7aa7ff;
   --p1: #ff7066;
-  --p2: #ffa53d;
-  --p3: #5c9bff;
-  --toast: #ececf1;
-  --toast-fg: #16161a;
+  --p2: #ff9a14;
+  --p3: #5297ff;
+  --toast: #f0f0f0;
+  --toast-fg: #1e1e1e;
   --backdrop: rgb(0 0 0 / 0.6);
+}
+
+/* Accent colours (`theme.ts` lists them), light first, then dark. Any element can carry
+   `data-accent`, so the colour picker draws each swatch in its own colour. */
+[data-accent="red"] {
+  --accent: #dc4c3e;
+  --accent-hover: #c3392c;
+  --accent-text: #b8382b;
+}
+[data-accent="orange"] {
+  --accent: #c2570c;
+  --accent-hover: #a84b0a;
+  --accent-text: #a84b0a;
+}
+[data-accent="green"] {
+  --accent: #1b7f45;
+  --accent-hover: #166b3a;
+  --accent-text: #166b3a;
+}
+[data-accent="blue"] {
+  --accent: #2f6fdb;
+  --accent-hover: #255ec0;
+  --accent-text: #255ec0;
+}
+[data-accent="indigo"] {
+  --accent: #5856d6;
+  --accent-hover: #4f4bc9;
+  --accent-text: #4f4bc9;
+}
+[data-accent="purple"] {
+  --accent: #8e44c9;
+  --accent-hover: #7b36b3;
+  --accent-text: #7b36b3;
+}
+[data-accent="pink"] {
+  --accent: #c93673;
+  --accent-hover: #b02a62;
+  --accent-text: #b02a62;
+}
+[data-accent="graphite"] {
+  --accent: #4b5563;
+  --accent-hover: #374151;
+  --accent-text: #374151;
+}
+[data-theme="dark"][data-accent="red"],
+[data-theme="dark"] [data-accent="red"] {
+  --accent: #e25a4c;
+  --accent-hover: #ee6d60;
+  --accent-text: #ff8a7e;
+}
+[data-theme="dark"][data-accent="orange"],
+[data-theme="dark"] [data-accent="orange"] {
+  --accent: #f08c3c;
+  --accent-hover: #f5a263;
+  --accent-text: #ffab66;
+}
+[data-theme="dark"][data-accent="green"],
+[data-theme="dark"] [data-accent="green"] {
+  --accent: #4cc27a;
+  --accent-hover: #6fd896;
+  --accent-text: #6fd896;
+}
+[data-theme="dark"][data-accent="blue"],
+[data-theme="dark"] [data-accent="blue"] {
+  --accent: #5c9bff;
+  --accent-hover: #7db0ff;
+  --accent-text: #8ab8ff;
+}
+[data-theme="dark"][data-accent="indigo"],
+[data-theme="dark"] [data-accent="indigo"] {
+  --accent: #8b88ff;
+  --accent-hover: #a09eff;
+  --accent-text: #a5a3ff;
+}
+[data-theme="dark"][data-accent="purple"],
+[data-theme="dark"] [data-accent="purple"] {
+  --accent: #b98bf0;
+  --accent-hover: #c9a6f5;
+  --accent-text: #c9a6f5;
+}
+[data-theme="dark"][data-accent="pink"],
+[data-theme="dark"] [data-accent="pink"] {
+  --accent: #f07aa8;
+  --accent-hover: #f598bd;
+  --accent-text: #ff9cc2;
+}
+[data-theme="dark"][data-accent="graphite"],
+[data-theme="dark"] [data-accent="graphite"] {
+  --accent: #b0b7c3;
+  --accent-hover: #c9ced6;
+  --accent-text: #c9ced6;
 }
 
 @theme inline {
@@ -256,6 +345,87 @@ body {
   .popover {
     @apply fixed m-0 rounded-lg border border-line bg-raised p-0 text-sm text-fg shadow-lg;
     inset: auto;
+  }
+
+  /* Phone task sheet */
+  /* The task editor on phones (`TaskSheet.tsx`), as in Tasks.org: the whole screen, a bar with
+     Save and Close, then one field per row with its icon in a fixed column. */
+  .sheet.task-sheet {
+    @apply m-0 h-dvh max-h-none w-full max-w-none rounded-none border-0 bg-canvas;
+    padding-top: var(--safe-top);
+    padding-bottom: var(--safe-bottom);
+    animation: rise 0.2s ease-out both;
+  }
+
+  .sheet-bar {
+    @apply flex h-14 shrink-0 items-center justify-between border-b border-line px-1;
+  }
+
+  .sheet-bar-button {
+    @apply inline-flex size-12 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent;
+  }
+
+  .sheet-row {
+    @apply flex min-h-14 w-full items-start border-b border-line text-left text-base text-fg;
+  }
+
+  button.sheet-row {
+    @apply transition-colors hover:bg-hover active:bg-active;
+  }
+
+  .sheet-icon {
+    @apply flex h-14 w-14 shrink-0 items-center justify-center text-muted;
+  }
+
+  .sheet-field {
+    @apply flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-1 py-3 pr-4;
+  }
+
+  .sheet-input {
+    @apply w-full bg-transparent text-base text-fg placeholder:text-muted focus-visible:outline-none;
+  }
+
+  .sheet-chip {
+    @apply inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-sm text-fg;
+  }
+
+  /* A choice in the sheet's pickers (date shortcuts, project list). */
+  .sheet-choice {
+    @apply flex min-h-12 w-full items-center gap-3 px-5 text-left text-base text-fg transition-colors hover:bg-hover aria-pressed:bg-active aria-pressed:text-accent-text;
+  }
+
+  /* A priority radio: a circle in the priority's colour, ringed in the accent when chosen. */
+  .sheet-radio {
+    --radio: var(--faint);
+    @apply relative inline-flex size-11 items-center justify-center;
+  }
+
+  .sheet-radio input {
+    @apply absolute inset-0 m-0 cursor-pointer appearance-none rounded-full focus-visible:outline-none;
+  }
+
+  .sheet-radio span {
+    @apply pointer-events-none size-7 rounded-full border-2 transition-colors;
+    border-color: var(--radio);
+    background-color: color-mix(in srgb, var(--radio) 14%, transparent);
+  }
+
+  .sheet-radio input:checked + span {
+    background-color: var(--radio);
+    box-shadow:
+      0 0 0 2px var(--canvas),
+      0 0 0 4px var(--accent);
+  }
+
+  .sheet-radio input:focus-visible + span {
+    outline: 2px solid var(--focus);
+    outline-offset: 5px;
+  }
+
+  /* Tasks.org draws the sheet's checkbox square. */
+  .task-sheet .task-check,
+  .task-sheet .task-check input {
+    @apply size-[22px] rounded-[5px];
   }
 
   /* A compact field or picker button in an editor's toolbar. */

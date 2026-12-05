@@ -1,5 +1,6 @@
 import { useAssistant } from "@web/assistant/hooks";
 import { PageTitle } from "@web/components/Layout/PageTitle";
+import { ACCENT_LABEL } from "@web/components/Settings/AccentChoice";
 import { GROUPS, SECTIONS, type SectionId } from "@web/components/Settings/sections";
 import { THEME_LABEL } from "@web/components/Settings/ThemeChoice";
 import { ViewHeader } from "@web/components/View/ViewHeader";
@@ -7,7 +8,7 @@ import { useReminders } from "@web/reminders/hooks";
 import { settingsPath } from "@web/routes/path";
 import { SETTINGS } from "@web/store/types";
 import { useSyncState } from "@web/sync/hooks";
-import { readTheme } from "@web/theme";
+import { readAccent, readTheme } from "@web/theme";
 import { APP_VERSION } from "@web/version";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { LuChevronRight } from "react-icons/lu";
@@ -65,7 +66,7 @@ function useSummaries(): Partial<Record<SectionId, string>> {
 
   return {
     accounts: count(accounts.length, "account", "No accounts, all on this device"),
-    look: `${THEME_LABEL[readTheme()]} theme`,
+    look: `${ACCENT_LABEL[readAccent()]}, ${THEME_LABEL[readTheme()].toLowerCase()} theme`,
     reminders: `All-day tasks at ${clock(time)}`,
     defaults: custom ? count(custom, "custom value", "") : "App defaults",
     time: row?.parallelTimers ? "Parallel timers" : "One timer at a time",
