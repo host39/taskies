@@ -41,17 +41,22 @@ export function GroupedList({ groups, list, label, flat, mixed = true }: Grouped
     );
   }
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {groups.map((group) => {
         const key = `group:${list}:${group.key}`;
         const collapsed = keys.has(key);
         const id = `group-${list}-${group.key}`.replace(/[^\w-]/g, "-");
         return (
           <section key={group.key} aria-labelledby={`${id}-heading`}>
-            <h3 id={`${id}-heading`} className="section-heading">
+            <h3 id={`${id}-heading`} className="group-heading">
+              <span className="truncate">{group.title}</span>
+              <span className="text-xs font-normal text-faint">
+                <span className="sr-only">, tasks: </span>
+                {group.ids.length}
+              </span>
               <button
                 type="button"
-                className="-ml-1 inline-flex size-5 items-center justify-center self-center rounded text-muted hover:bg-hover hover:text-fg"
+                className="group-toggle ml-auto"
                 aria-expanded={!collapsed}
                 aria-controls={id}
                 aria-label={`${collapsed ? "Expand" : "Collapse"} ${group.title}`}
@@ -60,14 +65,9 @@ export function GroupedList({ groups, list, label, flat, mixed = true }: Grouped
                 <LuChevronDown
                   aria-hidden
                   size={16}
-                  className={`transition-transform ${collapsed ? "-rotate-90" : ""}`}
+                  className={`transition-transform ${collapsed ? "" : "rotate-180"}`}
                 />
               </button>
-              <span className="truncate">{group.title}</span>
-              <span className="text-xs font-normal text-muted">
-                <span className="sr-only">, tasks: </span>
-                {group.ids.length}
-              </span>
             </h3>
             {!collapsed && (
               <div id={id}>

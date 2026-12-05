@@ -81,7 +81,7 @@ export default function UpcomingPage() {
       {empty && nothing}
       {overdue.length > 0 && (
         <section aria-labelledby="upcoming-overdue" className="mb-6">
-          <h2 id="upcoming-overdue" className="section-heading">
+          <h2 id="upcoming-overdue" className="group-heading">
             Overdue
           </h2>
           <TaskList label="Overdue" tasks={overdue} mixed layout={layout} />
@@ -92,7 +92,7 @@ export default function UpcomingPage() {
         const id = `day-${date}`;
         return (
           <section key={date} aria-labelledby={id} className="mb-6">
-            <h2 id={id} className="section-heading">
+            <h2 id={id} className="group-heading">
               {heading === shortDate(date, today) ? (
                 heading
               ) : (

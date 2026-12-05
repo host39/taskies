@@ -52,7 +52,7 @@ export default function TodayPage() {
         <>
           {sections.overdue.length > 0 && (
             <section aria-labelledby="overdue-heading" className="mb-6">
-              <h2 id="overdue-heading" className="section-heading">
+              <h2 id="overdue-heading" className="group-heading">
                 Overdue
               </h2>
               <TaskList label="Overdue" tasks={sections.overdue} mixed layout={layout} />
@@ -60,7 +60,7 @@ export default function TodayPage() {
           )}
           <section aria-labelledby="today-heading">
             {sections.overdue.length > 0 && (
-              <h2 id="today-heading" className="section-heading">
+              <h2 id="today-heading" className="group-heading">
                 {shortDate(today, today)} <span className="font-normal text-muted">Today</span>
               </h2>
             )}

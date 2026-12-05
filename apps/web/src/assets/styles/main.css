@@ -187,6 +187,45 @@ body {
     color: var(--accent-fg);
   }
 
+  /* Task rows: chips and touch sizes */
+  .task-row {
+    @apply -mx-2 rounded-lg px-2 transition-colors;
+  }
+
+  @media (pointer: fine) {
+    .task-row:hover {
+      @apply bg-hover;
+    }
+  }
+
+  .task-chip {
+    @apply inline-flex max-w-48 min-w-0 items-center gap-1 truncate rounded-full px-2 text-xs leading-5;
+  }
+
+  @media (pointer: coarse) {
+    .task-row .task-check {
+      @apply size-[22px];
+    }
+
+    .task-row .task-check svg {
+      @apply size-[13px];
+    }
+
+    /* The checkbox keeps a 44px touch target around its 22px ring. */
+    .task-row .task-check input {
+      inset: -11px;
+    }
+  }
+
+  /* A list group's header: its name and count, muted, with the collapse chevron at the right. */
+  .group-heading {
+    @apply flex items-center gap-2 py-2 text-sm font-semibold text-muted;
+  }
+
+  .group-toggle {
+    @apply -my-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg pointer-coarse:size-10;
+  }
+
   .toast {
     @apply pointer-events-auto flex items-center gap-4 rounded-lg bg-toast px-4 py-3 text-sm text-toast-fg shadow-lg;
     animation: rise 0.18s ease-out both;

@@ -27,12 +27,10 @@ import {
   useState,
 } from "react";
 import {
-  LuCalendar,
   LuCalendarCheck2,
   LuChevronDown,
   LuCornerDownRight,
   LuGripVertical,
-  LuHash,
   LuHourglass,
   LuInbox,
   LuIndentDecrease,
@@ -128,10 +126,18 @@ function repeatItems(task: Task, act: { forever: () => void; remove: () => void 
   ];
 }
 
-/** The title's colour: struck through when done, muted while it starts later. */
-function titleTone(done: boolean, later: boolean): string {
-  if (done) return "text-muted line-through";
+/**
+ * The title's colour: struck through when done, muted while it starts later. A recurring task is
+ * never struck through (Tasks.org): completing it moves it to its next date.
+ */
+function titleTone(done: boolean, later: boolean, repeats: boolean): string {
+  if (done) return repeats ? "text-muted" : "text-muted line-through";
   return later ? "text-muted" : "text-fg";
+}
+
+/** Row padding by density: roomier on touch screens, tighter in compact lists. */
+function rowPadding(compact: boolean): string {
+  return compact ? "py-1 pointer-coarse:py-2" : "py-2 pointer-coarse:py-3";
 }
 
 function Row({
@@ -224,20 +230,20 @@ function Row({
       onKeyDown={onKeyDown}
     >
       <div
-        className={`relative flex items-start gap-3 border-b border-line ${compact ? "py-1" : "py-2"}`}
-        style={depth ? { marginLeft: depth * INDENT } : undefined}
+        className={`task-row relative flex items-start gap-3 ${rowPadding(compact)}`}
+        style={depth ? { marginLeft: `calc(${depth * INDENT}px - 0.5rem)` } : undefined}
       >
         {drag?.line && (
           <span
             aria-hidden
-            className={`absolute inset-x-0 h-0.5 rounded bg-accent ${drag.line === "before" ? "-top-px" : "-bottom-px"}`}
+            className={`absolute inset-x-2 h-0.5 rounded bg-accent ${drag.line === "before" ? "-top-px" : "-bottom-px"}`}
           />
         )}
         {drag && (
           <button
             ref={drag.handle}
             type="button"
-            className="drag-handle absolute top-2.5 -left-[44px]"
+            className="drag-handle absolute top-2.5 -left-[36px]"
             {...drag.attributes}
             aria-label={`Move ${task.title}`}
           >
@@ -247,7 +253,7 @@ function Row({
         {subtasks > 0 && (
           <button
             type="button"
-            className="absolute top-2 -left-[22px] inline-flex size-5 items-center justify-center rounded text-muted hover:bg-hover hover:text-fg"
+            className="absolute top-2 -left-[14px] inline-flex size-5 items-center justify-center rounded text-muted hover:bg-hover hover:text-fg"
             aria-expanded={!collapsed}
             aria-label={`${collapsed ? "Show" : "Hide"} subtasks of ${task.title}`}
             onClick={() => toggleCollapsed(`task:${task.id}`)}
@@ -265,51 +271,72 @@ function Row({
           ticking={ticking}
           priority={task.priority}
           onToggle={toggle}
-          className={compact ? "mt-[2px]" : "mt-[3px]"}
+          className="mt-[3px] pointer-coarse:mt-px"
         />
         <button
           type="button"
           className="min-w-0 flex-1 rounded-sm text-left"
           onClick={() => openTask(task.id)}
         >
-          <span className={`block text-sm leading-6 break-words ${titleTone(done, later)}`}>
-            {task.title}
+          <span className="flex items-start gap-2">
+            <span
+              className={`min-w-0 flex-1 text-sm leading-6 break-words pointer-coarse:text-base ${titleTone(done, later, !!task.recurrence)}`}
+            >
+              {task.title}
+            </span>
+            <DueMark task={task} />
           </span>
           {task.notes && !compact && (
             <span className="block truncate text-xs leading-5 text-muted">{task.notes}</span>
           )}
-          <TaskMeta task={task} project={project} parent={parent} />
+          <TaskMeta task={task} project={project} parent={parent} due={false} />
         </button>
         <Menu
           label={`Options for ${task.title}`}
           items={items}
-          className="-my-0.5 md:opacity-0 md:group-hover/row:opacity-100 md:focus-visible:opacity-100 md:aria-expanded:opacity-100"
+          className="-my-0.5 pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 pointer-fine:focus-visible:opacity-100 pointer-fine:aria-expanded:opacity-100"
         />
       </div>
     </li>
   );
 }
 
+/** The due date (and time) as a short label, toned by urgency, with a repeat icon. */
+function DueMark({ task }: { task: Task }) {
+  const { today } = useUi();
+  if (!task.due) return null;
+  const done = task.completedAt !== null;
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 text-xs leading-6 ${done ? "text-muted" : TONE_CLASS[dueTone(task, today)]}`}
+    >
+      {dueLabel(task.due, today)}
+      {task.recurrence && <RepeatMark summary={describeRecurrence(task.recurrence, task.due)} />}
+    </span>
+  );
+}
+
 /**
- * The line under a title: subtask progress, due date, time, attachments, labels, and the parent
- * and project. Task rows and board cards share it.
+ * The line under a title: the project and labels as chips, then subtask progress, the start date,
+ * time spent, attachments, and the parent. Task rows show the due date on the title line
+ * (`due={false}`); board cards show it here.
  */
 export function TaskMeta({
   task,
   project,
   parent,
-}: Pick<TaskRowProps, "task" | "project" | "parent">) {
+  due = true,
+}: Pick<TaskRowProps, "task" | "project" | "parent"> & { due?: boolean }) {
   const { tasks, labels, attachments } = useWorkspaceState();
   const { today } = useUi();
   const files = attachments.filter((attachment) => attachment.taskId === task.id).length;
-  const done = task.completedAt !== null;
   const steps = progress(tasks, task.id);
   const chips = pickLabels(labels, task.labels);
   const later = startsLater(task, today);
   const timed = useSpentShown(task);
   const parts = [
     steps.total > 0,
-    task.due,
+    due && task.due,
     chips.length > 0,
     project,
     parent,
@@ -321,23 +348,20 @@ export function TaskMeta({
     return null;
   }
   return (
-    <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs leading-5">
+    <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5">
+      {due && <DueMark task={task} />}
+      {project && <ProjectChip project={project} />}
+      {chips.map((label) => (
+        <span key={label.id} className="task-chip bg-hover text-muted">
+          <LuTag aria-hidden size={11} style={{ color: colorHex(label.color) }} />
+          {label.name}
+        </span>
+      ))}
       {steps.total > 0 && (
         <span className="inline-flex items-center gap-1 text-muted">
           <LuListTree aria-hidden size={12} />
           <span className="sr-only">Subtasks done: </span>
           {`${steps.done}/${steps.total}`}
-        </span>
-      )}
-      {task.due && (
-        <span
-          className={`inline-flex items-center gap-1 ${done ? "text-muted" : TONE_CLASS[dueTone(task, today)]}`}
-        >
-          <LuCalendar aria-hidden size={12} />
-          {dueLabel(task.due, today)}
-          {task.recurrence && (
-            <RepeatMark summary={describeRecurrence(task.recurrence, task.due)} />
-          )}
         </span>
       )}
       {later && task.start && (
@@ -348,38 +372,39 @@ export function TaskMeta({
       )}
       {timed && <SpentMark task={task} />}
       <FilesMark count={files} />
-      {chips.map((label) => (
-        <span key={label.id} className="inline-flex items-center gap-1 text-muted">
-          <LuTag aria-hidden size={12} style={{ color: colorHex(label.color) }} />
-          {label.name}
-        </span>
-      ))}
-      {(project || parent) && (
-        <span className="ml-auto inline-flex min-w-0 items-center gap-1 text-muted">
-          {parent && (
-            <span className="inline-flex min-w-0 items-center gap-1">
-              <LuCornerDownRight aria-hidden size={12} className="shrink-0" />
-              <span className="sr-only">Subtask of </span>
-              <span className="max-w-40 truncate">{parent}</span>
-            </span>
-          )}
-          {parent && project && <span aria-hidden>·</span>}
-          {project && (
-            <span className="inline-flex items-center gap-1">
-              {project.name}
-              {project.inbox ? (
-                <LuInbox aria-hidden size={12} />
-              ) : (
-                <LuHash
-                  aria-hidden
-                  size={12}
-                  style={project.color ? { color: colorHex(project.color) } : undefined}
-                />
-              )}
-            </span>
-          )}
+      {parent && (
+        <span className="inline-flex min-w-0 items-center gap-1 text-muted">
+          <LuCornerDownRight aria-hidden size={12} className="shrink-0" />
+          <span className="sr-only">Subtask of </span>
+          <span className="max-w-40 truncate">{parent}</span>
         </span>
       )}
+    </span>
+  );
+}
+
+/** The project as a chip: tinted with its colour, or neutral with an inbox icon for the Inbox. */
+function ProjectChip({ project }: { project: NonNullable<TaskRowProps["project"]> }) {
+  if (project.inbox) {
+    return (
+      <span className="task-chip bg-hover text-muted">
+        <LuInbox aria-hidden size={11} />
+        {project.name}
+      </span>
+    );
+  }
+  const color = colorHex(project.color);
+  return (
+    <span
+      className="task-chip text-fg"
+      style={{ backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)` }}
+    >
+      <span
+        aria-hidden
+        className="size-1.5 shrink-0 rounded-full"
+        style={{ backgroundColor: color }}
+      />
+      {project.name}
     </span>
   );
 }
