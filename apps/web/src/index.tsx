@@ -1,4 +1,6 @@
 import { loadDomain } from "@taskies/wasm";
+import { AssistantContext, type AssistantValue } from "@web/assistant/hooks";
+import { Providers } from "@web/assistant/providers";
 import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import type { Notices } from "@web/components/Shell/Shell";
 import { log } from "@web/logging";
@@ -101,6 +103,9 @@ async function start(root: HTMLElement): Promise<void> {
     }
   }
 
+  // The AI helper (#14): providers and their keys stay on this device.
+  const assistant: AssistantValue = { providers: new Providers(store) };
+
   ReactDOM.createRoot(root).render(
     <React.StrictMode>
       <BrowserRouter>
@@ -108,7 +113,9 @@ async function start(root: HTMLElement): Promise<void> {
           <WorkspaceContext.Provider value={workspace}>
             <SyncContext.Provider value={sync}>
               <RemindersContext.Provider value={reminders}>
-                <AppRouter notices={notices} />
+                <AssistantContext.Provider value={assistant}>
+                  <AppRouter notices={notices} />
+                </AssistantContext.Provider>
               </RemindersContext.Provider>
             </SyncContext.Provider>
           </WorkspaceContext.Provider>

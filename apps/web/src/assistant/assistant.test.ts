@@ -136,4 +136,18 @@ describe("AI helper", () => {
     const last = assistant.current().turns.at(-1);
     expect(last?.role === "assistant" && last.text).toContain("too many steps");
   });
+
+  test("clears the action log and keeps the conversation", () => {
+    storage.setItem(
+      "taskies.assistant.chat",
+      JSON.stringify({
+        turns: [{ role: "user", text: "Hi" }],
+        actions: [{ at: 1, tool: "add_task", summary: "Added", applied: true }],
+      })
+    );
+    const assistant = new Assistant(new Toolbox(workspace, answerMcp), storage);
+    assistant.clearActions();
+    expect(assistant.current()).toEqual({ turns: [{ role: "user", text: "Hi" }], actions: [] });
+    expect(new Assistant(new Toolbox(workspace, answerMcp), storage).current().actions).toEqual([]);
+  });
 });

@@ -85,6 +85,11 @@ export class Assistant {
     this.storage.removeItem(CHAT);
   }
 
+  /** Clears the action log but keeps the conversation. */
+  clearActions(): void {
+    this.update({ turns: this.chat.turns, actions: [] });
+  }
+
   /** Clears the conversation but keeps the action log. */
   clearConversation(): void {
     this.update({ turns: [], actions: this.chat.actions });

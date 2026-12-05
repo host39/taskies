@@ -1,5 +1,6 @@
 import { appDefaults } from "@taskies/wasm";
 import { AccountsSettings } from "@web/components/Accounts/AccountsSettings";
+import { AssistantSettings } from "@web/components/Assistant/AssistantSettings";
 import { BackupSettings } from "@web/components/Backup/BackupSettings";
 import { DefaultsForm } from "@web/components/Defaults/DefaultsForm";
 import { PageTitle } from "@web/components/Layout/PageTitle";
@@ -15,7 +16,7 @@ import { LuRotateCcw } from "react-icons/lu";
 
 /**
  * App settings: sync accounts (#4), task defaults (#8), time tracking (#17), reminders (#7),
- * then backup and restore (#11).
+ * the AI helper (#14), then backup and restore (#11).
  */
 export default function SettingsPage() {
   const workspace = useWorkspace();
@@ -77,6 +78,7 @@ export default function SettingsPage() {
         </label>
       </section>
       <RemindersSettings />
+      <AssistantSettings />
       <AiAppsSettings />
       <BackupSettings />
     </div>
