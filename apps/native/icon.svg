@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Taskies</title>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="#dc4c3e"/>
+  <path d="M300 530 L450 680 L740 360" fill="none" stroke="#fff" stroke-width="96" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

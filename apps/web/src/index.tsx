@@ -2,6 +2,7 @@ import { loadDomain } from "@taskies/wasm";
 import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import type { Notices } from "@web/components/Shell/Shell";
 import { log } from "@web/logging";
+import { isNative, startNative } from "@web/native";
 import { AppRouter } from "@web/routes";
 import { IndexedDbStore } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
@@ -20,8 +21,12 @@ import { BrowserRouter } from "react-router-dom";
 
 applyTheme(readTheme());
 
-/** IndexedDB, or memory when the browser refuses it (some private windows). */
+/**
+ * SQLite in the Tauri apps; IndexedDB in a browser, or memory when the browser refuses it (some
+ * private windows).
+ */
 async function openStore(): Promise<{ store: Store; memory: boolean }> {
+  if (isNative()) return { store: await startNative(), memory: false };
   try {
     return { store: await IndexedDbStore.open(), memory: false };
   } catch (error) {
@@ -32,6 +37,8 @@ async function openStore(): Promise<{ store: Store; memory: boolean }> {
 
 async function persistence(memory: boolean): Promise<Persistence> {
   if (memory) return "unsupported";
+  // The apps keep their data in a file that the system never clears.
+  if (isNative()) return "persisted";
   try {
     return await requestPersistence();
   } catch (error) {

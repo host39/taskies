@@ -5,7 +5,8 @@ import { afterEach, beforeAll, describe, expect, test } from "@rstest/core";
 import { createInbox, createTask, type Task } from "@taskies/wasm";
 import { IndexedDbStore, VERSION } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
-import { emptyDevice, emptySnapshot, type Store } from "@web/store/types";
+import { type Invoke, NativeStore } from "@web/store/native";
+import { DEVICE_KINDS, emptyDevice, emptySnapshot, KINDS, type Store } from "@web/store/types";
 import { loadTestDomain } from "@web/testing/domain";
 
 beforeAll(loadTestDomain);
@@ -23,7 +24,76 @@ afterEach(() => {
 const implementations: [string, () => Promise<Store>][] = [
   ["memory", async () => new MemoryStore()],
   ["IndexedDB", async () => IndexedDbStore.open(`test-${++counter}`)],
+  ["native", async () => new NativeStore(fakeApp())],
 ];
+
+type FakeChange = Record<string, { put?: unknown[]; delete?: string[] }>;
+
+/** Checks every part before storing any, like the app's one SQLite transaction. */
+function fakeWrite(records: Map<string, Map<string, string>>, change: FakeChange): void {
+  const known = [...KINDS, ...DEVICE_KINDS] as string[];
+  const parsed = Object.entries(JSON.parse(JSON.stringify(change)) as FakeChange);
+  const valid = parsed.every(
+    ([kind, rows]) =>
+      known.includes(kind) &&
+      (rows.put ?? []).every((row) => typeof (row as { id?: unknown }).id === "string")
+  );
+  if (!valid) throw new Error("A write named an unknown kind or a row without an id.");
+  for (const [kind, rows] of parsed) {
+    const table = records.get(kind) ?? new Map<string, string>();
+    records.set(kind, table);
+    for (const id of rows.delete ?? []) table.delete(id);
+    for (const row of rows.put ?? []) table.set((row as { id: string }).id, JSON.stringify(row));
+  }
+}
+
+/**
+ * Stands in for the Tauri app's store commands (`apps/native/src-tauri/src/commands.rs`): records
+ * cross as JSON, a write that names an unknown kind or a row without an id changes nothing.
+ */
+function fakeApp(): Invoke {
+  const records = new Map<string, Map<string, string>>();
+  const blobs = new Map<string, Uint8Array>();
+  const read = (kinds: readonly string[]) =>
+    Object.fromEntries(
+      kinds.map((kind) => [
+        kind,
+        [...(records.get(kind) ?? new Map<string, string>()).entries()]
+          .sort(([a], [b]) => (a < b ? -1 : 1))
+          .map(([, value]) => JSON.parse(value)),
+      ])
+    );
+  const commands: Record<string, (args: never, headers?: Record<string, string>) => unknown> = {
+    store_load: () => read(KINDS),
+    store_load_device: () => read(DEVICE_KINDS),
+    store_write: ({ change }: { change: FakeChange }) => fakeWrite(records, change),
+    blob_get: ({ id }: { id: string }) => {
+      const bytes = blobs.get(id);
+      const answer = new Uint8Array((bytes?.length ?? 0) + 1);
+      if (bytes) {
+        answer[0] = 1;
+        answer.set(bytes, 1);
+      }
+      return answer.buffer;
+    },
+    blob_put: (bytes: Uint8Array, headers?: Record<string, string>) => {
+      blobs.set(headers?.["x-blob-id"] ?? "", new Uint8Array(bytes));
+    },
+    blob_delete: ({ ids }: { ids: string[] }) => {
+      for (const id of ids) blobs.delete(id);
+    },
+    blob_ids: () => [...blobs.keys()].sort(),
+  };
+  return async <T>(
+    command: string,
+    args?: unknown,
+    options?: { headers: Record<string, string> }
+  ): Promise<T> => {
+    const run = commands[command];
+    if (!run) throw new Error(`Unknown command ${command}.`);
+    return run(args as never, options?.headers) as T;
+  };
+}
 
 function task(id: string, title = id): Task {
   return createTask(

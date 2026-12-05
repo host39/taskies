@@ -15,6 +15,8 @@ Run these yourself from the repo root to verify work:
 | `make contracts` | Regenerates `packages/contracts/ts/generated/` and `packages/wasm/ts/generated/` after contract or domain type changes |
 | `make wasm` | Rebuilds the domain to WebAssembly (`packages/wasm/pkg`); `make test` and `make type-check` run it first |
 | `make tools` | Installs the wasm32 target and the `wasm-bindgen` CLI matching the pinned crate |
+| `make native-check` | rustfmt, Clippy, tests of the Tauri app (needs WebKitGTK; `apps/native/README.md`) |
+| `make native` | Builds the Linux `.deb` and AppImage |
 | `make check` | format + lint + type-check + test + boundaries |
 | `make test-db` | Tests marked `#[ignore]` that need Postgres |
 | `make test-bruno` | Bruno API tests (needs Postgres; starts the API when it is not running) |
@@ -38,6 +40,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 | Path | Role |
 | --- | --- |
 | `apps/api` | axum HTTP adapter: composition root (`helpers/bootstrap.rs`), OpenAPI routes, `server` and `lambda` binaries |
+| `apps/native` | Tauri 2 apps (Linux first, `apps/native/README.md`): the web build in a web view, SQLite store, tray; its own Cargo workspace, checked with `make native-check` |
 | `apps/web` | Rsbuild + React Router SPA: the Taskies UI for the browser and every Tauri app |
 | `packages/domain` | Shared task rules (`Task`, `Project`, commands, later recurrence, filters, defaults): pure Rust, no IO, builds for wasm32 |
 | `packages/wasm` | wasm-bindgen bindings to the domain + `@taskies/wasm` (typed wrapper in `ts/index.ts`, generated types in `ts/generated/`) |

@@ -1,0 +1,69 @@
+//! Taskies for desktop and mobile (`apps/native/README.md`): a Tauri 2 shell around the web app,
+//! with the SQLite store, the tray, and outbound HTTP for sync servers that send no CORS headers.
+
+mod commands;
+mod store;
+mod tray;
+
+use tauri::Manager;
+use tracing_subscriber::EnvFilter;
+
+pub use crate::store::{Store, StoreError};
+
+/// The store file in the app's data folder (`$XDG_DATA_HOME/app.taskies` on Linux).
+const STORE_FILE: &str = "taskies.sqlite3";
+
+/// Only the person's own account may read the data folder: the store holds sync credentials
+/// (`docs/sync.md`, "Accounts").
+fn private(folder: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    let _ = folder;
+    Ok(())
+}
+
+pub fn run() {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+
+    let builder = tauri::Builder::default();
+    // A second launch shows the running window instead of opening the store twice.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        tray::show(app);
+    }));
+
+    let result = builder
+        .plugin(tauri_plugin_http::init())
+        .setup(|app| {
+            let folder = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&folder)?;
+            private(&folder)?;
+            let store = Store::open(&folder.join(STORE_FILE))?;
+            tracing::info!(folder = %folder.display(), "native.store.opened");
+            app.manage(store);
+            #[cfg(desktop)]
+            tray::create(app.handle())?;
+            Ok(())
+        })
+        .on_window_event(tray::on_window_event)
+        .invoke_handler(tauri::generate_handler![
+            commands::store_load,
+            commands::store_load_device,
+            commands::store_write,
+            commands::blob_get,
+            commands::blob_put,
+            commands::blob_delete,
+            commands::blob_ids,
+        ])
+        .run(tauri::generate_context!());
+    if let Err(error) = result {
+        tracing::error!(error = %error, "native.app.failed");
+        std::process::exit(1);
+    }
+}

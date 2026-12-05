@@ -1,0 +1,42 @@
+// The Tauri apps (`apps/native`): the same UI, with SQLite instead of IndexedDB and outbound HTTP
+// through the app, so sync servers that send no CORS headers (most CalDAV servers) still work.
+
+import type { Store } from "@web/store/types";
+
+/** True inside the Tauri apps, false in a browser. */
+export function isNative(): boolean {
+  return Boolean((globalThis as { isTauri?: boolean }).isTauri);
+}
+
+/** The URL a `fetch` call asks for, whatever form its input takes. */
+function target(input: RequestInfo | URL): URL | undefined {
+  const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  try {
+    return new URL(href, globalThis.location?.href);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Requests to other origins go through the app; the app's own files load as before. */
+export function routeFetch(own: typeof fetch, app: typeof fetch, origin: string): typeof fetch {
+  return (input, init) => {
+    const url = target(input);
+    const outside = url && /^https?:$/.test(url.protocol) && url.origin !== origin;
+    return outside ? app(input, init) : own(input, init);
+  };
+}
+
+/** Opens the SQLite store and routes outbound HTTP through the app. Call once at startup. */
+export async function startNative(): Promise<Store> {
+  const [{ NativeStore }, http] = await Promise.all([
+    import("@web/store/native"),
+    import("@tauri-apps/plugin-http"),
+  ]);
+  globalThis.fetch = routeFetch(
+    globalThis.fetch.bind(globalThis),
+    http.fetch,
+    globalThis.location.origin
+  );
+  return NativeStore.open();
+}

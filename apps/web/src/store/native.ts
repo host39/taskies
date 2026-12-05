@@ -1,0 +1,80 @@
+// The SQLite store of the Tauri apps (`apps/native`), behind the same `Store` port as IndexedDB.
+// The Rust side keeps each record as the JSON written here and never reads its fields, so the
+// task rules stay in the domain this app runs as WebAssembly.
+
+import {
+  type BlobRow,
+  type Change,
+  DEVICE_KINDS,
+  type Device,
+  type DeviceChange,
+  emptyDevice,
+  emptySnapshot,
+  KINDS,
+  type Snapshot,
+  type Store,
+} from "@web/store/types";
+
+/** Tauri's `invoke` (`@tauri-apps/api/core`), passed in so tests can stand in for the app. */
+export type Invoke = <T>(
+  command: string,
+  args?: Record<string, unknown> | ArrayBuffer | Uint8Array,
+  options?: { headers: Record<string, string> }
+) => Promise<T>;
+
+type Records = Record<string, unknown[]>;
+
+export class NativeStore implements Store {
+  constructor(private readonly invoke: Invoke) {}
+
+  /** Opens the app's store through Tauri's IPC. Only call it inside the Tauri apps. */
+  static async open(): Promise<NativeStore> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return new NativeStore(invoke as Invoke);
+  }
+
+  async load(): Promise<Snapshot> {
+    const records = await this.invoke<Records>("store_load");
+    const snapshot = emptySnapshot();
+    for (const kind of KINDS) (snapshot[kind] as unknown[]) = records[kind] ?? [];
+    return snapshot;
+  }
+
+  async loadDevice(): Promise<Device> {
+    const records = await this.invoke<Records>("store_load_device");
+    const device = emptyDevice();
+    for (const kind of DEVICE_KINDS) (device[kind] as unknown[]) = records[kind] ?? [];
+    return device;
+  }
+
+  async write(change: Change, device: DeviceChange = {}): Promise<void> {
+    const parts = { ...change, ...device };
+    if (!Object.keys(parts).length) return;
+    await this.invoke("store_write", { change: parts });
+  }
+
+  async getBlob(id: string): Promise<ArrayBuffer | undefined> {
+    // One flag byte, then the bytes: 1 when the blob is on this device, 0 when it is not.
+    const answer = await this.invoke<ArrayBuffer>("blob_get", { id });
+    const bytes = new Uint8Array(answer);
+    if (bytes[0] !== 1) return undefined;
+    return bytes.slice(1).buffer;
+  }
+
+  async putBlob(row: BlobRow): Promise<void> {
+    await this.invoke("blob_put", new Uint8Array(row.bytes), { headers: { "x-blob-id": row.id } });
+  }
+
+  async deleteBlobs(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    await this.invoke("blob_delete", { ids });
+  }
+
+  async blobIds(): Promise<string[]> {
+    return this.invoke<string[]>("blob_ids");
+  }
+
+  close(): void {
+    // The app owns the SQLite connection and closes it on exit.
+  }
+}
