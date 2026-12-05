@@ -2,7 +2,8 @@ name: Desktop and mobile apps
 
 # The Tauri apps (`apps/native`) need WebKitGTK and a longer build, so they run only when the app,
 # the web UI it wraps, or the domain changes. Packages are built on the default branch and on
-# demand, and kept as workflow artifacts.
+# demand, and kept as workflow artifacts. A published release gets the .deb, the AppImage and the
+# APK attached.
 on:
   pull_request:
     paths:
@@ -20,6 +21,8 @@ on:
       - "packages/wasm/**"
       - ".github/workflows/native.yml"
   workflow_dispatch:
+  release:
+    types: [published]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -31,6 +34,8 @@ permissions:
 jobs:
   linux:
     name: Linux desktop
+    permissions:
+      contents: write
     # The oldest supported Ubuntu: an AppImage runs on systems with this glibc or newer.
     runs-on: ubuntu-22.04
     timeout-minutes: 40
@@ -103,10 +108,22 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Attach the packages to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            apps/native/src-tauri/target/release/bundle/deb/*.deb \
+            apps/native/src-tauri/target/release/bundle/appimage/*.AppImage
+
   # The Android app: a debug APK (signed with the debug key, so it installs by hand) on every
   # run; the runner image has the Android SDK and NDK.
   android:
     name: Android
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -170,6 +187,16 @@ jobs:
           path: apps/native/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Attach the APK to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          apk="$(find apps/native/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)"
+          cp "$apk" "taskies-${TAG#v}-android-arm64-debug.apk"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "taskies-${TAG#v}-android-arm64-debug.apk"
 
   # iOS needs Xcode, so it runs on macOS (billed at ten times the Linux rate): only on the default
   # branch and on demand, and only as a compile check, since an installable app needs an Apple
