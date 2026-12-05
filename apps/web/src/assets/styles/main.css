@@ -4,61 +4,72 @@
 
 /* Colour tokens. Both themes keep body text at 7:1 or more and muted text at 4.5:1 or more
    against their backgrounds. */
+/* Colour tokens: calm neutrals with one indigo accent. Both themes keep body text at 7:1 or more
+   and muted text at 4.5:1 or more against their backgrounds. `card` is the tinted surface of
+   grouped cards (the drawer, settings). */
 :root {
   color-scheme: light;
   --canvas: #ffffff;
-  --sidebar: #fcfaf8;
+  --sidebar: #f7f6fa;
+  --card: #f4f3f8;
   --raised: #ffffff;
-  --hover: #f2efed;
-  --active: #ffefe5;
-  --fg: #202020;
-  --muted: #666666;
-  --faint: #8a8a8a;
-  --line: #e6e6e6;
-  --accent: #dc4c3e;
-  --accent-hover: #c3392c;
+  --hover: #edecf3;
+  --active: #e9e8fb;
+  --fg: #1b1b1f;
+  --muted: #62626b;
+  --faint: #8a8a93;
+  --line: #e7e6ec;
+  --accent: #5856d6;
+  --accent-hover: #4f4bc9;
   --accent-fg: #ffffff;
-  --accent-text: #b8382b;
-  --overdue: #d1453b;
-  --today: #058527;
-  --focus: #2563eb;
-  --p1: #d1453b;
-  --p2: #c76e00;
-  --p3: #246fe0;
-  --toast: #282828;
+  --accent-text: #4f4bc9;
+  --overdue: #c8372d;
+  --today: #1a7f4b;
+  --focus: #5856d6;
+  --p1: #d63a2f;
+  --p2: #d97706;
+  --p3: #2f6fdb;
+  --toast: #26262b;
   --toast-fg: #ffffff;
-  --backdrop: rgb(0 0 0 / 0.4);
+  --backdrop: rgb(16 16 24 / 0.4);
+  /* Room the system bars take on phones: env() in browsers, set by the Android app otherwise. */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--inset-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--inset-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--inset-left, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--inset-right, 0px));
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #1e1e1e;
-  --sidebar: #262626;
-  --raised: #2a2a2a;
-  --hover: #333333;
-  --active: #3d2a26;
-  --fg: #ececec;
-  --muted: #b3b3b3;
-  --faint: #8f8f8f;
-  --line: #3a3a3a;
-  --accent: #e25a4c;
-  --accent-hover: #ee6d60;
-  --accent-fg: #ffffff;
-  --accent-text: #ff8a7e;
+  --canvas: #16161a;
+  --sidebar: #1b1b20;
+  --card: #222228;
+  --raised: #24242a;
+  --hover: #2b2b32;
+  --active: #2c2b4d;
+  --fg: #ececf1;
+  --muted: #a6a6b0;
+  --faint: #868690;
+  --line: #303037;
+  --accent: #8b88ff;
+  --accent-hover: #a09eff;
+  --accent-fg: #16161a;
+  --accent-text: #a5a3ff;
   --overdue: #ff7b70;
   --today: #4cc86a;
-  --focus: #7aa7ff;
+  --focus: #a5a3ff;
   --p1: #ff7066;
-  --p2: #ff9a14;
-  --p3: #5297ff;
-  --toast: #f0f0f0;
-  --toast-fg: #1e1e1e;
+  --p2: #ffa53d;
+  --p3: #5c9bff;
+  --toast: #ececf1;
+  --toast-fg: #16161a;
   --backdrop: rgb(0 0 0 / 0.6);
 }
 
 @theme inline {
   --color-canvas: var(--canvas);
   --color-sidebar: var(--sidebar);
+  --color-card: var(--card);
   --color-raised: var(--raised);
   --color-hover: var(--hover);
   --color-active: var(--active);
