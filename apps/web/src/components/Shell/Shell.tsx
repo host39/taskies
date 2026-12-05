@@ -17,12 +17,14 @@ import { ShortcutsDialog } from "@web/components/Shortcuts/ShortcutsDialog";
 import { Sidebar } from "@web/components/Sidebar/Sidebar";
 import { TaskDetail } from "@web/components/TaskDetail/TaskDetail";
 import { Toasts } from "@web/components/Toast/Toasts";
+import { BottomBar } from "@web/components/TopBar/BottomBar";
 import { TopBar } from "@web/components/TopBar/TopBar";
 import { log } from "@web/logging";
 import { useReminders } from "@web/reminders/hooks";
 import path, { linkActions } from "@web/routes/path";
 import type { Action } from "@web/shortcuts";
 import type { Persistence } from "@web/store/persist";
+import { followTheme } from "@web/theme";
 import { useWorkspace } from "@web/workspace/hooks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
@@ -60,6 +62,7 @@ export function Shell({ notices }: { notices: Notices }) {
   const labelMatch = useMatch(path.label);
   const calendarMatch = useMatch(path.calendar);
   const assistantMatch = useMatch(path.assistant);
+  const settingsMatch = useMatch(`${path.settings}/*`);
   const [sidebar, setSidebar] = useState(wide);
   const [taskId, setTaskId] = useState<string | null>(null);
   const reminders = useReminders();
@@ -74,6 +77,9 @@ export function Shell({ notices }: { notices: Notices }) {
   const [persistNotice, setPersistNotice] = useState(
     !notices.memory && notices.persistence === "best-effort" && !seen()
   );
+
+  // The theme choice (Settings, Look and feel) applies here and follows the system.
+  useEffect(followTheme, []);
 
   // On a phone the sidebar is a drawer: close it after moving to another page.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on every navigation
@@ -129,6 +135,7 @@ export function Shell({ notices }: { notices: Notices }) {
       quickAdd,
       run,
       editFilter: (draft?: FilterDraft) => setFilterDraft(draft ?? {}),
+      showHelp: () => setHelp(true),
     }),
     [today, quickAdd, run]
   );
@@ -188,19 +195,18 @@ export function Shell({ notices }: { notices: Notices }) {
           )}
           <aside
             id="sidebar"
-            className={`fixed inset-y-0 left-0 z-40 w-72 border-r border-line bg-sidebar transition-transform duration-200 md:static md:z-auto md:transition-[margin] ${
+            className={`fixed inset-y-0 left-0 z-40 w-[min(20rem,88vw)] bg-canvas max-md:rounded-r-3xl max-md:shadow-2xl md:w-72 md:border-r md:border-line md:bg-sidebar transition-transform duration-200 md:static md:z-auto md:transition-[margin] ${
               sidebar ? "translate-x-0" : "-translate-x-full md:translate-x-0 md:-ml-72"
             }`}
             inert={!sidebar}
           >
             <Sidebar />
           </aside>
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-w-0 flex-1 flex-col pt-[var(--safe-top)] md:pt-0">
             <TopBar
               sidebarOpen={sidebar}
               onToggleSidebar={() => setSidebar((value) => !value)}
               onQuickAdd={() => quickAdd()}
-              onHelp={() => setHelp(true)}
               search={search}
             />
             {memoryNotice && (
@@ -214,7 +220,7 @@ export function Shell({ notices }: { notices: Notices }) {
                 Your tasks are stored in this browser. Clearing site data for Taskies deletes them.
               </Banner>
             )}
-            <main className="min-h-0 flex-1 overflow-y-auto">
+            <main className="min-h-0 flex-1 overflow-y-auto pr-[var(--safe-right)] pb-[calc(4.5rem+var(--safe-bottom))] pl-[var(--safe-left)] md:p-0">
               <div
                 className={`page mx-auto w-full px-5 md:px-10 ${calendarMatch ? "max-w-[1200px]" : "max-w-[800px]"} ${assistantMatch ? "h-full" : "pb-32"}`}
               >
@@ -223,6 +229,11 @@ export function Shell({ notices }: { notices: Notices }) {
             </main>
           </div>
         </div>
+        <BottomBar
+          sidebarOpen={sidebar}
+          onToggleSidebar={() => setSidebar((value) => !value)}
+          onQuickAdd={settingsMatch || assistantMatch ? undefined : () => quickAdd()}
+        />
       </DragProvider>
       <TaskDetail
         taskId={taskId}

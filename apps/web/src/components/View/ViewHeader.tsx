@@ -13,9 +13,11 @@ type ViewHeaderProps = {
 /** A page's heading with its actions. */
 export function ViewHeader({ title, subtitle, color, actions }: ViewHeaderProps) {
   return (
-    <header className="mb-4 flex items-end justify-between gap-4 pt-2 md:pt-8">
+    <header className="mb-4 flex items-center justify-between gap-4 pt-6 md:items-end md:pt-8">
       <div className="min-w-0">
-        <h1 className="flex items-center gap-2.5 text-2xl font-bold tracking-tight text-fg">
+        <h1
+          className={`flex items-center gap-2.5 text-[28px] font-semibold tracking-tight md:text-2xl md:font-bold md:text-fg ${color ? "text-fg" : "text-accent-text"}`}
+        >
           {color && (
             <span
               aria-hidden

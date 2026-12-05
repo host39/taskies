@@ -17,6 +17,7 @@ const UI: Ui = {
   openTask: () => undefined,
   quickAdd: () => undefined,
   editFilter: () => undefined,
+  showHelp: () => undefined,
   run: async () => true,
 };
 

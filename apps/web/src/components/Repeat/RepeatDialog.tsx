@@ -30,7 +30,7 @@ export function RepeatDialog({ open, value, due, onSave, onClose }: RepeatDialog
       open={open}
       onClose={onClose}
       label="Custom repeat"
-      className="w-[min(28rem,calc(100vw-2rem))]"
+      className="md:w-[min(28rem,calc(100vw-2rem))]"
     >
       <Fields value={value} due={due} onSave={onSave} onClose={onClose} />
     </Dialog>

@@ -58,7 +58,7 @@ export function SectionHeader({
           transform: CSS.Translate.toString(sortable.transform),
           transition: sortable.transition,
         }}
-        className={`group/section relative flex items-center gap-2 border-b border-line pt-3 pb-1.5 ${sortable.isDragging ? "opacity-40" : ""} ${sortable.isOver ? "border-accent" : ""}`}
+        className={`group/section relative flex items-center gap-2 border-b pt-3 pb-1 ${sortable.isDragging ? "opacity-40" : ""} ${sortable.isOver ? "border-accent" : "border-transparent"}`}
         {...sortable.listeners}
       >
         <button
@@ -69,20 +69,6 @@ export function SectionHeader({
           aria-label={`Move section ${section.name}`}
         >
           <LuGripVertical aria-hidden size={16} />
-        </button>
-        <button
-          type="button"
-          className="absolute bottom-2 -left-[22px] inline-flex size-5 items-center justify-center rounded text-muted hover:bg-hover hover:text-fg"
-          aria-expanded={!collapsed}
-          aria-controls={listId}
-          aria-label={`${collapsed ? "Expand" : "Collapse"} ${section.name}`}
-          onClick={() => toggleCollapsed(`section:${section.id}`)}
-        >
-          <LuChevronDown
-            aria-hidden
-            size={16}
-            className={`transition-transform ${collapsed ? "-rotate-90" : ""}`}
-          />
         </button>
         {renaming ? (
           <form onSubmit={rename} className="flex-1">
@@ -106,9 +92,9 @@ export function SectionHeader({
             />
           </form>
         ) : (
-          <h2 id={headingId} className="flex min-w-0 flex-1 items-baseline gap-2 text-sm font-bold">
+          <h2 id={headingId} className="group-heading min-w-0 flex-1 py-0">
             <span className="truncate">{section.name}</span>
-            <span className="text-xs font-normal text-muted">
+            <span className="text-xs font-normal text-faint">
               <span className="sr-only">, open tasks: </span>
               {count}
             </span>
@@ -116,7 +102,7 @@ export function SectionHeader({
         )}
         <Menu
           label={`Options for section ${section.name}`}
-          className="md:opacity-0 md:group-hover/section:opacity-100 md:focus-visible:opacity-100 md:aria-expanded:opacity-100"
+          className="pointer-fine:opacity-0 pointer-fine:group-hover/section:opacity-100 pointer-fine:focus-visible:opacity-100 pointer-fine:aria-expanded:opacity-100"
           items={[
             {
               label: "Rename",
@@ -129,6 +115,20 @@ export function SectionHeader({
             { label: "Delete", icon: LuTrash2, danger: true, onSelect: () => setDeleting(true) },
           ]}
         />
+        <button
+          type="button"
+          className="group-toggle"
+          aria-expanded={!collapsed}
+          aria-controls={listId}
+          aria-label={`${collapsed ? "Expand" : "Collapse"} ${section.name}`}
+          onClick={() => toggleCollapsed(`section:${section.id}`)}
+        >
+          <LuChevronDown
+            aria-hidden
+            size={16}
+            className={`transition-transform ${collapsed ? "" : "rotate-180"}`}
+          />
+        </button>
       </div>
       <ConfirmDialog
         open={deleting}

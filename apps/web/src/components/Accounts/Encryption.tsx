@@ -109,7 +109,12 @@ function Frame({
   children: ReactNode;
 }) {
   return (
-    <Dialog open={open} onClose={onClose} label={label} className="w-[min(32rem,calc(100vw-2rem))]">
+    <Dialog
+      open={open}
+      onClose={onClose}
+      label={label}
+      className="md:w-[min(32rem,calc(100vw-2rem))]"
+    >
       <div className="space-y-3 p-5">
         <h2 className="text-base font-bold">{label}</h2>
         {children}

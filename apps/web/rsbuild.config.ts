@@ -6,6 +6,11 @@ export default defineConfig({
   plugins: [pluginReact()],
   html: {
     title: "Taskies",
+    // `viewport-fit=cover` lets the page draw under the phone's system bars; the shell pads
+    // itself with the safe area insets (`--safe-*` in main.css).
+    meta: {
+      viewport: "width=device-width, initial-scale=1, viewport-fit=cover",
+    },
     // Applies the stored theme before the first paint, so a dark page never flashes white. It
     // mirrors `src/theme.ts`.
     tags: [

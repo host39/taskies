@@ -1,5 +1,5 @@
 import { AuthPanel } from "@web/routes/auth/callback";
-import path from "@web/routes/path";
+import { settingsPath } from "@web/routes/path";
 import { emailVerify } from "@web/sync/auth";
 import { forget, linkToken, masked, type Waiting, waiting } from "@web/sync/email";
 import { useSync } from "@web/sync/hooks";
@@ -49,7 +49,7 @@ export default function EmailLinkPage() {
         method: "email",
       });
       if (outcome.pending) setState({ step: "pending" });
-      else navigate(path.settings, { replace: true });
+      else navigate(settingsPath("accounts"), { replace: true });
     } catch (error) {
       setState({
         step: "failed",
@@ -111,7 +111,7 @@ export function EmailLinkView({ state, onContinue }: { state: LinkState; onConti
         </p>
       )}
       {(state.step === "pending" || state.step === "failed") && (
-        <Link to={path.settings} className="secondary-button inline-block">
+        <Link to={settingsPath("accounts")} className="secondary-button inline-block">
           Go to settings
         </Link>
       )}

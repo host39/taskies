@@ -13,7 +13,7 @@ export function RenameDialog({ open, account, onClose }: RenameDialogProps) {
       open={open}
       onClose={onClose}
       label={`Rename ${account.name}`}
-      className="w-[min(26rem,calc(100vw-2rem))]"
+      className="md:w-[min(26rem,calc(100vw-2rem))]"
     >
       {open && <NameForm account={account} onClose={onClose} />}
     </Dialog>

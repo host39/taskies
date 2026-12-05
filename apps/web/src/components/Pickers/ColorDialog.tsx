@@ -17,7 +17,12 @@ const CHOICES = [{ name: "", label: "Default", hex: DEFAULT_COLOR }, ...COLORS];
 /** The colour palette for a project or label: picking a colour saves it and closes. */
 export function ColorDialog({ open, title, value, onPick, onClose }: ColorDialogProps) {
   return (
-    <Dialog open={open} onClose={onClose} label={title} className="w-[min(24rem,calc(100vw-2rem))]">
+    <Dialog
+      open={open}
+      onClose={onClose}
+      label={title}
+      className="md:w-[min(24rem,calc(100vw-2rem))]"
+    >
       <div className="space-y-3 p-5">
         <h2 className="text-base font-bold">{title}</h2>
         <div className="grid grid-cols-2 gap-1">

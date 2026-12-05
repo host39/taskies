@@ -13,6 +13,7 @@ const path = {
   all: "/all",
   noDate: "/no-date",
   settings: "/settings",
+  settingsSection: "/settings/:section",
   assistant: "/assistant",
   authCallback: "/auth/callback",
   authEmail: "/auth/email",
@@ -32,6 +33,11 @@ export function labelPath(id: string): string {
 /** The address of a saved filter's page. */
 export function filterPath(id: string): string {
   return `/filters/${encodeURIComponent(id)}`;
+}
+
+/** The address of a settings section ("accounts", "look"). */
+export function settingsPath(section: string): string {
+  return `/settings/${encodeURIComponent(section)}`;
 }
 
 /** The address of the search page for `query`. */

@@ -28,8 +28,10 @@ import {
   LuChevronDown,
   LuCircleCheckBig,
   LuInbox,
+  LuKeyboard,
   LuListTodo,
   LuPlus,
+  LuSettings,
   LuSparkles,
   LuTimer,
 } from "react-icons/lu";
@@ -46,7 +48,7 @@ const MORE = "sidebar:more";
 export function Sidebar() {
   const workspace = useWorkspace();
   const { projects, sections, labels, tasks, filters, timeEntries } = useWorkspaceState();
-  const { today, editFilter } = useUi();
+  const { today, editFilter, showHelp } = useUi();
   const keys = useCollapsed();
   const dragging = useDragging();
   const [adding, setAdding] = useState<"project" | "label" | null>(null);
@@ -86,7 +88,10 @@ export function Sidebar() {
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
 
   return (
-    <nav aria-label="Main" className="flex h-full flex-col gap-4 overflow-y-auto px-3 pt-3 pb-6">
+    <nav
+      aria-label="Main"
+      className="flex h-full flex-col gap-3 overflow-y-auto px-3 pt-[calc(0.75rem+var(--safe-top))] pb-[calc(1rem+var(--safe-bottom))] md:gap-4"
+    >
       <div className="flex items-center gap-2 px-2 pt-1 pb-2">
         <span
           aria-hidden
@@ -96,7 +101,7 @@ export function Sidebar() {
         </span>
         <span className="text-[15px] font-bold tracking-tight">Taskies</span>
       </div>
-      <ul className="space-y-0.5">
+      <ul className="drawer-card space-y-0.5">
         <NavItem
           to={path.inbox}
           label="Inbox"
@@ -153,7 +158,7 @@ export function Sidebar() {
           </li>
         )}
       </ul>
-      <section aria-labelledby="projects-heading">
+      <section aria-labelledby="projects-heading" className="drawer-card">
         <div className="flex items-center justify-between px-2 pb-1">
           <h2 id="projects-heading" className="sidebar-heading">
             Projects
@@ -212,7 +217,7 @@ export function Sidebar() {
           <p className="px-2 py-1 text-sm text-faint">No projects yet.</p>
         )}
       </section>
-      <section aria-labelledby="filters-heading">
+      <section aria-labelledby="filters-heading" className="drawer-card">
         <div className="flex items-center justify-between px-2 pb-1">
           <h2 id="filters-heading" className="sidebar-heading">
             Filters
@@ -239,7 +244,7 @@ export function Sidebar() {
         </SortableContext>
         {filters.length === 0 && <p className="px-2 py-1 text-sm text-faint">No filters yet.</p>}
       </section>
-      <section aria-labelledby="labels-heading">
+      <section aria-labelledby="labels-heading" className="drawer-card">
         <div className="flex items-center justify-between px-2 pb-1">
           <h2 id="labels-heading" className="sidebar-heading">
             Labels
@@ -263,6 +268,22 @@ export function Sidebar() {
           <p className="px-2 py-1 text-sm text-faint">No labels yet.</p>
         )}
       </section>
+      <div className="drawer-card mt-auto flex items-center gap-1">
+        <ul className="flex-1">
+          <NavItem to={path.settings} label="Settings" count={0}>
+            <LuSettings aria-hidden size={18} className="text-muted" />
+          </NavItem>
+        </ul>
+        <button
+          type="button"
+          className="icon-button ml-auto [@media(hover:none)]:hidden"
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts (?)"
+          onClick={showHelp}
+        >
+          <LuKeyboard aria-hidden size={18} />
+        </button>
+      </div>
     </nav>
   );
 }

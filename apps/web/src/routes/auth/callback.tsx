@@ -1,6 +1,6 @@
 import { CenteredPage } from "@web/components/Layout/CenteredPage";
 import { PageTitle } from "@web/components/Layout/PageTitle";
-import path from "@web/routes/path";
+import { settingsPath } from "@web/routes/path";
 import { useSync } from "@web/sync/hooks";
 import { finishOidc } from "@web/sync/oidc";
 import { browserStore, complete, PENDING_NOTICE } from "@web/sync/signin";
@@ -38,7 +38,7 @@ export default function CallbackPage() {
       .then(async (result) => {
         const outcome = await complete(sync, { ...result, method: "oidc" });
         if (outcome.pending) setProgress({ step: "pending" });
-        else navigate(path.settings, { replace: true });
+        else navigate(settingsPath("accounts"), { replace: true });
       })
       .catch((error: unknown) => {
         setProgress({
@@ -70,7 +70,7 @@ export function CallbackView({ progress }: { progress: Progress }) {
         </p>
       )}
       {progress.step !== "working" && (
-        <Link to={path.settings} className="primary-button inline-block">
+        <Link to={settingsPath("accounts")} className="primary-button inline-block">
           Go to settings
         </Link>
       )}

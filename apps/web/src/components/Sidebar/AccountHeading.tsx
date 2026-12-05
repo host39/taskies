@@ -2,7 +2,7 @@ import type { Account } from "@taskies/wasm";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { Menu } from "@web/components/Menu/Menu";
 import { useUi } from "@web/components/Shell/ui";
-import path from "@web/routes/path";
+import { settingsPath } from "@web/routes/path";
 import { STATUS_LABEL, useSync } from "@web/sync/hooks";
 import type { AccountStatus } from "@web/sync/types";
 import { useState } from "react";
@@ -46,7 +46,7 @@ export function AccountHeading({ account, status }: { account: Account; status?:
             {
               label: "Account settings",
               icon: LuSettings,
-              onSelect: () => navigate(path.settings),
+              onSelect: () => navigate(settingsPath("accounts")),
             },
           ]}
         />

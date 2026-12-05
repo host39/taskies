@@ -1,5 +1,6 @@
 import { type Filter, searchTasks } from "@taskies/wasm";
 import { PageTitle } from "@web/components/Layout/PageTitle";
+import { SearchBox } from "@web/components/Search/SearchBox";
 import { useUi } from "@web/components/Shell/ui";
 import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
@@ -62,6 +63,9 @@ export default function SearchPage() {
           ) : undefined
         }
       />
+      <div className="mb-4 md:hidden">
+        <SearchBox large />
+      </div>
       {query ? (
         <FilterLists
           filters={filters}
@@ -106,7 +110,7 @@ export default function SearchPage() {
         </section>
       ) : (
         <EmptyState title="Search your tasks">
-          Type in the search box above, or press / from anywhere.
+          Find tasks by name, notes, project or label.
         </EmptyState>
       )}
     </DensityContext.Provider>

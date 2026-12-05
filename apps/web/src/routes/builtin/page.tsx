@@ -21,7 +21,7 @@ export const BUILTINS = {
     view: "all",
     title: "All Tasks",
     filters: [{ kind: "all" }],
-    empty: ["No tasks yet", "Add one with Q from anywhere."],
+    empty: ["No tasks yet", "Tap the add button to create one."],
   },
   noDate: {
     view: "no-date",

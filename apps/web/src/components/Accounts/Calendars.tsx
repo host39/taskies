@@ -152,7 +152,7 @@ export function Calendars({ account }: { account: Account }) {
         open={stopping !== null}
         onClose={() => setStopping(null)}
         label={`Stop syncing ${stopping?.name ?? ""}`}
-        className="w-[min(28rem,calc(100vw-2rem))]"
+        className="md:w-[min(28rem,calc(100vw-2rem))]"
       >
         <div className="space-y-3 p-5">
           <h2 className="text-base font-bold">Stop syncing {stopping?.name}?</h2>

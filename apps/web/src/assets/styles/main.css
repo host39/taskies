@@ -4,61 +4,72 @@
 
 /* Colour tokens. Both themes keep body text at 7:1 or more and muted text at 4.5:1 or more
    against their backgrounds. */
+/* Colour tokens: calm neutrals with one indigo accent. Both themes keep body text at 7:1 or more
+   and muted text at 4.5:1 or more against their backgrounds. `card` is the tinted surface of
+   grouped cards (the drawer, settings). */
 :root {
   color-scheme: light;
   --canvas: #ffffff;
-  --sidebar: #fcfaf8;
+  --sidebar: #f7f6fa;
+  --card: #f4f3f8;
   --raised: #ffffff;
-  --hover: #f2efed;
-  --active: #ffefe5;
-  --fg: #202020;
-  --muted: #666666;
-  --faint: #8a8a8a;
-  --line: #e6e6e6;
-  --accent: #dc4c3e;
-  --accent-hover: #c3392c;
+  --hover: #edecf3;
+  --active: #e9e8fb;
+  --fg: #1b1b1f;
+  --muted: #62626b;
+  --faint: #8a8a93;
+  --line: #e7e6ec;
+  --accent: #5856d6;
+  --accent-hover: #4f4bc9;
   --accent-fg: #ffffff;
-  --accent-text: #b8382b;
-  --overdue: #d1453b;
-  --today: #058527;
-  --focus: #2563eb;
-  --p1: #d1453b;
-  --p2: #c76e00;
-  --p3: #246fe0;
-  --toast: #282828;
+  --accent-text: #4f4bc9;
+  --overdue: #c8372d;
+  --today: #1a7f4b;
+  --focus: #5856d6;
+  --p1: #d63a2f;
+  --p2: #d97706;
+  --p3: #2f6fdb;
+  --toast: #26262b;
   --toast-fg: #ffffff;
-  --backdrop: rgb(0 0 0 / 0.4);
+  --backdrop: rgb(16 16 24 / 0.4);
+  /* Room the system bars take on phones: env() in browsers, set by the Android app otherwise. */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--inset-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--inset-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--inset-left, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--inset-right, 0px));
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #1e1e1e;
-  --sidebar: #262626;
-  --raised: #2a2a2a;
-  --hover: #333333;
-  --active: #3d2a26;
-  --fg: #ececec;
-  --muted: #b3b3b3;
-  --faint: #8f8f8f;
-  --line: #3a3a3a;
-  --accent: #e25a4c;
-  --accent-hover: #ee6d60;
-  --accent-fg: #ffffff;
-  --accent-text: #ff8a7e;
+  --canvas: #16161a;
+  --sidebar: #1b1b20;
+  --card: #222228;
+  --raised: #24242a;
+  --hover: #2b2b32;
+  --active: #2c2b4d;
+  --fg: #ececf1;
+  --muted: #a6a6b0;
+  --faint: #868690;
+  --line: #303037;
+  --accent: #8b88ff;
+  --accent-hover: #a09eff;
+  --accent-fg: #16161a;
+  --accent-text: #a5a3ff;
   --overdue: #ff7b70;
   --today: #4cc86a;
-  --focus: #7aa7ff;
+  --focus: #a5a3ff;
   --p1: #ff7066;
-  --p2: #ff9a14;
-  --p3: #5297ff;
-  --toast: #f0f0f0;
-  --toast-fg: #1e1e1e;
+  --p2: #ffa53d;
+  --p3: #5c9bff;
+  --toast: #ececf1;
+  --toast-fg: #16161a;
   --backdrop: rgb(0 0 0 / 0.6);
 }
 
 @theme inline {
   --color-canvas: var(--canvas);
   --color-sidebar: var(--sidebar);
+  --color-card: var(--card);
   --color-raised: var(--raised);
   --color-hover: var(--hover);
   --color-active: var(--active);
@@ -131,6 +142,15 @@ body {
     @apply m-auto rounded-xl border border-line bg-raised p-0 text-fg shadow-xl;
   }
 
+  /* On a phone a dialog rises from the bottom edge, full width, above the gesture bar. */
+  @media (max-width: 767px) {
+    .sheet:not(.detail-sheet) {
+      @apply mb-0 w-full max-w-none rounded-t-3xl rounded-b-none border-x-0 border-b-0;
+      padding-bottom: var(--safe-bottom);
+      animation: rise 0.2s ease-out both;
+    }
+  }
+
   .kbd {
     @apply inline-flex min-w-6 items-center justify-center rounded border border-line bg-hover px-1.5 py-0.5 font-mono text-xs text-fg;
   }
@@ -176,13 +196,52 @@ body {
     color: var(--accent-fg);
   }
 
+  /* Task rows: chips and touch sizes */
+  .task-row {
+    @apply -mx-2 rounded-lg px-2 transition-colors;
+  }
+
+  @media (pointer: fine) {
+    .task-row:hover {
+      @apply bg-hover;
+    }
+  }
+
+  .task-chip {
+    @apply inline-flex max-w-48 min-w-0 items-center gap-1 truncate rounded-full px-2 text-xs leading-5;
+  }
+
+  @media (pointer: coarse) {
+    .task-row .task-check {
+      @apply size-[22px];
+    }
+
+    .task-row .task-check svg {
+      @apply size-[13px];
+    }
+
+    /* The checkbox keeps a 44px touch target around its 22px ring. */
+    .task-row .task-check input {
+      inset: -11px;
+    }
+  }
+
+  /* A list group's header: its name and count, muted, with the collapse chevron at the right. */
+  .group-heading {
+    @apply flex items-center gap-2 py-2 text-sm font-semibold text-muted;
+  }
+
+  .group-toggle {
+    @apply -my-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg pointer-coarse:size-10;
+  }
+
   .toast {
     @apply pointer-events-auto flex items-center gap-4 rounded-lg bg-toast px-4 py-3 text-sm text-toast-fg shadow-lg;
     animation: rise 0.18s ease-out both;
   }
 
   .nav-item {
-    @apply flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-hover;
+    @apply flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-hover max-md:min-h-12 max-md:gap-4 max-md:rounded-2xl max-md:px-3 max-md:text-base;
   }
 
   .menu {
@@ -289,6 +348,29 @@ body {
   /* A boxed group on the settings page (an account, an add-account form). */
   .settings-card {
     @apply rounded-lg border border-line p-4;
+  }
+
+  /* Settings index: grouped rows */
+  .card-group {
+    @apply flex flex-col gap-0.5;
+  }
+
+  .card-row {
+    @apply flex min-h-14 items-center gap-4 rounded-md bg-card px-4 py-3 text-base text-fg transition-colors first:rounded-t-3xl last:rounded-b-3xl hover:bg-hover;
+  }
+
+  /* The phone bar's icon buttons and its big add button. */
+  .bar-button {
+    @apply inline-flex size-12 shrink-0 items-center justify-center rounded-full text-fg transition-colors hover:bg-hover;
+  }
+
+  .fab {
+    @apply inline-flex size-14 shrink-0 items-center justify-center rounded-2xl bg-accent text-accent-fg shadow-lg transition-colors hover:bg-accent-hover active:scale-95;
+  }
+
+  /* A group in the phone drawer sits on its own rounded card; on wide screens it is plain. */
+  .drawer-card {
+    @apply max-md:rounded-3xl max-md:bg-card max-md:p-2;
   }
 
   .sidebar-heading {
@@ -410,6 +492,8 @@ body {
   /* The task panel slides in at the right edge, full height; it fills the screen on phones. */
   .detail-sheet {
     @apply mt-0 mr-0 mb-0 ml-auto h-dvh max-h-none w-[min(30rem,100vw)] max-w-none rounded-none border-y-0 border-r-0;
+    padding-top: var(--safe-top);
+    padding-bottom: var(--safe-bottom);
     animation: slide 0.2s ease-out both;
   }
 }

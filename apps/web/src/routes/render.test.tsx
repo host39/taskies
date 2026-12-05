@@ -140,7 +140,7 @@ describe("pages", () => {
   });
 
   test("settings offer parallel timers", () => {
-    expect(render("/settings")).toContain("Allow parallel timers");
+    expect(render("/settings/time")).toContain("Allow parallel timers");
   });
 
   test("the sidebar links to the calendar", () => {
@@ -261,20 +261,59 @@ describe("pages", () => {
     }
   });
 
-  test("Settings offers backup download and import", () => {
+  test("Settings lists its sections as rows that open them", () => {
     const html = render("/settings");
     expect(html).toContain("Taskies | Settings");
+    for (const section of ["accounts", "look", "reminders", "defaults", "time", "backup"]) {
+      expect(html).toContain(`href="/settings/${section}"`);
+    }
+    expect(html).toContain("Look and feel");
+    expect(html).toContain("System theme");
+    expect(html).toContain("No accounts, all on this device");
+    expect(html).toContain("One timer at a time");
+    // AI apps (MCP) are only in the desktop app.
+    expect(html).not.toContain('href="/settings/ai-apps"');
+    expect(html).not.toContain("Allow parallel timers");
+  });
+
+  test("a settings section has a way back and its own title", () => {
+    const html = render("/settings/look");
+    expect(html).toContain("Taskies | Look and Feel");
+    expect(html).toContain('aria-label="Back to settings"');
+    expect(html).toContain('href="/settings"');
+    for (const theme of ["System", "Light", "Dark"]) {
+      expect(html).toContain(`value="${theme.toLowerCase()}"`);
+      expect(html).toContain(theme);
+    }
+  });
+
+  test("About shows the version and the source code", () => {
+    const html = render("/settings/about");
+    expect(html).toContain("Taskies | About");
+    expect(html).toContain("Version ");
+    expect(html).toContain('href="https://github.com/host39/taskies"');
+  });
+
+  test("an unknown settings section goes back to the list", () => {
+    const html = render("/settings/nothing");
+    expect(html).not.toContain("Taskies | Settings");
+    expect(html).not.toContain('aria-label="Back to settings"');
+  });
+
+  test("Settings offers backup download and import", () => {
+    const html = render("/settings/backup");
+    expect(html).toContain("Taskies | Backup and Restore");
     expect(html).toContain("Download backup");
     expect(html).toContain("Import backup");
     expect(html).toContain("Encrypt with a password");
-    expect(html).toContain('aria-label="Settings"');
+    expect(html).toContain('href="/settings"');
   });
 });
 
 describe("task defaults", () => {
   test("Settings lists every task default with a reset button", () => {
-    const html = render("/settings");
-    expect(html).toContain("Taskies | Settings");
+    const html = render("/settings/defaults");
+    expect(html).toContain("Taskies | Task Defaults");
     expect(html).toContain("Task defaults");
     expect(html).toContain("Reset to app defaults");
     for (const field of [
@@ -291,7 +330,7 @@ describe("task defaults", () => {
     ]) {
       expect(html).toContain(field);
     }
-    expect(html).toContain('aria-label="Settings"');
+    expect(html).toContain('href="/settings"');
   });
 
   test("the editor starts from the defaults and the view", () => {
@@ -300,6 +339,7 @@ describe("task defaults", () => {
       openTask: () => undefined,
       quickAdd: () => undefined,
       editFilter: () => undefined,
+      showHelp: () => undefined,
       run: async () => true,
     };
     const html = renderToString(
@@ -331,6 +371,7 @@ describe("attachments", () => {
       openTask: () => undefined,
       quickAdd: () => undefined,
       editFilter: () => undefined,
+      showHelp: () => undefined,
       run: async () => true,
     };
     const html = renderToString(
