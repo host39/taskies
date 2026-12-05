@@ -224,6 +224,12 @@ impl Keyring {
         Ok(())
     }
 
+    /// The `updatedAt` of a change made at `now`: always later than this keyring's, even when
+    /// the device's clock is behind, so devices can refuse an older keyring as a rollback.
+    fn after(&self, now: i64) -> i64 {
+        now.max(self.updated_at.saturating_add(1))
+    }
+
     /// Checks the seal with `key`: the keyring was made or last changed by a holder of the key.
     pub fn verify(&self, key: &DataKey) -> Result<(), CryptoError> {
         self.check().map_err(|_| CryptoError::Forged)?;
@@ -284,7 +290,7 @@ impl Keyring {
             return Err(CryptoError::invalid("End-to-end encryption is off."));
         }
         let mut next = self.clone();
-        next.updated_at = now;
+        next.updated_at = self.after(now);
         next.wrap_passphrase(key, passphrase, source)?;
         next.reseal(key, source);
         Ok(next)
@@ -303,7 +309,7 @@ impl Keyring {
         next.enabled = false;
         next.passphrase = None;
         next.recovery = None;
-        next.updated_at = now;
+        next.updated_at = self.after(now);
         next.reseal(key, source);
         Ok(next)
     }

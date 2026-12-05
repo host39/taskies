@@ -242,6 +242,32 @@ fn rewrap_changes_the_passphrase_and_keeps_the_key() {
 }
 
 #[test]
+fn changes_are_later_than_the_keyring_even_with_a_clock_behind() {
+    let created = created();
+    let behind = created.keyring.updated_at - 500;
+    let rewrapped = created
+        .keyring
+        .rewrap(
+            &created.key,
+            "another long passphrase",
+            behind,
+            &mut source(),
+        )
+        .expect("rewrapped");
+    assert_eq!(rewrapped.updated_at, created.keyring.updated_at + 1);
+    rewrapped.verify(&created.key).expect("sealed");
+    let disabled = rewrapped
+        .disable(&created.key, behind, &mut source())
+        .expect("disabled");
+    assert_eq!(disabled.updated_at, rewrapped.updated_at + 1);
+    let later = created
+        .keyring
+        .disable(&created.key, 9000, &mut source())
+        .expect("disabled");
+    assert_eq!(later.updated_at, 9000);
+}
+
+#[test]
 fn disable_needs_the_key_and_drops_the_wraps() {
     let created = created();
     let off = created

@@ -270,21 +270,39 @@ mod e2ee {
         setup.sync.write(user(1), changes).await.expect("stored");
     }
 
+    /// `size` bytes that start like an encrypted file.
+    fn sealed(size: usize) -> Bytes {
+        let mut bytes = b"TKE1".to_vec();
+        bytes.resize(size, 7);
+        Bytes::from(bytes)
+    }
+
+    /// A setup whose quota fits a few encrypted files.
+    fn roomy() -> Setup {
+        let records = Arc::new(MemoryRecords::default());
+        let blobs = MemoryBlobs::default();
+        Setup {
+            sync: SyncService::new(records.clone()),
+            service: AttachmentService::new(records, Arc::new(blobs.clone()), 1024),
+            blobs,
+        }
+    }
+
     #[tokio::test]
     async fn encrypted_files_are_checked_by_size_only() {
-        let setup = setup();
-        encrypted(&setup, "a1", 5).await;
-        let bytes = Bytes::from_static(b"TKE1x");
+        let setup = roomy();
+        encrypted(&setup, "a1", 50).await;
+        let bytes = sealed(50);
         let checksum = hex(&Sha256::digest(&bytes));
         let stored = setup
             .service
             .upload(user(1), "a1", bytes.clone(), Some(&checksum))
             .await
             .expect("uploaded");
-        assert_eq!(stored.size, 5);
+        assert_eq!(stored.size, 50);
         let error = setup
             .service
-            .upload(user(1), "a1", Bytes::from_static(b"TKE1"), None)
+            .upload(user(1), "a1", sealed(49), None)
             .await
             .expect_err("wrong size");
         assert_eq!(error.code(), CHECKSUM_MISMATCH);
@@ -298,19 +316,31 @@ mod e2ee {
     }
 
     #[tokio::test]
+    async fn encrypted_records_refuse_plaintext_files() {
+        let setup = roomy();
+        encrypted(&setup, "a1", 50).await;
+        let error = setup
+            .service
+            .upload(user(1), "a1", Bytes::from(vec![b'x'; 50]), None)
+            .await
+            .expect_err("plaintext");
+        assert_eq!(error.code(), CHECKSUM_MISMATCH);
+    }
+
+    #[tokio::test]
     async fn encrypted_downloads_reveal_no_name_or_type() {
-        let setup = setup();
-        encrypted(&setup, "a1", 5).await;
+        let setup = roomy();
+        encrypted(&setup, "a1", 50).await;
         setup
             .service
-            .upload(user(1), "a1", Bytes::from_static(b"TKE1x"), None)
+            .upload(user(1), "a1", sealed(50), None)
             .await
             .expect("uploaded");
         let (info, blob) = setup.service.download(user(1), "a1").await.expect("file");
         assert_eq!(info.name, "a1.bin");
         assert_eq!(info.mime_type, "application/octet-stream");
         assert_eq!(info.sha256, None);
-        assert_eq!(body(blob).await, b"TKE1x");
+        assert_eq!(body(blob).await, sealed(50).to_vec());
     }
 
     #[tokio::test]

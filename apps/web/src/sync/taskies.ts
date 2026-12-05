@@ -19,6 +19,7 @@ import {
 } from "@taskies/contracts";
 import type { Attachment } from "@taskies/wasm";
 import {
+  checkKeyring,
   type Envelope,
   isEnvelope,
   type Keyring,
@@ -241,6 +242,12 @@ class Run {
   locked = false;
   /** Envelopes without a key are leftovers to skip, not a reason to stop. */
   skipUnknown = false;
+  /** The cursor the current request was sent with: records at or below it are not new. */
+  floor = 0;
+  /** Outbox keys of the records this run rewrites into the keyring's form. */
+  readonly rewriting = new Set<string>();
+  /** A rewrite was refused: the next run rewrites again. */
+  rewriteRefused = false;
 
   constructor(
     readonly account: string,
@@ -257,11 +264,18 @@ class Run {
     return this.key && this.state.keyring?.kid === this.key.kid ? this.key : undefined;
   }
 
+  /** Encryption is on and this device lacks its key: it must wait for the passphrase. */
+  get waiting(): boolean {
+    return this.enabled && !this.usable;
+  }
+
   /**
    * A keyring from the server. A keyring with this device's key id must carry a seal that
    * verifies; while this device holds the key of an enabled keyring, encryption can only be
    * turned off by a keyring sealed with that key. Otherwise sync stops: the server, or someone
-   * on it, tried to replace or turn off the keyring.
+   * on it, tried to replace or turn off the keyring. A keyring of the same key that is older
+   * than the one this device knows (a rollback, or the server's copy of a change not pushed
+   * yet) is ignored, and seeing the same keyring again does not move `keyringSeq`.
    */
   async adoptKeyring(data: unknown, seq: number): Promise<void> {
     await loadCrypto();
@@ -272,13 +286,26 @@ class Run {
       delete this.state.keyring;
       return;
     }
-    if (this.key && keyring.kid === this.key.kid && !verifyKeyring(keyring, this.key.key)) {
+    try {
+      // The exact shape, so `enabled` is a boolean and nothing reads a field the seal skips.
+      checkKeyring(keyring);
+    } catch {
       throw new SyncError(FORGED, "error");
     }
-    if (held && !keyring.enabled && keyring.kid !== held.kid) {
+    const verified = this.key !== undefined && keyring.kid === this.key.kid;
+    if (verified && !verifyKeyring(keyring, (this.key as DataKey).key)) {
       throw new SyncError(FORGED, "error");
     }
-    if (!same(keyring, this.state.keyring)) this.keyringChanged = true;
+    if (held && keyring.enabled !== true && keyring.kid !== held.kid) {
+      throw new SyncError(FORGED, "error");
+    }
+    const known = this.state.keyring;
+    if (known && same(keyring, known) && this.state.keyringSeq !== undefined) return;
+    if (verified && known?.kid === keyring.kid && keyring.updatedAt < known.updatedAt) {
+      this.warnings.push("An older copy of the encryption settings was ignored.");
+      return;
+    }
+    if (!same(keyring, known)) this.keyringChanged = true;
     this.state.keyring = keyring;
     this.state.keyringSeq = seq;
   }
@@ -292,8 +319,10 @@ class Run {
     if (typeof data === "object" && "e2ee" in data) {
       return this.decrypt(kind, id, data as Envelope);
     }
-    if (this.enabled && seq > (this.state.keyringSeq ?? 0)) {
-      // An honest server refuses plaintext while encryption is on.
+    if (this.enabled && (seq > (this.state.keyringSeq ?? 0) || seq <= this.floor)) {
+      // An honest server refuses plaintext while encryption is on, and only sends what is newer
+      // than the cursor: the only plaintext it may still hold is older than the keyring and
+      // not rewritten yet.
       this.warnings.push(`An unencrypted ${kind} record was ignored: encryption is on.`);
       return undefined;
     }
@@ -304,8 +333,10 @@ class Run {
     await loadCrypto();
     const key = this.key?.kid === envelope.kid ? this.key : undefined;
     if (!key) {
-      // Without a keyring yet, it comes later in the pull: stop and look for it.
-      if (this.enabled || (!this.state.keyring && !this.skipUnknown)) {
+      // Without the key of the keyring, wait for the passphrase. Without a keyring yet, or with
+      // one that does not match the record, a newer keyring may come later in the pull: stop
+      // and look for it (`seeking`); records still unknown after that are leftovers.
+      if (this.waiting || ((this.enabled || !this.state.keyring) && !this.skipUnknown)) {
         this.locked = true;
       } else {
         this.warnings.push(
@@ -329,6 +360,7 @@ class Run {
 
   /** Adds one sync response. Returns `false` when the run must stop (locked). */
   async absorb(response: SyncResponse): Promise<boolean> {
+    this.floor = this.state.cursor;
     this.more = response.more;
     for (const accepted of response.accepted) this.accept(accepted);
     for (const rejected of response.rejected) await this.reject(rejected);
@@ -346,7 +378,7 @@ class Run {
       }
       cursor = record.seq;
     }
-    if (this.enabled && !this.usable) this.locked = true;
+    if (this.waiting) this.locked = true;
     this.state.cursor = stopped ? cursor : response.cursor;
     return !this.locked;
   }
@@ -374,6 +406,7 @@ class Run {
       return;
     }
     const key = syncKey(this.account, rejected.kind as Kind, rejected.id);
+    if (this.rewriting.has(key)) this.rewriteRefused = true;
     if (rejected.reason !== "conflict" || !rejected.current) {
       this.invalid.set(
         key,
@@ -444,11 +477,11 @@ export class TaskiesAdapter implements Adapter {
     const { account, secret, key } = input;
     if (!secret) throw new SyncError("Sign in to sync this account.", "signedOut");
     const run = new Run(account.id, readState(account.state), key);
-    if (run.enabled && !run.usable) {
+    if (run.waiting) {
       // Never push plaintext, never store what cannot be read: wait for the passphrase, but
       // watch for a newer keyring (encryption turned off, or a key this device has).
       await this.watch(account.url, secret, run);
-      if (run.enabled && !run.usable) {
+      if (run.waiting) {
         run.locked = true;
         return run.output();
       }
@@ -457,8 +490,8 @@ export class TaskiesAdapter implements Adapter {
       // Another device may have turned encryption on since the last pull: pull first, before
       // sending anything in plaintext, since even a refused push would show it to the server.
       await this.exchange(account.url, secret, run, []);
-      if (run.locked && !run.state.keyring) await this.resume(account.url, secret, run);
-      if (run.locked || (run.enabled && !run.usable)) {
+      if (run.locked && !run.waiting) await this.resume(account.url, secret, run);
+      if (run.locked || run.waiting) {
         run.locked = true;
         return run.output();
       }
@@ -469,10 +502,11 @@ export class TaskiesAdapter implements Adapter {
       : { pushes: [], files: [] };
     push.push(...rewrites.pushes);
     await this.exchange(account.url, secret, run, push);
-    if (run.locked && !run.state.keyring) await this.resume(account.url, secret, run);
+    if (run.locked && !run.waiting) await this.resume(account.url, secret, run);
     if (run.state.rewrite && !run.locked && !run.state.pending) {
       const files: FileInput = { account, secret, key: run.enabled ? run.usable : undefined };
-      if (await this.rewriteFiles(files, run, rewrites.files)) delete run.state.rewrite;
+      const complete = await this.rewriteFiles(files, run, rewrites.files);
+      if (complete && !run.rewriteRefused) delete run.state.rewrite;
     }
     return run.output();
   }
@@ -518,8 +552,9 @@ export class TaskiesAdapter implements Adapter {
   }
 
   /**
-   * An encrypted record came before the keyring (a keyring rewrapped later has a higher seq):
-   * finds the keyring, then goes on from where the pull stopped.
+   * An encrypted record of an unknown key came before its keyring (a keyring rewrapped later has
+   * a higher seq): finds the keyring, then goes on from where the pull stopped, skipping records
+   * of keys still unknown.
    */
   private async resume(url: string, secret: string, run: Run): Promise<void> {
     await this.seek(url, secret, run);
@@ -584,6 +619,7 @@ export class TaskiesAdapter implements Adapter {
       }
       if (read.form || run.pushed.has(key)) continue;
       run.pushed.set(key, read.plain);
+      run.rewriting.add(key);
       pushes.push({
         kind: record.kind,
         id: record.id,
@@ -665,12 +701,13 @@ export class TaskiesAdapter implements Adapter {
       const keyring = response.pull.find((record) => record.kind === KEYRING);
       if (keyring) {
         await run.adoptKeyring(keyring.data, keyring.seq);
-        return;
+        break;
       }
       cursor = response.cursor;
       more = response.more;
     }
-    // No keyring at all: the encrypted records are leftovers this device cannot read.
+    // Records of a key still unknown are leftovers this device cannot read; with a keyring
+    // whose key it lacks, it waits for the passphrase instead (`waiting`).
     run.skipUnknown = true;
   }
 

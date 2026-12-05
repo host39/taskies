@@ -114,7 +114,10 @@ impl Kind {
             )
         })?;
         match envelope.size {
-            Some(size) if size == 0 || size > blob::sealed_size(attachment::MAX_SIZE) => {
+            // An encrypted file has its header and tag around at least one byte.
+            Some(size)
+                if size <= blob::OVERHEAD || size > blob::sealed_size(attachment::MAX_SIZE) =>
+            {
                 Err(format!(
                     "The encrypted attachments record is invalid: the file must be 1 byte to {} MiB.",
                     attachment::MAX_SIZE / (1024 * 1024)
@@ -136,6 +139,12 @@ pub fn keyring_enabled(data: Option<&Value>) -> bool {
     data.and_then(|data| data.get("enabled"))
         .and_then(Value::as_bool)
         .unwrap_or(false)
+}
+
+/// The key id of a keyring or an envelope (`kid`), if the data has one.
+pub fn key_id(data: Option<&Value>) -> Option<&str> {
+    data.and_then(|data| data.get("kid"))
+        .and_then(Value::as_str)
 }
 
 fn parse<T: serde::de::DeserializeOwned>(data: &Value) -> Result<(), String> {
@@ -453,6 +462,10 @@ mod tests {
         assert!(change("attachments", "a1", Some(large)).check().is_err());
         let empty = envelope("attachments", "a1", &meta, Some(0));
         assert!(change("attachments", "a1", Some(empty)).check().is_err());
+        let header = envelope("attachments", "a1", &meta, Some(blob::OVERHEAD));
+        assert!(change("attachments", "a1", Some(header)).check().is_err());
+        let one = envelope("attachments", "a1", &meta, Some(blob::OVERHEAD + 1));
+        assert!(change("attachments", "a1", Some(one)).check().is_ok());
         let missing = envelope("attachments", "a1", &meta, None);
         assert!(change("attachments", "a1", Some(missing)).check().is_err());
     }

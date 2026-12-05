@@ -250,7 +250,8 @@ function EnableDialog({
     link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     link.download = "taskies-recovery-key.txt";
     link.click();
-    URL.revokeObjectURL(link.href);
+    // Revoked once the browser has started the download; revoking at once can cancel it.
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
 
   return (

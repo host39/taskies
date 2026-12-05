@@ -7,9 +7,10 @@ pub mod services;
 
 pub use crate::domains::sync::entities::{
     Change, Kind, MAX_DATA, MAX_ID, MAX_PUSH, PULL_LIMIT, Record, Verdict, Write, encrypted, judge,
-    keyring_enabled,
+    key_id, keyring_enabled,
 };
 pub use crate::domains::sync::repositories::{RecordRepository, RecordTransaction, Status};
 pub use crate::domains::sync::services::{
-    Accepted, ENCRYPTION_OFF, ENCRYPTION_ON, KEYRING, Reason, Rejected, SyncService, Synced,
+    Accepted, ENCRYPTION_OFF, ENCRYPTION_ON, KEYRING, OTHER_KEY, OTHER_KEYRING, Reason, Rejected,
+    SyncService, Synced,
 };

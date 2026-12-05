@@ -3,7 +3,7 @@
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { createProject } from "@taskies/wasm";
-import { isEnvelope, type Keyring } from "@taskies/wasm/crypto";
+import { isEnvelope, type Keyring, sealFile, sealRecord } from "@taskies/wasm/crypto";
 import { MemoryStore } from "@web/store/memory";
 import { keyId, Sync } from "@web/sync/engine";
 import { readState, TaskiesAdapter } from "@web/sync/taskies";
@@ -250,6 +250,126 @@ describe("end-to-end encryption", () => {
     expect(status?.message).toContain("does not match this device's key");
     expect(JSON.stringify(server.pushes)).not.toContain("Must stay secret");
     expect(laptop.sync.encryption(laptop.id).enabled).toBe(true);
+  });
+
+  test("a keyring whose enabled flag is not a boolean stops sync", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    const real = server.record("keyring", "keyring");
+    if (!real) throw new Error("no keyring");
+    const keyring = real.data as Keyring;
+    // Truthy for some checks, not `true` for others: it must not read as "off".
+    const forged = { ...keyring, enabled: 1, kid: "AAAAAAAAAAAAAAAAAAAAAA" };
+    server.records.set("keyring|keyring", { ...real, data: forged, seq: ++server.seq });
+    server.pushes = [];
+    await laptop.workspace.addTask({ title: "Must stay secret", projectId: "shared" });
+    await laptop.sync.run(laptop.id);
+    expect(laptop.sync.getState().status[laptop.id]?.status).toBe("error");
+    expect(JSON.stringify(server.pushes)).not.toContain("Must stay secret");
+    expect(laptop.sync.encryption(laptop.id)).toEqual({ enabled: true, unlocked: true });
+  });
+
+  test("plaintext the server slips in below the cursor is ignored", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    await laptop.sync.run(laptop.id);
+    const keyringSeq = server.record("keyring", "keyring")?.seq ?? 0;
+    // A record the device never pushed, with a seq the device has already pulled past.
+    server.records.set("labels|planted", {
+      kind: "labels",
+      id: "planted",
+      data: { id: "planted", name: "Planted", order: 0, updatedAt: 1 },
+      seq: keyringSeq,
+      updatedAt: 1,
+    });
+    // An honest server never sends what is at or below the cursor; this one does.
+    const honest = server.fetch;
+    server.fetch = async (url, init = {}) => {
+      const response = await honest(url, init);
+      if (!url.endsWith("/sync")) return response;
+      const body = await response.json();
+      body.pull.unshift(server.record("labels", "planted"));
+      return Response.json(body);
+    };
+    const adapter = new TaskiesAdapter((url, init) => server.fetch(String(url), init));
+    const account = laptop.sync.account(laptop.id);
+    if (!account) throw new Error("no account");
+    const output = await adapter.run({
+      account,
+      secret: "token",
+      key: JSON.parse(
+        (await laptop.store.loadDevice()).secrets.find((row) => row.id === keyId(laptop.id))
+          ?.secret ?? "{}"
+      ),
+      changes: [],
+      meta: new Map(),
+      snapshot: laptop.workspace.snapshot(),
+      now: 1,
+    });
+    expect(JSON.stringify(output.remote)).not.toContain("Planted");
+    expect(output.warnings.join(" ")).toContain("unencrypted labels record was ignored");
+  });
+
+  test("an older keyring of the same key is ignored, not adopted", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    const old = server.record("keyring", "keyring");
+    if (!old) throw new Error("no keyring");
+    await laptop.sync.changePassphrase(laptop.id, "a brand new passphrase");
+    const current = readState(laptop.sync.account(laptop.id)?.state).keyring;
+    // The server serves the keyring from before the change again, as if it were new.
+    server.records.set("keyring|keyring", { ...old, seq: ++server.seq });
+    await laptop.sync.run(laptop.id);
+    expect(laptop.sync.getState().status[laptop.id]?.status).toBe("synced");
+    expect(readState(laptop.sync.account(laptop.id)?.state).keyring).toEqual(current);
+  });
+
+  test("a record of a key this device does not know is skipped, not a lock", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    const stray = sealRecord("Q".repeat(43), "BBBBBBBBBBBBBBBBBBBBBA", "labels", "stray", {
+      id: "stray",
+      name: "Stray",
+      order: 0,
+      updatedAt: 1,
+    });
+    server.records.set("labels|stray", {
+      kind: "labels",
+      id: "stray",
+      data: stray,
+      seq: ++server.seq,
+      updatedAt: 1,
+    });
+    await laptop.workspace.addLabel("after");
+    await laptop.sync.run(laptop.id);
+    expect(laptop.sync.getState().status[laptop.id]?.status).toBe("synced");
+    expect(server.record("labels", laptop.workspace.snapshot().labels[0]?.id ?? "")).toBeDefined();
+  });
+
+  test("a decrypted file must match its attachment's SHA-256", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    const task = await laptop.workspace.addTask({ title: "With a file", projectId: "shared" });
+    const attachment = await laptop.workspace.addAttachment(task.id, {
+      name: "notes.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("the real contents").buffer,
+    });
+    await laptop.sync.run(laptop.id);
+    const key = JSON.parse(
+      (await laptop.store.loadDevice()).secrets.find((row) => row.id === keyId(laptop.id))
+        ?.secret ?? "{}"
+    ) as { kid: string; key: string };
+    const other = new TextEncoder().encode("other contents!!!");
+    server.files.set(attachment.id, sealFile(key.key, key.kid, attachment.id, other));
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    await expect(phone.sync.download(attachment.id)).rejects.toThrow("does not match");
   });
 
   test("changing the passphrase rewraps the key; the recovery key sets a new one", async () => {

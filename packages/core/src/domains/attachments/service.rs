@@ -121,6 +121,13 @@ impl AttachmentService {
         if size > attachment.limit() {
             return Err(too_large());
         }
+        if attachment.sha256.is_none() && !blob::is_sealed(&bytes) {
+            // An encrypted record's file must be encrypted too: never store plaintext next to it.
+            return Err(DomainError::new(
+                "The file of an encrypted attachment must be encrypted. Update the app and upload it again.",
+                CHECKSUM_MISMATCH,
+            ));
+        }
         let sha256 = hex(&Sha256::digest(&bytes));
         if size != attachment.size {
             return Err(DomainError::new(

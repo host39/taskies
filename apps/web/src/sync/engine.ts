@@ -72,6 +72,12 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Hex SHA-256 of a file. */
+async function digest(bytes: ArrayBuffer): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** The secret store id of an account's cached data key (`docs/e2ee.md`). */
 export function keyId(account: string): string {
   return `e2ee:${account}`;
@@ -398,11 +404,16 @@ export class Sync {
   async download(id: string): Promise<ArrayBuffer | undefined> {
     for (const account of this.state.accounts) {
       const files = this.adapters[account.kind]?.files;
-      if (!files || !this.attachments(account.id).has(id)) continue;
+      const attachment = files ? this.attachments(account.id).get(id) : undefined;
+      if (!files || !attachment) continue;
       const key = this.fileKey(account);
       if (key === null) throw new SyncError(LOCKED.message ?? "", "locked");
       const secret = this.secrets.get(account.id);
       const bytes = await files.download({ account, secret, key, id });
+      if (key && (await digest(bytes)) !== attachment.sha256.toLowerCase()) {
+        // The encrypted record says what the file is; the decrypted bytes must match it.
+        throw new SyncError("The file does not match its attachment: it was changed.", "error");
+      }
       await this.workspace.saveBlob(id, bytes);
       await this.markUploaded([{ id: blobKey(account.id, id), seq: 1 }]);
       return bytes;
