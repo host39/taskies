@@ -16,7 +16,7 @@ import { useSyncState } from "@web/sync/hooks";
 import { colorHex } from "@web/views/colors";
 import { dragId } from "@web/views/drag";
 import { useWorkspace } from "@web/workspace/hooks";
-import { type FormEvent, useState } from "react";
+import { type CSSProperties, type FormEvent, useState } from "react";
 import {
   LuChevronDown,
   LuCloud,
@@ -77,7 +77,8 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
     await run(() => workspace.deleteProject(project.id));
   };
 
-  const indent = { paddingLeft: 8 + depth * INDENT };
+  // The nesting depth sets the left padding (`.project-indent` in main.css); phones start wider.
+  const indent = { "--indent": `${depth * INDENT}px` } as CSSProperties;
 
   return (
     <li
@@ -124,7 +125,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
             to={projectPath(project.id)}
             style={indent}
             className={({ isActive }) =>
-              `nav-item ${subprojects ? "pr-16" : "pr-9"} ${target ? "bg-active ring-2 ring-accent ring-inset" : isActive ? "bg-active font-semibold text-accent-text" : "text-fg"}`
+              `nav-item project-indent ${subprojects ? "pr-16" : "pr-9"} ${target ? "bg-active ring-2 ring-accent ring-inset" : isActive ? "bg-active font-semibold text-accent-text" : "text-fg"}`
             }
           >
             <span
@@ -138,7 +139,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
             </span>
             <span className="flex-1 truncate">{project.name}</span>
             {count > 0 && (
-              <span className="text-xs text-muted">
+              <span className="nav-count">
                 <span className="sr-only">, open tasks: </span>
                 {count}
               </span>
@@ -147,7 +148,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
           {subprojects > 0 && (
             <button
               type="button"
-              className="icon-button absolute top-0.5 right-8 size-7"
+              className="icon-button absolute top-0.5 right-8 size-7 max-md:top-1/2 max-md:right-11 max-md:-translate-y-1/2"
               aria-expanded={!collapsed}
               aria-label={`${collapsed ? "Show" : "Hide"} sub-projects of ${project.name}`}
               onClick={() => toggleCollapsed(`project:${project.id}`)}
@@ -159,7 +160,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
               />
             </button>
           )}
-          <div className="absolute top-0.5 right-0.5">
+          <div className="absolute top-0.5 right-0.5 max-md:top-1/2 max-md:right-2 max-md:-translate-y-1/2">
             <Menu
               label={`Options for ${project.name}`}
               className="md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:aria-expanded:opacity-100"

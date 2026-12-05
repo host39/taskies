@@ -204,7 +204,7 @@ export function Shell({ notices }: { notices: Notices }) {
           )}
           <aside
             id="sidebar"
-            className={`fixed inset-y-0 left-0 z-40 w-[min(20rem,88vw)] bg-canvas max-md:rounded-r-3xl max-md:shadow-2xl md:w-72 md:border-r md:border-line md:bg-sidebar transition-transform duration-200 md:static md:z-auto md:transition-[margin] ${
+            className={`drawer fixed inset-y-0 left-0 z-40 w-[min(22rem,92vw)] max-md:rounded-r-3xl max-md:shadow-2xl md:w-72 md:border-r md:border-line md:bg-sidebar transition-transform duration-200 md:static md:z-auto md:transition-[margin] ${
               sidebar ? "translate-x-0" : "-translate-x-full md:translate-x-0 md:-ml-72"
             }`}
             inert={!sidebar}

@@ -74,13 +74,13 @@ export function LabelItem({ label, count }: LabelItemProps) {
             <LuTag aria-hidden size={16} style={{ color: colorHex(label.color) }} />
             <span className="flex-1 truncate">{label.name}</span>
             {count > 0 && (
-              <span className="text-xs text-muted">
+              <span className="nav-count">
                 <span className="sr-only">, open tasks: </span>
                 {count}
               </span>
             )}
           </NavLink>
-          <div className="absolute top-0.5 right-0.5">
+          <div className="absolute top-0.5 right-0.5 max-md:top-1/2 max-md:right-2 max-md:-translate-y-1/2">
             <Menu
               label={`Options for label ${label.name}`}
               className="md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:aria-expanded:opacity-100"
