@@ -2,6 +2,8 @@
 //! with the SQLite store, the tray, and outbound HTTP for sync servers that send no CORS headers.
 
 mod commands;
+#[cfg(desktop)]
+mod mcp;
 mod notify;
 mod store;
 mod tray;
@@ -33,7 +35,17 @@ fn private(folder: &std::path::Path) -> std::io::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // `taskies --mcp`: the stdio bridge for AI apps, before anything writes to stdout.
+    #[cfg(desktop)]
+    if std::env::args().any(|arg| arg == "--mcp") {
+        if let Err(error) = mcp::bridge() {
+            tracing::error!(error = %error, "native.mcp.bridge.failed");
+            std::process::exit(1);
+        }
+        return;
+    }
     tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
@@ -65,6 +77,8 @@ pub fn run() {
             tracing::info!(folder = %folder.display(), "native.store.opened");
             app.manage(store);
             #[cfg(desktop)]
+            app.manage(mcp::Server::default());
+            #[cfg(desktop)]
             {
                 tray::create(app.handle())?;
                 // The window starts hidden (`tauri.conf.json`), so start on login never flashes it.
@@ -88,6 +102,12 @@ pub fn run() {
             notify::notify,
             #[cfg(desktop)]
             tray::tray_timer,
+            #[cfg(desktop)]
+            mcp::mcp_start,
+            #[cfg(desktop)]
+            mcp::mcp_stop,
+            #[cfg(desktop)]
+            mcp::mcp_reply,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

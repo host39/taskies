@@ -3269,6 +3269,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "taskies-tools-wasm"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
+ "taskies-tools",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "taskies-wasm"
 version = "0.0.0"
 dependencies = [

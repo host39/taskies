@@ -872,6 +872,28 @@ export class Workspace {
     await this.commit("Backup imported", change);
   }
 
+  // AI apps (desktop MCP, `docs/mcp.md`)
+
+  /**
+   * Stores the writes of the MCP tools as one undoable step, synced like any edit. A write
+   * with `null` data deletes the record; kinds the workspace does not hold are left out.
+   */
+  async applyTools(
+    label: string,
+    puts: { kind: string; id: string; data: unknown }[]
+  ): Promise<void> {
+    const change: Record<string, { put: unknown[]; delete: string[] }> = {};
+    for (const put of puts) {
+      if (!(KINDS as string[]).includes(put.kind)) continue;
+      const rows = change[put.kind] ?? { put: [], delete: [] };
+      change[put.kind] = rows;
+      if (put.data === null || put.data === undefined) rows.delete.push(put.id);
+      else rows.put.push(put.data);
+    }
+    if (isEmpty(change as Change)) return;
+    await this.commit(label, change as Change);
+  }
+
   // Undo and messages
 
   /** Takes back the latest action. */

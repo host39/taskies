@@ -9,6 +9,7 @@
     "./backup": "./ts/backup.ts",
     "./caldav": "./ts/caldav.ts",
     "./crypto": "./ts/crypto.ts",
+    "./tools": "./ts/tools.ts",
     "./pkg/*": "./pkg/*"
   },
   "imports": {

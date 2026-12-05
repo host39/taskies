@@ -6,6 +6,7 @@ members = [
   "packages/wasm/backup",
   "packages/wasm/caldav",
   "packages/wasm/crypto",
+  "packages/wasm/tools",
 ]
 # The Tauri apps are their own workspace (`apps/native/README.md`).
 exclude = ["apps/native/src-tauri"]

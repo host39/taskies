@@ -1,0 +1,21 @@
+[package]
+name = "taskies-tools-wasm"
+description = "WebAssembly bindings to the Taskies MCP tools, a separate module the desktop app loads for its MCP server."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { workspace = true }
+serde-wasm-bindgen = { workspace = true }
+serde_json = { workspace = true }
+taskies-tools = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+[lints]
+workspace = true

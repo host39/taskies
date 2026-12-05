@@ -1,6 +1,6 @@
 # MCP
 
-Issue #13. The Taskies API serves a remote MCP endpoint, so an AI client such as Claude can read and manage a user's tasks. This is the server part: the desktop MCP (for data the server cannot see) and OAuth come later.
+Issue #13. The Taskies API serves a remote MCP endpoint, so an AI client such as Claude can read and manage a user's tasks. The desktop app serves the same tools for data the server cannot see ("Desktop" below); OAuth comes later.
 
 ## Endpoint
 
@@ -91,6 +91,20 @@ Rules the tools follow:
 - **Recurring tasks.** `complete_task` moves a repeating task to its next date and keeps it open; it is never deleted, copied or crossed out ([recurrence](./recurrence.md)). Repeats after completion count from the day in the caller's `utcOffsetMinutes`.
 - **Conflicts.** Writes use the `seq` read a moment earlier as `base`; if a device changed the record in between, the later change wins as in [sync](./sync.md).
 
+## Desktop
+
+The Linux desktop app (`apps/native`) serves the same tools to AI apps on the same computer, against the records on the device: local-only projects, CalDAV accounts, and accounts with end-to-end encryption on (the app holds them decrypted). It is off until the person turns on **Settings > AI apps**; the choice is kept on that device only.
+
+- **Server.** `apps/native/src-tauri/src/mcp.rs` listens on `127.0.0.1` at a random port with a random 32 byte token, and writes both to `mcp.json` in the app's data folder (`~/.local/share/app.taskies/`, mode 0600). It takes only `POST /mcp` with `Authorization: Bearer <token>`, refuses any request with an `Origin` header (so web pages cannot reach it) and any `Host` other than `127.0.0.1` or `localhost`, and compares the token in constant time. Turning AI apps off stops the server and removes the file.
+- **Stdio bridge.** Most clients start a command: `taskies-native --mcp` reads `mcp.json` and relays JSON-RPC lines from stdin to the running app. Settings shows the client configuration with the path of the installed binary (the AppImage file for AppImages); Taskies must be running.
+- **Tools.** Each request goes to the web view as an `mcp-request` event. The web app (`apps/web/src/mcp.ts`) runs `taskies-tools` as WebAssembly (`@taskies/wasm/tools`, a module of its own), stores the writes as one undoable step labelled "Changed by an AI app" that syncs like any edit, and answers with the `mcp_reply` command. A request waits at most 60 seconds.
+
+Claude Desktop configuration, as Settings shows it:
+
+```json
+{ "mcpServers": { "taskies": { "command": "/usr/bin/taskies-native", "args": ["--mcp"] } } }
+```
+
 ## Not Yet
 
-Sections, projects and labels cannot be created or changed, and reminders, time entries and saved filters have no tools. Resources (today, upcoming), scopes (read-only tokens), a confirmation setting for deletes and an action log from the issue are still open. Accounts with end-to-end encryption on ([e2ee.md](./e2ee.md)) cannot be read by this endpoint, by design: every tool answers "Your data is end-to-end encrypted, so the server cannot read it."
+Sections, projects and labels cannot be created or changed, and reminders, time entries and saved filters have no tools. Resources (today, upcoming), scopes (read-only tokens), a confirmation setting for deletes and an action log from the issue are still open. Accounts with end-to-end encryption on ([e2ee.md](./e2ee.md)) cannot be read by the server endpoint, by design (use the desktop app's AI apps setting): every tool answers "Your data is end-to-end encrypted, so the server cannot read it."
