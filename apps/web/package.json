@@ -22,6 +22,7 @@
     "@taskies/contracts": "workspace:*",
     "@taskies/wasm": "workspace:*",
     "idb": "^8.0.4",
+    "oauth4webapi": "^3.8.9",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-icons": "^5.7.0",

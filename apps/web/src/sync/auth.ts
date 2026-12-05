@@ -1,4 +1,5 @@
-// Sign-in to a Taskies server (rsauth password sign-in, mounted at `/api/auth`). The schemas
+// Sign-in to a Taskies server (rsauth, mounted at `/api/auth`): passwords, OpenID Connect (the
+// ID token exchange; the browser flow is in `@web/sync/oidc`) and email codes and links. The schemas
 // mirror the parts of `@rsauth/contracts` (rsauth `docs/integration.md`, section 10) the app
 // reads; the package itself is not a dependency yet, so these are kept to what is used and
 // lenient about fields a newer server may add.
@@ -11,6 +12,15 @@ const userSchema = z.object({
   id: z.string(),
   username: z.string(),
   displayName: z.string(),
+  /** The account waits for an administrator's approval (OpenID Connect and email sign-up). */
+  pending: z.boolean().default(false),
+});
+
+/** The OpenID Connect provider a server signs in with (`AUTH_OIDC_*`). */
+const providerSchema = z.object({
+  name: z.string(),
+  issuer: z.string(),
+  clientId: z.string(),
 });
 
 const signInSchema = z.object({
@@ -22,11 +32,17 @@ const setupSchema = z.object({
     needsSetup: z.boolean(),
     registrationOpen: z.boolean(),
     methods: z.array(z.string()).default(["password"]),
+    oidc: providerSchema.optional(),
   }),
 });
 
+const startSchema = z.object({ data: z.object({ expiresInSecs: z.number() }) });
+
 export type Setup = z.output<typeof setupSchema>["data"];
 export type SignIn = z.output<typeof signInSchema>["data"];
+export type Provider = z.output<typeof providerSchema>;
+/** A sign-in method a server may offer. */
+export type Method = "password" | "oidc" | "email";
 
 /** A failed auth call, with what a form shows. */
 export class AuthError extends Error {
@@ -120,6 +136,54 @@ export async function register(
   const body = { ...input, setupToken: input.setupToken?.trim() || undefined };
   return (await call(signInSchema, url, apiRoutes.register, { method: "POST", body, fetcher }))
     .data;
+}
+
+/** Exchanges an ID token from the server's OpenID Connect provider for a session, once. */
+export async function oidcSession(
+  url: string,
+  body: { idToken: string; nonce: string },
+  fetcher?: Fetch
+): Promise<SignIn> {
+  return (await call(signInSchema, url, apiRoutes.oidcSession, { method: "POST", body, fetcher }))
+    .data;
+}
+
+/**
+ * Asks the server to mail a sign-in code and link to `email`. It answers alike for every address;
+ * returns how long the code works, in seconds.
+ */
+export async function emailStart(url: string, email: string, fetcher?: Fetch): Promise<number> {
+  const body = { email: email.trim() };
+  return (await call(startSchema, url, apiRoutes.emailStart, { method: "POST", body, fetcher }))
+    .data.expiresInSecs;
+}
+
+/** Redeems the mailed code (with its address) or the link's token for a session. */
+export async function emailVerify(
+  url: string,
+  body: { email: string; code: string } | { token: string },
+  fetcher?: Fetch
+): Promise<SignIn> {
+  const input = "token" in body ? body : { email: body.email.trim(), code: body.code.trim() };
+  return (
+    await call(signInSchema, url, apiRoutes.emailVerify, { method: "POST", body: input, fetcher })
+  ).data;
+}
+
+/**
+ * First run without passwords: with the server's setup token, the account just signed in with
+ * OpenID Connect or email becomes the server's first administrator.
+ */
+export async function claimSetup(
+  url: string,
+  method: "oidc" | "email",
+  token: string,
+  setupToken: string,
+  fetcher?: Fetch
+): Promise<void> {
+  const path = method === "oidc" ? apiRoutes.oidcSetup : apiRoutes.emailSetup;
+  const body = { setupToken: setupToken.trim() };
+  await call(z.unknown(), url, path, { method: "POST", body, token, fetcher });
 }
 
 /** Revokes the session on the server. A server that cannot be reached is ignored. */

@@ -30,7 +30,7 @@ taskies-storage = { path = "packages/storage" }
 
 # Authentication (https://github.com/host39/rsauth): pinned to a commit until the first release
 # tag. Each member enables only the features it uses.
-rsauth = { git = "https://github.com/host39/rsauth", rev = "3d67d5861e27e14366cc8f1e9e2b699c43a8c59c", default-features = false }
+rsauth = { git = "https://github.com/host39/rsauth", rev = "39bd8977ace58e9e2732b9a77e4cc68c842e3d28", default-features = false }
 
 # External crates
 age = { version = "0.13.0", default-features = false }
@@ -52,6 +52,17 @@ hyper-util = { version = "0.1.21", default-features = false }
 js-sys = "0.3.107"
 jiff = { version = "1.1.0", default-features = false, features = ["std", "serde"] }
 lambda_http = "1.3.2"
+# SMTP for email sign-in (the API's rsauth `Mailer`): tokio with rustls on ring and the bundled
+# Mozilla roots, no native-tls.
+lettre = { version = "0.11.25", default-features = false, features = [
+  "builder",
+  "hostname",
+  "pool",
+  "ring",
+  "smtp-transport",
+  "tokio1-rustls",
+  "webpki-roots",
+] }
 # S3 request signing (SigV4 presigned URLs) and response parsing, without IO.
 rusty-s3 = "0.12.0"
 roxmltree = { version = "0.21.2", default-features = false, features = ["std"] }

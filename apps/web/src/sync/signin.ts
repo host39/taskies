@@ -1,0 +1,94 @@
+// What a sign-in that leaves the page (OpenID Connect redirect, email link) needs to finish:
+// the server, and whether it adds a new Taskies account or signs an existing one in again. The
+// flows keep it in the browser's storage until they finish; nothing here is a credential.
+
+import { claimSetup, type SignIn } from "@web/sync/auth";
+import type { Sync } from "@web/sync/engine";
+import { z } from "zod";
+
+/** Where the session goes once signed in: a new account named `name`, or an existing one. */
+export type Intent = { kind: "add"; name: string } | { kind: "again"; account: string };
+
+export const intentSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("add"), name: z.string().max(120) }),
+  z.object({ kind: z.literal("again"), account: z.string().min(1) }),
+]);
+
+/** The part of `Storage` the flows use; a `Map` stands in for it in tests. */
+export type KeyStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/** A storage of the browser, or `null` where there is none (server rendering, tests). */
+export function browserStore(kind: "session" | "local"): KeyStore | null {
+  try {
+    return kind === "session" ? globalThis.sessionStorage : globalThis.localStorage;
+  } catch {
+    // Storage can throw when the browser blocks it.
+    return null;
+  }
+}
+
+/** Reads `key` with `schema`; drops a value that does not parse. */
+export function recall<T extends z.ZodType>(
+  storage: KeyStore,
+  key: string,
+  schema: T
+): z.output<T> | null {
+  const raw = storage.getItem(key);
+  if (raw === null) return null;
+  try {
+    const parsed = schema.safeParse(JSON.parse(raw));
+    if (parsed.success) return parsed.data;
+  } catch {
+    // Not JSON: dropped below.
+  }
+  storage.removeItem(key);
+  return null;
+}
+
+/** What the screens say about a finished sign-in. */
+export type Outcome = { pending: boolean };
+
+/**
+ * Finishes a sign-in: claims first-run setup with `setupToken` when given, then adds the account
+ * or stores the token of the existing one. A pending account (waiting for approval) is kept: it
+ * syncs once an administrator approves it.
+ */
+export async function complete(
+  sync: Sync,
+  input: {
+    server: string;
+    intent: Intent;
+    session: SignIn;
+    method: "password" | "oidc" | "email";
+    setupToken?: string;
+  }
+): Promise<Outcome> {
+  const { server, intent, session, method, setupToken } = input;
+  let pending = session.user.pending;
+  if (setupToken && method !== "password") {
+    await claimSetup(server, method, session.token, setupToken);
+    pending = false;
+  }
+  if (intent.kind === "again") {
+    await sync.setSecret(intent.account, session.token);
+  } else {
+    await sync.addAccount(
+      { kind: "taskies", name: intent.name || host(server), url: server, order: 0 },
+      session.token
+    );
+  }
+  return { pending };
+}
+
+/** The host of a URL, as a default account name. */
+export function host(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+/** What a pending account tells the person. */
+export const PENDING_NOTICE =
+  "Signed in. Your account waits for an administrator of this server to approve it; it syncs once approved.";

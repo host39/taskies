@@ -22,10 +22,12 @@ path = "src/bin/lambda.rs"
 required-features = ["lambda"]
 
 [dependencies]
+async-trait = { workspace = true }
 axum = { workspace = true }
 http-body-util = { workspace = true }
 lambda_http = { workspace = true, optional = true }
-rsauth = { workspace = true, features = ["axum", "postgres"] }
+lettre = { workspace = true }
+rsauth = { workspace = true, features = ["axum", "oidc", "postgres"] }
 taskies-contracts = { workspace = true }
 taskies-core = { workspace = true }
 taskies-database = { workspace = true }
@@ -41,7 +43,7 @@ utoipa-axum = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-rsauth = { workspace = true, features = ["axum", "postgres", "testing"] }
+rsauth = { workspace = true, features = ["axum", "oidc", "postgres", "testing"] }
 taskies-core = { workspace = true, features = ["testing"] }
 tower = { workspace = true, features = ["util"] }
 

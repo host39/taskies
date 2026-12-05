@@ -1,0 +1,96 @@
+import { CenteredPage } from "@web/components/Layout/CenteredPage";
+import { PageTitle } from "@web/components/Layout/PageTitle";
+import path from "@web/routes/path";
+import { useSync } from "@web/sync/hooks";
+import { finishOidc } from "@web/sync/oidc";
+import { browserStore, complete, PENDING_NOTICE } from "@web/sync/signin";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+
+export type Progress =
+  | { step: "working" }
+  | { step: "pending" }
+  | { step: "failed"; message: string };
+
+/**
+ * The redirect URI of OpenID Connect sign-in (`/auth/callback`): checks the provider's answer
+ * against the flow this tab started, trades it for a Taskies session, and goes to the settings.
+ */
+export default function CallbackPage() {
+  const sync = useSync();
+  const navigate = useNavigate();
+  const started = useRef(false);
+  const [progress, setProgress] = useState<Progress>({ step: "working" });
+
+  useEffect(() => {
+    // Runs once, also under StrictMode: the code works once and the flow is removed on use.
+    if (started.current) return;
+    started.current = true;
+    const current = new URL(window.location.href);
+    // The code and state leave the address bar and the history at once.
+    window.history.replaceState(null, "", window.location.pathname);
+    const storage = browserStore("session");
+    if (!sync || !storage) {
+      setProgress({ step: "failed", message: "Sign-in needs this browser's storage." });
+      return;
+    }
+    finishOidc(current, { storage, origin: window.location.origin })
+      .then(async (result) => {
+        const outcome = await complete(sync, { ...result, method: "oidc" });
+        if (outcome.pending) setProgress({ step: "pending" });
+        else navigate(path.settings, { replace: true });
+      })
+      .catch((error: unknown) => {
+        setProgress({
+          step: "failed",
+          message: error instanceof Error ? error.message : "Sign-in failed. Start again.",
+        });
+      });
+  }, [sync, navigate]);
+
+  return <CallbackView progress={progress} />;
+}
+
+export function CallbackView({ progress }: { progress: Progress }) {
+  return (
+    <AuthPanel title="Signing In">
+      {progress.step === "working" && (
+        <p role="status" className="text-sm">
+          Finishing sign-in...
+        </p>
+      )}
+      {progress.step === "pending" && (
+        <p role="status" className="text-sm">
+          {PENDING_NOTICE}
+        </p>
+      )}
+      {progress.step === "failed" && (
+        <p role="alert" className="text-sm text-overdue">
+          {progress.message}
+        </p>
+      )}
+      {progress.step !== "working" && (
+        <Link to={path.settings} className="primary-button inline-block">
+          Go to settings
+        </Link>
+      )}
+    </AuthPanel>
+  );
+}
+
+/**
+ * The frame of the sign-in pages: no sidebar, and no `Referer` header for anything the page
+ * loads or links to, since the address may have held a code or token.
+ */
+export function AuthPanel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <CenteredPage>
+      <PageTitle page={title} />
+      <meta name="referrer" content="no-referrer" />
+      <div className="settings-card space-y-4 text-left">
+        <h1 className="text-lg font-semibold">Taskies</h1>
+        {children}
+      </div>
+    </CenteredPage>
+  );
+}

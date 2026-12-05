@@ -1,9 +1,11 @@
 //! API configuration parsed from environment variables. See `docs/env.md`. The `AUTH_*`
 //! variables are rsauth's, parsed by `rsauth::AuthConfig` in the composition root.
 
+use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use lettre::message::Mailbox;
 use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, Env, EnvError, EnvParser};
 use taskies_storage::S3Config;
@@ -18,6 +20,38 @@ pub struct AppConfig {
     pub cors_allowed_origins: Vec<String>,
     pub db: DbConfig,
     pub attachments: AttachmentConfig,
+    /// How email sign-in's mail goes out (`SMTP_*`).
+    pub mail: MailConfig,
+}
+
+/// How the API sends the mail of email sign-in (`docs/env.md`, "Mail").
+#[derive(Clone, Eq, PartialEq)]
+pub enum MailConfig {
+    /// No mailer: email sign-in cannot be turned on (rsauth refuses to start with `email` in
+    /// `AUTH_METHODS`). Outside `local` without `SMTP_URL`.
+    Off,
+    /// `local` without `SMTP_URL`: nothing is sent, the log says that a message would have been.
+    /// `messages` (`SMTP_LOG_MESSAGES=true`) also logs its code and link, for development.
+    Log { messages: bool },
+    /// An SMTP server (`SMTP_URL`, credentials in the URL) and the sender (`SMTP_FROM`).
+    Smtp { url: String, from: String },
+}
+
+impl fmt::Debug for MailConfig {
+    // The URL carries the SMTP password: never print it.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Off => formatter.write_str("Off"),
+            Self::Log { messages } => formatter
+                .debug_struct("Log")
+                .field("messages", messages)
+                .finish(),
+            Self::Smtp { from, .. } => formatter
+                .debug_struct("Smtp")
+                .field("from", from)
+                .finish_non_exhaustive(),
+        }
+    }
 }
 
 /// Where attachment files live and how much each user may store (`docs/env.md`,
@@ -71,6 +105,7 @@ impl AppConfig {
         let storage = storage(&mut parser, defaults.storage);
         let quota_mb = parser.parse_or::<u64>("ATTACHMENTS_QUOTA_MB", defaults.quota / MIB);
         let grace_hours = parser.parse_or::<u64>("ATTACHMENTS_GRACE_HOURS", 24);
+        let mail = mail(&mut parser, environment);
 
         if port == 0 {
             parser.reject("PORT");
@@ -95,6 +130,7 @@ impl AppConfig {
                 quota: quota_mb.saturating_mul(MIB),
                 grace: Duration::from_secs(grace_hours.saturating_mul(60 * 60)),
             },
+            mail,
         })
     }
 }
@@ -131,6 +167,47 @@ fn storage(parser: &mut EnvParser<'_>, default: StorageConfig) -> StorageConfig 
             default
         }
     }
+}
+
+/// `SMTP_URL`, `SMTP_FROM`, and `SMTP_LOG_MESSAGES`. Outside `local` the connection must be
+/// encrypted (`smtps://`, or `smtp://` with `tls=required`), and messages are never logged.
+fn mail(parser: &mut EnvParser<'_>, environment: Environment) -> MailConfig {
+    let log = parser.parse_or("SMTP_LOG_MESSAGES", false);
+    let Some(url) = parser.optional("SMTP_URL") else {
+        if log && !environment.is_local() {
+            parser.reject("SMTP_LOG_MESSAGES");
+        }
+        return if environment.is_local() {
+            MailConfig::Log { messages: log }
+        } else {
+            MailConfig::Off
+        };
+    };
+    if log {
+        parser.reject("SMTP_LOG_MESSAGES");
+    }
+    if !smtp_url(&url, environment) {
+        parser.reject("SMTP_URL");
+    }
+    let from = parser.required("SMTP_FROM");
+    if !from.is_empty() && from.parse::<Mailbox>().is_err() {
+        parser.reject("SMTP_FROM");
+    }
+    MailConfig::Smtp { url, from }
+}
+
+/// Whether `url` names an SMTP server the API may send through: `smtps://`, or `smtp://` with
+/// `tls=required`; plain `smtp://` only in `local` (a local catcher such as Mailpit).
+fn smtp_url(url: &str, environment: Environment) -> bool {
+    if let Some(rest) = url.strip_prefix("smtps://") {
+        return !rest.is_empty();
+    }
+    let Some(rest) = url.strip_prefix("smtp://") else {
+        return false;
+    };
+    let query = rest.split_once('?').map_or("", |(_, query)| query);
+    let required = query.split('&').any(|pair| pair == "tls=required");
+    !rest.is_empty() && (required || environment.is_local())
 }
 
 fn comma_list(value: &str) -> Vec<String> {
@@ -276,6 +353,102 @@ mod tests {
         ]))
         .expect_err("invalid");
         assert_eq!(error.fields, vec!["ENVIRONMENT", "PORT", "LOG_LEVEL"]);
+    }
+
+    #[test]
+    fn logs_mail_locally_without_smtp() {
+        let config = AppConfig::parse(&env(&[("ENVIRONMENT", "local")])).expect("valid");
+        assert_eq!(config.mail, MailConfig::Log { messages: false });
+        let config = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("SMTP_LOG_MESSAGES", "true"),
+        ]))
+        .expect("valid");
+        assert_eq!(config.mail, MailConfig::Log { messages: true });
+        let config = AppConfig::parse(&env(&[("ENVIRONMENT", "production")])).expect("valid");
+        assert_eq!(config.mail, MailConfig::Off);
+    }
+
+    #[test]
+    fn never_logs_messages_outside_local() {
+        let error = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "production"),
+            ("SMTP_LOG_MESSAGES", "true"),
+        ]))
+        .expect_err("invalid");
+        assert_eq!(error.fields, vec!["SMTP_LOG_MESSAGES"]);
+        let error = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("SMTP_LOG_MESSAGES", "true"),
+            ("SMTP_URL", "smtp://localhost:1025"),
+            ("SMTP_FROM", "Taskies <taskies@example.com>"),
+        ]))
+        .expect_err("invalid");
+        assert_eq!(error.fields, vec!["SMTP_LOG_MESSAGES"]);
+    }
+
+    #[test]
+    fn reads_smtp_settings() {
+        let config = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "production"),
+            ("SMTP_URL", "smtps://user:secret@mail.example.com"),
+            ("SMTP_FROM", "Taskies <taskies@example.com>"),
+        ]))
+        .expect("valid");
+        assert_eq!(
+            config.mail,
+            MailConfig::Smtp {
+                url: "smtps://user:secret@mail.example.com".to_owned(),
+                from: "Taskies <taskies@example.com>".to_owned(),
+            }
+        );
+        assert!(!format!("{:?}", config.mail).contains("secret"));
+        let starttls = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "staging"),
+            (
+                "SMTP_URL",
+                "smtp://user:secret@mail.example.com:587?tls=required",
+            ),
+            ("SMTP_FROM", "taskies@example.com"),
+        ]));
+        assert!(starttls.is_ok());
+        let local = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("SMTP_URL", "smtp://localhost:1025"),
+            ("SMTP_FROM", "taskies@example.com"),
+        ]));
+        assert!(local.is_ok());
+    }
+
+    #[test]
+    fn rejects_unencrypted_smtp() {
+        for url in [
+            "smtp://mail.example.com:25",
+            "smtp://mail.example.com:587?tls=opportunistic",
+            "http://mail.example.com",
+            "smtps://",
+        ] {
+            let error = AppConfig::parse(&env(&[
+                ("ENVIRONMENT", "production"),
+                ("SMTP_URL", url),
+                ("SMTP_FROM", "taskies@example.com"),
+            ]))
+            .expect_err(url);
+            assert_eq!(error.fields, vec!["SMTP_URL"], "{url}");
+        }
+        let error = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "production"),
+            ("SMTP_URL", "smtps://mail.example.com"),
+            ("SMTP_FROM", "not an address"),
+        ]))
+        .expect_err("invalid");
+        assert_eq!(error.fields, vec!["SMTP_FROM"]);
+        let error = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "production"),
+            ("SMTP_URL", "smtps://mail.example.com"),
+        ]))
+        .expect_err("invalid");
+        assert_eq!(error.fields, vec!["SMTP_FROM"]);
     }
 
     #[test]

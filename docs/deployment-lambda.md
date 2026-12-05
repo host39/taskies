@@ -33,8 +33,9 @@ Use the same variables as the local API. See [env.md](./env.md).
 | `DB_*` | Point at your RDS / Aurora / external Postgres; set `DB_SSL_ROOT_CERT` to the provider's CA bundle when it is not in the Mozilla roots |
 | `LOG_LEVEL` | Use `info` or `warn` in production; logs are JSON |
 | `ATTACHMENTS_STORAGE=s3`, `S3_*` | Lambda has no lasting disk, so attachment files need a bucket ([env.md](./env.md#attachments)). Use an IAM user's access keys for the bucket: the role's session credentials are not read yet. The hourly cleanup runs only in the `server` binary, so files of deleted attachments stay in the bucket; an S3 lifecycle rule cannot tell them apart, so run a `server` now and then or accept the leftovers |
+| `AUTH_METHODS` with `email` | The mail goes out after `POST /api/auth/email/start` has answered, and Lambda may freeze the instance before it is sent; prefer the `server` binary for email sign-in. Codes and links work across instances; an OpenID Connect ID token is refused a second time only on the instance that exchanged it |
 
-Inject `S3_SECRET_ACCESS_KEY` the same way as `DB_PASSWORD`.
+Inject `S3_SECRET_ACCESS_KEY` and `SMTP_URL` the same way as `DB_PASSWORD`.
 
 Inject `DB_PASSWORD` from Secrets Manager or SSM through your deploy tooling; the template does not read AWS secret stores itself.
 

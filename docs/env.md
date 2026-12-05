@@ -79,25 +79,93 @@ Both read the `DB_*` variables above, plus:
 
 ## Authentication
 
-Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords. Its routes are mounted at `/api/auth` (and `/api/admin` for administrators); every `/api/v1` route needs `Authorization: Bearer <token>` from `POST /api/auth/login` or `POST /api/auth/register`. rsauth reads these variables (blank counts as unset):
+Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Connect (for example Authelia), and email codes and links, as `AUTH_METHODS` picks. Its routes are mounted at `/api/auth` (and `/api/admin` for administrators); every `/api/v1` route needs `Authorization: Bearer <token>`, the session token any of the methods returns. rsauth reads these variables (blank counts as unset):
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `AUTH_METHODS` | `password` | Enabled sign-in methods; Taskies uses `password` |
-| `AUTH_REGISTRATION_OPEN` | `false` | Allow sign-ups after the first (administrator) account. The local sample sets `true` |
-| `AUTH_SETUP_TOKEN` | random, logged once at startup (`rsauth.setup.token-issued`) | Token the first registration needs (16 or more characters). Set it when several instances run |
+| `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email` (for example `password,oidc,email`). The web app shows the ones `GET /api/auth/setup` reports |
+| `AUTH_REGISTRATION_OPEN` | `false` | Allow password sign-ups after the first (administrator) account. The local sample sets `true` |
+| `AUTH_SETUP_TOKEN` | random, logged once at startup (`rsauth.setup.token-issued`) | Token that makes the first account the administrator (16 or more characters). Set it when several instances run |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime |
 | `AUTH_TRUSTED_PROXIES` | empty | IPs or CIDRs whose `X-Forwarded-For` is trusted; list the reverse proxy, or every client shares its address in the per-IP limits |
 | `AUTH_LOCKOUT_THRESHOLD` | `5` | Wrong passwords in a row before the account locks |
 | `AUTH_LOCKOUT_MINUTES` | `15` | First lockout length (doubles each time) |
 | `AUTH_LOCKOUT_MAX_MINUTES` | `1440` | Longest lockout |
-| `AUTH_IP_FAILURE_LIMIT` | `30` | Failed logins per client IP per 15 minutes |
+| `AUTH_IP_FAILURE_LIMIT` | `30` | Failed sign-ins (passwords and email codes) per client IP per 15 minutes |
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP per minute to the public auth routes |
 
 The API checks the `auth` schema at startup, so it needs a reachable, migrated database (`make migrate` runs rsauth's migrations before Taskies' own).
 
-Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc`, `/ui`, and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/register`, `POST /api/auth/login`).
+Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc`, `/ui`, and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`), each only while its method is on.
+
+New OpenID Connect and email accounts wait for an administrator's approval by default (`pending`): they can sign in, and the web app keeps their session, but sync answers `403` until an administrator approves them (`POST /api/admin/users/{id}/approve`). On a first run without passwords, the web app asks for the setup token and, after the person signs in with the provider or an email code, calls `POST /api/auth/oidc/setup` or `/api/auth/email/setup`, which makes that account the approved administrator.
+
+### OpenID Connect
+
+Add `oidc` to `AUTH_METHODS`. The web app runs the authorization code flow with PKCE (`S256`) against the provider in the browser and trades the ID token once for a Taskies session at `POST /api/auth/oidc/session`; the provider's tokens never reach the API otherwise.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AUTH_OIDC_ISSUER` | required | The provider's issuer URL, exactly as its discovery document states it (`https`); changing it later gives everyone new accounts |
+| `AUTH_OIDC_CLIENT_ID` | required | The client id registered at the provider |
+| `AUTH_OIDC_NAME` | `OpenID Connect` | Shown on the button: "Sign in with Authelia" |
+| `AUTH_OIDC_ALGORITHMS` | `RS256,ES256` | Accepted ID token signature algorithms |
+| `AUTH_OIDC_CLOCK_SKEW_SECS` | `60` | Allowed clock difference |
+| `AUTH_OIDC_KEYS_URL` | empty | Only for providers whose keys live on another origin than the issuer |
+| `AUTH_OIDC_NEW_ACCOUNTS` | `pending` | `pending`: a first sign-in creates an account that waits for approval; `active`: usable at once |
+
+The API fetches the provider's discovery document and keys over HTTPS (it honours `HTTPS_PROXY`). Register a **public** client (no secret) whose redirect URI is the web app's `/auth/callback`, for example in Authelia's configuration (check the keys against your Authelia version):
+
+```yaml
+identity_providers:
+  oidc:
+    cors:
+      # The browser redeems the code itself, from the web app's origin.
+      endpoints: ['token']
+      allowed_origins_from_client_redirect_uris: true
+    clients:
+      - client_id: 'taskies'
+        client_name: 'Taskies'
+        public: true
+        token_endpoint_auth_method: 'none'
+        authorization_policy: 'two_factor'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        redirect_uris:
+          - 'https://tasks.example.com/auth/callback'
+        scopes: ['openid', 'profile', 'email']
+        response_types: ['code']
+        grant_types: ['authorization_code']
+        id_token_signed_response_alg: 'RS256'
+```
+
+With `AUTH_OIDC_ISSUER=https://auth.example.com`, `AUTH_OIDC_CLIENT_ID=taskies`, and `AUTH_OIDC_NAME=Authelia`. List one redirect URI per origin the web app is served from (`http://localhost:4000/auth/callback` for development). Who may sign in is decided at Authelia (`authorization_policy`, access control rules) and by `AUTH_OIDC_NEW_ACCOUNTS`. Revoking someone at Authelia does not end their Taskies sessions: disable the account in Taskies too. The Tauri apps cannot use this browser redirect yet.
+
+### Email
+
+Add `email` to `AUTH_METHODS` and configure a mailer ([Mail](#mail)); without one the API refuses to start. The server mails one challenge: a code (`ABCD-EFGH`) typed into the tab that asked, and a link that opens the web app's `/auth/email` page, which signs in only after "Continue signing in" is pressed (mail scanners open links first). The link page works in the browser that asked for the mail; elsewhere, type the code.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AUTH_EMAIL_LINK_URL` | required | The web app's link page: `https://<web app>/auth/email` (`http://localhost:4000/auth/email` in development). rsauth appends `#token=...` as a fragment, which never reaches a server |
+| `AUTH_EMAIL_PRODUCT_NAME` | empty | Named in the mails, for example `Taskies` |
+| `AUTH_EMAIL_NEW_ACCOUNTS` | `off` | `off`: only addresses that an account confirmed get mail; `pending`: a first sign-in creates an account that waits for approval; `open`: an active account |
+| `AUTH_EMAIL_TTL_MINUTES` | `15` | How long a code and its link work (1 to 60) |
+| `AUTH_EMAIL_PER_HOUR` | `5` | Mails per address per hour |
+| `AUTH_EMAIL_IP_PER_HOUR` | `30` | Requests for a mail per client IP per hour |
+
+### Mail
+
+The API sends email sign-in's mail itself (crate `lettre`, over rustls on ring):
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `SMTP_URL` | With `email` outside `local` | none | The SMTP server, credentials in the URL: `smtps://user:password@mail.example.com` (TLS, port 465) or `smtp://user:password@mail.example.com:587?tls=required` (STARTTLS). Other `smtp://` URLs only in `local` (a catcher such as Mailpit, `smtp://localhost:1025`). Inject it from your secret store; it is never logged |
+| `SMTP_FROM` | With `SMTP_URL` | none | The sender, `Taskies <taskies@example.com>` |
+| `SMTP_LOG_MESSAGES` | No | `false` | `local` without `SMTP_URL` only: also log each mail's code and link (`api.mail.logged-local-only`). Refused anywhere else |
+
+In `local` without `SMTP_URL` nothing is sent: the API logs `api.mail.disabled` at startup and `api.mail.not-sent` with the masked address for each mail, never a code or link unless `SMTP_LOG_MESSAGES=true`. Outside `local` without `SMTP_URL` there is no mailer, so `email` cannot be enabled. A failed delivery is logged as `rsauth.email.delivery-failed`; the person sees the same answer either way.
 
 ## Web (`apps/web/.env.local`)
 

@@ -117,6 +117,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
       <div className="settings-card">
         <TaskiesSignIn
           url={url}
+          intent={{ kind: "add", name: name.trim() }}
           onCancel={onDone}
           onToken={async (token) => {
             await sync?.addAccount(input(), token);

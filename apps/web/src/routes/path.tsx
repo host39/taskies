@@ -13,6 +13,8 @@ const path = {
   all: "/all",
   noDate: "/no-date",
   settings: "/settings",
+  authCallback: "/auth/callback",
+  authEmail: "/auth/email",
   notFound: "*",
 };
 

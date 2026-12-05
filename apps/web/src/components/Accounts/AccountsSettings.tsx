@@ -198,6 +198,7 @@ function AccountRow({ account, status }: { account: Account; status?: AccountSta
             <TaskiesSignIn
               again
               url={account.url}
+              intent={{ kind: "again", account: account.id }}
               onCancel={() => setMode(null)}
               onToken={async (token) => {
                 setMode(null);
