@@ -1,3 +1,5 @@
+import type { ChatState } from "@web/components/Assistant/Chat";
+import { askText } from "@web/components/Assistant/items";
 import { Banner } from "@web/components/Banner/Banner";
 import { DragProvider } from "@web/components/Drag/DragProvider";
 import { FilterEditor } from "@web/components/Filters/FilterEditor";
@@ -57,6 +59,7 @@ export function Shell({ notices }: { notices: Notices }) {
   const todayMatch = useMatch(path.today);
   const labelMatch = useMatch(path.label);
   const calendarMatch = useMatch(path.calendar);
+  const assistantMatch = useMatch(path.assistant);
   const [sidebar, setSidebar] = useState(wide);
   const [taskId, setTaskId] = useState<string | null>(null);
   const reminders = useReminders();
@@ -204,7 +207,7 @@ export function Shell({ notices }: { notices: Notices }) {
             )}
             <main className="min-h-0 flex-1 overflow-y-auto">
               <div
-                className={`page mx-auto w-full px-5 pb-32 md:px-10 ${calendarMatch ? "max-w-[1200px]" : "max-w-[800px]"}`}
+                className={`page mx-auto w-full px-5 md:px-10 ${calendarMatch ? "max-w-[1200px]" : "max-w-[800px]"} ${assistantMatch ? "h-full" : "pb-32"}`}
               >
                 <Outlet />
               </div>
@@ -212,7 +215,14 @@ export function Shell({ notices }: { notices: Notices }) {
           </div>
         </div>
       </DragProvider>
-      <TaskDetail taskId={taskId} onClose={() => setTaskId(null)} />
+      <TaskDetail
+        taskId={taskId}
+        onClose={() => setTaskId(null)}
+        onAsk={(task) => {
+          setTaskId(null);
+          navigate(path.assistant, { state: { draft: askText(task) } satisfies ChatState });
+        }}
+      />
       <QuickAddDialog defaults={adding} onClose={() => setAdding(null)} />
       <ShortcutsDialog open={help} onClose={() => setHelp(false)} />
       <FilterEditor draft={filterDraft} onClose={() => setFilterDraft(null)} />

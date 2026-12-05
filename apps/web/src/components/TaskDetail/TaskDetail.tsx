@@ -15,19 +15,28 @@ import { startsLater } from "@web/views/start";
 import { progress } from "@web/views/tree";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useRef, useState } from "react";
-import { LuCalendarCheck2, LuCornerLeftUp, LuPlus, LuTrash2, LuX } from "react-icons/lu";
+import {
+  LuCalendarCheck2,
+  LuCornerLeftUp,
+  LuPlus,
+  LuSparkles,
+  LuTrash2,
+  LuX,
+} from "react-icons/lu";
 
 type TaskDetailProps = {
   /** The open task's id, or `null` when the panel is closed. */
   taskId: string | null;
   onClose: () => void;
+  /** Opens the AI helper about the task; no button without it. */
+  onAsk?: (task: Task) => void;
 };
 
 /**
  * The task panel: title, priority, labels, notes, due date and time, project and section,
  * subtasks, time, attachments (also by dropping files on the panel), complete, and delete.
  */
-export function TaskDetail({ taskId, onClose }: TaskDetailProps) {
+export function TaskDetail({ taskId, onClose, onAsk }: TaskDetailProps) {
   const { tasks } = useWorkspaceState();
   const task = taskId ? tasks.find((item) => item.id === taskId) : undefined;
 
@@ -38,12 +47,20 @@ export function TaskDetail({ taskId, onClose }: TaskDetailProps) {
       label="Task details"
       className="detail-sheet"
     >
-      {task && <Editor key={task.id} task={task} onClose={onClose} />}
+      {task && <Editor key={task.id} task={task} onClose={onClose} onAsk={onAsk} />}
     </Dialog>
   );
 }
 
-function Editor({ task, onClose }: { task: Task; onClose: () => void }) {
+function Editor({
+  task,
+  onClose,
+  onAsk,
+}: {
+  task: Task;
+  onClose: () => void;
+  onAsk?: (task: Task) => void;
+}) {
   const workspace = useWorkspace();
   const { projects, sections, tasks } = useWorkspaceState();
   const { run, openTask } = useUi();
@@ -85,15 +102,23 @@ function Editor({ task, onClose }: { task: Task; onClose: () => void }) {
     <div className="file-drop flex h-full flex-col" {...drop.props}>
       <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
         <h2 className="text-sm font-semibold text-muted">Task details</h2>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Close task details"
-          onClick={onClose}
-          data-autofocus
-        >
-          <LuX aria-hidden size={18} />
-        </button>
+        <div className="flex items-center gap-1">
+          {onAsk && (
+            <button type="button" className="header-button" onClick={() => onAsk(task)}>
+              <LuSparkles aria-hidden size={13} />
+              Ask AI
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Close task details"
+            onClick={onClose}
+            data-autofocus
+          >
+            <LuX aria-hidden size={18} />
+          </button>
+        </div>
       </div>
       <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
         {parent && (

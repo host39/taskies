@@ -1,5 +1,6 @@
 import "@web/assets/styles/main.css";
 import { type Notices, Shell } from "@web/components/Shell/Shell";
+import AssistantPage from "@web/routes/assistant/page";
 import CallbackPage from "@web/routes/auth/callback";
 import EmailLinkPage from "@web/routes/auth/email";
 import { AllTasksPage, CompletedPage, NoDatePage } from "@web/routes/builtin/page";
@@ -35,6 +36,7 @@ export function AppRouter({ notices }: { notices: Notices }) {
         <Route path={path.noDate} element={<NoDatePage />} />
         <Route path={path.time} element={<TimePage />} />
         <Route path={path.settings} element={<SettingsPage />} />
+        <Route path={path.assistant} element={<AssistantPage />} />
       </Route>
       <Route path={path.authCallback} element={<CallbackPage />} />
       <Route path={path.authEmail} element={<EmailLinkPage />} />
