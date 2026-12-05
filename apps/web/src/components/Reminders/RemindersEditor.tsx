@@ -45,10 +45,10 @@ type EditorProps = {
 export function RemindersEditor({ reminders, mode, onChange }: EditorProps) {
   const id = useId();
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 max-md:gap-4">
       <ReminderList reminders={reminders} onChange={(next) => onChange(next, mode)} />
-      <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor={`${id}-mode`} className="text-sm text-muted">
+      <div className="flex flex-wrap items-center gap-2 max-md:flex-col max-md:items-stretch">
+        <label htmlFor={`${id}-mode`} className="text-sm text-muted max-md:text-base">
           Ring mode
         </label>
         <ModeSelect id={`${id}-mode`} value={mode} onChange={(next) => onChange(reminders, next)} />
@@ -57,7 +57,7 @@ export function RemindersEditor({ reminders, mode, onChange }: EditorProps) {
   );
 }
 
-/** The ring times: fixed ones as checkboxes, "before due" offsets as removable tags. */
+/** The ring times: fixed ones as switch rows, "before due" offsets as rows with a remove button. */
 export function ReminderList({
   reminders,
   onChange,
@@ -66,29 +66,34 @@ export function ReminderList({
   onChange: (next: Reminder[]) => void;
 }) {
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap gap-x-4 gap-y-1">
-        {FIXED.map((item) => (
-          <label key={item.kind} className="inline-flex items-center gap-1.5 text-sm">
-            <input
-              type="checkbox"
-              className="size-4 accent-[var(--accent)]"
-              checked={reminders.some((reminder) => reminder.kind === item.kind)}
-              onChange={() => onChange(toggled(reminders, { kind: item.kind }))}
+    <div className="flex flex-col gap-2 max-md:gap-3">
+      <div className="flex flex-col">
+        {FIXED.map((item) => {
+          const on = reminders.some((reminder) => reminder.kind === item.kind);
+          return (
+            <label key={item.kind} className="switch-row cursor-pointer">
+              {item.label}
+              <input
+                type="checkbox"
+                role="switch"
+                className="pref-switch small-switch"
+                checked={on}
+                aria-checked={on}
+                onChange={() => onChange(toggled(reminders, { kind: item.kind }))}
+              />
+            </label>
+          );
+        })}
+        {reminders
+          .filter((reminder) => reminder.kind === "beforeDue")
+          .map((reminder) => (
+            <BeforeDue
+              key={reminder.minutes}
+              minutes={reminder.minutes}
+              onRemove={() => onChange(toggled(reminders, reminder))}
             />
-            {item.label}
-          </label>
-        ))}
+          ))}
       </div>
-      {reminders
-        .filter((reminder) => reminder.kind === "beforeDue")
-        .map((reminder) => (
-          <BeforeDue
-            key={reminder.minutes}
-            minutes={reminder.minutes}
-            onRemove={() => onChange(toggled(reminders, reminder))}
-          />
-        ))}
       <AddBefore onAdd={(minutes) => onChange(addBefore(reminders, minutes))} />
     </div>
   );
@@ -107,7 +112,7 @@ export function ModeSelect({
   return (
     <select
       id={id}
-      className="chip"
+      className="chip max-md:h-12 max-md:rounded-xl max-md:text-base"
       value={value}
       onChange={(event) => onChange(event.target.value as ReminderMode)}
     >
@@ -123,17 +128,17 @@ export function ModeSelect({
 function BeforeDue({ minutes, onRemove }: { minutes: number; onRemove: () => void }) {
   const text = reminderText({ kind: "beforeDue", minutes });
   return (
-    <span className="inline-flex w-fit items-center gap-1 rounded-md bg-hover py-0.5 pr-1 pl-2 text-xs">
+    <div className="switch-row">
       {text}
       <button
         type="button"
-        className="icon-button size-5"
+        className="icon-button size-7 pointer-coarse:-mr-2 pointer-coarse:size-11"
         aria-label={`Remove reminder ${text}`}
         onClick={onRemove}
       >
-        <LuX aria-hidden size={12} />
+        <LuX aria-hidden size={16} />
       </button>
-    </span>
+    </div>
   );
 }
 
@@ -141,11 +146,11 @@ function AddBefore({ onAdd }: { onAdd: (minutes: number) => void }) {
   const [amount, setAmount] = useState(1);
   const [unit, setUnit] = useState<number>(60);
   return (
-    <span className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2 max-md:grid max-md:grid-cols-[5rem_1fr]">
       <input
         type="number"
         aria-label="Reminder amount"
-        className="chip w-16"
+        className="chip w-16 max-md:h-12 max-md:w-full max-md:rounded-xl max-md:text-base"
         min={1}
         max={999}
         value={amount}
@@ -153,7 +158,7 @@ function AddBefore({ onAdd }: { onAdd: (minutes: number) => void }) {
       />
       <select
         aria-label="Reminder unit"
-        className="chip"
+        className="chip max-md:h-12 max-md:rounded-xl max-md:text-base"
         value={unit}
         onChange={(event) => setUnit(Number(event.target.value))}
       >
@@ -163,10 +168,14 @@ function AddBefore({ onAdd }: { onAdd: (minutes: number) => void }) {
           </option>
         ))}
       </select>
-      <button type="button" className="chip" onClick={() => onAdd(amount * unit)}>
-        <LuPlus aria-hidden size={14} />
+      <button
+        type="button"
+        className="chip max-md:col-span-2 max-md:h-12 max-md:justify-center max-md:rounded-full max-md:text-base max-md:font-semibold max-md:text-accent-text"
+        onClick={() => onAdd(amount * unit)}
+      >
+        <LuPlus aria-hidden size={16} />
         Add reminder
       </button>
-    </span>
+    </div>
   );
 }

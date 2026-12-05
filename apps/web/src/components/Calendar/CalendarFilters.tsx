@@ -8,8 +8,8 @@ import { LuSlidersHorizontal } from "react-icons/lu";
 const PRIORITY_CHOICES = [
   { value: 4, label: "Any priority" },
   { value: 1, label: "Priority 1" },
-  { value: 2, label: "Priority 2 and higher" },
-  { value: 3, label: "Priority 3 and higher" },
+  { value: 2, label: "Priority 2 and up" },
+  { value: 3, label: "Priority 3 and up" },
 ];
 
 type CalendarFiltersProps = {
@@ -62,7 +62,7 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
         </label>
         <select
           id={ids.project}
-          className="text-field py-1.5"
+          className="text-field py-1.5 max-md:h-12 max-md:rounded-xl"
           value={filter.projectId}
           onChange={(event) => set({ projectId: event.target.value })}
         >
@@ -80,7 +80,7 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
         </label>
         <select
           id={ids.label}
-          className="text-field py-1.5"
+          className="text-field py-1.5 max-md:h-12 max-md:rounded-xl"
           value={filter.labelId}
           onChange={(event) => set({ labelId: event.target.value })}
         >
@@ -98,7 +98,7 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
         </label>
         <select
           id={ids.priority}
-          className="text-field py-1.5"
+          className="text-field py-1.5 max-md:h-12 max-md:rounded-xl"
           value={filter.priority}
           onChange={(event) => set({ priority: Number(event.target.value) })}
         >
@@ -109,14 +109,16 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
           ))}
         </select>
       </div>
-      <label className="flex items-center gap-2 text-sm max-md:min-h-12 max-md:gap-3 max-md:text-base">
+      <label className="switch-row cursor-pointer">
+        Show completed
         <input
           type="checkbox"
-          className="size-4 accent-[var(--accent)] max-md:size-5"
+          role="switch"
+          className="pref-switch small-switch"
           checked={filter.completed}
+          aria-checked={filter.completed}
           onChange={(event) => set({ completed: event.target.checked })}
         />
-        Show completed tasks
       </label>
     </div>
   );

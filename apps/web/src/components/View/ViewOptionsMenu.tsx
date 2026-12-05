@@ -10,7 +10,7 @@ type ViewOptionsMenuProps = {
   settings: ViewSettings;
   /** What no sort means in this view ("Manual" in projects, "Default" elsewhere). */
   natural?: string;
-  /** Offers "Show tasks starting later" (Inbox, projects and labels). */
+  /** Offers "Show later tasks": tasks that start later (Inbox, projects and labels). */
   later?: { show: boolean; onChange: (show: boolean) => void };
   /** The view id: views that can be boards offer List or Board and the board's columns. */
   view?: string;
@@ -118,7 +118,7 @@ function Options({
         <select
           id={ids.sort}
           data-autofocus
-          className="text-field py-1"
+          className="text-field py-1 max-md:h-12 max-md:rounded-xl"
           value={first?.key ?? ""}
           onChange={(event) => setSort(0, event.target.value as SortKey | "")}
         >
@@ -135,7 +135,7 @@ function Options({
         </label>
         <select
           id={ids.next}
-          className="text-field py-1"
+          className="text-field py-1 max-md:h-12 max-md:rounded-xl"
           disabled={!first}
           value={second?.key ?? ""}
           onChange={(event) => setSort(1, event.target.value as SortKey | "")}
@@ -155,7 +155,7 @@ function Options({
             </label>
             <select
               id={ids.columns}
-              className="text-field py-1"
+              className="text-field py-1 max-md:h-12 max-md:rounded-xl"
               value={board.columns}
               onChange={(event) =>
                 change({ board: { columns: event.target.value as Columns, collapsed: [] } })
@@ -175,7 +175,7 @@ function Options({
             </label>
             <select
               id={ids.group}
-              className="text-field py-1"
+              className="text-field py-1 max-md:h-12 max-md:rounded-xl"
               value={options.group}
               onChange={(event) => change({ group: event.target.value as GroupBy })}
             >
@@ -189,14 +189,14 @@ function Options({
         )}
         <span />
       </div>
-      <div className="space-y-1 border-t border-line pt-2 max-md:space-y-0">
+      <div className="border-t border-line pt-1">
         <Toggle
-          label="Show completed tasks"
+          label="Show completed"
           checked={options.showCompleted}
           onChange={(showCompleted) => change({ showCompleted })}
         />
         <Toggle
-          label="Nest subtasks under their parents"
+          label="Nest subtasks"
           checked={!options.flat}
           onChange={(nested) => change({ flat: !nested })}
         />
@@ -206,11 +206,7 @@ function Options({
           onChange={(compact) => change({ compact })}
         />
         {later && (
-          <Toggle
-            label="Show tasks starting later"
-            checked={later.show}
-            onChange={later.onChange}
-          />
+          <Toggle label="Show later tasks" checked={later.show} onChange={later.onChange} />
         )}
       </div>
     </div>
@@ -250,12 +246,14 @@ function Toggle({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-1 py-1 text-sm hover:bg-hover max-md:min-h-12 max-md:text-base">
+    <label className="switch-row cursor-pointer rounded-md px-1 hover:bg-hover max-md:hover:bg-transparent">
       {label}
       <input
         type="checkbox"
-        className="size-4 shrink-0 accent-[var(--accent)] max-md:size-5"
+        role="switch"
+        className="pref-switch small-switch"
         checked={checked}
+        aria-checked={checked}
         onChange={(event) => onChange(event.target.checked)}
       />
     </label>

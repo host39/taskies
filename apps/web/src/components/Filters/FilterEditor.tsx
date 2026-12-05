@@ -186,7 +186,7 @@ function Editor({ draft, onClose }: { draft: FilterDraft; onClose: () => void })
           </p>
         )}
       </div>
-      <div className="flex justify-end gap-2 border-t border-line px-5 py-3">
+      <div className="sheet-actions border-t border-line px-5 py-3">
         <button type="button" className="secondary-button" onClick={onClose}>
           Cancel
         </button>
@@ -295,20 +295,24 @@ function NameField({
         />
         {missing && <p className="mt-1 text-xs text-overdue">Give the filter a name</p>}
       </div>
-      <label className="flex items-center gap-2 self-end pb-2 text-sm max-md:min-h-11 max-md:pb-0 max-md:text-base">
+      <label className="switch-row cursor-pointer self-end md:pb-1">
+        <span className="flex items-center gap-2 max-md:gap-3">
+          <LuStar
+            aria-hidden
+            size={16}
+            className={favorite ? "text-[#e6b800]" : "text-muted"}
+            fill={favorite ? "currentColor" : "none"}
+          />
+          Favourite
+        </span>
         <input
           type="checkbox"
-          className="size-4 accent-[var(--accent)]"
+          role="switch"
+          className="pref-switch small-switch"
           checked={favorite}
+          aria-checked={favorite}
           onChange={(event) => onFavorite(event.target.checked)}
         />
-        <LuStar
-          aria-hidden
-          size={14}
-          className={favorite ? "text-[#e6b800]" : "text-muted"}
-          fill={favorite ? "currentColor" : "none"}
-        />
-        Favourite
       </label>
     </div>
   );

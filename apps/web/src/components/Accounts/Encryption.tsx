@@ -296,7 +296,7 @@ function EnableDialog({
             }}
           />
           <Problem text={problem} />
-          <div className="flex justify-end gap-2 pt-1">
+          <div className="sheet-actions pt-1">
             <button type="button" className="secondary-button" onClick={reset}>
               Cancel
             </button>
@@ -341,7 +341,7 @@ function EnableDialog({
             <label htmlFor={savedId}>I saved my recovery key somewhere safe.</label>
           </div>
           <Problem text={problem} />
-          <div className="flex justify-end gap-2 pt-1">
+          <div className="sheet-actions pt-1">
             <button type="button" className="secondary-button" onClick={reset}>
               Cancel
             </button>
@@ -408,7 +408,7 @@ function DisableDialog({
           />
         </div>
         <Problem text={problem} />
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="sheet-actions pt-1">
           <button type="button" className="secondary-button" onClick={onClose}>
             Cancel
           </button>
@@ -470,7 +470,7 @@ function ChangeDialog({
           }}
         />
         <Problem text={problem} />
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="sheet-actions pt-1">
           <button type="button" className="secondary-button" onClick={onClose}>
             Cancel
           </button>

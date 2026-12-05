@@ -171,7 +171,7 @@ export function Calendars({ account }: { account: Account }) {
             The project and its sub-projects stay on this device as local projects, with their
             tasks. The task list and its tasks stay on the server as they are.
           </p>
-          <div className="flex flex-wrap justify-end gap-2 pt-2">
+          <div className="sheet-actions pt-2">
             <button
               type="button"
               className="secondary-button"

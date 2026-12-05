@@ -30,7 +30,7 @@ export function ConfirmDialog({
       <div className="space-y-3 p-5">
         <h2 className="text-base font-bold">{title}</h2>
         <div className="text-sm text-muted">{children}</div>
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="sheet-actions pt-2">
           <button type="button" className="secondary-button" onClick={onCancel} data-autofocus>
             Cancel
           </button>

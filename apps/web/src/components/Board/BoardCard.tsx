@@ -63,13 +63,13 @@ export const BoardCard = memo(function BoardCard({
 
   const items: MenuItem[] = [
     {
-      label: "Move to the column on the left",
+      label: "Move left",
       icon: LuArrowLeft,
       disabled: first,
       onSelect: () => onShift(task.id, column, -1),
     },
     {
-      label: "Move to the column on the right",
+      label: "Move right",
       icon: LuArrowRight,
       disabled: last,
       onSelect: () => onShift(task.id, column, 1),

@@ -46,7 +46,7 @@ export function ProjectDefaultsDialog({ open, project, onClose }: ProjectDefault
             }
           />
         </div>
-        <div className="flex justify-between gap-2 border-t border-line px-5 py-3">
+        <div className="sheet-actions justify-between border-t border-line px-5 py-3">
           <button
             type="button"
             className="secondary-button"

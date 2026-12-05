@@ -794,6 +794,50 @@ body {
     @apply cursor-not-allowed;
   }
 
+  /* A smaller switch beside desktop text; a phone keeps the full Material size. */
+  @media (min-width: 768px) {
+    .pref-switch.small-switch {
+      @apply h-5 w-9 border-[1.5px];
+    }
+
+    .pref-switch.small-switch::before {
+      @apply left-1 size-2.5;
+    }
+
+    .pref-switch.small-switch:checked::before {
+      @apply left-[18px] size-3.5;
+    }
+  }
+
+  /* A line of a sheet: its text at the left and a switch or button at the right. */
+  .switch-row {
+    @apply flex min-h-9 items-center justify-between gap-3 text-sm text-fg max-md:min-h-14 max-md:text-base;
+  }
+
+  /* A dialog's buttons: at the right on a desktop; on a phone they share the width as big pills. */
+  .sheet-actions {
+    @apply flex flex-wrap justify-end gap-2;
+  }
+
+  @media (max-width: 767px) {
+    .sheet-actions {
+      @apply grid auto-cols-fr grid-flow-col gap-3 pt-3;
+    }
+
+    .sheet-actions:has(> :nth-child(3)) {
+      @apply grid-flow-row grid-cols-1;
+    }
+
+    .sheet-actions > * {
+      @apply min-h-12 w-full rounded-full px-5 text-base;
+    }
+
+    /* Every button of a phone sheet is a pill a thumb can hit. */
+    .sheet :is(.primary-button, .secondary-button, .danger-button) {
+      @apply min-h-12 rounded-full px-5 text-base;
+    }
+  }
+
   /* A Material radio: a ring, filled with a dot in the accent colour when chosen. */
   .pref-radio {
     @apply m-0 size-5 shrink-0 cursor-pointer appearance-none rounded-full border-2 border-faint transition-colors;

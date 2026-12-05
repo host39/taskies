@@ -253,7 +253,7 @@ function Fields({ value, due, onSave, onClose }: Omit<RepeatDialogProps, "open">
         )}
       </p>
 
-      <div className="flex justify-end gap-2">
+      <div className="sheet-actions">
         <button type="button" className="secondary-button" onClick={onClose}>
           Cancel
         </button>

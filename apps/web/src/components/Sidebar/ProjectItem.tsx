@@ -181,7 +181,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
                     setAdding(true);
                   },
                 },
-                { label: "Change colour", icon: LuPalette, onSelect: () => setDialog("color") },
+                { label: "Colour", icon: LuPalette, onSelect: () => setDialog("color") },
                 { label: "Move to", icon: LuFolderInput, onSelect: () => setDialog("move") },
                 ...(accounts.length > 0 && !project.parentId
                   ? [
@@ -193,7 +193,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
                     ]
                   : []),
                 {
-                  label: "Project defaults",
+                  label: "Defaults",
                   icon: LuSlidersHorizontal,
                   onSelect: () => setDialog("defaults"),
                 },

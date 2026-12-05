@@ -349,7 +349,7 @@ function RemoveDialog({
           This device stops syncing with it. Nothing changes on the server or in other accounts.
           What should happen to its projects on this device?
         </p>
-        <div className="flex flex-wrap justify-end gap-2 pt-2">
+        <div className="sheet-actions pt-2">
           <button type="button" className="secondary-button" onClick={onClose} data-autofocus>
             Cancel
           </button>

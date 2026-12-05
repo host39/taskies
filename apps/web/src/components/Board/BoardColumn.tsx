@@ -245,7 +245,7 @@ function SectionMenu({ section, sections }: { section: Section; sections: Sectio
   const right = shiftSection(sections, section.id, 1);
   const items: MenuItem[] = [
     {
-      label: "Move column left",
+      label: "Move left",
       icon: LuArrowLeft,
       disabled: left === null,
       onSelect: () => {
@@ -253,7 +253,7 @@ function SectionMenu({ section, sections }: { section: Section; sections: Sectio
       },
     },
     {
-      label: "Move column right",
+      label: "Move right",
       icon: LuArrowRight,
       disabled: right === null,
       onSelect: () => {

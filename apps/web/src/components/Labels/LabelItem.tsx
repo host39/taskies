@@ -93,7 +93,7 @@ export function LabelItem({ label, count }: LabelItemProps) {
                     setRenaming(true);
                   },
                 },
-                { label: "Change colour", icon: LuPalette, onSelect: () => setDialog("color") },
+                { label: "Colour", icon: LuPalette, onSelect: () => setDialog("color") },
                 {
                   label: "Delete",
                   icon: LuTrash2,
