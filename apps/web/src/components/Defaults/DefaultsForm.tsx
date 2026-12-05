@@ -1,24 +1,21 @@
-import type { Recurrence, Reminder, TaskDefaults, TimeDefault } from "@taskies/wasm";
+import type { Recurrence, TaskDefaults, TimeDefault } from "@taskies/wasm";
 import { LabelPicker } from "@web/components/Pickers/LabelPicker";
 import { PriorityPicker } from "@web/components/Pickers/PriorityPicker";
+import { ModeSelect, ReminderList } from "@web/components/Reminders/RemindersEditor";
 import { RepeatPicker } from "@web/components/Repeat/RepeatPicker";
 import { useUi } from "@web/components/Shell/ui";
 import {
   DUE_CHOICES,
   type DueKind,
-  MODE_CHOICES,
   START_CHOICES,
   type StartKind,
-  sameReminder,
-  splitMinutes,
   toDue,
   toStart,
-  UNITS,
 } from "@web/views/defaults";
 import { projectOptions } from "@web/views/projects";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { type ReactNode, useId, useState } from "react";
-import { LuPlus, LuRotateCcw, LuX } from "react-icons/lu";
+import { LuRotateCcw } from "react-icons/lu";
 
 type DefaultsFormProps = {
   /** This level's own values; absent fields fall back to `base`. */
@@ -33,12 +30,6 @@ type DefaultsFormProps = {
 };
 
 type Key = keyof TaskDefaults;
-
-const FIXED: readonly { kind: "atStart" | "atDue" | "overdue"; label: string }[] = [
-  { kind: "atStart", label: "At start" },
-  { kind: "atDue", label: "When due" },
-  { kind: "overdue", label: "When overdue" },
-];
 
 /**
  * Every task default as a row: the value in effect, editable, and a reset button on the rows
@@ -73,13 +64,6 @@ export function DefaultsForm({ value, base, fallback, onChange, pickProject }: D
   const repeat = pick("recurrence");
   const recurrence: Recurrence | null = repeat?.kind === "every" ? repeat.recurrence : null;
   const reminders = pick("reminders") ?? [];
-  const toggle = (reminder: Reminder) =>
-    set(
-      "reminders",
-      reminders.some((item) => sameReminder(item, reminder))
-        ? reminders.filter((item) => !sameReminder(item, reminder))
-        : [...reminders, reminder]
-    );
 
   return (
     <div className="divide-y divide-line">
@@ -215,54 +199,16 @@ export function DefaultsForm({ value, base, fallback, onChange, pickProject }: D
       {row(
         "reminders",
         "Reminders",
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {FIXED.map((item) => (
-              <label key={item.kind} className="inline-flex items-center gap-1.5 text-sm">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-[var(--accent)]"
-                  checked={reminders.some((reminder) => reminder.kind === item.kind)}
-                  onChange={() => toggle({ kind: item.kind })}
-                />
-                {item.label}
-              </label>
-            ))}
-          </div>
-          {reminders
-            .filter((reminder) => reminder.kind === "beforeDue")
-            .map((reminder) => (
-              <BeforeDue
-                key={reminder.minutes}
-                minutes={reminder.minutes}
-                onRemove={() => toggle(reminder)}
-              />
-            ))}
-          <AddBefore
-            onAdd={(minutes) => {
-              const next: Reminder = { kind: "beforeDue", minutes };
-              if (!reminders.some((item) => sameReminder(item, next))) toggle(next);
-            }}
-          />
-        </div>
+        <ReminderList reminders={reminders} onChange={(next) => set("reminders", next)} />
       )}
       {row(
         "reminderMode",
         "Ring mode",
-        <select
+        <ModeSelect
           id={`${id}-mode`}
-          className="chip"
           value={pick("reminderMode") ?? "once"}
-          onChange={(event) =>
-            set("reminderMode", event.target.value as (typeof MODE_CHOICES)[number]["value"])
-          }
-        >
-          {MODE_CHOICES.map((choice) => (
-            <option key={choice.value} value={choice.value}>
-              {choice.label}
-            </option>
-          ))}
-        </select>,
+          onChange={(next) => set("reminderMode", next)}
+        />,
         `${id}-mode`
       )}
     </div>
@@ -397,58 +343,5 @@ function Notes({
         if (text !== value) onSave(text);
       }}
     />
-  );
-}
-
-function BeforeDue({ minutes, onRemove }: { minutes: number; onRemove: () => void }) {
-  const { amount, unit } = splitMinutes(minutes);
-  const name = UNITS.find((item) => item.value === unit) ?? UNITS[0];
-  const text = `${amount} ${amount === 1 ? name.one : name.many} before due`;
-  return (
-    <span className="inline-flex w-fit items-center gap-1 rounded-md bg-hover py-0.5 pr-1 pl-2 text-xs">
-      {text}
-      <button
-        type="button"
-        className="icon-button size-5"
-        aria-label={`Remove reminder ${text}`}
-        onClick={onRemove}
-      >
-        <LuX aria-hidden size={12} />
-      </button>
-    </span>
-  );
-}
-
-function AddBefore({ onAdd }: { onAdd: (minutes: number) => void }) {
-  const [amount, setAmount] = useState(1);
-  const [unit, setUnit] = useState<number>(60);
-  return (
-    <span className="flex flex-wrap items-center gap-2">
-      <input
-        type="number"
-        aria-label="Reminder amount"
-        className="chip w-16"
-        min={1}
-        max={999}
-        value={amount}
-        onChange={(event) => setAmount(Math.max(1, Math.floor(Number(event.target.value) || 1)))}
-      />
-      <select
-        aria-label="Reminder unit"
-        className="chip"
-        value={unit}
-        onChange={(event) => setUnit(Number(event.target.value))}
-      >
-        {UNITS.map((item) => (
-          <option key={item.value} value={item.value}>
-            {item.many} before due
-          </option>
-        ))}
-      </select>
-      <button type="button" className="chip" onClick={() => onAdd(Math.min(amount * unit, 43200))}>
-        <LuPlus aria-hidden size={14} />
-        Add reminder
-      </button>
-    </span>
   );
 }

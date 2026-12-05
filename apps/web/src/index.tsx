@@ -3,6 +3,11 @@ import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import type { Notices } from "@web/components/Shell/Shell";
 import { log } from "@web/logging";
 import { isNative, startNative } from "@web/native";
+import { BrowserNotifier } from "@web/reminders/browser";
+import { RemindersContext, type RemindersValue } from "@web/reminders/hooks";
+import { NativeNotifier } from "@web/reminders/native";
+import { Reminders } from "@web/reminders/reminders";
+import { startTray } from "@web/reminders/tray";
 import { AppRouter } from "@web/routes";
 import { IndexedDbStore } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
@@ -60,6 +65,20 @@ async function start(root: HTMLElement): Promise<void> {
     { schedule: true }
   );
   const notices: Notices = { memory, persistence: await persistence(memory) };
+  // Reminders (#7): the apps notify from the app, the browser while a tab is open.
+  const native = isNative();
+  const notifier = native ? new NativeNotifier() : new BrowserNotifier();
+  const reminders: RemindersValue = {
+    reminders: new Reminders(workspace, notifier),
+    notifier,
+    native,
+  };
+  reminders.reminders.start();
+  if (native) {
+    startTray(workspace).catch((error: unknown) =>
+      log("warn", "web.tray.start.failed", { error: String(error) })
+    );
+  }
 
   ReactDOM.createRoot(root).render(
     <React.StrictMode>
@@ -67,7 +86,9 @@ async function start(root: HTMLElement): Promise<void> {
         <ErrorBoundary>
           <WorkspaceContext.Provider value={workspace}>
             <SyncContext.Provider value={sync}>
-              <AppRouter notices={notices} />
+              <RemindersContext.Provider value={reminders}>
+                <AppRouter notices={notices} />
+              </RemindersContext.Provider>
             </SyncContext.Provider>
           </WorkspaceContext.Provider>
         </ErrorBoundary>

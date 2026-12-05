@@ -14,6 +14,7 @@ pub mod filter;
 pub mod model;
 pub mod quickadd;
 pub mod recurrence;
+pub mod reminders;
 pub mod sync;
 pub mod time;
 pub mod tree;

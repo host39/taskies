@@ -98,6 +98,13 @@ pub struct TaskPatch {
         with = "crate::commands::double_option"
     )]
     pub estimate_minutes: Option<Option<u32>>,
+    /// Replaces the reminder list (#7).
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminders: Option<Vec<Reminder>>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder_mode: Option<ReminderMode>,
 }
 
 /// The longest time estimate, in minutes (a thousand hours).
@@ -255,6 +262,12 @@ impl Task {
         }
         if let Some(estimate) = patch.estimate_minutes {
             next.estimate_minutes = check_estimate(estimate)?;
+        }
+        if let Some(reminders) = patch.reminders {
+            next.reminders = clean_reminders(reminders)?;
+        }
+        if let Some(mode) = patch.reminder_mode {
+            next.reminder_mode = mode;
         }
         next.updated_at = now;
         *self = next;
@@ -454,6 +467,27 @@ mod tests {
         assert!(task.apply(patch, 200).is_err());
         assert_eq!(task.notes, "");
         assert_eq!(task.updated_at, 100);
+    }
+
+    #[test]
+    fn patch_replaces_reminders_and_their_mode() {
+        let mut task = task();
+        let patch: TaskPatch = serde_json::from_str(
+            r#"{"reminders":[{"kind":"atDue"},{"kind":"atDue"},{"kind":"beforeDue","minutes":15}],"reminderMode":"nonstop"}"#,
+        )
+        .expect("parses");
+        task.apply(patch, 200).expect("valid");
+        assert_eq!(
+            task.reminders,
+            [Reminder::AtDue, Reminder::BeforeDue { minutes: 15 }]
+        );
+        assert_eq!(task.reminder_mode, ReminderMode::Nonstop);
+
+        let too_far: TaskPatch =
+            serde_json::from_str(r#"{"reminders":[{"kind":"beforeDue","minutes":99999999}]}"#)
+                .expect("parses");
+        assert!(task.apply(too_far, 300).is_err());
+        assert_eq!(task.reminders.len(), 2);
     }
 
     #[test]

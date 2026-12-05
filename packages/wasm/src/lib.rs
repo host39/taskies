@@ -14,6 +14,7 @@ use taskies_domain::calendar::{self, Options as CalendarOptions, Range};
 use taskies_domain::defaults::{Catalog, Layers, TaskDefaults};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::quickadd::{self, Span};
+use taskies_domain::reminders::{self, Options as ReminderOptions, Snooze};
 use taskies_domain::sync::{self, Member, Members, NewAccount};
 use taskies_domain::time::{self, By, EntryPatch, NewEntry, Period};
 use taskies_domain::{
@@ -239,6 +240,58 @@ pub fn next_occurrence(due: JsValue, recurrence: JsValue, local: &str) -> Result
     let recurrence: Recurrence = read(recurrence)?;
     let local = parse_local(local)?;
     write(&recurrence::next(due, &recurrence, local).map_err(reject)?)
+}
+
+/// The alarms that ring in `(after, until]` (local `YYYY-MM-DDTHH:MM:SS`), one per task.
+#[wasm_bindgen(js_name = dueAlarms)]
+pub fn due_alarms(
+    tasks: JsValue,
+    snoozes: JsValue,
+    after: &str,
+    until: &str,
+    options: JsValue,
+) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let snoozes: Vec<Snooze> = read(snoozes)?;
+    let options: ReminderOptions = read(options)?;
+    let alarms = reminders::due(
+        &tasks,
+        &snoozes,
+        parse_local(after)?,
+        parse_local(until)?,
+        &options,
+    );
+    write(&alarms)
+}
+
+/// The next local time any task rings after `after`, within `horizon` days, or `null`.
+#[wasm_bindgen(js_name = nextAlarm)]
+pub fn next_alarm(
+    tasks: JsValue,
+    snoozes: JsValue,
+    after: &str,
+    horizon: u32,
+    options: JsValue,
+) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let snoozes: Vec<Snooze> = read(snoozes)?;
+    let options: ReminderOptions = read(options)?;
+    let next = reminders::next(
+        &tasks,
+        &snoozes,
+        parse_local(after)?,
+        i64::from(horizon),
+        &options,
+    );
+    write(&next.map(|at| at.to_string()))
+}
+
+/// A snooze of `minutes` from the local time `now`.
+#[wasm_bindgen(js_name = snoozeTask)]
+pub fn snooze_task(task_id: &str, now: &str, minutes: u32) -> Result<JsValue, JsError> {
+    let snooze = reminders::snooze(task_id, parse_local(now)?, minutes)
+        .ok_or_else(|| JsError::new("minutes: the snooze ends past the supported range"))?;
+    write(&snooze)
 }
 
 #[wasm_bindgen(js_name = describeRecurrence)]

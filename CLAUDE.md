@@ -78,6 +78,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 - Contracts and TypeScript bindings: [docs/adr/004-contracts-and-type-sharing.md](./docs/adr/004-contracts-and-type-sharing.md)
 - Migrations and seed: [docs/adr/002-database-migrations-and-seed.md](./docs/adr/002-database-migrations-and-seed.md)
 - Environment variables: [docs/env.md](./docs/env.md)
+- Reminders and notifications: [docs/reminders.md](./docs/reminders.md)
 - Dependency boundaries: [boundaries.config.mjs](./boundaries.config.mjs)
 
 ## Claude Code

@@ -4,6 +4,8 @@
 
 import type { Account } from "#generated/Account";
 import type { AccountKind } from "#generated/AccountKind";
+import type { Alarm } from "#generated/Alarm";
+import type { AlarmReason } from "#generated/AlarmReason";
 import type { Attachment } from "#generated/Attachment";
 import type { BoardOptions } from "#generated/BoardOptions";
 import type { CalendarDay } from "#generated/CalendarDay";
@@ -44,9 +46,11 @@ import type { RecordKind } from "#generated/RecordKind";
 import type { Recurrence } from "#generated/Recurrence";
 import type { Reminder } from "#generated/Reminder";
 import type { ReminderMode } from "#generated/ReminderMode";
+import type { ReminderOptions } from "#generated/ReminderOptions";
 import type { RepeatDefault } from "#generated/RepeatDefault";
 import type { SavedFilter } from "#generated/SavedFilter";
 import type { Section } from "#generated/Section";
+import type { Snooze } from "#generated/Snooze";
 import type { Sort } from "#generated/Sort";
 import type { SortKey } from "#generated/SortKey";
 import type { Span } from "#generated/Span";
@@ -73,6 +77,8 @@ import init, * as wasm from "#pkg/taskies_wasm.js";
 export type {
   Account,
   AccountKind,
+  Alarm,
+  AlarmReason,
   Attachment,
   BoardOptions,
   CalendarDay,
@@ -113,9 +119,11 @@ export type {
   Recurrence,
   Reminder,
   ReminderMode,
+  ReminderOptions,
   RepeatDefault,
   SavedFilter,
   Section,
+  Snooze,
   Sort,
   SortKey,
   Span,
@@ -262,6 +270,36 @@ export function setRecurrence(
 /** The next due date after a completion at `local`, or `null` when the series ends. */
 export function nextOccurrence(due: Due, recurrence: Recurrence, local: string): Due | null {
   return wasm.nextOccurrence(due, recurrence, local) ?? null;
+}
+
+/**
+ * The alarms that ring in `(after, until]`, local `YYYY-MM-DDTHH:MM:SS` times: one per task, its
+ * latest, so a task whose alarms piled up while the app was closed rings once (`docs/reminders.md`).
+ */
+export function dueAlarms(
+  tasks: Task[],
+  snoozes: Snooze[],
+  after: string,
+  until: string,
+  options: ReminderOptions = {}
+): Alarm[] {
+  return wasm.dueAlarms(tasks, snoozes, after, until, options);
+}
+
+/** The next local time any task rings after `after`, within `horizon` days, or `null`. */
+export function nextAlarm(
+  tasks: Task[],
+  snoozes: Snooze[],
+  after: string,
+  horizon = 7,
+  options: ReminderOptions = {}
+): string | null {
+  return wasm.nextAlarm(tasks, snoozes, after, horizon, options) ?? null;
+}
+
+/** A snooze of `minutes` from the local time `now`. */
+export function snoozeTask(taskId: string, now: string, minutes: number): Snooze {
+  return wasm.snoozeTask(taskId, now, minutes);
 }
 
 /** The recurrence in words ("Every 2 weeks on Mon, Thu"). */

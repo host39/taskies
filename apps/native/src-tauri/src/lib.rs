@@ -2,6 +2,7 @@
 //! with the SQLite store, the tray, and outbound HTTP for sync servers that send no CORS headers.
 
 mod commands;
+mod notify;
 mod store;
 mod tray;
 
@@ -9,6 +10,10 @@ use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
 pub use crate::store::{Store, StoreError};
+
+/// The argument start on login passes: the app starts in the tray, without a window.
+#[cfg(desktop)]
+const HIDDEN: &str = "--hidden";
 
 /// The store file in the app's data folder (`$XDG_DATA_HOME/app.taskies` on Linux).
 const STORE_FILE: &str = "taskies.sqlite3";
@@ -34,9 +39,17 @@ pub fn run() {
     let builder = tauri::Builder::default();
     // A second launch shows the running window instead of opening the store twice.
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        tray::show(app);
-    }));
+    let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // Started on login: stay in the tray. Started by hand: show the window.
+            if !args.iter().any(|arg| arg == HIDDEN) {
+                tray::show(app);
+            }
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![HIDDEN]),
+        ));
 
     let result = builder
         .plugin(tauri_plugin_http::init())
@@ -48,7 +61,15 @@ pub fn run() {
             tracing::info!(folder = %folder.display(), "native.store.opened");
             app.manage(store);
             #[cfg(desktop)]
-            tray::create(app.handle())?;
+            {
+                tray::create(app.handle())?;
+                // The window starts hidden (`tauri.conf.json`), so start on login never flashes it.
+                if !std::env::args().any(|arg| arg == HIDDEN) {
+                    tray::show(app.handle());
+                }
+            }
+            #[cfg(mobile)]
+            tray::show(app.handle());
             Ok(())
         })
         .on_window_event(tray::on_window_event)
@@ -60,6 +81,9 @@ pub fn run() {
             commands::blob_put,
             commands::blob_delete,
             commands::blob_ids,
+            notify::notify,
+            #[cfg(desktop)]
+            tray::tray_timer,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
