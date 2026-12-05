@@ -23,10 +23,13 @@ pub struct StopItem<R: Runtime>(pub MenuItem<R>);
 /// Shows, unminimizes, and focuses the main window.
 pub fn show<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window(MAIN) {
+        #[cfg(desktop)]
         let shown = window
             .show()
             .and_then(|()| window.unminimize())
             .and_then(|()| window.set_focus());
+        #[cfg(mobile)]
+        let shown = window.show();
         if let Err(error) = shown {
             tracing::warn!(error = %error, "native.window.show.failed");
         }
