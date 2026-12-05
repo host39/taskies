@@ -286,6 +286,30 @@ pub fn next_alarm(
     write(&next.map(|at| at.to_string()))
 }
 
+/// Every alarm in `(after, until]`, in time order, at most `limit`: what a phone schedules ahead.
+#[wasm_bindgen(js_name = upcomingAlarms)]
+pub fn upcoming_alarms(
+    tasks: JsValue,
+    snoozes: JsValue,
+    after: &str,
+    until: &str,
+    options: JsValue,
+    limit: u32,
+) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let snoozes: Vec<Snooze> = read(snoozes)?;
+    let options: ReminderOptions = read(options)?;
+    let alarms = reminders::upcoming(
+        &tasks,
+        &snoozes,
+        parse_local(after)?,
+        parse_local(until)?,
+        &options,
+        limit as usize,
+    );
+    write(&alarms)
+}
+
 /// A snooze of `minutes` from the local time `now`.
 #[wasm_bindgen(js_name = snoozeTask)]
 pub fn snooze_task(task_id: &str, now: &str, minutes: u32) -> Result<JsValue, JsError> {

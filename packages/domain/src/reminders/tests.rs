@@ -237,3 +237,68 @@ fn options_default_to_nine_in_the_morning() {
     let custom: Options = serde_json::from_str(r#"{"time":"07:30:00"}"#).expect("valid");
     assert_eq!(custom.time, time(7, 30, 0, 0));
 }
+
+#[test]
+fn lists_every_upcoming_alarm_for_scheduling_ahead() {
+    let late = task(
+        "late",
+        Some(Due::at(date(2026, 12, 1), time(18, 0, 0, 0))),
+        vec![Reminder::AtDue, Reminder::Overdue],
+    );
+    let soon = task(
+        "soon",
+        Some(Due::at(date(2026, 12, 11), time(12, 0, 0, 0))),
+        vec![Reminder::BeforeDue { minutes: 60 }, Reminder::AtDue],
+    );
+    let options = Options::default();
+    let alarms = upcoming(
+        &[late, soon],
+        &[],
+        at(10, 12, 0),
+        at(12, 12, 0),
+        &options,
+        10,
+    );
+    assert_eq!(
+        ids(&alarms),
+        [
+            ("late", at(11, 9, 0), Reason::Overdue),
+            ("soon", at(11, 11, 0), Reason::BeforeDue { minutes: 60 }),
+            ("soon", at(11, 12, 0), Reason::Due),
+            ("late", at(12, 9, 0), Reason::Overdue),
+        ]
+    );
+}
+
+#[test]
+fn upcoming_respects_snoozes_and_the_limit() {
+    let one = task(
+        "one",
+        Some(Due::at(date(2026, 12, 10), time(9, 0, 0, 0))),
+        vec![Reminder::AtDue, Reminder::Overdue],
+    );
+    let snoozes = [Snooze {
+        task_id: "one".to_owned(),
+        until: at(11, 10, 0),
+    }];
+    let options = Options::default();
+    let alarms = upcoming(
+        std::slice::from_ref(&one),
+        &snoozes,
+        at(10, 8, 0),
+        at(12, 23, 0),
+        &options,
+        10,
+    );
+    assert_eq!(
+        ids(&alarms),
+        [
+            ("one", at(11, 10, 0), Reason::Snooze),
+            ("one", at(12, 9, 0), Reason::Overdue),
+        ]
+    );
+    assert_eq!(
+        upcoming(&[one], &[], at(10, 8, 0), at(31, 23, 0), &options, 3).len(),
+        3
+    );
+}

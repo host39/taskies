@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window: the store and reminder commands, start on login, and HTTP to the sync servers a person adds (the Taskies API, CalDAV), which may send no CORS headers.",
+  "description": "Desktop: the store and reminder commands, start on login, and HTTP to the sync servers a person adds (the Taskies API, CalDAV), which may send no CORS headers.",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -17,5 +17,6 @@
       ]
     },
     "autostart:default"
-  ]
+  ],
+  "platforms": ["linux", "macOS", "windows"]
 }

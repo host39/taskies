@@ -1,4 +1,4 @@
-.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-db test-bruno test-caldav native native-check dev-native native-window lint format type-check boundaries check ci build clean
+.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-db test-bruno test-caldav native native-check dev-native native-window android lint format type-check boundaries check ci build clean
 
 .DEFAULT_GOAL := help
 
@@ -30,6 +30,7 @@ help:
 	@echo "  test-caldav    Live CalDAV tests against a server (CALDAV_TEST_URL, _USER, _PASSWORD)"
 	@echo "  native         Build the Linux desktop app (.deb, AppImage) into apps/native/src-tauri/target"
 	@echo "  native-check   rustfmt, clippy, and tests of the desktop app (needs WebKitGTK, README)"
+	@echo "  android        Build the Android debug APK (needs the Android SDK and NDK, apps/native/README.md)"
 	@echo "  dev-native     Run the desktop app against the web dev server (:4000)"
 	@echo "  lint           rustfmt, clippy, Rust import paths, Biome, markdownlint"
 	@echo "  format         Auto-fix formatting and lint"
@@ -101,6 +102,10 @@ NATIVE := apps/native/src-tauri
 native: wasm
 	pnpm --filter @taskies/web build
 	pnpm --filter @taskies/native tauri build
+
+android: wasm
+	pnpm --filter @taskies/web build
+	pnpm --filter @taskies/native tauri android build --debug --apk --target aarch64
 
 native-check:
 	cargo fmt --manifest-path $(NATIVE)/Cargo.toml -- --check

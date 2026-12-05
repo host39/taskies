@@ -8,6 +8,11 @@ export function isNative(): boolean {
   return Boolean((globalThis as { isTauri?: boolean }).isTauri);
 }
 
+/** True in the Android and iOS apps. */
+export function isMobile(): boolean {
+  return /Android|iPhone|iPad|iPod/.test(globalThis.navigator?.userAgent ?? "");
+}
+
 /** The URL a `fetch` call asks for, whatever form its input takes. */
 function target(input: RequestInfo | URL): URL | undefined {
   const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
