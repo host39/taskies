@@ -33,7 +33,7 @@ export function NavItem({ to, label, count, drop, children }: NavItemProps) {
         {children}
         <span className="flex-1 truncate">{label}</span>
         {count > 0 && (
-          <span className="text-xs text-muted">
+          <span className="nav-count">
             <span className="sr-only">, open tasks: </span>
             {count}
           </span>

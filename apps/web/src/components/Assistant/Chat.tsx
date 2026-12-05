@@ -134,7 +134,7 @@ export function Chat() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex flex-wrap items-center justify-between gap-2 pt-2 pb-3 md:pt-8">
+      <header className="flex flex-wrap items-center justify-between gap-2 pt-6 pb-3 md:pt-8">
         <h1 className="text-2xl font-bold tracking-tight text-fg">AI helper</h1>
         <div className="flex items-center gap-1">
           <label htmlFor={`${id}-provider`} className="sr-only">
@@ -172,7 +172,7 @@ export function Chat() {
         aria-busy={busy}
       >
         {items.length === 0 && !busy && (
-          <div className="py-10 text-center text-sm text-muted">
+          <div className="py-10 text-center text-sm text-muted max-md:text-base">
             <LuSparkles aria-hidden size={22} className="mx-auto mb-2 text-accent" />
             <p>Ask about your tasks, or ask the helper to plan, add or change them.</p>
             <p className="mt-1 text-faint">
@@ -184,20 +184,20 @@ export function Chat() {
           item.kind === "user" ? (
             // biome-ignore lint/suspicious/noArrayIndexKey: the conversation only grows at the end
             <div key={index} className="flex justify-end">
-              <p className="max-w-[85%] rounded-2xl rounded-br-sm bg-accent/15 px-3 py-2 text-sm break-words whitespace-pre-wrap">
+              <p className="max-w-[85%] rounded-2xl rounded-br-sm bg-accent/15 px-3 py-2 text-sm break-words whitespace-pre-wrap max-md:text-base">
                 {item.text}
               </p>
             </div>
           ) : item.kind === "assistant" ? (
             // biome-ignore lint/suspicious/noArrayIndexKey: the conversation only grows at the end
-            <p key={index} className="text-sm break-words whitespace-pre-wrap">
+            <p key={index} className="text-sm break-words whitespace-pre-wrap max-md:text-base">
               {item.text}
             </p>
           ) : (
             <p
               // biome-ignore lint/suspicious/noArrayIndexKey: the conversation only grows at the end
               key={index}
-              className={`flex items-start gap-1.5 text-xs ${item.failed ? "text-overdue" : "text-muted"}`}
+              className={`flex items-start gap-1.5 text-xs max-md:text-sm ${item.failed ? "text-overdue" : "text-muted"}`}
             >
               <LuWrench aria-hidden size={12} className="mt-0.5 shrink-0" />
               <span className="min-w-0 break-words">
@@ -207,7 +207,9 @@ export function Chat() {
             </p>
           )
         )}
-        {streaming && <p className="text-sm break-words whitespace-pre-wrap">{streaming}</p>}
+        {streaming && (
+          <p className="text-sm break-words whitespace-pre-wrap max-md:text-base">{streaming}</p>
+        )}
         {busy && !streaming && <p className="text-sm text-faint">Thinking...</p>}
         {notice && (
           <p
@@ -219,7 +221,7 @@ export function Chat() {
         )}
       </div>
 
-      <form onSubmit={send} className="border-t border-line bg-canvas pt-3 pb-4">
+      <form onSubmit={send} className="border-t border-line bg-canvas pt-3 pb-4 max-md:pb-3">
         <div className="flex items-end gap-2">
           <label htmlFor={`${id}-input`} className="sr-only">
             Message
@@ -240,14 +242,18 @@ export function Chat() {
             }}
           />
           {busy ? (
-            <button type="button" className="secondary-button h-10 gap-1.5" onClick={stop}>
+            <button
+              type="button"
+              className="secondary-button h-10 gap-1.5 pointer-coarse:h-11"
+              onClick={stop}
+            >
               <LuSquare aria-hidden size={14} />
               Stop
             </button>
           ) : (
             <button
               type="submit"
-              className="primary-button h-10 gap-1.5"
+              className="primary-button h-10 gap-1.5 pointer-coarse:h-11"
               disabled={!input.trim() || !assistant}
             >
               <LuSend aria-hidden size={14} />
@@ -303,8 +309,8 @@ export function ProposalText({ proposal }: { proposal: Proposal }) {
 function NoProvider() {
   return (
     <div className="flex h-full flex-col">
-      <h1 className="pt-2 pb-3 text-2xl font-bold tracking-tight text-fg md:pt-8">AI helper</h1>
-      <div className="settings-card mt-4 text-sm">
+      <h1 className="pt-6 pb-3 text-2xl font-bold tracking-tight text-fg md:pt-8">AI helper</h1>
+      <div className="settings-card mt-4 text-sm max-md:text-base">
         <LuSparkles aria-hidden size={22} className="mb-2 text-accent" />
         <p className="font-semibold">Set up an AI provider first</p>
         <p className="mt-1 text-muted">

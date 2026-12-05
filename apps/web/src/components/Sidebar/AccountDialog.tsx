@@ -75,7 +75,7 @@ function Choice({ project, onClose }: { project: Project; onClose: () => void })
         CalDAV account gets a new task list for each project; sections, time entries and attachments
         stay on this device.
       </p>
-      <div className="flex justify-end gap-2 pt-2">
+      <div className="sheet-actions pt-2">
         <button type="button" className="secondary-button" onClick={onClose}>
           Cancel
         </button>

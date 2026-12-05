@@ -102,7 +102,7 @@ export default function TimePage() {
           </button>
           <button
             type="button"
-            className="secondary-button py-1 text-xs"
+            className="secondary-button py-1 text-xs pointer-coarse:text-sm"
             onClick={() => setAnchor(today)}
           >
             Today
@@ -116,14 +116,14 @@ export default function TimePage() {
             <LuChevronRight aria-hidden size={18} />
           </button>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <fieldset className="flex rounded-md bg-hover p-0.5">
+        <div className="flex flex-wrap items-center gap-2 max-md:w-full">
+          <fieldset className="flex rounded-md bg-hover p-0.5 max-md:w-full">
             <legend className="sr-only">Period</legend>
             {PERIODS.map((item) => (
               <button
                 key={item.value}
                 type="button"
-                className="segment"
+                className="segment max-md:flex-1"
                 aria-pressed={period === item.value}
                 onClick={() => setPeriod(item.value)}
               >
@@ -131,13 +131,13 @@ export default function TimePage() {
               </button>
             ))}
           </fieldset>
-          <fieldset className="flex rounded-md bg-hover p-0.5">
+          <fieldset className="flex rounded-md bg-hover p-0.5 max-md:w-full">
             <legend className="sr-only">Group by</legend>
             {GROUPS.map((item) => (
               <button
                 key={item.value}
                 type="button"
-                className="segment"
+                className="segment max-md:flex-1"
                 aria-pressed={by === item.value}
                 onClick={() => setBy(item.value)}
               >
@@ -148,7 +148,7 @@ export default function TimePage() {
         </div>
       </div>
 
-      <p className="mb-3 text-sm text-fg">
+      <p className="mb-3 text-sm text-fg max-md:text-base">
         <span className="font-semibold">{spentLabel(summary.total)}</span>
         <span className="text-muted"> logged ({hoursLabel(summary.total)} h)</span>
       </p>
@@ -169,7 +169,7 @@ export default function TimePage() {
                   {shortDate(date, today)}: {spentLabel(time)}
                 </span>
                 {summary.days.length <= 7 && (
-                  <span aria-hidden className="text-[11px] text-muted">
+                  <span aria-hidden className="text-xs text-muted">
                     {shortDate(date, today).slice(0, 3)}
                   </span>
                 )}
@@ -184,17 +184,17 @@ export default function TimePage() {
           Start a timer on a task, or add time by hand in its details.
         </EmptyState>
       ) : (
-        <table className="w-full text-sm">
+        <table className="w-full text-sm max-md:text-base">
           <caption className="sr-only">Time by {groupLabel.toLowerCase()}</caption>
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">
               <th scope="col" className="py-2 font-semibold">
                 {groupLabel}
               </th>
-              <th scope="col" className="py-2 text-right font-semibold">
+              <th scope="col" className="w-px py-2 pl-3 text-right font-semibold whitespace-nowrap">
                 Time
               </th>
-              <th scope="col" className="py-2 pl-3 text-right font-semibold">
+              <th scope="col" className="w-px py-2 pl-3 text-right font-semibold whitespace-nowrap">
                 Hours
               </th>
             </tr>
@@ -202,10 +202,15 @@ export default function TimePage() {
           <tbody>
             {summary.rows.map((row) => (
               <tr key={row.key} className="border-b border-line">
-                <th scope="row" className="max-w-0 truncate py-2 text-left font-normal text-fg">
+                <th
+                  scope="row"
+                  className="max-w-0 truncate py-2 text-left font-normal text-fg max-md:py-3.5"
+                >
                   {name(row.key)}
                 </th>
-                <td className="py-2 text-right tabular-nums">{spentLabel(row.total)}</td>
+                <td className="py-2 pl-3 text-right whitespace-nowrap tabular-nums">
+                  {spentLabel(row.total)}
+                </td>
                 <td className="py-2 pl-3 text-right text-muted tabular-nums">
                   {hoursLabel(row.total)}
                 </td>
@@ -241,7 +246,7 @@ function Running({ now }: { now: number }) {
           return (
             <li
               key={entry.id}
-              className="flex items-center gap-2 border-b border-line py-2 text-sm"
+              className="flex items-center gap-2 border-b border-line py-2 text-sm max-md:min-h-14 max-md:text-base"
             >
               <button
                 type="button"
@@ -257,7 +262,7 @@ function Running({ now }: { now: number }) {
               </span>
               <button
                 type="button"
-                className="icon-button size-7"
+                className="icon-button size-7 pointer-coarse:size-11"
                 aria-label={`${paused ? "Resume" : "Pause"} timer on ${task?.title ?? "deleted task"}`}
                 onClick={() =>
                   run(() =>
@@ -269,7 +274,7 @@ function Running({ now }: { now: number }) {
               </button>
               <button
                 type="button"
-                className="icon-button size-7"
+                className="icon-button size-7 pointer-coarse:size-11"
                 aria-label={`Stop timer on ${task?.title ?? "deleted task"}`}
                 onClick={() => run(() => workspace.stopTimer(entry.id))}
               >

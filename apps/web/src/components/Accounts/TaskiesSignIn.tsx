@@ -77,7 +77,7 @@ export function TaskiesSignIn({
 
   return (
     <div className="space-y-3">
-      <h3 id={`${id}-title`} className="text-sm font-semibold">
+      <h3 id={`${id}-title`} className="text-base font-semibold">
         {firstRun ? "Set up this server" : "Sign in"}
       </h3>
       <Intro setup={setup} />
@@ -160,7 +160,7 @@ function ProviderButton({
 function Cancel({ shown, onCancel }: { shown: boolean; onCancel: () => void }) {
   if (!shown) return null;
   return (
-    <div className="flex justify-end">
+    <div className="pref-actions">
       <button type="button" className="secondary-button" onClick={onCancel}>
         Cancel
       </button>
@@ -360,11 +360,11 @@ function PasswordSignIn({
       </Field>
       {creating && setupField}
       <Failure error={error} />
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <div className="pref-actions">
         {canCreate && !firstRun && (
           <button
             type="button"
-            className="mr-auto text-sm text-accent-text hover:underline"
+            className="pref-text-button justify-center sm:mr-auto"
             onClick={() => setCreating((value) => !value)}
           >
             {creating ? "I have an account" : "Create an account"}
@@ -386,7 +386,7 @@ function PendingNotice({ onContinue }: { onContinue: () => void }) {
   return (
     <div className="space-y-3" role="status">
       <p className="text-sm">{PENDING_NOTICE}</p>
-      <div className="flex justify-end">
+      <div className="pref-actions">
         <button
           type="button"
           className="primary-button"
@@ -417,12 +417,12 @@ function OtherMethods({
   );
   if (!others.length) return null;
   return (
-    <p className="flex flex-wrap gap-3 text-sm">
+    <p className="flex flex-col gap-1 sm:flex-row sm:flex-wrap">
       {others.map((other) => (
         <button
           key={other}
           type="button"
-          className="text-accent-text hover:underline"
+          className="pref-text-button justify-center"
           onClick={() => onPick(other)}
         >
           {other === "email" ? "Sign in with an email code instead" : "Use a password instead"}

@@ -35,7 +35,10 @@ export function moveFocus(event: KeyboardEvent<HTMLElement>): void {
   items[next]?.focus();
 }
 
-/** A "..." button with a menu of actions. */
+/**
+ * A "..." button with a menu of actions. On touch screens the button takes a 44px target without
+ * growing its row; on a phone the menu opens as a sheet from the bottom edge (`Popover`).
+ */
 export function Menu({ label, items, className }: MenuProps) {
   return (
     <Popover
@@ -46,7 +49,7 @@ export function Menu({ label, items, className }: MenuProps) {
         <button
           type="button"
           aria-label={label}
-          className={`icon-button size-7 ${className ?? ""}`}
+          className={`icon-button size-7 pointer-coarse:-m-2 pointer-coarse:size-11 ${className ?? ""}`}
           {...props}
         >
           <LuEllipsis aria-hidden size={16} />

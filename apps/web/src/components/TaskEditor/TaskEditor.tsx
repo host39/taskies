@@ -133,7 +133,7 @@ export function TaskEditor({ defaults, onCancel, onSaved, pickProject = false }:
           <span className="chip text-muted">/ {section.name}</span>
         )}
       </div>
-      <div className="flex justify-end gap-2 border-t border-line px-3 py-2">
+      <div className="sheet-actions border-t border-line px-3 py-2">
         <button type="button" className="secondary-button" onClick={onCancel}>
           Cancel
         </button>

@@ -9,7 +9,7 @@ type AddSectionProps = {
   /** Neighbours of the new section; it goes between them (both absent: at the end). */
   before?: Section;
   after?: Section;
-  /** Shows only on hover or focus (the dividers between sections). */
+  /** Shows only on hover or focus (the dividers between sections); touch screens leave it out. */
   subtle?: boolean;
 };
 
@@ -43,13 +43,13 @@ export function AddSection({ projectId, before, after, subtle = false }: AddSect
 
   if (open) {
     return (
-      <form onSubmit={save} className="my-3 flex flex-wrap items-center gap-2">
+      <form onSubmit={save} className="my-3 flex flex-wrap items-center gap-2 max-md:justify-end">
         <input
           // biome-ignore lint/a11y/noAutofocus: the field appears because the user asked to add a section
           autoFocus
           aria-label="Section name"
           placeholder="Name this section"
-          className="text-field min-w-0 flex-1 font-semibold"
+          className="text-field min-w-0 flex-1 font-semibold max-md:basis-full"
           value={name}
           maxLength={120}
           onChange={(event) => setName(event.target.value)}
@@ -80,6 +80,7 @@ export function AddSection({ projectId, before, after, subtle = false }: AddSect
   return (
     <button
       type="button"
+      data-subtle={subtle || undefined}
       className={`section-divider ${subtle ? "opacity-0 hover:opacity-100 focus-visible:opacity-100" : ""}`}
       onClick={() => setOpen(true)}
     >

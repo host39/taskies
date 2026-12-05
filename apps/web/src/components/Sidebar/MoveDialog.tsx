@@ -73,7 +73,7 @@ function Choice({ project, onClose }: { project: Project; onClose: () => void })
           ))}
         </select>
       </div>
-      <div className="flex justify-end gap-2 pt-2">
+      <div className="sheet-actions pt-2">
         <button type="button" className="secondary-button" onClick={onClose}>
           Cancel
         </button>

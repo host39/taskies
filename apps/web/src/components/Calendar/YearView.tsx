@@ -10,7 +10,7 @@ import {
   weekdayNames,
 } from "@web/views/calendar";
 import { daysBetween, shortDate } from "@web/views/dates";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 type YearViewProps = {
   /** The first day of the year. */
@@ -28,8 +28,12 @@ function taskCount(count: number): string {
   return count === 1 ? "1 task" : `${count} tasks`;
 }
 
-/** Twelve small months, each day shaded by how many tasks it has. */
+/**
+ * Twelve small months, each day shaded by how many tasks it has: two side by side on a phone,
+ * which opens scrolled to the current month.
+ */
 export function YearView({ from, counts, today, onDay, onMonth }: YearViewProps) {
+  const grid = useRef<HTMLDivElement>(null);
   const max = useMemo(() => counts.reduce((top, count) => Math.max(top, count), 0), [counts]);
   const months = useMemo(
     () =>
@@ -40,13 +44,31 @@ export function YearView({ from, counts, today, onDay, onMonth }: YearViewProps)
     [from]
   );
   const names = weekdayNames(months[0]?.dates[0] ?? from);
+
+  useEffect(() => {
+    if (!globalThis.matchMedia?.("(max-width: 767px)").matches) return;
+    const current = months.find((month) => sameMonth(today, month.first));
+    if (!current) return;
+    grid.current
+      ?.querySelector(`[data-month="${current.first}"]`)
+      ?.scrollIntoView({ block: "start" });
+  }, [months, today]);
+
   return (
-    <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+    <div
+      ref={grid}
+      className="grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-3 xl:grid-cols-4 sm:gap-6"
+    >
       {months.map((month) => (
-        <section key={month.first} aria-label={`${month.name} ${from.slice(0, 4)}`}>
+        <section
+          key={month.first}
+          data-month={month.first}
+          aria-label={`${month.name} ${from.slice(0, 4)}`}
+          className="scroll-mt-4"
+        >
           <button
             type="button"
-            className="header-button mb-1 px-1 text-sm text-fg"
+            className="header-button mb-1 px-1 text-sm text-fg max-md:w-full max-md:text-base"
             onClick={() => onMonth(month.first)}
           >
             {month.name}

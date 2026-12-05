@@ -10,7 +10,7 @@ type ViewOptionsMenuProps = {
   settings: ViewSettings;
   /** What no sort means in this view ("Manual" in projects, "Default" elsewhere). */
   natural?: string;
-  /** Offers "Show tasks starting later" (Inbox, projects and labels). */
+  /** Offers "Show later tasks": tasks that start later (Inbox, projects and labels). */
   later?: { show: boolean; onChange: (show: boolean) => void };
   /** The view id: views that can be boards offer List or Board and the board's columns. */
   view?: string;
@@ -32,7 +32,7 @@ export function ViewOptionsMenu({
       trigger={(props) => (
         <button
           type="button"
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold transition-colors hover:bg-hover ${changed ? "text-accent-text" : "text-muted"}`}
+          className={`header-button shrink-0 ${changed ? "text-accent-text" : ""}`}
           {...props}
         >
           <LuSlidersHorizontal aria-hidden size={14} />
@@ -76,12 +76,12 @@ function Options({
   };
 
   return (
-    <div className="space-y-3 p-3">
+    <div className="space-y-3 p-3 max-md:space-y-4 max-md:px-5 max-md:pb-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-bold">View</h2>
+        <h2 className="text-sm font-bold max-md:text-lg">View</h2>
         <button
           type="button"
-          className="rounded px-1.5 py-0.5 text-xs font-semibold text-muted hover:bg-hover hover:text-fg"
+          className="header-button px-1.5 py-0.5"
           onClick={() => {
             reset();
             later?.onChange(false);
@@ -91,12 +91,12 @@ function Options({
         </button>
       </div>
       {board && view && (
-        <fieldset className="grid grid-cols-2 gap-1 rounded-md bg-hover p-0.5 text-sm">
+        <fieldset className="grid grid-cols-2 gap-1 rounded-md bg-hover p-0.5 text-sm max-md:text-base">
           <legend className="sr-only">Layout</legend>
           {LAYOUTS.map((item) => (
             <label
               key={item.value}
-              className={`cursor-pointer rounded px-2 py-1 text-center font-semibold has-[:focus-visible]:outline-2 ${(options.layout ?? "list") === item.value ? "bg-canvas text-fg shadow-xs" : "text-muted"}`}
+              className={`flex cursor-pointer items-center justify-center rounded px-2 py-1 font-semibold has-[:focus-visible]:outline-2 max-md:min-h-11 ${(options.layout ?? "list") === item.value ? "bg-canvas text-fg shadow-xs" : "text-muted"}`}
             >
               <input
                 type="radio"
@@ -111,14 +111,14 @@ function Options({
           ))}
         </fieldset>
       )}
-      <div className="grid grid-cols-[5rem_1fr_auto] items-center gap-x-2 gap-y-2 text-sm">
+      <div className="grid grid-cols-[5rem_1fr_auto] items-center gap-x-2 gap-y-2 text-sm max-md:grid-cols-[6rem_1fr_auto] max-md:text-base">
         <label htmlFor={ids.sort} className="text-muted">
           Sort by
         </label>
         <select
           id={ids.sort}
           data-autofocus
-          className="text-field py-1"
+          className="text-field py-1 max-md:h-12 max-md:rounded-xl"
           value={first?.key ?? ""}
           onChange={(event) => setSort(0, event.target.value as SortKey | "")}
         >
@@ -135,7 +135,7 @@ function Options({
         </label>
         <select
           id={ids.next}
-          className="text-field py-1"
+          className="text-field py-1 max-md:h-12 max-md:rounded-xl"
           disabled={!first}
           value={second?.key ?? ""}
           onChange={(event) => setSort(1, event.target.value as SortKey | "")}
@@ -155,7 +155,7 @@ function Options({
             </label>
             <select
               id={ids.columns}
-              className="text-field py-1"
+              className="text-field py-1 max-md:h-12 max-md:rounded-xl"
               value={board.columns}
               onChange={(event) =>
                 change({ board: { columns: event.target.value as Columns, collapsed: [] } })
@@ -175,7 +175,7 @@ function Options({
             </label>
             <select
               id={ids.group}
-              className="text-field py-1"
+              className="text-field py-1 max-md:h-12 max-md:rounded-xl"
               value={options.group}
               onChange={(event) => change({ group: event.target.value as GroupBy })}
             >
@@ -189,14 +189,14 @@ function Options({
         )}
         <span />
       </div>
-      <div className="space-y-1 border-t border-line pt-2">
+      <div className="border-t border-line pt-1">
         <Toggle
-          label="Show completed tasks"
+          label="Show completed"
           checked={options.showCompleted}
           onChange={(showCompleted) => change({ showCompleted })}
         />
         <Toggle
-          label="Nest subtasks under their parents"
+          label="Nest subtasks"
           checked={!options.flat}
           onChange={(nested) => change({ flat: !nested })}
         />
@@ -206,11 +206,7 @@ function Options({
           onChange={(compact) => change({ compact })}
         />
         {later && (
-          <Toggle
-            label="Show tasks starting later"
-            checked={later.show}
-            onChange={later.onChange}
-          />
+          <Toggle label="Show later tasks" checked={later.show} onChange={later.onChange} />
         )}
       </div>
     </div>
@@ -227,7 +223,7 @@ function Direction({ sort, onFlip }: { sort: Sort | undefined; onFlip: () => voi
   return (
     <button
       type="button"
-      className="icon-button size-7 disabled:pointer-events-none disabled:opacity-35"
+      className="icon-button size-7 disabled:pointer-events-none disabled:opacity-35 pointer-coarse:size-11"
       disabled={!sort}
       aria-label={
         sort?.descending ? "Descending, switch to ascending" : "Ascending, switch to descending"
@@ -250,12 +246,14 @@ function Toggle({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-1 py-1 text-sm hover:bg-hover">
+    <label className="switch-row cursor-pointer rounded-md px-1 hover:bg-hover max-md:hover:bg-transparent">
       {label}
       <input
         type="checkbox"
-        className="size-4 accent-[var(--accent)]"
+        role="switch"
+        className="pref-switch small-switch"
         checked={checked}
+        aria-checked={checked}
         onChange={(event) => onChange(event.target.checked)}
       />
     </label>

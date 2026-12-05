@@ -8,6 +8,7 @@ import { collapsedIds, toggleCollapsed, useCollapsed } from "@web/components/She
 import { useUi } from "@web/components/Shell/ui";
 import { AccountHeading } from "@web/components/Sidebar/AccountHeading";
 import { AddProject } from "@web/components/Sidebar/AddProject";
+import { DrawerHeading } from "@web/components/Sidebar/DrawerHeading";
 import { NavItem } from "@web/components/Sidebar/NavItem";
 import { ProjectItem } from "@web/components/Sidebar/ProjectItem";
 import path from "@web/routes/path";
@@ -27,12 +28,14 @@ import {
   LuCalendarRange,
   LuChevronDown,
   LuCircleCheckBig,
+  LuFolder,
   LuInbox,
   LuKeyboard,
+  LuListFilter,
   LuListTodo,
-  LuPlus,
   LuSettings,
   LuSparkles,
+  LuTag,
   LuTimer,
 } from "react-icons/lu";
 
@@ -92,7 +95,7 @@ export function Sidebar() {
       aria-label="Main"
       className="flex h-full flex-col gap-3 overflow-y-auto px-3 pt-[calc(0.75rem+var(--safe-top))] pb-[calc(1rem+var(--safe-bottom))] md:gap-4"
     >
-      <div className="flex items-center gap-2 px-2 pt-1 pb-2">
+      <div className="flex items-center gap-2 px-2 pt-1 pb-2 max-md:hidden">
         <span
           aria-hidden
           className="inline-flex size-6 items-center justify-center rounded-md bg-accent text-xs font-black text-accent-fg"
@@ -159,25 +162,26 @@ export function Sidebar() {
         )}
       </ul>
       <section aria-labelledby="projects-heading" className="drawer-card">
-        <div className="flex items-center justify-between px-2 pb-1">
-          <h2 id="projects-heading" className="sidebar-heading">
-            Projects
-          </h2>
-          <button
-            type="button"
-            className="icon-button size-7"
-            aria-label="Add project"
-            onClick={() => setAdding("project")}
-          >
-            <LuPlus aria-hidden size={16} />
-          </button>
-        </div>
+        <DrawerHeading
+          id="projects-heading"
+          title="Projects"
+          Icon={LuFolder}
+          collapseKey="sidebar:projects"
+          collapsed={keys.has("sidebar:projects")}
+          controls="sidebar-projects-list"
+          addLabel="Add project"
+          onAdd={() => setAdding("project")}
+        />
         <SortableContext
           id="sidebar-projects"
           items={rows.map((row) => dragId("project", row.project.id))}
           strategy={verticalListSortingStrategy}
         >
-          <ul className="space-y-0.5">
+          <ul
+            id="sidebar-projects-list"
+            hidden={keys.has("sidebar:projects")}
+            className="space-y-0.5"
+          >
             {groups.map((group) => [
               accounts.length > 0 &&
                 (group.account ? (
@@ -214,58 +218,64 @@ export function Sidebar() {
         </SortableContext>
         {adding === "project" && <AddProject onDone={() => setAdding(null)} />}
         {adding !== "project" && rows.length === 0 && (
-          <p className="px-2 py-1 text-sm text-faint">No projects yet.</p>
+          <p className="px-2 py-1 text-sm text-faint max-md:px-5 max-md:pb-4 max-md:text-base">
+            No projects yet.
+          </p>
         )}
       </section>
       <section aria-labelledby="filters-heading" className="drawer-card">
-        <div className="flex items-center justify-between px-2 pb-1">
-          <h2 id="filters-heading" className="sidebar-heading">
-            Filters
-          </h2>
-          <button
-            type="button"
-            className="icon-button size-7"
-            aria-label="Add filter"
-            onClick={() => editFilter()}
-          >
-            <LuPlus aria-hidden size={16} />
-          </button>
-        </div>
+        <DrawerHeading
+          id="filters-heading"
+          title="Filters"
+          Icon={LuListFilter}
+          collapseKey="sidebar:filters"
+          collapsed={keys.has("sidebar:filters")}
+          controls="sidebar-filters-list"
+          addLabel="Add filter"
+          onAdd={() => editFilter()}
+        />
         <SortableContext
           id="sidebar-filters"
           items={sortedFilters.map((filter) => dragId("filter", filter.id))}
           strategy={verticalListSortingStrategy}
         >
-          <ul className="space-y-0.5">
+          <ul
+            id="sidebar-filters-list"
+            hidden={keys.has("sidebar:filters")}
+            className="space-y-0.5"
+          >
             {sortedFilters.map((filter) => (
               <FilterItem key={filter.id} filter={filter} count={perFilter.get(filter.id) ?? 0} />
             ))}
           </ul>
         </SortableContext>
-        {filters.length === 0 && <p className="px-2 py-1 text-sm text-faint">No filters yet.</p>}
+        {filters.length === 0 && (
+          <p className="px-2 py-1 text-sm text-faint max-md:px-5 max-md:pb-4 max-md:text-base">
+            No filters yet.
+          </p>
+        )}
       </section>
       <section aria-labelledby="labels-heading" className="drawer-card">
-        <div className="flex items-center justify-between px-2 pb-1">
-          <h2 id="labels-heading" className="sidebar-heading">
-            Labels
-          </h2>
-          <button
-            type="button"
-            className="icon-button size-7"
-            aria-label="Add label"
-            onClick={() => setAdding("label")}
-          >
-            <LuPlus aria-hidden size={16} />
-          </button>
-        </div>
-        <ul className="space-y-0.5">
+        <DrawerHeading
+          id="labels-heading"
+          title="Labels"
+          Icon={LuTag}
+          collapseKey="sidebar:labels"
+          collapsed={keys.has("sidebar:labels")}
+          controls="sidebar-labels-list"
+          addLabel="Add label"
+          onAdd={() => setAdding("label")}
+        />
+        <ul id="sidebar-labels-list" hidden={keys.has("sidebar:labels")} className="space-y-0.5">
           {labels.map((label) => (
             <LabelItem key={label.id} label={label} count={perLabel.get(label.id) ?? 0} />
           ))}
         </ul>
         {adding === "label" && <AddLabel onDone={() => setAdding(null)} />}
         {adding !== "label" && labels.length === 0 && (
-          <p className="px-2 py-1 text-sm text-faint">No labels yet.</p>
+          <p className="px-2 py-1 text-sm text-faint max-md:px-5 max-md:pb-4 max-md:text-base">
+            No labels yet.
+          </p>
         )}
       </section>
       <div className="drawer-card mt-auto flex items-center gap-1">

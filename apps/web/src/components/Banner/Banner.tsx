@@ -18,7 +18,7 @@ export function Banner({ children, onDismiss }: BannerProps) {
       <button
         type="button"
         aria-label="Dismiss notice"
-        className="icon-button -my-1.5"
+        className="icon-button -my-1.5 pointer-coarse:-my-2.5 pointer-coarse:-mr-2"
         onClick={onDismiss}
       >
         <LuX aria-hidden size={16} />

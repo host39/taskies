@@ -140,7 +140,10 @@ describe("pages", () => {
   });
 
   test("settings offer parallel timers", () => {
-    expect(render("/settings/time")).toContain("Allow parallel timers");
+    const html = render("/settings/time");
+    expect(html).toContain("Allow parallel timers");
+    expect(html).toContain('role="switch"');
+    expect(html).toContain("Starting a timer stops the running one");
   });
 
   test("the sidebar links to the calendar", () => {
@@ -445,6 +448,13 @@ describe("boards", () => {
     expect(html).toContain("Add section");
     expect(html).toContain('aria-label="Next column"');
     expect(html.indexOf("Loose card")).toBeLessThan(html.indexOf("Card in doing"));
+  });
+
+  test("every board column renders for a phone to swipe between, each marked for the switcher", () => {
+    const html = render(`/projects/${boardId}`);
+    expect(html).not.toContain("hidden md:flex");
+    expect(html).toContain('data-column-key="');
+    expect(html.match(/data-column-key="/g)?.length).toBeGreaterThanOrEqual(3);
   });
 
   test("a saved filter opens as a board by due date, with collapsed columns", () => {

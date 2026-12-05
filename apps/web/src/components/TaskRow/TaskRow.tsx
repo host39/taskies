@@ -195,13 +195,13 @@ function Row({
   if (sortable) {
     items.push(
       {
-        label: "Make subtask of the task above",
+        label: "Make subtask",
         icon: LuIndentIncrease,
         disabled: !canIndent,
         onSelect: () => nest(true),
       },
       {
-        label: "Move out of parent",
+        label: "Move out",
         icon: LuIndentDecrease,
         disabled: !canOutdent,
         onSelect: () => nest(false),

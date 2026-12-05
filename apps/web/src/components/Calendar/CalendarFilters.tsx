@@ -8,8 +8,8 @@ import { LuSlidersHorizontal } from "react-icons/lu";
 const PRIORITY_CHOICES = [
   { value: 4, label: "Any priority" },
   { value: 1, label: "Priority 1" },
-  { value: 2, label: "Priority 2 and higher" },
-  { value: 3, label: "Priority 3 and higher" },
+  { value: 2, label: "Priority 2 and up" },
+  { value: 3, label: "Priority 3 and up" },
 ];
 
 type CalendarFiltersProps = {
@@ -45,12 +45,12 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
   const ids = { project: useId(), label: useId(), priority: useId() };
   const set = (patch: Partial<CalendarFilter>) => onChange({ ...filter, ...patch });
   return (
-    <div className="space-y-3 p-3">
+    <div className="space-y-3 p-3 max-md:space-y-4 max-md:px-5 max-md:pb-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-bold">Filter</h2>
+        <h2 className="text-sm font-bold max-md:text-lg">Filter</h2>
         <button
           type="button"
-          className="rounded px-1.5 py-0.5 text-xs font-semibold text-muted hover:bg-hover hover:text-fg"
+          className="header-button px-1.5 py-0.5"
           onClick={() => onChange(NO_FILTER)}
         >
           Reset
@@ -62,7 +62,7 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
         </label>
         <select
           id={ids.project}
-          className="text-field py-1.5"
+          className="text-field py-1.5 max-md:h-12 max-md:rounded-xl"
           value={filter.projectId}
           onChange={(event) => set({ projectId: event.target.value })}
         >
@@ -80,7 +80,7 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
         </label>
         <select
           id={ids.label}
-          className="text-field py-1.5"
+          className="text-field py-1.5 max-md:h-12 max-md:rounded-xl"
           value={filter.labelId}
           onChange={(event) => set({ labelId: event.target.value })}
         >
@@ -98,7 +98,7 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
         </label>
         <select
           id={ids.priority}
-          className="text-field py-1.5"
+          className="text-field py-1.5 max-md:h-12 max-md:rounded-xl"
           value={filter.priority}
           onChange={(event) => set({ priority: Number(event.target.value) })}
         >
@@ -109,13 +109,16 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
           ))}
         </select>
       </div>
-      <label className="flex items-center gap-2 text-sm">
+      <label className="switch-row cursor-pointer">
+        Show completed
         <input
           type="checkbox"
+          role="switch"
+          className="pref-switch small-switch"
           checked={filter.completed}
+          aria-checked={filter.completed}
           onChange={(event) => set({ completed: event.target.checked })}
         />
-        Show completed tasks
       </label>
     </div>
   );

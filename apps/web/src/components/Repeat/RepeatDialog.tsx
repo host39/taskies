@@ -74,7 +74,7 @@ function Fields({ value, due, onSave, onClose }: Omit<RepeatDialogProps, "open">
   return (
     <form onSubmit={submit} className="space-y-4 p-5">
       <h2 className="text-base font-bold">Custom repeat</h2>
-      <div className="flex items-center gap-2 text-sm">
+      <div className="flex items-center gap-2 text-sm max-md:text-base">
         <label htmlFor={ids.interval}>Every</label>
         <input
           id={ids.interval}
@@ -106,7 +106,7 @@ function Fields({ value, due, onSave, onClose }: Omit<RepeatDialogProps, "open">
       {form.frequency === "WEEKLY" && (
         <fieldset>
           <legend className="field-label">On</legend>
-          <div className="flex gap-1.5">
+          <div className="flex gap-1.5 max-md:justify-between">
             {WEEKDAYS.map((day) => {
               const on = form.weekdays.includes(day.code);
               return (
@@ -116,7 +116,7 @@ function Fields({ value, due, onSave, onClose }: Omit<RepeatDialogProps, "open">
                   aria-pressed={on}
                   aria-label={day.name}
                   title={day.name}
-                  className={`inline-flex size-9 items-center justify-center rounded-full border text-sm font-semibold transition-colors ${on ? "border-accent bg-accent text-accent-fg" : "border-line text-fg hover:bg-hover"}`}
+                  className={`inline-flex size-9 items-center justify-center rounded-full border text-sm font-semibold transition-colors pointer-coarse:size-11 pointer-coarse:text-base ${on ? "border-accent bg-accent text-accent-fg" : "border-line text-fg hover:bg-hover"}`}
                   onClick={() =>
                     set({
                       weekdays: on
@@ -156,24 +156,24 @@ function Fields({ value, due, onSave, onClose }: Omit<RepeatDialogProps, "open">
         </div>
       )}
 
-      <fieldset className="space-y-1.5 text-sm">
+      <fieldset className="space-y-1.5 text-sm max-md:space-y-0 max-md:text-base">
         <legend className="field-label">Ends</legend>
-        <label className="flex items-center gap-2">
+        <label className="flex items-center gap-2 max-md:min-h-11 max-md:gap-3">
           <input
             type="radio"
             name="ends"
-            className="accent-[var(--accent)]"
+            className="accent-[var(--accent)] max-md:size-5"
             checked={form.ends === "never"}
             onChange={() => ends("never")}
           />
           Never
         </label>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-md:min-h-12 max-md:gap-3">
           <input
             id={`${ids.until}-radio`}
             type="radio"
             name="ends"
-            className="accent-[var(--accent)]"
+            className="accent-[var(--accent)] max-md:size-5"
             checked={form.ends === "until"}
             onChange={() => ends("until")}
           />
@@ -190,12 +190,12 @@ function Fields({ value, due, onSave, onClose }: Omit<RepeatDialogProps, "open">
             onChange={(event) => set({ until: event.target.value })}
           />
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-md:min-h-12 max-md:gap-3">
           <input
             id={`${ids.count}-radio`}
             type="radio"
             name="ends"
-            className="accent-[var(--accent)]"
+            className="accent-[var(--accent)] max-md:size-5"
             checked={form.ends === "count"}
             onChange={() => ends("count")}
           />
@@ -217,23 +217,23 @@ function Fields({ value, due, onSave, onClose }: Omit<RepeatDialogProps, "open">
         </div>
       </fieldset>
 
-      <fieldset className="space-y-1.5 text-sm">
+      <fieldset className="space-y-1.5 text-sm max-md:space-y-0 max-md:text-base">
         <legend className="field-label">Repeat from</legend>
-        <label className="flex items-center gap-2">
+        <label className="flex items-center gap-2 max-md:min-h-11 max-md:gap-3">
           <input
             type="radio"
             name="from"
-            className="accent-[var(--accent)]"
+            className="accent-[var(--accent)] max-md:size-5"
             checked={!form.fromCompletion}
             onChange={() => set({ fromCompletion: false })}
           />
           Due date
         </label>
-        <label className="flex items-center gap-2">
+        <label className="flex items-center gap-2 max-md:min-h-11 max-md:gap-3">
           <input
             type="radio"
             name="from"
-            className="accent-[var(--accent)]"
+            className="accent-[var(--accent)] max-md:size-5"
             checked={form.fromCompletion}
             onChange={() => set({ fromCompletion: true })}
           />
@@ -243,7 +243,7 @@ function Fields({ value, due, onSave, onClose }: Omit<RepeatDialogProps, "open">
 
       <p
         aria-live="polite"
-        className={`rounded-md bg-hover px-3 py-2 text-sm ${"error" in checked ? "text-overdue" : "text-fg"}`}
+        className={`rounded-md bg-hover px-3 py-2 text-sm max-md:text-base ${"error" in checked ? "text-overdue" : "text-fg"}`}
       >
         {"error" in checked ? checked.error : checked.summary}
         {(form.frequency === "MINUTELY" || form.frequency === "HOURLY") && "summary" in checked && (
@@ -253,7 +253,7 @@ function Fields({ value, due, onSave, onClose }: Omit<RepeatDialogProps, "open">
         )}
       </p>
 
-      <div className="flex justify-end gap-2">
+      <div className="sheet-actions">
         <button type="button" className="secondary-button" onClick={onClose}>
           Cancel
         </button>

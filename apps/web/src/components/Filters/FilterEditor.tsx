@@ -124,7 +124,7 @@ function Editor({ draft, onClose }: { draft: FilterDraft; onClose: () => void })
   const canSave = name.trim() !== "" && parsed.error === null && unfinished.length === 0;
 
   return (
-    <form onSubmit={submit} className="flex max-h-[84vh] flex-col">
+    <form onSubmit={submit} className="flex max-h-[84dvh] flex-col">
       <div className="flex items-center justify-between border-b border-line px-5 py-3">
         <h2 className="text-base font-bold">{existing ? "Edit filter" : "Add filter"}</h2>
         <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
@@ -186,7 +186,7 @@ function Editor({ draft, onClose }: { draft: FilterDraft; onClose: () => void })
           </p>
         )}
       </div>
-      <div className="flex justify-end gap-2 border-t border-line px-5 py-3">
+      <div className="sheet-actions border-t border-line px-5 py-3">
         <button type="button" className="secondary-button" onClick={onClose}>
           Cancel
         </button>
@@ -202,7 +202,7 @@ function ColorChoices({ value, onChange }: { value: string; onChange: (color: st
   return (
     <fieldset>
       <legend className="field-label">Colour</legend>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 pointer-coarse:gap-2">
         {CHOICES.map((choice) => {
           const checked = choice.name === value;
           return (
@@ -212,7 +212,7 @@ function ColorChoices({ value, onChange }: { value: string; onChange: (color: st
               aria-pressed={checked}
               aria-label={choice.label}
               title={choice.label}
-              className={`inline-flex size-7 items-center justify-center rounded-full ring-offset-2 ring-offset-raised transition ${checked ? "ring-2 ring-fg" : "hover:scale-110"}`}
+              className={`inline-flex size-7 items-center justify-center rounded-full ring-offset-2 pointer-coarse:size-10 ring-offset-raised transition ${checked ? "ring-2 ring-fg" : "hover:scale-110"}`}
               style={{ background: choice.hex }}
               onClick={() => onChange(choice.name)}
             >
@@ -237,7 +237,7 @@ function ModeToggle({
   onBuilder: () => void;
 }) {
   const tab = (on: boolean) =>
-    `inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold ${on ? "bg-active text-accent-text" : "text-muted hover:text-fg"}`;
+    `inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold pointer-coarse:min-h-10 pointer-coarse:px-3 pointer-coarse:text-sm ${on ? "bg-active text-accent-text" : "text-muted hover:text-fg"}`;
   return (
     <fieldset className="inline-flex rounded-md border border-line p-0.5">
       <legend className="sr-only">Edit as</legend>
@@ -295,20 +295,24 @@ function NameField({
         />
         {missing && <p className="mt-1 text-xs text-overdue">Give the filter a name</p>}
       </div>
-      <label className="flex items-center gap-2 self-end pb-2 text-sm">
+      <label className="switch-row cursor-pointer self-end md:pb-1">
+        <span className="flex items-center gap-2 max-md:gap-3">
+          <LuStar
+            aria-hidden
+            size={16}
+            className={favorite ? "text-[#e6b800]" : "text-muted"}
+            fill={favorite ? "currentColor" : "none"}
+          />
+          Favourite
+        </span>
         <input
           type="checkbox"
-          className="size-4 accent-[var(--accent)]"
+          role="switch"
+          className="pref-switch small-switch"
           checked={favorite}
+          aria-checked={favorite}
           onChange={(event) => onFavorite(event.target.checked)}
         />
-        <LuStar
-          aria-hidden
-          size={14}
-          className={favorite ? "text-[#e6b800]" : "text-muted"}
-          fill={favorite ? "currentColor" : "none"}
-        />
-        Favourite
       </label>
     </div>
   );

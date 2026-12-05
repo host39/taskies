@@ -5,13 +5,31 @@ import { Encryption } from "@web/components/Accounts/Encryption";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { Dialog } from "@web/components/Dialog/Dialog";
+import {
+  PrefBlock,
+  PrefButton,
+  PrefChoice,
+  PrefGroup,
+  PrefItem,
+  Prefs,
+} from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import { signOut } from "@web/sync/auth";
 import { STATUS_LABEL, useProjectAccounts, useSync, useSyncState } from "@web/sync/hooks";
 import type { AccountStatus } from "@web/sync/types";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
-import { LuPlus, LuRefreshCw } from "react-icons/lu";
+import {
+  LuFolderPlus,
+  LuHardDrive,
+  LuLogIn,
+  LuLogOut,
+  LuPencil,
+  LuPlus,
+  LuRefreshCw,
+  LuTags,
+  LuTrash2,
+} from "react-icons/lu";
 
 const KIND_LABEL: Record<AccountKind, string> = { taskies: "Taskies", caldav: "CalDAV" };
 
@@ -27,114 +45,103 @@ export function AccountsSettings() {
   const { settings } = useWorkspaceState();
   const { run } = useUi();
   const [adding, setAdding] = useState<AccountKind | null>(null);
-  const homeId = useId();
-  const defaultId = useId();
   const row = settings.find((item) => item.id === "settings");
   const taskies = accounts.filter((account) => account.kind === "taskies");
   // New projects may go to CalDAV accounts too (a new task list); shared data only to Taskies.
   const targets = useProjectAccounts();
+  const local = { value: "", label: "This device only" };
+  const name = (list: Account[], id: string | undefined) =>
+    list.find((account) => account.id === id)?.name ?? local.label;
 
   return (
-    <section aria-labelledby="accounts" className="mb-10">
-      <div className="section-heading justify-between">
-        <h2 id="accounts">Accounts</h2>
-        {accounts.length > 0 && sync && (
-          <button type="button" className="header-button" onClick={() => sync.runAll(true)}>
-            <LuRefreshCw aria-hidden size={13} />
-            Sync now
-          </button>
-        )}
-      </div>
-      <p className="mt-2 text-sm text-muted">
-        Sync projects with a Taskies server or a CalDAV server (Nextcloud, Radicale, Fastmail). The
-        Inbox and projects without an account stay on this device. This browser has no keychain:
-        sign-in tokens and app passwords are kept in its storage for this site.
-      </p>
-      <ul className="mt-3 space-y-2">
-        {accounts.map((account) => (
-          <AccountRow key={account.id} account={account} status={status[account.id]} />
-        ))}
-      </ul>
+    <Prefs>
       {accounts.length === 0 && !adding && (
-        <p className="mt-3 text-sm text-faint">No accounts yet: everything stays on this device.</p>
+        <PrefGroup label="Accounts">
+          <PrefItem
+            icon={<LuHardDrive aria-hidden size={24} />}
+            title="No accounts yet"
+            summary="Everything stays on this device."
+          />
+        </PrefGroup>
       )}
-      {adding ? (
-        <div className="mt-3">
-          <AddAccount kind={adding} onDone={() => setAdding(null)} />
-        </div>
-      ) : (
-        sync && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              className="secondary-button gap-1.5"
-              onClick={() => setAdding("taskies")}
-            >
-              <LuPlus aria-hidden size={14} />
-              Add Taskies server
-            </button>
-            <button
-              type="button"
-              className="secondary-button gap-1.5"
-              onClick={() => setAdding("caldav")}
-            >
-              <LuPlus aria-hidden size={14} />
-              Add CalDAV account
-            </button>
-          </div>
-        )
+      {accounts.length > 0 && sync && (
+        <PrefGroup label="Sync">
+          <PrefButton
+            icon={<LuRefreshCw aria-hidden size={24} />}
+            title="Sync now"
+            summary="Every account"
+            onClick={() => sync.runAll(true)}
+          />
+        </PrefGroup>
+      )}
+      {accounts.map((account) => (
+        <AccountGroups key={account.id} account={account} status={status[account.id]} />
+      ))}
+      {sync && (
+        <PrefGroup title="Add an account">
+          {adding ? (
+            <PrefBlock>
+              <AddAccount kind={adding} onDone={() => setAdding(null)} />
+            </PrefBlock>
+          ) : (
+            <>
+              <PrefButton
+                icon={<LuPlus aria-hidden size={24} />}
+                tone="accent"
+                title="Add Taskies server"
+                summary="Sync with your own Taskies server"
+                onClick={() => setAdding("taskies")}
+              />
+              <PrefButton
+                icon={<LuPlus aria-hidden size={24} />}
+                tone="accent"
+                title="Add CalDAV account"
+                summary="Nextcloud, Radicale, Fastmail and more"
+                onClick={() => setAdding("caldav")}
+              />
+            </>
+          )}
+        </PrefGroup>
       )}
       {targets.length > 0 && (
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div>
-            <label htmlFor={defaultId} className="field-label">
-              New projects go to
-            </label>
-            <select
-              id={defaultId}
-              className="text-field"
-              value={row?.defaultAccount ?? ""}
-              onChange={(event) =>
-                run(() => workspace.setDefaultAccount(event.target.value || undefined))
-              }
-            >
-              <option value="">This device only</option>
-              {targets.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-            </select>
-          </div>
+        <PrefGroup title="Where data goes">
+          <PrefChoice
+            icon={<LuFolderPlus aria-hidden size={24} />}
+            title="New projects go to"
+            value={row?.defaultAccount ?? ""}
+            choices={[
+              local,
+              ...targets.map((account) => ({ value: account.id, label: account.name })),
+            ]}
+            summary={name(targets, row?.defaultAccount)}
+            onChange={(next) => run(() => workspace.setDefaultAccount(next || undefined))}
+          />
           {taskies.length > 0 && (
-            <div>
-              <label htmlFor={homeId} className="field-label">
-                Labels, filters and settings sync with
-              </label>
-              <select
-                id={homeId}
-                className="text-field"
-                value={row?.homeAccount ?? ""}
-                onChange={(event) =>
-                  run(() => workspace.setHomeAccount(event.target.value || undefined))
-                }
-              >
-                <option value="">This device only</option>
-                {taskies.map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <PrefChoice
+              icon={<LuTags aria-hidden size={24} />}
+              title="Labels, filters and settings sync with"
+              value={row?.homeAccount ?? ""}
+              choices={[
+                local,
+                ...taskies.map((account) => ({ value: account.id, label: account.name })),
+              ]}
+              summary={name(taskies, row?.homeAccount)}
+              onChange={(next) => run(() => workspace.setHomeAccount(next || undefined))}
+            />
           )}
-        </div>
+        </PrefGroup>
       )}
-    </section>
+      <p className="pref-note -mt-4">
+        Sync projects with a Taskies server or a CalDAV server. The Inbox and projects without an
+        account stay on this device. This browser has no keychain: sign-in tokens and app passwords
+        are kept in its storage for this site.
+      </p>
+    </Prefs>
   );
 }
 
-function AccountRow({ account, status }: { account: Account; status?: AccountStatus }) {
+/** One account: its status and actions, then its encryption or its task lists. */
+function AccountGroups({ account, status }: { account: Account; status?: AccountStatus }) {
   const sync = useSync();
   const { run } = useUi();
   const [mode, setMode] = useState<"signIn" | "rename" | "remove" | null>(null);
@@ -152,90 +159,115 @@ function AccountRow({ account, status }: { account: Account; status?: AccountSta
   };
 
   return (
-    <li className="settings-card">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="sync-dot" data-status={current} aria-hidden />
-        <span className="font-semibold">{account.name}</span>
-        <span className="text-xs text-muted">
-          {KIND_LABEL[account.kind]} · {account.username ? `${account.username} at ` : ""}
-          {account.url}
-        </span>
-        <StatusText status={status} />
-      </div>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <button
-          type="button"
-          className="header-button"
+    <div className="flex flex-col gap-3">
+      <PrefGroup title={account.name}>
+        <PrefItem
+          icon={<span className="sync-dot size-2.5" data-status={current} aria-hidden />}
+          title={<StatusText status={status} />}
+          summary={<AccountText account={account} status={status} />}
+        />
+        <PrefButton
+          icon={<LuRefreshCw aria-hidden size={24} />}
+          title="Sync now"
           onClick={() => run(async () => sync?.run(account.id, true))}
-        >
-          <LuRefreshCw aria-hidden size={13} />
-          Sync now
-        </button>
+        />
         {signedIn ? (
-          <button type="button" className="header-button" onClick={() => run(leave)}>
-            {account.kind === "taskies" ? "Sign out" : "Forget password"}
-          </button>
+          <PrefButton
+            icon={<LuLogOut aria-hidden size={24} />}
+            title={account.kind === "taskies" ? "Sign out" : "Forget password"}
+            onClick={() => run(leave)}
+          />
         ) : (
-          <button type="button" className="header-button" onClick={() => setMode("signIn")}>
-            {account.kind === "taskies" ? "Sign in" : "Enter password"}
-          </button>
+          <PrefButton
+            icon={<LuLogIn aria-hidden size={24} />}
+            tone="accent"
+            title={account.kind === "taskies" ? "Sign in" : "Enter password"}
+            aria-expanded={mode === "signIn"}
+            onClick={() => setMode("signIn")}
+          />
         )}
-        <button
-          type="button"
-          className="header-button"
+        {mode === "signIn" && (
+          <PrefBlock>
+            {account.kind === "taskies" ? (
+              <TaskiesSignIn
+                again
+                url={account.url}
+                intent={{ kind: "again", account: account.id }}
+                onCancel={() => setMode(null)}
+                onToken={async (token) => {
+                  setMode(null);
+                  await sync?.setSecret(account.id, token);
+                }}
+              />
+            ) : (
+              <PasswordForm
+                onCancel={() => setMode(null)}
+                onSave={async (password) => {
+                  setMode(null);
+                  await sync?.setSecret(account.id, password);
+                }}
+              />
+            )}
+          </PrefBlock>
+        )}
+        <PrefButton
+          icon={<LuPencil aria-hidden size={24} />}
+          title="Rename"
+          summary="The name in the sidebar"
           aria-label={`Rename ${account.name}`}
           onClick={() => setMode("rename")}
-        >
-          Rename
-        </button>
-        <button type="button" className="danger-button" onClick={() => setMode("remove")}>
-          Remove
-        </button>
-      </div>
-      {mode === "signIn" && (
-        <div className="mt-3">
-          {account.kind === "taskies" ? (
-            <TaskiesSignIn
-              again
-              url={account.url}
-              intent={{ kind: "again", account: account.id }}
-              onCancel={() => setMode(null)}
-              onToken={async (token) => {
-                setMode(null);
-                await sync?.setSecret(account.id, token);
-              }}
-            />
-          ) : (
-            <PasswordForm
-              onCancel={() => setMode(null)}
-              onSave={async (password) => {
-                setMode(null);
-                await sync?.setSecret(account.id, password);
-              }}
-            />
-          )}
-        </div>
-      )}
+        />
+        <PrefButton
+          icon={<LuTrash2 aria-hidden size={24} />}
+          tone="danger"
+          title="Remove"
+          summary="Stop syncing with this account on this device"
+          aria-label={`Remove ${account.name}`}
+          onClick={() => setMode("remove")}
+        />
+        <RenameDialog open={mode === "rename"} account={account} onClose={() => setMode(null)} />
+        <RemoveDialog
+          open={mode === "remove"}
+          account={account}
+          onClose={() => setMode(null)}
+          onRemove={(keep) => {
+            setMode(null);
+            run(async () => {
+              if (account.kind === "taskies" && sync?.hasSecret(account.id)) await leave();
+              await sync?.removeAccount(account.id, keep);
+            });
+          }}
+        />
+      </PrefGroup>
       {account.kind === "taskies" && <Encryption account={account} />}
       {account.kind === "caldav" && <Calendars account={account} />}
-      <RenameDialog open={mode === "rename"} account={account} onClose={() => setMode(null)} />
-      <RemoveDialog
-        open={mode === "remove"}
-        account={account}
-        onClose={() => setMode(null)}
-        onRemove={(keep) => {
-          setMode(null);
-          run(async () => {
-            if (account.kind === "taskies" && sync?.hasSecret(account.id)) await leave();
-            await sync?.removeAccount(account.id, keep);
-          });
-        }}
-      />
-    </li>
+    </div>
   );
 }
 
-/** The status of an account, when it last synced, and why it failed. */
+/** Where an account syncs, and why its last sync failed. */
+function AccountText({ account, status }: { account: Account; status?: AccountStatus }) {
+  return (
+    <>
+      {KIND_LABEL[account.kind]} · {account.username ? `${account.username} at ` : ""}
+      {account.url}
+      {status?.message && (
+        <span
+          className={`mt-1 block ${status.status === "synced" ? "text-muted" : "text-overdue"}`}
+        >
+          {status.message}{" "}
+          {status.help && (
+            <a href={status.help} target="_blank" rel="noreferrer" className="underline">
+              Setup help
+            </a>
+          )}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** The status of an account and when it last synced. */
 function StatusText({ status }: { status?: AccountStatus }) {
   const current = status?.status ?? "syncing";
   const time =
@@ -244,20 +276,8 @@ function StatusText({ status }: { status?: AccountStatus }) {
       : "";
   return (
     <>
-      <span className="ml-auto text-xs text-muted">
-        {STATUS_LABEL[current]}
-        {time}
-      </span>
-      {status?.message && (
-        <p className={`basis-full text-sm ${current === "synced" ? "text-muted" : "text-overdue"}`}>
-          {status.message}{" "}
-          {status.help && (
-            <a href={status.help} target="_blank" rel="noreferrer" className="underline">
-              Setup help
-            </a>
-          )}
-        </p>
-      )}
+      {STATUS_LABEL[current]}
+      {time}
     </>
   );
 }
@@ -277,8 +297,8 @@ function PasswordForm({
     if (password) run(() => onSave(password));
   };
   return (
-    <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
-      <div className="min-w-48 flex-1">
+    <form onSubmit={submit} className="space-y-3">
+      <div>
         <label htmlFor={id} className="field-label">
           App password
         </label>
@@ -292,12 +312,14 @@ function PasswordForm({
           onChange={(event) => setPassword(event.target.value)}
         />
       </div>
-      <button type="button" className="secondary-button" onClick={onCancel}>
-        Cancel
-      </button>
-      <button type="submit" className="primary-button">
-        Save
-      </button>
+      <div className="pref-actions">
+        <button type="button" className="secondary-button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="primary-button">
+          Save
+        </button>
+      </div>
     </form>
   );
 }
@@ -327,7 +349,7 @@ function RemoveDialog({
           This device stops syncing with it. Nothing changes on the server or in other accounts.
           What should happen to its projects on this device?
         </p>
-        <div className="flex flex-wrap justify-end gap-2 pt-2">
+        <div className="sheet-actions pt-2">
           <button type="button" className="secondary-button" onClick={onClose} data-autofocus>
             Cancel
           </button>

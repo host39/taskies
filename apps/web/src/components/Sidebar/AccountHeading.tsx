@@ -44,7 +44,7 @@ export function AccountHeading({ account, status }: { account: Account; status?:
               onSelect: () => run(() => sync.run(account.id, true)),
             },
             {
-              label: "Account settings",
+              label: "Settings",
               icon: LuSettings,
               onSelect: () => navigate(settingsPath("accounts")),
             },

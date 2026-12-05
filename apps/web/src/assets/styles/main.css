@@ -330,7 +330,7 @@ body {
   }
 
   .nav-item {
-    @apply flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-hover max-md:min-h-12 max-md:gap-4 max-md:rounded-2xl max-md:px-3 max-md:text-base;
+    @apply flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-hover max-md:min-h-14 max-md:gap-5 max-md:rounded-none max-md:px-5 max-md:text-[17px] max-md:[&>svg]:size-[22px];
   }
 
   .menu {
@@ -428,9 +428,98 @@ body {
     @apply size-[22px] rounded-[5px];
   }
 
+  /* Phone screens */
+  /* Touch screens get 44px targets: icon buttons, text buttons, and menu rows. Utilities on an
+     element (a `size-7` icon button) still win, so small ones opt in with `pointer-coarse:`. */
+  /* The not-found and error illustrations draw in dark ink: light ink on a dark page. */
+  [data-theme="dark"] .illustration {
+    filter: invert(0.88) hue-rotate(180deg);
+  }
+
+  @media (pointer: coarse) {
+    .icon-button {
+      @apply size-11;
+    }
+
+    .primary-button,
+    .secondary-button,
+    .danger-button {
+      @apply min-h-11 px-4;
+    }
+
+    .menu-item {
+      @apply min-h-12;
+    }
+
+    /* A board card's checkbox matches a list row's: a 22px ring in a 44px target. */
+    .board-card .task-check {
+      @apply size-[22px];
+    }
+
+    .board-card .task-check svg {
+      @apply size-[13px];
+    }
+
+    .board-card .task-check input {
+      inset: -11px;
+    }
+  }
+
+  @media (max-width: 767px) {
+    /* 16px text in fields, so they read well and a phone never zooms in on focus. */
+    .text-field {
+      @apply min-h-11 text-base;
+    }
+
+    /* A popover rises from the bottom edge as a sheet (`Popover.tsx`), as a dialog does here. */
+    .popover-sheet {
+      @apply max-h-[85dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-3xl rounded-b-none border-x-0 border-b-0 pt-3 text-base shadow-2xl;
+      inset: auto 0 0;
+      padding-bottom: calc(0.5rem + var(--safe-bottom));
+      animation: rise 0.2s ease-out both;
+    }
+
+    .popover-sheet::backdrop {
+      background: var(--backdrop);
+    }
+
+    /* The grip line at the top of a sheet. */
+    .popover-sheet::before {
+      @apply mx-auto mb-2 block h-1 w-8 rounded-full bg-line;
+      content: "";
+    }
+
+    .popover-sheet .menu-item {
+      @apply min-h-14 gap-5 px-6 text-base;
+    }
+
+    .popover-sheet .menu-item > svg {
+      @apply size-5;
+    }
+
+    .popover-sheet .field-label {
+      @apply text-sm;
+    }
+
+    /* While a field in the page has focus the keyboard is up: the bottom bar steps aside, so a
+       field at the bottom (the AI helper's message) sits right above the keyboard. */
+    body:has(main :is(input:not([type="checkbox"], [type="radio"]), textarea):focus) .bottom-bar {
+      display: none !important;
+    }
+
+    body:has(main :is(input:not([type="checkbox"], [type="radio"]), textarea):focus) main {
+      padding-bottom: var(--safe-bottom) !important;
+    }
+
+    /* Toasts float above the bottom bar, full width, like Android's snackbars. */
+    .toast {
+      @apply w-full;
+    }
+  }
+
   /* A compact field or picker button in an editor's toolbar. */
   .chip {
-    @apply inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-canvas px-2 text-xs text-fg transition-colors hover:bg-hover;
+    @apply inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-canvas px-2 text-xs text-fg transition-colors hover:bg-hover pointer-coarse:h-10 pointer-coarse:px-3 pointer-coarse:text-sm;
   }
 
   /* A recognised quick-add token in the task name; a click keeps it as text. */
@@ -440,7 +529,7 @@ body {
 
   /* A small text button in a page or section header. */
   .header-button {
-    @apply inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50;
+    @apply inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:px-3 pointer-coarse:text-sm;
   }
 
   /* The grip that drags a row; it shows on hover or keyboard focus. */
@@ -464,17 +553,18 @@ body {
     @apply flex max-w-sm cursor-grabbing items-center gap-2 rounded-md border border-line bg-raised px-3 py-2 text-sm font-medium text-fg shadow-xl;
   }
 
-  /* A board: columns side by side, scrolling sideways; one column at a time on a phone. */
+  /* A board: columns side by side, scrolling sideways. On a phone each column takes the screen
+     but a sliver, and a swipe snaps to the next one. */
   .board-columns {
-    @apply flex items-start gap-3 overflow-x-auto pb-4;
+    @apply relative flex items-start gap-3 overflow-x-auto pb-4 max-md:-mx-5 max-md:snap-x max-md:snap-mandatory max-md:scroll-px-5 max-md:px-5;
   }
 
   .board-column {
-    @apply w-full shrink-0 flex-col rounded-lg bg-sidebar p-2 md:w-72;
+    @apply flex w-72 shrink-0 flex-col rounded-lg bg-sidebar p-2 max-md:w-[calc(100vw-3.5rem)] max-md:snap-start;
   }
 
   .board-column-collapsed {
-    @apply w-10 shrink-0 flex-col items-center gap-2 rounded-lg bg-sidebar py-2;
+    @apply flex w-10 shrink-0 flex-col items-center gap-2 rounded-lg bg-sidebar py-2 max-md:w-12 max-md:snap-start;
   }
 
   /* A collapsed column's title, read from top to bottom. */
@@ -488,12 +578,19 @@ body {
 
   /* A card: overdue ones carry a red edge. */
   .board-card {
-    @apply relative flex items-start gap-2 rounded-md border border-line bg-canvas py-2 pr-1 pl-4 shadow-xs data-[overdue]:border-l-2 data-[overdue]:border-l-overdue;
+    @apply relative flex items-start gap-2 rounded-md border border-line bg-canvas py-2 pr-1 pl-4 shadow-xs data-[overdue]:border-l-2 data-[overdue]:border-l-overdue pointer-coarse:gap-3 pointer-coarse:py-3 pointer-coarse:pl-3;
   }
 
   /* "Add section": a line with its label, between and after sections. */
   .section-divider {
-    @apply my-2 flex w-full items-center gap-3 rounded text-xs font-semibold text-muted transition before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line hover:text-accent-text hover:before:bg-accent hover:after:bg-accent focus-visible:text-accent-text;
+    @apply my-2 flex w-full items-center gap-3 rounded text-xs font-semibold text-muted transition before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line hover:text-accent-text hover:before:bg-accent hover:after:bg-accent focus-visible:text-accent-text pointer-coarse:min-h-11 pointer-coarse:text-sm;
+  }
+
+  /* The dividers between sections show on hover; a touch screen keeps only the one at the end. */
+  @media (hover: none) {
+    .section-divider[data-subtle] {
+      @apply hidden;
+    }
   }
 
   /* An account's sync status (sidebar, top bar, settings): `data-status` picks the colour. */
@@ -529,6 +626,245 @@ body {
     @apply flex min-h-14 items-center gap-4 rounded-md bg-card px-4 py-3 text-base text-fg transition-colors first:rounded-t-3xl last:rounded-b-3xl hover:bg-hover;
   }
 
+  /* Settings rows: preferences */
+  /* A settings page as in Tasks.org (`Settings/Pref.tsx`): groups of full-width rows in a rounded
+     card, a small accent title above, a muted footnote below. A row is an icon column, a title
+     with a one-line summary, and a switch or nothing at the right. The card clips the rows'
+     corners, so dialogs and hidden rows inside it never break the rounding. */
+  .pref-page {
+    @apply flex flex-col gap-7;
+  }
+
+  .pref-group {
+    @apply flex flex-col;
+  }
+
+  .pref-title {
+    @apply px-4 pb-2 text-sm font-semibold text-accent-text;
+  }
+
+  .pref-card {
+    @apply flex flex-col gap-0.5 overflow-hidden rounded-3xl;
+  }
+
+  .pref-note {
+    @apply px-4 pt-2 text-sm text-muted;
+  }
+
+  .pref-row {
+    @apply relative flex min-h-14 w-full items-center gap-4 rounded-sm bg-card px-4 py-3 text-left text-base text-fg;
+  }
+
+  :is(a, button, label).pref-row,
+  .pref-main {
+    @apply cursor-pointer transition-colors hover:bg-hover active:bg-active;
+  }
+
+  .pref-row:disabled,
+  .pref-main:disabled,
+  .pref-row[data-disabled] {
+    @apply cursor-not-allowed opacity-50 hover:bg-card active:bg-card;
+  }
+
+  .pref-row:focus-visible,
+  .pref-main:focus-visible,
+  .pref-row:has(> .sr-only:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  .pref-icon {
+    @apply flex size-6 shrink-0 items-center justify-center text-muted;
+  }
+
+  .pref-text {
+    @apply min-w-0 flex-1;
+  }
+
+  .pref-label {
+    @apply block leading-6 max-md:text-[17px];
+  }
+
+  .pref-summary {
+    @apply block text-sm text-muted;
+  }
+
+  .pref-row[data-tone="accent"] {
+    @apply text-accent-text;
+  }
+
+  .pref-row[data-tone="danger"] {
+    @apply text-overdue;
+  }
+
+  .pref-row[data-tone] .pref-icon {
+    color: inherit;
+  }
+
+  /* A row with a second control at the right (a reset): the row's own button fills the rest. */
+  .pref-split {
+    @apply items-stretch p-0;
+  }
+
+  .pref-main {
+    @apply flex min-h-14 min-w-0 flex-1 items-center gap-4 px-4 py-3 text-left;
+  }
+
+  .pref-action {
+    @apply flex shrink-0 items-center pr-2;
+  }
+
+  .pref-icon-button {
+    @apply inline-flex size-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg;
+  }
+
+  /* A row that holds a form or a list: its content stacks, with touch sized fields and buttons. */
+  .pref-block {
+    @apply flex-col items-stretch gap-3 py-4;
+  }
+
+  .pref-block .text-field {
+    @apply min-h-12 rounded-xl px-4 text-base;
+  }
+
+  .pref-block .field-label {
+    @apply text-sm;
+  }
+
+  .pref-block :is(.primary-button, .secondary-button, .danger-button) {
+    @apply min-h-12 rounded-full px-5 text-base;
+  }
+
+  .pref-block .secondary-button {
+    @apply border border-line bg-canvas;
+  }
+
+  /* Form buttons: stacked full width on phones, the main one on top; in a line on wider screens. */
+  .pref-actions {
+    @apply flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end;
+  }
+
+  .pref-actions > * {
+    @apply max-sm:w-full;
+  }
+
+  /* The primary action of a page or group, under its card. */
+  .pref-button {
+    @apply inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-accent px-6 text-base font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:self-start;
+  }
+
+  /* Small round buttons inside a row (a provider's actions). */
+  .pref-chip {
+    @apply inline-flex min-h-10 items-center gap-1.5 rounded-full border border-line px-4 text-sm font-medium text-fg transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .pref-badge {
+    @apply inline-flex shrink-0 items-center rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent-text;
+  }
+
+  .pref-text-button {
+    @apply inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-accent-text transition-colors hover:bg-hover;
+  }
+
+  /* A short number or text field at the right of a row (a number of days). */
+  .pref-input {
+    @apply h-11 w-20 shrink-0 rounded-xl border border-line bg-canvas px-3 text-right text-base text-fg;
+  }
+
+  /* A Material switch in the accent colour: a small thumb in an outlined track when off, a large
+     one in a filled track when on. */
+  .pref-switch {
+    @apply relative h-8 w-[52px] shrink-0 cursor-pointer appearance-none rounded-full border-2 border-faint bg-hover transition-colors;
+  }
+
+  .pref-switch::before {
+    @apply absolute top-1/2 left-1.5 size-4 -translate-y-1/2 rounded-full bg-faint transition-all;
+    content: "";
+  }
+
+  .pref-switch:checked {
+    @apply border-accent bg-accent;
+  }
+
+  .pref-switch:checked::before {
+    @apply left-[22px] size-6 bg-accent-fg;
+  }
+
+  .pref-switch:disabled {
+    @apply cursor-not-allowed;
+  }
+
+  /* A smaller switch beside desktop text; a phone keeps the full Material size. */
+  @media (min-width: 768px) {
+    .pref-switch.small-switch {
+      @apply h-5 w-9 border-[1.5px];
+    }
+
+    .pref-switch.small-switch::before {
+      @apply left-1 size-2.5;
+    }
+
+    .pref-switch.small-switch:checked::before {
+      @apply left-[18px] size-3.5;
+    }
+  }
+
+  /* A line of a sheet: its text at the left and a switch or button at the right. */
+  .switch-row {
+    @apply flex min-h-9 items-center justify-between gap-3 text-sm text-fg max-md:min-h-14 max-md:text-base;
+  }
+
+  /* A dialog's buttons: at the right on a desktop; on a phone they share the width as big pills. */
+  .sheet-actions {
+    @apply flex flex-wrap justify-end gap-2;
+  }
+
+  @media (max-width: 767px) {
+    .sheet-actions {
+      @apply grid auto-cols-fr grid-flow-col gap-3 pt-3;
+    }
+
+    .sheet-actions:has(> :nth-child(3)) {
+      @apply grid-flow-row grid-cols-1;
+    }
+
+    .sheet-actions > * {
+      @apply min-h-12 w-full rounded-full px-5 text-base;
+    }
+
+    /* Every button of a phone sheet is a pill a thumb can hit. */
+    .sheet :is(.primary-button, .secondary-button, .danger-button) {
+      @apply min-h-12 rounded-full px-5 text-base;
+    }
+  }
+
+  /* A Material radio: a ring, filled with a dot in the accent colour when chosen. */
+  .pref-radio {
+    @apply m-0 size-5 shrink-0 cursor-pointer appearance-none rounded-full border-2 border-faint transition-colors;
+  }
+
+  .pref-radio:checked {
+    @apply border-accent;
+    background: radial-gradient(var(--accent) 0 4px, transparent 4.5px);
+  }
+
+  /* A choice row's sheet: a heading, then the choices as radio rows. */
+  .pref-sheet {
+    @apply flex max-h-[80dvh] flex-col pt-5 pb-3;
+  }
+
+  .pref-sheet-title {
+    @apply px-6 pb-2 text-lg font-semibold text-fg;
+  }
+
+  .pref-sheet-list {
+    @apply flex flex-col overflow-y-auto py-1;
+  }
+
+  .pref-sheet .pref-row {
+    @apply rounded-none bg-transparent px-6;
+  }
+
   /* The phone bar's icon buttons and its big add button. */
   .bar-button {
     @apply inline-flex size-12 shrink-0 items-center justify-center rounded-full text-fg transition-colors hover:bg-hover;
@@ -538,9 +874,45 @@ body {
     @apply inline-flex size-14 shrink-0 items-center justify-center rounded-2xl bg-accent text-accent-fg shadow-lg transition-colors hover:bg-accent-hover active:scale-95;
   }
 
-  /* A group in the phone drawer sits on its own rounded card; on wide screens it is plain. */
+  /* The phone drawer, like Tasks.org: each group is a white card on a grey ground, with big
+     rows that run to the card's edges. On wide screens the sidebar stays plain. */
+  .drawer {
+    @apply max-md:bg-card;
+  }
+
+  [data-theme="dark"] .drawer {
+    @apply max-md:bg-canvas;
+  }
+
   .drawer-card {
-    @apply max-md:rounded-3xl max-md:bg-card max-md:p-2;
+    @apply max-md:shrink-0 max-md:overflow-hidden max-md:rounded-3xl max-md:bg-canvas max-md:py-1;
+  }
+
+  [data-theme="dark"] .drawer-card {
+    @apply max-md:bg-card;
+  }
+
+  /* A group's heading: icon, title, collapse arrow, and add on a phone. */
+  .drawer-heading {
+    @apply flex items-center gap-1 px-2 pb-1 max-md:min-h-14 max-md:gap-4 max-md:pr-2 max-md:pb-0 max-md:pl-5;
+  }
+
+  .drawer-heading .sidebar-heading {
+    @apply max-md:text-[17px] max-md:font-semibold max-md:tracking-normal max-md:text-fg max-md:normal-case;
+  }
+
+  .project-indent {
+    padding-left: calc(0.5rem + var(--indent, 0px));
+  }
+
+  @media (max-width: 767px) {
+    .project-indent {
+      padding-left: calc(1.25rem + var(--indent, 0px));
+    }
+  }
+
+  .nav-count {
+    @apply text-xs text-muted max-md:text-[15px];
   }
 
   .sidebar-heading {
@@ -632,7 +1004,7 @@ body {
 
   /* One button of a segmented switch (Week, Month, Year). */
   .segment {
-    @apply rounded px-2.5 py-1 text-xs font-semibold text-muted transition-colors hover:text-fg aria-pressed:bg-raised aria-pressed:text-fg aria-pressed:shadow-sm;
+    @apply rounded px-2.5 py-1 text-xs font-semibold text-muted transition-colors hover:text-fg aria-pressed:bg-raised aria-pressed:text-fg aria-pressed:shadow-sm pointer-coarse:min-h-10 pointer-coarse:px-3 pointer-coarse:text-sm;
   }
 
   /* The running timer in the top bar (#17). */
@@ -642,12 +1014,12 @@ body {
 
   /* A round icon button inside the timer pill. */
   .timer-button {
-    @apply inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg;
+    @apply inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg pointer-coarse:-my-2 pointer-coarse:size-10;
   }
 
   /* One cell of a time report's per-day bar. */
   .time-bar {
-    @apply h-1.5 rounded-full bg-accent;
+    @apply h-1.5 rounded-full bg-accent max-md:mx-auto max-md:max-w-7;
   }
 
   .attachment-thumb {

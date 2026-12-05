@@ -34,7 +34,7 @@ export function ProjectDefaultsDialog({ open, project, onClose }: ProjectDefault
             Tasks added to this project start with these values. Unset rows use the global defaults.
           </p>
         </div>
-        <div className="overflow-y-auto px-5">
+        <div className="overflow-y-auto px-3 py-4 sm:px-5">
           <DefaultsForm
             value={value}
             base={base}
@@ -46,7 +46,7 @@ export function ProjectDefaultsDialog({ open, project, onClose }: ProjectDefault
             }
           />
         </div>
-        <div className="flex justify-between gap-2 border-t border-line px-5 py-3">
+        <div className="sheet-actions justify-between border-t border-line px-5 py-3">
           <button
             type="button"
             className="secondary-button"

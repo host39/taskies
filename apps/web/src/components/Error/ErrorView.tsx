@@ -1,5 +1,4 @@
 import genericErrorIllustration from "@web/assets/images/generic_error.svg";
-import Button from "@web/components/Button/Button";
 import { CenteredPage } from "@web/components/Layout/CenteredPage";
 import path from "@web/routes/path";
 import type { FC, ReactNode } from "react";
@@ -25,28 +24,26 @@ export const ErrorView: FC<ErrorViewProps> = ({
       <img
         src={genericErrorIllustration}
         alt="Illustration of an unexpected error"
-        className="mx-auto mb-6 h-96 w-auto"
+        className="illustration mx-auto mb-6 h-56 w-auto md:h-96"
       />
-      <p className="text-sm font-medium uppercase tracking-[0.2em] text-slate-400">Error</p>
-      <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
-        {title}
-      </h1>
-      <p className="mt-3 text-sm text-slate-600 sm:text-base">{description}</p>
+      <p className="text-sm font-medium uppercase tracking-[0.2em] text-faint">Error</p>
+      <h1 className="mt-2 text-2xl font-semibold tracking-tight text-fg sm:text-3xl">{title}</h1>
+      <p className="mt-3 text-base text-muted">{description}</p>
       {details ? (
-        <div className="mt-3 text-xs text-slate-500" data-testid="error-details">
+        <div className="mt-3 text-sm break-words text-muted" data-testid="error-details">
           {details}
         </div>
       ) : null}
 
       <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-center">
         {onRetry ? (
-          <Button onClick={onRetry} variant="blue">
+          <button type="button" className="primary-button" onClick={onRetry}>
             Try again
-          </Button>
+          </button>
         ) : null}
-        <Button onClick={() => navigate(path.home)} variant="white">
+        <button type="button" className="secondary-button" onClick={() => navigate(path.home)}>
           Go home
-        </Button>
+        </button>
       </div>
     </CenteredPage>
   );

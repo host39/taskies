@@ -157,7 +157,11 @@ export default function CalendarPage() {
           >
             <LuChevronLeft aria-hidden size={18} />
           </button>
-          <button type="button" className="secondary-button py-1 text-xs" onClick={goToday}>
+          <button
+            type="button"
+            className="secondary-button py-1 text-xs pointer-coarse:text-sm"
+            onClick={goToday}
+          >
             Today
           </button>
           <button

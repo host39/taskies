@@ -18,14 +18,14 @@ export function AccentChoice() {
   const [accent, setAccent] = useState<Accent>(readAccent);
 
   return (
-    <fieldset className="mt-8">
-      <legend className="mb-3 text-base font-semibold text-fg">Colour</legend>
-      <div className="grid grid-cols-4 gap-3 sm:grid-cols-8">
+    <fieldset className="rounded-3xl bg-card p-3">
+      <legend className="sr-only">Colour</legend>
+      <div className="grid grid-cols-4 gap-1 sm:grid-cols-8">
         {ACCENTS.map((option) => (
           <label
             key={option}
             data-accent={option}
-            className="flex cursor-pointer flex-col items-center gap-1.5 rounded-2xl p-2 text-xs text-muted transition-colors hover:bg-hover has-[:checked]:font-semibold has-[:checked]:text-fg has-[:focus-visible]:outline-2"
+            className="flex cursor-pointer flex-col items-center gap-1.5 rounded-2xl px-1 py-2 text-sm text-muted transition-colors hover:bg-hover has-[:checked]:font-semibold has-[:checked]:text-fg has-[:focus-visible]:outline-2"
           >
             <input
               type="radio"

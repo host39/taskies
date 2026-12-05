@@ -38,7 +38,7 @@ export function CompactView({
     <div>
       <div className="grid grid-cols-7 gap-1">
         {names.map((name) => (
-          <span key={name} aria-hidden className="text-center text-[11px] font-semibold text-muted">
+          <span key={name} aria-hidden className="text-center text-xs font-semibold text-muted">
             {name.slice(0, 2)}
           </span>
         ))}
@@ -58,11 +58,11 @@ export function CompactView({
                 data-date={day.date}
                 aria-pressed={day.date === chosen?.date}
                 aria-label={`${shortDate(day.date, today)}, ${count} ${count === 1 ? "task" : "tasks"}`}
-                className={`flex w-full flex-col items-center gap-0.5 rounded-md py-1 text-sm aria-pressed:bg-active ${inside ? "text-fg" : "text-faint"}`}
+                className={`flex min-h-12 w-full flex-col items-center gap-0.5 rounded-md py-1 text-base aria-pressed:bg-active ${inside ? "text-fg" : "text-faint"}`}
                 onClick={() => onSelect(day.date)}
               >
                 <span
-                  className={`inline-flex size-7 items-center justify-center rounded-full ${day.date === today ? "calendar-today" : ""}`}
+                  className={`inline-flex size-8 items-center justify-center rounded-full ${day.date === today ? "calendar-today" : ""}`}
                 >
                   {dayNumber(day.date)}
                 </span>
@@ -91,14 +91,18 @@ export function CompactView({
             </button>
           </div>
           {entries.length === 0 ? (
-            <p className="py-4 text-sm text-muted">Nothing due this day.</p>
+            <p className="py-6 text-center text-base text-muted">Nothing due this day.</p>
           ) : (
-            <ul className="mt-2 space-y-1.5">
+            <ul className="mt-3 space-y-2">
               {entries.map((entry) => {
                 const task = tasks.get(entry.id);
                 return task ? (
                   <li key={`${entry.id}:${entry.date}`}>
-                    <CalendarItem entry={entry} task={task} className="py-2 text-sm" />
+                    <CalendarItem
+                      entry={entry}
+                      task={task}
+                      className="min-h-12 gap-2 rounded-lg px-3 py-0 text-base"
+                    />
                   </li>
                 ) : null;
               })}

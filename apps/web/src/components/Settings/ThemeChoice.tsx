@@ -22,7 +22,7 @@ export function ThemeChoice() {
 
   return (
     <fieldset className="grid grid-cols-3 gap-2">
-      <legend className="mb-3 text-base font-semibold text-fg">Theme</legend>
+      <legend className="sr-only">Theme</legend>
       {THEMES.map((option) => {
         const Icon = ICONS[option];
         return (

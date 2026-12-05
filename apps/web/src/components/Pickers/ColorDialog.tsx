@@ -51,7 +51,7 @@ export function ColorDialog({ open, title, value, onPick, onClose }: ColorDialog
             );
           })}
         </div>
-        <div className="flex justify-end pt-1">
+        <div className="sheet-actions pt-1">
           <button type="button" className="secondary-button" onClick={onClose}>
             Cancel
           </button>

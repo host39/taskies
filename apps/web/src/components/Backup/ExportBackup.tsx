@@ -5,15 +5,28 @@ import {
   loadBackupModule,
   nextFrame,
 } from "@web/components/Backup/backup";
+import {
+  type Choice,
+  PrefBlock,
+  PrefChoice,
+  PrefGroup,
+  PrefItem,
+  PrefSwitch,
+} from "@web/components/Settings/Pref";
 import { message, useUi } from "@web/components/Shell/ui";
 import { log } from "@web/logging";
 import { APP_VERSION } from "@web/version";
 import { projectRows } from "@web/views/projects";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
-import { LuDownload, LuTriangleAlert } from "react-icons/lu";
+import { LuDownload, LuListChecks, LuLock, LuPaperclip, LuTriangleAlert } from "react-icons/lu";
 
 type Scope = "all" | "selected";
+
+const SCOPES: readonly Choice<Scope>[] = [
+  { value: "all", label: "Everything" },
+  { value: "selected", label: "Selected projects" },
+];
 type Status = { kind: "done" | "error"; text: string };
 
 /** "1 task", "3 tasks". */
@@ -43,7 +56,6 @@ export function ExportBackup() {
   const workspace = useWorkspace();
   const state = useWorkspaceState();
   const { today } = useUi();
-  const id = useId();
   const [scope, setScope] = useState<Scope>("all");
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [attachments, setAttachments] = useState(true);
@@ -102,38 +114,28 @@ export function ExportBackup() {
   ];
 
   return (
-    <form className="space-y-4" onSubmit={save} aria-labelledby={`${id}-title`}>
-      <div>
-        <h2 id={`${id}-title`} className="section-heading">
-          Download backup
-        </h2>
-        <p className="mt-2 text-sm text-muted">
-          A ZIP file with your data as readable JSON. It is made on this device; nothing is
-          uploaded. You have {counts.join(", ")}.
-        </p>
-      </div>
-
-      <ScopePicker scope={scope} chosen={chosen} onScope={setScope} onChosen={setChosen} />
-
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
+    <form className="flex flex-col gap-3" onSubmit={save}>
+      <PrefGroup
+        title="Download backup"
+        note={`A ZIP file with your data as readable JSON, made on this device; nothing is uploaded. You have ${counts.join(", ")}.`}
+      >
+        <ScopePicker scope={scope} chosen={chosen} onScope={setScope} onChosen={setChosen} />
+        <PrefSwitch
+          icon={<LuPaperclip aria-hidden size={24} />}
+          title="Include attachment files"
+          summary={count(state.attachments.length, "file")}
           checked={attachments}
-          onChange={(event) => setAttachments(event.target.checked)}
+          onChange={setAttachments}
         />
-        Include attachment files
-        <span className="text-xs text-muted">({count(state.attachments.length, "file")})</span>
-      </label>
-
-      <div className="space-y-2">
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={encrypt}
-            onChange={(event) => setEncrypt(event.target.checked)}
-          />
-          Encrypt with a password
-        </label>
+        <PrefSwitch
+          icon={<LuLock aria-hidden size={24} />}
+          title="Encrypt with a password"
+          summary={
+            encrypt ? "The backup opens only with the password" : "Anyone with the file can read it"
+          }
+          checked={encrypt}
+          onChange={setEncrypt}
+        />
         {encrypt && (
           <PasswordFields
             password={password}
@@ -142,20 +144,18 @@ export function ExportBackup() {
             onRepeat={setRepeat}
           />
         )}
-      </div>
+      </PrefGroup>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" className="primary-button gap-1.5" disabled={busy || !!problem}>
-          <LuDownload aria-hidden size={15} />
-          {busy ? "Preparing backup..." : "Download backup"}
-        </button>
-        {problem && !busy && <span className="text-xs text-muted">{problem}</span>}
-      </div>
+      <button type="submit" className="pref-button" disabled={busy || !!problem}>
+        <LuDownload aria-hidden size={18} />
+        {busy ? "Preparing backup..." : "Download backup"}
+      </button>
+      {problem && !busy && <p className="px-4 text-sm text-muted">{problem}</p>}
       {busy && <progress className="w-full" aria-label="Preparing backup" />}
       {status && (
         <p
           role={status.kind === "error" ? "alert" : "status"}
-          className={`text-sm ${status.kind === "error" ? "text-overdue" : "text-today"}`}
+          className={`px-4 text-sm ${status.kind === "error" ? "text-overdue" : "text-today"}`}
         >
           {status.text}
         </p>
@@ -175,7 +175,7 @@ type PasswordFieldsProps = {
 function PasswordFields({ password, repeat, onPassword, onRepeat }: PasswordFieldsProps) {
   const id = useId();
   return (
-    <div className="ml-6 space-y-3">
+    <PrefBlock>
       <div>
         <label className="field-label" htmlFor={`${id}-password`}>
           Password
@@ -202,12 +202,12 @@ function PasswordFields({ password, repeat, onPassword, onRepeat }: PasswordFiel
           onChange={(event) => onRepeat(event.target.value)}
         />
       </div>
-      <p className="flex gap-2 rounded-md bg-hover p-3 text-xs text-fg">
+      <p className="flex gap-2 rounded-xl bg-canvas p-3 text-sm text-fg">
         <LuTriangleAlert aria-hidden size={16} className="shrink-0 text-overdue" />
         If you lose this password, the backup cannot be restored. Nobody, not even Taskies, can
         recover it.
       </p>
-    </div>
+    </PrefBlock>
   );
 }
 
@@ -221,7 +221,6 @@ type ScopePickerProps = {
 /** Everything, or a list of projects to tick. */
 function ScopePicker({ scope, chosen, onScope, onChosen }: ScopePickerProps) {
   const { projects } = useWorkspaceState();
-  const id = useId();
   const rows = [
     ...projects.filter((project) => project.inbox).map((project) => ({ project, depth: 0 })),
     ...projectRows(projects),
@@ -234,48 +233,40 @@ function ScopePicker({ scope, chosen, onScope, onChosen }: ScopePickerProps) {
   };
 
   return (
-    <fieldset className="space-y-2">
-      <legend className="field-label">What to include</legend>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="radio"
-          name={`${id}-scope`}
-          checked={scope === "all"}
-          onChange={() => onScope("all")}
-        />
-        Everything
-      </label>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="radio"
-          name={`${id}-scope`}
-          checked={scope === "selected"}
-          onChange={() => onScope("selected")}
-        />
-        Selected projects
-      </label>
+    <>
+      <PrefChoice
+        icon={<LuListChecks aria-hidden size={24} />}
+        title="What to include"
+        value={scope}
+        choices={SCOPES}
+        summary={
+          scope === "all"
+            ? "Everything"
+            : `Selected projects: ${chosen.size ? count(chosen.size, "project") : "none yet"}`
+        }
+        onChange={onScope}
+      />
+      {scope === "selected" &&
+        rows.map(({ project, depth }) => (
+          <PrefSwitch
+            key={project.id}
+            icon={<span />}
+            title={<span style={{ paddingLeft: `${depth * 1.25}rem` }}>{project.name}</span>}
+            checked={chosen.has(project.id)}
+            onChange={() => toggle(project.id)}
+          />
+        ))}
       {scope === "selected" && (
-        <ul className="ml-6 max-h-56 space-y-1 overflow-y-auto rounded-md border border-line p-2">
-          {rows.map(({ project, depth }) => (
-            <li key={project.id} style={{ paddingLeft: `${depth * 1.25}rem` }}>
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={chosen.has(project.id)}
-                  onChange={() => toggle(project.id)}
-                />
-                {project.name}
-              </label>
-            </li>
-          ))}
-        </ul>
+        <PrefItem
+          icon={<span />}
+          title={
+            <span className="text-sm text-muted">
+              A project comes with its sub-projects, sections and tasks, and the labels those tasks
+              use. Saved filters are left out.
+            </span>
+          }
+        />
       )}
-      {scope === "selected" && (
-        <p className="ml-6 text-xs text-muted">
-          A project comes with its sub-projects, sections and tasks, and the labels those tasks use.
-          Saved filters are left out.
-        </p>
-      )}
-    </fieldset>
+    </>
   );
 }

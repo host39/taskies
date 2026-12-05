@@ -103,7 +103,7 @@ export function EmailSignIn({
           />
         </Field>
         <Failure error={error} />
-        <div className="flex justify-end gap-2">
+        <div className="pref-actions">
           <button type="button" className="secondary-button" onClick={onCancel}>
             Cancel
           </button>
@@ -137,10 +137,10 @@ export function EmailSignIn({
         />
       </Field>
       <Failure error={error} />
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <div className="pref-actions">
         <button
           type="button"
-          className="mr-auto text-sm text-accent-text hover:underline"
+          className="pref-text-button justify-center sm:mr-auto"
           onClick={() => {
             setSent(false);
             setCode("");

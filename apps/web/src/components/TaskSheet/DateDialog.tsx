@@ -88,7 +88,7 @@ function Fields({ label, value, onSave, onClose }: Omit<DateDialogProps, "open">
           />
         </div>
       </div>
-      <div className="flex justify-end gap-2 px-5 pt-4">
+      <div className="sheet-actions px-5 pt-4">
         <button type="button" className="secondary-button" onClick={onClose}>
           Cancel
         </button>

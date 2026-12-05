@@ -1,10 +1,11 @@
 import type { Account } from "@taskies/wasm";
 import type { CreatedKeyring } from "@taskies/wasm/crypto";
 import { Dialog } from "@web/components/Dialog/Dialog";
+import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
-import { LuKeyRound, LuLock, LuLockOpen } from "react-icons/lu";
+import { LuKeyRound, LuLock, LuLockOpen, LuShieldCheck } from "react-icons/lu";
 
 /** Matches `kdf::MIN_PASSPHRASE` in `taskies-crypto`, which refuses shorter ones itself. */
 const MIN_LENGTH = 12;
@@ -32,49 +33,57 @@ export function Encryption({ account }: { account: Account }) {
   const close = () => setMode(null);
 
   return (
-    <div className="mt-3 border-line border-t pt-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {enabled ? <LuLock aria-hidden size={14} /> : <LuLockOpen aria-hidden size={14} />}
-        <h3 className="text-sm font-semibold">End-to-end encryption</h3>
-        <span className="text-xs text-muted">
-          {!enabled ? "Off" : locked ? "On, locked on this device" : "On"}
-        </span>
-      </div>
-      <p className="mt-1 text-sm text-muted">
-        {enabled
-          ? "Records and files are encrypted on your devices; the server stores only ciphertext. AI tools on the server (MCP) cannot read them."
-          : "Encrypt records and files on your devices so the server cannot read them."}
-      </p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {!enabled && (
-          <button type="button" className="header-button" onClick={() => setMode("enable")}>
-            Turn on
-          </button>
-        )}
-        {locked && (
-          <button type="button" className="header-button" onClick={() => setMode("unlock")}>
-            <LuKeyRound aria-hidden size={13} />
-            Unlock
-          </button>
-        )}
-        {enabled && !locked && (
-          <>
-            <button type="button" className="header-button" onClick={() => setMode("passphrase")}>
-              Change passphrase
-            </button>
-            <button type="button" className="danger-button" onClick={() => setMode("disable")}>
-              Turn off
-            </button>
-          </>
-        )}
-      </div>
+    <PrefGroup title="End-to-end encryption">
+      <PrefItem
+        icon={enabled ? <LuLock aria-hidden size={24} /> : <LuLockOpen aria-hidden size={24} />}
+        title={!enabled ? "Off" : locked ? "On, locked on this device" : "On"}
+        summary={
+          enabled
+            ? "Records and files are encrypted on your devices; the server stores only ciphertext. AI tools on the server (MCP) cannot read them."
+            : "Encrypt records and files on your devices so the server cannot read them."
+        }
+      />
+      {!enabled && (
+        <PrefButton
+          icon={<LuShieldCheck aria-hidden size={24} />}
+          tone="accent"
+          title="Turn on"
+          aria-label={`Turn on encryption for ${account.name}`}
+          onClick={() => setMode("enable")}
+        />
+      )}
+      {locked && (
+        <PrefButton
+          icon={<LuKeyRound aria-hidden size={24} />}
+          tone="accent"
+          title="Unlock"
+          aria-label={`Unlock ${account.name}`}
+          onClick={() => setMode("unlock")}
+        />
+      )}
+      {enabled && !locked && (
+        <>
+          <PrefButton
+            icon={<LuKeyRound aria-hidden size={24} />}
+            title="Change passphrase"
+            onClick={() => setMode("passphrase")}
+          />
+          <PrefButton
+            icon={<LuLockOpen aria-hidden size={24} />}
+            tone="danger"
+            title="Turn off"
+            aria-label={`Turn off encryption for ${account.name}`}
+            onClick={() => setMode("disable")}
+          />
+        </>
+      )}
       {mode === "enable" && caldav && (
-        <div className="mt-3 space-y-2 text-sm" role="alert">
-          <p>
+        <PrefBlock>
+          <p className="text-sm" role="alert">
             Remove the CalDAV account {caldav.name} first: CalDAV apps cannot read encrypted data.
             Its projects stay on this device as local projects.
           </p>
-          <div className="flex flex-wrap gap-2">
+          <div className="pref-actions">
             <button type="button" className="secondary-button" onClick={close}>
               Cancel
             </button>
@@ -86,13 +95,13 @@ export function Encryption({ account }: { account: Account }) {
               Remove {caldav.name} and keep its projects
             </button>
           </div>
-        </div>
+        </PrefBlock>
       )}
       <EnableDialog open={mode === "enable" && !caldav} account={account} onClose={close} />
       <DisableDialog open={mode === "disable"} account={account} onClose={close} />
       <ChangeDialog open={mode === "passphrase"} account={account} onClose={close} />
       <UnlockDialog open={mode === "unlock"} account={account} onClose={close} />
-    </div>
+    </PrefGroup>
   );
 }
 
@@ -287,7 +296,7 @@ function EnableDialog({
             }}
           />
           <Problem text={problem} />
-          <div className="flex justify-end gap-2 pt-1">
+          <div className="sheet-actions pt-1">
             <button type="button" className="secondary-button" onClick={reset}>
               Cancel
             </button>
@@ -332,7 +341,7 @@ function EnableDialog({
             <label htmlFor={savedId}>I saved my recovery key somewhere safe.</label>
           </div>
           <Problem text={problem} />
-          <div className="flex justify-end gap-2 pt-1">
+          <div className="sheet-actions pt-1">
             <button type="button" className="secondary-button" onClick={reset}>
               Cancel
             </button>
@@ -399,7 +408,7 @@ function DisableDialog({
           />
         </div>
         <Problem text={problem} />
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="sheet-actions pt-1">
           <button type="button" className="secondary-button" onClick={onClose}>
             Cancel
           </button>
@@ -461,7 +470,7 @@ function ChangeDialog({
           }}
         />
         <Problem text={problem} />
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="sheet-actions pt-1">
           <button type="button" className="secondary-button" onClick={onClose}>
             Cancel
           </button>

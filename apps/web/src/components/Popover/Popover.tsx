@@ -1,3 +1,4 @@
+import { usePhone } from "@web/components/Shell/usePhone";
 import { type ReactNode, type RefObject, type ToggleEvent, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
@@ -27,9 +28,18 @@ const GAP = 4;
 const MARGIN = 8;
 
 /**
+ * The panel's classes: next to its trigger on wide screens, with the caller's size; on a phone a
+ * sheet across the bottom edge, as wide as the screen, like a dialog there.
+ */
+export function popoverClass(phone: boolean, className?: string): string {
+  return phone ? "popover popover-sheet" : `popover ${className ?? ""}`.trim();
+}
+
+/**
  * A native popover (`popover="auto"`): it opens in the top layer, so no scrolling list or dialog
  * clips it, and the browser closes it on Escape or a click outside and returns focus to the
- * trigger. It opens below the trigger, or above when there is no room below.
+ * trigger. It opens below the trigger, or above when there is no room below. On a phone it rises
+ * from the bottom edge as a sheet instead, with big rows (`.popover-sheet` in main.css).
  */
 export function Popover({
   trigger,
@@ -43,11 +53,19 @@ export function Popover({
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const phone = usePhone();
 
   const place = () => {
     const anchor = button.current?.getBoundingClientRect();
     const element = panel.current;
     if (!anchor || !element) return;
+    if (phone) {
+      // The sheet's place comes from its class; drop any left from a wider window.
+      element.style.top = "";
+      element.style.left = "";
+      element.style.right = "";
+      return;
+    }
     element.style.top = `${anchor.bottom + GAP}px`;
     if (align === "end") {
       element.style.left = "auto";
@@ -61,7 +79,7 @@ export function Popover({
   const fit = () => {
     const anchor = button.current?.getBoundingClientRect();
     const element = panel.current;
-    if (!anchor || !element) return;
+    if (!anchor || !element || phone) return;
     const box = element.getBoundingClientRect();
     if (box.bottom > window.innerHeight - MARGIN && anchor.top - GAP - box.height > MARGIN) {
       element.style.top = `${anchor.top - GAP - box.height}px`;
@@ -88,7 +106,7 @@ export function Popover({
         popover="auto"
         role={role}
         aria-label={label}
-        className={`popover ${className ?? ""}`}
+        className={popoverClass(phone, className)}
         onBeforeToggle={(event: ToggleEvent<HTMLDivElement>) => {
           if (event.newState !== "open") return;
           place();

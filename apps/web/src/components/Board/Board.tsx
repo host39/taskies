@@ -72,7 +72,8 @@ const instructions =
 /**
  * A view as a board: one column per section, priority, label or due date, scrolling sideways.
  * Cards move between and within columns by drag and drop or the keyboard; the domain says what a
- * move changes. On a phone the board shows one column at a time with a switcher.
+ * move changes. On a phone each column takes the screen width and a swipe snaps to the next one;
+ * the switcher above jumps to a column and follows the swipes.
  */
 export function Board({ view, settings, tasks, label, projectId, mixed = false }: BoardProps) {
   const workspace = useWorkspace();
@@ -85,6 +86,7 @@ export function Board({ view, settings, tasks, label, projectId, mixed = false }
   const [active, setActive] = useState<CardData | null>(null);
   const [shown, setShown] = useState<string | null>(null);
   const focus = useRef<{ id: string; column: string } | null>(null);
+  const strip = useRef<HTMLDivElement>(null);
   const switcherId = useId();
 
   const sections = useMemo(
@@ -162,8 +164,33 @@ export function Board({ view, settings, tasks, label, projectId, mixed = false }
     }
   };
 
+  /** Scrolls a column to the start of the strip (a phone shows one column at a time). */
+  const jump = (key: string) => {
+    setShown(key);
+    strip.current
+      ?.querySelector(`[data-column-key="${CSS.escape(key)}"]`)
+      ?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "start" });
+  };
+
+  /** After a swipe, the switcher names the column at the start of the strip. */
+  const follow = () => {
+    const element = strip.current;
+    if (!element) return;
+    const start =
+      element.getBoundingClientRect().left +
+      Number.parseFloat(getComputedStyle(element).scrollPaddingLeft || "0");
+    let closest: { key: string; distance: number } | null = null;
+    for (const column of element.querySelectorAll<HTMLElement>("[data-column-key]")) {
+      const distance = Math.abs(column.getBoundingClientRect().left - start);
+      if (!closest || distance < closest.distance) {
+        closest = { key: column.dataset.columnKey ?? "", distance };
+      }
+    }
+    if (closest?.key) setShown(closest.key);
+  };
+
   const step = (delta: -1 | 1) => {
-    if (current) setShown(nextColumn(columns, current.key, delta) ?? current.key);
+    if (current) jump(nextColumn(columns, current.key, delta) ?? current.key);
   };
 
   return (
@@ -186,7 +213,7 @@ export function Board({ view, settings, tasks, label, projectId, mixed = false }
             id={switcherId}
             className="text-field flex-1 py-1"
             value={current.key}
-            onChange={(event) => setShown(event.target.value)}
+            onChange={(event) => jump(event.target.value)}
           >
             {columns.map((column) => (
               <option key={column.key} value={column.key}>
@@ -216,14 +243,13 @@ export function Board({ view, settings, tasks, label, projectId, mixed = false }
         onDragEnd={end}
         onDragCancel={() => setActive(null)}
       >
-        <div className="board-columns">
+        <div ref={strip} className="board-columns" onScroll={follow}>
           {columns.map((column, index) => (
             <BoardColumn
               key={column.key}
               column={column}
               tasks={byId}
               collapsed={board.collapsed.includes(column.key)}
-              shown={column.key === current?.key}
               mixed={mixed}
               sortable={manual}
               defaults={defaults(column)}
