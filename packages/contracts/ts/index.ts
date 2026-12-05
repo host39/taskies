@@ -15,6 +15,7 @@ import type { SyncRecord } from "@contracts/generated/SyncRecord";
 import type { SyncRequest } from "@contracts/generated/SyncRequest";
 import type { SyncResponse } from "@contracts/generated/SyncResponse";
 import type { SyncStatus } from "@contracts/generated/SyncStatus";
+import type { UploadedAttachment } from "@contracts/generated/UploadedAttachment";
 import { z } from "zod";
 
 export type { AcceptedChange } from "@contracts/generated/AcceptedChange";
@@ -32,6 +33,7 @@ export type { SyncRecord } from "@contracts/generated/SyncRecord";
 export type { SyncRequest } from "@contracts/generated/SyncRequest";
 export type { SyncResponse } from "@contracts/generated/SyncResponse";
 export type { SyncStatus } from "@contracts/generated/SyncStatus";
+export type { UploadedAttachment } from "@contracts/generated/UploadedAttachment";
 
 export const REQUEST_ID_HEADER = "X-Request-Id";
 
@@ -81,7 +83,11 @@ export const apiRoutes = {
   sync: "/api/v1/sync",
   syncStatus: "/api/v1/sync/status",
   records: "/api/v1/records",
+  attachments: "/api/v1/attachments",
 } as const;
+
+/** The header with the SHA-256 of an uploaded attachment file (hexadecimal). */
+export const CHECKSUM_HEADER = "X-Content-SHA256";
 
 /** Record kinds the Taskies API stores. */
 export const SYNC_KINDS = [
@@ -93,6 +99,7 @@ export const SYNC_KINDS = [
   "views",
   "settings",
   "timeEntries",
+  "attachments",
 ] as const;
 
 /** Most changes one sync request may push. */
@@ -159,3 +166,10 @@ export const syncStatusSchema = z.object({
 export const clearRecordsRequestSchema = z.object({
   confirm: z.boolean(),
 }) satisfies z.ZodType<ClearRecordsRequest>;
+
+/** `PUT /api/v1/attachments/{id}`, inside `{ data }`. */
+export const uploadedAttachmentSchema = z.object({
+  id: z.string(),
+  size: z.number().int().nonnegative(),
+  sha256: z.string(),
+}) satisfies z.ZodType<UploadedAttachment>;

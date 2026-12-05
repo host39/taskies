@@ -1,0 +1,19 @@
+[package]
+name = "taskies-storage"
+description = "Blob storage adapters for attachment files (local disk), implementing the core BlobStore port."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+taskies-core = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util"] }
+uuid = { workspace = true, features = ["v4"] }
+
+[lints]
+workspace = true

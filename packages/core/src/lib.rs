@@ -12,6 +12,10 @@ pub mod shared;
 pub mod testing;
 
 // Domains
+pub use crate::domains::attachments::{
+    AttachmentService, Blob, BlobKey, BlobStore, BlobStream, CHECKSUM_MISMATCH, QUOTA_EXCEEDED,
+    Stored, TOO_LARGE, Uploaded,
+};
 pub use crate::domains::mcp::{McpService, Tool, ToolOutput, tools};
 pub use crate::domains::sync::{
     Accepted, Change, Kind, MAX_DATA, MAX_ID, MAX_PUSH, PULL_LIMIT, Reason, Record,

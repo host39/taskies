@@ -124,6 +124,32 @@ impl RecordRepository for SqlxRecordRepository {
             .map_err(|error| DomainError::internal(key, error))?;
         Ok(deleted)
     }
+
+    async fn find(&self, user: Uuid, kind: Kind, id: &str) -> DomainResult<Option<Record>> {
+        let key = "database.records.find.failed";
+        let row: Option<RecordRow> = sqlx::query_as(
+            "SELECT kind, id, data, seq, updated_at FROM records \
+             WHERE user_id = $1 AND kind = $2 AND id = $3",
+        )
+        .bind(user)
+        .bind(kind.as_str())
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| DomainError::internal(key, error))?;
+        row.map(Record::try_from).transpose()
+    }
+
+    async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT id FROM records WHERE user_id = $1 AND kind = $2 AND data IS NOT NULL",
+        )
+        .bind(user)
+        .bind(kind.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| DomainError::internal("database.records.ids.failed", error))
+    }
 }
 
 struct SqlxRecordTransaction {
@@ -415,5 +441,61 @@ mod tests {
             .await
             .expect("counted");
         assert_eq!(left, 0);
+    }
+
+    #[sqlx::test(migrations = false)]
+    #[ignore = "requires Postgres: run `make test-db`"]
+    async fn finds_records_and_lists_live_attachment_ids(pool: PgPool) {
+        let user = setup(&pool, "alice").await;
+        let other = setup(&pool, "bob").await;
+        let records = Arc::new(SqlxRecordRepository::new(pool.clone()));
+        let sync = SyncService::new(records.clone());
+        let attachment = |id: &str| Change {
+            kind: "attachments".to_owned(),
+            id: id.to_owned(),
+            data: Some(json!({
+                "id": id, "taskId": "t1", "name": "a.png", "mimeType": "image/png", "size": 3,
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "createdAt": 1, "updatedAt": 1
+            })),
+            updated_at: 1,
+            base: None,
+        };
+        let deletion = Change {
+            data: None,
+            updated_at: 2,
+            ..attachment("a2")
+        };
+        sync.write(user, vec![attachment("a1"), attachment("a2")])
+            .await
+            .expect("stored");
+        sync.write(user, vec![deletion]).await.expect("deleted");
+        sync.write(other, vec![attachment("b1")])
+            .await
+            .expect("stored");
+
+        let found = records
+            .find(user, Kind::Attachments, "a1")
+            .await
+            .expect("read")
+            .expect("found");
+        assert_eq!(found.data.expect("live")["name"], "a.png");
+        let tombstone = records
+            .find(user, Kind::Attachments, "a2")
+            .await
+            .expect("read")
+            .expect("found");
+        assert!(tombstone.data.is_none());
+        assert!(
+            records
+                .find(user, Kind::Attachments, "b1")
+                .await
+                .expect("read")
+                .is_none()
+        );
+        assert_eq!(
+            records.ids(user, Kind::Attachments).await.expect("ids"),
+            vec!["a1".to_owned()]
+        );
     }
 }

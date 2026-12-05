@@ -26,6 +26,12 @@ pub trait RecordRepository: Send + Sync {
 
     /// Deletes every record of the user, tombstones included, and returns how many.
     async fn clear(&self, user: Uuid) -> DomainResult<u64>;
+
+    /// One record of the user, tombstone or not, read without a lock.
+    async fn find(&self, user: Uuid, kind: Kind, id: &str) -> DomainResult<Option<Record>>;
+
+    /// The ids of the user's live records (not deletions) of one kind.
+    async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>>;
 }
 
 /// One sync request's transaction. Dropping it without [`RecordTransaction::commit`] rolls back.

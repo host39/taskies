@@ -2831,8 +2831,10 @@ dependencies = [
  "taskies-contracts",
  "taskies-core",
  "taskies-database",
+ "taskies-domain",
  "taskies-logger",
  "taskies-middleware",
+ "taskies-storage",
  "tokio",
  "tower",
  "tracing",
@@ -2908,9 +2910,12 @@ name = "taskies-core"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "bytes",
+ "futures-core",
  "jiff",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "taskies-domain",
  "thiserror 2.0.21",
  "tokio",
@@ -2969,6 +2974,18 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "taskies-storage"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "taskies-core",
+ "tokio",
  "uuid",
 ]
 

@@ -4,8 +4,11 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::Deserialize;
 use serde_json::Value;
-use taskies_domain::{Label, Project, SavedFilter, Section, Task, TimeEntry};
+use taskies_domain::{
+    Attachment, Label, Project, SavedFilter, Section, Task, TimeEntry, attachment,
+};
 
 /// Most changes one sync request may push.
 pub const MAX_PUSH: usize = 500;
@@ -27,10 +30,11 @@ pub enum Kind {
     Views,
     Settings,
     TimeEntries,
+    Attachments,
 }
 
 impl Kind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Projects,
         Self::Sections,
         Self::Labels,
@@ -39,6 +43,7 @@ impl Kind {
         Self::Views,
         Self::Settings,
         Self::TimeEntries,
+        Self::Attachments,
     ];
 
     /// The wire and storage name (`timeEntries`).
@@ -52,11 +57,13 @@ impl Kind {
             Self::Views => "views",
             Self::Settings => "settings",
             Self::TimeEntries => "timeEntries",
+            Self::Attachments => "attachments",
         }
     }
 
     /// Checks that `data` has the shape of this kind: the domain type for kinds that have one,
-    /// a JSON object for `views` and `settings`.
+    /// a JSON object for `views` and `settings`. Attachments must also pass the domain's
+    /// `attachment::check` (size limit, clean name and MIME type, a SHA-256).
     fn accepts(self, data: &Value) -> Result<(), String> {
         let parsed = match self {
             Self::Projects => parse::<Project>(data),
@@ -65,6 +72,9 @@ impl Kind {
             Self::Tasks => parse::<Task>(data),
             Self::Filters => parse::<SavedFilter>(data),
             Self::TimeEntries => parse::<TimeEntry>(data),
+            Self::Attachments => Attachment::deserialize(data)
+                .map_err(|error| error.to_string())
+                .and_then(|parsed| attachment::check(&parsed).map_err(|error| error.to_string())),
             Self::Views | Self::Settings => {
                 if data.is_object() {
                     Ok(())
@@ -266,6 +276,33 @@ mod tests {
         assert!(error.starts_with("The tasks record is invalid:"), "{error}");
         assert!(
             change("projects", "p1", Some(json!({ "id": "p1", "name": 3 })))
+                .check()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn attachments_pass_the_domain_check() {
+        let data = |name: &str, size: u64| {
+            json!({
+                "id": "a1", "taskId": "t1", "name": name, "mimeType": "image/png", "size": size,
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "createdAt": 1, "updatedAt": 2
+            })
+        };
+        assert_eq!(
+            change("attachments", "a1", Some(data("a.png", 3))).check(),
+            Ok(Kind::Attachments)
+        );
+        let error = change("attachments", "a1", Some(data("../a.png", 3)))
+            .check()
+            .expect_err("path");
+        assert!(
+            error.starts_with("The attachments record is invalid: name"),
+            "{error}"
+        );
+        assert!(
+            change("attachments", "a1", Some(data("a.png", 26 * 1024 * 1024)))
                 .check()
                 .is_err()
         );

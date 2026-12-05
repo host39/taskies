@@ -1,0 +1,13 @@
+//! Attachments: the files of attachment records, their storage port, and the rules for
+//! uploading, serving and cleaning them up (`docs/sync.md`, "Attachments").
+
+pub mod blobs;
+pub mod service;
+
+pub use crate::domains::attachments::blobs::{Blob, BlobKey, BlobStore, BlobStream, Stored, hex};
+pub use crate::domains::attachments::service::{
+    AttachmentService, CHECKSUM_MISMATCH, QUOTA_EXCEEDED, TOO_LARGE, Uploaded,
+};
+
+#[cfg(test)]
+mod tests;

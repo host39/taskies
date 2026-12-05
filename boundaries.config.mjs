@@ -20,6 +20,7 @@ export default {
         "taskies-database",
         "taskies-logger",
         "taskies-middleware",
+        "taskies-storage",
         "axum",
         "hyper",
         "lambda_http",
@@ -36,6 +37,24 @@ export default {
       comment: "packages/database must not depend on apps or HTTP crates",
       from: "taskies-database",
       to: ["taskies-api", "taskies-middleware", "axum", "tower-http", "utoipa"],
+    },
+    {
+      name: "storage-no-http-or-database",
+      severity: "error",
+      comment:
+        "packages/storage implements the core BlobStore port on disk (and later S3): no HTTP framework, no database, no apps",
+      from: "taskies-storage",
+      to: [
+        "taskies-api",
+        "taskies-contracts",
+        "taskies-database",
+        "taskies-middleware",
+        "axum",
+        "sqlx",
+        "tower",
+        "tower-http",
+        "utoipa",
+      ],
     },
     {
       name: "middleware-no-database",

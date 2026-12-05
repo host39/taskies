@@ -4,6 +4,7 @@
 
 import type { Account } from "#generated/Account";
 import type { AccountKind } from "#generated/AccountKind";
+import type { Attachment } from "#generated/Attachment";
 import type { BoardOptions } from "#generated/BoardOptions";
 import type { CalendarDay } from "#generated/CalendarDay";
 import type { CalendarEntry } from "#generated/CalendarEntry";
@@ -28,6 +29,7 @@ import type { Member } from "#generated/Member";
 import type { Members } from "#generated/Members";
 import type { Move } from "#generated/Move";
 import type { NewAccount } from "#generated/NewAccount";
+import type { NewAttachment } from "#generated/NewAttachment";
 import type { NewEntry } from "#generated/NewEntry";
 import type { NewLabel } from "#generated/NewLabel";
 import type { NewProject } from "#generated/NewProject";
@@ -71,6 +73,7 @@ import init, * as wasm from "#pkg/taskies_wasm.js";
 export type {
   Account,
   AccountKind,
+  Attachment,
   BoardOptions,
   CalendarDay,
   CalendarEntry,
@@ -95,6 +98,7 @@ export type {
   Members,
   Move,
   NewAccount,
+  NewAttachment,
   NewEntry,
   NewLabel,
   NewProject,
@@ -660,4 +664,24 @@ export function moveToAccount(
   now: number
 ): Project[] {
   return wasm.moveToAccount(projects, id, account ?? undefined, now);
+}
+
+// Attachments (issue #5).
+
+/**
+ * Checks a picked file (size within the limit, a SHA-256 the caller computed) and cleans its
+ * name and MIME type; throws the domain's message when the file cannot be attached.
+ */
+export function createAttachment(input: NewAttachment, id: string, now: number): Attachment {
+  return wasm.createAttachment(input, id, now);
+}
+
+/** The largest file one attachment may hold, in bytes (25 MiB). */
+export function attachmentMaxSize(): number {
+  return wasm.attachmentMaxSize();
+}
+
+/** True for image types shown as thumbnails. SVG never is: it can carry scripts. */
+export function isPreviewable(mimeType: string): boolean {
+  return wasm.isPreviewable(mimeType);
 }

@@ -9,7 +9,7 @@
 //! | `Domain` | 400 |
 //! | `Forbidden` | 403 |
 //! | `EntityNotFound` | 404 |
-//! | `BusinessRule` | 422 |
+//! | `BusinessRule` | 422; `ATTACHMENT_TOO_LARGE` 413, `QUOTA_EXCEEDED` 507 |
 //! | `Internal` | 500 (generic message; details only in logs) |
 //!
 //! rsauth's `AuthError` answers as rsauth's own routes do (status, body, `Retry-After`,
@@ -21,7 +21,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use taskies_contracts::ErrorResponse;
-use taskies_core::DomainError;
+use taskies_core::{DomainError, QUOTA_EXCEEDED, TOO_LARGE};
 
 use crate::request_id;
 
@@ -76,7 +76,11 @@ pub fn status_code(error: &DomainError) -> StatusCode {
         DomainError::Forbidden { .. } => StatusCode::FORBIDDEN,
         DomainError::EntityNotFound { .. } => StatusCode::NOT_FOUND,
         DomainError::Validation { .. } | DomainError::Domain { .. } => StatusCode::BAD_REQUEST,
-        DomainError::BusinessRule { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+        DomainError::BusinessRule { rule_code, .. } => match rule_code.as_str() {
+            TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
+            QUOTA_EXCEEDED => StatusCode::INSUFFICIENT_STORAGE,
+            _ => StatusCode::UNPROCESSABLE_ENTITY,
+        },
         DomainError::Internal { .. } => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -194,6 +198,14 @@ mod tests {
             json_body(&error),
             json!({ "error": "Rule violated", "code": "RULE_VIOLATED" })
         );
+    }
+
+    #[test]
+    fn maps_attachment_limits_to_413_and_507() {
+        let large = DomainError::business_rule("Too large", TOO_LARGE);
+        assert_eq!(status_code(&large), StatusCode::PAYLOAD_TOO_LARGE);
+        let full = DomainError::business_rule("Full", QUOTA_EXCEEDED);
+        assert_eq!(status_code(&full), StatusCode::INSUFFICIENT_STORAGE);
     }
 
     #[test]

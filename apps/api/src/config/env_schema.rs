@@ -1,6 +1,9 @@
 //! API configuration parsed from environment variables. See `docs/env.md`. The `AUTH_*`
 //! variables are rsauth's, parsed by `rsauth::AuthConfig` in the composition root.
 
+use std::path::PathBuf;
+use std::time::Duration;
+
 use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, Env, EnvError, EnvParser};
 
@@ -13,7 +16,32 @@ pub struct AppConfig {
     /// Hostnames (or `.suffix` patterns) browsers may call the API from, besides localhost.
     pub cors_allowed_origins: Vec<String>,
     pub db: DbConfig,
+    pub attachments: AttachmentConfig,
 }
+
+/// Where attachment files live and how much each user may store (`docs/env.md`,
+/// "Attachments").
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AttachmentConfig {
+    /// Folder of the local-disk blob store.
+    pub dir: PathBuf,
+    /// Bytes each user may store.
+    pub quota: u64,
+    /// How long a file whose record is deleted or missing is kept before cleanup.
+    pub grace: Duration,
+}
+
+impl Default for AttachmentConfig {
+    fn default() -> Self {
+        Self {
+            dir: PathBuf::from("data/attachments"),
+            quota: 1024 * MIB,
+            grace: Duration::from_secs(24 * 60 * 60),
+        }
+    }
+}
+
+const MIB: u64 = 1024 * 1024;
 
 impl AppConfig {
     pub fn parse(env: &Env) -> Result<Self, EnvError> {
@@ -29,8 +57,21 @@ impl AppConfig {
             .map(|value| comma_list(&value))
             .unwrap_or_default();
 
+        let defaults = AttachmentConfig::default();
+        let dir = parser
+            .optional("ATTACHMENTS_DIR")
+            .map_or(defaults.dir, PathBuf::from);
+        let quota_mb = parser.parse_or::<u64>("ATTACHMENTS_QUOTA_MB", defaults.quota / MIB);
+        let grace_hours = parser.parse_or::<u64>("ATTACHMENTS_GRACE_HOURS", 24);
+
         if port == 0 {
             parser.reject("PORT");
+        }
+        if quota_mb == 0 || quota_mb > u64::MAX / MIB {
+            parser.reject("ATTACHMENTS_QUOTA_MB");
+        }
+        if grace_hours == 0 || grace_hours > 24 * 365 {
+            parser.reject("ATTACHMENTS_GRACE_HOURS");
         }
         parser.finish("api.config.env.invalid")?;
 
@@ -41,6 +82,11 @@ impl AppConfig {
             log_level,
             cors_allowed_origins,
             db: DbConfig::parse(env)?,
+            attachments: AttachmentConfig {
+                dir,
+                quota: quota_mb.saturating_mul(MIB),
+                grace: Duration::from_secs(grace_hours.saturating_mul(60 * 60)),
+            },
         })
     }
 }
@@ -80,6 +126,31 @@ mod tests {
         assert_eq!(config.port, 3000);
         assert_eq!(config.log_level, LogLevel::Info);
         assert!(config.cors_allowed_origins.is_empty());
+        assert_eq!(config.attachments, AttachmentConfig::default());
+    }
+
+    #[test]
+    fn reads_attachment_settings() {
+        let config = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("ATTACHMENTS_DIR", "/var/lib/taskies"),
+            ("ATTACHMENTS_QUOTA_MB", "50"),
+            ("ATTACHMENTS_GRACE_HOURS", "2"),
+        ]))
+        .expect("valid");
+        assert_eq!(config.attachments.dir, PathBuf::from("/var/lib/taskies"));
+        assert_eq!(config.attachments.quota, 50 * MIB);
+        assert_eq!(config.attachments.grace, Duration::from_secs(7200));
+        let error = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("ATTACHMENTS_QUOTA_MB", "0"),
+            ("ATTACHMENTS_GRACE_HOURS", "-1"),
+        ]))
+        .expect_err("invalid");
+        assert_eq!(
+            error.fields,
+            vec!["ATTACHMENTS_GRACE_HOURS", "ATTACHMENTS_QUOTA_MB"]
+        );
     }
 
     #[test]

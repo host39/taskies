@@ -194,3 +194,16 @@ fn members_ignore_other_fields_of_a_row() {
     let member: Member = serde_json::from_value(row).expect("reads");
     assert_eq!(member.project_id.as_deref(), Some("work"));
 }
+
+#[test]
+fn attachments_follow_their_task() {
+    let records = [
+        member(Kind::Attachments, "a1", None, Some("t1")),
+        member(Kind::Attachments, "a2", None, Some("t2")),
+        member(Kind::Attachments, "a3", None, Some("gone")),
+    ];
+    assert_eq!(
+        accounts(&records, &members()),
+        vec![Some("a1".to_owned()), None, None]
+    );
+}

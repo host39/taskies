@@ -13,11 +13,13 @@ use std::sync::Arc;
 use axum::Router;
 use axum::middleware::from_fn;
 use rsauth::RsAuth;
-use taskies_core::{Clock, IdSource, McpService, RecordRepository, SyncService};
+use taskies_core::{
+    AttachmentService, BlobStore, Clock, IdSource, McpService, RecordRepository, SyncService,
+};
 use taskies_database::DbPool;
 use taskies_middleware::{CorsOptions, cors, not_found, request_id, request_logger};
 
-pub use crate::config::{AppConfig, AppState};
+pub use crate::config::{AppConfig, AppState, AttachmentConfig};
 
 pub struct AppDependencies {
     pub config: AppConfig,
@@ -26,6 +28,8 @@ pub struct AppDependencies {
     /// front of `/api/v1`.
     pub auth: RsAuth,
     pub records: Arc<dyn RecordRepository>,
+    /// Attachment files (local disk in production, memory in tests).
+    pub blobs: Arc<dyn BlobStore>,
     /// The time and new ids for the MCP tools.
     pub clock: Arc<dyn Clock>,
     pub ids: Arc<dyn IdSource>,
@@ -37,6 +41,7 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
         db,
         auth,
         records,
+        blobs,
         clock,
         ids,
     } = dependencies;
@@ -45,8 +50,14 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
         allow_localhost: config.environment.is_local(),
         allowed_origins: config.cors_allowed_origins.clone(),
     };
+    let attachments = Arc::new(AttachmentService::new(
+        Arc::clone(&records),
+        blobs,
+        config.attachments.quota,
+    ));
     let sync = Arc::new(SyncService::new(records));
     let state = AppState {
+        attachments,
         config: Arc::new(config),
         db,
         mcp: Arc::new(McpService::new(Arc::clone(&sync), clock, ids)),
