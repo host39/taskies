@@ -1,5 +1,6 @@
 import { appDefaults } from "@taskies/wasm";
 import { DefaultsForm } from "@web/components/Defaults/DefaultsForm";
+import { PrefButton, PrefGroup, Prefs } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import { SETTINGS } from "@web/store/types";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
@@ -16,23 +17,7 @@ export function DefaultsSettings() {
   const changed = Object.keys(defaults).length > 0;
 
   return (
-    <section aria-labelledby="task-defaults" className="mb-10">
-      <div className="section-heading justify-between">
-        <h2 id="task-defaults">Task defaults</h2>
-        <button
-          type="button"
-          className="header-button"
-          disabled={!changed}
-          onClick={() => run(() => workspace.resetDefaults())}
-        >
-          <LuRotateCcw aria-hidden size={13} />
-          Reset to app defaults
-        </button>
-      </div>
-      <p className="mt-2 text-sm text-muted">
-        New tasks start with these values. A project's own defaults, the view you add from, and what
-        you type in quick add come first. Changing a default never changes existing tasks.
-      </p>
+    <Prefs>
       <DefaultsForm
         value={defaults}
         base={base}
@@ -40,6 +25,18 @@ export function DefaultsSettings() {
         pickProject
         onChange={(next) => run(() => workspace.setDefaults(next))}
       />
-    </section>
+      <PrefGroup
+        label="Reset"
+        note="New tasks start with these values. A project's defaults, the view you add from, and quick add come first. Changing a default never changes existing tasks."
+      >
+        <PrefButton
+          icon={<LuRotateCcw aria-hidden size={24} />}
+          title="Reset to app defaults"
+          summary={changed ? "Forget every value set here" : "Every value is the app default"}
+          disabled={!changed}
+          onClick={() => run(() => workspace.resetDefaults())}
+        />
+      </PrefGroup>
+    </Prefs>
   );
 }

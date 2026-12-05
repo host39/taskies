@@ -76,7 +76,7 @@ function render(path: string, withSync = true, engine = sync, space = workspace)
 describe("accounts", () => {
   test("settings list accounts with their status and actions", () => {
     const html = render("/settings/accounts");
-    expect(html).toContain('id="accounts"');
+    expect(html).toContain(">Accounts and sync</h1>");
     expect(html).toContain("Work server");
     expect(html).toContain("Offline");
     expect(html).toContain("The server cannot be reached.");
@@ -153,14 +153,19 @@ describe("accounts", () => {
       { projects: { put: [chores] } }
     );
     await space.addProject({ name: "Sub", parentId: "chores" });
-    const html = render("/settings/accounts", true, engine, space);
+    let html = render("/settings/accounts", true, engine, space);
     expect(html).toContain("Task lists");
     expect(html).toContain('aria-label="Stop syncing Chores"');
     expect(html).toContain("Add task lists");
     // New projects may go to the CalDAV account; shared data only to Taskies accounts.
     expect(html).toContain("New projects go to");
-    expect(html).toContain(`value="${account.id}"`);
     expect(html).not.toContain("Labels, filters and settings sync with");
+    // The choice row reads the chosen account: here the CalDAV one is a target new projects take.
+    const target = /New projects go to<\/span><span class="pref-summary">([^<]*)</;
+    expect(html.match(target)?.[1]).toBe("This device only");
+    await space.setDefaultAccount(account.id);
+    html = render("/settings/accounts", true, engine, space);
+    expect(html.match(target)?.[1]).toBe("Nextcloud");
   });
 
   test("accounts can be renamed from settings and from the sidebar heading", async () => {

@@ -103,18 +103,20 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
   const blocked = kind === "caldav" ? sync?.caldavBlocked() : undefined;
   if (blocked) {
     return (
-      <div className="settings-card space-y-2 text-sm" role="alert">
+      <div className="space-y-3 text-sm" role="alert">
         <p>{blocked}</p>
-        <button type="button" className="secondary-button" onClick={onDone} data-autofocus>
-          Close
-        </button>
+        <div className="pref-actions">
+          <button type="button" className="secondary-button" onClick={onDone} data-autofocus>
+            Close
+          </button>
+        </div>
       </div>
     );
   }
 
   if (step === "signIn") {
     return (
-      <div className="settings-card">
+      <div>
         <TaskiesSignIn
           url={url}
           intent={{ kind: "add", name: name.trim() }}
@@ -130,23 +132,30 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
 
   if (step === "calendars") {
     return (
-      <form onSubmit={addCaldav} className="settings-card space-y-3">
+      <form onSubmit={addCaldav} className="space-y-3">
         <fieldset>
-          <legend className="text-sm font-semibold">Task lists to sync</legend>
-          <p className="mt-1 text-xs text-muted">
+          <legend className="text-base font-semibold">Task lists to sync</legend>
+          <p className="mt-1 text-sm text-muted">
             Each list becomes a project in this account. Projects you add to the account later get a
             new list on the server.
           </p>
           {!calendars.length && (
             <p className="mt-2 text-sm text-faint">No task lists were found for this user.</p>
           )}
-          <ul className="mt-2 space-y-1">
+          <ul className="mt-2">
             {calendars.map((calendar) => (
               <li key={calendar.href}>
-                <label className="flex items-center gap-2 text-sm">
+                <label className="flex min-h-12 cursor-pointer items-center gap-3 text-base">
+                  <span className="min-w-0 flex-1">
+                    {calendar.name}
+                    {calendar.readOnly && <span className="text-sm text-faint"> (read only)</span>}
+                  </span>
                   <input
                     type="checkbox"
+                    role="switch"
+                    className="pref-switch"
                     checked={picked.has(calendar.href)}
+                    aria-checked={picked.has(calendar.href)}
                     onChange={(event) => {
                       const next = new Set(picked);
                       if (event.target.checked) next.add(calendar.href);
@@ -154,8 +163,6 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
                       setPicked(next);
                     }}
                   />
-                  {calendar.name}
-                  {calendar.readOnly && <span className="text-xs text-faint">(read only)</span>}
                 </label>
               </li>
             ))}
@@ -166,7 +173,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
             {error.message}
           </p>
         )}
-        <div className="flex justify-end gap-2">
+        <div className="pref-actions">
           <button type="button" className="secondary-button" onClick={onDone}>
             Cancel
           </button>
@@ -179,8 +186,8 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
   }
 
   return (
-    <form onSubmit={next} className="settings-card space-y-3" aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`} className="text-sm font-semibold">
+    <form onSubmit={next} className="space-y-3" aria-labelledby={`${id}-title`}>
+      <h3 id={`${id}-title`} className="text-base font-semibold">
         {kind === "taskies" ? "Add a Taskies server" : "Add a CalDAV account"}
       </h3>
       <div>
@@ -258,14 +265,14 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
         </p>
       )}
       {kind === "caldav" && !error && (
-        <p className="text-xs text-muted">
+        <p className="text-sm text-muted">
           The browser reaches your server directly, so it must allow this site (CORS).{" "}
           <a href={CORS_HELP} target="_blank" rel="noreferrer" className="underline">
             Setup help
           </a>
         </p>
       )}
-      <div className="flex justify-end gap-2">
+      <div className="pref-actions">
         <button type="button" className="secondary-button" onClick={onDone}>
           Cancel
         </button>

@@ -1,6 +1,7 @@
 import { useAssistant } from "@web/assistant/hooks";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { ACCENT_LABEL } from "@web/components/Settings/AccentChoice";
+import { clock } from "@web/components/Settings/Pref";
 import { GROUPS, SECTIONS, type SectionId } from "@web/components/Settings/sections";
 import { THEME_LABEL } from "@web/components/Settings/ThemeChoice";
 import { ViewHeader } from "@web/components/View/ViewHeader";
@@ -81,12 +82,4 @@ function useSummaries(): Partial<Record<SectionId, string>> {
 function count(value: number, noun: string, none: string): string {
   if (value === 0) return none;
   return `${value} ${noun}${value === 1 ? "" : "s"}`;
-}
-
-/** "09:00" as the device shows times ("9:00 AM" or "09:00"). */
-function clock(time: string): string {
-  return new Date(`2000-01-01T${time}:00`).toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
 }

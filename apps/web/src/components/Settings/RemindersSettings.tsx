@@ -1,9 +1,18 @@
+import {
+  PrefButton,
+  PrefGroup,
+  PrefItem,
+  PrefSwitch,
+  Prefs,
+  PrefTime,
+} from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import { useReminders } from "@web/reminders/hooks";
 import { autostart } from "@web/reminders/tray";
 import { SETTINGS } from "@web/store/types";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
+import { LuBellOff, LuBellRing, LuCalendarClock, LuClock, LuPower } from "react-icons/lu";
 
 /** The time all-day tasks ring, notification permission, start on login, and the next ring. */
 export function RemindersSettings() {
@@ -11,7 +20,6 @@ export function RemindersSettings() {
   const { settings } = useWorkspaceState();
   const { run } = useUi();
   const value = useReminders();
-  const id = useId();
   const [permission, setPermission] = useState<NotificationPermission | null>(null);
   const [login, setLogin] = useState<boolean | null>(null);
   const time = (settings.find((item) => item.id === SETTINGS)?.reminderTime ?? "09:00:00").slice(
@@ -59,55 +67,49 @@ export function RemindersSettings() {
   const next = value?.reminders.next() ?? null;
 
   return (
-    <section aria-labelledby="reminders" className="mb-10">
-      <h2 id="reminders" className="section-heading">
-        Reminders
-      </h2>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <label htmlFor={`${id}-time`} className="text-sm">
-          Reminder time for all-day tasks
-        </label>
-        <input
-          id={`${id}-time`}
-          type="time"
-          className="chip"
+    <Prefs>
+      <PrefGroup label="Reminders">
+        <PrefTime
+          icon={<LuClock aria-hidden size={24} />}
+          title="Reminder time for all-day tasks"
           value={time}
-          onChange={(event) => {
-            if (event.target.value) {
-              run(() => workspace.setReminderTime(`${event.target.value}:00`));
-            }
-          }}
+          onChange={(next) => run(() => workspace.setReminderTime(`${next}:00`))}
         />
-      </div>
-      {!desktop && permission === "default" && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-muted">Notifications are off until you allow them.</span>
-          <button type="button" className="chip" onClick={allow}>
-            Allow notifications
-          </button>
-        </div>
-      )}
-      {!desktop && permission === "denied" && (
-        <p className="mt-3 text-sm text-muted">
-          {mobile
-            ? "Notifications are blocked. Allow them for Taskies in your phone's settings."
-            : "Notifications are blocked. Allow them for this site in your browser settings."}
-        </p>
-      )}
-      {desktop && login !== null && (
-        <label className="mt-3 flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={login}
-            onChange={(event) => toggleLogin(event.target.checked)}
+        {!desktop && permission === "default" && (
+          <PrefButton
+            icon={<LuBellRing aria-hidden size={24} />}
+            tone="accent"
+            title="Allow notifications"
+            summary="Notifications are off until you allow them"
+            onClick={allow}
           />
-          Start Taskies when you log in
-        </label>
-      )}
-      <p className="mt-3 text-sm text-muted">
-        {next ? `Next reminder: ${nextLabel(next)}` : "No reminders this week"}
-      </p>
-    </section>
+        )}
+        {!desktop && permission === "denied" && (
+          <PrefItem
+            icon={<LuBellOff aria-hidden size={24} />}
+            title="Notifications are blocked"
+            summary={
+              mobile
+                ? "Allow them for Taskies in your phone's settings."
+                : "Allow them for this site in your browser settings."
+            }
+          />
+        )}
+        {desktop && login !== null && (
+          <PrefSwitch
+            icon={<LuPower aria-hidden size={24} />}
+            title="Start Taskies when you log in"
+            checked={login}
+            onChange={toggleLogin}
+          />
+        )}
+        <PrefItem
+          icon={<LuCalendarClock aria-hidden size={24} />}
+          title="Next reminder"
+          summary={next ? nextLabel(next) : "No reminders this week"}
+        />
+      </PrefGroup>
+    </Prefs>
   );
 }
 

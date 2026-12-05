@@ -140,7 +140,10 @@ describe("pages", () => {
   });
 
   test("settings offer parallel timers", () => {
-    expect(render("/settings/time")).toContain("Allow parallel timers");
+    const html = render("/settings/time");
+    expect(html).toContain("Allow parallel timers");
+    expect(html).toContain('role="switch"');
+    expect(html).toContain("Starting a timer stops the running one");
   });
 
   test("the sidebar links to the calendar", () => {

@@ -110,7 +110,7 @@ export function ProviderForm({ initial, onSave, onCancel }: ProviderFormProps) {
         : "Stays on this device.";
 
   return (
-    <form onSubmit={submit} className="settings-card mt-3 space-y-3" aria-label="AI provider">
+    <form onSubmit={submit} className="space-y-3" aria-label="AI provider">
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label htmlFor={`${id}-kind`} className="field-label">
@@ -191,7 +191,7 @@ export function ProviderForm({ initial, onSave, onCancel }: ProviderFormProps) {
           {error}
         </p>
       )}
-      <div className="flex justify-end gap-2">
+      <div className="pref-actions">
         <button type="button" className="secondary-button" onClick={onCancel}>
           Cancel
         </button>
