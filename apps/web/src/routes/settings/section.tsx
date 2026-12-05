@@ -1,0 +1,35 @@
+import { PageTitle } from "@web/components/Layout/PageTitle";
+import { isSection, SECTIONS } from "@web/components/Settings/sections";
+import { useReminders } from "@web/reminders/hooks";
+import path from "@web/routes/path";
+import { LuArrowLeft } from "react-icons/lu";
+import { Link, Navigate, useParams } from "react-router-dom";
+
+/** One settings section on its own page, with a way back to the list. */
+export default function SettingsSectionPage() {
+  const { section } = useParams();
+  const desktop = useReminders()?.platform === "desktop";
+
+  // AI apps (MCP) run only in the desktop app.
+  if (!isSection(section) || (section === "ai-apps" && !desktop)) {
+    return <Navigate to={path.settings} replace />;
+  }
+  const { title, page, Content } = SECTIONS[section];
+
+  return (
+    <div className="pb-16">
+      <PageTitle page={page} />
+      <header className="mb-6 flex items-center gap-2 pt-2 md:pt-8">
+        <Link
+          to={path.settings}
+          aria-label="Back to settings"
+          className="-ml-2 inline-flex size-11 shrink-0 items-center justify-center rounded-full text-fg transition-colors hover:bg-hover"
+        >
+          <LuArrowLeft aria-hidden size={22} />
+        </Link>
+        <h1 className="truncate text-2xl font-bold tracking-tight text-fg">{title}</h1>
+      </header>
+      <Content />
+    </div>
+  );
+}

@@ -75,7 +75,7 @@ function render(path: string, withSync = true, engine = sync, space = workspace)
 
 describe("accounts", () => {
   test("settings list accounts with their status and actions", () => {
-    const html = render("/settings");
+    const html = render("/settings/accounts");
     expect(html).toContain('id="accounts"');
     expect(html).toContain("Work server");
     expect(html).toContain("Offline");
@@ -101,14 +101,14 @@ describe("accounts", () => {
   });
 
   test("each Taskies account has an encryption section", () => {
-    const html = render("/settings");
+    const html = render("/settings/accounts");
     expect(html).toContain("End-to-end encryption");
     expect(html).toContain(">Turn on<");
     expect(html).not.toContain("Change passphrase");
   });
 
   test("a locked account offers to unlock and shows nothing secret", () => {
-    const html = render("/settings", true, locked, lockedSpace);
+    const html = render("/settings/accounts", true, locked, lockedSpace);
     expect(html).toContain("Private server");
     expect(html).toContain("On, locked on this device");
     expect(html).toContain("Locked: enter your encryption passphrase.");
@@ -118,7 +118,7 @@ describe("accounts", () => {
   });
 
   test("without a sync engine the section offers nothing to add", () => {
-    const html = render("/settings", false);
+    const html = render("/settings/accounts", false);
     expect(html).toContain("No accounts yet");
     expect(html).not.toContain("Add CalDAV account");
   });
@@ -153,7 +153,7 @@ describe("accounts", () => {
       { projects: { put: [chores] } }
     );
     await space.addProject({ name: "Sub", parentId: "chores" });
-    const html = render("/settings", true, engine, space);
+    const html = render("/settings/accounts", true, engine, space);
     expect(html).toContain("Task lists");
     expect(html).toContain('aria-label="Stop syncing Chores"');
     expect(html).toContain("Add task lists");
@@ -164,7 +164,7 @@ describe("accounts", () => {
   });
 
   test("accounts can be renamed from settings and from the sidebar heading", async () => {
-    expect(render("/settings")).toContain('aria-label="Rename Work server"');
+    expect(render("/settings/accounts")).toContain('aria-label="Rename Work server"');
     const sidebar = render("/inbox");
     expect(sidebar).toContain('aria-label="Options for Work server"');
     // The local group has no menu.

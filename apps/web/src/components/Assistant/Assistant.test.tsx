@@ -128,7 +128,7 @@ describe("screens", () => {
       model: "llama3.3",
       baseUrl: "http://localhost:11434/v1",
     });
-    const html = render("/settings", providers);
+    const html = render("/settings/assistant", providers);
     expect(html).toContain("AI helper");
     expect(html).toContain("Home Ollama");
     expect(html).toContain("Self-hosted (OpenAI-compatible), llama3.3");
@@ -144,7 +144,7 @@ describe("screens", () => {
     const html = render("/assistant", null);
     expect(html).toContain("Taskies | AI Helper");
     expect(html).toContain("Set up an AI provider first");
-    expect(html).toContain('href="/settings"');
+    expect(html).toContain('href="/settings/assistant"');
     expect(render("/inbox", null)).toContain('href="/assistant"');
   });
 

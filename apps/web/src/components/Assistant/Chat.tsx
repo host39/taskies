@@ -5,7 +5,7 @@ import { ProviderError } from "@web/assistant/types";
 import { toItems } from "@web/components/Assistant/items";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { log } from "@web/logging";
-import path from "@web/routes/path";
+import { settingsPath } from "@web/routes/path";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { LuSend, LuSparkles, LuSquare, LuWrench } from "react-icons/lu";
@@ -312,7 +312,7 @@ function NoProvider() {
           an AI provider you choose: Anthropic, OpenAI, or a self-hosted model. Add one with your
           own API key in Settings.
         </p>
-        <Link to={path.settings} className="primary-button mt-3">
+        <Link to={settingsPath("assistant")} className="primary-button mt-3">
           Open Settings
         </Link>
       </div>

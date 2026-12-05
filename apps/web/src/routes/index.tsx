@@ -13,6 +13,7 @@ import path from "@web/routes/path";
 import ProjectPage from "@web/routes/project/page";
 import SearchPage from "@web/routes/search/page";
 import SettingsPage from "@web/routes/settings/page";
+import SettingsSectionPage from "@web/routes/settings/section";
 import TimePage from "@web/routes/time/page";
 import TodayPage from "@web/routes/today/page";
 import UpcomingPage from "@web/routes/upcoming/page";
@@ -36,6 +37,7 @@ export function AppRouter({ notices }: { notices: Notices }) {
         <Route path={path.noDate} element={<NoDatePage />} />
         <Route path={path.time} element={<TimePage />} />
         <Route path={path.settings} element={<SettingsPage />} />
+        <Route path={path.settingsSection} element={<SettingsSectionPage />} />
         <Route path={path.assistant} element={<AssistantPage />} />
       </Route>
       <Route path={path.authCallback} element={<CallbackPage />} />

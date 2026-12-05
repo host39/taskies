@@ -302,6 +302,15 @@ body {
     @apply rounded-lg border border-line p-4;
   }
 
+  /* Settings index: grouped rows */
+  .card-group {
+    @apply flex flex-col gap-0.5;
+  }
+
+  .card-row {
+    @apply flex min-h-14 items-center gap-4 rounded-md bg-card px-4 py-3 text-base text-fg transition-colors first:rounded-t-3xl last:rounded-b-3xl hover:bg-hover;
+  }
+
   .sidebar-heading {
     @apply text-xs font-bold uppercase tracking-wide text-muted;
   }
