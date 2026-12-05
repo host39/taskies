@@ -1,0 +1,97 @@
+name: Release
+
+# A published release gets the API server (with the `migrate` binary) for Linux and the web app as
+# static files attached. The desktop and Android packages come from `native.yml`.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the builds to
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  server-web:
+    name: Server and web
+    # The oldest supported Ubuntu, so the server runs on systems with this glibc or newer.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      CARGO_TERM_COLOR: always
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release
+
+      - name: Read the wasm-bindgen version
+        id: bindgen
+        run: echo "version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the server
+        run: cargo build --release --locked -p taskies-api --bin server -p taskies-database --bin migrate
+
+      - name: Build the web app
+        run: |
+          make wasm
+          pnpm --filter @taskies/web build
+
+      - name: Package
+        run: |
+          version="${TAG#v}"
+          server="taskies-server-$version-x86_64-linux-gnu"
+          web="taskies-web-$version"
+          mkdir -p "$server"
+          cp target/release/server target/release/migrate "$server/"
+          cp apps/api/.env.sample "$server/env.sample"
+          cp LICENSE.md "$server/"
+          tar -czf "$server.tar.gz" "$server"
+          cp -r apps/web/dist "$web"
+          zip -qr "$web.zip" "$web"
+          sha256sum "$server.tar.gz" "$web.zip" > "SHA256SUMS-server-web.txt"
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${TAG#v}"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "taskies-server-$version-x86_64-linux-gnu.tar.gz" \
+            "taskies-web-$version.zip" \
+            "SHA256SUMS-server-web.txt"
