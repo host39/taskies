@@ -82,11 +82,14 @@ pub async fn signin_app() -> (Router, Fakes) {
                 .expect("valid oidc config"),
         )
         .email(
-            EmailConfig::builder("http://localhost:4000/auth/email")
-                .product("Taskies")
-                .new_accounts(EmailAccounts::Open)
-                .build()
-                .expect("valid email config"),
+            EmailConfig::builder(
+                "http://localhost:4000/auth/email",
+                "+PCGPaLpbi9Dsewweeu7snxmPFt9t6h9NmY3Nrz8VtM=",
+            )
+            .product("Taskies")
+            .new_accounts(EmailAccounts::Open)
+            .build()
+            .expect("valid email config"),
         )
         .build()
         .expect("valid auth config");
