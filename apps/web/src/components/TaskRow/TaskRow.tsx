@@ -294,7 +294,7 @@ function Row({
         <Menu
           label={`Options for ${task.title}`}
           items={items}
-          className="-my-0.5 pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 pointer-fine:focus-visible:opacity-100 pointer-fine:aria-expanded:opacity-100"
+          className="-my-0.5 pointer-coarse:text-faint pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 pointer-fine:focus-visible:opacity-100 pointer-fine:aria-expanded:opacity-100"
         />
       </div>
     </li>

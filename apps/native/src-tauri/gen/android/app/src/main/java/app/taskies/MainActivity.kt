@@ -2,9 +2,18 @@ package app.taskies
 
 import android.content.Intent
 import android.os.Bundle
+import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+  private var webView: WebView? = null
+
+  /** The system bars and cutout in CSS pixels: top, right, bottom, left. */
+  private var insets = floatArrayOf(0f, 0f, 0f, 0f)
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
@@ -15,5 +24,43 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     WidgetData.launched(intent)
+  }
+
+  // The app draws edge to edge, so the page pads itself with the system bars' size. Newer
+  // WebViews pass it as `env(safe-area-inset-*)`; for older ones the page gets the same numbers
+  // as `--inset-*` properties (main.css takes the larger of the two).
+  override fun onWebViewCreate(webView: WebView) {
+    this.webView = webView
+    ViewCompat.setOnApplyWindowInsetsListener(webView) { _, windowInsets ->
+      val bars = windowInsets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+      )
+      val density = resources.displayMetrics.density
+      insets = floatArrayOf(bars.top / density, bars.right / density, bars.bottom / density, bars.left / density)
+      share()
+      windowInsets
+    }
+    // The page may not have loaded when the first insets arrive: share them again shortly.
+    for (delay in longArrayOf(500, 1500, 4000)) webView.postDelayed({ share() }, delay)
+  }
+
+  override fun onWebViewHistoryChanged(webView: WebView) {
+    share()
+  }
+
+  /** Sets the insets on the page and matches the status bar icons to the page's theme. */
+  private fun share() {
+    val view = webView ?: return
+    val (top, right, bottom, left) = insets.toList()
+    val script = "(function(){var s=document.documentElement.style;" +
+      "s.setProperty('--inset-top','${top}px');s.setProperty('--inset-right','${right}px');" +
+      "s.setProperty('--inset-bottom','${bottom}px');s.setProperty('--inset-left','${left}px');" +
+      "return document.documentElement.dataset.theme||'';})()"
+    view.evaluateJavascript(script) { theme ->
+      val light = !theme.contains("dark")
+      val controller = WindowCompat.getInsetsController(window, view)
+      controller.isAppearanceLightStatusBars = light
+      controller.isAppearanceLightNavigationBars = light
+    }
   }
 }

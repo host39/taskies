@@ -25,7 +25,7 @@ export function ProjectDefaultsDialog({ open, project, onClose }: ProjectDefault
       open={open}
       onClose={onClose}
       label={`Defaults for ${project.name}`}
-      className="w-[min(40rem,calc(100vw-2rem))]"
+      className="md:w-[min(40rem,calc(100vw-2rem))]"
     >
       <div className="flex max-h-[85vh] flex-col">
         <div className="border-b border-line px-5 pt-4 pb-3">

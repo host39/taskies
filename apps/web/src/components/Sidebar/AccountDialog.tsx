@@ -21,7 +21,7 @@ export function AccountDialog({ open, project, onClose }: AccountDialogProps) {
       open={open}
       onClose={onClose}
       label={`Move ${project.name} to an account`}
-      className="w-[min(26rem,calc(100vw-2rem))]"
+      className="md:w-[min(26rem,calc(100vw-2rem))]"
     >
       <Choice project={project} onClose={onClose} />
     </Dialog>

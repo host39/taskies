@@ -33,7 +33,7 @@ export function FilterEditor({ draft, onClose }: FilterEditorProps) {
       open={draft !== null}
       onClose={onClose}
       label={draft?.id ? "Edit filter" : "Add filter"}
-      className="mt-[8vh] w-[min(40rem,calc(100vw-2rem))]"
+      className="md:mt-[8vh] md:w-[min(40rem,calc(100vw-2rem))]"
     >
       {draft && <Editor draft={draft} onClose={onClose} />}
     </Dialog>

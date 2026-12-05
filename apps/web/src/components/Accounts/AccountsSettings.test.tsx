@@ -177,6 +177,7 @@ describe("accounts", () => {
       openTask: () => undefined,
       quickAdd: () => undefined,
       editFilter: () => undefined,
+      showHelp: () => undefined,
       run: async (action) => {
         await action();
         return true;

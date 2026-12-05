@@ -15,7 +15,7 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
       open={open}
       onClose={onClose}
       label="Keyboard shortcuts"
-      className="w-[min(26rem,calc(100vw-2rem))]"
+      className="md:w-[min(26rem,calc(100vw-2rem))]"
     >
       <div className="flex items-center justify-between border-b border-line px-5 py-3">
         <h2 className="text-base font-bold">Keyboard shortcuts</h2>

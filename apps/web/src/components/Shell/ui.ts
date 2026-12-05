@@ -25,6 +25,8 @@ export type Ui = {
   quickAdd: (defaults?: Defaults) => void;
   /** Opens the filter editor, empty, prefilled, or on a saved filter. */
   editFilter: (draft?: FilterDraft) => void;
+  /** Opens the keyboard shortcuts. */
+  showHelp: () => void;
   /** Runs an action; a failure shows in the error toast instead of rejecting. */
   run: (action: () => Promise<unknown>) => Promise<boolean>;
 };

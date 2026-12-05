@@ -56,3 +56,16 @@ export function watchSystem(theme: Theme): () => void {
   query.addEventListener("change", listener);
   return () => query.removeEventListener("change", listener);
 }
+
+/**
+ * Shows the stored choice now and again whenever the system theme changes, so a later switch to
+ * `system` follows it too; returns the unsubscribe function.
+ */
+export function followTheme(): () => void {
+  applyTheme(readTheme());
+  const query = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
+  if (!query) return () => undefined;
+  const listener = () => applyTheme(readTheme());
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+}

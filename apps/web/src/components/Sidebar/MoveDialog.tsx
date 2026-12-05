@@ -20,7 +20,7 @@ export function MoveDialog({ open, project, onClose }: MoveDialogProps) {
       open={open}
       onClose={onClose}
       label={`Move ${project.name}`}
-      className="w-[min(24rem,calc(100vw-2rem))]"
+      className="md:w-[min(24rem,calc(100vw-2rem))]"
     >
       <Choice project={project} onClose={onClose} />
     </Dialog>

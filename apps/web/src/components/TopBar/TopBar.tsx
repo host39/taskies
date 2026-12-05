@@ -1,23 +1,20 @@
 import { SearchBox } from "@web/components/Search/SearchBox";
-import { ThemeSwitcher } from "@web/components/ThemeSwitcher/ThemeSwitcher";
 import { TimerPill } from "@web/components/Time/TimerPill";
 import { SyncIndicator } from "@web/components/TopBar/SyncIndicator";
-import path from "@web/routes/path";
 import type { Ref } from "react";
-import { LuKeyboard, LuPanelLeft, LuPlus, LuSettings } from "react-icons/lu";
-import { Link } from "react-router-dom";
+import { LuPanelLeft, LuPlus } from "react-icons/lu";
 
 type TopBarProps = {
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   onQuickAdd: () => void;
-  onHelp: () => void;
   search?: Ref<HTMLInputElement>;
 };
 
-export function TopBar({ sidebarOpen, onToggleSidebar, onQuickAdd, onHelp, search }: TopBarProps) {
+/** The bar above the page on wide screens: sidebar, search, timer, sync, and add. */
+export function TopBar({ sidebarOpen, onToggleSidebar, onQuickAdd, search }: TopBarProps) {
   return (
-    <header className="sticky top-0 z-20 flex h-12 items-center gap-1 bg-canvas/90 px-3 backdrop-blur">
+    <header className="sticky top-0 z-20 hidden h-14 items-center gap-1 bg-canvas/90 px-3 backdrop-blur md:flex">
       <button
         type="button"
         className="icon-button"
@@ -36,28 +33,13 @@ export function TopBar({ sidebarOpen, onToggleSidebar, onQuickAdd, onHelp, searc
       <SyncIndicator />
       <button
         type="button"
-        className="icon-button"
-        aria-label="Add task"
+        className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-full bg-accent pr-3.5 pl-2.5 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover"
         title="Add task (Q)"
         onClick={onQuickAdd}
       >
-        <LuPlus aria-hidden size={18} />
+        <LuPlus aria-hidden size={16} strokeWidth={2.5} />
+        Add task
       </button>
-      <button
-        type="button"
-        className="icon-button"
-        aria-label="Keyboard shortcuts"
-        title="Keyboard shortcuts (?)"
-        onClick={onHelp}
-      >
-        <LuKeyboard aria-hidden size={18} />
-      </button>
-      <Link to={path.settings} className="icon-button" aria-label="Settings" title="Settings">
-        <LuSettings aria-hidden size={18} />
-      </Link>
-      <div className="ml-1">
-        <ThemeSwitcher />
-      </div>
     </header>
   );
 }

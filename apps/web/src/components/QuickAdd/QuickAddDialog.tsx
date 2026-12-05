@@ -15,7 +15,7 @@ export function QuickAddDialog({ defaults, onClose }: QuickAddDialogProps) {
       open={defaults !== null}
       onClose={onClose}
       label="Quick add"
-      className="mt-[12vh] w-[min(34rem,calc(100vw-2rem))]"
+      className="md:mt-[12vh] md:w-[min(34rem,calc(100vw-2rem))]"
     >
       {defaults && (
         <TaskEditor defaults={defaults} onCancel={onClose} onSaved={onClose} pickProject />

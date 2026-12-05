@@ -25,7 +25,7 @@ export function ConfirmDialog({
       open={open}
       onClose={onCancel}
       label={title}
-      className="w-[min(26rem,calc(100vw-2rem))]"
+      className="md:w-[min(26rem,calc(100vw-2rem))]"
     >
       <div className="space-y-3 p-5">
         <h2 className="text-base font-bold">{title}</h2>

@@ -40,7 +40,7 @@ export default function InboxPage() {
   const cards = useBoardTasks(board ? ALL : null, options, listed);
   const empty = (
     <EmptyState title="Your Inbox is clear">
-      Capture anything on your mind with Add task, or press Q from anywhere.
+      Anything you add without a project lands here.
     </EmptyState>
   );
 

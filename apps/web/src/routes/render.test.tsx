@@ -306,7 +306,7 @@ describe("pages", () => {
     expect(html).toContain("Download backup");
     expect(html).toContain("Import backup");
     expect(html).toContain("Encrypt with a password");
-    expect(html).toContain('aria-label="Settings"');
+    expect(html).toContain('href="/settings"');
   });
 });
 
@@ -330,7 +330,7 @@ describe("task defaults", () => {
     ]) {
       expect(html).toContain(field);
     }
-    expect(html).toContain('aria-label="Settings"');
+    expect(html).toContain('href="/settings"');
   });
 
   test("the editor starts from the defaults and the view", () => {
@@ -339,6 +339,7 @@ describe("task defaults", () => {
       openTask: () => undefined,
       quickAdd: () => undefined,
       editFilter: () => undefined,
+      showHelp: () => undefined,
       run: async () => true,
     };
     const html = renderToString(
@@ -370,6 +371,7 @@ describe("attachments", () => {
       openTask: () => undefined,
       quickAdd: () => undefined,
       editFilter: () => undefined,
+      showHelp: () => undefined,
       run: async () => true,
     };
     const html = renderToString(

@@ -7,10 +7,12 @@ import { useLocation, useNavigate } from "react-router-dom";
 type SearchBoxProps = {
   /** The input, so `/` can focus it from anywhere. */
   ref?: Ref<HTMLInputElement>;
+  /** The phone search page's box: full width, touch sized, focused on open. */
+  large?: boolean;
 };
 
 /** The search box in the top bar: Enter opens the search page; focus lists recent searches. */
-export function SearchBox({ ref }: SearchBoxProps) {
+export function SearchBox({ ref, large = false }: SearchBoxProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const listId = useId();
@@ -40,19 +42,21 @@ export function SearchBox({ ref }: SearchBoxProps) {
     : [];
 
   return (
-    <search className="relative w-full max-w-72">
+    <search className={`relative w-full ${large ? "" : "max-w-72"}`}>
       <form onSubmit={submit}>
         <LuSearch
           aria-hidden
-          size={15}
-          className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-faint"
+          size={large ? 18 : 15}
+          className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint"
         />
         <input
           ref={ref}
           type="search"
           aria-label="Search tasks"
           placeholder="Search"
-          className="text-field h-8 rounded-full bg-hover py-1 pr-8 pl-8 focus:bg-canvas"
+          // biome-ignore lint/a11y/noAutofocus: the phone search page exists to type a query
+          autoFocus={large && !current}
+          className={`text-field rounded-full bg-hover pr-8 focus:bg-canvas ${large ? "h-12 pl-10 text-base" : "h-8 py-1 pl-8"}`}
           value={text}
           onChange={(event) => setText(event.target.value)}
           onFocus={() => {

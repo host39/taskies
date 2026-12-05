@@ -319,7 +319,7 @@ function RemoveDialog({
       open={open}
       onClose={onClose}
       label={`Remove ${account.name}`}
-      className="w-[min(28rem,calc(100vw-2rem))]"
+      className="md:w-[min(28rem,calc(100vw-2rem))]"
     >
       <div className="space-y-3 p-5">
         <h2 className="text-base font-bold">Remove {account.name}?</h2>
