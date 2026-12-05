@@ -1,0 +1,27 @@
+[package]
+name = "taskies-crypto-wasm"
+description = "WebAssembly bindings to Taskies end-to-end encryption, a separate module the web app loads only for accounts with encryption on."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+getrandom = { workspace = true }
+js-sys = { workspace = true }
+serde = { workspace = true }
+serde-wasm-bindgen = { workspace = true }
+serde_json = { workspace = true }
+taskies-crypto = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+# In the browser, randomness comes from `crypto.getRandomValues`.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { workspace = true, features = ["wasm_js"] }
+
+[lints]
+workspace = true

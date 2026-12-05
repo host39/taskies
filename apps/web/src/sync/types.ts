@@ -6,7 +6,13 @@ import type { Account, Attachment } from "@taskies/wasm";
 import type { Change, OutboxEntry, Snapshot, SyncMeta } from "@web/store/types";
 
 /** What the UI shows for an account. */
-export type Status = "synced" | "syncing" | "offline" | "error" | "signedOut";
+export type Status = "synced" | "syncing" | "offline" | "error" | "signedOut" | "locked";
+
+/**
+ * An account's data key for end-to-end encryption (`docs/e2ee.md`), cached in the secret store
+ * after unlock: the key id and the key, both base64url.
+ */
+export type DataKey = { kid: string; key: string };
 
 export type AccountStatus = {
   status: Status;
@@ -28,6 +34,8 @@ export type RunInput = {
   account: Account;
   /** The session token or password from the secret store. */
   secret: string | undefined;
+  /** The cached data key, for accounts with end-to-end encryption. */
+  key?: DataKey;
   changes: Outgoing[];
   /** Last seen `seq` by outbox key (`account|kind|id`). */
   meta: ReadonlyMap<string, number>;
@@ -47,6 +55,8 @@ export type RunOutput = {
   done: string[];
   /** Changes the backend refused, shown with the account. */
   warnings: string[];
+  /** The account's encryption keyring needs a key this device does not have: sync paused. */
+  locked?: boolean;
 };
 
 export interface Adapter {
@@ -55,8 +65,11 @@ export interface Adapter {
   files?: Files;
 }
 
-/** Where an attachment's file goes or comes from. */
-export type FileInput = { account: Account; secret: string | undefined };
+/**
+ * Where an attachment's file goes or comes from. `key` is set when the account encrypts its
+ * files: they are encrypted before the upload and decrypted after the download.
+ */
+export type FileInput = { account: Account; secret: string | undefined; key?: DataKey };
 
 export interface Files {
   /**

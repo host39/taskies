@@ -10,6 +10,15 @@ import {
   createAccount,
   type NewAccount,
 } from "@taskies/wasm";
+import {
+  type CreatedKeyring,
+  createKeyring,
+  disableKeyring,
+  loadCrypto,
+  recoverKeyring,
+  rewrapKeyring,
+  unlockKeyring,
+} from "@taskies/wasm/crypto";
 import { log } from "@web/logging";
 import {
   blobKey,
@@ -30,9 +39,11 @@ import {
   syncKey,
 } from "@web/store/types";
 import { accountsFor, outboxEntries } from "@web/sync/outbox";
+import { encrypted, readState, type TaskiesState, usableKey } from "@web/sync/taskies";
 import {
   type AccountStatus,
   type Adapter,
+  type DataKey,
   type Files,
   type Outgoing,
   type Row,
@@ -60,6 +71,26 @@ export type Options = {
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** Hex SHA-256 of a file. */
+async function digest(bytes: ArrayBuffer): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The secret store id of an account's cached data key (`docs/e2ee.md`). */
+export function keyId(account: string): string {
+  return `e2ee:${account}`;
+}
+
+/** The status of an account whose keyring needs a key this device lacks. */
+const LOCKED: AccountStatus = {
+  status: "locked",
+  message: "Locked: enter your encryption passphrase.",
+};
+
+/** What the settings page shows of an account's end-to-end encryption. */
+export type Encryption = { enabled: boolean; unlocked: boolean };
 
 function byOrder(accounts: Account[]): Account[] {
   return [...accounts].sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
@@ -254,6 +285,7 @@ export class Sync {
       const output = await adapter.run({
         account,
         secret: this.secrets.get(account.id),
+        key: this.key(account.id),
         changes: this.outgoing(account.id, entries),
         meta: this.meta,
         snapshot: this.workspace.snapshot(),
@@ -278,6 +310,10 @@ export class Sync {
       for (const row of output.meta) this.meta.set(row.id, row.seq);
       this.replaceAccount(next);
       const warnings = [...output.warnings];
+      if (output.locked) {
+        this.setStatus(account.id, { ...LOCKED, message: [LOCKED.message, ...warnings].join(" ") });
+        return;
+      }
       if (adapter.files) warnings.push(...(await this.uploads(next, adapter.files)));
       this.holdUntil.delete(account.id);
       this.setStatus(account.id, {
@@ -314,6 +350,8 @@ export class Sync {
   private async uploads(account: Account, files: Files): Promise<string[]> {
     const owned = this.attachments(account.id);
     if (!owned.size) return [];
+    const key = this.fileKey(account);
+    if (key === null) return [];
     const local = new Set(await this.workspace.blobIds());
     const pending = [...owned.values()].filter(
       (attachment) =>
@@ -329,7 +367,7 @@ export class Sync {
         if (!bytes) continue;
         try {
           const secret = this.secrets.get(account.id);
-          if (await files.upload({ account, secret, attachment, bytes })) {
+          if (await files.upload({ account, secret, key, attachment, bytes })) {
             uploaded.push({ id: blobKey(account.id, attachment.id), seq: 1 });
           }
         } catch (error) {
@@ -366,8 +404,16 @@ export class Sync {
   async download(id: string): Promise<ArrayBuffer | undefined> {
     for (const account of this.state.accounts) {
       const files = this.adapters[account.kind]?.files;
-      if (!files || !this.attachments(account.id).has(id)) continue;
-      const bytes = await files.download({ account, secret: this.secrets.get(account.id), id });
+      const attachment = files ? this.attachments(account.id).get(id) : undefined;
+      if (!files || !attachment) continue;
+      const key = this.fileKey(account);
+      if (key === null) throw new SyncError(LOCKED.message ?? "", "locked");
+      const secret = this.secrets.get(account.id);
+      const bytes = await files.download({ account, secret, key, id });
+      if (key && (await digest(bytes)) !== attachment.sha256.toLowerCase()) {
+        // The encrypted record says what the file is; the decrypted bytes must match it.
+        throw new SyncError("The file does not match its attachment: it was changed.", "error");
+      }
       await this.workspace.saveBlob(id, bytes);
       await this.markUploaded([{ id: blobKey(account.id, id), seq: 1 }]);
       return bytes;
@@ -453,6 +499,8 @@ export class Sync {
     state: unknown = null,
     projects: Change = {}
   ): Promise<Account> {
+    const blocked = input.kind === "caldav" ? this.caldavBlocked() : undefined;
+    if (blocked) throw new Error(blocked);
     const order = this.state.accounts.reduce((max, other) => Math.max(max, other.order + 1), 0);
     const account = { ...createAccount({ ...input, order }, this.id(), this.now()), state };
     const secrets: Rows<Secret> = secret ? { put: [{ id: account.id, secret }] } : {};
@@ -527,15 +575,193 @@ export class Sync {
     const meta = [...this.meta.keys()].filter((key) => key.startsWith(prefix));
     await this.workspace.applyRemote(change, {
       accounts: { delete: [id] },
-      secrets: { delete: [id] },
+      secrets: { delete: [id, keyId(id)] },
       outbox: { delete: outbox.map((entry) => entry.id) },
       meta: { delete: meta },
     });
     for (const entry of outbox) this.outbox.delete(entry.id);
     for (const key of meta) this.meta.delete(key);
     this.secrets.delete(id);
+    this.secrets.delete(keyId(id));
     const { [id]: _, ...status } = this.state.status;
     this.set({ accounts: this.state.accounts.filter((account) => account.id !== id), status });
+  }
+
+  // End-to-end encryption (`docs/e2ee.md`)
+
+  /** The cached data key of an account. */
+  private key(id: string): DataKey | undefined {
+    const stored = this.secrets.get(keyId(id));
+    if (!stored) return undefined;
+    try {
+      const key = JSON.parse(stored) as Partial<DataKey>;
+      return typeof key.kid === "string" && typeof key.key === "string"
+        ? { kid: key.kid, key: key.key }
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The key to encrypt and decrypt an account's files with: `undefined` for plaintext, `null`
+   * when encryption is on and this device is locked.
+   */
+  private fileKey(account: Account): DataKey | undefined | null {
+    if (!encrypted(account.state)) return undefined;
+    return usableKey(account.state, this.key(account.id)) ?? null;
+  }
+
+  /**
+   * Why a CalDAV account cannot be added now (a Taskies account has encryption on, and CalDAV
+   * apps cannot read encrypted data), or `undefined`.
+   */
+  caldavBlocked(): string | undefined {
+    const encrypting = this.state.accounts.find(
+      (account) => account.kind === "taskies" && encrypted(account.state)
+    );
+    return encrypting
+      ? `End-to-end encryption is on for ${encrypting.name}. CalDAV apps cannot read encrypted data: turn encryption off for that account first (Settings, Accounts).`
+      : undefined;
+  }
+
+  /** Whether encryption is on for an account, and whether this device can read it. */
+  encryption(id: string): Encryption {
+    const account = this.account(id);
+    if (!account || !encrypted(account.state)) return { enabled: false, unlocked: false };
+    return { enabled: true, unlocked: usableKey(account.state, this.key(id)) !== undefined };
+  }
+
+  /** The Taskies account with encryption state, or a message for the user. */
+  private taskies(id: string): Account {
+    const account = this.account(id);
+    if (account?.kind !== "taskies") {
+      throw new Error("End-to-end encryption is only for Taskies accounts.");
+    }
+    return account;
+  }
+
+  /** The account's keyring and cached key, for changes that need an unlocked device. */
+  private unlocked(id: string): { account: Account; state: TaskiesState; key: DataKey } {
+    const account = this.taskies(id);
+    const state = readState(account.state);
+    const key = usableKey(account.state, this.key(id));
+    if (!state.keyring?.enabled || !key) {
+      throw new Error("Unlock encryption on this device first.");
+    }
+    return { account, state, key };
+  }
+
+  /** Stores a new keyring state and key, then syncs, which pushes the keyring. */
+  private async saveKeyring(
+    account: Account,
+    state: TaskiesState,
+    key: DataKey | undefined
+  ): Promise<void> {
+    const next: Account = { ...account, state, updatedAt: this.now() };
+    const secrets: Rows<Secret> = key
+      ? { put: [{ id: keyId(account.id), secret: JSON.stringify(key) }] }
+      : {};
+    await this.workspace.applyRemote({}, { accounts: { put: [next] }, secrets });
+    if (key) this.secrets.set(keyId(account.id), JSON.stringify(key));
+    this.replaceAccount(next);
+    await this.run(account.id, true);
+  }
+
+  /**
+   * Step one of turning encryption on: checks the switching rules and makes the keyring and
+   * the recovery key. Stores and sends nothing, so the user can still cancel after seeing the
+   * recovery key.
+   */
+  async prepareEncryption(id: string, passphrase: string): Promise<CreatedKeyring> {
+    this.taskies(id);
+    // Sync first: another device may have turned encryption on, and a second keyring would
+    // replace its key and strand what it encrypted.
+    await this.run(id, true);
+    const account = this.taskies(id);
+    if (encrypted(account.state)) {
+      throw new Error("End-to-end encryption is already on for this account: unlock it instead.");
+    }
+    if (this.state.status[id]?.status !== "synced") {
+      throw new Error("Sync this account first: encryption can only be turned on while it syncs.");
+    }
+    const caldav = this.state.accounts.find((other) => other.kind === "caldav");
+    if (caldav) {
+      throw new Error(
+        `Remove the CalDAV account ${caldav.name} first: CalDAV apps cannot read encrypted data. Its projects can stay on this device as local projects.`
+      );
+    }
+    await loadCrypto();
+    return createKeyring(passphrase, this.now());
+  }
+
+  /**
+   * Step two, once the user saved the recovery key: keeps the key, pushes the keyring, and
+   * rewrites every record and file of the account encrypted.
+   */
+  async enableEncryption(id: string, created: CreatedKeyring): Promise<void> {
+    const account = this.taskies(id);
+    const state = readState(account.state);
+    if (state.keyring?.enabled) throw new Error("End-to-end encryption is already on.");
+    const key: DataKey = { kid: created.keyring.kid, key: created.key };
+    await this.saveKeyring(
+      account,
+      { ...state, keyring: created.keyring, pending: true, rewrite: true },
+      key
+    );
+  }
+
+  /**
+   * Turns encryption off: pushes a keyring sealed with the key that says so, and rewrites every
+   * record and file in plaintext. The key stays cached to read records that were missed.
+   */
+  async disableEncryption(id: string): Promise<void> {
+    const { account, state, key } = this.unlocked(id);
+    await loadCrypto();
+    const keyring = disableKeyring(
+      state.keyring as NonNullable<TaskiesState["keyring"]>,
+      key.key,
+      this.now()
+    );
+    await this.saveKeyring(account, { ...state, keyring, pending: true, rewrite: true }, undefined);
+  }
+
+  /** Wraps the key under a new passphrase; the data stays as it is. */
+  async changePassphrase(id: string, passphrase: string): Promise<void> {
+    const { account, state, key } = this.unlocked(id);
+    await loadCrypto();
+    const keyring = rewrapKeyring(
+      state.keyring as NonNullable<TaskiesState["keyring"]>,
+      key.key,
+      passphrase,
+      this.now()
+    );
+    await this.saveKeyring(account, { ...state, keyring, pending: true }, undefined);
+  }
+
+  /** Unlocks the account on this device with its passphrase, then syncs. */
+  async unlock(id: string, passphrase: string): Promise<void> {
+    const account = this.taskies(id);
+    const state = readState(account.state);
+    if (!state.keyring?.enabled) throw new Error("End-to-end encryption is off.");
+    await loadCrypto();
+    const key = unlockKeyring(state.keyring, passphrase);
+    await this.saveKeyring(account, state, { kid: state.keyring.kid, key });
+  }
+
+  /** Unlocks with the recovery key and sets a new passphrase. */
+  async recover(id: string, recovery: string, passphrase: string): Promise<void> {
+    const account = this.taskies(id);
+    const state = readState(account.state);
+    if (!state.keyring?.enabled) throw new Error("End-to-end encryption is off.");
+    await loadCrypto();
+    const key = recoverKeyring(state.keyring, recovery);
+    const keyring = rewrapKeyring(state.keyring, key, passphrase, this.now());
+    await this.saveKeyring(
+      account,
+      { ...state, keyring, pending: true },
+      { kid: keyring.kid, key }
+    );
   }
 
   private replaceAccount(account: Account): void {

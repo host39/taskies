@@ -85,6 +85,7 @@ contracts:
 	TS_RS_EXPORT_DIR=$(CURDIR)/$(DOMAIN_TS) cargo test -q -p taskies-domain --features ts export_bindings
 	TS_RS_EXPORT_DIR=$(CURDIR)/$(DOMAIN_TS) cargo test -q -p taskies-backup --features ts export_bindings
 	TS_RS_EXPORT_DIR=$(CURDIR)/$(DOMAIN_TS) cargo test -q -p taskies-caldav --features ts export_bindings
+	TS_RS_EXPORT_DIR=$(CURDIR)/$(DOMAIN_TS) cargo test -q -p taskies-crypto --features ts export_bindings
 
 wasm:
 	pnpm --filter @taskies/wasm build

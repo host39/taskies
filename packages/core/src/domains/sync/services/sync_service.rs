@@ -7,10 +7,24 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::domains::sync::entities::{
-    Change, Kind, MAX_PUSH, PULL_LIMIT, Record, Verdict, Write, judge,
+    Change, Kind, MAX_PUSH, PULL_LIMIT, Record, Verdict, Write, encrypted, judge, key_id,
+    keyring_enabled,
 };
 use crate::domains::sync::repositories::{RecordRepository, Status};
 use crate::shared::errors::{DomainError, DomainResult};
+
+/// The id of the keyring record (`docs/e2ee.md`).
+pub const KEYRING: &str = "keyring";
+
+/// Why plaintext is refused while end-to-end encryption is on.
+pub const ENCRYPTION_ON: &str = "End-to-end encryption is on for this account: update the app and unlock encryption to sync this change.";
+/// Why an envelope is refused while end-to-end encryption is off.
+pub const ENCRYPTION_OFF: &str = "End-to-end encryption is off for this account.";
+/// Why an envelope is refused when its key id is not the keyring's.
+pub const OTHER_KEY: &str = "This record is encrypted with another key than the account's keyring: unlock encryption again to sync this change.";
+/// Why a keyring is refused that would replace the key of an enabled keyring.
+pub const OTHER_KEYRING: &str =
+    "End-to-end encryption was turned on with another key on another device.";
 
 /// Why a pushed change was not stored.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -89,10 +103,18 @@ impl SyncService {
 
         let (valid, mut rejected) = sort(push);
         let mut transaction = self.records.begin(user).await?;
-        let keys: Vec<(Kind, String)> = valid
+        let keyring = (Kind::Keyring, KEYRING.to_owned());
+        let mut keys: Vec<(Kind, String)> = valid
             .iter()
             .map(|(kind, change)| (*kind, change.id.clone()))
             .collect();
+        if !keys.contains(&keyring)
+            && valid
+                .iter()
+                .any(|(kind, change)| kind.content() && change.data.is_some())
+        {
+            keys.push(keyring.clone());
+        }
         let stored: HashMap<(Kind, String), Record> = transaction
             .lock(&keys)
             .await?
@@ -100,16 +122,61 @@ impl SyncService {
             .map(|record| ((record.kind, record.id.clone()), record))
             .collect();
 
+        // The keyring decides whether content must be encrypted. `sort` puts a pushed keyring
+        // first, so a device can turn encryption on or off and rewrite records in one request.
+        // While it is on, the keyring's key id decides which key content must be encrypted with,
+        // and a pushed keyring must keep it: only turning encryption off and on again makes a new
+        // key. That keeps two devices that turn encryption on at once, or a device that missed
+        // a later keyring, from mixing records of two keys or replacing the key.
+        let stored_keyring = stored.get(&keyring).and_then(|record| record.data.as_ref());
+        let mut enabled = keyring_enabled(stored_keyring);
+        let mut kid = key_id(stored_keyring).map(str::to_owned);
         let mut writes = Vec::new();
         for (kind, change) in valid {
             let current = stored.get(&(kind, change.id.clone()));
-            match judge(&change, current) {
-                Verdict::Accept => writes.push(Write {
-                    kind,
+            if kind == Kind::Keyring && enabled && key_id(change.data.as_ref()) != kid.as_deref() {
+                rejected.push(Rejected {
+                    kind: change.kind,
                     id: change.id,
-                    data: change.data,
-                    updated_at: change.updated_at,
-                }),
+                    reason: Reason::Conflict,
+                    message: Some(OTHER_KEYRING.to_owned()),
+                    current: current.cloned(),
+                });
+                continue;
+            }
+            let refusal = change
+                .data
+                .as_ref()
+                .filter(|_| kind.content())
+                .and_then(|data| match (encrypted(data), enabled) {
+                    (false, true) => Some(ENCRYPTION_ON),
+                    (true, false) => Some(ENCRYPTION_OFF),
+                    (true, true) if key_id(Some(data)) != kid.as_deref() => Some(OTHER_KEY),
+                    _ => None,
+                });
+            if let Some(message) = refusal {
+                rejected.push(Rejected {
+                    kind: change.kind,
+                    id: change.id,
+                    reason: Reason::Invalid,
+                    message: Some(message.to_owned()),
+                    current: None,
+                });
+                continue;
+            }
+            match judge(&change, current) {
+                Verdict::Accept => {
+                    if kind == Kind::Keyring {
+                        enabled = keyring_enabled(change.data.as_ref());
+                        kid = key_id(change.data.as_ref()).map(str::to_owned);
+                    }
+                    writes.push(Write {
+                        kind,
+                        id: change.id,
+                        data: change.data,
+                        updated_at: change.updated_at,
+                    });
+                }
                 Verdict::Conflict => rejected.push(Rejected {
                     kind: change.kind,
                     id: change.id,
@@ -220,7 +287,12 @@ fn sort(push: Vec<Change>) -> (Vec<(Kind, Change)>, Vec<Rejected>) {
     let mut seen = HashSet::new();
     for change in push {
         let checked = change.check().and_then(|kind| {
-            if seen.insert((kind, change.id.clone())) {
+            if kind == Kind::Keyring && change.data.is_none() {
+                Err(
+                    "The keyring cannot be deleted: turn end-to-end encryption off instead."
+                        .to_owned(),
+                )
+            } else if seen.insert((kind, change.id.clone())) {
                 Ok(kind)
             } else {
                 Err("The record appears more than once in this push.".to_owned())
@@ -237,6 +309,8 @@ fn sort(push: Vec<Change>) -> (Vec<(Kind, Change)>, Vec<Rejected>) {
             }),
         }
     }
+    // The keyring first; the order of the rest stays.
+    valid.sort_by_key(|(kind, _)| *kind != Kind::Keyring);
     (valid, rejected)
 }
 
@@ -413,6 +487,245 @@ mod tests {
                 .iter()
                 .all(|rejected| rejected.message.is_some())
         );
+    }
+
+    mod e2ee {
+        use super::*;
+        use crate::testing::e2ee::{envelope, keyring};
+
+        fn keyring_change(enabled: bool, updated_at: i64) -> Change {
+            change(
+                "keyring",
+                "keyring",
+                Some(keyring(enabled, updated_at)),
+                updated_at,
+            )
+        }
+
+        fn sealed(id: &str) -> Change {
+            change(
+                "labels",
+                id,
+                Some(envelope("labels", id, &label(id, "Home"), None)),
+                5,
+            )
+        }
+
+        fn reasons(synced: &Synced) -> Vec<(&str, Option<&str>)> {
+            synced
+                .rejected
+                .iter()
+                .map(|rejected| (rejected.id.as_str(), rejected.message.as_deref()))
+                .collect()
+        }
+
+        #[tokio::test]
+        async fn without_a_keyring_plaintext_goes_and_envelopes_do_not() {
+            let (service, _) = service();
+            let synced = service
+                .sync(
+                    user(),
+                    0,
+                    vec![
+                        change("labels", "l1", Some(label("l1", "Home")), 1),
+                        sealed("l2"),
+                    ],
+                )
+                .await
+                .expect("synced");
+            assert_eq!(synced.accepted.len(), 1);
+            assert_eq!(reasons(&synced), vec![("l2", Some(ENCRYPTION_OFF))]);
+            assert_eq!(synced.rejected[0].reason, Reason::Invalid);
+        }
+
+        #[tokio::test]
+        async fn the_keyring_goes_first_so_one_request_can_turn_encryption_on() {
+            let (service, _) = service();
+            // The keyring comes last in the push, but is applied first.
+            let synced = service
+                .sync(user(), 0, vec![sealed("l1"), keyring_change(true, 1)])
+                .await
+                .expect("synced");
+            assert!(synced.rejected.is_empty(), "{:?}", synced.rejected);
+            let kinds: Vec<_> = synced
+                .accepted
+                .iter()
+                .map(|accepted| accepted.kind)
+                .collect();
+            assert_eq!(kinds, vec![Kind::Keyring, Kind::Labels]);
+            // The keyring gets the lower seq, so devices pull it before the envelopes.
+            assert!(synced.accepted[0].seq < synced.accepted[1].seq);
+        }
+
+        #[tokio::test]
+        async fn with_encryption_on_plaintext_is_refused() {
+            let (service, _) = service();
+            service
+                .sync(user(), 0, vec![keyring_change(true, 1)])
+                .await
+                .expect("on");
+            let synced = service
+                .sync(
+                    user(),
+                    0,
+                    vec![
+                        change("labels", "l1", Some(label("l1", "Home")), 2),
+                        sealed("l2"),
+                        change("labels", "l3", None, 2),
+                    ],
+                )
+                .await
+                .expect("synced");
+            let accepted: Vec<_> = synced
+                .accepted
+                .iter()
+                .map(|accepted| accepted.id.as_str())
+                .collect();
+            assert_eq!(accepted, vec!["l2", "l3"]);
+            assert_eq!(reasons(&synced), vec![("l1", Some(ENCRYPTION_ON))]);
+            // The keyring itself is never encrypted.
+            let again = service
+                .sync(user(), 0, vec![keyring_change(true, 3)])
+                .await
+                .expect("rewrap");
+            assert_eq!(again.accepted.len(), 1);
+        }
+
+        #[tokio::test]
+        async fn turning_encryption_off_allows_plaintext_in_the_same_request() {
+            let (service, _) = service();
+            service
+                .sync(user(), 0, vec![keyring_change(true, 1), sealed("l1")])
+                .await
+                .expect("on");
+            let synced = service
+                .sync(
+                    user(),
+                    0,
+                    vec![
+                        change("labels", "l1", Some(label("l1", "Home")), 9),
+                        keyring_change(false, 9),
+                        sealed("l2"),
+                    ],
+                )
+                .await
+                .expect("off");
+            let accepted: Vec<_> = synced
+                .accepted
+                .iter()
+                .map(|accepted| accepted.id.as_str())
+                .collect();
+            assert_eq!(accepted, vec!["keyring", "l1"]);
+            assert_eq!(reasons(&synced), vec![("l2", Some(ENCRYPTION_OFF))]);
+        }
+
+        #[tokio::test]
+        async fn a_losing_keyring_push_does_not_change_the_rule() {
+            let (service, _) = service();
+            service
+                .sync(user(), 0, vec![keyring_change(true, 10)])
+                .await
+                .expect("on");
+            // An older keyring change loses the conflict, so encryption stays on.
+            let synced = service
+                .sync(
+                    user(),
+                    0,
+                    vec![
+                        keyring_change(false, 5),
+                        change("labels", "l1", Some(label("l1", "Home")), 5),
+                    ],
+                )
+                .await
+                .expect("synced");
+            assert!(synced.accepted.is_empty());
+            assert_eq!(synced.rejected[0].reason, Reason::Conflict);
+            assert_eq!(synced.rejected[1].message.as_deref(), Some(ENCRYPTION_ON));
+        }
+
+        /// A keyring change, or an envelope of label `id`, under another key id.
+        fn other_key(mut change: Change) -> Change {
+            if let Some(data) = change.data.as_mut() {
+                data["kid"] = serde_json::json!(taskies_crypto::encoding::encode(&[42; 16]));
+            }
+            change
+        }
+
+        #[tokio::test]
+        async fn a_second_key_cannot_replace_an_enabled_keyring() {
+            let (service, _) = service();
+            service
+                .sync(user(), 0, vec![keyring_change(true, 1), sealed("l1")])
+                .await
+                .expect("on");
+            // Another device turned encryption on at the same time, with a later clock.
+            let synced = service
+                .sync(
+                    user(),
+                    0,
+                    vec![other_key(keyring_change(true, 50)), other_key(sealed("l2"))],
+                )
+                .await
+                .expect("synced");
+            assert!(synced.accepted.is_empty(), "{:?}", synced.accepted);
+            assert_eq!(synced.rejected[0].reason, Reason::Conflict);
+            assert_eq!(synced.rejected[0].message.as_deref(), Some(OTHER_KEYRING));
+            let current = synced.rejected[0]
+                .current
+                .as_ref()
+                .expect("current keyring");
+            assert_eq!(current.data, Some(keyring(true, 1)));
+            assert_eq!(reasons(&synced)[1], ("l2", Some(OTHER_KEY)));
+            // Nor can a device that missed it turn encryption off with its old key.
+            let synced = service
+                .sync(user(), 0, vec![other_key(keyring_change(false, 60))])
+                .await
+                .expect("synced");
+            assert_eq!(synced.rejected[0].reason, Reason::Conflict);
+        }
+
+        #[tokio::test]
+        async fn a_new_key_is_fine_after_encryption_was_off() {
+            let (service, _) = service();
+            service
+                .sync(user(), 0, vec![keyring_change(true, 1)])
+                .await
+                .expect("on");
+            service
+                .sync(user(), 0, vec![keyring_change(false, 2)])
+                .await
+                .expect("off");
+            let synced = service
+                .sync(
+                    user(),
+                    0,
+                    vec![other_key(keyring_change(true, 3)), other_key(sealed("l1"))],
+                )
+                .await
+                .expect("on again");
+            assert!(synced.rejected.is_empty(), "{:?}", synced.rejected);
+            // Envelopes of the old key are refused from now on.
+            let synced = service
+                .sync(user(), 0, vec![sealed("l2")])
+                .await
+                .expect("synced");
+            assert_eq!(reasons(&synced), vec![("l2", Some(OTHER_KEY))]);
+        }
+
+        #[tokio::test]
+        async fn the_keyring_cannot_be_deleted() {
+            let (service, _) = service();
+            service
+                .sync(user(), 0, vec![keyring_change(true, 1)])
+                .await
+                .expect("on");
+            let synced = service
+                .sync(user(), 0, vec![change("keyring", "keyring", None, 2)])
+                .await
+                .expect("synced");
+            assert!(synced.accepted.is_empty());
+            assert_eq!(synced.rejected[0].reason, Reason::Invalid);
+        }
     }
 
     #[tokio::test]

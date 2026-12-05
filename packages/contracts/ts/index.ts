@@ -100,6 +100,7 @@ export const SYNC_KINDS = [
   "settings",
   "timeEntries",
   "attachments",
+  "keyring",
 ] as const;
 
 /** Most changes one sync request may push. */

@@ -6,6 +6,7 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 use serde_json::Value;
+use taskies_crypto::{Envelope, Keyring, blob};
 use taskies_domain::{
     Attachment, Label, Project, SavedFilter, Section, Task, TimeEntry, attachment,
 };
@@ -31,10 +32,13 @@ pub enum Kind {
     Settings,
     TimeEntries,
     Attachments,
+    /// The end-to-end encryption keyring of the account (`docs/e2ee.md`): one record, never
+    /// encrypted itself.
+    Keyring,
 }
 
 impl Kind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Projects,
         Self::Sections,
         Self::Labels,
@@ -44,6 +48,7 @@ impl Kind {
         Self::Settings,
         Self::TimeEntries,
         Self::Attachments,
+        Self::Keyring,
     ];
 
     /// The wire and storage name (`timeEntries`).
@@ -58,13 +63,23 @@ impl Kind {
             Self::Settings => "settings",
             Self::TimeEntries => "timeEntries",
             Self::Attachments => "attachments",
+            Self::Keyring => "keyring",
         }
+    }
+
+    /// True for the kinds whose records hold the user's data, which E2EE encrypts.
+    pub fn content(self) -> bool {
+        self != Self::Keyring
     }
 
     /// Checks that `data` has the shape of this kind: the domain type for kinds that have one,
     /// a JSON object for `views` and `settings`. Attachments must also pass the domain's
-    /// `attachment::check` (size limit, clean name and MIME type, a SHA-256).
+    /// `attachment::check` (size limit, clean name and MIME type, a SHA-256). The keyring and
+    /// envelopes (encrypted content, `docs/e2ee.md`) only get structural checks.
     fn accepts(self, data: &Value) -> Result<(), String> {
+        if self.content() && Envelope::claims(data) {
+            return self.accepts_envelope(data);
+        }
         let parsed = match self {
             Self::Projects => parse::<Project>(data),
             Self::Sections => parse::<Section>(data),
@@ -75,6 +90,9 @@ impl Kind {
             Self::Attachments => Attachment::deserialize(data)
                 .map_err(|error| error.to_string())
                 .and_then(|parsed| attachment::check(&parsed).map_err(|error| error.to_string())),
+            Self::Keyring => Keyring::deserialize(data)
+                .map_err(|error| error.to_string())
+                .and_then(|keyring| keyring.check().map_err(|error| error.to_string())),
             Self::Views | Self::Settings => {
                 if data.is_object() {
                     Ok(())
@@ -85,6 +103,48 @@ impl Kind {
         };
         parsed.map_err(|reason| format!("The {} record is invalid: {reason}.", self.as_str()))
     }
+
+    /// An encrypted record: a well-formed envelope, and for attachments an encrypted file size
+    /// within the limit.
+    fn accepts_envelope(self, data: &Value) -> Result<(), String> {
+        let envelope = Envelope::parse(self.as_str(), data).map_err(|error| {
+            format!(
+                "The encrypted {} record is invalid: {error}.",
+                self.as_str()
+            )
+        })?;
+        match envelope.size {
+            // An encrypted file has its header and tag around at least one byte.
+            Some(size)
+                if size <= blob::OVERHEAD || size > blob::sealed_size(attachment::MAX_SIZE) =>
+            {
+                Err(format!(
+                    "The encrypted attachments record is invalid: the file must be 1 byte to {} MiB.",
+                    attachment::MAX_SIZE / (1024 * 1024)
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// True when a record's data is encrypted (an envelope, `docs/e2ee.md`).
+pub fn encrypted(data: &Value) -> bool {
+    Envelope::claims(data)
+}
+
+/// Whether end-to-end encryption is on, by the keyring record's data (`None` or a deletion
+/// means off).
+pub fn keyring_enabled(data: Option<&Value>) -> bool {
+    data.and_then(|data| data.get("enabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// The key id of a keyring or an envelope (`kid`), if the data has one.
+pub fn key_id(data: Option<&Value>) -> Option<&str> {
+    data.and_then(|data| data.get("kid"))
+        .and_then(Value::as_str)
 }
 
 fn parse<T: serde::de::DeserializeOwned>(data: &Value) -> Result<(), String> {
@@ -143,7 +203,10 @@ impl Change {
             ));
         }
         kind.accepts(data)?;
-        if data.get("id").and_then(Value::as_str) != Some(self.id.as_str()) {
+        // An envelope has no readable id; the encryption binds it to `id` instead.
+        if !(kind.content() && encrypted(data))
+            && data.get("id").and_then(Value::as_str) != Some(self.id.as_str())
+        {
             return Err("The record's data.id must equal its id.".to_owned());
         }
         Ok(kind)
@@ -326,6 +389,93 @@ mod tests {
             .check()
             .expect_err("too large");
         assert_eq!(error, "The record is larger than 256 KiB.");
+    }
+
+    #[test]
+    fn keyrings_get_structural_checks() {
+        use crate::testing::e2ee::keyring;
+        assert_eq!(
+            change("keyring", "keyring", Some(keyring(true, 1))).check(),
+            Ok(Kind::Keyring)
+        );
+        assert_eq!(
+            change("keyring", "keyring", Some(keyring(false, 1))).check(),
+            Ok(Kind::Keyring)
+        );
+        let mut weak = keyring(true, 1);
+        weak["passphrase"]["kdf"]["m"] = json!(1024);
+        let error = change("keyring", "keyring", Some(weak))
+            .check()
+            .expect_err("weak");
+        assert!(
+            error.starts_with("The keyring record is invalid: kdf.m"),
+            "{error}"
+        );
+        let mut unsealed = keyring(true, 1);
+        unsealed["seal"] = json!(null);
+        assert!(
+            change("keyring", "keyring", Some(unsealed))
+                .check()
+                .is_err()
+        );
+        let mut other = keyring(true, 1);
+        other["id"] = json!("other");
+        assert!(change("keyring", "other", Some(other)).check().is_err());
+        assert!(!Kind::Keyring.content());
+    }
+
+    #[test]
+    fn envelopes_skip_the_domain_checks() {
+        use crate::testing::e2ee::envelope;
+        let sealed = envelope("tasks", "t1", &task("t1"), None);
+        assert_eq!(
+            change("tasks", "t1", Some(sealed.clone())).check(),
+            Ok(Kind::Tasks)
+        );
+        assert!(encrypted(&sealed));
+        assert!(!encrypted(&task("t1")));
+        let mut leaky = sealed.clone();
+        leaky["title"] = json!("Buy milk");
+        let error = change("tasks", "t1", Some(leaky))
+            .check()
+            .expect_err("extra field");
+        assert!(
+            error.starts_with("The encrypted tasks record is invalid:"),
+            "{error}"
+        );
+        let mut broken = sealed;
+        broken["nonce"] = json!("short");
+        assert!(change("tasks", "t1", Some(broken)).check().is_err());
+    }
+
+    #[test]
+    fn encrypted_attachments_carry_the_file_size() {
+        use crate::testing::e2ee::envelope;
+        let meta = json!({ "id": "a1" });
+        let max = blob::sealed_size(attachment::MAX_SIZE);
+        let ok = envelope("attachments", "a1", &meta, Some(max));
+        assert_eq!(
+            change("attachments", "a1", Some(ok)).check(),
+            Ok(Kind::Attachments)
+        );
+        let large = envelope("attachments", "a1", &meta, Some(max + 1));
+        assert!(change("attachments", "a1", Some(large)).check().is_err());
+        let empty = envelope("attachments", "a1", &meta, Some(0));
+        assert!(change("attachments", "a1", Some(empty)).check().is_err());
+        let header = envelope("attachments", "a1", &meta, Some(blob::OVERHEAD));
+        assert!(change("attachments", "a1", Some(header)).check().is_err());
+        let one = envelope("attachments", "a1", &meta, Some(blob::OVERHEAD + 1));
+        assert!(change("attachments", "a1", Some(one)).check().is_ok());
+        let missing = envelope("attachments", "a1", &meta, None);
+        assert!(change("attachments", "a1", Some(missing)).check().is_err());
+    }
+
+    #[test]
+    fn keyring_state_reads_enabled() {
+        use crate::testing::e2ee::keyring;
+        assert!(keyring_enabled(Some(&keyring(true, 1))));
+        assert!(!keyring_enabled(Some(&keyring(false, 1))));
+        assert!(!keyring_enabled(None));
     }
 
     #[test]

@@ -12,5 +12,5 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-pub use crate::domains::mcp::service::{McpService, ToolOutput};
+pub use crate::domains::mcp::service::{ENCRYPTED, ENCRYPTED_CODE, McpService, ToolOutput};
 pub use crate::domains::mcp::specs::{Tool, tools};

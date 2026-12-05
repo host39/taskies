@@ -143,6 +143,7 @@ async fn verifies_size_and_checksum() {
 #[tokio::test]
 async fn refuses_files_over_the_size_limit() {
     let setup = setup();
+    push(&setup, user(1), "a1", Some(record("a1", b"123"))).await;
     let bytes = Bytes::from(vec![
         0;
         usize::try_from(taskies_domain::attachment::MAX_SIZE)
@@ -235,4 +236,124 @@ async fn cleans_files_of_deleted_or_missing_records_after_the_grace_period() {
     );
     assert_eq!(setup.blobs.count(), 1);
     assert!(setup.service.download(user(1), "live").await.is_ok());
+}
+
+mod e2ee {
+    use super::*;
+    use crate::domains::sync::Kind;
+    use crate::testing::e2ee::{envelope, keyring};
+
+    /// Turns encryption on and stores an encrypted attachment record whose file has `size`
+    /// bytes once encrypted.
+    async fn encrypted(setup: &Setup, id: &str, size: u64) {
+        let changes = vec![
+            Change {
+                kind: Kind::Keyring.as_str().to_owned(),
+                id: "keyring".to_owned(),
+                data: Some(keyring(true, 1)),
+                updated_at: 1,
+                base: None,
+            },
+            Change {
+                kind: "attachments".to_owned(),
+                id: id.to_owned(),
+                data: Some(envelope(
+                    "attachments",
+                    id,
+                    &json!({ "id": id }),
+                    Some(size),
+                )),
+                updated_at: 1,
+                base: None,
+            },
+        ];
+        setup.sync.write(user(1), changes).await.expect("stored");
+    }
+
+    /// `size` bytes that start like an encrypted file.
+    fn sealed(size: usize) -> Bytes {
+        let mut bytes = b"TKE1".to_vec();
+        bytes.resize(size, 7);
+        Bytes::from(bytes)
+    }
+
+    /// A setup whose quota fits a few encrypted files.
+    fn roomy() -> Setup {
+        let records = Arc::new(MemoryRecords::default());
+        let blobs = MemoryBlobs::default();
+        Setup {
+            sync: SyncService::new(records.clone()),
+            service: AttachmentService::new(records, Arc::new(blobs.clone()), 1024),
+            blobs,
+        }
+    }
+
+    #[tokio::test]
+    async fn encrypted_files_are_checked_by_size_only() {
+        let setup = roomy();
+        encrypted(&setup, "a1", 50).await;
+        let bytes = sealed(50);
+        let checksum = hex(&Sha256::digest(&bytes));
+        let stored = setup
+            .service
+            .upload(user(1), "a1", bytes.clone(), Some(&checksum))
+            .await
+            .expect("uploaded");
+        assert_eq!(stored.size, 50);
+        let error = setup
+            .service
+            .upload(user(1), "a1", sealed(49), None)
+            .await
+            .expect_err("wrong size");
+        assert_eq!(error.code(), CHECKSUM_MISMATCH);
+        // The header still guards the upload in transit.
+        let error = setup
+            .service
+            .upload(user(1), "a1", bytes, Some(&"0".repeat(64)))
+            .await
+            .expect_err("wrong checksum");
+        assert_eq!(error.code(), CHECKSUM_MISMATCH);
+    }
+
+    #[tokio::test]
+    async fn encrypted_records_refuse_plaintext_files() {
+        let setup = roomy();
+        encrypted(&setup, "a1", 50).await;
+        let error = setup
+            .service
+            .upload(user(1), "a1", Bytes::from(vec![b'x'; 50]), None)
+            .await
+            .expect_err("plaintext");
+        assert_eq!(error.code(), CHECKSUM_MISMATCH);
+    }
+
+    #[tokio::test]
+    async fn encrypted_downloads_reveal_no_name_or_type() {
+        let setup = roomy();
+        encrypted(&setup, "a1", 50).await;
+        setup
+            .service
+            .upload(user(1), "a1", sealed(50), None)
+            .await
+            .expect("uploaded");
+        let (info, blob) = setup.service.download(user(1), "a1").await.expect("file");
+        assert_eq!(info.name, "a1.bin");
+        assert_eq!(info.mime_type, "application/octet-stream");
+        assert_eq!(info.sha256, None);
+        assert_eq!(body(blob).await, sealed(50).to_vec());
+    }
+
+    #[tokio::test]
+    async fn encrypted_files_may_exceed_the_limit_by_the_overhead() {
+        let setup = setup();
+        let max = taskies_crypto::blob::sealed_size(taskies_domain::attachment::MAX_SIZE);
+        encrypted(&setup, "a1", max).await;
+        let over = Bytes::from(vec![0; usize::try_from(max).expect("fits") + 1]);
+        let error = setup
+            .service
+            .upload(user(1), "a1", over, None)
+            .await
+            .expect_err("too large");
+        assert_eq!(error.code(), TOO_LARGE);
+    }
 }

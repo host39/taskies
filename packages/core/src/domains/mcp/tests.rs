@@ -455,3 +455,54 @@ async fn an_account_without_an_inbox_gets_one() {
         Some(&1)
     );
 }
+
+#[tokio::test]
+async fn tools_refuse_users_with_encryption_on() {
+    let harness = harness().await;
+    let keyring = Change {
+        kind: Kind::Keyring.as_str().to_owned(),
+        id: "keyring".to_owned(),
+        data: Some(crate::testing::e2ee::keyring(true, 1)),
+        updated_at: 1,
+        base: None,
+    };
+    harness.sync.write(user(), vec![keyring]).await.expect("on");
+    for (tool, arguments) in [
+        ("list_projects", json!({})),
+        ("search_tasks", json!({ "text": "rent" })),
+        ("add_task", json!({ "text": "Pay rent" })),
+        ("get_today", json!({})),
+    ] {
+        let error = harness
+            .mcp
+            .call(user(), tool, arguments)
+            .await
+            .expect_err("refused");
+        assert_eq!(error.code(), crate::domains::mcp::ENCRYPTED_CODE, "{tool}");
+        assert_eq!(error.to_string(), crate::domains::mcp::ENCRYPTED, "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn tools_work_again_once_encryption_is_off() {
+    let harness = harness().await;
+    let keyring = |enabled: bool, at: i64| Change {
+        kind: Kind::Keyring.as_str().to_owned(),
+        id: "keyring".to_owned(),
+        data: Some(crate::testing::e2ee::keyring(enabled, at)),
+        updated_at: at,
+        base: None,
+    };
+    harness
+        .sync
+        .write(user(), vec![keyring(true, 1)])
+        .await
+        .expect("on");
+    harness
+        .sync
+        .write(user(), vec![keyring(false, 2)])
+        .await
+        .expect("off");
+    let projects = harness.call("list_projects", json!({})).await;
+    assert!(projects.to_string().contains("Home"));
+}

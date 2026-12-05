@@ -281,7 +281,8 @@ body {
   }
 
   .sync-dot[data-status="error"],
-  .sync-dot[data-status="signedOut"] {
+  .sync-dot[data-status="signedOut"],
+  .sync-dot[data-status="locked"] {
     @apply bg-overdue;
   }
 

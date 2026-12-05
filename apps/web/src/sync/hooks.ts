@@ -30,12 +30,13 @@ export const STATUS_LABEL: Record<Status, string> = {
   offline: "Offline",
   error: "Sync error",
   signedOut: "Signed out",
+  locked: "Locked",
 };
 
 /** The one status that sums up several accounts: trouble first, then work in progress. */
 export function overall(statuses: Status[]): Status | null {
   if (!statuses.length) return null;
-  for (const status of ["error", "signedOut", "offline", "syncing"] as const) {
+  for (const status of ["error", "signedOut", "locked", "offline", "syncing"] as const) {
     if (statuses.includes(status)) return status;
   }
   return "synced";

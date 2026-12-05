@@ -1,6 +1,7 @@
 //! In-memory fakes of the repository ports, for tests here and (with the `testing` feature) in
 //! other crates.
 
+pub mod e2ee;
 mod memory_blobs;
 mod memory_records;
 mod time;
