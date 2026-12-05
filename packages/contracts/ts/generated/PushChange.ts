@@ -6,8 +6,8 @@ import type { JsonValue } from "./serde_json/JsonValue";
  */
 export type PushChange = { 
 /**
- * `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`, or
- * `timeEntries`.
+ * `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`,
+ * `timeEntries`, or `attachments`.
  */
 kind: string, id: string, data: JsonValue | null, 
 /**

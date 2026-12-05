@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use taskies_domain::attachment::{self, NewAttachment};
 use taskies_domain::board::{self, Move, Scope};
 use taskies_domain::calendar::{self, Options as CalendarOptions, Range};
 use taskies_domain::defaults::{Catalog, Layers, TaskDefaults};
@@ -899,4 +900,28 @@ pub fn move_to_account(
 ) -> Result<JsValue, JsError> {
     let projects: Vec<Project> = read(projects)?;
     write(&sync::move_project(&projects, id, account.as_deref(), millis(now)).map_err(reject)?)
+}
+
+// Attachments (issue #5).
+
+/// Checks a picked file's size and checksum and cleans its name and MIME type.
+#[wasm_bindgen(js_name = createAttachment)]
+pub fn create_attachment(input: JsValue, id: String, now: f64) -> Result<JsValue, JsError> {
+    let input: NewAttachment = read(input)?;
+    write(&input.create(id, millis(now)).map_err(reject)?)
+}
+
+/// The largest file one attachment may hold, in bytes.
+#[wasm_bindgen(js_name = attachmentMaxSize)]
+pub fn attachment_max_size() -> f64 {
+    // 25 MiB fits a JavaScript number exactly.
+    #[allow(clippy::cast_precision_loss)]
+    let size = attachment::MAX_SIZE as f64;
+    size
+}
+
+/// True for image types shown as thumbnails (never SVG).
+#[wasm_bindgen(js_name = isPreviewable)]
+pub fn is_previewable(mime_type: &str) -> bool {
+    attachment::is_previewable(mime_type)
 }

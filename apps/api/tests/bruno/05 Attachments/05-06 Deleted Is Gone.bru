@@ -1,0 +1,26 @@
+meta {
+  name: 05-06 Deleted Is Gone
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/api/v1/attachments/bruno-file
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+assert {
+  res.status: eq 404
+  res.body.code: eq ENTITY_NOT_FOUND
+}
+
+docs {
+  **Endpoint:** `GET /api/v1/attachments/{id}`
+
+  **This test verifies:** a deleted file is no longer served.
+}

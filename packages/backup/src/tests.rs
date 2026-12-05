@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use jiff::civil::{date, time};
 use serde_json::json;
 use taskies_domain::{
-    Due, Label, Project, Recurrence, ReminderMode, SavedFilter, Section, Task, TimeEntry,
-    Timestamp, ViewOptions,
+    Attachment as Record, Due, Label, Project, Recurrence, ReminderMode, SavedFilter, Section,
+    Task, TimeEntry, Timestamp, ViewOptions,
 };
 
 use crate::archive::{self, Entry};
@@ -614,6 +614,90 @@ fn selected_projects_bring_their_time_entries() {
         .map(|entry| entry.id.as_str())
         .collect();
     assert_eq!(ids, ["t1"]);
+}
+
+/// The sample with attachment records: `photo-1` on `rent` (Home), `scan` on `report` (Work).
+fn attached() -> Data {
+    let mut data = sample();
+    let record = |id: &str, task: &str, name: &str| Record {
+        id: id.to_owned(),
+        task_id: task.to_owned(),
+        name: name.to_owned(),
+        mime_type: "image/png".to_owned(),
+        size: 8,
+        sha256: sha256(&photo().bytes),
+        created_at: NOW,
+        updated_at: NOW,
+    };
+    data.attachments = vec![
+        record("photo-1", "rent", "Boiler.PNG"),
+        record("scan", "report", "Scan.png"),
+    ];
+    data
+}
+
+fn scan() -> Attachment {
+    Attachment {
+        id: "scan".to_owned(),
+        name: "Scan.png".to_owned(),
+        ..photo()
+    }
+}
+
+#[test]
+fn attachment_records_and_files_round_trip() {
+    let data = attached();
+    let bytes = export(&data, &[photo(), scan()], &options()).expect("exports");
+    let backup = open(&bytes, None).expect("opens");
+    assert_eq!(backup.data, data);
+    assert_eq!(backup.attachments, vec![photo(), scan()]);
+    assert_eq!(backup.manifest.counts["attachments"], 2);
+    let paths: Vec<&str> = backup
+        .manifest
+        .attachments
+        .iter()
+        .map(|entry| entry.file.path.as_str())
+        .collect();
+    assert_eq!(paths, ["attachments/photo-1.png", "attachments/scan.png"]);
+    let plan = plan(&backup.data, &Data::default(), &import(Mode::Replace));
+    assert_eq!(plan.change.attachments.put.len(), 2);
+}
+
+#[test]
+fn selected_projects_bring_their_attachments_and_files_only() {
+    let selected = select(&attached(), &["home".to_owned()]);
+    let ids: Vec<&str> = selected
+        .attachments
+        .iter()
+        .map(|row| row.id.as_str())
+        .collect();
+    assert_eq!(ids, ["photo-1"]);
+    let mut options = options();
+    options.projects = Some(vec!["home".to_owned()]);
+    let bytes = export(&attached(), &[photo(), scan()], &options).expect("exports");
+    let backup = open(&bytes, None).expect("opens");
+    assert_eq!(backup.attachments, vec![photo()]);
+}
+
+#[test]
+fn attachments_of_missing_tasks_are_left_out() {
+    let mut data = attached();
+    data.tasks.retain(|task| task.id != "report");
+    let plan = plan(&data, &Data::default(), &import(Mode::Replace));
+    let ids: Vec<&str> = plan
+        .change
+        .attachments
+        .put
+        .iter()
+        .map(|row| row.id.as_str())
+        .collect();
+    assert_eq!(ids, ["photo-1"]);
+    assert!(
+        plan.report.warnings.iter().any(|warning| warning
+            == "1 attachment pointed at a missing task and stayed out of the import."),
+        "{:?}",
+        plan.report.warnings
+    );
 }
 
 #[test]

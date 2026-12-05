@@ -56,6 +56,19 @@ describe.each(implementations)("%s store", (_name, open) => {
     expect(tasks).toEqual([task("a", "renamed")]);
   });
 
+  test("keeps attachment bytes apart from the records", async () => {
+    const db = await store();
+    const bytes = new TextEncoder().encode("hello").buffer;
+    await db.putBlob({ id: "a1", bytes });
+    await db.putBlob({ id: "a2", bytes: new Uint8Array([1, 2]).buffer });
+    expect(new TextDecoder().decode(await db.getBlob("a1"))).toBe("hello");
+    expect((await db.blobIds()).sort()).toEqual(["a1", "a2"]);
+    await db.deleteBlobs(["a1", "missing"]);
+    expect(await db.getBlob("a1")).toBeUndefined();
+    expect(await db.blobIds()).toEqual(["a2"]);
+    expect((await db.load()).attachments).toEqual([]);
+  });
+
   test("keeps nested values intact", async () => {
     const db = await store();
     await db.write({ tasks: { put: [task("a")] } });
@@ -197,7 +210,7 @@ describe("IndexedDB migrations", () => {
 
     const upgraded = await IndexedDbStore.open(name);
     opened.push(upgraded);
-    expect(VERSION).toBe(6);
+    expect(VERSION).toBe(7);
     let snapshot = await upgraded.load();
     expect(snapshot.tasks.map((row) => row.id)).toEqual(["old"]);
     expect(snapshot.settings).toHaveLength(1);
@@ -267,5 +280,55 @@ describe("IndexedDB migrations", () => {
     const device = await upgraded.loadDevice();
     expect(device.accounts).toEqual([account]);
     expect(device.meta).toEqual([{ id: "x", seq: 3 }]);
+  });
+
+  test("version 6 data gains attachments and blobs in version 7", async () => {
+    const { openDB } = await import("idb");
+    const name = `test-${++counter}`;
+    // Build a version 6 database through the released steps, then open it at version 7.
+    const v6 = await openDB(name, 6, {
+      upgrade(database) {
+        database.createObjectStore("projects", { keyPath: "id" }).createIndex("order", "order");
+        const tasks = database.createObjectStore("tasks", { keyPath: "id" });
+        tasks.createIndex("projectId", "projectId");
+        tasks.createIndex("dueDate", "due.date");
+        tasks.createIndex("completedAt", "completedAt");
+        tasks.createIndex("parentId", "parentId");
+        database
+          .createObjectStore("sections", { keyPath: "id" })
+          .createIndex("projectId", "projectId");
+        database.createObjectStore("labels", { keyPath: "id" }).createIndex("name", "name");
+        database.createObjectStore("filters", { keyPath: "id" }).createIndex("order", "order");
+        database.createObjectStore("views", { keyPath: "id" });
+        database.createObjectStore("settings", { keyPath: "id" });
+        const entries = database.createObjectStore("timeEntries", { keyPath: "id" });
+        entries.createIndex("taskId", "taskId");
+        entries.createIndex("startedAt", "startedAt");
+        database.createObjectStore("accounts", { keyPath: "id" });
+        database.createObjectStore("secrets", { keyPath: "id" });
+        database.createObjectStore("outbox", { keyPath: "id" }).createIndex("account", "account");
+        database.createObjectStore("meta", { keyPath: "id" });
+      },
+    });
+    await v6.put("tasks", task("old"));
+    v6.close();
+
+    const upgraded = await IndexedDbStore.open(name);
+    opened.push(upgraded);
+    expect((await upgraded.load()).tasks.map((row) => row.id)).toEqual(["old"]);
+    const attachment = {
+      id: "a1",
+      taskId: "old",
+      name: "note.txt",
+      mimeType: "text/plain",
+      size: 5,
+      sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    await upgraded.write({ attachments: { put: [attachment] } });
+    await upgraded.putBlob({ id: "a1", bytes: new TextEncoder().encode("hello").buffer });
+    expect((await upgraded.load()).attachments).toEqual([attachment]);
+    expect(await upgraded.blobIds()).toEqual(["a1"]);
   });
 });

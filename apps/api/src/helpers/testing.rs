@@ -11,12 +11,12 @@ use http_body_util::BodyExt;
 use rsauth::testing::Fakes;
 use rsauth::{AuthConfig, RsAuth};
 use serde_json::{Value, json};
-use taskies_core::testing::{CountingIds, FixedClock, MemoryRecords};
+use taskies_core::testing::{CountingIds, FixedClock, MemoryBlobs, MemoryRecords};
 use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
 use tower::ServiceExt;
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, AttachmentConfig};
 use crate::{AppDependencies, create_app};
 
 /// The setup token of the first account in tests.
@@ -39,6 +39,10 @@ pub fn config() -> AppConfig {
             ssl: DbSsl::Disabled,
             pool_max: 1,
             connection_timeout: Duration::from_millis(500),
+        },
+        attachments: AttachmentConfig {
+            quota: 64,
+            ..AttachmentConfig::default()
         },
     }
 }
@@ -65,6 +69,7 @@ pub async fn app_with(config: AppConfig) -> Router {
         db,
         auth: auth().await,
         records: Arc::new(MemoryRecords::default()),
+        blobs: Arc::new(MemoryBlobs::default()),
         clock: Arc::new(FixedClock::new(1_796_378_400_000)),
         ids: Arc::new(CountingIds::default()),
     })

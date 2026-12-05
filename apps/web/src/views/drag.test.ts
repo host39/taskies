@@ -17,6 +17,7 @@ beforeAll(async () => {
     views: [],
     settings: [],
     timeEntries: [],
+    attachments: [],
     projects: [
       createInbox("inbox", 1),
       createProject({ name: "A", order: 0 }, "a", 1),

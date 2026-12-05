@@ -1,7 +1,7 @@
 //! Sync accounts and membership (`docs/sync.md`, "Accounts").
 //!
-//! Every record the device stores belongs to at most one account: projects, sections, tasks
-//! and time entries to the account of their top-level project, labels, saved filters, view
+//! Every record the device stores belongs to at most one account: projects, sections, tasks,
+//! time entries and attachments to the account of their top-level project, labels, saved filters, view
 //! options and settings to the home account. The Inbox is always local. These functions say
 //! which, so the web app's outbox and sync engine never decide it themselves.
 
@@ -26,6 +26,7 @@ pub enum Kind {
     Views,
     Settings,
     TimeEntries,
+    Attachments,
 }
 
 /// A stored record, reduced to the links that decide its account. Other fields of the row
@@ -40,7 +41,7 @@ pub struct Member {
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default)]
     pub project_id: Option<String>,
-    /// The task of a time entry.
+    /// The task of a time entry or an attachment.
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default)]
     pub task_id: Option<String>,
@@ -122,7 +123,7 @@ impl<'a> Index<'a> {
         match member.kind {
             Kind::Projects => self.project(&member.id),
             Kind::Sections | Kind::Tasks => self.project(member.project_id.as_deref()?),
-            Kind::TimeEntries => {
+            Kind::TimeEntries | Kind::Attachments => {
                 let task = member.task_id.as_deref()?;
                 self.project(self.tasks.get(task)?)
             }

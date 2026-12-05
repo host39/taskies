@@ -3,6 +3,7 @@
 
 import {
   apiRoutes,
+  CHECKSUM_HEADER,
   errorResponseSchema,
   MAX_PUSH,
   type PushChange,
@@ -10,6 +11,7 @@ import {
   type SyncResponse,
   syncResponseSchema,
 } from "@taskies/contracts";
+import type { Attachment } from "@taskies/wasm";
 import type { Change, Kind, SyncMeta } from "@web/store/types";
 import { syncKey } from "@web/store/types";
 import { baseUrl } from "@web/sync/auth";
@@ -17,6 +19,8 @@ import {
   type Adapter,
   chunks,
   type Fetch,
+  type FileInput,
+  type Files,
   type RunInput,
   type RunOutput,
   remoteRow,
@@ -94,8 +98,78 @@ function absorb(
   }
 }
 
+/** A failed answer as a `SyncError`: signed out on 401, held back on 429. */
+async function failure(response: Response): Promise<SyncError> {
+  const json: unknown = await response.json().catch(() => undefined);
+  const body = errorResponseSchema.safeParse(json).data;
+  const text = body?.error ?? `The server answered ${response.status}.`;
+  if (response.status === 401) {
+    return new SyncError("Your session ended. Sign in again.", "signedOut");
+  }
+  if (response.status === 429) {
+    return new SyncError(text, "error", retryAfter(response, body?.details));
+  }
+  return new SyncError(text, "error");
+}
+
+/** Attachment files on the Taskies API (`PUT` and `GET /api/v1/attachments/{id}`). */
+class TaskiesFiles implements Files {
+  constructor(private readonly fetcher: Fetch) {}
+
+  private url(account: FileInput["account"], id: string): string {
+    return `${baseUrl(account.url)}${apiRoutes.attachments}/${encodeURIComponent(id)}`;
+  }
+
+  private async send(input: string, init: RequestInit): Promise<Response> {
+    try {
+      return await this.fetcher(input, init);
+    } catch {
+      throw new SyncError("The server cannot be reached.", "offline");
+    }
+  }
+
+  async upload({
+    account,
+    secret,
+    attachment,
+    bytes,
+  }: FileInput & { attachment: Attachment; bytes: ArrayBuffer }): Promise<boolean> {
+    if (!secret) throw new SyncError("Sign in to sync this account.", "signedOut");
+    // End-to-end encryption (issue #5, decided there, not built yet): with E2EE on, the bytes
+    // are encrypted here with the account's content key before they leave the device, and the
+    // record's size and SHA-256 describe the encrypted bytes, so the server can still check
+    // and count them without reading them.
+    const response = await this.send(this.url(account, attachment.id), {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${secret}`,
+        "content-type": "application/octet-stream",
+        [CHECKSUM_HEADER]: attachment.sha256,
+        [REQUEST_ID_HEADER]: crypto.randomUUID(),
+      },
+      body: bytes,
+    });
+    if (response.status === 404) return false;
+    if (!response.ok) throw await failure(response);
+    return true;
+  }
+
+  async download({ account, secret, id }: FileInput & { id: string }): Promise<ArrayBuffer> {
+    if (!secret) throw new SyncError("Sign in to sync this account.", "signedOut");
+    const response = await this.send(this.url(account, id), {
+      headers: { authorization: `Bearer ${secret}`, [REQUEST_ID_HEADER]: crypto.randomUUID() },
+    });
+    if (!response.ok) throw await failure(response);
+    return response.arrayBuffer();
+  }
+}
+
 export class TaskiesAdapter implements Adapter {
-  constructor(private readonly fetcher: Fetch = (input, init) => fetch(input, init)) {}
+  readonly files: Files;
+
+  constructor(private readonly fetcher: Fetch = (input, init) => fetch(input, init)) {
+    this.files = new TaskiesFiles(fetcher);
+  }
 
   async run({ account, secret, changes, meta, now }: RunInput): Promise<RunOutput> {
     if (!secret) throw new SyncError("Sign in to sync this account.", "signedOut");
@@ -153,18 +227,8 @@ export class TaskiesAdapter implements Adapter {
     } catch {
       throw new SyncError("The server cannot be reached.", "offline");
     }
+    if (!response.ok) throw await failure(response);
     const json: unknown = await response.json().catch(() => undefined);
-    if (!response.ok) {
-      const body = errorResponseSchema.safeParse(json).data;
-      const text = body?.error ?? `The server answered ${response.status}.`;
-      if (response.status === 401) {
-        throw new SyncError("Your session ended. Sign in again.", "signedOut");
-      }
-      if (response.status === 429) {
-        throw new SyncError(text, "error", retryAfter(response, body?.details));
-      }
-      throw new SyncError(text, "error");
-    }
     const parsed = syncResponseSchema.safeParse(json);
     if (!parsed.success) {
       throw new SyncError("The server sent an answer this app does not understand.", "error");

@@ -65,6 +65,22 @@ impl RecordRepository for MemoryRecords {
         state.rows.retain(|(owner, _, _), _| *owner != user);
         Ok(u64::try_from(before - state.rows.len()).unwrap_or(u64::MAX))
     }
+
+    async fn find(&self, user: Uuid, kind: Kind, id: &str) -> DomainResult<Option<Record>> {
+        Ok(self.lock().rows.get(&(user, kind, id.to_owned())).cloned())
+    }
+
+    async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>> {
+        Ok(self
+            .lock()
+            .rows
+            .iter()
+            .filter(|((owner, row_kind, _), record)| {
+                *owner == user && *row_kind == kind && record.data.is_some()
+            })
+            .map(|((_, _, id), _)| id.clone())
+            .collect())
+    }
 }
 
 struct MemoryTransaction {

@@ -3,4 +3,4 @@
 /**
  * The store kinds that sync, as the web store and the Taskies API name them.
  */
-export type RecordKind = "projects" | "sections" | "labels" | "tasks" | "filters" | "views" | "settings" | "timeEntries";
+export type RecordKind = "projects" | "sections" | "labels" | "tasks" | "filters" | "views" | "settings" | "timeEntries" | "attachments";

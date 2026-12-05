@@ -1,0 +1,29 @@
+meta {
+  name: 05-04 Download
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/api/v1/attachments/bruno-file
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+assert {
+  res.status: eq 200
+  res.headers["content-type"]: eq application/octet-stream
+  res.headers["x-content-type-options"]: eq nosniff
+  res.headers["content-disposition"]: startsWith attachment;
+  res.headers["content-length"]: eq "5"
+}
+
+docs {
+  **Endpoint:** `GET /api/v1/attachments/{id}`
+
+  **This test verifies:** the file comes back as a download: an HTML file is sent as `application/octet-stream`, with `nosniff` and `Content-Disposition: attachment`, so it never renders in the API's origin.
+}

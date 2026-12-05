@@ -2,7 +2,7 @@
 // An adapter talks to one kind of backend; the engine owns the outbox, the store and the
 // schedule, so adapters stay free of IndexedDB and React.
 
-import type { Account } from "@taskies/wasm";
+import type { Account, Attachment } from "@taskies/wasm";
 import type { Change, OutboxEntry, Snapshot, SyncMeta } from "@web/store/types";
 
 /** What the UI shows for an account. */
@@ -51,6 +51,21 @@ export type RunOutput = {
 
 export interface Adapter {
   run(input: RunInput): Promise<RunOutput>;
+  /** Attachment files, for backends that store them (Taskies); CalDAV keeps them local. */
+  files?: Files;
+}
+
+/** Where an attachment's file goes or comes from. */
+export type FileInput = { account: Account; secret: string | undefined };
+
+export interface Files {
+  /**
+   * Uploads the bytes of an attachment whose record the backend already has. Resolves `false`
+   * when the backend does not know the record (yet), to try again on a later run.
+   */
+  upload(input: FileInput & { attachment: Attachment; bytes: ArrayBuffer }): Promise<boolean>;
+  /** Downloads an attachment's bytes. */
+  download(input: FileInput & { id: string }): Promise<ArrayBuffer>;
 }
 
 /** A failed run. `retryAfter` (milliseconds) holds scheduled runs back, as after a 429. */

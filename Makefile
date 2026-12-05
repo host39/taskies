@@ -98,7 +98,7 @@ test: wasm
 	pnpm test
 
 test-db:
-	$(WITH_API_ENV) cargo test --workspace -- --ignored
+	$(WITH_API_ENV) cargo test --workspace -- --ignored --skip write_fixture
 
 test-bruno:
 	bash scripts/test-bruno.sh

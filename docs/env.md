@@ -31,7 +31,17 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `DB_READONLY_PASSWORD` | No | none | Password for the readonly role; `make migrate` skips the role when both readonly variables are unset |
 | `DATABASE_URL` | No | none | Only for `make test-db`: the server where `#[sqlx::test]` makes a throwaway database per test (`postgres://postgres:postgres@localhost:5432/postgres` locally) |
 
+| `ATTACHMENTS_DIR` | No | `data/attachments` | Folder for attachment files, one subfolder per user ([Attachments](#attachments)) |
+| `ATTACHMENTS_QUOTA_MB` | No | `1024` | Storage per user in MiB; an upload past it answers `507 QUOTA_EXCEEDED` |
+| `ATTACHMENTS_GRACE_HOURS` | No | `24` | How long a file whose attachment record is deleted or missing stays before the hourly cleanup removes it |
+
 With SSL on, connections use `verify-full`: the certificate must chain to a trusted root and match `DB_HOST`.
+
+## Attachments
+
+The `server` binary keeps attachment files on local disk under `ATTACHMENTS_DIR` (crate `taskies-storage`, the core `BlobStore` port): `<dir>/<user id>/<SHA-256 of the attachment id>`. File names never come from a request, so no path reaches outside its user's folder; writes go to a temporary file that is flushed and renamed. One file may hold at most 25 MiB (the domain's `attachment::MAX_SIZE`). Back the folder up with the database: a restored database without its files serves `404` for the missing ones until a device uploads them again.
+
+The `lambda` binary has no lasting disk; attachments there need the S3-compatible adapter, which is the next step: a second `BlobStore` implementation in `taskies-storage` behind a cargo feature. No small S3 client that fits the pinned tokio and hyper versions is in the dependency tree yet (`rusty-s3`, which only signs requests, with a `hyper-util` client on rustls is the likely pair), so it is not built.
 
 ## Migrate and Seed Binaries
 

@@ -11,6 +11,6 @@ export type Member = { kind: RecordKind, id: string,
  */
 projectId?: string, 
 /**
- * The task of a time entry.
+ * The task of a time entry or an attachment.
  */
 taskId?: string, };

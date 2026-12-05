@@ -124,7 +124,11 @@ export function ImportBackup() {
     setError(null);
     try {
       await nextFrame();
-      await workspace.importBackup(plan.change);
+      const files = (opened?.attachments ?? []).map((file) => ({
+        id: file.id,
+        bytes: file.bytes.slice().buffer as ArrayBuffer,
+      }));
+      await workspace.importBackup(plan.change, files);
       setResult(summary(plan));
       reset();
       setStage("done");

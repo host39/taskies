@@ -21,7 +21,7 @@ Credentials (a Taskies session token, a CalDAV password or app password) are kep
 
 Membership:
 
-- Every project has an optional `account` (account id). Empty means local only. Sections, tasks and time entries belong to the account of their project.
+- Every project has an optional `account` (account id). Empty means local only. Sections, tasks, time entries and attachments belong to the account of their project (time entries and attachments through their task).
 - Labels, saved filters, view options and settings follow the **home account**, a Taskies account chosen in settings (`settings.homeAccount`). Without one they stay local. CalDAV keeps labels as `CATEGORIES` on each task, so labels still travel with CalDAV tasks.
 - Moving a project to another account pushes its contents to the new account and deletes them from the old one, in one sync.
 - Removing an account asks whether to keep its projects as local ones or delete them from this device. Other accounts are never touched.
@@ -74,7 +74,7 @@ Request:
 
 Rules, applied in one transaction per request:
 
-- `kind` must be one of `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`, `timeEntries`. `id` is 1 to 200 characters and equals `data.id`. `data` is at most 256 KiB. Kinds with a domain type (`Project`, `Section`, `Label`, `Task`, `SavedFilter`, `TimeEntry`) must deserialize into it; `views` and `settings` must be JSON objects. A change that fails is rejected with a reason; the others still apply.
+- `kind` must be one of `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`, `timeEntries`, `attachments`. `id` is 1 to 200 characters and equals `data.id`. `data` is at most 256 KiB. Kinds with a domain type (`Project`, `Section`, `Label`, `Task`, `SavedFilter`, `TimeEntry`, `Attachment`) must deserialize into it, and attachments must pass `attachment::check` (see [Attachments](#attachments)); `views` and `settings` must be JSON objects. A change that fails is rejected with a reason; the others still apply.
 - **Conflicts.** When `base` equals the stored `seq`, or the record does not exist, the change is accepted. Otherwise someone else wrote the record since this device saw it: the change with the later `updatedAt` wins, and on a tie the server's copy wins. A losing push is answered in `rejected` with the server's copy, which the device then stores.
 - An accepted change gets a new `seq`.
 
@@ -102,10 +102,39 @@ Errors use the API's error envelope: `400` for a malformed body, `401` without a
 | `GET /api/health` | Liveness and database check |
 | `GET /api/v1/sync/status` | Highest `seq` and record counts per kind, for the settings page |
 | `DELETE /api/v1/records` | Delete all of the caller's records (with `{ "confirm": true }`), used when an account is reset |
+| `PUT`, `GET`, `DELETE /api/v1/attachments/{id}` | Attachment files ([Attachments](#attachments)) |
 
 ### MCP
 
 The server also exposes the records to AI clients as MCP tools at `POST /api/mcp` ([mcp.md](./mcp.md)). The tools write through the same path as `POST /api/v1/sync`, so every change gets a `seq` and reaches the devices.
+
+## Attachments
+
+A file attached to a task (issue #5) is two things: an `attachments` record that syncs like any other, and the file's bytes, which never travel inside a record.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `taskId` | The attachment and its task; it belongs to the task's account and is deleted with the task |
+| `name` | The file name without folders or control characters, at most 255 characters |
+| `mimeType` | Lowercase `type/subtype` without parameters; `application/octet-stream` when unknown |
+| `size`, `sha256` | Bytes (1 to 25 MiB) and their SHA-256 in lowercase hexadecimal |
+| `createdAt`, `updatedAt` | Timestamps in milliseconds |
+
+The rules (`taskies-domain`, `attachment`) clean names and types, cap the size at `MAX_SIZE` (25 MiB), and say which types get thumbnails (raster images, never SVG). The web app reaches them as `createAttachment`, `attachmentMaxSize` and `isPreviewable`.
+
+On the device the bytes live in a `blobs` store keyed by attachment id, outside the record kinds: they are not in snapshots, the outbox or undo. Deleting an attachment (or its task) keeps the bytes until the next start, so undo brings the file back; `Workspace.open` drops blobs without a record.
+
+With a Taskies account the engine uploads a file after its record synced (no outbox entry left) and marks it in the device `meta` store as `account|blobs|id`, so each file goes up once per account. A file not on the device (attached on another one) is downloaded when the task panel shows it or the user saves it. Refused uploads (too large, quota) show as a warning on the account; sign-outs and lost connections fail the run as usual. CalDAV has no attachments: a CalDAV account's attachment records and files stay on the device, and the task panel says so. With end-to-end encryption (A4), the bytes will be encrypted on the device before the upload.
+
+Routes, behind the rsauth guard and scoped to the caller:
+
+| Route | Does |
+| --- | --- |
+| `PUT /api/v1/attachments/{id}` | Stores the raw body for a live record of the caller. Its size and SHA-256 must match the record (and `X-Content-SHA256` when sent): `400 CHECKSUM_MISMATCH`, `404` without a record, `413 ATTACHMENT_TOO_LARGE` over 25 MiB, `507 QUOTA_EXCEEDED` past `ATTACHMENTS_QUOTA_MB` |
+| `GET /api/v1/attachments/{id}` | Streams the file with `Content-Disposition: attachment` and a safe file name, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`. Types a browser would run (HTML, SVG, XML, scripts) go out as `application/octet-stream`. `404` while the record is deleted or the file is not uploaded |
+| `DELETE /api/v1/attachments/{id}` | Deletes the caller's file (`204`, or `404`) |
+
+Files are stored by user and the SHA-256 of the attachment id, so ids never become paths and one user cannot name another's file. The `server` binary deletes, every hour, files whose record is deleted or missing once they are older than `ATTACHMENTS_GRACE_HOURS`: the grace covers uploads that arrive just before their record, and an undo that brings a record back. Storage and its variables: [env.md](./env.md#attachments).
 
 ## CalDAV
 
@@ -125,7 +154,7 @@ A CalDAV account maps each task calendar (a collection with `VTODO` in `supporte
 | `completedAt` | `STATUS:COMPLETED` plus `COMPLETED`; open tasks `STATUS:NEEDS-ACTION` |
 | `createdAt`, `updatedAt` | `CREATED`, `LAST-MODIFIED` |
 
-Properties Taskies does not know (alarms, attendees, `X-` properties) are kept and written back unchanged, so editing a task in Taskies never strips what another client stored. Sections, time entries and estimates have no CalDAV form and stay on the device. A completed recurring task follows Tasks.org: the same `VTODO` moves to its next `DUE`, it is never marked completed or duplicated.
+Properties Taskies does not know (alarms, attendees, `X-` properties) are kept and written back unchanged, so editing a task in Taskies never strips what another client stored. Sections, time entries, estimates and attachments have no CalDAV form and stay on the device. A completed recurring task follows Tasks.org: the same `VTODO` moves to its next `DUE`, it is never marked completed or duplicated.
 
 Sync uses the collection's `sync-token` (RFC 6578 `sync-collection` REPORT) when the server offers it, and otherwise compares `getctag` and each resource's `getetag`. Pushes use `If-Match` with the stored ETag (or `If-None-Match: *` for new tasks); a `412` means the server copy changed, so the adapter fetches it and the later `LAST-MODIFIED` wins, as on the Taskies API.
 
@@ -159,4 +188,4 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 
 ## Not Yet
 
-End-to-end encryption (A4), EteSync, DecSync, WebDAV, DAVx⁵, and OIDC sign-in are later steps.
+End-to-end encryption (A4), EteSync, DecSync, WebDAV, DAVx⁵, and OIDC sign-in are later steps. For attachments: S3-compatible storage, chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.

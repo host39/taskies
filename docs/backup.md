@@ -16,7 +16,7 @@ taskies-backup-2026-12-04.zip
 ├── manifest.json        format, version, app version, created at, counts, checksums
 ├── data.json            every collection, pretty printed
 └── attachments/
-    └── <id>.<ext>       one file per attachment (none exist yet)
+    └── <id>.<ext>       one file per attachment
 ```
 
 `manifest.json` and `data.json` are compressed (deflate); attachments that are images are stored as they are.
@@ -76,12 +76,13 @@ taskies-backup-2026-12-04.zip
 | `tasks` | Tasks and subtasks (`parentId`), with priority, due and start dates, recurrence (`rule`, `fromCompletion`), labels, and completion |
 | `filters` | Saved filters with their query and view options |
 | `views` | Display options per list (`today`, `project:<id>`, `label:<id>`, `filter:<id>`) |
+| `attachments` | Files attached to tasks (`taskId`, `name`, `mimeType`, `size`, `sha256`); the bytes are the `attachments/<id>.<ext>` files of the manifest |
 | `timeEntries` | Time spent on tasks (`taskId`, `startedAt`, `endedAt`, `pausedAt`, `pausedMs`, `note`); a running timer has `endedAt: null` and keeps running after a restore |
 
 Rules:
 
 - Pretty printed with two spaces; keys are sorted alphabetically inside each object, so two backups of the same data are byte for byte the same.
-- Collection names in `data.json`, `counts` and the import report are camelCase (`timeEntries`).
+- Collection names in `data.json`, `counts` and the import report are camelCase (`timeEntries`). Older backups without `attachments` read as having none, so the format version stays 1.
 - Every field named `...At` (`createdAt`, `updatedAt`, `completedAt`, `startedAt`, `endedAt`, `pausedAt`) is an ISO 8601 timestamp in UTC (`2026-12-04T09:30:00.123Z`); in memory these are milliseconds. Due and start dates stay as the domain writes them: `{ "date": "2026-12-05", "time": "09:00:00" }`, floating, without a time zone.
 - A collection this version does not know (for example `settings`, added by a later version) is kept as it is: it is exported, counted, and imported by id like the others. Its rows must be objects with a string `id`; a numeric `updatedAt` takes part in merging.
 - Adding a collection to the Rust side is one line in the `collections!` list in `packages/backup/src/data.rs` (plus a `Record` implementation for a new row type).
@@ -92,7 +93,6 @@ Not in backups yet:
 | --- | --- |
 | Backend instances and their credentials | Only the local backend exists. When sync backends arrive (#4), their list goes into `data.json` as a collection, and passwords, tokens and keys are never written to a backup, encrypted or not |
 | Reminders, task defaults, app settings | Not built yet (#7, #8); they arrive as collections and need no format change |
-| Attachment files | Tasks have no attachments yet. The archive layout, the manifest entries, and their checksums are in place and tested (`Attachment` in the crate); the web bindings pass none |
 | Inline images in task notes | When attachments arrive, images embedded in notes are exported as attachments and their links rewritten to `attachments/<id>.<ext>`, then back on import. That needs a format version 2 with an upgrade step |
 
 ## Encryption
@@ -131,6 +131,7 @@ The report counts, per collection, rows added, updated, skipped, and removed, an
 | A task or section in a missing project | Moved to the Inbox |
 | A task in a missing section, or in a section of another project | Taken out of the section |
 | A subtask whose parent is missing, or a parent cycle | Becomes a task of its own |
+| An attachment whose task is missing | Left out of the import |
 | A subtask in another project or section than its parent | Moved to its parent's place |
 | A project whose parent is missing, or a parent cycle | Becomes a top-level project |
 | A label id that no label has | Removed from the task |
@@ -143,7 +144,7 @@ Importing into a chosen backend instance is not offered yet: only the local back
 
 ## Selected Projects
 
-"Selected projects" exports those projects with their sub-projects, their sections and tasks, the time entries of those tasks, the labels those tasks use, and the view settings of those projects and labels. Saved filters and unknown collections are left out, and `manifest.projects` lists the chosen ids. Imported into another device, references to projects outside the backup are repaired as above.
+"Selected projects" exports those projects with their sub-projects, their sections and tasks, the time entries and attachments (records and files) of those tasks, the labels those tasks use, and the view settings of those projects and labels. Saved filters and unknown collections are left out, and `manifest.projects` lists the chosen ids. Imported into another device, references to projects outside the backup are repaired as above.
 
 ## Versions
 
@@ -160,7 +161,7 @@ The format adds ZIP, deflate, SHA-256 and age to the WebAssembly build. To keep 
 
 ## Memory and Large Backups
 
-Today the whole archive is built and read in memory: the data is small, and WebAssembly gets the file as one byte array. Encrypted archives are held twice for a moment (ZIP and age). Before attachments make backups large:
+Today the whole archive is built and read in memory, attachment files included (up to 25 MiB each), and WebAssembly gets the file as one byte array. Encrypted archives are held twice for a moment (ZIP and age). For devices with many large attachments, the next steps are:
 
 - Export: write the ZIP to a `std::io::Write` sink instead of a `Vec` (the `zip` and `age` writers already stream), and on the web pass a sink that forwards chunks to a `WritableStream` (File System Access API, or a service worker download); attachments are read one at a time from the store.
 - Import: read through `std::io::Read + Seek` from a `Blob` with ranged reads instead of one array, check each attachment's checksum while streaming it into the store, and keep only `data.json` in memory.
@@ -170,9 +171,9 @@ Today the whole archive is built and read in memory: the data is small, and WebA
 
 | Rust (`taskies_backup`) | WebAssembly (`@taskies/wasm/backup`) | Does |
 | --- | --- | --- |
-| `export(data, attachments, options)` | `exportBackup(data, options)` | Writes the ZIP, or the age file when `options.password` is set |
+| `export(data, attachments, options)` | `exportBackup(data, options, files)` | Writes the ZIP, or the age file when `options.password` is set; the web app passes the files of the attachments on the device (`attachmentFiles`) and says how many were not |
 | `file_name(date, encrypted)` | `backupFileName(today, encrypted)` | `taskies-backup-YYYY-MM-DD.zip` or `.zip.age` |
 | `is_encrypted(bytes)` | `isEncryptedBackup(bytes)` | True for an age file |
-| `open(bytes, password)` | `openBackup(bytes, password?)` | Decrypts and checks; returns manifest and data (and attachments in Rust) |
+| `open(bytes, password)` | `openBackup(bytes, password?)` | Decrypts and checks; returns manifest, data, and attachment files (`Uint8Array`s); `Workspace.importBackup` stores the files of the attachments it imports before the data |
 | `plan(backup, current, options)` | `planImport(backup, current, options)` | One change and a report; changes nothing |
 | `select(data, projects)` | (through `options.projects`) | The part of the data that belongs to some projects |

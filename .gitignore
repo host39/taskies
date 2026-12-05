@@ -10,8 +10,9 @@ out
 .env
 .env*.local
 
-# Bruno
+# Bruno, and local attachment files (ATTACHMENTS_DIR in apps/api/.env.sample)
 .run/
+data/attachments/
 
 # Claude Code personal overrides
 CLAUDE.local.md

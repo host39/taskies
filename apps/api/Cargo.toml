@@ -23,13 +23,16 @@ required-features = ["lambda"]
 
 [dependencies]
 axum = { workspace = true }
+http-body-util = { workspace = true }
 lambda_http = { workspace = true, optional = true }
 rsauth = { workspace = true, features = ["axum", "postgres"] }
 taskies-contracts = { workspace = true }
 taskies-core = { workspace = true }
 taskies-database = { workspace = true }
+taskies-domain = { workspace = true }
 taskies-logger = { workspace = true }
 taskies-middleware = { workspace = true }
+taskies-storage = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
@@ -38,7 +41,6 @@ utoipa-axum = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-http-body-util = { workspace = true }
 rsauth = { workspace = true, features = ["axum", "postgres", "testing"] }
 taskies-core = { workspace = true, features = ["testing"] }
 tower = { workspace = true, features = ["util"] }

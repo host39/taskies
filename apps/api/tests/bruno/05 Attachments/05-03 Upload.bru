@@ -1,0 +1,34 @@
+meta {
+  name: 05-03 Upload
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/api/v1/attachments/bruno-file
+  body: text
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+  Content-Type: application/octet-stream
+  X-Content-SHA256: 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+}
+
+body:text {
+  hello
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.id: eq bruno-file
+  res.body.data.size: eq 5
+  res.body.data.sha256: eq 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+}
+
+docs {
+  **Endpoint:** `PUT /api/v1/attachments/{id}`
+
+  **This test verifies:** the raw body is stored when it matches the record and the `X-Content-SHA256` header.
+}

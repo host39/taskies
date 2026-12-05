@@ -7,11 +7,13 @@
 //! JSON fields are camelCase on the wire. This crate must not depend on core, database, or
 //! HTTP framework crates.
 
+pub mod attachments;
 pub mod envelopes;
 pub mod error;
 pub mod health;
 pub mod sync;
 
+pub use crate::attachments::{CHECKSUM_HEADER, UploadedAttachment};
 pub use crate::envelopes::{DetailsResponse, ListResponse};
 pub use crate::error::ErrorResponse;
 pub use crate::health::{HealthResponse, ReadyResponse, RootResponse};

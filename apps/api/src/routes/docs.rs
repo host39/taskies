@@ -20,7 +20,8 @@ use crate::config::AppState;
     ),
     tags(
         (name = "health", description = "Liveness and readiness checks"),
-        (name = "sync", description = "Record sync for the Taskies API (docs/sync.md)")
+        (name = "sync", description = "Record sync for the Taskies API (docs/sync.md)"),
+        (name = "attachments", description = "Attachment files of synced attachment records (docs/sync.md)")
     ),
     components(schemas(ErrorResponse))
 )]
@@ -80,6 +81,7 @@ mod tests {
             "/api/auth/login",
             "/api/v1/sync",
             "/api/v1/sync/status",
+            "/api/v1/attachments/{id}",
             "/api/v1/records",
         ] {
             assert!(response.body["paths"][path].is_object(), "{path} missing");

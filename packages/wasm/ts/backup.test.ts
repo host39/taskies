@@ -62,6 +62,7 @@ function sample(): BackupData {
         updatedAt: NOW,
       },
     ],
+    attachments: [],
   };
 }
 
@@ -73,6 +74,7 @@ const empty: BackupData = {
   filters: [],
   views: [],
   timeEntries: [],
+  attachments: [],
 };
 
 describe("backup in WebAssembly", () => {
@@ -89,6 +91,30 @@ describe("backup in WebAssembly", () => {
       createdAt: "2026-12-04T09:30:00Z",
       counts: { projects: 2, tasks: 1, settings: 1 },
     });
+  });
+
+  test("carries attachment records and files", () => {
+    const data = sample();
+    const bytes = new TextEncoder().encode("hello");
+    data.attachments = [
+      {
+        id: "a1",
+        taskId: "rent",
+        name: "Receipt.txt",
+        mimeType: "text/plain",
+        size: 5,
+        sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+    ];
+    const file = { id: "a1", name: "Receipt.txt", mimeType: "text/plain", bytes };
+    const opened = openBackup(exportBackup(data, { app: "0.0.0", now: NOW }, [file]));
+    expect(opened.data).toEqual(data);
+    expect(opened.manifest.attachments.map((entry) => entry.path)).toEqual(["attachments/a1.txt"]);
+    expect(opened.attachments).toHaveLength(1);
+    expect(opened.attachments[0]?.name).toBe("Receipt.txt");
+    expect(new TextDecoder().decode(opened.attachments[0]?.bytes)).toBe("hello");
   });
 
   test("encrypts with a password and refuses a wrong one", () => {

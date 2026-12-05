@@ -196,6 +196,11 @@ pub(crate) fn repair(data: &mut Data) -> Vec<String> {
     }
     let orphans = fix_parents(&mut data.tasks, |task| &task.id, |task| &mut task.parent_id);
     let followed = follow_parents(&mut data.tasks);
+    let tasks: HashSet<&str> = data.tasks.iter().map(|task| task.id.as_str()).collect();
+    let files = data.attachments.len();
+    data.attachments
+        .retain(|attachment| tasks.contains(attachment.task_id.as_str()));
+    let unattached = files - data.attachments.len();
 
     let notes = [
         (
@@ -239,6 +244,12 @@ pub(crate) fn repair(data: &mut Data) -> Vec<String> {
             "subtask",
             "subtasks",
             "moved to their parent's project or section",
+        ),
+        (
+            unattached,
+            "attachment",
+            "attachments",
+            "pointed at a missing task and stayed out of the import",
         ),
     ];
     for (count, one, many, what) in notes {

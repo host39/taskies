@@ -1,0 +1,51 @@
+meta {
+  name: 05-01 Sync Record
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/sync
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+body:json {
+  {
+    "push": [
+      {
+        "kind": "attachments",
+        "id": "bruno-file",
+        "data": {
+          "id": "bruno-file",
+          "taskId": "bruno-task",
+          "name": "Notes.html",
+          "mimeType": "text/html",
+          "size": 5,
+          "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+          "createdAt": 1796376600000,
+          "updatedAt": 1796376600000
+        },
+        "updatedAt": 1796376600000,
+        "base": null
+      }
+    ]
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.body.accepted.length: eq 1
+  res.body.accepted[0].kind: eq attachments
+  res.body.rejected.length: eq 0
+}
+
+docs {
+  **Endpoint:** `POST /api/v1/sync`
+
+  **This test verifies:** attachment metadata syncs as an `attachments` record; its file can only be uploaded once the record exists.
+}

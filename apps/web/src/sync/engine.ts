@@ -3,9 +3,16 @@
 // account's outbox entries to its adapter, and stores what comes back without an outbox entry
 // or an undo step.
 
-import { type Account, type AccountKind, createAccount, type NewAccount } from "@taskies/wasm";
+import {
+  type Account,
+  type AccountKind,
+  type Attachment,
+  createAccount,
+  type NewAccount,
+} from "@taskies/wasm";
 import { log } from "@web/logging";
 import {
+  blobKey,
   type Change,
   DEVICE_SETTINGS,
   type Device,
@@ -19,12 +26,14 @@ import {
   type Settings,
   type Snapshot,
   type Store,
+  type SyncMeta,
   syncKey,
 } from "@web/store/types";
 import { accountsFor, outboxEntries } from "@web/sync/outbox";
 import {
   type AccountStatus,
   type Adapter,
+  type Files,
   type Outgoing,
   type Row,
   SyncError,
@@ -268,15 +277,102 @@ export class Sync {
       for (const id of done) this.outbox.delete(id);
       for (const row of output.meta) this.meta.set(row.id, row.seq);
       this.replaceAccount(next);
+      const warnings = [...output.warnings];
+      if (adapter.files) warnings.push(...(await this.uploads(next, adapter.files)));
       this.holdUntil.delete(account.id);
       this.setStatus(account.id, {
         status: "synced",
         syncedAt: this.now(),
-        message: output.warnings.length ? output.warnings.join(" ") : undefined,
+        message: warnings.length ? warnings.join(" ") : undefined,
       });
     } catch (error) {
       this.fail(account.id, error);
     }
+  }
+
+  // Attachment files (#5)
+
+  /** The attachments that belong to an account, by id. */
+  private attachments(account: string): Map<string, Attachment> {
+    const snapshot = this.workspace.snapshot();
+    const owners = accountsFor(
+      snapshot.attachments.map((row): [Kind, Row] => ["attachments", row as unknown as Row]),
+      snapshot
+    );
+    return new Map(
+      snapshot.attachments
+        .filter((_, index) => owners[index] === account)
+        .map((attachment) => [attachment.id, attachment])
+    );
+  }
+
+  /**
+   * Uploads the files of the account's attachments whose records the server has (no outbox
+   * entry left) and whose bytes are on this device but not yet on the server. Returns warnings
+   * for files the server refused (too large, quota); a sign-out or lost connection fails the run.
+   */
+  private async uploads(account: Account, files: Files): Promise<string[]> {
+    const owned = this.attachments(account.id);
+    if (!owned.size) return [];
+    const local = new Set(await this.workspace.blobIds());
+    const pending = [...owned.values()].filter(
+      (attachment) =>
+        local.has(attachment.id) &&
+        !this.meta.has(blobKey(account.id, attachment.id)) &&
+        !this.outbox.has(syncKey(account.id, "attachments", attachment.id))
+    );
+    const warnings: string[] = [];
+    const uploaded: SyncMeta[] = [];
+    try {
+      for (const attachment of pending) {
+        const bytes = await this.workspace.blob(attachment.id);
+        if (!bytes) continue;
+        try {
+          const secret = this.secrets.get(account.id);
+          if (await files.upload({ account, secret, attachment, bytes })) {
+            uploaded.push({ id: blobKey(account.id, attachment.id), seq: 1 });
+          }
+        } catch (error) {
+          if (error instanceof SyncError && error.status !== "error") throw error;
+          warnings.push(`${attachment.name} was not uploaded: ${message(error)}`);
+        }
+      }
+    } finally {
+      await this.markUploaded(uploaded);
+    }
+    return warnings;
+  }
+
+  private async markUploaded(rows: SyncMeta[]): Promise<void> {
+    if (!rows.length) return;
+    await this.workspace.applyRemote({}, { meta: { put: rows } });
+    for (const row of rows) this.meta.set(row.id, row.seq);
+  }
+
+  /** True when an attachment belongs to an account whose backend stores files. */
+  synced(id: string): boolean {
+    for (const account of this.state.accounts) {
+      if (this.adapters[account.kind]?.files && this.attachments(account.id).has(id)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Fetches the bytes of an attachment that is not on this device from its account's server and
+   * keeps them. Resolves `undefined` when no account stores the file.
+   */
+  async download(id: string): Promise<ArrayBuffer | undefined> {
+    for (const account of this.state.accounts) {
+      const files = this.adapters[account.kind]?.files;
+      if (!files || !this.attachments(account.id).has(id)) continue;
+      const bytes = await files.download({ account, secret: this.secrets.get(account.id), id });
+      await this.workspace.saveBlob(id, bytes);
+      await this.markUploaded([{ id: blobKey(account.id, id), seq: 1 }]);
+      return bytes;
+    }
+    return undefined;
   }
 
   private fail(id: string, error: unknown): void {

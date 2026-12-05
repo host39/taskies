@@ -27,8 +27,8 @@ pub struct SyncRequest {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct PushChange {
-    /// `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`, or
-    /// `timeEntries`.
+    /// `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`,
+    /// `timeEntries`, or `attachments`.
     pub kind: String,
     pub id: String,
     #[schema(value_type = Option<Object>)]
