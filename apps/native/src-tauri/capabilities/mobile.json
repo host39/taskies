@@ -1,12 +1,13 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "mobile",
-  "description": "Android and iOS: the store commands, scheduled reminder notifications, and HTTP to the sync servers a person adds.",
+  "description": "Android and iOS: the store commands, scheduled reminder notifications, HTTP to the sync servers a person adds, and the Android home screen widgets.",
   "windows": ["main"],
   "platforms": ["android", "iOS"],
   "permissions": [
     "core:default",
     "notification:default",
+    "widgets:default",
     {
       "identifier": "http:default",
       "allow": [

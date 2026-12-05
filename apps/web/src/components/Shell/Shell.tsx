@@ -20,7 +20,7 @@ import { Toasts } from "@web/components/Toast/Toasts";
 import { TopBar } from "@web/components/TopBar/TopBar";
 import { log } from "@web/logging";
 import { useReminders } from "@web/reminders/hooks";
-import path from "@web/routes/path";
+import path, { linkActions } from "@web/routes/path";
 import type { Action } from "@web/shortcuts";
 import type { Persistence } from "@web/store/persist";
 import { useWorkspace } from "@web/workspace/hooks";
@@ -112,6 +112,15 @@ export function Shell({ notices }: { notices: Notices }) {
     },
     [projectMatch, todayMatch, labelMatch, today]
   );
+
+  // A link may ask to open a task or quick add (`?task=<id>`, `?add=1`, from the widgets).
+  useEffect(() => {
+    const { task, add, rest } = linkActions(location.search);
+    if (!task && !add) return;
+    if (task) setTaskId(task);
+    if (add) quickAdd();
+    navigate({ pathname: location.pathname, search: rest }, { replace: true });
+  }, [location.search, location.pathname, quickAdd, navigate]);
 
   const ui = useMemo<Ui>(
     () => ({

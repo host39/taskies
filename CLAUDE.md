@@ -80,6 +80,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 - Migrations and seed: [docs/adr/002-database-migrations-and-seed.md](./docs/adr/002-database-migrations-and-seed.md)
 - Environment variables: [docs/env.md](./docs/env.md)
 - Reminders and notifications: [docs/reminders.md](./docs/reminders.md)
+- Android home screen widgets: [docs/widgets.md](./docs/widgets.md)
 - AI helper (providers, tool loop, confirmations): [docs/assistant.md](./docs/assistant.md)
 - Dependency boundaries: [boundaries.config.mjs](./boundaries.config.mjs)
 

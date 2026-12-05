@@ -5,7 +5,7 @@ import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import type { Notices } from "@web/components/Shell/Shell";
 import { log } from "@web/logging";
 import { mcpEnabled, startMcp } from "@web/mcp";
-import { isMobile, isNative, startNative } from "@web/native";
+import { isAndroid, isMobile, isNative, startNative } from "@web/native";
 import { BrowserNotifier } from "@web/reminders/browser";
 import { type Platform, RemindersContext, type RemindersValue } from "@web/reminders/hooks";
 import { MobileNotifier, MobileSchedule } from "@web/reminders/mobile";
@@ -22,6 +22,7 @@ import { Sync } from "@web/sync/engine";
 import { SyncContext } from "@web/sync/hooks";
 import { TaskiesAdapter } from "@web/sync/taskies";
 import { applyTheme, readTheme } from "@web/theme";
+import { AndroidWidgets } from "@web/widgets/android";
 import { WorkspaceContext } from "@web/workspace/hooks";
 import { Workspace } from "@web/workspace/workspace";
 import React from "react";
@@ -101,6 +102,16 @@ async function start(root: HTMLElement): Promise<void> {
         log("warn", "web.mcp.start.failed", { error: String(error) })
       );
     }
+  }
+
+  // Home screen widgets (`docs/widgets.md`): a widget may have opened the app at a list or task.
+  if (platform === "mobile" && isAndroid()) {
+    const widgets = new AndroidWidgets(workspace);
+    const route = await widgets.launch();
+    if (route) globalThis.history.replaceState(null, "", route);
+    widgets
+      .start()
+      .catch((error: unknown) => log("warn", "web.widgets.start.failed", { error: String(error) }));
   }
 
   // The AI helper (#14): providers and their keys stay on this device.

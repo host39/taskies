@@ -7,6 +7,8 @@ mod mcp;
 mod notify;
 mod store;
 mod tray;
+#[cfg(target_os = "android")]
+mod widgets;
 
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
@@ -66,6 +68,9 @@ pub fn run() {
 
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_notification::init());
+    // Home screen widgets (`docs/widgets.md`).
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(widgets::init());
 
     let result = builder
         .plugin(tauri_plugin_http::init())
