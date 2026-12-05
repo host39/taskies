@@ -42,7 +42,7 @@ export default {
       name: "storage-no-http-or-database",
       severity: "error",
       comment:
-        "packages/storage implements the core BlobStore port on disk (and later S3): no HTTP framework, no database, no apps",
+        "packages/storage implements the core BlobStore port on disk and on S3 (a hyper client is fine): no HTTP framework, no database, no apps",
       from: "taskies-storage",
       to: [
         "taskies-api",

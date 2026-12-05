@@ -19,7 +19,7 @@ use taskies_core::{
 use taskies_database::DbPool;
 use taskies_middleware::{CorsOptions, cors, not_found, request_id, request_logger};
 
-pub use crate::config::{AppConfig, AppState, AttachmentConfig};
+pub use crate::config::{AppConfig, AppState, AttachmentConfig, StorageConfig};
 
 pub struct AppDependencies {
     pub config: AppConfig,

@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use axum::Router;
 use rsauth::{AuthConfig, RsAuth};
-use taskies_core::{AttachmentService, BoxError, Clock};
+use taskies_core::{AttachmentService, BlobStore, BoxError, Clock};
 use taskies_database::{DbPool, Env, SqlxRecordRepository};
 use taskies_logger::LoggerOptions;
-use taskies_storage::LocalBlobs;
+use taskies_storage::{LocalBlobs, S3Blobs};
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, StorageConfig};
 use crate::helpers::system::{RandomIds, SystemClock};
 use crate::{AppDependencies, create_app};
 
@@ -48,7 +48,17 @@ impl ApiContext {
             .build()
             .await?;
         let records = Arc::new(SqlxRecordRepository::new(db.clone()));
-        let blobs = Arc::new(LocalBlobs::new(config.attachments.dir.clone()));
+        let blobs: Arc<dyn BlobStore> = match &config.attachments.storage {
+            StorageConfig::Local(dir) => Arc::new(LocalBlobs::new(dir.clone())),
+            StorageConfig::S3(s3) => {
+                tracing::info!(
+                    endpoint = %s3.endpoint,
+                    bucket = %s3.bucket,
+                    "api.attachments.storage.s3"
+                );
+                Arc::new(S3Blobs::new(s3)?)
+            }
+        };
         // The cleanup job works on the same records and files as the routes.
         let attachments = Arc::new(AttachmentService::new(
             records.clone(),

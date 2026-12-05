@@ -193,4 +193,4 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 
 ## Not Yet
 
-EteSync, DecSync, WebDAV, DAVx⁵, and OIDC sign-in are later steps. For attachments: S3-compatible storage, chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.
+EteSync, DecSync, WebDAV, DAVx⁵, and OIDC sign-in are later steps. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.
