@@ -1,5 +1,5 @@
-//! The blob storage port: where attachment files live on the server (local disk today,
-//! S3-compatible storage next; `docs/sync.md`, "Attachments").
+//! The blob storage port: where attachment files live on the server (local disk or an
+//! S3-compatible bucket; `docs/env.md`, "Attachments").
 
 use std::fmt;
 use std::io;

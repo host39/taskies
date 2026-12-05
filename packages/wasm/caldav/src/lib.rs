@@ -80,6 +80,24 @@ pub fn multiget_body(hrefs: Vec<String>) -> String {
     dav::multiget(&hrefs)
 }
 
+/// `MKCALENDAR` body for a task calendar.
+#[wasm_bindgen(js_name = mkcalendarBody)]
+pub fn mkcalendar_body(name: &str, color: Option<String>) -> String {
+    dav::mkcalendar(name, color.as_deref())
+}
+
+/// The href of a new calendar for a project, in the calendar home set.
+#[wasm_bindgen(js_name = calendarHref)]
+pub fn calendar_href(home: &str, id: &str) -> String {
+    dav::collection(home, id)
+}
+
+/// The condition a WebDAV error body names, if any.
+#[wasm_bindgen(js_name = errorCondition)]
+pub fn error_condition(body: &str) -> Option<String> {
+    dav::condition(body)
+}
+
 /// Reads a `207 Multi-Status` body.
 #[wasm_bindgen(js_name = parseMultistatus)]
 pub fn parse_multistatus(xml: &str) -> Result<JsValue, JsError> {

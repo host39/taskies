@@ -19,6 +19,9 @@
 //!    [`Multistatus::calendars`] lists the task calendars. Each one maps to a project and
 //!    gets a [`SyncState::new`].
 //!
+//! A project without a calendar gets one: `MKCALENDAR` at [`dav::collection`] in the home set
+//! with [`dav::mkcalendar`]; [`dav::condition`] names why a server refused it.
+//!
 //! A sync run per calendar:
 //!
 //! 1. `PROPFIND` `Depth: 0` the calendar with [`dav::calendars`]; skip the pull when

@@ -2,7 +2,14 @@ import { beforeAll, describe, expect, test } from "@rstest/core";
 import { type Account, createInbox, createProject, createTask, type Task } from "@taskies/wasm";
 import { newSyncState } from "@taskies/wasm/caldav";
 import { emptySnapshot, type Snapshot, syncKey } from "@web/store/types";
-import { CaldavAdapter, type CaldavState, CORS_HELP, discover } from "@web/sync/caldav";
+import {
+  CaldavAdapter,
+  type CaldavState,
+  CORS_HELP,
+  discover,
+  readState,
+  unsynced,
+} from "@web/sync/caldav";
 import type { Outgoing, RunInput } from "@web/sync/types";
 import { loadTestCaldav, loadTestDomain } from "@web/testing/domain";
 
@@ -258,7 +265,8 @@ describe("CalDAV adapter", () => {
       on("PROPFIND", "/principals/sam/", () => multistatus(home)),
       on("PROPFIND", "/cal/", () => multistatus(PROPS)),
     ]);
-    const calendars = await discover(account().url, "sam", "pw", fetcher);
+    const { home: found, calendars } = await discover(account().url, "sam", "pw", fetcher);
+    expect(found).toBe("/cal/");
     expect(calendars.map((calendar) => [calendar.href, calendar.name])).toEqual([
       ["/cal/tasks/", "Chores"],
     ]);
@@ -280,6 +288,122 @@ describe("CalDAV adapter", () => {
     ]);
     await expect(new CaldavAdapter(fetcher).run(input([]))).rejects.toMatchObject({
       status: "signedOut",
+    });
+  });
+
+  describe("making task lists", () => {
+    const EMPTY = `<d:multistatus xmlns:d="DAV:"><d:sync-token>t1</d:sync-token></d:multistatus>`;
+    const NEW_PROPS = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+      <d:response><d:href>/cal/home/</d:href><d:propstat><d:prop>
+        <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
+        <c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set>
+        <d:sync-token>t1</d:sync-token>
+      </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+    </d:multistatus>`;
+
+    /** An account with no calendars, and a project "home" that joined it ("work" is local). */
+    function joined(home?: string): RunInput {
+      const project = {
+        ...createProject({ name: "Home & Garden", color: "blue", order: 2 }, "home", 1),
+        account: "c1",
+      };
+      const task = createTask(
+        { projectId: "home", title: "Rake leaves", notes: "", due: null, order: 0 },
+        "rake",
+        NOW
+      );
+      return {
+        ...input([outgoing(task)], [task]),
+        account: { ...account(), state: home ? { home, calendars: [] } : { calendars: [] } },
+        snapshot: {
+          ...snapshot([task]),
+          projects: [
+            ...snapshot().projects.map((row) => ({ ...row, account: undefined })),
+            project,
+          ],
+        },
+      };
+    }
+
+    const lists = () => [
+      on("PROPFIND", "/cal/home/", () => multistatus(NEW_PROPS)),
+      on("REPORT", "/cal/home/", () => multistatus(EMPTY), "sync-collection"),
+      on(
+        "PUT",
+        "/cal/home/rake.ics",
+        () => new Response(null, { status: 201, headers: { etag: '"r1"' } })
+      ),
+    ];
+
+    test("a project that joins the account gets a calendar and its tasks go up", async () => {
+      const { calls, fetcher } = davServer([
+        on("MKCALENDAR", "/cal/home/", () => new Response(null, { status: 201 })),
+        ...lists(),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(joined("/cal/"));
+
+      const made = calls.find((call) => call.method === "MKCALENDAR");
+      expect(made?.url).toBe("https://dav.example.com/cal/home/");
+      expect(made?.body).toContain("<d:displayname>Home &amp; Garden</d:displayname>");
+      expect(made?.body).toContain('<c:comp name="VTODO"/>');
+      expect(made?.body).toContain("#4073FFFF");
+      expect(calls.find((call) => call.method === "PUT")?.body).toContain("SUMMARY:Rake leaves");
+      const state = output.state as CaldavState;
+      expect(state.home).toBe("/cal/");
+      expect(state.calendars.map((calendar) => [calendar.projectId, calendar.state.href])).toEqual([
+        ["home", "/cal/home/"],
+      ]);
+      expect(output.done).toContain(syncKey("c1", "tasks", "rake"));
+    });
+
+    test("finds the home set first when the account has none stored", async () => {
+      const principal = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/remote.php/dav</d:href>
+        <d:propstat><d:prop><c:calendar-home-set><d:href>/cal/</d:href></c:calendar-home-set></d:prop>
+        <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`;
+      const { calls, fetcher } = davServer([
+        on("PROPFIND", "/remote.php/dav", () => multistatus(principal)),
+        on("MKCALENDAR", "/cal/home/", () => new Response(null, { status: 201 })),
+        ...lists(),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(joined());
+      expect(calls[0]?.method).toBe("PROPFIND");
+      expect((output.state as CaldavState).home).toBe("/cal/");
+    });
+
+    test("an existing task calendar at that href is used again", async () => {
+      const { calls, fetcher } = davServer([
+        on("MKCALENDAR", "/cal/home/", () => new Response(null, { status: 405 })),
+        ...lists(),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(joined("/cal/"));
+      expect(calls.some((call) => call.method === "PUT")).toBe(true);
+      expect(readState(output.state).calendars.map((calendar) => calendar.projectId)).toContain(
+        "home"
+      );
+    });
+
+    test("a refused calendar keeps the project's tasks waiting and says why", async () => {
+      const refused = `<d:error xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><c:calendar-collection-location-ok/></d:error>`;
+      const { calls, fetcher } = davServer([
+        on("MKCALENDAR", "/cal/home/", () => new Response(refused, { status: 403 })),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(joined("/cal/"));
+      expect(calls.some((call) => call.method === "PUT")).toBe(false);
+      expect(output.done).not.toContain(syncKey("c1", "tasks", "rake"));
+      expect(output.warnings.join(" ")).toContain(
+        "Home & Garden could not be made on the server (403, calendar-collection-location-ok)"
+      );
+      expect(readState(output.state).calendars).toEqual([]);
+    });
+
+    test("lists only the task calendars an account does not sync yet", () => {
+      const found = [
+        { href: "https://dav.example.com/cal/tasks/", name: "Chores", readOnly: false },
+        { href: "/cal/errands/", name: "Errands", readOnly: false },
+      ];
+      expect(unsynced(found, account().state).map((calendar) => calendar.name)).toEqual([
+        "Errands",
+      ]);
     });
   });
 });

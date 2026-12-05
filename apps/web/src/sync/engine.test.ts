@@ -1,12 +1,17 @@
 import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
+import type { Collection } from "@taskies/wasm/caldav";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
+import { readState as readCalendars } from "@web/sync/caldav";
 import { Sync } from "@web/sync/engine";
 import { type Adapter, type RunInput, type RunOutput, SyncError } from "@web/sync/types";
-import { loadTestDomain } from "@web/testing/domain";
+import { loadTestCaldav, loadTestDomain } from "@web/testing/domain";
 import { Workspace } from "@web/workspace/workspace";
 
-beforeAll(loadTestDomain);
+beforeAll(async () => {
+  await loadTestDomain();
+  await loadTestCaldav();
+});
 
 class FakeAdapter implements Adapter {
   calls: RunInput[] = [];
@@ -258,5 +263,127 @@ describe("sync engine", () => {
     await workspace.setDefaultAccount(id);
     expect((await workspace.addProject("Work")).account).toBe(id);
     expect((await workspace.addProject({ name: "Here", account: "" })).account).toBeUndefined();
+  });
+
+  describe("CalDAV task lists", () => {
+    const list = (href: string, name: string): Collection => ({ href, name, readOnly: false });
+
+    async function caldavAccount(): Promise<string> {
+      // The fake keeps the state it gets, as the real adapter keeps its calendars.
+      caldav.answer = (input) => ({
+        state: input.account.state,
+        remote: {},
+        meta: [],
+        done: input.changes.map((change) => change.entry.id),
+        warnings: [],
+      });
+      const created = await sync.addAccount(
+        {
+          kind: "caldav",
+          name: "Nextcloud",
+          url: "https://dav.example.com",
+          username: "sam",
+          order: 0,
+        },
+        "app-password",
+        { home: "/cal/sam/", calendars: [] }
+      );
+      caldav.calls = [];
+      return created.id;
+    }
+
+    test("adds task lists as projects of the account and skips synced ones", async () => {
+      const id = await caldavAccount();
+      await sync.addCalendars(id, [list("/cal/sam/chores/", "Chores")]);
+      await sync.addCalendars(id, [
+        list("https://dav.example.com/cal/sam/chores/", "Chores again"),
+        list("/cal/sam/garden/", "Garden"),
+      ]);
+      const state = readCalendars(sync.account(id)?.state);
+      expect(state.home).toBe("/cal/sam/");
+      expect(state.calendars.map((calendar) => [calendar.name, calendar.state.href])).toEqual([
+        ["Chores", "/cal/sam/chores/"],
+        ["Garden", "/cal/sam/garden/"],
+      ]);
+      for (const calendar of state.calendars) {
+        const project = workspace.project(calendar.projectId);
+        expect([project?.name, project?.account]).toEqual([calendar.name, id]);
+      }
+      // Each addition syncs right away.
+      expect(caldav.calls).toHaveLength(2);
+    });
+
+    test("stopping a list keeps its projects local and leaves the server alone", async () => {
+      const id = await caldavAccount();
+      await sync.addCalendars(id, [list("/cal/sam/chores/", "Chores")]);
+      const [calendar] = readCalendars(sync.account(id)?.state).calendars;
+      const projectId = calendar?.projectId ?? "";
+      const sub = await workspace.addProject({ name: "Sub", parentId: projectId });
+      const task = await workspace.addTask({ title: "Mow", projectId: sub.id });
+      expect(sync.pending(id)).toBe(2);
+
+      await sync.removeCalendar(id, projectId);
+      expect(workspace.project(projectId)?.account).toBeUndefined();
+      expect(workspace.project(sub.id)?.account).toBeUndefined();
+      expect(workspace.task(task.id)?.title).toBe("Mow");
+      expect(readCalendars(sync.account(id)?.state).calendars).toEqual([]);
+      // No deletions go out for them.
+      expect(sync.pending(id)).toBe(0);
+      expect((await store.loadDevice()).outbox).toEqual([]);
+      caldav.calls = [];
+      await sync.run(id);
+      expect(caldav.calls[0]?.changes).toEqual([]);
+    });
+
+    test("a list change waits for the run in flight", async () => {
+      const id = await caldavAccount();
+      let release: () => void = () => undefined;
+      const stale = sync.account(id)?.state;
+      caldav.answer = async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { state: stale, remote: {}, meta: [], done: [], warnings: [] };
+      };
+      const running = sync.run(id);
+      const adding = sync.addCalendars(id, [list("/cal/sam/chores/", "Chores")]);
+      await Promise.resolve();
+      release();
+      await running;
+      caldav.answer = (input) => ({
+        state: input.account.state,
+        remote: {},
+        meta: [],
+        done: [],
+        warnings: [],
+      });
+      await adding;
+      expect(readCalendars(sync.account(id)?.state).calendars.map((c) => c.name)).toEqual([
+        "Chores",
+      ]);
+    });
+
+    test("CalDAV accounts take projects unless a Taskies account encrypts", async () => {
+      const caldavId = await caldavAccount();
+      const taskiesId = await account();
+      expect(
+        sync
+          .projectAccounts()
+          .map((row) => row.id)
+          .sort()
+      ).toEqual([caldavId, taskiesId].sort());
+      adapter.answer = () => ({
+        state: { keyring: { enabled: true, kid: "k1" } },
+        remote: {},
+        meta: [],
+        done: [],
+        warnings: [],
+      });
+      await sync.run(taskiesId);
+      expect(sync.projectAccounts().map((row) => row.id)).toEqual([taskiesId]);
+      await expect(sync.addCalendars(caldavId, [list("/cal/sam/x/", "X")])).rejects.toThrow(
+        "End-to-end encryption is on"
+      );
+    });
   });
 });

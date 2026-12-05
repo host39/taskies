@@ -1,11 +1,13 @@
 import type { Account, AccountKind } from "@taskies/wasm";
 import { AddAccount } from "@web/components/Accounts/AddAccount";
+import { Calendars } from "@web/components/Accounts/Calendars";
 import { Encryption } from "@web/components/Accounts/Encryption";
+import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { useUi } from "@web/components/Shell/ui";
 import { signOut } from "@web/sync/auth";
-import { STATUS_LABEL, useSync, useSyncState } from "@web/sync/hooks";
+import { STATUS_LABEL, useProjectAccounts, useSync, useSyncState } from "@web/sync/hooks";
 import type { AccountStatus } from "@web/sync/types";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
@@ -29,6 +31,8 @@ export function AccountsSettings() {
   const defaultId = useId();
   const row = settings.find((item) => item.id === "settings");
   const taskies = accounts.filter((account) => account.kind === "taskies");
+  // New projects may go to CalDAV accounts too (a new task list); shared data only to Taskies.
+  const targets = useProjectAccounts();
 
   return (
     <section aria-labelledby="accounts" className="mb-10">
@@ -80,7 +84,7 @@ export function AccountsSettings() {
           </div>
         )
       )}
-      {taskies.length > 0 && (
+      {targets.length > 0 && (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor={defaultId} className="field-label">
@@ -95,33 +99,35 @@ export function AccountsSettings() {
               }
             >
               <option value="">This device only</option>
-              {taskies.map((account) => (
+              {targets.map((account) => (
                 <option key={account.id} value={account.id}>
                   {account.name}
                 </option>
               ))}
             </select>
           </div>
-          <div>
-            <label htmlFor={homeId} className="field-label">
-              Labels, filters and settings sync with
-            </label>
-            <select
-              id={homeId}
-              className="text-field"
-              value={row?.homeAccount ?? ""}
-              onChange={(event) =>
-                run(() => workspace.setHomeAccount(event.target.value || undefined))
-              }
-            >
-              <option value="">This device only</option>
-              {taskies.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {taskies.length > 0 && (
+            <div>
+              <label htmlFor={homeId} className="field-label">
+                Labels, filters and settings sync with
+              </label>
+              <select
+                id={homeId}
+                className="text-field"
+                value={row?.homeAccount ?? ""}
+                onChange={(event) =>
+                  run(() => workspace.setHomeAccount(event.target.value || undefined))
+                }
+              >
+                <option value="">This device only</option>
+                {taskies.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -131,7 +137,7 @@ export function AccountsSettings() {
 function AccountRow({ account, status }: { account: Account; status?: AccountStatus }) {
   const sync = useSync();
   const { run } = useUi();
-  const [mode, setMode] = useState<"signIn" | "remove" | null>(null);
+  const [mode, setMode] = useState<"signIn" | "rename" | "remove" | null>(null);
   const current = status?.status ?? "syncing";
   // After a 401 the token is still stored but no longer works: offer to sign in again.
   const signedIn = (sync?.hasSecret(account.id) ?? false) && current !== "signedOut";
@@ -174,6 +180,14 @@ function AccountRow({ account, status }: { account: Account; status?: AccountSta
             {account.kind === "taskies" ? "Sign in" : "Enter password"}
           </button>
         )}
+        <button
+          type="button"
+          className="header-button"
+          aria-label={`Rename ${account.name}`}
+          onClick={() => setMode("rename")}
+        >
+          Rename
+        </button>
         <button type="button" className="danger-button" onClick={() => setMode("remove")}>
           Remove
         </button>
@@ -202,6 +216,8 @@ function AccountRow({ account, status }: { account: Account; status?: AccountSta
         </div>
       )}
       {account.kind === "taskies" && <Encryption account={account} />}
+      {account.kind === "caldav" && <Calendars account={account} />}
+      <RenameDialog open={mode === "rename"} account={account} onClose={() => setMode(null)} />
       <RemoveDialog
         open={mode === "remove"}
         account={account}

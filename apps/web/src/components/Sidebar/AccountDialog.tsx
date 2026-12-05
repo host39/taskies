@@ -1,7 +1,7 @@
 import type { Project } from "@taskies/wasm";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { useUi } from "@web/components/Shell/ui";
-import { useSyncState } from "@web/sync/hooks";
+import { useProjectAccounts, useSyncState } from "@web/sync/hooks";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
 
@@ -31,13 +31,14 @@ export function AccountDialog({ open, project, onClose }: AccountDialogProps) {
 function Choice({ project, onClose }: { project: Project; onClose: () => void }) {
   const workspace = useWorkspace();
   const { accounts } = useSyncState();
+  const targets = new Set(useProjectAccounts().map((account) => account.id));
   const { run } = useUi();
   const [target, setTarget] = useState(project.account ?? "");
   const fieldId = useId();
-  // A CalDAV account maps calendars to projects; making a calendar from a project is not
-  // supported yet, so projects move into Taskies accounts (or out of any account).
+  // Moving into a CalDAV account makes a task list for the project there and pushes its tasks;
+  // while a Taskies account encrypts, CalDAV accounts are left out (`docs/e2ee.md`).
   const options = accounts.filter(
-    (account) => account.kind === "taskies" || account.id === project.account
+    (account) => targets.has(account.id) || account.id === project.account
   );
 
   const move = (event: FormEvent) => {
@@ -70,7 +71,9 @@ function Choice({ project, onClose }: { project: Project; onClose: () => void })
         </select>
       </div>
       <p className="text-xs text-muted">
-        Its sub-projects and tasks move with it. The old account deletes them at the next sync.
+        Its sub-projects and tasks move with it. The old account deletes them at the next sync. A
+        CalDAV account gets a new task list for each project; sections, time entries and attachments
+        stay on this device.
       </p>
       <div className="flex justify-end gap-2 pt-2">
         <button type="button" className="secondary-button" onClick={onClose}>

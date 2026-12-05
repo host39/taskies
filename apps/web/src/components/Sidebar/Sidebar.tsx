@@ -6,11 +6,12 @@ import { AddLabel } from "@web/components/Labels/AddLabel";
 import { LabelItem } from "@web/components/Labels/LabelItem";
 import { collapsedIds, toggleCollapsed, useCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
+import { AccountHeading } from "@web/components/Sidebar/AccountHeading";
 import { AddProject } from "@web/components/Sidebar/AddProject";
 import { NavItem } from "@web/components/Sidebar/NavItem";
 import { ProjectItem } from "@web/components/Sidebar/ProjectItem";
 import path from "@web/routes/path";
-import { STATUS_LABEL, useSyncState } from "@web/sync/hooks";
+import { useSyncState } from "@web/sync/hooks";
 import { projectAccounts } from "@web/sync/outbox";
 import { dragId } from "@web/views/drag";
 import { filterCount, orderedFilters, runOptions } from "@web/views/filters";
@@ -169,31 +170,21 @@ export function Sidebar() {
         >
           <ul className="space-y-0.5">
             {groups.map((group) => [
-              accounts.length > 0 && (
-                <li
-                  key={`account:${group.account?.id ?? "local"}`}
-                  // A failing account shows why here; the others keep syncing.
-                  title={group.account ? status[group.account.id]?.message : undefined}
-                  className="flex items-center gap-2 px-2 pt-3 pb-1 text-xs font-semibold text-muted"
-                >
-                  {group.account && (
-                    <span
-                      className="sync-dot"
-                      data-status={status[group.account.id]?.status ?? "syncing"}
-                      aria-hidden
-                    />
-                  )}
-                  <span className="truncate">{group.account?.name ?? "On this device"}</span>
-                  {group.account && (
-                    <span className="sr-only">
-                      , {STATUS_LABEL[status[group.account.id]?.status ?? "syncing"]}
-                      {status[group.account.id]?.message
-                        ? `: ${status[group.account.id]?.message}`
-                        : ""}
-                    </span>
-                  )}
-                </li>
-              ),
+              accounts.length > 0 &&
+                (group.account ? (
+                  <AccountHeading
+                    key={`account:${group.account.id}`}
+                    account={group.account}
+                    status={status[group.account.id]}
+                  />
+                ) : (
+                  <li
+                    key="account:local"
+                    className="px-2 pt-3 pb-1 text-xs font-semibold text-muted"
+                  >
+                    On this device
+                  </li>
+                )),
               group.account && group.rows.length === 0 && (
                 <li key={`empty:${group.account.id}`} className="px-2 py-1 text-sm text-faint">
                   No projects in this account.

@@ -31,6 +31,8 @@ Health checks:
 | Liveness | `GET /health` |
 | Readiness | `GET /health/ready` or `GET /api/health` (`503` while Postgres is unreachable) |
 
+Attachment files go to `ATTACHMENTS_DIR` by default: mount a volume there and back it up with the database. To keep them out of the container, set `ATTACHMENTS_STORAGE=s3` and the `S3_*` variables (AWS S3, MinIO, or another S3-compatible service; [env.md](./env.md#attachments)), and inject `S3_SECRET_ACCESS_KEY` from your secret store.
+
 The server stops accepting connections on `SIGTERM`, finishes in-flight requests, then closes the pool. It purges expired sessions every hour.
 
 ## Web App

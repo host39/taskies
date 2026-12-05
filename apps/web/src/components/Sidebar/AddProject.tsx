@@ -1,6 +1,6 @@
 import { useUi } from "@web/components/Shell/ui";
 import { projectPath } from "@web/routes/path";
-import { useSyncState } from "@web/sync/hooks";
+import { useProjectAccounts } from "@web/sync/hooks";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type FocusEvent, type FormEvent, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -19,8 +19,8 @@ type AddProjectProps = {
  */
 export function AddProject({ parentId, depth = 0, onDone }: AddProjectProps) {
   const workspace = useWorkspace();
-  // CalDAV accounts get their projects from calendars only (`docs/sync.md`, "CalDAV").
-  const accounts = useSyncState().accounts.filter((account) => account.kind === "taskies");
+  // A project made in a CalDAV account gets a new task list there (`docs/sync.md`, "CalDAV").
+  const accounts = useProjectAccounts();
   const { run } = useUi();
   const navigate = useNavigate();
   const [name, setName] = useState("");

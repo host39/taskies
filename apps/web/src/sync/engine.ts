@@ -8,8 +8,10 @@ import {
   type AccountKind,
   type Attachment,
   createAccount,
+  moveToAccount,
   type NewAccount,
 } from "@taskies/wasm";
+import { type Collection, loadCaldav } from "@taskies/wasm/caldav";
 import {
   type CreatedKeyring,
   createKeyring,
@@ -38,6 +40,12 @@ import {
   type SyncMeta,
   syncKey,
 } from "@web/store/types";
+import {
+  calendarProjects,
+  readState as readCalendars,
+  startCalendars,
+  unsynced,
+} from "@web/sync/caldav";
 import { accountsFor, outboxEntries } from "@web/sync/outbox";
 import { encrypted, readState, type TaskiesState, usableKey } from "@web/sync/taskies";
 import {
@@ -130,7 +138,8 @@ export class Sync {
   private readonly secrets: Map<string, string>;
   private readonly outbox: Map<string, OutboxEntry>;
   private readonly meta: Map<string, number>;
-  private readonly running = new Set<string>();
+  /** The run in flight per account. */
+  private readonly runs = new Map<string, Promise<void>>();
   private readonly again = new Set<string>();
   private readonly holdUntil = new Map<string, number>();
   private version: number;
@@ -256,7 +265,7 @@ export class Sync {
    * once. `force` ignores a server's request to wait (a 429), for "Sync now".
    */
   async run(id: string, force = false): Promise<void> {
-    if (this.running.has(id)) {
+    if (this.runs.has(id)) {
       this.again.add(id);
       return;
     }
@@ -268,14 +277,23 @@ export class Sync {
       this.setStatus(id, { status: "offline", message: "This device is offline." });
       return;
     }
-    this.running.add(id);
     this.setStatus(id, { ...this.state.status[id], status: "syncing" });
+    const current = this.once(account, adapter);
+    this.runs.set(id, current);
     try {
-      await this.once(account, adapter);
+      await current;
     } finally {
-      this.running.delete(id);
+      this.runs.delete(id);
     }
     if (this.again.delete(id)) await this.run(id);
+  }
+
+  /**
+   * Waits until no run of the account is in flight, so a change to its `state` made next is not
+   * overwritten by a run that started before it.
+   */
+  private async idle(id: string): Promise<void> {
+    for (let current = this.runs.get(id); current; current = this.runs.get(id)) await current;
   }
 
   private async once(account: Account, adapter: Adapter): Promise<void> {
@@ -541,6 +559,96 @@ export class Sync {
     const next = { ...account, name: name.trim(), updatedAt: this.now() };
     await this.workspace.applyRemote({}, { accounts: { put: [next] } });
     this.replaceAccount(next);
+  }
+
+  /**
+   * Syncs more task calendars of a CalDAV account (`docs/sync.md`, "CalDAV"): each becomes a new
+   * project of the account. Calendars it already syncs are skipped.
+   */
+  async addCalendars(id: string, calendars: Collection[]): Promise<void> {
+    const blocked = this.caldavBlocked();
+    if (blocked) throw new Error(blocked);
+    await loadCaldav();
+    await this.idle(id);
+    const account = this.account(id);
+    if (account?.kind !== "caldav") return;
+    const fresh = unsynced(calendars, account.state);
+    if (!fresh.length) return;
+    const picked = calendarProjects(fresh, this.workspace.snapshot().projects, this.now(), this.id);
+    const state = readCalendars(account.state);
+    const added = startCalendars(
+      picked.map(({ calendar, project }) => ({ calendar, projectId: project.id }))
+    );
+    const next: Account = {
+      ...account,
+      state: { ...state, calendars: [...state.calendars, ...added] },
+      updatedAt: this.now(),
+    };
+    this.replaceAccount(next);
+    const projects = this.bind({ projects: { put: picked.map(({ project }) => project) } }, id);
+    await this.workspace.applyRemote(projects, { accounts: { put: [next] } });
+    await this.run(id, true);
+  }
+
+  /**
+   * Stops syncing the calendar of a top-level project of a CalDAV account. The project and its
+   * sub-projects stay on the device as local ones, with their tasks; the calendars and their
+   * tasks stay on the server as they are.
+   */
+  async removeCalendar(id: string, projectId: string): Promise<void> {
+    await this.idle(id);
+    const account = this.account(id);
+    if (account?.kind !== "caldav") return;
+    const snapshot = this.workspace.snapshot();
+    const moved = moveToAccount(snapshot.projects, projectId, null, this.now());
+    const projects = new Set([projectId, ...moved.map((project) => project.id)]);
+    const tasks = new Set(
+      snapshot.tasks.filter((task) => projects.has(task.projectId)).map((task) => task.id)
+    );
+    const owned = new Set([
+      ...[...projects].map((record) => `projects|${record}`),
+      ...snapshot.sections
+        .filter((section) => projects.has(section.projectId))
+        .map((section) => `sections|${section.id}`),
+      ...[...tasks].map((record) => `tasks|${record}`),
+      ...snapshot.timeEntries
+        .filter((entry) => tasks.has(entry.taskId))
+        .map((entry) => `timeEntries|${entry.id}`),
+      ...snapshot.attachments
+        .filter((attachment) => tasks.has(attachment.taskId))
+        .map((attachment) => `attachments|${attachment.id}`),
+    ]);
+    // Without their outbox entries the next run neither uploads nor deletes these records.
+    const outbox = [...this.outbox.values()].filter(
+      (entry) => entry.account === id && owned.has(`${entry.kind}|${entry.record}`)
+    );
+    const state = readCalendars(account.state);
+    const next: Account = {
+      ...account,
+      state: {
+        ...state,
+        calendars: state.calendars.filter((calendar) => !projects.has(calendar.projectId)),
+      },
+      updatedAt: this.now(),
+    };
+    this.replaceAccount(next);
+    await this.workspace.applyRemote(
+      { projects: { put: moved } },
+      { accounts: { put: [next] }, outbox: { delete: outbox.map((entry) => entry.id) } }
+    );
+    for (const entry of outbox) this.outbox.delete(entry.id);
+    this.emit();
+  }
+
+  /**
+   * The accounts a project may go to: Taskies accounts, and CalDAV accounts unless a Taskies
+   * account encrypts (`docs/e2ee.md`, "Switching Rules": E2EE and CalDAV are either-or).
+   */
+  projectAccounts(): Account[] {
+    const blocked = this.caldavBlocked() !== undefined;
+    return this.state.accounts.filter(
+      (account) => account.kind === "taskies" || (account.kind === "caldav" && !blocked)
+    );
   }
 
   /**

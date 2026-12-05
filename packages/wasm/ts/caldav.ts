@@ -104,6 +104,19 @@ export function multigetBody(hrefs: string[]): string {
   return wasm.multigetBody(hrefs);
 }
 
+/**
+ * `MKCALENDAR` at `calendarHref(home, projectId)`: a task calendar (`VTODO` only) with this
+ * name and colour (`#RRGGBB`; anything else is left out).
+ */
+export function mkcalendarBody(name: string, color?: string | null): string {
+  return wasm.mkcalendarBody(name, color ?? undefined);
+}
+
+/** The href of a new calendar for a project: one segment under the calendar home set. */
+export function calendarHref(home: string, projectId: string): string {
+  return wasm.calendarHref(home, projectId);
+}
+
 // WebDAV responses.
 
 /** Reads a `207 Multi-Status` body. Throws a message when it is not one. */
@@ -127,6 +140,11 @@ export function taskCalendars(multistatus: Multistatus): Collection[] {
 /** True when a 403 or 409 body to `sync-collection` says the token expired. */
 export function isTokenInvalid(body: string): boolean {
   return wasm.isTokenInvalid(body);
+}
+
+/** The condition a WebDAV error body names (`resource-must-be-null`), if any. */
+export function errorCondition(body: string): string | undefined {
+  return wasm.errorCondition(body);
 }
 
 /** One form per resource path, so hrefs from different answers compare. */

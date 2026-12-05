@@ -10,7 +10,7 @@ A sync backend the user connects is an **account** (an "instance" in #4). Any nu
 | --- | --- |
 | `id` | Random id, made on the device |
 | `kind` | `taskies` (Taskies API) or `caldav`; more kinds later (EteSync, DecSync, WebDAV) |
-| `name` | What the sidebar shows, for example "Work Nextcloud" |
+| `name` | What the sidebar shows, for example "Work Nextcloud"; renamed from Settings, Accounts or the menu of the account's sidebar heading, without changing anything on the server |
 | `url` | Server base URL (`https://tasks.example.com` for Taskies, the CalDAV principal or home set URL for CalDAV) |
 | `username` | CalDAV user name; empty for Taskies |
 | `state` | Sync state owned by the adapter: `{ cursor }` for Taskies, `{ calendars: [{ projectId, name, state }] }` for CalDAV |
@@ -27,7 +27,9 @@ Membership:
 - Removing an account asks whether to keep its projects as local ones or delete them from this device. Other accounts are never touched.
 - `settings.defaultAccount` picks the account of new projects; the Inbox is always local.
 - `settings.homeAccount`, `settings.defaultAccount` and `project.account` name accounts of this device, so they never leave it: the engine strips them from what it pushes and keeps the local values when it stores what it pulls.
-- A CalDAV account gets its projects from the task calendars picked when it is added (one project per calendar). Taskies cannot make a calendar yet, so new projects, "Move to account", the default account and the home account only offer Taskies accounts; moving a project out of a CalDAV account deletes its tasks there and drops the calendar from the account.
+- A CalDAV account maps each project to one task calendar. Its first projects come from the calendars picked when it is added; "Add task lists" in settings picks more later (each becomes a new project), and "Stop syncing" drops one: the project and its sub-projects stay on the device as local ones, and the calendar and its tasks stay on the server as they are (no outbox entries are left for them).
+- A project made in a CalDAV account, or moved into one, gets a new calendar (`MKCALENDAR`) in the account's calendar home set at the next sync, named after the project, in its colour, for `VTODO`s only; then its tasks go up. Sub-projects get calendars of their own (CalDAV has no nesting). When the server refuses the calendar, the project's tasks wait in the outbox and the account shows why. Moving a project out of a CalDAV account deletes its tasks there and drops the calendar from the account (the empty calendar stays on the server; moving the project back uses it again).
+- New projects, "Move to account" and the default account offer Taskies and CalDAV accounts; the home account only Taskies accounts. While end-to-end encryption is on for a Taskies account, CalDAV accounts are not offered and no task lists can be added ([e2ee.md](./e2ee.md#switching-rules)), so encrypted data never moves to a CalDAV server.
 - Membership is decided in `taskies-domain` (`sync::accounts`, `sync::move_project`), reached through `recordAccounts` and `moveToAccount` in `@taskies/wasm`.
 
 ## Client Engine
@@ -163,7 +165,7 @@ Properties Taskies does not know (alarms, attendees, `X-` properties) are kept a
 
 Sync uses the collection's `sync-token` (RFC 6578 `sync-collection` REPORT) when the server offers it, and otherwise compares `getctag` and each resource's `getetag`. Pushes use `If-Match` with the stored ETag (or `If-None-Match: *` for new tasks); a `412` means the server copy changed, so the adapter fetches it and the later `LAST-MODIFIED` wins, as on the Taskies API.
 
-Browsers only reach a CalDAV server that answers CORS for the Taskies origin (Nextcloud and Radicale need a reverse proxy rule; the settings page links to the instructions). The Tauri apps make the same requests natively, without CORS.
+Browsers only reach a CalDAV server that answers CORS for the Taskies origin, allowing the methods `PROPFIND`, `REPORT`, `MKCALENDAR`, `GET`, `PUT` and `DELETE` and the headers `Authorization`, `Depth`, `Content-Type`, `If-Match` and `If-None-Match` (Nextcloud and Radicale need a reverse proxy rule; the settings page links to the instructions). The Tauri apps make the same requests natively, without CORS.
 
 ### Mapping Choices
 
@@ -178,11 +180,12 @@ Browsers only reach a CalDAV server that answers CORS for the Taskies origin (Ne
 
 ### Adapter API
 
-The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, loaded with `loadCaldav()`), does every request with `fetch`, and keeps one `SyncState` per calendar in the account's `state`. Hrefs in the state and in requests are canonical paths; `joinHref(accountUrl, href)` makes them URLs.
+The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, loaded with `loadCaldav()`), does every request with `fetch`, and keeps one `SyncState` per calendar in the account's `state`, with the calendar home set (`home`, found again from the account URL when an older account lacks it). Hrefs in the state and in requests are canonical paths; `joinHref(accountUrl, href)` makes them URLs.
 
 | Step | Request | Functions |
 | --- | --- | --- |
 | Discover | `PROPFIND` `Depth: 0` account URL, then principal; `Depth: 1` home set | `principalBody`, `homeBody`, `calendarsBody`, `parseMultistatus`, `principalHref`, `homeHref`, `taskCalendars`, `newSyncState` |
+| Make | `MKCALENDAR` at `calendarHref(home, projectId)` for a project of the account without a calendar; on `405` (the href exists), `PROPFIND` `Depth: 0` and use it when `taskCalendars` lists it | `mkcalendarBody` (display name, `calendar-color`, `supported-calendar-component-set` `VTODO`), `calendarHref`, `errorCondition` for the warning |
 | Check | `PROPFIND` `Depth: 0` calendar | `calendarsBody`, `isStale` (skip the pull when false) |
 | List | `REPORT` `sync-collection`, or `PROPFIND` `Depth: 1` without sync support | `syncBody`, `planSync`; `etagsBody`, `planListing`; on a 403 or 409 that `isTokenInvalid`, drop `syncToken` and report again |
 | Fetch | `REPORT` `calendar-multiget` for `pull.fetch`, in batches of 100 | `multigetBody`, `parseMultistatus`, `mergePull`: store `tasks` and `labels`, delete `deleted`, clear the outbox entries in `dropped`, keep `state`; repeat the list step while `pull.more` |
@@ -193,4 +196,4 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 
 ## Not Yet
 
-EteSync, DecSync, WebDAV, DAVx⁵, and OIDC sign-in are later steps. For attachments: S3-compatible storage, chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.
+EteSync, DecSync, WebDAV, DAVx⁵, and OIDC sign-in are later steps. For CalDAV: renaming or recolouring a project does not change its calendar (`PROPPATCH`), and deleting a project leaves its emptied calendar on the server. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.

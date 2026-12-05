@@ -1,8 +1,8 @@
-import { type AccountKind, createAccount, createProject, type NewAccount } from "@taskies/wasm";
+import { type AccountKind, createAccount, type NewAccount } from "@taskies/wasm";
 import type { Collection } from "@taskies/wasm/caldav";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { message, useUi } from "@web/components/Shell/ui";
-import { CORS_HELP, discover, startState } from "@web/sync/caldav";
+import { CORS_HELP, calendarProjects, discover, startState } from "@web/sync/caldav";
 import { useSync } from "@web/sync/hooks";
 import { SyncError } from "@web/sync/types";
 import { useWorkspaceState } from "@web/workspace/hooks";
@@ -36,6 +36,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<"server" | "signIn" | "calendars">("server");
   const [calendars, setCalendars] = useState<Collection[]>([]);
+  const [home, setHome] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
   const input = (): NewAccount => ({
@@ -63,11 +64,11 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
     }
     setBusy(true);
     try {
-      const found = await discover(url.trim(), username.trim(), password);
+      const { home, calendars: found } = await discover(url.trim(), username.trim(), password);
+      setHome(home);
       setCalendars(found);
       setPicked(new Set(found.filter((calendar) => !calendar.readOnly).map((c) => c.href)));
       setStep("calendars");
-      if (!found.length) setError({ message: "No task lists were found for this user." });
     } catch (caught) {
       setError({
         message: message(caught),
@@ -81,16 +82,15 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
   const addCaldav = async (event: FormEvent) => {
     event.preventDefault();
     if (!sync) return;
-    const now = Date.now();
-    let order = projects.reduce((max, project) => Math.max(max, project.order + 1), 0);
-    const chosen = calendars
-      .filter((calendar) => picked.has(calendar.href))
-      .map((calendar) => ({
-        calendar,
-        project: createProject({ name: calendar.name, order: order++ }, crypto.randomUUID(), now),
-      }));
+    const chosen = calendarProjects(
+      calendars.filter((calendar) => picked.has(calendar.href)),
+      projects,
+      Date.now(),
+      () => crypto.randomUUID()
+    );
     const state = startState(
-      chosen.map(({ calendar, project }) => ({ calendar, projectId: project.id }))
+      chosen.map(({ calendar, project }) => ({ calendar, projectId: project.id })),
+      home
     );
     const saved = await run(() =>
       sync.addAccount(input(), password, state, {
@@ -132,7 +132,13 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
       <form onSubmit={addCaldav} className="settings-card space-y-3">
         <fieldset>
           <legend className="text-sm font-semibold">Task lists to sync</legend>
-          <p className="mt-1 text-xs text-muted">Each list becomes a project in this account.</p>
+          <p className="mt-1 text-xs text-muted">
+            Each list becomes a project in this account. Projects you add to the account later get a
+            new list on the server.
+          </p>
+          {!calendars.length && (
+            <p className="mt-2 text-sm text-faint">No task lists were found for this user.</p>
+          )}
           <ul className="mt-2 space-y-1">
             {calendars.map((calendar) => (
               <li key={calendar.href}>
@@ -163,7 +169,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           <button type="button" className="secondary-button" onClick={onDone}>
             Cancel
           </button>
-          <button type="submit" className="primary-button" disabled={!picked.size}>
+          <button type="submit" className="primary-button">
             Add account
           </button>
         </div>
