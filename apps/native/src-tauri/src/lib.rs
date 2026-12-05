@@ -31,6 +31,7 @@ fn private(folder: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
@@ -50,6 +51,9 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![HIDDEN]),
         ));
+
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_notification::init());
 
     let result = builder
         .plugin(tauri_plugin_http::init())

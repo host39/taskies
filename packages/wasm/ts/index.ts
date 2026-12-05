@@ -297,6 +297,18 @@ export function nextAlarm(
   return wasm.nextAlarm(tasks, snoozes, after, horizon, options) ?? null;
 }
 
+/** Every alarm in `(after, until]`, in time order, at most `limit`: what a phone schedules ahead. */
+export function upcomingAlarms(
+  tasks: Task[],
+  snoozes: Snooze[],
+  after: string,
+  until: string,
+  options: ReminderOptions = {},
+  limit = 50
+): Alarm[] {
+  return wasm.upcomingAlarms(tasks, snoozes, after, until, options, limit);
+}
+
 /** A snooze of `minutes` from the local time `now`. */
 export function snoozeTask(taskId: string, now: string, minutes: number): Snooze {
   return wasm.snoozeTask(taskId, now, minutes);

@@ -2,9 +2,10 @@ import { loadDomain } from "@taskies/wasm";
 import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import type { Notices } from "@web/components/Shell/Shell";
 import { log } from "@web/logging";
-import { isNative, startNative } from "@web/native";
+import { isMobile, isNative, startNative } from "@web/native";
 import { BrowserNotifier } from "@web/reminders/browser";
-import { RemindersContext, type RemindersValue } from "@web/reminders/hooks";
+import { type Platform, RemindersContext, type RemindersValue } from "@web/reminders/hooks";
+import { MobileNotifier, MobileSchedule } from "@web/reminders/mobile";
 import { NativeNotifier } from "@web/reminders/native";
 import { Reminders } from "@web/reminders/reminders";
 import { startTray } from "@web/reminders/tray";
@@ -65,16 +66,30 @@ async function start(root: HTMLElement): Promise<void> {
     { schedule: true }
   );
   const notices: Notices = { memory, persistence: await persistence(memory) };
-  // Reminders (#7): the apps notify from the app, the browser while a tab is open.
-  const native = isNative();
-  const notifier = native ? new NativeNotifier() : new BrowserNotifier();
+  // Reminders (#7): the desktop app notifies from the app, phones get the coming week scheduled
+  // with the system, and the browser notifies while a tab is open.
+  const platform: Platform = !isNative() ? "browser" : isMobile() ? "mobile" : "desktop";
+  const notifier =
+    platform === "desktop"
+      ? new NativeNotifier()
+      : platform === "mobile"
+        ? new MobileNotifier()
+        : new BrowserNotifier();
   const reminders: RemindersValue = {
     reminders: new Reminders(workspace, notifier),
     notifier,
-    native,
+    platform,
   };
-  reminders.reminders.start();
-  if (native) {
+  if (platform === "mobile") {
+    new MobileSchedule(workspace, reminders.reminders, notifier)
+      .start()
+      .catch((error: unknown) =>
+        log("warn", "web.reminders.start.failed", { error: String(error) })
+      );
+  } else {
+    reminders.reminders.start();
+  }
+  if (platform === "desktop") {
     startTray(workspace).catch((error: unknown) =>
       log("warn", "web.tray.start.failed", { error: String(error) })
     );

@@ -94,20 +94,22 @@ function RemindersSettings() {
     0,
     5
   );
-  const native = value?.native ?? false;
+  // The desktop app always notifies; browsers and phones ask first.
+  const desktop = value?.platform === "desktop";
+  const mobile = value?.platform === "mobile";
   const notifier = value?.notifier;
 
   useEffect(() => {
-    if (!notifier || native) return;
+    if (!notifier || desktop) return;
     let live = true;
     notifier.permission().then((next) => live && setPermission(next));
     return () => {
       live = false;
     };
-  }, [notifier, native]);
+  }, [notifier, desktop]);
 
   useEffect(() => {
-    if (!native) return;
+    if (!desktop) return;
     let live = true;
     autostart()
       .then((control) => control.enabled())
@@ -116,7 +118,7 @@ function RemindersSettings() {
     return () => {
       live = false;
     };
-  }, [native]);
+  }, [desktop]);
 
   const allow = async () => {
     if (notifier) setPermission(await notifier.request());
@@ -153,7 +155,7 @@ function RemindersSettings() {
           }}
         />
       </div>
-      {!native && permission === "default" && (
+      {!desktop && permission === "default" && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
           <span className="text-muted">Notifications are off until you allow them.</span>
           <button type="button" className="chip" onClick={allow}>
@@ -161,12 +163,14 @@ function RemindersSettings() {
           </button>
         </div>
       )}
-      {!native && permission === "denied" && (
+      {!desktop && permission === "denied" && (
         <p className="mt-3 text-sm text-muted">
-          Notifications are blocked. Allow them for this site in your browser settings.
+          {mobile
+            ? "Notifications are blocked. Allow them for Taskies in your phone's settings."
+            : "Notifications are blocked. Allow them for this site in your browser settings."}
         </p>
       )}
-      {native && login !== null && (
+      {desktop && login !== null && (
         <label className="mt-3 flex items-center gap-2 text-sm">
           <input
             type="checkbox"

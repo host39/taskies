@@ -3,8 +3,8 @@
 //! person pressed back as a `reminder-action` event. Linux notifications carry Open, Complete,
 //! and Snooze; macOS and Windows show the title and text.
 
-use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Runtime};
+use serde::Deserialize;
+use tauri::{AppHandle, Runtime};
 
 /// One ringing task.
 #[derive(Debug, Deserialize)]
@@ -18,16 +18,19 @@ pub struct Reminder {
 }
 
 /// What the person did: `open`, `complete`, `snooze`, or `dismiss`.
-#[derive(Clone, Debug, Serialize)]
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Action {
     pub task_id: String,
     pub action: &'static str,
 }
 
+#[cfg(target_os = "linux")]
 pub const EVENT: &str = "reminder-action";
 
 /// The web app's name for a notification server's action key.
+#[cfg(target_os = "linux")]
 fn action(key: &str) -> &'static str {
     match key {
         "complete" => "complete",
@@ -51,6 +54,7 @@ fn show<R: Runtime>(
     reminder: Reminder,
 ) -> Result<(), notify_rust::error::Error> {
     use notify_rust::{Hint, Notification, Timeout, Urgency};
+    use tauri::Emitter;
 
     let mut notification = Notification::new();
     notification
@@ -101,7 +105,7 @@ fn show<R: Runtime>(_app: AppHandle<R>, _reminder: Reminder) -> Result<(), Strin
     Err("Notifications on mobile come with the mobile apps.".to_owned())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

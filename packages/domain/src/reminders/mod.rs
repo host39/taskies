@@ -177,7 +177,7 @@ pub fn next(
         let snooze = snoozes.iter().find(|snooze| snooze.task_id == task.id);
         let times: Vec<DateTime> = match snooze {
             Some(snooze) if snooze.until > after => vec![snooze.until],
-            _ => upcoming(task, after, options),
+            _ => ahead(task, after, options),
         };
         for at in times.into_iter().filter(|at| *at > after && *at <= until) {
             earliest = Some(earliest.map_or(at, |current| current.min(at)));
@@ -187,7 +187,7 @@ pub fn next(
 }
 
 /// A task's alarm times after `after`: fixed ones, and the next "when overdue" ring.
-fn upcoming(task: &Task, after: DateTime, options: &Options) -> Vec<DateTime> {
+fn ahead(task: &Task, after: DateTime, options: &Options) -> Vec<DateTime> {
     let mut times: Vec<DateTime> = candidates(task, after, options)
         .into_iter()
         .filter(|(_, reason)| *reason != Reason::Overdue)
@@ -203,6 +203,65 @@ fn upcoming(task: &Task, after: DateTime, options: &Options) -> Vec<DateTime> {
         times.push(day.to_datetime(options.time));
     }
     times
+}
+
+/// Every alarm in `(after, until]`, in time order, at most `limit`: what a phone schedules ahead
+/// with the system, since the app does not run in the background there. "When overdue" rings on
+/// each day of the window; a snooze replaces the task's other alarms until it rings.
+pub fn upcoming(
+    tasks: &[Task],
+    snoozes: &[Snooze],
+    after: DateTime,
+    until: DateTime,
+    options: &Options,
+    limit: usize,
+) -> Vec<Alarm> {
+    let mut alarms = Vec::new();
+    for task in tasks.iter().filter(|task| !task.is_completed()) {
+        let alarm = |at: DateTime, reason: Reason| Alarm {
+            task_id: task.id.clone(),
+            at,
+            reason,
+            mode: task.reminder_mode,
+        };
+        let snooze = snoozes.iter().find(|snooze| snooze.task_id == task.id);
+        let quiet = match snooze {
+            Some(snooze) if snooze.until > after => {
+                if snooze.until <= until {
+                    alarms.push(alarm(snooze.until, Reason::Snooze));
+                }
+                snooze.until
+            }
+            _ => after,
+        };
+        for (at, reason) in candidates(task, until, options) {
+            if reason != Reason::Overdue && at > quiet && at <= until {
+                alarms.push(alarm(at, reason));
+            }
+        }
+        if let (true, Some(due)) = (task.reminders.contains(&Reminder::Overdue), &task.due) {
+            let mut day = due.date.checked_add(1.day()).ok();
+            while let Some(current) = day {
+                let at = current.to_datetime(options.time);
+                if at > until {
+                    break;
+                }
+                if at > quiet {
+                    alarms.push(alarm(at, Reason::Overdue));
+                }
+                day = current.checked_add(1.day()).ok();
+                // Skip straight to the window: a task overdue for years still costs one step.
+                if let Some(next) = day
+                    && next < quiet.date()
+                {
+                    day = Some(quiet.date());
+                }
+            }
+        }
+    }
+    alarms.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.task_id.cmp(&b.task_id)));
+    alarms.truncate(limit);
+    alarms
 }
 
 /// Where a snooze of `minutes` from `now` rings.

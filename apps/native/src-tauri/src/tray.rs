@@ -2,25 +2,34 @@
 //! timers keep running, and the tray's Quit ends the app. A running timer shows next to the icon
 //! (`tray_timer`), and the tray's Stop timer asks the web app to stop it (`timer-stop`).
 
+#[cfg(desktop)]
 use tauri::menu::{Menu, MenuItem};
+#[cfg(desktop)]
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State, Window, WindowEvent};
+use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
+#[cfg(desktop)]
+use tauri::{Emitter, State};
 
 const MAIN: &str = "main";
 
 /// The event the tray's Stop timer sends to the web app.
+#[cfg(desktop)]
 pub const TIMER_STOP: &str = "timer-stop";
 
 /// The tray's Stop timer item, enabled while a timer runs.
+#[cfg(desktop)]
 pub struct StopItem<R: Runtime>(pub MenuItem<R>);
 
 /// Shows, unminimizes, and focuses the main window.
 pub fn show<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window(MAIN) {
+        #[cfg(desktop)]
         let shown = window
             .show()
             .and_then(|()| window.unminimize())
             .and_then(|()| window.set_focus());
+        #[cfg(mobile)]
+        let shown = window.show();
         if let Err(error) = shown {
             tracing::warn!(error = %error, "native.window.show.failed");
         }
