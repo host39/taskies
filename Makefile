@@ -1,4 +1,4 @@
-.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-db test-bruno lint format type-check boundaries check ci build clean
+.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-db test-bruno test-caldav lint format type-check boundaries check ci build clean
 
 .DEFAULT_GOAL := help
 
@@ -27,6 +27,7 @@ help:
 	@echo "  test           Rust and TypeScript unit tests"
 	@echo "  test-db        Tests that need Postgres (ignored by default)"
 	@echo "  test-bruno     Bruno API tests (starts the API if needed)"
+	@echo "  test-caldav    Live CalDAV tests against a server (CALDAV_TEST_URL, _USER, _PASSWORD)"
 	@echo "  lint           rustfmt, clippy, Rust import paths, Biome, markdownlint"
 	@echo "  format         Auto-fix formatting and lint"
 	@echo "  type-check     cargo check + tsc across the workspace"
@@ -103,6 +104,10 @@ test-db:
 
 test-bruno:
 	bash scripts/test-bruno.sh
+
+test-caldav: wasm
+	@test -n "$$CALDAV_TEST_URL" -a -n "$$CALDAV_TEST_USER" -a -n "$$CALDAV_TEST_PASSWORD" || { echo "Set CALDAV_TEST_URL, CALDAV_TEST_USER and CALDAV_TEST_PASSWORD (see docs/sync.md, Testing Against a Server)"; exit 1; }
+	pnpm --filter @taskies/web exec rstest run src/sync/caldav.live.test.ts
 
 lint:
 	cargo fmt --all --check

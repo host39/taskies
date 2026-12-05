@@ -317,7 +317,12 @@ export class CaldavAdapter implements Adapter {
           warnings,
         });
       }
-      const outgoing = uploads(pending, state, member ? calendar.projectId : null);
+      // A change the pull settled (the server copy was newer) is done: it is not uploaded.
+      const outgoing = uploads(
+        pending.filter(({ entry }) => !done.has(entry.id)),
+        state,
+        member ? calendar.projectId : null
+      );
       for (const { entry } of outgoing) uploading.add(entry.id);
       state = await this.push(
         client,

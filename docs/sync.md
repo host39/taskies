@@ -200,6 +200,16 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 
 `Mapping` carries the project of the calendar, the user's IANA zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`), every label, and the clock. `readTask` and `writeTask` are there for single resources (a `GET` after a 412, tests).
 
+### Testing Against a Server
+
+`apps/web/src/sync/caldav.live.test.ts` drives the real adapter with real `fetch` against a CalDAV server: discovery, `MKCALENDAR` from a project, push and pull, edits by another client (unknown `X-` properties and `VALARM` survive), recurring completion (the `DUE` moves, never `STATUS:COMPLETED`), a `412` between pull and push, deletes both ways, the `sync-token` and the `getctag` paths, all-day, timed and `TZID` dues, categories and `RELATED-TO`. It is skipped unless the three variables are set, and each test makes and removes its own calendar, so use a throwaway account.
+
+```sh
+CALDAV_TEST_URL=https://dav.example.com/dav/ CALDAV_TEST_USER=me CALDAV_TEST_PASSWORD=app-password make test-caldav
+```
+
+`scripts/caldav-servers.sh` starts Radicale and Xandikos on localhost with throwaway storage (no Docker; `python3 -m venv /tmp/rad && /tmp/rad/bin/pip install radicale xandikos`, or `RAD_BIN=<venv>/bin`) and prints the variables to use for each. Both pass the suite.
+
 ## Not Yet
 
 EteSync, DecSync, WebDAV, DAVx⁵, and OIDC sign-in are later steps. For CalDAV: renaming or recolouring a project does not change its calendar (`PROPPATCH`), and deleting a project leaves its emptied calendar on the server. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.
