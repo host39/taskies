@@ -13,7 +13,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::middleware::from_fn;
 use rsauth::RsAuth;
-use taskies_core::{RecordRepository, SyncService};
+use taskies_core::{Clock, IdSource, McpService, RecordRepository, SyncService};
 use taskies_database::DbPool;
 use taskies_middleware::{CorsOptions, cors, not_found, request_id, request_logger};
 
@@ -26,6 +26,9 @@ pub struct AppDependencies {
     /// front of `/api/v1`.
     pub auth: RsAuth,
     pub records: Arc<dyn RecordRepository>,
+    /// The time and new ids for the MCP tools.
+    pub clock: Arc<dyn Clock>,
+    pub ids: Arc<dyn IdSource>,
 }
 
 pub fn create_app(dependencies: AppDependencies) -> Router {
@@ -34,16 +37,20 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
         db,
         auth,
         records,
+        clock,
+        ids,
     } = dependencies;
 
     let cors_options = CorsOptions {
         allow_localhost: config.environment.is_local(),
         allowed_origins: config.cors_allowed_origins.clone(),
     };
+    let sync = Arc::new(SyncService::new(records));
     let state = AppState {
         config: Arc::new(config),
         db,
-        sync: Arc::new(SyncService::new(records)),
+        mcp: Arc::new(McpService::new(Arc::clone(&sync), clock, ids)),
+        sync,
     };
 
     let (router, openapi) = routes::router(&auth).split_for_parts();

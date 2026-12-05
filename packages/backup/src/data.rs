@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -154,6 +154,42 @@ pub(crate) fn combine<T: Record>(backup: &[T], current: &[T], mode: Mode) -> (Ve
                 }
             }
             (result, tally)
+        }
+    }
+}
+
+/// Store kinds that never leave the device (`docs/sync.md`, "Accounts"): sync accounts, their
+/// credentials, the outbox and per-record sync state. Backups leave them out.
+pub const DEVICE_ONLY: [&str; 4] = ["accounts", "secrets", "outbox", "meta"];
+
+impl Data {
+    /// Drops what only means something on this device: the device-only collections, and each
+    /// project's sync account (an id of an account on this device).
+    pub fn portable(&self) -> Self {
+        let mut data = self.clone();
+        data.other
+            .retain(|name, _| !DEVICE_ONLY.contains(&name.as_str()));
+        for project in &mut data.projects {
+            project.account = None;
+        }
+        data
+    }
+
+    /// Gives each project the sync account it has on this device (`current`), or none: a
+    /// restore never moves a project between accounts, and an account id from another device
+    /// means nothing here.
+    pub fn keep_accounts(&mut self, current: &Self) {
+        let accounts: HashMap<&str, Option<&String>> = current
+            .projects
+            .iter()
+            .map(|project| (project.id.as_str(), project.account.as_ref()))
+            .collect();
+        for project in &mut self.projects {
+            project.account = accounts
+                .get(project.id.as_str())
+                .copied()
+                .flatten()
+                .cloned();
         }
     }
 }

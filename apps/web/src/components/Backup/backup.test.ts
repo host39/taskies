@@ -33,6 +33,27 @@ async function filled(): Promise<{ workspace: Workspace; store: MemoryStore }> {
   return { workspace, store };
 }
 
+describe("backup export", () => {
+  test("leaves out accounts, secrets, the outbox, sync meta and project accounts", async () => {
+    const store = new MemoryStore();
+    const workspace = await Workspace.open(store);
+    const project = await workspace.addProject({ name: "Synced", account: "account-1" });
+    await store.write(
+      {},
+      {
+        secrets: { put: [{ id: "account-1", secret: "token-xyz" }] },
+        meta: { put: [{ id: "account-1|projects|x", seq: 4 }] },
+      }
+    );
+    const bytes = exportBackup(workspace.snapshot(), { app: "test", now: Date.now() });
+    const { data, manifest } = openBackup(bytes);
+    expect(Object.keys(manifest.counts).sort()).not.toContain("secrets");
+    const exported = data.projects.find((row) => row.id === project.id);
+    expect(exported?.name).toBe("Synced");
+    expect(exported?.account ?? null).toBeNull();
+  });
+});
+
 describe("backup import", () => {
   test("a backup replaces everything in one write and restores the same data", async () => {
     const { workspace: source } = await filled();

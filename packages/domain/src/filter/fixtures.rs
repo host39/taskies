@@ -26,6 +26,7 @@ pub fn project(id: &str, name: &str, parent: Option<&str>, order: f64) -> Projec
         color: String::new(),
         inbox: false,
         defaults: None,
+        account: None,
         order,
         created_at: 0,
         updated_at: 0,

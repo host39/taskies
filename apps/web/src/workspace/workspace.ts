@@ -23,6 +23,7 @@ import {
   type Label,
   type Move,
   moveCard,
+  moveToAccount,
   type NewEntry,
   type NewProject,
   type NewTask,
@@ -33,6 +34,7 @@ import {
   placeTask,
   type Recurrence,
   recolorLabel,
+  recordAccounts,
   renameLabel,
   renameSection,
   reopenTree,
@@ -60,6 +62,7 @@ import {
 import { log } from "@web/logging";
 import {
   type Change,
+  type DeviceChange,
   isEmpty,
   KINDS,
   type Rows,
@@ -117,6 +120,15 @@ export type ProjectInput = Partial<NewProject> & { name: string };
 
 type Row = { id: string; order: number };
 
+/**
+ * Watches local writes for sync (`docs/sync.md`, "Client Engine"): `record` returns the outbox
+ * entries to store in the same transaction as the change, `written` hears that it committed.
+ */
+export interface Recorder {
+  record(before: Snapshot, after: Snapshot, change: Change): DeviceChange | undefined;
+  written(device: DeviceChange | undefined): void;
+}
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -133,6 +145,7 @@ export class Workspace {
   private state: State;
   private readonly listeners = new Set<() => void>();
   private readonly history: Undo[] = [];
+  private recorder: Recorder | undefined;
 
   private constructor(
     private readonly store: Store,
@@ -170,6 +183,11 @@ export class Workspace {
   }
 
   getState = (): State => this.state;
+
+  /** Records every local write for sync from now on (the sync engine). */
+  track(recorder: Recorder | undefined): void {
+    this.recorder = recorder;
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -453,6 +471,12 @@ export class Workspace {
         parentId: fields.parentId ?? undefined,
         color: fields.color ?? undefined,
         order: fields.order ?? nextOrder(siblings),
+        // Sub-projects carry their parent's account (membership follows the top-level
+        // project); new top-level ones go to the default unless the caller picks one ("" for
+        // local).
+        account: fields.parentId
+          ? (this.project(fields.parentId)?.account ?? undefined)
+          : (fields.account ?? this.settings().defaultAccount),
       },
       this.id(),
       this.now()
@@ -490,6 +514,84 @@ export class Workspace {
       tasks: { delete: tasks },
       timeEntries: { delete: this.entriesFor(tasks) },
     });
+  }
+
+  /**
+   * Moves a top-level project, with its sub-projects and everything in them, to a sync account
+   * or makes it local (`null`). Every record of the projects is written again, so the next sync
+   * pushes it to the new account and deletes it from the old one.
+   */
+  async moveToAccount(id: string, account: string | null): Promise<void> {
+    const moved = moveToAccount(this.state.projects, id, account, this.now());
+    if (!moved.length) return;
+    const ids = new Set(moved.map((project) => project.id));
+    const tasks = this.state.tasks.filter((task) => ids.has(task.projectId));
+    const taskIds = new Set(tasks.map((task) => task.id));
+    await this.commit("Project moved", {
+      projects: { put: moved },
+      sections: { put: this.state.sections.filter((section) => ids.has(section.projectId)) },
+      tasks: { put: tasks },
+      timeEntries: { put: this.state.timeEntries.filter((entry) => taskIds.has(entry.taskId)) },
+    });
+  }
+
+  /** The ids of the projects, sections, tasks and time entries that belong to an account. */
+  accountRecords(account: string): Change {
+    const members = {
+      projects: this.state.projects,
+      tasks: this.state.tasks.map((task) => ({ id: task.id, projectId: task.projectId })),
+    };
+    const owned = <T extends { id: string }>(kind: string, rows: T[]): string[] => {
+      const accounts = recordAccounts(
+        rows.map((row) => ({ ...row, kind }) as never),
+        members
+      );
+      return rows.filter((_, index) => accounts[index] === account).map((row) => row.id);
+    };
+    return {
+      projects: { delete: owned("projects", this.state.projects) },
+      sections: { delete: owned("sections", this.state.sections) },
+      tasks: { delete: owned("tasks", this.state.tasks) },
+      timeEntries: { delete: owned("timeEntries", this.state.timeEntries) },
+    };
+  }
+
+  /**
+   * Chooses the account labels, saved filters, view options and settings follow (`undefined`
+   * keeps them local). They are written again, so the next sync moves them.
+   */
+  async setHomeAccount(account: string | undefined): Promise<void> {
+    const { homeAccount: _, ...rest } = this.settings();
+    await this.commit("Setting saved", {
+      settings: { put: [account ? { ...rest, homeAccount: account } : rest] },
+      labels: { put: this.state.labels },
+      filters: { put: this.state.filters },
+      views: { put: this.state.views },
+    });
+  }
+
+  /** Chooses the account new projects go to (`undefined` for local). */
+  async setDefaultAccount(account: string | undefined): Promise<void> {
+    const { defaultAccount: _, ...rest } = this.settings();
+    await this.commit("Setting saved", {
+      settings: { put: [account ? { ...rest, defaultAccount: account } : rest] },
+    });
+  }
+
+  /**
+   * Stores what a sync brought in, with the device data of the run (sync meta, cleared outbox
+   * entries, account state), in one transaction. Not recorded for sync and not undoable.
+   */
+  async applyRemote(change: Change, device: DeviceChange = {}): Promise<void> {
+    const before = this.state;
+    if (!isEmpty(change)) this.set({ ...apply(before, change) });
+    try {
+      await this.store.write(change, device);
+    } catch (error) {
+      log("error", "web.sync.apply.failed", { error: message(error) });
+      this.set({ ...pick(before) });
+      throw error;
+    }
   }
 
   // Sections
@@ -751,8 +853,10 @@ export class Workspace {
   private async write(change: Change): Promise<void> {
     const before = this.state;
     this.set({ ...apply(before, change), error: null });
+    const device = this.recorder?.record(pick(before), pick(this.state), change);
     try {
-      await this.store.write(change);
+      await this.store.write(change, device);
+      this.recorder?.written(device);
     } catch (error) {
       log("error", "web.store.write.failed", { error: message(error) });
       this.set({ ...pick(before), error: `Could not save: ${message(error)}` });

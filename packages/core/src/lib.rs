@@ -12,11 +12,13 @@ pub mod shared;
 pub mod testing;
 
 // Domains
+pub use crate::domains::mcp::{McpService, Tool, ToolOutput, tools};
 pub use crate::domains::sync::{
     Accepted, Change, Kind, MAX_DATA, MAX_ID, MAX_PUSH, PULL_LIMIT, Reason, Record,
     RecordRepository, RecordTransaction, Rejected, Status, SyncService, Synced, Write,
 };
 // Ports (interfaces implemented by adapters in other crates)
+pub use crate::ports::clock::{Clock, IdSource};
 pub use crate::ports::logger::LogLevel;
 // Shared errors and types
 pub use crate::shared::constants::{DEFAULT_PAGE_OFFSET, DEFAULT_PAGE_SIZE};

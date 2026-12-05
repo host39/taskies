@@ -1,6 +1,7 @@
 import type { Project } from "@taskies/wasm";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { useUi } from "@web/components/Shell/ui";
+import { projectAccounts } from "@web/sync/outbox";
 import { lastProject } from "@web/views/order";
 import { moveTargets } from "@web/views/projects";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
@@ -32,6 +33,11 @@ function Choice({ project, onClose }: { project: Project; onClose: () => void })
   const { run } = useUi();
   const [target, setTarget] = useState(project.parentId ?? "");
   const fieldId = useId();
+  // Only within the project's own account: "Move to account" moves between accounts.
+  const owner = projectAccounts(projects);
+  const targets = moveTargets(projects, project.id).filter(
+    (option) => option.id === null || owner.get(option.id) === owner.get(project.id)
+  );
 
   const move = (event: FormEvent) => {
     event.preventDefault();
@@ -60,7 +66,7 @@ function Choice({ project, onClose }: { project: Project; onClose: () => void })
           value={target}
           onChange={(event) => setTarget(event.target.value)}
         >
-          {moveTargets(projects, project.id).map((option) => (
+          {targets.map((option) => (
             <option key={option.id ?? ""} value={option.id ?? ""}>
               {option.name}
             </option>

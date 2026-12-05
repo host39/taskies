@@ -10,6 +10,8 @@ import { AddProject } from "@web/components/Sidebar/AddProject";
 import { NavItem } from "@web/components/Sidebar/NavItem";
 import { ProjectItem } from "@web/components/Sidebar/ProjectItem";
 import path from "@web/routes/path";
+import { STATUS_LABEL, useSyncState } from "@web/sync/hooks";
+import { projectAccounts } from "@web/sync/outbox";
 import { dragId } from "@web/views/drag";
 import { filterCount, orderedFilters, runOptions } from "@web/views/filters";
 import { labelCounts } from "@web/views/labels";
@@ -57,10 +59,29 @@ export function Sidebar() {
   }, [filters, projects, sections, labels, tasks, timeEntries, today]);
   const more = keys.has(MORE);
   const draggedProject = dragging?.type === "project" ? dragging.id : null;
-  const rows = useMemo(() => {
+  const { accounts, status } = useSyncState();
+  const groups = useMemo(() => {
     const hidden = draggedProject ? new Set(subprojects(projects, draggedProject)) : NONE;
-    return projectRows(projects, collapsedIds(keys, "project"), hidden);
-  }, [projects, keys, draggedProject]);
+    const collapsed = collapsedIds(keys, "project");
+    if (!accounts.length)
+      return [{ account: null, rows: projectRows(projects, collapsed, hidden) }];
+    // Projects grouped by account: local ones first, then each account in its order.
+    const owner = projectAccounts(projects);
+    const known = new Set(accounts.map((account) => account.id));
+    const own = (id: string | null) =>
+      projects.filter((project) => {
+        const account = owner.get(project.id) ?? null;
+        return id === null ? account === null || !known.has(account) : account === id;
+      });
+    return [
+      { account: null, rows: projectRows(own(null), collapsed, hidden) },
+      ...accounts.map((account) => ({
+        account,
+        rows: projectRows(own(account.id), collapsed, hidden),
+      })),
+    ];
+  }, [projects, keys, draggedProject, accounts]);
+  const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
 
   return (
     <nav aria-label="Main" className="flex h-full flex-col gap-4 overflow-y-auto px-3 pt-3 pb-6">
@@ -147,16 +168,48 @@ export function Sidebar() {
           strategy={verticalListSortingStrategy}
         >
           <ul className="space-y-0.5">
-            {rows.map((row) => (
-              <ProjectItem
-                key={row.project.id}
-                project={row.project}
-                depth={row.depth}
-                subprojects={row.children}
-                collapsed={keys.has(`project:${row.project.id}`)}
-                count={count.projects.get(row.project.id) ?? 0}
-              />
-            ))}
+            {groups.map((group) => [
+              accounts.length > 0 && (
+                <li
+                  key={`account:${group.account?.id ?? "local"}`}
+                  // A failing account shows why here; the others keep syncing.
+                  title={group.account ? status[group.account.id]?.message : undefined}
+                  className="flex items-center gap-2 px-2 pt-3 pb-1 text-xs font-semibold text-muted"
+                >
+                  {group.account && (
+                    <span
+                      className="sync-dot"
+                      data-status={status[group.account.id]?.status ?? "syncing"}
+                      aria-hidden
+                    />
+                  )}
+                  <span className="truncate">{group.account?.name ?? "On this device"}</span>
+                  {group.account && (
+                    <span className="sr-only">
+                      , {STATUS_LABEL[status[group.account.id]?.status ?? "syncing"]}
+                      {status[group.account.id]?.message
+                        ? `: ${status[group.account.id]?.message}`
+                        : ""}
+                    </span>
+                  )}
+                </li>
+              ),
+              group.account && group.rows.length === 0 && (
+                <li key={`empty:${group.account.id}`} className="px-2 py-1 text-sm text-faint">
+                  No projects in this account.
+                </li>
+              ),
+              ...group.rows.map((row) => (
+                <ProjectItem
+                  key={row.project.id}
+                  project={row.project}
+                  depth={row.depth}
+                  subprojects={row.children}
+                  collapsed={keys.has(`project:${row.project.id}`)}
+                  count={count.projects.get(row.project.id) ?? 0}
+                />
+              )),
+            ])}
           </ul>
         </SortableContext>
         {adding === "project" && <AddProject onDone={() => setAdding(null)} />}

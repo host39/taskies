@@ -1,7 +1,8 @@
 import { useUi } from "@web/components/Shell/ui";
 import { projectPath } from "@web/routes/path";
+import { useSyncState } from "@web/sync/hooks";
 import { useWorkspace } from "@web/workspace/hooks";
-import { type FormEvent, useRef, useState } from "react";
+import { type FocusEvent, type FormEvent, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 type AddProjectProps = {
@@ -12,13 +13,26 @@ type AddProjectProps = {
   onDone: () => void;
 };
 
-/** The inline name field for a new project: Enter saves, Escape or an empty blur cancels. */
+/**
+ * The inline name field for a new project: Enter saves, Escape or an empty blur cancels. With
+ * sync accounts, a top-level project also picks its account (the default from settings).
+ */
 export function AddProject({ parentId, depth = 0, onDone }: AddProjectProps) {
   const workspace = useWorkspace();
+  // CalDAV accounts get their projects from calendars only (`docs/sync.md`, "CalDAV").
+  const accounts = useSyncState().accounts.filter((account) => account.kind === "taskies");
   const { run } = useUi();
   const navigate = useNavigate();
   const [name, setName] = useState("");
+  const [account, setAccount] = useState(() => workspace.settings().defaultAccount ?? "");
   const saving = useRef(false);
+  const pick = !parentId && accounts.length > 0;
+
+  /** Leaving the form saves; moving between its fields does not. */
+  const leave = (event: FocusEvent<HTMLElement>) => {
+    const form = event.currentTarget.closest("form");
+    if (!form?.contains(event.relatedTarget as Node | null)) save();
+  };
 
   const save = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -30,7 +44,7 @@ export function AddProject({ parentId, depth = 0, onDone }: AddProjectProps) {
     saving.current = true;
     let id = "";
     const saved = await run(async () => {
-      id = (await workspace.addProject({ name: name.trim(), parentId })).id;
+      id = (await workspace.addProject({ name: name.trim(), parentId, account })).id;
     });
     saving.current = false;
     if (saved) {
@@ -50,7 +64,7 @@ export function AddProject({ parentId, depth = 0, onDone }: AddProjectProps) {
         value={name}
         maxLength={120}
         onChange={(event) => setName(event.target.value)}
-        onBlur={() => save()}
+        onBlur={leave}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
@@ -58,6 +72,22 @@ export function AddProject({ parentId, depth = 0, onDone }: AddProjectProps) {
           }
         }}
       />
+      {pick && (
+        <select
+          aria-label="Account"
+          className="text-field mt-1 py-1"
+          value={account}
+          onChange={(event) => setAccount(event.target.value)}
+          onBlur={leave}
+        >
+          <option value="">This device only</option>
+          {accounts.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.name}
+            </option>
+          ))}
+        </select>
+      )}
     </form>
   );
 }

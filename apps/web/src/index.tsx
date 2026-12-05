@@ -7,6 +7,10 @@ import { IndexedDbStore } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
 import { type Persistence, requestPersistence } from "@web/store/persist";
 import type { Store } from "@web/store/types";
+import { CaldavAdapter } from "@web/sync/caldav";
+import { Sync } from "@web/sync/engine";
+import { SyncContext } from "@web/sync/hooks";
+import { TaskiesAdapter } from "@web/sync/taskies";
 import { applyTheme, readTheme } from "@web/theme";
 import { WorkspaceContext } from "@web/workspace/hooks";
 import { Workspace } from "@web/workspace/workspace";
@@ -41,6 +45,13 @@ async function start(root: HTMLElement): Promise<void> {
   await loadDomain();
   const { store, memory } = await openStore();
   const workspace = await Workspace.open(store);
+  // Sync accounts (`docs/sync.md`): every local write goes to the outbox of its account.
+  const sync = await Sync.open(
+    workspace,
+    store,
+    { taskies: new TaskiesAdapter(), caldav: new CaldavAdapter() },
+    { schedule: true }
+  );
   const notices: Notices = { memory, persistence: await persistence(memory) };
 
   ReactDOM.createRoot(root).render(
@@ -48,7 +59,9 @@ async function start(root: HTMLElement): Promise<void> {
       <BrowserRouter>
         <ErrorBoundary>
           <WorkspaceContext.Provider value={workspace}>
-            <AppRouter notices={notices} />
+            <SyncContext.Provider value={sync}>
+              <AppRouter notices={notices} />
+            </SyncContext.Provider>
           </WorkspaceContext.Provider>
         </ErrorBoundary>
       </BrowserRouter>

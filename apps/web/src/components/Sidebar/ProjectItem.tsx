@@ -8,15 +8,18 @@ import { Menu } from "@web/components/Menu/Menu";
 import { ColorDialog } from "@web/components/Pickers/ColorDialog";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
+import { AccountDialog } from "@web/components/Sidebar/AccountDialog";
 import { AddProject } from "@web/components/Sidebar/AddProject";
 import { MoveDialog } from "@web/components/Sidebar/MoveDialog";
 import { projectPath } from "@web/routes/path";
+import { useSyncState } from "@web/sync/hooks";
 import { colorHex } from "@web/views/colors";
 import { dragId } from "@web/views/drag";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type FormEvent, useState } from "react";
 import {
   LuChevronDown,
+  LuCloud,
   LuFolderInput,
   LuFolderPlus,
   LuGripVertical,
@@ -36,7 +39,7 @@ type ProjectItemProps = {
   collapsed: boolean;
 };
 
-type Dialog = "delete" | "color" | "move" | "defaults" | null;
+type Dialog = "delete" | "color" | "move" | "account" | "defaults" | null;
 
 /** Indentation per sub-project level, in pixels. */
 const INDENT = 16;
@@ -47,6 +50,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
   const { run } = useUi();
   const navigate = useNavigate();
   const dragging = useDragging();
+  const { accounts } = useSyncState();
   const here = useMatch(projectPath(project.id)) !== null;
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -178,6 +182,15 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
                 },
                 { label: "Change colour", icon: LuPalette, onSelect: () => setDialog("color") },
                 { label: "Move to", icon: LuFolderInput, onSelect: () => setDialog("move") },
+                ...(accounts.length > 0 && !project.parentId
+                  ? [
+                      {
+                        label: "Move to account",
+                        icon: LuCloud,
+                        onSelect: () => setDialog("account"),
+                      },
+                    ]
+                  : []),
                 {
                   label: "Project defaults",
                   icon: LuSlidersHorizontal,
@@ -205,6 +218,11 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
         onClose={() => setDialog(null)}
       />
       <MoveDialog open={dialog === "move"} project={project} onClose={() => setDialog(null)} />
+      <AccountDialog
+        open={dialog === "account"}
+        project={project}
+        onClose={() => setDialog(null)}
+      />
       <ProjectDefaultsDialog
         open={dialog === "defaults"}
         project={project}

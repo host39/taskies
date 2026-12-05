@@ -27,6 +27,7 @@ fn project(id: &str, name: &str, parent: Option<&str>) -> Project {
         color: String::new(),
         inbox: false,
         defaults: None,
+        account: None,
         order: 1.0,
         created_at: NOW,
         updated_at: NOW,
@@ -642,4 +643,45 @@ fn unknown_collections_merge_by_id() {
     assert_eq!(plan.change.other["settings"].put.len(), 2);
     assert_eq!(plan.report.collections["settings"].updated, 1);
     assert_eq!(plan.report.collections["settings"].added, 1);
+}
+
+#[test]
+fn backups_leave_out_device_only_data() {
+    let mut data = sample();
+    data.projects[1].account = Some("account-1".to_owned());
+    for name in crate::data::DEVICE_ONLY {
+        data.other.insert(
+            name.to_owned(),
+            vec![json!({ "id": "a1", "token": "secret" })],
+        );
+    }
+    let bytes = export(&data, &[], &options()).expect("exports");
+    let backup = open(&bytes, None).expect("opens");
+    assert_eq!(backup.data, sample(), "no account, secret, outbox or meta");
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(!text.contains("account-1"));
+}
+
+#[test]
+fn portable_data_drops_device_only_collections() {
+    let mut data = sample();
+    data.other
+        .insert("secrets".to_owned(), vec![json!({ "id": "a1" })]);
+    assert!(!data.portable().other.contains_key("secrets"));
+    assert!(data.portable().other.contains_key("settings"));
+}
+
+#[test]
+fn a_restore_keeps_each_project_in_its_account() {
+    let mut current = sample();
+    current.projects[1].account = Some("here".to_owned());
+    let mut backup = sample();
+    backup.projects[1].account = Some("elsewhere".to_owned());
+    backup.projects[2].account = Some("elsewhere".to_owned());
+    let plan = plan(&backup, &current, &import(Mode::Replace));
+    assert!(
+        plan.change.projects.put.is_empty(),
+        "no project moves between accounts: {:?}",
+        plan.change.projects.put
+    );
 }

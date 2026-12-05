@@ -1,4 +1,5 @@
 import { appDefaults } from "@taskies/wasm";
+import { AccountsSettings } from "@web/components/Accounts/AccountsSettings";
 import { BackupSettings } from "@web/components/Backup/BackupSettings";
 import { DefaultsForm } from "@web/components/Defaults/DefaultsForm";
 import { PageTitle } from "@web/components/Layout/PageTitle";
@@ -9,7 +10,10 @@ import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo } from "react";
 import { LuRotateCcw } from "react-icons/lu";
 
-/** App settings: task defaults (#8), time tracking (#17), then backup and restore (#11). */
+/**
+ * App settings: sync accounts (#4), task defaults (#8), time tracking (#17), then backup and
+ * restore (#11).
+ */
 export default function SettingsPage() {
   const workspace = useWorkspace();
   const { settings } = useWorkspaceState();
@@ -23,6 +27,7 @@ export default function SettingsPage() {
     <div className="pb-16">
       <PageTitle page="Settings" />
       <ViewHeader title="Settings" />
+      <AccountsSettings />
       <section aria-labelledby="task-defaults" className="mb-10">
         <div className="section-heading justify-between">
           <h2 id="task-defaults">Task defaults</h2>

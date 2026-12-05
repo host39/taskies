@@ -13,7 +13,8 @@ A sync backend the user connects is an **account** (an "instance" in #4). Any nu
 | `name` | What the sidebar shows, for example "Work Nextcloud" |
 | `url` | Server base URL (`https://tasks.example.com` for Taskies, the CalDAV principal or home set URL for CalDAV) |
 | `username` | CalDAV user name; empty for Taskies |
-| `state` | Sync state owned by the adapter (cursor, ETags, last error, last sync time) |
+| `state` | Sync state owned by the adapter: `{ cursor }` for Taskies, `{ calendars: [{ projectId, name, state }] }` for CalDAV |
+| `order` | Position in the sidebar and settings |
 | `createdAt`, `updatedAt` | Timestamps in milliseconds |
 
 Credentials (a Taskies session token, a CalDAV password or app password) are kept apart from the account, in the device's secret store: a `secrets` store kind keyed by account id in the web app (IndexedDB; the browser has no keychain, so the settings page says so), the OS keychain in the Tauri apps. Accounts and secrets never leave the device: they are not synced and backups leave them out.
@@ -25,6 +26,9 @@ Membership:
 - Moving a project to another account pushes its contents to the new account and deletes them from the old one, in one sync.
 - Removing an account asks whether to keep its projects as local ones or delete them from this device. Other accounts are never touched.
 - `settings.defaultAccount` picks the account of new projects; the Inbox is always local.
+- `settings.homeAccount`, `settings.defaultAccount` and `project.account` name accounts of this device, so they never leave it: the engine strips them from what it pushes and keeps the local values when it stores what it pulls.
+- A CalDAV account gets its projects from the task calendars picked when it is added (one project per calendar). Taskies cannot make a calendar yet, so new projects, "Move to account", the default account and the home account only offer Taskies accounts; moving a project out of a CalDAV account deletes its tasks there and drops the calendar from the account.
+- Membership is decided in `taskies-domain` (`sync::accounts`, `sync::move_project`), reached through `recordAccounts` and `moveToAccount` in `@taskies/wasm`.
 
 ## Client Engine
 
@@ -35,7 +39,9 @@ The web app wraps its store so every local write also records the changed record
 3. Apply remote changes to the store without adding them to the outbox and without an undo entry, and update the workspace in memory.
 4. Clear the outbox entries that the adapter confirmed. Entries changed again during the run stay.
 
-Runs start on load, two seconds after the last local write, every five minutes, when the window gets focus, when the browser comes back online, and from "Sync now". One failing account shows its error in the sidebar and never blocks another. The status indicator shows synced, syncing, offline or error per account.
+Outbox entries are keyed `account|kind|id` and carry a growing `version`, so step 4 can tell an entry changed during the run. A record that moves between accounts gets an entry in both. The device-only `meta` store keeps, per `account|kind|id`, the Taskies `seq` last seen (the `base` of the next push), updated from `accepted`, `rejected` and `pull`.
+
+Runs start on load, two seconds after the last local write, every five minutes, when the window gets focus, when the browser comes back online, and from "Sync now". One failing account shows its error in the sidebar and never blocks another. The status indicator shows synced, syncing, offline, error or signed out per account. A `401` signs the account out (the token is kept until the user signs in again or out); a `429` holds scheduled runs back for `Retry-After`, while "Sync now" still runs.
 
 ## Taskies API
 
@@ -96,6 +102,10 @@ Errors use the API's error envelope: `400` for a malformed body, `401` without a
 | `GET /api/health` | Liveness and database check |
 | `GET /api/v1/sync/status` | Highest `seq` and record counts per kind, for the settings page |
 | `DELETE /api/v1/records` | Delete all of the caller's records (with `{ "confirm": true }`), used when an account is reset |
+
+### MCP
+
+The server also exposes the records to AI clients as MCP tools at `POST /api/mcp` ([mcp.md](./mcp.md)). The tools write through the same path as `POST /api/v1/sync`, so every change gets a `seq` and reaches the devices.
 
 ## CalDAV
 

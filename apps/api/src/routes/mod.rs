@@ -2,6 +2,7 @@
 
 pub mod docs;
 pub mod health;
+pub mod mcp;
 pub mod sync;
 
 use rsauth::RsAuth;
@@ -15,9 +16,9 @@ use crate::routes::docs::ApiDoc;
 ///
 /// - `/`, `/health`, `/health/ready`, `/api/health`: public
 /// - `/api/auth/*` and `/api/admin/*`: rsauth's routes (password sign-in)
-/// - `/api/v1/*`: behind rsauth's guard (`401` without a valid bearer token)
+/// - `/api/v1/*` and `/api/mcp`: behind rsauth's guard (`401` without a valid bearer token)
 pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
-    let v1 = sync::router().layer(auth.guard());
+    let v1 = sync::router().merge(mcp::router()).layer(auth.guard());
     // utoipa fills `info.license` from the workspace `license` in Cargo.toml.
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .merge(health::router())

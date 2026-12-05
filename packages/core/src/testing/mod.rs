@@ -2,5 +2,7 @@
 //! other crates.
 
 mod memory_records;
+mod time;
 
 pub use crate::testing::memory_records::MemoryRecords;
+pub use crate::testing::time::{CountingIds, FixedClock};

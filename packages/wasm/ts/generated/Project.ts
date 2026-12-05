@@ -23,6 +23,11 @@ inbox: boolean,
  */
 defaults?: TaskDefaults | null, 
 /**
+ * The sync account the project belongs to (`docs/sync.md`); none for a local project.
+ * Sub-projects follow their top-level project (`crate::sync::account`).
+ */
+account?: string | null, 
+/**
  * Position in the sidebar, ascending.
  */
 order: number, createdAt: number, updatedAt: number, };

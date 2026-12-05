@@ -13,6 +13,7 @@ use taskies_domain::calendar::{self, Options as CalendarOptions, Range};
 use taskies_domain::defaults::{Catalog, Layers, TaskDefaults};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::quickadd::{self, Span};
+use taskies_domain::sync::{self, Member, Members, NewAccount};
 use taskies_domain::time::{self, By, EntryPatch, NewEntry, Period};
 use taskies_domain::{
     Columns, DomainError, Due, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask,
@@ -871,4 +872,31 @@ pub fn time_csv(data: JsValue, scope: JsValue) -> Result<String, JsError> {
 #[wasm_bindgen(js_name = parseDuration)]
 pub fn parse_duration(text: &str) -> Result<u32, JsError> {
     time::parse_duration(text).map_err(reject)
+}
+
+// Sync accounts and membership (`docs/sync.md`, "Accounts").
+
+#[wasm_bindgen(js_name = createAccount)]
+pub fn create_account(input: JsValue, id: String, now: f64) -> Result<JsValue, JsError> {
+    let input: NewAccount = read(input)?;
+    write(&input.create(id, millis(now)).map_err(reject)?)
+}
+
+/// The account of each record (`null` for local), in order.
+#[wasm_bindgen(js_name = recordAccounts)]
+pub fn record_accounts(records: JsValue, members: JsValue) -> Result<JsValue, JsError> {
+    let records: Vec<Member> = read(records)?;
+    let members: Members = read(members)?;
+    write(&sync::accounts(&records, &members))
+}
+
+#[wasm_bindgen(js_name = moveToAccount)]
+pub fn move_to_account(
+    projects: JsValue,
+    id: &str,
+    account: Option<String>,
+    now: f64,
+) -> Result<JsValue, JsError> {
+    let projects: Vec<Project> = read(projects)?;
+    write(&sync::move_project(&projects, id, account.as_deref(), millis(now)).map_err(reject)?)
 }

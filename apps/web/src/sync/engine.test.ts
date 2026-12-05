@@ -1,0 +1,262 @@
+import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
+import { MemoryStore } from "@web/store/memory";
+import { syncKey } from "@web/store/types";
+import { Sync } from "@web/sync/engine";
+import { type Adapter, type RunInput, type RunOutput, SyncError } from "@web/sync/types";
+import { loadTestDomain } from "@web/testing/domain";
+import { Workspace } from "@web/workspace/workspace";
+
+beforeAll(loadTestDomain);
+
+class FakeAdapter implements Adapter {
+  calls: RunInput[] = [];
+  answer: (input: RunInput) => Promise<RunOutput> | RunOutput = (input) => ({
+    state: { runs: this.calls.length },
+    remote: {},
+    meta: [],
+    done: input.changes.map((change) => change.entry.id),
+    warnings: [],
+  });
+
+  async run(input: RunInput): Promise<RunOutput> {
+    this.calls.push(structuredClone(input));
+    return this.answer(input);
+  }
+}
+
+let store: MemoryStore;
+let workspace: Workspace;
+let adapter: FakeAdapter;
+let caldav: FakeAdapter;
+let sync: Sync;
+let clock: number;
+
+async function account(name = "Server"): Promise<string> {
+  const created = await sync.addAccount(
+    { kind: "taskies", name, url: "https://tasks.example.com", order: 0 },
+    "token"
+  );
+  adapter.calls = [];
+  return created.id;
+}
+
+beforeEach(async () => {
+  store = new MemoryStore();
+  clock = 1_000;
+  let next = 0;
+  workspace = await Workspace.open(
+    store,
+    () => clock++,
+    () => `id-${++next}`
+  );
+  adapter = new FakeAdapter();
+  caldav = new FakeAdapter();
+  sync = await Sync.open(
+    workspace,
+    store,
+    { taskies: adapter, caldav },
+    { now: () => clock, id: () => `acc-${++next}` }
+  );
+});
+
+describe("sync engine", () => {
+  test("records nothing while no account exists", async () => {
+    await workspace.addTask({ title: "Local" });
+    expect((await store.loadDevice()).outbox).toEqual([]);
+  });
+
+  test("pushes a project's records and clears the outbox", async () => {
+    const id = await account();
+    const project = await workspace.addProject({ name: "Work", account: id });
+    const task = await workspace.addTask({ title: "Call", projectId: project.id });
+    await workspace.addTask({ title: "Inbox task" });
+    expect((await store.loadDevice()).outbox.map((entry) => entry.id).sort()).toEqual(
+      [syncKey(id, "projects", project.id), syncKey(id, "tasks", task.id)].sort()
+    );
+
+    await sync.run(id);
+    const [call] = adapter.calls;
+    expect(call?.secret).toBe("token");
+    const pushed = call?.changes.map((change) => change.data?.id).sort();
+    expect(pushed).toEqual([project.id, task.id].sort());
+    // The account id stays on the device.
+    const projectData = call?.changes.find((change) => change.entry.kind === "projects")?.data;
+    expect(projectData && "account" in projectData).toBe(false);
+    expect((await store.loadDevice()).outbox).toEqual([]);
+    expect(sync.getState().status[id]?.status).toBe("synced");
+    expect(sync.account(id)?.state).toEqual({ runs: 1 });
+  });
+
+  test("applies remote changes without the outbox or undo", async () => {
+    const id = await account();
+    const project = await workspace.addProject({ name: "Work", account: id });
+    await sync.run(id);
+    workspace.dismissUndo();
+    adapter.answer = () => ({
+      state: {},
+      remote: {
+        tasks: {
+          put: [
+            {
+              ...workspace.task("none"),
+              id: "remote-1",
+              projectId: project.id,
+              sectionId: null,
+              parentId: null,
+              title: "From the server",
+              notes: "",
+              due: null,
+              start: null,
+              recurrence: null,
+              priority: 4,
+              labels: [],
+              order: 0,
+              completedAt: null,
+              createdAt: 1,
+              updatedAt: 1,
+            } as never,
+          ],
+        },
+        projects: { put: [{ ...project, name: "Renamed", account: undefined }] },
+      },
+      meta: [{ id: syncKey(id, "tasks", "remote-1"), seq: 7 }],
+      done: [],
+      warnings: [],
+    });
+    await sync.run(id);
+    expect(workspace.task("remote-1")?.title).toBe("From the server");
+    expect(workspace.project(project.id)?.account).toBe(id);
+    expect(workspace.getState().undo).toBeNull();
+    const device = await store.loadDevice();
+    expect(device.outbox).toEqual([]);
+    expect(device.meta).toEqual([{ id: syncKey(id, "tasks", "remote-1"), seq: 7 }]);
+  });
+
+  test("keeps entries changed again during a run", async () => {
+    const id = await account();
+    const project = await workspace.addProject({ name: "Work", account: id });
+    let release: () => void = () => undefined;
+    adapter.answer = async (input) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return {
+        state: {},
+        remote: { projects: { put: [{ ...project, name: "Server name" }] } },
+        meta: [],
+        done: input.changes.map((change) => change.entry.id),
+        warnings: [],
+      };
+    };
+    const running = sync.run(id);
+    await Promise.resolve();
+    await workspace.renameProject(project.id, "Edited meanwhile");
+    release();
+    await running;
+    expect(workspace.project(project.id)?.name).toBe("Edited meanwhile");
+    expect((await store.loadDevice()).outbox.map((entry) => entry.record)).toEqual([project.id]);
+  });
+
+  test("one failing account does not block another", async () => {
+    const bad = await account("Bad");
+    const good = await account("Good");
+    adapter.answer = (input) => {
+      if (input.account.id === bad) throw new SyncError("The server cannot be reached.", "offline");
+      return { state: {}, remote: {}, meta: [], done: [], warnings: [] };
+    };
+    await sync.runAll();
+    expect(sync.getState().status[bad]?.status).toBe("offline");
+    expect(sync.getState().status[good]?.status).toBe("synced");
+  });
+
+  test("waits as long as a 429 asks, unless forced", async () => {
+    const id = await account();
+    adapter.answer = () => {
+      throw new SyncError("Too many requests.", "error", 30_000);
+    };
+    await sync.run(id);
+    expect(adapter.calls).toHaveLength(1);
+    await sync.run(id);
+    expect(adapter.calls).toHaveLength(1);
+    clock += 31_000;
+    await sync.run(id);
+    expect(adapter.calls).toHaveLength(2);
+    await sync.run(id, true);
+    expect(adapter.calls).toHaveLength(3);
+  });
+
+  test("a 401 marks the account signed out", async () => {
+    const id = await account();
+    adapter.answer = () => {
+      throw new SyncError("Your session ended. Sign in again.", "signedOut");
+    };
+    await sync.run(id);
+    expect(sync.getState().status[id]).toMatchObject({ status: "signedOut" });
+  });
+
+  test("the home account gets labels and settings without device fields", async () => {
+    const id = await account();
+    await workspace.addLabel("errand");
+    await workspace.setHomeAccount(id);
+    await sync.run(id);
+    const changes = adapter.calls[0]?.changes ?? [];
+    expect(changes.map((change) => change.entry.kind).sort()).toEqual(["labels", "settings"]);
+    const settings = changes.find((change) => change.entry.kind === "settings")?.data;
+    expect(settings && "homeAccount" in settings).toBe(false);
+
+    adapter.answer = () => ({
+      state: {},
+      remote: { settings: { put: [{ id: "settings", order: 0, defaults: { priority: 1 } }] } },
+      meta: [],
+      done: [],
+      warnings: [],
+    });
+    await sync.run(id);
+    expect(workspace.settings()).toMatchObject({ homeAccount: id, defaults: { priority: 1 } });
+  });
+
+  test("moving a project queues it for both accounts", async () => {
+    const first = await account("First");
+    const second = await account("Second");
+    const project = await workspace.addProject({ name: "Work", account: first });
+    const task = await workspace.addTask({ title: "Call", projectId: project.id });
+    await sync.runAll();
+    adapter.calls = [];
+
+    await workspace.moveToAccount(project.id, second);
+    await sync.runAll();
+    const by = (id: string) => adapter.calls.find((call) => call.account.id === id);
+    const removed = by(first)?.changes.map((change) => [change.entry.record, change.data]);
+    expect(removed?.sort()).toEqual(
+      [
+        [project.id, null],
+        [task.id, null],
+      ].sort()
+    );
+    const added = by(second)?.changes.map((change) => change.data?.id);
+    expect(added?.sort()).toEqual([project.id, task.id].sort());
+  });
+
+  test("removing an account keeps or deletes its projects", async () => {
+    const id = await account();
+    const kept = await workspace.addProject({ name: "Kept", account: id });
+    await sync.removeAccount(id, true);
+    expect(workspace.project(kept.id)?.account).toBeUndefined();
+    expect(sync.getState().accounts).toEqual([]);
+    expect(await store.loadDevice()).toEqual({ accounts: [], secrets: [], outbox: [], meta: [] });
+
+    const other = await account("Other");
+    const gone = await workspace.addProject({ name: "Gone", account: other });
+    await workspace.addTask({ title: "Inside", projectId: gone.id });
+    await sync.removeAccount(other, false);
+    expect(workspace.project(gone.id)).toBeUndefined();
+    expect(workspace.getState().tasks).toEqual([]);
+  });
+
+  test("new projects go to the default account", async () => {
+    const id = await account();
+    await workspace.setDefaultAccount(id);
+    expect((await workspace.addProject("Work")).account).toBe(id);
+    expect((await workspace.addProject({ name: "Here", account: "" })).account).toBeUndefined();
+  });
+});

@@ -24,6 +24,11 @@ pub struct Project {
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defaults: Option<TaskDefaults>,
+    /// The sync account the project belongs to (`docs/sync.md`); none for a local project.
+    /// Sub-projects follow their top-level project (`crate::sync::account`).
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// Position in the sidebar, ascending.
     #[serde(default)]
     pub order: f64,
