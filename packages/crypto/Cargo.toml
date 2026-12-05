@@ -1,0 +1,26 @@
+[package]
+name = "taskies-crypto"
+description = "End-to-end encryption for Taskies accounts (docs/e2ee.md): keyring, key wraps, record envelopes, encrypted files and the recovery key. Pure Rust on RustCrypto, randomness passed in, no IO; builds for WebAssembly."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+# TypeScript bindings for the web app (`make contracts`).
+ts = ["dep:ts-rs"]
+
+[dependencies]
+argon2 = { workspace = true, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { workspace = true, features = ["alloc", "zeroize"] }
+data-encoding = { workspace = true, features = ["alloc"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+ts-rs = { workspace = true, optional = true }
+zeroize = { workspace = true, features = ["derive"] }
+
+[lints]
+workspace = true

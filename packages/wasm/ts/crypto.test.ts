@@ -1,0 +1,112 @@
+import { readFile } from "node:fs/promises";
+import { beforeAll, describe, expect, test } from "@rstest/core";
+import {
+  checkKeyring,
+  createKeyring,
+  disableKeyring,
+  isCryptoError,
+  isEnvelope,
+  loadCrypto,
+  openFile,
+  openRecord,
+  passphraseMin,
+  recoverKeyring,
+  rewrapKeyring,
+  sealedSize,
+  sealFile,
+  sealRecord,
+  unlockKeyring,
+  verifyKeyring,
+} from "#ts/crypto";
+
+beforeAll(async () => {
+  const pkg = new URL("../pkg/", import.meta.url);
+  await loadCrypto({
+    module_or_path: await readFile(new URL("taskies_crypto_wasm_bg.wasm", pkg)),
+  });
+});
+
+const PASSPHRASE = "correct horse battery";
+const created = () => createKeyring(PASSPHRASE, 1000);
+
+function thrown(run: () => unknown): unknown {
+  try {
+    run();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("did not throw");
+}
+
+describe("keyring", () => {
+  test("unlocks with the passphrase in any Unicode form and the recovery key", () => {
+    const { keyring, key, recovery } = createKeyring("passphrase ça va bien", 1000);
+    checkKeyring(keyring);
+    expect(keyring.enabled).toBe(true);
+    expect(keyring.passphrase?.kdf).toMatchObject({ alg: "argon2id", m: 65536, t: 10, p: 1 });
+    // "ç" typed as "c" plus a combining cedilla.
+    expect(unlockKeyring(keyring, "passphrase ça va bien")).toBe(key);
+    expect(recoverKeyring(keyring, recovery.toLowerCase())).toBe(key);
+    expect(recovery.split("-")).toHaveLength(11);
+  });
+
+  test("names its failures", () => {
+    const { keyring, recovery } = created();
+    expect(
+      isCryptoError(
+        thrown(() => unlockKeyring(keyring, "wrong passphrase!")),
+        "WrongPassphrase"
+      )
+    ).toBe(true);
+    const typo = `${recovery.slice(0, -1)}${recovery.endsWith("A") ? "B" : "A"}`;
+    expect(
+      isCryptoError(
+        thrown(() => recoverKeyring(keyring, typo)),
+        "RecoveryTypo"
+      )
+    ).toBe(true);
+    const weak = thrown(() => createKeyring("short", 1));
+    expect(isCryptoError(weak, "WeakPassphrase")).toBe(true);
+    expect((weak as Error).message).toBe(
+      `The passphrase must have at least ${passphraseMin()} characters.`
+    );
+  });
+
+  test("rewraps and disables with the key", () => {
+    const { keyring, key } = created();
+    const next = rewrapKeyring(keyring, key, "another long passphrase", 2000);
+    expect(unlockKeyring(next, "another long passphrase")).toBe(key);
+    const off = disableKeyring(next, key, 3000);
+    expect(off.enabled).toBe(false);
+    expect(off.passphrase).toBeUndefined();
+    expect(verifyKeyring(off, key)).toBe(true);
+    expect(verifyKeyring({ ...off, updatedAt: 3001 }, key)).toBe(false);
+  });
+});
+
+describe("records and files", () => {
+  test("round trip and stay bound to their record", () => {
+    const { keyring, key } = created();
+    const task = { id: "t1", title: "Pay rent" };
+    const envelope = sealRecord(key, keyring.kid, "tasks", "t1", task);
+    expect(isEnvelope(envelope)).toBe(true);
+    expect(isEnvelope(task)).toBe(false);
+    expect(JSON.stringify(envelope)).not.toContain("Pay rent");
+    expect(openRecord(key, keyring.kid, "tasks", "t1", envelope)).toEqual(task);
+    expect(
+      isCryptoError(
+        thrown(() => openRecord(key, keyring.kid, "tasks", "t2", envelope)),
+        "Damaged"
+      )
+    ).toBe(true);
+  });
+
+  test("files are 44 bytes larger once encrypted", () => {
+    const { keyring, key } = created();
+    const bytes = new TextEncoder().encode("hello");
+    const sealed = sealFile(key, keyring.kid, "a1", bytes);
+    expect(sealed.length).toBe(sealedSize(bytes.length));
+    expect(sealedSize(5)).toBe(49);
+    expect(openFile(key, keyring.kid, "a1", sealed)).toEqual(bytes);
+  });
+});

@@ -20,9 +20,14 @@ use uuid::Uuid;
 
 use crate::domains::mcp::specs::{Tool, tools};
 use crate::domains::mcp::{args, view};
-use crate::domains::sync::{Change, Kind, Record, SyncService};
+use crate::domains::sync::{Change, Kind, Record, SyncService, keyring_enabled};
 use crate::ports::clock::{Clock as Now, IdSource};
 use crate::shared::errors::{DomainError, DomainResult};
+
+/// What every tool answers for a user with end-to-end encryption on (`docs/e2ee.md`).
+pub const ENCRYPTED: &str = "Your data is end-to-end encrypted, so the server cannot read it. Use Taskies on your device instead.";
+/// Rule code of [`ENCRYPTED`].
+pub const ENCRYPTED_CODE: &str = "END_TO_END_ENCRYPTED";
 
 /// Most tasks a search returns when the caller gives no limit.
 const DEFAULT_LIMIT: usize = 50;
@@ -223,8 +228,17 @@ impl McpService {
         })
     }
 
+    /// The user's records. Fails with [`ENCRYPTED`] when end-to-end encryption is on: the
+    /// records are ciphertext, and a tool must never write plaintext next to them.
     async fn load(&self, user: Uuid) -> DomainResult<Data> {
-        Ok(Data::parse(self.sync.load(user).await?))
+        let records = self.sync.load(user).await?;
+        if records
+            .iter()
+            .any(|record| record.kind == Kind::Keyring && keyring_enabled(record.data.as_ref()))
+        {
+            return Err(DomainError::business_rule(ENCRYPTED, ENCRYPTED_CODE));
+        }
+        Ok(Data::parse(records))
     }
 
     async fn save(&self, user: Uuid, changes: Vec<Change>) -> DomainResult<()> {
