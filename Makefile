@@ -100,11 +100,11 @@ wasm:
 NATIVE := apps/native/src-tauri
 
 native: wasm
-	pnpm --filter @taskies/web build
+	TASKIES_NATIVE=1 pnpm --filter @taskies/web build
 	pnpm --filter @taskies/native tauri build
 
 android: wasm
-	pnpm --filter @taskies/web build
+	TASKIES_NATIVE=1 pnpm --filter @taskies/web build
 	pnpm --filter @taskies/native tauri android build --debug --apk --target aarch64
 
 native-check:
@@ -140,6 +140,7 @@ lint:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --all-features -- -D warnings
 	bash scripts/lint-rust-imports.sh
+	pnpm egress
 	pnpm check:all
 	pnpm check:markdown
 
