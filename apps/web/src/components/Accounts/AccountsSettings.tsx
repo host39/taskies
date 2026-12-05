@@ -1,5 +1,6 @@
 import type { Account, AccountKind } from "@taskies/wasm";
 import { AddAccount } from "@web/components/Accounts/AddAccount";
+import { Encryption } from "@web/components/Accounts/Encryption";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { useUi } from "@web/components/Shell/ui";
@@ -200,6 +201,7 @@ function AccountRow({ account, status }: { account: Account; status?: AccountSta
           )}
         </div>
       )}
+      {account.kind === "taskies" && <Encryption account={account} />}
       <RemoveDialog
         open={mode === "remove"}
         account={account}

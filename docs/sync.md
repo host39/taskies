@@ -35,7 +35,7 @@ Membership:
 The web app wraps its store so every local write also records the changed record in an **outbox** (`kind`, `id`), in the same IndexedDB transaction. A sync run, per account and independently of other accounts:
 
 1. Collect the outbox entries that belong to the account.
-2. Call the adapter with them and the account's `state`. The adapter pushes, pulls, and returns remote changes plus the new `state`.
+2. Call the adapter with them and the account's `state`. The adapter pushes, pulls, and returns remote changes plus the new `state`. (A Taskies adapter whose account is not encrypted pulls before it pushes, see [e2ee.md](./e2ee.md#client-rules).)
 3. Apply remote changes to the store without adding them to the outbox and without an undo entry, and update the workspace in memory.
 4. Clear the outbox entries that the adapter confirmed. Entries changed again during the run stay.
 
@@ -74,7 +74,8 @@ Request:
 
 Rules, applied in one transaction per request:
 
-- `kind` must be one of `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`, `timeEntries`, `attachments`. `id` is 1 to 200 characters and equals `data.id`. `data` is at most 256 KiB. Kinds with a domain type (`Project`, `Section`, `Label`, `Task`, `SavedFilter`, `TimeEntry`, `Attachment`) must deserialize into it, and attachments must pass `attachment::check` (see [Attachments](#attachments)); `views` and `settings` must be JSON objects. A change that fails is rejected with a reason; the others still apply.
+- `kind` must be one of `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`, `timeEntries`, `attachments`, `keyring`. `id` is 1 to 200 characters and equals `data.id`. `data` is at most 256 KiB. Kinds with a domain type (`Project`, `Section`, `Label`, `Task`, `SavedFilter`, `TimeEntry`, `Attachment`) must deserialize into it, and attachments must pass `attachment::check` (see [Attachments](#attachments)); `views` and `settings` must be JSON objects. A change that fails is rejected with a reason; the others still apply.
+- **End-to-end encryption** ([e2ee.md](./e2ee.md)). `keyring` (id `keyring`) holds the account's wrapped keys and gets structural checks only; it cannot be deleted. Content whose `data` is an envelope (`{ "e2ee": 1, ... }`) skips the domain checks and the `data.id` rule. While the keyring says `enabled: true`, plaintext content is rejected as `invalid`; without a keyring or with `enabled: false`, envelopes are. A keyring pushed in a request is applied before the other changes of that request.
 - **Conflicts.** When `base` equals the stored `seq`, or the record does not exist, the change is accepted. Otherwise someone else wrote the record since this device saw it: the change with the later `updatedAt` wins, and on a tie the server's copy wins. A losing push is answered in `rejected` with the server's copy, which the device then stores.
 - An accepted change gets a new `seq`.
 
@@ -104,6 +105,10 @@ Errors use the API's error envelope: `400` for a malformed body, `401` without a
 | `DELETE /api/v1/records` | Delete all of the caller's records (with `{ "confirm": true }`), used when an account is reset |
 | `PUT`, `GET`, `DELETE /api/v1/attachments/{id}` | Attachment files ([Attachments](#attachments)) |
 
+### End-to-End Encryption
+
+Optional per Taskies account: the devices encrypt every record and file, and the server stores ciphertext. Format, keys, switching rules and limits: [e2ee.md](./e2ee.md).
+
 ### MCP
 
 The server also exposes the records to AI clients as MCP tools at `POST /api/mcp` ([mcp.md](./mcp.md)). The tools write through the same path as `POST /api/v1/sync`, so every change gets a `seq` and reaches the devices.
@@ -124,13 +129,13 @@ The rules (`taskies-domain`, `attachment`) clean names and types, cap the size a
 
 On the device the bytes live in a `blobs` store keyed by attachment id, outside the record kinds: they are not in snapshots, the outbox or undo. Deleting an attachment (or its task) keeps the bytes until the next start, so undo brings the file back; `Workspace.open` drops blobs without a record.
 
-With a Taskies account the engine uploads a file after its record synced (no outbox entry left) and marks it in the device `meta` store as `account|blobs|id`, so each file goes up once per account. A file not on the device (attached on another one) is downloaded when the task panel shows it or the user saves it. Refused uploads (too large, quota) show as a warning on the account; sign-outs and lost connections fail the run as usual. CalDAV has no attachments: a CalDAV account's attachment records and files stay on the device, and the task panel says so. With end-to-end encryption (A4), the bytes will be encrypted on the device before the upload.
+With a Taskies account the engine uploads a file after its record synced (no outbox entry left) and marks it in the device `meta` store as `account|blobs|id`, so each file goes up once per account. A file not on the device (attached on another one) is downloaded when the task panel shows it or the user saves it. Refused uploads (too large, quota) show as a warning on the account; sign-outs and lost connections fail the run as usual. CalDAV has no attachments: a CalDAV account's attachment records and files stay on the device, and the task panel says so. With end-to-end encryption the bytes are encrypted on the device before the upload, and the server checks only their size ([e2ee.md](./e2ee.md#attachments)).
 
 Routes, behind the rsauth guard and scoped to the caller:
 
 | Route | Does |
 | --- | --- |
-| `PUT /api/v1/attachments/{id}` | Stores the raw body for a live record of the caller. Its size and SHA-256 must match the record (and `X-Content-SHA256` when sent): `400 CHECKSUM_MISMATCH`, `404` without a record, `413 ATTACHMENT_TOO_LARGE` over 25 MiB, `507 QUOTA_EXCEEDED` past `ATTACHMENTS_QUOTA_MB` |
+| `PUT /api/v1/attachments/{id}` | Stores the raw body for a live record of the caller. Its size and SHA-256 must match the record (an encrypted record names only the size), and `X-Content-SHA256` when sent: `400 CHECKSUM_MISMATCH`, `404` without a record, `413 ATTACHMENT_TOO_LARGE` over 25 MiB, `507 QUOTA_EXCEEDED` past `ATTACHMENTS_QUOTA_MB` |
 | `GET /api/v1/attachments/{id}` | Streams the file with `Content-Disposition: attachment` and a safe file name, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`. Types a browser would run (HTML, SVG, XML, scripts) go out as `application/octet-stream`. `404` while the record is deleted or the file is not uploaded |
 | `DELETE /api/v1/attachments/{id}` | Deletes the caller's file (`204`, or `404`) |
 
@@ -188,4 +193,4 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 
 ## Not Yet
 
-End-to-end encryption (A4), EteSync, DecSync, WebDAV, DAVx⁵, and OIDC sign-in are later steps. For attachments: S3-compatible storage, chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.
+EteSync, DecSync, WebDAV, DAVx⁵, and OIDC sign-in are later steps. For attachments: S3-compatible storage, chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.

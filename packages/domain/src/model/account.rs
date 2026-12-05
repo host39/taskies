@@ -17,10 +17,9 @@ pub enum AccountKind {
 /// A sync backend the user connected on this device. Accounts never leave the device: they
 /// are not synced and backups leave them out. Credentials live apart, in the secret store.
 ///
-/// Room for later: a Taskies account may get an `encrypted` flag (end-to-end encryption of
-/// the records the API stores). It is mutually exclusive with CalDAV, whose other clients
-/// could not decrypt the data, so it will only exist on `AccountKind::Taskies`, and moving a
-/// project between an encrypted account and a CalDAV account stays possible both ways.
+/// End-to-end encryption (`docs/e2ee.md`) lives in a Taskies account's `state` (its keyring),
+/// with the cached key in the secret store. It is mutually exclusive with CalDAV, whose other
+/// clients could not decrypt the data.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]

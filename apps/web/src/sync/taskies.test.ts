@@ -1,11 +1,25 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import type { Account } from "@taskies/wasm";
+import {
+  type CreatedKeyring,
+  createKeyring,
+  type Envelope,
+  isEnvelope,
+  openRecord,
+  sealRecord,
+} from "@taskies/wasm/crypto";
 import { emptySnapshot, syncKey } from "@web/store/types";
 import { same, TaskiesAdapter } from "@web/sync/taskies";
 import { type Outgoing, type RunInput, SyncError } from "@web/sync/types";
-import { loadTestDomain } from "@web/testing/domain";
+import { loadTestCrypto, loadTestDomain } from "@web/testing/domain";
 
-beforeAll(loadTestDomain);
+let ring: CreatedKeyring;
+
+beforeAll(async () => {
+  await loadTestDomain();
+  await loadTestCrypto();
+  ring = createKeyring("correct horse battery", 100);
+});
 
 const ACCOUNT: Account = {
   id: "a1",
@@ -65,6 +79,7 @@ function input(changes: Outgoing[], meta: [string, number][] = []): RunInput {
 describe("Taskies adapter", () => {
   test("pushes with base seqs and stores accepted seqs", async () => {
     const { calls, adapter } = server(
+      sync(),
       sync({ cursor: 41, accepted: [{ kind: "tasks", id: "t1", seq: 41 }] })
     );
     const output = await adapter.run(
@@ -75,7 +90,9 @@ describe("Taskies adapter", () => {
     );
     expect(calls[0]?.url).toBe("https://tasks.example.com/api/v1/sync");
     expect(new Headers(calls[0]?.init.headers).get("authorization")).toBe("Bearer tok");
-    expect(calls[0]?.body).toEqual({
+    // It pulls first: encryption may have been turned on since the last run.
+    expect(calls[0]?.body).toEqual({ cursor: 40 });
+    expect(calls[1]?.body).toEqual({
       cursor: 40,
       push: [
         {
@@ -96,6 +113,7 @@ describe("Taskies adapter", () => {
   test("a conflict stores the server's copy; an invalid change is dropped with a warning", async () => {
     const current = { id: "t1", title: "Theirs", updatedAt: 20 };
     const { adapter } = server(
+      sync(),
       sync({
         rejected: [
           {
@@ -122,6 +140,7 @@ describe("Taskies adapter", () => {
   test("pages while more is true; its own accepted records come back as no-ops", async () => {
     const mine = { id: "t1", title: "Mine", updatedAt: 9 };
     const { calls, adapter } = server(
+      sync(),
       sync({
         cursor: 45,
         accepted: [{ kind: "tasks", id: "t1", seq: 50 }],
@@ -145,8 +164,8 @@ describe("Taskies adapter", () => {
       })
     );
     const output = await adapter.run(input([change("tasks", "t1", mine)]));
-    expect(calls).toHaveLength(2);
-    expect(calls[1]?.body).toEqual({ cursor: 45 });
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.body).toEqual({ cursor: 45 });
     expect(output.state).toEqual({ cursor: 50 });
     expect(output.remote.projects?.put?.map((row) => row.id)).toEqual(["p1"]);
     expect(output.remote.tasks).toEqual({ delete: ["t2"] });
@@ -157,9 +176,9 @@ describe("Taskies adapter", () => {
     const changes = Array.from({ length: 501 }, (_, index) =>
       change("tasks", `t${index}`, { title: "x" })
     );
-    const { calls, adapter } = server(sync(), sync());
+    const { calls, adapter } = server(sync(), sync(), sync());
     await adapter.run(input(changes));
-    expect(calls.map((call) => call.body.push?.length)).toEqual([500, 1]);
+    expect(calls.map((call) => call.body.push?.length)).toEqual([undefined, 500, 1]);
   });
 
   test("a 401 signs the account out", async () => {
@@ -193,5 +212,183 @@ describe("Taskies adapter", () => {
     expect(same({ a: 1, b: [1, { c: 2 }] }, { b: [1, { c: 2 }], a: 1 })).toBe(true);
     expect(same({ a: 1 }, { a: 2 })).toBe(false);
     expect(same([1], { 0: 1 })).toBe(false);
+  });
+});
+
+describe("Taskies adapter with end-to-end encryption", () => {
+  const key = () => ({ kid: ring.keyring.kid, key: ring.key });
+  const on = (extra: object = {}): Account => ({
+    ...ACCOUNT,
+    state: { cursor: 40, keyring: ring.keyring, keyringSeq: 30, ...extra },
+  });
+  const sealed = (kind: string, id: string, data: object): Envelope =>
+    sealRecord(ring.key, ring.keyring.kid, kind, id, { id, ...data });
+
+  test("a device without the key is locked: it only looks for a newer keyring", async () => {
+    const { calls, adapter } = server(sync({ cursor: 44 }));
+    const output = await adapter.run({
+      ...input([change("tasks", "t1", { title: "Secret" })]),
+      account: on(),
+    });
+    expect(calls.map((call) => call.body)).toEqual([{ cursor: 40 }]);
+    expect(output.locked).toBe(true);
+    expect(output.done).toEqual([]);
+    expect(output.remote).toEqual({});
+    expect(output.state).toMatchObject({ cursor: 40 });
+  });
+
+  test("pushes the pending keyring first and encrypts records bound to their id", async () => {
+    const { calls, adapter } = server(
+      sync({
+        cursor: 42,
+        accepted: [
+          { kind: "keyring", id: "keyring", seq: 41 },
+          { kind: "tasks", id: "t1", seq: 42 },
+        ],
+      })
+    );
+    const output = await adapter.run({
+      ...input([change("tasks", "t1", { title: "Secret", updatedAt: 9 })]),
+      account: on({ pending: true }),
+      key: key(),
+    });
+    const push = calls[0]?.body.push as { kind: string; data: unknown }[];
+    expect(push.map((change) => change.kind)).toEqual(["keyring", "tasks"]);
+    expect(JSON.stringify(push)).not.toContain("Secret");
+    const envelope = push[1]?.data as Envelope;
+    expect(isEnvelope(envelope)).toBe(true);
+    expect(openRecord(ring.key, ring.keyring.kid, "tasks", "t1", envelope)).toEqual({
+      id: "t1",
+      title: "Secret",
+      updatedAt: 9,
+    });
+    expect(output.state).toMatchObject({ cursor: 42, keyringSeq: 41 });
+    expect((output.state as { pending?: boolean }).pending).toBeUndefined();
+    expect(output.done).toEqual([syncKey("a1", "tasks", "t1")]);
+  });
+
+  test("decrypts pulled records and ignores plaintext newer than the keyring", async () => {
+    const { adapter } = server(
+      sync({
+        cursor: 45,
+        pull: [
+          {
+            kind: "tasks",
+            id: "t1",
+            data: sealed("tasks", "t1", { title: "Mine" }),
+            seq: 43,
+            updatedAt: 1,
+          },
+          { kind: "tasks", id: "t2", data: { id: "t2", title: "Injected" }, seq: 44, updatedAt: 1 },
+          // A ciphertext moved to another record fails to open.
+          {
+            kind: "tasks",
+            id: "t3",
+            data: sealed("tasks", "t1", { title: "Moved" }),
+            seq: 45,
+            updatedAt: 1,
+          },
+        ],
+      })
+    );
+    const output = await adapter.run({ ...input([]), account: on(), key: key() });
+    expect(output.remote.tasks?.put).toEqual([{ id: "t1", title: "Mine" }]);
+    expect(output.warnings.join(" ")).toContain("unencrypted tasks record was ignored");
+    expect(output.warnings.join(" ")).toContain("could not be decrypted");
+    expect(output.state).toMatchObject({ cursor: 45 });
+  });
+
+  test("pulls before a plaintext push and encrypts when encryption was turned on", async () => {
+    const { calls, adapter } = server(
+      sync({
+        cursor: 41,
+        pull: [{ kind: "keyring", id: "keyring", data: ring.keyring, seq: 41, updatedAt: 1 }],
+      }),
+      sync({ cursor: 42, accepted: [{ kind: "tasks", id: "t1", seq: 42 }] })
+    );
+    const output = await adapter.run({
+      ...input([change("tasks", "t1", { title: "Secret" })]),
+      key: key(),
+    });
+    expect(calls[0]?.body).toEqual({ cursor: 40 });
+    expect(JSON.stringify(calls[1]?.body)).not.toContain("Secret");
+    expect(output.done).toEqual([syncKey("a1", "tasks", "t1")]);
+  });
+
+  test("without the key a device that learns of encryption sends nothing", async () => {
+    const { calls, adapter } = server(
+      sync({
+        cursor: 41,
+        pull: [{ kind: "keyring", id: "keyring", data: ring.keyring, seq: 41, updatedAt: 1 }],
+      })
+    );
+    const output = await adapter.run(input([change("tasks", "t1", { title: "Secret" })]));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body.push).toBeUndefined();
+    expect(output.locked).toBe(true);
+    expect(output.done).toEqual([]);
+  });
+
+  test("a keyring that turns up after its records: finds it, then stops before the first", async () => {
+    const { calls, adapter } = server(
+      sync({
+        cursor: 2,
+        more: true,
+        pull: [
+          { kind: "labels", id: "l1", data: { id: "l1", name: "Old" }, seq: 1, updatedAt: 1 },
+          {
+            kind: "tasks",
+            id: "t1",
+            data: sealed("tasks", "t1", { title: "A" }),
+            seq: 2,
+            updatedAt: 1,
+          },
+        ],
+      }),
+      sync({
+        cursor: 3,
+        pull: [{ kind: "keyring", id: "keyring", data: ring.keyring, seq: 3, updatedAt: 1 }],
+      }),
+      sync({
+        cursor: 3,
+        pull: [
+          {
+            kind: "tasks",
+            id: "t1",
+            data: sealed("tasks", "t1", { title: "A" }),
+            seq: 2,
+            updatedAt: 1,
+          },
+          { kind: "keyring", id: "keyring", data: ring.keyring, seq: 3, updatedAt: 1 },
+        ],
+      })
+    );
+    const output = await adapter.run({
+      ...input([]),
+      account: { ...ACCOUNT, state: { cursor: 0 } },
+    });
+    expect(calls.map((call) => call.body.cursor)).toEqual([0, 1, 1]);
+    expect(output.locked).toBe(true);
+    expect(output.remote.labels?.put).toEqual([{ id: "l1", name: "Old" }]);
+    expect(output.remote.tasks).toBeUndefined();
+    expect(output.state).toMatchObject({ cursor: 1, keyringSeq: 3 });
+  });
+
+  test("changes refused in the old form go out again once the keyring changed", async () => {
+    const { adapter } = server(
+      sync(),
+      sync({
+        cursor: 50,
+        rejected: [{ kind: "labels", id: "l1", reason: "invalid", message: "encryption is on" }],
+        pull: [{ kind: "keyring", id: "keyring", data: ring.keyring, seq: 50, updatedAt: 1 }],
+      })
+    );
+    const output = await adapter.run({
+      ...input([change("labels", "l1", { name: "Plain" })]),
+      key: key(),
+    });
+    expect(output.done).toEqual([]);
+    expect(output.warnings).toEqual([]);
+    expect(output.state).toMatchObject({ keyring: ring.keyring, keyringSeq: 50 });
   });
 });

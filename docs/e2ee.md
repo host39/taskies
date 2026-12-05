@@ -36,7 +36,7 @@ The DEK is wrapped (encrypted) with XChaCha20-Poly1305 under the passphrase key 
 
 ### Argon2id Parameters
 
-Defaults: **m = 64 MiB (65536 KiB), t = 3, p = 1**, 32-byte output. That is above OWASP's minimum configurations for Argon2id (19 MiB with t = 2, or 46 MiB with t = 1) and uses the memory of RFC 9106's second recommended option; p is 1 because WebAssembly in the browser has one thread. It takes about 0.5 s natively and roughly 1 s in the browser on a recent laptop (phones are slower). The parameters are stored with the wrap, so they can grow later without breaking old keyrings. A device refuses parameters outside m 19 MiB to 256 MiB, t 1 to 10, p 1 to 4, so a server cannot make a device hang with huge values.
+Defaults: **m = 64 MiB (65536 KiB), t = 10, p = 1**, 32-byte output. That is well above OWASP's minimum configurations for Argon2id (19 MiB with t = 2, or 46 MiB with t = 1) and uses the memory of RFC 9106's second recommended option; p is 1 because WebAssembly in the browser has one thread. The release WebAssembly build takes about 0.6 s per unlock in V8 on a current x86 machine, so roughly 1 s in a laptop browser and 2 to 3 s on a phone; t is what was raised to get there, as 64 MiB is as much memory as phones handle well. The parameters are stored with the wrap, so they can grow later without breaking old keyrings. A device refuses parameters outside m 19 MiB to 256 MiB, t 1 to 32, p 1 to 4, so a server cannot make a device hang or run out of memory with huge values.
 
 The passphrase must have at least 12 characters. It protects the DEK against offline guessing by anyone who has the server's data, so the settings page asks for a long one and suggests a password manager.
 
@@ -59,7 +59,7 @@ One record of kind `keyring`, id `keyring`, synced like the others but not encry
   "enabled": true,
   "kid": "3q2-7wAAAAAAAAAAAAAAAA",
   "passphrase": {
-    "kdf": { "alg": "argon2id", "m": 65536, "t": 3, "p": 1, "salt": "..." },
+    "kdf": { "alg": "argon2id", "m": 65536, "t": 10, "p": 1, "salt": "..." },
     "nonce": "...",
     "ct": "..."
   },
@@ -119,9 +119,11 @@ The file is encrypted before upload as `TKE1` (4 bytes), a random 24-byte nonce,
 ## Client Rules
 
 - The keyring is not a store kind: the Taskies adapter keeps the last keyring it saw in the account's `state` (`keyring`, `keyringSeq`), with `cursor`.
-- The DEK and its `kid` are cached in the `secrets` store under `e2ee:<account id>` after unlock, next to the session token, and are removed with the account. Signing out keeps them, as signing in again needs no passphrase.
-- Push: with the keyring enabled, the adapter encrypts every outgoing record. A device whose keyring is enabled but which has no DEK for its `kid` is **locked**: it pushes and pulls nothing and shows "Locked: enter your encryption passphrase". It never pushes plaintext.
-- Pull: records are decrypted before they reach the store. The adapter applies a pulled keyring before the records of the same page. When it meets a record it cannot decrypt because the keyring changed to a key the device lacks, it stops right before that record (the cursor stays there) and locks. A record that fails to decrypt with the right key (damaged or changed on the server) is skipped with a warning. While the keyring is enabled, a plaintext record newer than the keyring is ignored with a warning, since an honest server would have refused it.
+- The DEK and its `kid` are cached in the `secrets` store under `e2ee:` plus the account id after unlock, next to the session token, and are removed with the account. Signing out keeps them, as signing in again needs no passphrase.
+- Pull first: while the keyring it knows is off, a run with changes to push pulls before it pushes, so a device learns that another one turned encryption on before it sends anything readable (the server would refuse such a push, but would have seen it). A pulled change that the push then replaces is dropped, so the newer local edit stays.
+- Push: with the keyring enabled, the adapter encrypts every outgoing record. A device whose keyring is enabled but which has no DEK for its `kid` is **locked**: it pushes nothing, stores nothing it pulls, and shows "Locked: enter your encryption passphrase". It never pushes plaintext. It only reads ahead for a newer keyring, so it follows when encryption is turned off on another device.
+- Turning encryption on starts with a sync and is refused when the account already has an enabled keyring, so a device that missed it cannot replace the key and strand what was encrypted.
+- Pull: records are decrypted before they reach the store. The adapter applies a pulled keyring before the records of the same page. When it meets a record it cannot decrypt because the keyring changed to a key the device lacks, it stops right before that record (the cursor stays there) and locks. An encrypted record can come before its keyring (a rewrapped keyring gets a newer `seq` than the records): a device that has not seen a keyring yet then reads ahead, without storing anything, until it finds the keyring. A record that fails to decrypt with the right key (damaged or changed on the server) is skipped with a warning. While the keyring is enabled, a plaintext record newer than the keyring is ignored with a warning, since an honest server would have refused it.
 - A change the server refused as `invalid` in a run that also brought a new keyring stays in the outbox and goes out again, in the new form, on the next run.
 - Attachments: files are encrypted right before upload and decrypted right after download.
 
@@ -133,7 +135,7 @@ From the issue #5 decision: E2EE and third-party sync are mutually exclusive.
   1. The user picks a passphrase (twice).
   2. The device makes the DEK, `kid`, both wraps and the seal, and shows the recovery key once. The user must tick "I saved my recovery key" (and may copy or download it) before going on. Nothing is stored or sent before that.
   3. The device stores the DEK, pushes the keyring, and rewrites every record of the account: it reads every live record on the server from the start and pushes each one back encrypted (local changes still waiting go out encrypted as well), then re-uploads attachment files encrypted.
-- **Adding a CalDAV account** is refused while any Taskies account on the device has E2EE on: "End-to-end encryption is on for <account>. CalDAV apps cannot read encrypted data: turn encryption off for that account first (Settings, Accounts)."
+- **Adding a CalDAV account** is refused while any Taskies account on the device has E2EE on: "End-to-end encryption is on for (account name). CalDAV apps cannot read encrypted data: turn encryption off for that account first (Settings, Accounts)."
 - **Turning E2EE off** needs a typed confirmation (the account name) in a dialog that says every record will be stored readable on the server again. The device must be unlocked; it pushes the keyring with `enabled: false` (sealed with the DEK), rewrites every record and file in plaintext, and keeps the DEK so it can still read stragglers.
 - **Changing the passphrase**: unlock state required; rewrap the DEK under the new passphrase, keep the recovery wrap, push the keyring. The data is not re-encrypted. If the old passphrase may be known to someone who also has the server's data, turn E2EE off and on again to get a new DEK.
 - **Recovery**: in the unlock dialog, "Use recovery key" takes the recovery key and a new passphrase, unwraps the DEK with the recovery key, and rewraps it under the new passphrase.
@@ -156,6 +158,7 @@ A rewrite takes as many sync requests as there are records divided by 500, plus 
 - **Rollback and deletion.** A malicious server can serve an older version of a record, hide a record, or mark it deleted. E2EE protects what records say, not which version a device gets.
 - **Old app versions.** A version of the app from before E2EE would store envelopes as broken records. The server's rejection of plaintext keeps such a device from leaking data, but users should update every device before turning E2EE on.
 - **Metadata.** See [What the Server Sees](#what-the-server-sees).
+- **Off, on and off again while a device was away.** A device that holds the key of an enabled keyring refuses a keyring that turns encryption off under another key id, since only that could be a server's downgrade. After such a sequence it stops with an error; removing the account on that device and adding it again fixes it.
 - **No key rotation without a rewrite.** Turning E2EE off and on again is the way to get a new DEK.
 
 ## Code Map

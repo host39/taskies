@@ -1,12 +1,13 @@
 // The accounts section and the sidebar's account groups render with a sync engine.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
+import { createKeyring } from "@taskies/wasm/crypto";
 import { AppRouter } from "@web/routes";
 import { MemoryStore } from "@web/store/memory";
 import { Sync } from "@web/sync/engine";
 import { SyncContext } from "@web/sync/hooks";
 import { SyncError } from "@web/sync/types";
-import { loadTestDomain } from "@web/testing/domain";
+import { loadTestCrypto, loadTestDomain } from "@web/testing/domain";
 import { WorkspaceContext } from "@web/workspace/hooks";
 import { Workspace } from "@web/workspace/workspace";
 import { renderToString } from "react-dom/server";
@@ -14,6 +15,8 @@ import { MemoryRouter } from "react-router-dom";
 
 let workspace: Workspace;
 let sync: Sync | null = null;
+let locked: Sync | null = null;
+let lockedSpace: Workspace;
 
 beforeAll(async () => {
   await loadTestDomain();
@@ -31,13 +34,35 @@ beforeAll(async () => {
     "token"
   );
   await workspace.addProject({ name: "Reports", account: account.id });
+
+  // A second device whose account turned encryption on elsewhere: locked here.
+  await loadTestCrypto();
+  const other = new MemoryStore();
+  lockedSpace = await Workspace.open(other);
+  const keyring = createKeyring("correct horse battery", 1).keyring;
+  locked = await Sync.open(lockedSpace, other, {
+    taskies: {
+      run: async () => ({
+        state: { cursor: 3, keyring, keyringSeq: 3 },
+        remote: {},
+        meta: [],
+        done: [],
+        warnings: [],
+        locked: true,
+      }),
+    },
+  });
+  await locked.addAccount(
+    { kind: "taskies", name: "Private server", url: "https://tasks.example.com", order: 0 },
+    "token"
+  );
 });
 
-function render(path: string, withSync = true): string {
+function render(path: string, withSync = true, engine = sync, space = workspace): string {
   return renderToString(
     <MemoryRouter initialEntries={[path]}>
-      <WorkspaceContext.Provider value={workspace}>
-        <SyncContext.Provider value={withSync ? sync : null}>
+      <WorkspaceContext.Provider value={space}>
+        <SyncContext.Provider value={withSync ? engine : null}>
           <AppRouter notices={{ memory: false, persistence: "persisted" }} />
         </SyncContext.Provider>
       </WorkspaceContext.Provider>
@@ -70,6 +95,23 @@ describe("accounts", () => {
     expect(heading).toBeLessThan(synced);
     expect(html).toContain('data-status="offline"');
     expect(html).toContain("Offline. Sync now");
+  });
+
+  test("each Taskies account has an encryption section", () => {
+    const html = render("/settings");
+    expect(html).toContain("End-to-end encryption");
+    expect(html).toContain(">Turn on<");
+    expect(html).not.toContain("Change passphrase");
+  });
+
+  test("a locked account offers to unlock and shows nothing secret", () => {
+    const html = render("/settings", true, locked, lockedSpace);
+    expect(html).toContain("Private server");
+    expect(html).toContain("On, locked on this device");
+    expect(html).toContain("Locked: enter your encryption passphrase.");
+    expect(html).toContain("Unlock");
+    expect(html).not.toContain(">Turn off<");
+    expect(html).not.toContain(">Turn on<");
   });
 
   test("without a sync engine the section offers nothing to add", () => {

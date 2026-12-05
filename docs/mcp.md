@@ -83,4 +83,4 @@ Rules the tools follow:
 
 ## Not Yet
 
-Sections, projects and labels cannot be created or changed, and reminders, time entries and saved filters have no tools. Resources (today, upcoming), scopes (read-only tokens), a confirmation setting for deletes and an action log from the issue are still open. Servers that have E2EE turned on cannot be read by this endpoint, by design.
+Sections, projects and labels cannot be created or changed, and reminders, time entries and saved filters have no tools. Resources (today, upcoming), scopes (read-only tokens), a confirmation setting for deletes and an action log from the issue are still open. Accounts with end-to-end encryption on ([e2ee.md](./e2ee.md)) cannot be read by this endpoint, by design: every tool answers "Your data is end-to-end encrypted, so the server cannot read it."

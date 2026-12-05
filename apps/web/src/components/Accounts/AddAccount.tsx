@@ -100,6 +100,18 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
     if (saved) onDone();
   };
 
+  const blocked = kind === "caldav" ? sync?.caldavBlocked() : undefined;
+  if (blocked) {
+    return (
+      <div className="settings-card space-y-2 text-sm" role="alert">
+        <p>{blocked}</p>
+        <button type="button" className="secondary-button" onClick={onDone} data-autofocus>
+          Close
+        </button>
+      </div>
+    );
+  }
+
   if (step === "signIn") {
     return (
       <div className="settings-card">
