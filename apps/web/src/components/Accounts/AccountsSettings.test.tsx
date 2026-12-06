@@ -117,6 +117,59 @@ describe("accounts", () => {
     expect(html).not.toContain(">Turn on<");
   });
 
+  test("an unlocked account lists its key vault's slots", async () => {
+    const store = new MemoryStore();
+    const space = await Workspace.open(store);
+    // The data key this device cached after unlocking (`e2ee:` plus the account id).
+    const key = JSON.stringify({ kid: "k1", key: "secret" });
+    await space.applyRemote({}, { secrets: { put: [{ id: "e2ee:acc-1", secret: key }] } });
+    const passphrase = {
+      id: "s1",
+      kind: "passphrase" as const,
+      scheme: "rsauth/v1",
+      label: "Passphrase",
+      wrap: "w",
+      lastUsedAt: "2026-12-01T10:00:00Z",
+    };
+    const recovery = { ...passphrase, id: "s2", kind: "recovery_key" as const, label: "Spare" };
+    let slots = [passphrase, recovery];
+    const engine = await Sync.open(
+      space,
+      store,
+      {
+        taskies: {
+          run: async () => ({
+            state: { cursor: 1, vault: "k1", vaultEpoch: 2 },
+            remote: {},
+            meta: [],
+            done: [],
+            warnings: [],
+            vault: { kid: "k1", epoch: 2, verifier: "v", seal: "s", slots },
+          }),
+        },
+      },
+      { id: () => "acc-1" }
+    );
+    await engine.addAccount(
+      { kind: "taskies", name: "Vault server", url: "https://tasks.example.com", order: 0 },
+      "token"
+    );
+    let html = render("/settings/accounts", true, engine, space);
+    expect(html).toContain("Change passphrase");
+    expect(html).toContain("Spare");
+    expect(html).toContain("Last used");
+    expect(html).toContain("Make a new recovery key");
+    expect(html).toContain('aria-label="Remove Spare"');
+    expect(html).not.toContain("Only one way to unlock");
+
+    slots = [passphrase];
+    await engine.run("acc-1");
+    html = render("/settings/accounts", true, engine, space);
+    expect(html).toContain("Only one way to unlock");
+    expect(html).not.toContain("Spare");
+    expect(html).not.toContain('aria-label="Remove Passphrase"');
+  });
+
   test("without a sync engine the section offers nothing to add", () => {
     const html = render("/settings/accounts", false);
     expect(html).toContain("No accounts yet");

@@ -1,11 +1,21 @@
 import type { Account } from "@taskies/wasm";
-import type { CreatedKeyring } from "@taskies/wasm/crypto";
+import type { VaultHeader, VaultSlot, VaultSlotKind } from "@taskies/wasm/crypto";
+import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
+import type { Prepared } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
-import { LuKeyRound, LuLock, LuLockOpen, LuShieldCheck } from "react-icons/lu";
+import {
+  LuKeyRound,
+  LuLock,
+  LuLockOpen,
+  LuPlus,
+  LuShieldCheck,
+  LuTrash2,
+  LuTriangleAlert,
+} from "react-icons/lu";
 
 /** Matches `kdf::MIN_PASSPHRASE` in `taskies-crypto`, which refuses shorter ones itself. */
 const MIN_LENGTH = 12;
@@ -16,10 +26,25 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** What each kind of key vault slot is called. */
+const KIND: Record<VaultSlotKind, string> = {
+  passphrase: "Passphrase",
+  recovery_key: "Recovery key",
+  security_key: "Security key",
+};
+
+/** When a slot last unlocked, as a summary. */
+function lastUse(slot: VaultSlot): string {
+  const date = slot.lastUsedAt ? new Date(slot.lastUsedAt) : undefined;
+  if (!date || Number.isNaN(date.getTime())) return "Never used";
+  return `Last used ${date.toLocaleDateString()}`;
+}
+
 /**
  * Settings, Accounts: end-to-end encryption of one Taskies account (`docs/e2ee.md`). Shows
  * whether it is on and whether this device is unlocked, and turns it on or off, changes the
- * passphrase, and unlocks. Nothing secret is shown after the recovery key step.
+ * passphrase, unlocks, and lists the key vault's ways to unlock (slots) with a new recovery key
+ * and removal. Nothing secret is shown after a recovery key step.
  */
 export function Encryption({ account }: { account: Account }) {
   const sync = useSync();
@@ -30,6 +55,7 @@ export function Encryption({ account }: { account: Account }) {
   const { enabled, unlocked } = sync.encryption(account.id);
   const locked = enabled && (!unlocked || status[account.id]?.status === "locked");
   const caldav = accounts.find((other) => other.kind === "caldav");
+  const header = sync.vault(account.id);
   const close = () => setMode(null);
 
   return (
@@ -68,6 +94,7 @@ export function Encryption({ account }: { account: Account }) {
             title="Change passphrase"
             onClick={() => setMode("passphrase")}
           />
+          {header && <Slots account={account} header={header} />}
           <PrefButton
             icon={<LuLockOpen aria-hidden size={24} />}
             tone="danger"
@@ -201,6 +228,237 @@ function check(value: string, again: string): string | null {
   return value === again ? null : "The two passphrases differ.";
 }
 
+/** A recovery key shown once, with copy and download. */
+function RecoveryKey({ account, recovery }: { account: Account; recovery: string }) {
+  const download = () => {
+    const text = `Taskies recovery key for ${account.name} (${account.url})\n\n${recovery}\n`;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    link.download = "taskies-recovery-key.txt";
+    link.click();
+    // Revoked once the browser has started the download; revoking at once can cancel it.
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+  return (
+    <>
+      <output
+        aria-label="Recovery key"
+        className="block select-all rounded-lg bg-hover p-3 text-center font-mono text-sm break-all"
+      >
+        {recovery}
+      </output>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => void navigator.clipboard?.writeText(recovery)}
+        >
+          Copy
+        </button>
+        <button type="button" className="secondary-button" onClick={download}>
+          Download as a file
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** The "I saved my recovery key" tick that every recovery key step needs. */
+function Saved({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  const id = useId();
+  return (
+    <div className="flex items-start gap-2 text-sm">
+      <input
+        id={id}
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+        className="mt-1"
+        data-autofocus
+      />
+      <label htmlFor={id}>I saved my recovery key somewhere safe.</label>
+    </div>
+  );
+}
+
+/**
+ * The key vault's slots (`docs/e2ee.md`, "Vault Client Rules"): each way to unlock with its kind
+ * and last use, a new recovery key, removing a recovery key (never the last slot), and a warning
+ * while only one is left.
+ */
+function Slots({ account, header }: { account: Account; header: VaultHeader }) {
+  const sync = useSync();
+  const { run } = useUi();
+  const [making, setMaking] = useState(false);
+  const [removing, setRemoving] = useState<VaultSlot | null>(null);
+  const last = header.slots.length <= 1;
+  const remove = async () => {
+    const slot = removing;
+    setRemoving(null);
+    if (sync && slot) await run(() => sync.removeSlot(account.id, slot.id));
+  };
+
+  return (
+    <>
+      {header.slots.map((slot) => {
+        const name = slot.label || KIND[slot.kind];
+        return (
+          <PrefItem
+            key={slot.id}
+            icon={
+              slot.kind === "passphrase" ? (
+                <LuKeyRound aria-hidden size={24} />
+              ) : (
+                <LuShieldCheck aria-hidden size={24} />
+              )
+            }
+            title={<span className="block truncate">{name}</span>}
+            summary={`${KIND[slot.kind]} · ${lastUse(slot)}`}
+            end={
+              slot.kind === "recovery_key" &&
+              !last && (
+                <button
+                  type="button"
+                  className="pref-icon-button -my-2 -mr-2"
+                  aria-label={`Remove ${name}`}
+                  title="Remove"
+                  onClick={() => setRemoving(slot)}
+                >
+                  <LuTrash2 aria-hidden size={20} />
+                </button>
+              )
+            }
+          />
+        );
+      })}
+      {last && (
+        <PrefItem
+          tone="danger"
+          icon={<LuTriangleAlert aria-hidden size={24} />}
+          title="Only one way to unlock"
+          summary="Lose it and nobody can decrypt your data. Make a recovery key."
+        />
+      )}
+      <PrefButton
+        icon={<LuPlus aria-hidden size={24} />}
+        tone="accent"
+        title="Make a new recovery key"
+        onClick={() => setMaking(true)}
+      />
+      <RecoveryDialog
+        open={making}
+        account={account}
+        header={header}
+        onClose={() => setMaking(false)}
+      />
+      <ConfirmDialog
+        open={removing !== null}
+        title="Remove recovery key?"
+        confirm="Remove"
+        onConfirm={() => void remove()}
+        onCancel={() => setRemoving(null)}
+      >
+        It stops unlocking this account on new devices.
+      </ConfirmDialog>
+    </>
+  );
+}
+
+/** Makes a new recovery key, optionally in place of the old ones, and shows it once. */
+function RecoveryDialog({
+  open,
+  account,
+  header,
+  onClose,
+}: {
+  open: boolean;
+  account: Account;
+  header: VaultHeader;
+  onClose: () => void;
+}) {
+  const sync = useSync();
+  const old = header.slots.filter((slot) => slot.kind === "recovery_key").map((slot) => slot.id);
+  const [replace, setReplace] = useState(true);
+  const [recovery, setRecovery] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const replaceId = useId();
+
+  const reset = () => {
+    setReplace(true);
+    setRecovery(null);
+    setSaved(false);
+    setProblem(null);
+    onClose();
+  };
+
+  const make = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!sync) return;
+    setBusy(true);
+    try {
+      setRecovery(await sync.newRecoveryKey(account.id, replace ? old : []));
+      setProblem(null);
+    } catch (error) {
+      setProblem(message(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Once made, the key is in use: the dialog stays until the user says it is saved.
+  const close = recovery && !saved ? () => undefined : reset;
+
+  return (
+    <Frame open={open} label="New recovery key" onClose={close}>
+      {!recovery ? (
+        <form onSubmit={make} className="space-y-3">
+          <p className="text-sm text-muted">
+            A recovery key unlocks this account if you forget the passphrase. It is shown once.
+          </p>
+          {old.length > 0 && (
+            <label htmlFor={replaceId} className="switch-row cursor-pointer">
+              Remove the old recovery keys
+              <input
+                id={replaceId}
+                type="checkbox"
+                role="switch"
+                className="pref-switch small-switch"
+                checked={replace}
+                aria-checked={replace}
+                onChange={(event) => setReplace(event.target.checked)}
+              />
+            </label>
+          )}
+          <Problem text={problem} />
+          <div className="sheet-actions pt-1">
+            <button type="button" className="secondary-button" onClick={reset}>
+              Cancel
+            </button>
+            <button type="submit" className="primary-button" disabled={busy}>
+              {busy ? "Making key..." : "Make key"}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm">
+            Your new recovery key. Print it, or keep it in a password manager.
+          </p>
+          <RecoveryKey account={account} recovery={recovery} />
+          <Saved checked={saved} onChange={setSaved} />
+          <div className="sheet-actions pt-1">
+            <button type="button" className="primary-button" disabled={!saved} onClick={reset}>
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+    </Frame>
+  );
+}
+
 function EnableDialog({
   open,
   account,
@@ -213,11 +471,10 @@ function EnableDialog({
   const sync = useSync();
   const [value, setValue] = useState("");
   const [again, setAgain] = useState("");
-  const [created, setCreated] = useState<CreatedKeyring | null>(null);
+  const [created, setCreated] = useState<Prepared | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const savedId = useId();
 
   const reset = () => {
     setValue("");
@@ -255,17 +512,6 @@ function EnableDialog({
     } finally {
       setBusy(false);
     }
-  };
-
-  const download = () => {
-    if (!created) return;
-    const text = `Taskies recovery key for ${account.name} (${account.url})\n\n${created.recovery}\n`;
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-    link.download = "taskies-recovery-key.txt";
-    link.click();
-    // Revoked once the browser has started the download; revoking at once can cancel it.
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
 
   return (
@@ -311,35 +557,8 @@ function EnableDialog({
             This is your recovery key. It unlocks your data if you forget the passphrase. It is
             shown only now: print it, or keep it in a password manager.
           </p>
-          <output
-            aria-label="Recovery key"
-            className="block select-all rounded-lg bg-hover p-3 text-center font-mono text-sm break-all"
-          >
-            {created.recovery}
-          </output>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => void navigator.clipboard?.writeText(created.recovery)}
-            >
-              Copy
-            </button>
-            <button type="button" className="secondary-button" onClick={download}>
-              Download as a file
-            </button>
-          </div>
-          <div className="flex items-start gap-2 text-sm">
-            <input
-              id={savedId}
-              type="checkbox"
-              checked={saved}
-              onChange={(event) => setSaved(event.target.checked)}
-              className="mt-1"
-              data-autofocus
-            />
-            <label htmlFor={savedId}>I saved my recovery key somewhere safe.</label>
-          </div>
+          <RecoveryKey account={account} recovery={created.recovery} />
+          <Saved checked={saved} onChange={setSaved} />
           <Problem text={problem} />
           <div className="sheet-actions pt-1">
             <button type="button" className="secondary-button" onClick={reset}>

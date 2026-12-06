@@ -14,6 +14,7 @@ pub mod error;
 pub mod kdf;
 pub mod key;
 pub mod keyring;
+pub mod legacy;
 pub mod recovery;
 
 #[cfg(test)]

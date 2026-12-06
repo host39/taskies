@@ -3,6 +3,7 @@
 // schedule, so adapters stay free of IndexedDB and React.
 
 import type { Account, Attachment } from "@taskies/wasm";
+import type { NewVault, VaultChange, VaultDisable, VaultHeader } from "@taskies/wasm/crypto";
 import type { Change, OutboxEntry, Snapshot, SyncMeta } from "@web/store/types";
 
 /** What the UI shows for an account. */
@@ -57,12 +58,33 @@ export type RunOutput = {
   warnings: string[];
   /** The account's encryption keyring needs a key this device does not have: sync paused. */
   locked?: boolean;
+  /** The account's key vault as the run last read it, `null` for none (Taskies only). */
+  vault?: VaultHeader | null;
 };
 
 export interface Adapter {
   run(input: RunInput): Promise<RunOutput>;
   /** Attachment files, for backends that store them (Taskies); CalDAV keeps them local. */
   files?: Files;
+  /** The account's key vault, for backends that keep one (Taskies). */
+  vault?: Vault;
+}
+
+/** Whose key vault a request is for. */
+export type VaultInput = { account: Account; secret: string | undefined };
+
+/**
+ * The account's key vault (`docs/e2ee.md`, "Key Vault"). Change and disable requests hold the
+ * proof of key possession: never log them.
+ */
+export interface Vault {
+  /** The header, `undefined` while the account has no vault. */
+  get(input: VaultInput): Promise<VaultHeader | undefined>;
+  create(input: VaultInput, vault: NewVault): Promise<VaultHeader>;
+  change(input: VaultInput, change: VaultChange): Promise<VaultHeader>;
+  disable(input: VaultInput, request: VaultDisable): Promise<void>;
+  /** Records that a slot unlocked, for its last use. */
+  used(input: VaultInput, slot: string): Promise<void>;
 }
 
 /**

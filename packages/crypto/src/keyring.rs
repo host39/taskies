@@ -296,6 +296,60 @@ impl Keyring {
         Ok(next)
     }
 
+    /// A keyring that only says "off" for key `kid`, sealed with its data key: what a device
+    /// pushes after removing the account's key vault, so other devices that hold the key can
+    /// tell a holder of the key turned encryption off (`docs/e2ee.md`).
+    pub fn off(
+        key: &DataKey,
+        kid: &str,
+        now: i64,
+        source: &mut dyn Random,
+    ) -> Result<Self, CryptoError> {
+        decode_exact::<KID_SIZE>(kid, "kid")?;
+        let mut keyring = Self {
+            id: KEYRING_ID.to_owned(),
+            v: VERSION,
+            enabled: false,
+            kid: kid.to_owned(),
+            passphrase: None,
+            recovery: None,
+            seal: Seal {
+                nonce: String::new(),
+                tag: String::new(),
+            },
+            updated_at: now,
+        };
+        keyring.reseal(key, source);
+        Ok(keyring)
+    }
+
+    /// The data key unwrapped from a passphrase wrap of key `kid` (a keyring wrap moved into
+    /// the key vault); the caller checks the vault's seal with it.
+    pub fn open_passphrase(
+        kid: &str,
+        wrap: &PassphraseWrap,
+        passphrase: &str,
+    ) -> Result<DataKey, CryptoError> {
+        let derived = wrap.kdf.derive(passphrase)?;
+        unwrap_key(
+            &derived,
+            &wrap.nonce,
+            &wrap.ct,
+            &passphrase_aad(kid, &wrap.kdf),
+        )
+        .map_err(|_| CryptoError::WrongPassphrase)
+    }
+
+    /// The data key unwrapped from a recovery wrap of key `kid` with the recovery key's bytes.
+    pub fn open_recovery(
+        kid: &str,
+        wrap: &Wrap,
+        recovery_key: &DataKey,
+    ) -> Result<DataKey, CryptoError> {
+        unwrap_key(recovery_key, &wrap.nonce, &wrap.ct, &recovery_aad(kid))
+            .map_err(|_| CryptoError::WrongRecoveryKey)
+    }
+
     /// The keyring turned off: no wraps, sealed with the data key so other devices can tell
     /// a holder of the key did it.
     pub fn disable(
