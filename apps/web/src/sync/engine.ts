@@ -130,6 +130,9 @@ function vaultless(state: TaskiesState): TaskiesState {
   delete next.vault;
   delete next.vaultEpoch;
   delete next.drop;
+  delete next.off;
+  if (next.keyringBase !== undefined) next.keyringSeq = next.keyringBase;
+  delete next.keyringBase;
   return next;
 }
 
@@ -825,6 +828,14 @@ export class Sync {
   private async readVault(account: Account): Promise<VaultHeader | undefined> {
     const { client, input } = this.vaultClient(account);
     const header = await client.get(input);
+    const state = readState(account.state);
+    const key = usableKey(account.state, this.key(account.id));
+    if (header && key && key.kid === header.kid) {
+      // The same checks as a sync: the seal, and no epoch below the highest one stored.
+      await loadCrypto();
+      const seen = state.vault === header.kid ? (state.vaultEpoch ?? 0) : 0;
+      checkVault(header, key, seen);
+    }
     this.remember(account.id, header);
     // A new snapshot, so the settings page shows the slots as they are now.
     this.set({});
@@ -908,6 +919,16 @@ export class Sync {
     state: TaskiesState,
     key: DataKey | undefined
   ): Promise<void> {
+    const next = await this.keep(account, state, key);
+    await this.run(next.id, true);
+  }
+
+  /** Stores a new state and key without syncing. */
+  private async keep(
+    account: Account,
+    state: TaskiesState,
+    key: DataKey | undefined
+  ): Promise<Account> {
     const next: Account = { ...account, state, updatedAt: this.now() };
     const secrets: Rows<Secret> = key
       ? { put: [{ id: keyId(account.id), secret: JSON.stringify(key) }] }
@@ -915,7 +936,7 @@ export class Sync {
     await this.workspace.applyRemote({}, { accounts: { put: [next] }, secrets });
     if (key) this.secrets.set(keyId(account.id), JSON.stringify(key));
     this.replaceAccount(next);
-    await this.run(account.id, true);
+    return next;
   }
 
   /**
@@ -991,15 +1012,17 @@ export class Sync {
     const now = Math.max(this.now(), (keyring?.updatedAt ?? 0) + 1);
     if (header) {
       const { client, input } = this.vaultClient(account);
+      const off = keyringOff(key, now);
+      // Kept before the vault goes, so a lost answer still ends as "off" on the next sync.
+      const kept = await this.keep(account, { ...state, off }, undefined);
       try {
         await client.disable(input, disableVault(header, key));
       } catch (error) {
-        throw await this.vaultProblem(account, error);
+        throw await this.vaultProblem(kept, error);
       }
       this.remember(id, undefined);
-      const off = keyringOff(key, now);
       await this.saveKeyring(
-        account,
+        kept,
         { ...vaultless(state), keyring: off, pending: true, rewrite: true },
         undefined
       );
