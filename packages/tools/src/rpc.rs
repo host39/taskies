@@ -14,6 +14,12 @@ use crate::specs::tools;
 /// Protocol versions the server speaks, newest first.
 pub const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
+/// The tool the local bridge (`apps/mcp`) uses for accounts with end-to-end encryption: it
+/// pulls and pushes the account's records as stored (envelopes), like `POST /api/v1/sync`, and
+/// reports the vault's key id (`null` without encryption). Not listed by `tools/list`, as a model
+/// cannot use ciphertext.
+pub const SYNC: &str = "encrypted_sync";
+
 /// JSON-RPC error codes.
 pub const PARSE_ERROR: i64 = -32700;
 pub const INVALID_REQUEST: i64 = -32600;

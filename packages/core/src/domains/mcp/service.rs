@@ -8,12 +8,12 @@ use serde_json::Value;
 use taskies_tools::{Output, Record as ToolRecord, Tool, tools};
 use uuid::Uuid;
 
-use crate::domains::sync::{Change, SyncService};
+use crate::domains::sync::{Change, SyncService, Synced};
 use crate::ports::clock::{Clock, IdSource};
 use crate::shared::errors::{DomainError, DomainResult};
 
 /// What every tool answers for a user with end-to-end encryption on (`docs/e2ee.md`).
-pub const ENCRYPTED: &str = "Your data is end-to-end encrypted, so the server cannot read it. Use Taskies on your device instead.";
+pub const ENCRYPTED: &str = "Your data is end-to-end encrypted, so the server cannot read it. Use the local taskies-mcp bridge or the Taskies desktop app instead.";
 /// Rule code of [`ENCRYPTED`].
 pub const ENCRYPTED_CODE: &str = "END_TO_END_ENCRYPTED";
 
@@ -30,6 +30,23 @@ impl McpService {
 
     pub fn tools(&self) -> Vec<Tool> {
         tools()
+    }
+
+    /// The records of `user` as stored, for the local bridge's tool (`taskies_tools::rpc::SYNC`):
+    /// with a vault, applies `push` and pulls after `cursor` like the sync API and returns the
+    /// vault's key id with the answer; without one, `None`, and nothing is read or written (the
+    /// server's own tools serve such accounts).
+    pub async fn sync(
+        &self,
+        user: Uuid,
+        cursor: i64,
+        push: Vec<Change>,
+    ) -> DomainResult<Option<(String, Synced)>> {
+        let Some(kid) = self.sync.vault(user).await? else {
+            return Ok(None);
+        };
+        let synced = self.sync.sync(user, cursor, push).await?;
+        Ok(Some((kid, synced)))
     }
 
     /// Runs a tool for `user`. An unknown tool is `Ok(None)`, so the caller can answer with a

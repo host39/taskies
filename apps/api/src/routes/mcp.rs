@@ -11,14 +11,16 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use serde_json::Value;
-use taskies_core::DomainError;
+use serde_json::{Value, json};
+use taskies_contracts::SyncRequest;
+use taskies_core::{DomainError, ToolOutput};
 use taskies_middleware::Caller;
 use taskies_tools::rpc::{self, Outcome, Step, VERSIONS};
 use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
 
 use crate::config::AppState;
+use crate::routes::sync::{to_change, to_response};
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().route("/mcp", post(mcp))
@@ -76,6 +78,10 @@ async fn handle(state: &AppState, user: Uuid, message: Value) -> Option<Value> {
         Step::Call(call) => call,
     };
     let name = call.name.as_str();
+    if name == rpc::SYNC {
+        let outcome = records(state, user, call.arguments).await;
+        return Some(rpc::answer(call.id, name, outcome));
+    }
     let outcome = match state.mcp.call(user, name, call.arguments).await {
         Ok(Some(output)) => {
             tracing::info!(user_id = %user, tool = name, "api.mcp.tool-called");
@@ -90,6 +96,38 @@ async fn handle(state: &AppState, user: Uuid, message: Value) -> Option<Value> {
         Err(error) => Outcome::Refused(error.to_string()),
     };
     Some(rpc::answer(call.id, name, outcome))
+}
+
+/// The local bridge's tool: the caller's records as stored, and the vault's key id.
+async fn records(state: &AppState, user: Uuid, arguments: Value) -> Outcome {
+    let request: SyncRequest = match serde_json::from_value(arguments) {
+        Ok(request) => request,
+        Err(error) => return Outcome::Refused(format!("Invalid arguments: {error}.")),
+    };
+    let push = request.push.into_iter().map(to_change).collect();
+    match state
+        .mcp
+        .sync(user, request.cursor.unwrap_or(0), push)
+        .await
+    {
+        Ok(None) => Outcome::Done(ToolOutput {
+            text: "End-to-end encryption is off for this account.".to_owned(),
+            data: json!({ "kid": null }),
+        }),
+        Ok(Some((kid, synced))) => {
+            let mut data = serde_json::to_value(to_response(synced)).unwrap_or(Value::Null);
+            data["kid"] = Value::String(kid);
+            Outcome::Done(ToolOutput {
+                text: "Encrypted records.".to_owned(),
+                data,
+            })
+        }
+        Err(error @ DomainError::Internal { .. }) => {
+            tracing::error!(user_id = %user, error = %error, "api.mcp.sync-failed");
+            Outcome::Failed
+        }
+        Err(error) => Outcome::Refused(error.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -279,5 +317,154 @@ mod tests {
         let token = sign_up(&app, "alice").await;
         let response = call(&app, "GET", "/api/mcp", Some(&token), None).await;
         assert_eq!(response.status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    /// The local bridge (`apps/mcp`) against the real routes over a socket: it runs the tools
+    /// on the device for an account with a vault, and the server only ever holds ciphertext.
+    #[tokio::test]
+    async fn a_local_bridge_serves_an_encrypted_account() {
+        use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
+        use taskies_mcp::{Bridge, Profile, Store};
+
+        let app = app().await;
+        let token = sign_up(&app, "alice").await;
+        let mut counter = 0u8;
+        let mut source = |bytes: &mut [u8]| {
+            for byte in bytes {
+                counter = counter.wrapping_add(1);
+                *byte = counter;
+            }
+        };
+        let keys = Keys::new(DataKey::new([9; 32]), Kid::new([7; 16]));
+        let id = new_id(&mut source);
+        let recovery = RecoveryKey::generate(&mut source);
+        let slot = keys
+            .recovery(&mut source, &id, "Recovery key", &recovery)
+            .expect("slot");
+        let vault = serde_json::to_value(keys.create(vec![slot]).expect("vault")).expect("json");
+        let response = call(&app, "POST", "/api/auth/vault", Some(&token), Some(vault)).await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let address = listener.local_addr().expect("address");
+        let served = app
+            .clone()
+            .into_make_service_with_connect_info::<std::net::SocketAddr>();
+        tokio::spawn(async move { axum::serve(listener, served).await });
+
+        let folder = std::env::temp_dir().join(format!("taskies-mcp-e2e-{}", std::process::id()));
+        let path = folder.join("default.json");
+        let profile = Profile {
+            server: format!("http://{address}/"),
+            token: token.clone(),
+            keys: Some(keys.export().to_string()),
+            epoch: 0,
+        };
+        Store::File(path.clone()).save(&profile).expect("profile");
+
+        let add = rpc(
+            1,
+            "tools/call",
+            json!({ "name": "add_task", "arguments": { "text": "Buy oat milk" } }),
+        );
+        let mut bridge = Bridge::new(Store::File(path.clone()));
+        let answer = bridge.line(&add.to_string()).await.expect("answer");
+        assert_eq!(answer["result"]["isError"], false, "{answer}");
+
+        // A new bridge reads it back from the server and decrypts it.
+        let search = rpc(
+            2,
+            "tools/call",
+            json!({ "name": "search_tasks", "arguments": { "text": "oat" } }),
+        );
+        let mut fresh = Bridge::new(Store::File(path.clone()));
+        let answer = fresh.line(&search.to_string()).await.expect("answer");
+        let text = answer["result"]["content"][0]["text"]
+            .as_str()
+            .expect("text");
+        assert!(text.contains("Buy oat milk"), "{answer}");
+
+        // The server holds envelopes only.
+        let pulled = call(
+            &app,
+            "POST",
+            "/api/v1/sync",
+            Some(&token),
+            Some(json!({ "cursor": 0 })),
+        )
+        .await;
+        let records = pulled.body["pull"].as_array().expect("pull");
+        assert!(!records.is_empty());
+        assert!(
+            records.iter().all(|record| record["data"]["e2ee"] == 1),
+            "{}",
+            pulled.body
+        );
+        assert!(!pulled.body.to_string().contains("oat milk"));
+
+        // The server's own endpoint still refuses the account.
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(search)).await;
+        assert_eq!(response.body["result"]["isError"], true);
+
+        // A device without the key is locked, and says how to unlock.
+        let mut locked = profile.clone();
+        locked.keys = None;
+        Store::File(path.clone()).save(&locked).expect("profile");
+        let answer = Bridge::new(Store::File(path.clone()))
+            .line(&add.to_string())
+            .await
+            .expect("answer");
+        assert_eq!(answer["result"]["isError"], true);
+        assert!(
+            answer["result"]["content"][0]["text"]
+                .as_str()
+                .expect("text")
+                .contains("locked")
+        );
+
+        // An account without a vault goes to the server's endpoint unchanged...
+        let bob = sign_up(&app, "bob").await;
+        let mut plain = profile.clone();
+        plain.token = bob;
+        plain.keys = None;
+        Store::File(path.clone()).save(&plain).expect("profile");
+        let answer = Bridge::new(Store::File(path.clone()))
+            .line(&add.to_string())
+            .await
+            .expect("answer");
+        assert_eq!(answer["result"]["isError"], false, "{answer}");
+
+        // The bridge's tool reports no key for it, reads nothing, and is not listed.
+        let records = rpc(
+            3,
+            "tools/call",
+            json!({ "name": "encrypted_sync", "arguments": { "cursor": 0 } }),
+        );
+        let response = call(&app, "POST", "/api/mcp", Some(&plain.token), Some(records)).await;
+        assert_eq!(
+            response.body["result"]["structuredContent"],
+            json!({ "kid": null })
+        );
+        let list = rpc(4, "tools/list", json!({}));
+        let response = call(&app, "POST", "/api/mcp", Some(&plain.token), Some(list)).await;
+        assert!(!response.body.to_string().contains("encrypted_sync"));
+
+        // ...but a device that holds a key refuses a server that says there is no vault.
+        plain.keys = profile.keys.clone();
+        Store::File(path.clone()).save(&plain).expect("profile");
+        let answer = Bridge::new(Store::File(path.clone()))
+            .line(&add.to_string())
+            .await
+            .expect("answer");
+        assert_eq!(answer["result"]["isError"], true);
+        assert!(
+            answer["result"]["content"][0]["text"]
+                .as_str()
+                .expect("text")
+                .contains("turned off")
+        );
+        let _ = std::fs::remove_dir_all(folder);
     }
 }
