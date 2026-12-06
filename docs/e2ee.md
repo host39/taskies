@@ -7,7 +7,7 @@ Optional end-to-end encryption (E2EE) for Taskies API accounts (issue #5, roadma
 - E2EE is per **Taskies account** and only for Taskies accounts. CalDAV servers and their other clients (DAVx⁵, Thunderbird, Apple Reminders) cannot decrypt the data, so E2EE and CalDAV never run on the same device at the same time (see [Switching Rules](#switching-rules)).
 - Data on the device stays plaintext: search, filters, the calendar, boards and reminders work as before. Protecting the device (disk encryption, screen lock) is the operating system's job.
 - Backups are local exports and stay plaintext unless the user sets a backup password, which encrypts the whole archive with age ([backup.md](./backup.md)). E2EE does not change backups.
-- The server's MCP tools ([mcp.md](./mcp.md)) cannot read encrypted data: for an E2EE account every tool answers "Your data is end-to-end encrypted, so the server cannot read it." The desktop MCP, which runs on the user's device, is the way to use AI clients with an E2EE account (later).
+- The server's MCP tools ([mcp.md](./mcp.md)) cannot read encrypted data: for an E2EE account every tool answers "Your data is end-to-end encrypted, so the server cannot read it." The local bridge `taskies-mcp` and the desktop app's MCP, which run on the user's device, are the way to use AI clients with an E2EE account ([mcp.md](./mcp.md#local-bridge)).
 
 ## Threat Model
 

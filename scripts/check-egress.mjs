@@ -11,6 +11,7 @@ const SOURCES = [
   "apps/web/src",
   "apps/web/rsbuild.config.ts",
   "apps/api/src",
+  "apps/mcp/src",
   "apps/native/src-tauri/src",
   "apps/native/src-tauri/tauri.conf.json",
   "apps/native/src-tauri/gen/android/app/src/main",
@@ -85,6 +86,7 @@ const manifests = [
   "apps/native/src-tauri/gen/android/app/build.gradle.kts",
   "Cargo.toml",
   "apps/api/Cargo.toml",
+  "apps/mcp/Cargo.toml",
 ];
 for (const file of manifests) {
   let text;

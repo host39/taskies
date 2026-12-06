@@ -218,6 +218,25 @@ export default {
       ],
     },
     {
+      name: "mcp-bridge-client-only",
+      severity: "error",
+      comment:
+        "apps/mcp is a client on the person's device: it talks to a Taskies server over HTTP like the apps, runs taskies-tools on decrypted records, and never links the server's services, database, or HTTP framework",
+      from: "taskies-mcp",
+      to: [
+        "taskies-api",
+        "taskies-core",
+        "taskies-database",
+        "taskies-middleware",
+        "taskies-storage",
+        "axum",
+        "reqwest",
+        "sqlx",
+        "tower-http",
+        "utoipa",
+      ],
+    },
+    {
       name: "tools-pure",
       severity: "error",
       comment:

@@ -8,6 +8,7 @@ Taskies talks only to the servers a person connects. The web app, the desktop an
 | --- | --- |
 | Web app | The host that serves it (its own files and WebAssembly), and the servers the person adds in the app |
 | Desktop and Android apps | Nothing until the person adds a server; the app's files are inside the app |
+| Local MCP bridge (`taskies-mcp`) | Only the Taskies server it signed in to, and the system's secret store on the device |
 | API | Postgres, and what its operator configures: S3 storage, the SMTP server for email sign-in, the OpenID Connect provider |
 
 Servers a person adds in the app:

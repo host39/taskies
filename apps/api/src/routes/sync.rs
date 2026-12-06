@@ -109,7 +109,7 @@ pub async fn clear(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn to_change(change: PushChange) -> Change {
+pub(crate) fn to_change(change: PushChange) -> Change {
     Change {
         kind: change.kind,
         id: change.id,
@@ -119,7 +119,7 @@ fn to_change(change: PushChange) -> Change {
     }
 }
 
-fn to_response(synced: Synced) -> SyncResponse {
+pub(crate) fn to_response(synced: Synced) -> SyncResponse {
     SyncResponse {
         cursor: synced.cursor,
         accepted: synced.accepted.into_iter().map(to_accepted).collect(),

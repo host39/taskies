@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "apps/api",
+  "apps/mcp",
   "packages/*",
   "packages/wasm/backup",
   "packages/wasm/caldav",
@@ -28,6 +29,7 @@ taskies-crypto = { path = "packages/crypto" }
 taskies-database = { path = "packages/database" }
 taskies-domain = { path = "packages/domain" }
 taskies-logger = { path = "packages/logger" }
+taskies-mcp = { path = "apps/mcp" }
 taskies-middleware = { path = "packages/middleware" }
 taskies-storage = { path = "packages/storage" }
 taskies-tools = { path = "packages/tools" }
@@ -44,6 +46,7 @@ axum = "0.8.9"
 bytes = "1.12.2"
 chacha20poly1305 = { version = "0.11.0", default-features = false }
 data-encoding = { version = "2.11.1", default-features = false }
+dirs = "7.0.0"
 flate2 = { version = "1.1.11", default-features = false }
 futures-core = "0.3.34"
 futures-util = { version = "0.3.34", default-features = false }
@@ -55,6 +58,8 @@ hyper-rustls = { version = "0.27.10", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
 js-sys = "0.3.107"
 jiff = { version = "1.1.0", default-features = false, features = ["std", "serde"] }
+# The OS secret store of the local MCP bridge (`apps/mcp`).
+keyring = "4.2.0"
 lambda_http = "1.3.2"
 # SMTP for email sign-in (the API's rsauth `Mailer`): tokio with rustls on ring and the bundled
 # Mozilla roots, no native-tls.
@@ -69,6 +74,7 @@ lettre = { version = "0.11.25", default-features = false, features = [
 ] }
 # S3 request signing (SigV4 presigned URLs) and response parsing, without IO.
 rusty-s3 = "0.12.0"
+rpassword = "7.5.5"
 roxmltree = { version = "0.21.2", default-features = false, features = ["std"] }
 rustls = { version = "0.23.46", default-features = false }
 serde = { version = "1.0.228", features = ["derive"] }

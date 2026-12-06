@@ -40,6 +40,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 | Path | Role |
 | --- | --- |
 | `apps/api` | axum HTTP adapter: composition root (`helpers/bootstrap.rs`), OpenAPI routes, `server` and `lambda` binaries |
+| `apps/mcp` | `taskies-mcp`: local MCP server for AI clients; unlocks the rsauth vault on the device and runs `taskies-tools` on decrypted records (`docs/mcp.md`, Local Bridge) |
 | `apps/native` | Tauri 2 apps (Linux first, `apps/native/README.md`): the web build in a web view, SQLite store, tray; its own Cargo workspace, checked with `make native-check` |
 | `apps/web` | Rsbuild + React Router SPA: the Taskies UI for the browser and every Tauri app |
 | `packages/domain` | Shared task rules (`Task`, `Project`, commands, later recurrence, filters, defaults): pure Rust, no IO, builds for wasm32 |
