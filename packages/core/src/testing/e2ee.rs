@@ -52,3 +52,20 @@ pub fn envelope(kind: &str, id: &str, data: &Value, size: Option<u64>) -> Value 
     .expect("sealed");
     serde_json::to_value(sealed).expect("json")
 }
+
+/// A vault port with one answer for every user, which a test can change.
+#[derive(Default)]
+pub struct FixedVault(std::sync::Mutex<Option<String>>);
+
+impl FixedVault {
+    pub fn set(&self, kid: Option<String>) {
+        *self.0.lock().expect("vault lock") = kid;
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::domains::sync::Vaults for FixedVault {
+    async fn kid(&self, _user: uuid::Uuid) -> crate::shared::errors::DomainResult<Option<String>> {
+        Ok(self.0.lock().expect("vault lock").clone())
+    }
+}

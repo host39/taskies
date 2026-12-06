@@ -340,4 +340,47 @@ mod tests {
         let response = call(&app, "GET", "/api/v1/sync/status", Some(&token), None).await;
         assert_eq!(response.body, json!({ "data": { "seq": 0, "counts": {} } }));
     }
+
+    #[tokio::test]
+    async fn a_vault_turns_encryption_on() {
+        use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
+        use taskies_core::testing::e2ee::{envelope, kid};
+
+        let app = app().await;
+        let token = sign_up(&app, "alice").await;
+        let mut counter = 0u8;
+        let mut source = |bytes: &mut [u8]| {
+            for byte in bytes {
+                counter = counter.wrapping_add(1);
+                *byte = counter;
+            }
+        };
+        // The key id of the test envelopes, so they match the vault.
+        let keys = Keys::new(DataKey::new([9; 32]), Kid::new([7; 16]));
+        let id = new_id(&mut source);
+        let recovery = RecoveryKey::generate(&mut source);
+        let slot = keys
+            .recovery(&mut source, &id, "Recovery key", &recovery)
+            .expect("slot");
+        let vault = keys.create(vec![slot]).expect("vault");
+        let body = serde_json::to_value(&vault).expect("json");
+        let response = call(&app, "POST", "/api/auth/vault", Some(&token), Some(body)).await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+        assert_eq!(response.body["data"]["kid"], kid());
+
+        let data = json!({ "id": "l2", "name": "Home", "createdAt": 1, "updatedAt": 1 });
+        let push = json!({ "push": [
+            label("l1", "Home", 1, Value::Null),
+            { "kind": "labels", "id": "l2", "data": envelope("labels", "l2", &data, None),
+              "updatedAt": 1, "base": null },
+        ] });
+        let response = call(&app, "POST", "/api/v1/sync", Some(&token), Some(push)).await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(response.body["accepted"][0]["id"], "l2");
+        assert_eq!(response.body["rejected"][0]["id"], "l1");
+        assert_eq!(
+            response.body["rejected"][0]["message"],
+            taskies_core::ENCRYPTION_ON
+        );
+    }
 }

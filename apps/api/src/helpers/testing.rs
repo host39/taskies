@@ -53,6 +53,7 @@ pub async fn auth() -> RsAuth {
     let config = AuthConfig::builder()
         .setup_token(SETUP)
         .registration_open(true)
+        .vault(true)
         .build()
         .expect("valid auth config");
     RsAuth::builder()
@@ -75,6 +76,7 @@ pub async fn signin_app() -> (Router, Fakes) {
             AuthMethod::Email,
         ])
         .setup_token(SETUP)
+        .vault(true)
         .oidc(
             OidcConfig::builder(FAKE_ISSUER, "taskies")
                 .name("Authelia")

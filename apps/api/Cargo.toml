@@ -44,7 +44,7 @@ utoipa-axum = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-rsauth = { workspace = true, features = ["axum", "oidc", "postgres", "testing"] }
+rsauth = { workspace = true, features = ["axum", "oidc", "postgres", "testing", "vault"] }
 taskies-core = { workspace = true, features = ["testing"] }
 tower = { workspace = true, features = ["util"] }
 

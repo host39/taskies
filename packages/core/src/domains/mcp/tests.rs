@@ -506,3 +506,21 @@ async fn tools_work_again_once_encryption_is_off() {
     let projects = harness.call("list_projects", json!({})).await;
     assert!(projects.to_string().contains("Home"));
 }
+
+#[tokio::test]
+async fn tools_refuse_users_with_a_vault() {
+    let records = MemoryRecords::default();
+    let vault = Arc::new(crate::testing::e2ee::FixedVault::default());
+    vault.set(Some(crate::testing::e2ee::kid()));
+    let sync = Arc::new(SyncService::new(Arc::new(records)).vaults(vault));
+    let mcp = McpService::new(
+        sync,
+        Arc::new(FixedClock::new(now())),
+        Arc::new(CountingIds::default()),
+    );
+    let error = mcp
+        .call(user(), "list_projects", json!({}))
+        .await
+        .expect_err("refused");
+    assert_eq!(error.code(), crate::domains::mcp::ENCRYPTED_CODE);
+}

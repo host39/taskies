@@ -64,7 +64,7 @@ impl McpService {
                 }
             })
             .collect();
-        if taskies_tools::encrypted(&records) {
+        if taskies_tools::encrypted(&records) || self.sync.vault(user).await?.is_some() {
             return Err(DomainError::business_rule(ENCRYPTED, ENCRYPTED_CODE));
         }
         let mut ids = || self.ids.next();

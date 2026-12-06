@@ -20,7 +20,7 @@ pub use crate::domains::mcp::{ENCRYPTED, ENCRYPTED_CODE, McpService, Tool, ToolO
 pub use crate::domains::sync::{
     Accepted, Change, ENCRYPTION_OFF, ENCRYPTION_ON, KEYRING, Kind, MAX_DATA, MAX_ID, MAX_PUSH,
     PULL_LIMIT, Reason, Record, RecordRepository, RecordTransaction, Rejected, Status, SyncService,
-    Synced, Write,
+    Synced, Vaults, Write,
 };
 // Ports (interfaces implemented by adapters in other crates)
 pub use crate::ports::clock::{Clock, IdSource};
