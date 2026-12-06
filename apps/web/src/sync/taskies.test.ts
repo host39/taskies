@@ -3,22 +3,31 @@ import type { Account } from "@taskies/wasm";
 import {
   type CreatedKeyring,
   createKeyring,
+  createVault,
+  disableKeyring,
   type Envelope,
   isEnvelope,
+  keyringOff,
+  type NewVault,
   openRecord,
   sealRecord,
+  type VaultHeader,
+  type VaultKeys,
 } from "@taskies/wasm/crypto";
 import { emptySnapshot, syncKey } from "@web/store/types";
-import { same, TaskiesAdapter } from "@web/sync/taskies";
+import { readState, same, TaskiesAdapter } from "@web/sync/taskies";
 import { type Outgoing, type RunInput, SyncError } from "@web/sync/types";
 import { loadTestCrypto, loadTestDomain } from "@web/testing/domain";
 
 let ring: CreatedKeyring;
+let vault: { header: VaultHeader; keys: VaultKeys };
 
 beforeAll(async () => {
   await loadTestDomain();
   await loadTestCrypto();
   ring = createKeyring("correct horse battery", 100);
+  const created = createVault("correct horse battery");
+  vault = { header: { ...created.vault, epoch: 1 }, keys: created.keys };
 });
 
 const ACCOUNT: Account = {
@@ -35,10 +44,33 @@ const ACCOUNT: Account = {
 
 type Call = { url: string; init: RequestInit; body: { cursor?: number; push?: unknown[] } };
 
-/** A fetch that answers each call with the next response. */
+/** The key vault routes of a fake server: the header it holds, and what creating one answers. */
+type FakeVault = {
+  header?: VaultHeader;
+  create?: (body: NewVault) => Response;
+  requests?: { method: string; body: unknown }[];
+};
+
+/** A fetch that answers each sync call with the next response, and vault calls from `vault`. */
 function server(...responses: (Response | Error)[]) {
+  return withVault({}, ...responses);
+}
+
+function withVault(vault: FakeVault, ...responses: (Response | Error)[]) {
   const calls: Call[] = [];
   const fetcher = async (url: string, init: RequestInit = {}) => {
+    if (new URL(url).pathname.startsWith("/api/auth/vault")) {
+      const method = init.method ?? "GET";
+      const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
+      vault.requests?.push({ method, body });
+      if (method === "GET") {
+        return vault.header
+          ? json({ data: vault.header })
+          : json({ error: "No vault", code: "VAULT_MISSING" }, 404);
+      }
+      if (method === "POST" && vault.create) return vault.create(body as NewVault);
+      return json({ error: "Not found", code: "ENTITY_NOT_FOUND" }, 404);
+    }
     calls.push({ url, init, body: JSON.parse(String(init.body)) });
     const next = responses.shift();
     if (!next || next instanceof Error) throw next ?? new Error("no response");
@@ -390,5 +422,205 @@ describe("Taskies adapter with end-to-end encryption", () => {
     expect(output.done).toEqual([]);
     expect(output.warnings).toEqual([]);
     expect(output.state).toMatchObject({ keyring: ring.keyring, keyringSeq: 50 });
+  });
+});
+
+describe("Taskies adapter with a key vault", () => {
+  const key = () => ({ kid: ring.keyring.kid, key: ring.key });
+  const plain = (extra: object = {}): Account => ({
+    ...ACCOUNT,
+    state: { cursor: 40, ...extra },
+  });
+
+  test("the vault decides: records go out with its key id, whatever the keyring says", async () => {
+    const off = disableKeyring(ring.keyring, ring.key, 200);
+    const { calls, adapter } = withVault(
+      { header: vault.header },
+      sync({
+        cursor: 42,
+        accepted: [{ kind: "tasks", id: "t1", seq: 42 }],
+        // An old device's keyring, stale by design: kept, never checked against the key.
+        pull: [{ kind: "keyring", id: "keyring", data: off, seq: 41, updatedAt: 1 }],
+      })
+    );
+    const output = await adapter.run({
+      ...input([change("tasks", "t1", { title: "Secret", updatedAt: 9 })]),
+      account: plain(),
+      key: vault.keys,
+    });
+    const push = calls[0]?.body.push as { kind: string; data: Envelope }[];
+    expect(JSON.stringify(push)).not.toContain("Secret");
+    expect(push[0]?.data.kid).toBe(vault.keys.kid);
+    expect(output.done).toEqual([syncKey("a1", "tasks", "t1")]);
+    expect(output.state).toMatchObject({
+      vault: vault.keys.kid,
+      vaultEpoch: 1,
+      keyring: off,
+      // Under a vault a pulled keyring only moves the push base, never the plaintext window.
+      keyringBase: 41,
+    });
+    expect(output.state).not.toHaveProperty("keyringSeq");
+    expect(output.vault).toEqual(vault.header);
+  });
+
+  test("without the key a vault locks the device, and nothing is read or sent", async () => {
+    const { calls, adapter } = withVault({ header: vault.header });
+    const output = await adapter.run({
+      ...input([change("tasks", "t1", { title: "Secret" })]),
+      account: plain(),
+    });
+    expect(calls).toHaveLength(0);
+    expect(output.locked).toBe(true);
+    expect(output.state).toMatchObject({ vault: vault.keys.kid, vaultEpoch: 1 });
+  });
+
+  test("a vault older than the epoch seen stops sync", async () => {
+    const { calls, adapter } = withVault({ header: vault.header });
+    const error = await adapter
+      .run({
+        ...input([change("tasks", "t1", { title: "Secret" })]),
+        account: plain({ vault: vault.keys.kid, vaultEpoch: 2 }),
+        key: vault.keys,
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ status: "error" });
+    expect(String(error)).toContain("does not match this device's key");
+    expect(calls).toHaveLength(0);
+  });
+
+  test("a vault whose seal does not verify stops sync", async () => {
+    const slots = vault.header.slots.map((slot) => ({ ...slot, label: "Changed" }));
+    const { calls, adapter } = withVault({ header: { ...vault.header, slots } });
+    await expect(
+      adapter.run({ ...input([]), account: plain(), key: vault.keys })
+    ).rejects.toMatchObject({ status: "error" });
+    expect(calls).toHaveLength(0);
+  });
+
+  test("a hidden vault stops sync unless the keyring says off with the key's seal", async () => {
+    const seen = { vault: ring.keyring.kid, vaultEpoch: 1, keyring: ring.keyring, keyringSeq: 30 };
+    const hidden = server(sync({ cursor: 40 }));
+    await expect(
+      hidden.adapter.run({
+        ...input([change("tasks", "t1", { title: "Secret" })]),
+        account: plain(seen),
+        key: key(),
+      })
+    ).rejects.toMatchObject({ status: "error" });
+    expect(hidden.calls.map((call) => call.body.push)).toEqual([undefined]);
+
+    const off = disableKeyring(ring.keyring, ring.key, 200);
+    const turned = server(
+      sync({
+        cursor: 41,
+        pull: [{ kind: "keyring", id: "keyring", data: off, seq: 41, updatedAt: 1 }],
+      }),
+      sync({ cursor: 41 }),
+      sync({ cursor: 42, accepted: [{ kind: "tasks", id: "t1", seq: 42 }] })
+    );
+    const output = await turned.adapter.run({
+      ...input([change("tasks", "t1", { title: "Plain now" })]),
+      account: plain(seen),
+      key: key(),
+    });
+    const state = readState(output.state);
+    expect(state.vault).toBeUndefined();
+    expect(state.keyring).toEqual(off);
+    expect(output.vault).toBeNull();
+    expect(output.done).toEqual([syncKey("a1", "tasks", "t1")]);
+  });
+
+  test("a vault of another key stops a device that holds a key, unless that key was turned off", async () => {
+    // The device holds the keyring's key; the server serves a vault of a key of its own.
+    const swapped = withVault({ header: vault.header }, sync({ cursor: 40 }));
+    await expect(
+      swapped.adapter.run({
+        ...input([change("tasks", "t1", { title: "Secret" })]),
+        account: plain({ keyring: ring.keyring, keyringSeq: 30 }),
+        key: key(),
+      })
+    ).rejects.toMatchObject({ status: "error" });
+    // Only reads: nothing pushed.
+    expect(swapped.calls.map((call) => call.body.push)).toEqual([undefined]);
+
+    // With a keyring that says off for the held key, sealed with it, the device follows (and
+    // locks, since it lacks the new key).
+    const off = disableKeyring(ring.keyring, ring.key, 200);
+    const followed = withVault(
+      { header: vault.header },
+      sync({
+        cursor: 41,
+        pull: [{ kind: "keyring", id: "keyring", data: off, seq: 41, updatedAt: 1 }],
+      })
+    );
+    const output = await followed.adapter.run({
+      ...input([change("tasks", "t1", { title: "Secret" })]),
+      account: plain({ keyring: ring.keyring, keyringSeq: 30 }),
+      key: key(),
+    });
+    expect(output.locked).toBe(true);
+    expect(output.state).toMatchObject({ vault: vault.keys.kid, released: ring.keyring.kid });
+  });
+
+  test("a removal whose answer was lost finishes turning off from the kept keyring", async () => {
+    const off = keyringOff(vault.keys, 300);
+    const { calls, adapter } = server(
+      sync({ cursor: 41, accepted: [{ kind: "keyring", id: "keyring", seq: 41 }] }),
+      sync({ cursor: 41 }),
+      sync({ cursor: 41 }),
+      sync({ cursor: 41 })
+    );
+    const output = await adapter.run({
+      ...input([]),
+      account: plain({ vault: vault.keys.kid, vaultEpoch: 1, off }),
+      key: vault.keys,
+    });
+    // The rewrite reads the account first; the push then carries the keyring.
+    const pushes = calls.flatMap((call) => (call.body.push ?? []) as { kind: string }[]);
+    expect(pushes.find((change) => change.kind === "keyring")).toMatchObject({
+      data: { enabled: false, kid: vault.keys.kid },
+    });
+    const state = readState(output.state);
+    expect(state.vault).toBeUndefined();
+    expect(state.off).toBeUndefined();
+    expect(state.keyring).toEqual(off);
+  });
+
+  test("moves an enabled keyring into a vault with the same key after the run", async () => {
+    const fake: FakeVault = {
+      requests: [],
+      create: (body) => json({ data: { ...body, epoch: 1 } }, 201),
+    };
+    const { adapter } = withVault(fake, sync({ cursor: 41 }));
+    const output = await adapter.run({
+      ...input([]),
+      account: { ...ACCOUNT, state: { cursor: 40, keyring: ring.keyring, keyringSeq: 30 } },
+      key: key(),
+    });
+    const posted = fake.requests?.find((request) => request.method === "POST")?.body as NewVault;
+    expect(posted.kid).toBe(ring.keyring.kid);
+    expect(posted.slots.map((slot) => slot.scheme)).toEqual([
+      "taskies/keyring/v1",
+      "taskies/keyring/v1",
+    ]);
+    expect(output.state).toMatchObject({ vault: ring.keyring.kid, vaultEpoch: 1 });
+  });
+
+  test("a move that needs a fresh sign-in keeps the account on its keyring", async () => {
+    const fake: FakeVault = {
+      create: () => json({ error: "Sign in again", code: "REAUTH_REQUIRED" }, 401),
+    };
+    const { adapter } = withVault(
+      fake,
+      sync({ cursor: 41, accepted: [{ kind: "tasks", id: "t1", seq: 41 }] })
+    );
+    const output = await adapter.run({
+      ...input([change("tasks", "t1", { title: "Secret" })]),
+      account: { ...ACCOUNT, state: { cursor: 40, keyring: ring.keyring, keyringSeq: 30 } },
+      key: key(),
+    });
+    expect(output.done).toEqual([syncKey("a1", "tasks", "t1")]);
+    expect(readState(output.state).vault).toBeUndefined();
+    expect(output.locked).toBeUndefined();
   });
 });

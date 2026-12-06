@@ -28,7 +28,7 @@ For every record: `kind`, `id`, `seq`, `updatedAt`, whether it is deleted, and t
 
 | Key | What it is | Where it lives |
 | --- | --- | --- |
-| Data key (DEK) | 256 random bits, one per Taskies account, with a random key id (`kid`, 128 bits) | Wrapped twice in the keyring on the server; plaintext only in the device's secret store after unlock |
+| Data key (DEK) | 256 random bits, one per Taskies account, with a random key id (`kid`, 128 bits) | Wrapped once per slot in the account's [key vault](#key-vault) (before the vault, twice in the keyring); plaintext only in the device's secret store after unlock |
 | Passphrase key | Argon2id of the encryption passphrase (Unicode NFC, UTF-8) with a random 128-bit salt | Never stored; derived on unlock |
 | Recovery key | 256 random bits shown once to the user | Only with the user (printed or in a password manager) |
 
@@ -43,6 +43,32 @@ The passphrase must have at least 12 characters. It protects the DEK against off
 ### Recovery Key
 
 32 random bytes plus a 2-byte checksum (the first two bytes of SHA-256 of the key), written in Crockford base32 (no `I`, `L`, `O`, `U`) as 11 groups of 5 characters, for example `7XQ4M-2B9KD-...`. Typing is forgiving: case, spaces and dashes do not matter, and `I`, `L` read as `1` and `O` as `0`. A wrong checksum is reported as a typo before any decryption is tried.
+
+## Key Vault
+
+The keys live in the account's key vault in rsauth (`/api/auth/vault`, [rsauth ADR-007](https://github.com/host39/rsauth/blob/main/docs/adr/007-e2ee-vault.md)), through rsauth's client library (`rsauth::vault`, bound in `@taskies/wasm/crypto`). The vault holds the DEK wrapped once per **slot**, and any one slot unlocks: one passphrase, any number of recovery keys (up to 10), and later security keys (rsauth #10). It also holds a seal (an HMAC with the DEK over the whole vault), an `epoch` that grows with every change, and a verifier of a proof of key possession that the server checks before it accepts any change, rotation or removal, so a stolen session alone cannot change or turn off the vault. Records and files keep the formats below, with the same DEK and `kid`.
+
+### Moving From the Keyring
+
+Accounts that turned encryption on before the vault keep their DEK and `kid`; nothing is re-encrypted.
+
+1. A device that holds the DEK of an enabled keyring, and finds no vault, creates one (`moveKeyring`): the keyring's two wraps become a `passphrase` slot and a `recovery_key` slot of scheme `taskies/keyring/v1`, unchanged, sealed with the DEK. The old passphrase and recovery key keep working. Creating a vault needs a recent sign-in (`AUTH_RECENT_SIGNIN_MINUTES`); a device whose session is older keeps using the keyring and moves it after the next sign-in.
+2. The scheme `taskies/keyring/v1` opens those slots with the keyring's wrap formats (`taskies-crypto`, `legacy.rs`). Their associated data binds the `kid` (and, for the passphrase, the Argon2id parameters), so a server cannot build a slot that yields a key of its own; Argon2id parameters above 128 MiB or 16 passes are refused.
+3. When a legacy slot unlocks, the device replaces it with an `rsauth/v1` slot of the same secret (it has the passphrase or recovery key at that moment).
+4. The keyring record stays on the server, read-only, for one release, so devices on the previous version keep locking correctly. A device deletes it as soon as the vault's passphrase or recovery slots no longer match the keyring's wraps (after a passphrase change or a new recovery key), so an old secret stops working; devices on the previous version then stop syncing until they are updated. The keyring kind is removed from the sync API in the release after.
+
+### Vault Client Rules
+
+- At the start of every run, the Taskies adapter reads `GET /api/auth/vault` (404: none). A device that holds the DEK of the vault's `kid` checks the seal and that the `epoch` is not below the highest one it stored for the account (`checkVault`); otherwise it stops syncing the account with the forged-keyring error. It stores the epoch it checked in the account's `state` (`vaultEpoch`), with the vault's `kid` (`vault`).
+- With a vault, encryption is on with the vault's `kid`, whatever the keyring record says: the device pushes only envelopes of that `kid`, and is locked without the DEK. Pulled keyring records are kept in `state` for the move but no longer decide anything.
+- No vault but a keyring: the keyring rules above apply.
+- **Trust after a vault.** A device that holds a key takes "no vault" as off only when a keyring says off for the held key's `kid` with a seal that verifies with it (`keyringOff`), and follows a vault of another `kid` only after the same proof (it remembers the released `kid` in `state`, `released`). Otherwise it stops syncing with the forged-keyring error, so a server cannot swap in a key of its own and then hide the vault to turn encryption off. Honest devices never delete an "off" keyring.
+- While the account has a vault, a pulled keyring's `seq` only becomes the `base` of the next keyring push (`keyringBase`); the window of plaintext records a device still accepts (below `keyringSeq`) does not move. A device without the key still refuses a vault whose epoch is below the one it stored.
+- **Turning on**: as in [Switching Rules](#switching-rules), with `createVault` instead of a keyring: the device creates the vault (`POST /api/auth/vault`), stores the DEK, and rewrites every record. `REAUTH_REQUIRED` asks the user to sign in again first.
+- **Turning off**: the device keeps the keyring saying off for its `kid` (`keyringOff`) in `state` (`off`), removes the vault (`POST /api/auth/vault/disable`, with the proof), pushes that keyring, and rewrites every record in plaintext. If the answer to the removal is lost, the next sync finds no vault and finishes turning off from `off`.
+- **Changing the passphrase**, **a new recovery key**, **removing a slot**: `changeVault` and `PATCH /api/auth/vault`. The last slot cannot be removed. A conflict (`VAULT_CONFLICT`, another device changed the vault) reads the vault again and asks the user to retry.
+- **Recovery**: "Use recovery key" opens a recovery slot and then sets a new passphrase.
+- The settings page lists every slot with its label, kind and last use, offers "Make a new recovery key" and removing a recovery key, and warns while only one slot is left.
 
 ## Formats
 
@@ -107,7 +133,7 @@ The file is encrypted before upload as `TKE1` (4 bytes), a random 24-byte nonce,
 
 ## Server Rules
 
-- **Key vault (moving in, issue #47).** The keys are moving from the keyring to the account's key vault in rsauth (`/api/auth/vault`, rsauth ADR-007), which keeps the same DEK and `kid`, so no record is re-encrypted. While a user has a vault, the vault decides what is accepted: encryption is on with the vault's `kid`, whatever the keyring says; a keyring change is rejected as `invalid` ("This account's encryption keys moved to its vault: update the app to change them."), and the keyring's deletion is accepted, which it is not without a vault. The API reads the vault before each sync request's transaction. The MCP tools refuse users with a vault like users with an enabled keyring. The apps switch to the vault in a following change; until then this section and the client rules below describe the keyring.
+- **Key vault.** While a user has a key vault (see [Key Vault](#key-vault)), the vault decides what is accepted: encryption is on with the vault's `kid`, whatever the keyring says; a keyring change is rejected as `invalid` ("This account's encryption keys moved to its vault: update the app to change them."), and the keyring's deletion is accepted, which it is not without a vault. The API reads the vault before each sync request's transaction. The MCP tools refuse users with a vault like users with an enabled keyring. The rules below about the keyring apply while the account has no vault.
 - `keyring` is a record kind of the sync API ([sync.md](./sync.md)). Its data must have the [keyring](#keyring) shape: `v` 1, a 16-byte `kid`, a seal, and, when enabled, both wraps with Argon2id parameters in the allowed range. The server cannot check the seal or the wraps.
 - A content record whose `data` has an `e2ee` field must be a well-formed envelope (no other fields, base64url values, a 24-byte nonce, `size` for attachments and only for them); the server skips the domain checks for it.
 - The user's keyring decides what is accepted. In each sync request the keyring change, if any, is applied first, so a device can push the keyring and the re-encrypted records in one request.
@@ -121,11 +147,11 @@ The file is encrypted before upload as `TKE1` (4 bytes), a random 24-byte nonce,
 
 ## Client Rules
 
-- The keyring is not a store kind: the Taskies adapter keeps the last keyring it saw in the account's `state` (`keyring`, `keyringSeq`), with `cursor`.
+- The keyring is not a store kind: the Taskies adapter keeps the last keyring it saw in the account's `state` (`keyring`, `keyringSeq`), with `cursor`, the vault's `kid` and epoch (`vault`, `vaultEpoch`), and `drop` while the keyring record is to be deleted (see [Moving From the Keyring](#moving-from-the-keyring)). The engine keeps the last vault header it read in memory, for the settings page.
 - The DEK and its `kid` are cached in the `secrets` store under `e2ee:` plus the account id after unlock, next to the session token, and are removed with the account. Signing out keeps them, as signing in again needs no passphrase.
 - Pull first: while the keyring it knows is off, a run with changes to push pulls before it pushes, so a device learns that another one turned encryption on before it sends anything readable (the server would refuse such a push, but would have seen it). A pulled change that the push then replaces is dropped, so the newer local edit stays.
 - Push: with the keyring enabled, the adapter encrypts every outgoing record. A device whose keyring is enabled but which has no DEK for its `kid` is **locked**: it pushes nothing, stores nothing it pulls, and shows "Locked: enter your encryption passphrase". It never pushes plaintext. It only reads ahead for a newer keyring, so it follows when encryption is turned off on another device.
-- Turning encryption on starts with a sync and is refused when the account already has an enabled keyring, so a device that missed it cannot replace the key and strand what was encrypted.
+- Turning encryption on starts with a sync and is refused when the account already has a vault or an enabled keyring, so a device that missed it cannot replace the key and strand what was encrypted.
 - Pull: records are decrypted before they reach the store. The adapter applies a pulled keyring before the records of the same page. When it meets a record it cannot decrypt because the keyring changed to a key the device lacks, it stops right before that record (the cursor stays there) and locks. An encrypted record can come before its keyring (a rewrapped keyring gets a newer `seq` than the records): a device that has not seen a keyring yet, or meets a record of a `kid` other than its keyring's, then reads ahead, without storing anything, until it finds the keyring. If that keyring has a key the device lacks, it locks; records of a key it still does not know are leftovers and are skipped with a warning, so they never lock a device that holds the current key. A record that fails to decrypt with the right key (damaged or changed on the server) is skipped with a warning. While the keyring is enabled, a plaintext record is ignored with a warning unless its `seq` is above the cursor of the request and at most the keyring's `seq`: an honest server refuses plaintext while encryption is on and only sends what is newer than the cursor, so the only plaintext it can still hold is older than the keyring and not rewritten yet. Seeing the same keyring again does not move the keyring's `seq` the device keeps.
 - A change the server refused as `invalid` in a run that also brought a new keyring stays in the outbox and goes out again, in the new form, on the next run.
 - A rewrite is done only when every rewritten record was accepted and every file was rewritten; a record refused in the meantime (a conflict with another device's edit) is rewritten again on the next run, so no plaintext stays behind.
@@ -165,6 +191,9 @@ A rewrite takes as many sync requests as there are records divided by 500, plus 
 - **Devices catching up.** The plaintext rule above cannot tell a genuine leftover from a record the server makes up for a device whose cursor is still below the keyring's `seq` (one that was away while encryption was turned on). Such a record would be stored on that device: the server could add a record there, though it still cannot read or change an encrypted one.
 - **CalDAV on another device.** The either-or rule is checked when encryption is turned on and when a CalDAV account is added, on the device that does it. A device that already has a CalDAV account and learns from the server that another device turned encryption on keeps both; its CalDAV projects never reach the Taskies account, so nothing crosses over, but the settings page should be used to remove one of them.
 - **Off, on and off again while a device was away.** A device that holds the key of an enabled keyring refuses a keyring that turns encryption off under another key id, since only that could be a server's downgrade. After such a sequence it stops with an error; removing the account on that device and adding it again fixes it.
+- **Devices without the key.** A device that has never held the vault's key cannot tell a hidden vault from encryption turned off, as with the keyring (trust on first use).
+- **Vault read outside the sync transaction.** The server reads the vault before each sync request's transaction, so a push that races the creation of a vault can still store plaintext; the device that turns encryption on rewrites every record afterwards.
+- **The proof of key possession does not change** while the key stays the same (rsauth ADR-007): anyone who copies one change or removal request can replay its proof. The apps never log these bodies; turning encryption off and on again makes a new key.
 - **No key rotation without a rewrite.** Turning E2EE off and on again is the way to get a new DEK.
 
 ## Code Map
@@ -174,5 +203,7 @@ A rewrite takes as many sync requests as there are records divided by 500, plus 
 | `packages/crypto` (`taskies-crypto`) | The formats and the cryptography: keyring, wraps, envelopes, blobs, recovery key. Pure Rust on RustCrypto's `chacha20poly1305` and `argon2`, randomness passed in, builds for wasm32 |
 | `packages/wasm/crypto` | Bindings to it, a module of its own loaded on demand: `@taskies/wasm/crypto` (`ts/crypto.ts`), with randomness from `crypto.getRandomValues` |
 | `packages/core` (`domains/sync`) | Structural checks of keyrings and envelopes, the keyring rule of each sync request, the MCP refusal |
-| `apps/web/src/sync/taskies.ts`, `engine.ts` | Encrypt on push, decrypt on pull, lock, rewrite, enable, disable, change passphrase, unlock |
-| `apps/web/src/components/Accounts` | The "End-to-end encryption" section and its dialogs |
+| `apps/web/src/sync/vault.ts` | The vault routes (`GET`, `POST`, `PATCH /api/auth/vault`, `POST /api/auth/vault/disable`, a slot's last use) and their error codes |
+| `apps/web/src/sync/taskies.ts` | Each run: read and check the vault, the trust-after-vault rule, encrypt on push, decrypt on pull, lock, rewrite, move the keyring (`moveKeyring`), delete it after a change of secrets |
+| `apps/web/src/sync/engine.ts` | Enable (`createVault`), disable (`disableVault`, `keyringOff`), change passphrase, new recovery key, remove a slot (`changeVault`), unlock and recover (`unlockPassphrase`, `unlockRecovery`, rewrapping legacy slots); the keyring functions for accounts without a vault |
+| `apps/web/src/components/Accounts` | The "End-to-end encryption" section, its slot list and its dialogs |

@@ -555,3 +555,95 @@ fn keys_export_and_import() {
     assert!(DataKey::import("short").is_err());
     assert_eq!(format!("{key:?}"), "DataKey(..)");
 }
+
+mod vault {
+    use rsauth::vault::{
+        DataKey as VaultKey, Header, Keys, Kid, RecoveryKey, Secret, VaultError, unlock,
+    };
+
+    use super::*;
+    use crate::legacy::{KeyringScheme, slots};
+
+    const PASSPHRASE_SLOT: &str = "11111111-1111-4111-8111-111111111111";
+    const RECOVERY_SLOT: &str = "22222222-2222-4222-8222-222222222222";
+
+    /// A keyring moved into a vault the way a device does it: same key, same key id.
+    fn moved() -> (crate::Created, Header) {
+        let created = created();
+        let keyring = &created.keyring;
+        let slots = slots(
+            keyring,
+            PASSPHRASE_SLOT.to_owned(),
+            RECOVERY_SLOT.to_owned(),
+        )
+        .expect("slots");
+        let keys = Keys::new(
+            VaultKey::new(*created.key.bytes()),
+            Kid::parse(&keyring.kid).expect("kid"),
+        );
+        let header = keys.create(slots).expect("vault").header();
+        (created, header)
+    }
+
+    #[test]
+    fn keyring_wraps_unlock_the_vault_with_the_old_secrets() {
+        let (created, header) = moved();
+        let schemes: [&dyn rsauth::vault::Legacy; 1] = [&KeyringScheme];
+        let keys = unlock(
+            &header,
+            PASSPHRASE_SLOT,
+            &Secret::Passphrase(PASSPHRASE),
+            &schemes,
+        )
+        .expect("passphrase");
+        let expected = format!("{}.{}", created.keyring.kid, created.key.export());
+        assert_eq!(keys.export().as_str(), expected);
+        let recovery = RecoveryKey::parse(&created.recovery).expect("recovery key");
+        let keys = unlock(
+            &header,
+            RECOVERY_SLOT,
+            &Secret::RecoveryKey(&recovery),
+            &schemes,
+        )
+        .expect("recovery");
+        assert_eq!(keys.export().as_str(), expected);
+    }
+
+    #[test]
+    fn wrong_secrets_and_mismatched_kinds_fail() {
+        let (_, header) = moved();
+        let schemes: [&dyn rsauth::vault::Legacy; 1] = [&KeyringScheme];
+        let wrong = unlock(
+            &header,
+            PASSPHRASE_SLOT,
+            &Secret::Passphrase("not the passphrase at all"),
+            &schemes,
+        );
+        assert!(matches!(wrong, Err(VaultError::WrongSecret)));
+        let mismatched = unlock(
+            &header,
+            RECOVERY_SLOT,
+            &Secret::Passphrase(PASSPHRASE),
+            &schemes,
+        );
+        assert!(matches!(mismatched, Err(VaultError::WrongSecret)));
+        // Without the handler, the scheme is unknown.
+        let unknown = unlock(
+            &header,
+            PASSPHRASE_SLOT,
+            &Secret::Passphrase(PASSPHRASE),
+            &[],
+        );
+        assert!(matches!(unknown, Err(VaultError::UnknownScheme(_))));
+    }
+
+    #[test]
+    fn an_off_keyring_verifies_with_its_key() {
+        let created = created();
+        let off = Keyring::off(&created.key, &created.keyring.kid, 5, &mut source()).expect("off");
+        assert!(!off.enabled);
+        off.check().expect("shape");
+        off.verify(&created.key).expect("sealed");
+        assert!(off.verify(&DataKey::new([1; 32])).is_err());
+    }
+}

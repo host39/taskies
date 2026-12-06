@@ -136,3 +136,121 @@ export function openFile(key: string, kid: string, id: string, bytes: Uint8Array
 export function passphraseMin(): number {
   return wasm.passphraseMin();
 }
+
+// The account's key vault (rsauth ADR-007, `docs/e2ee.md`): the routes' JSON shapes, as rsauth's
+// client library reads and writes them.
+
+/** The data key as the app caches it. */
+export type VaultKeys = { kid: string; key: string };
+
+export type VaultSlotKind = "passphrase" | "recovery_key" | "security_key";
+
+export type VaultSlot = {
+  id: string;
+  kind: VaultSlotKind;
+  scheme: string;
+  label: string;
+  wrap: string;
+  kdf?: KdfParams;
+  prfSalt?: string;
+  credentialId?: string;
+  /** Only in the server's answers. */
+  lastUsedAt?: string | null;
+};
+
+/** `GET /auth/vault` (`data`); timestamps are ignored by the checks. */
+export type VaultHeader = {
+  kid: string;
+  epoch: number;
+  verifier: string;
+  seal: string;
+  slots: VaultSlot[];
+};
+
+/** The `POST /auth/vault` body. */
+export type NewVault = { kid: string; verifier: string; seal: string; slots: VaultSlot[] };
+
+/** The `PATCH /auth/vault` body. Holds the proof: keep it out of logs. */
+export type VaultChange = {
+  epoch: number;
+  proof: string;
+  seal: string;
+  add: VaultSlot[];
+  replace: VaultSlot[];
+  remove: string[];
+};
+
+/** The `POST /auth/vault/disable` body. Holds the proof: keep it out of logs. */
+export type VaultDisable = { epoch: number; proof: string };
+
+/** What `changeVault` changes. */
+export type VaultEdit = {
+  /** A new passphrase: replaces the passphrase slot, or adds one. */
+  passphrase?: string;
+  /** Replaces a legacy recovery slot with a current one of the same recovery key. */
+  rewrapRecovery?: { slot: string; recovery: string };
+  /** Adds a new recovery key, returned once as `recovery`. */
+  newRecovery?: boolean;
+  /** Slot ids to remove. */
+  remove?: string[];
+};
+
+/** Extra `name`s of vault failures, next to `CryptoErrorName`. */
+export type VaultErrorName = "WrongSecret" | "Rollback" | "UnknownScheme" | "MissingSlot";
+
+/** True when `error` is a vault failure with that name. */
+export function isVaultError(error: unknown, name: VaultErrorName | CryptoErrorName): boolean {
+  return error instanceof Error && error.name === name;
+}
+
+/** Turns encryption on: a new key, the vault to create, and the recovery key to show once. */
+export function createVault(passphrase: string): {
+  vault: NewVault;
+  keys: VaultKeys;
+  recovery: string;
+} {
+  return wasm.createVault(normal(passphrase));
+}
+
+/** The vault that carries an enabled keyring's wraps, for the key that opens it. */
+export function moveKeyring(keyring: Keyring, keys: VaultKeys): NewVault {
+  return wasm.moveKeyring(keyring, keys);
+}
+
+/** What unlocked: the key, the slot that opened, and whether it is a legacy (keyring) slot. */
+export type Unlocked = { keys: VaultKeys; slot: string; legacy: boolean };
+
+/** The key from the passphrase (about a second of work). */
+export function unlockPassphrase(header: VaultHeader, passphrase: string): Unlocked {
+  return wasm.unlockPassphrase(header, normal(passphrase));
+}
+
+/** The key from a recovery key (typos are caught by its checksum). */
+export function unlockRecovery(header: VaultHeader, recovery: string): Unlocked {
+  return wasm.unlockRecovery(header, recovery);
+}
+
+/** Throws `Forged` or `Rollback` unless the header is sealed with the key and not older than `seen`. */
+export function checkVault(header: VaultHeader, keys: VaultKeys, seen: number): void {
+  wasm.checkVault(header, keys, seen);
+}
+
+/** A sealed change of the vault's slots, and the header the server will store. */
+export function changeVault(
+  header: VaultHeader,
+  keys: VaultKeys,
+  edit: VaultEdit
+): { change: VaultChange; header: VaultHeader; recovery?: string } {
+  const normalized = edit.passphrase ? { ...edit, passphrase: normal(edit.passphrase) } : edit;
+  return wasm.changeVault(header, keys, normalized);
+}
+
+/** The request that removes the vault. */
+export function disableVault(header: VaultHeader, keys: VaultKeys): VaultDisable {
+  return wasm.disableVault(header, keys);
+}
+
+/** The keyring record saying "off" for the key, pushed after the vault is removed. */
+export function keyringOff(keys: VaultKeys, now: number): Keyring {
+  return wasm.keyringOff(keys, now);
+}
