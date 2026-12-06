@@ -6,7 +6,7 @@
 //! person's user can read instead, for machines without a secret store; that file holds the
 //! data key in the clear, like the desktop app's local store.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
@@ -26,9 +26,21 @@ pub struct Profile {
     /// `Keys::export` of the vault's data key (`kid.key`), when the account is encrypted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keys: Option<String>,
-    /// The highest vault epoch seen, so an older vault is noticed as a rollback.
+    /// The key id of the vault this device unlocked, kept after `lock`: while it is set, the
+    /// account counts as encrypted, so nothing goes to the server in the clear, and a server
+    /// that reports no vault is refused until the person confirms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kid: Option<String>,
+    /// The highest epoch seen of that vault, so an older copy is noticed as a rollback.
     #[serde(default)]
     pub epoch: i64,
+}
+
+impl Profile {
+    /// True when this device unlocked a vault for the account, locked now or not.
+    pub fn encrypted(&self) -> bool {
+        self.kid.is_some()
+    }
 }
 
 impl std::fmt::Debug for Profile {
@@ -36,7 +48,8 @@ impl std::fmt::Debug for Profile {
         formatter
             .debug_struct("Profile")
             .field("server", &self.server)
-            .field("encrypted", &self.keys.is_some())
+            .field("kid", &self.kid)
+            .field("unlocked", &self.keys.is_some())
             .field("epoch", &self.epoch)
             .finish_non_exhaustive()
     }
@@ -139,27 +152,43 @@ fn entry(name: &str) -> BridgeResult<keyring::Entry> {
     })
 }
 
-/// Writes `text` to `path` readable by the owner only (mode 0600 on Unix), through a temporary
-/// file so a crash never leaves half a profile.
-fn write_private(path: &PathBuf, text: &str) -> BridgeResult<()> {
+/// Writes `text` to `path` readable by the owner only (mode 0600 in a 0700 folder on Unix),
+/// through a new temporary file of its own, so a crash never leaves half a profile and a file
+/// planted at the temporary name is never followed.
+fn write_private(path: &Path, text: &str) -> BridgeResult<()> {
     use std::io::Write;
 
     let failed = |error: std::io::Error| BridgeError::Store(error.to_string());
     if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder).map_err(failed)?;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(folder).map_err(failed)?;
     }
-    let temporary = path.with_extension("tmp");
+    let mut suffix = [0u8; 8];
+    getrandom::fill(&mut suffix).map_err(|error| BridgeError::Store(error.to_string()))?;
+    let suffix: String = suffix.iter().map(|byte| format!("{byte:02x}")).collect();
+    let temporary = path.with_extension(format!("{suffix}.tmp"));
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(&temporary).map_err(failed)?;
-    file.write_all(text.as_bytes()).map_err(failed)?;
-    file.sync_all().map_err(failed)?;
-    std::fs::rename(&temporary, path).map_err(failed)
+    let written = options.open(&temporary).and_then(|mut file| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
+    });
+    if let Err(error) = written.and_then(|()| std::fs::rename(&temporary, path)) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(failed(error));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -172,6 +201,7 @@ mod tests {
             server: "https://example.com/".into(),
             token: "secret-token".into(),
             keys: Some("kid.key".into()),
+            kid: None,
             epoch: 3,
         };
         let text = format!("{profile:?}");
@@ -198,6 +228,7 @@ mod tests {
             server: "https://example.com/".into(),
             token: "t".into(),
             keys: None,
+            kid: None,
             epoch: 0,
         };
         store.save(&profile).expect("save");

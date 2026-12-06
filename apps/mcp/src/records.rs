@@ -141,7 +141,7 @@ impl Cache {
             let key = (kind.to_owned(), id.to_owned());
             match puts
                 .iter()
-                .find(|put| put.kind == kind && put.id == id)
+                .rfind(|put| put.kind == kind && put.id == id)
                 .and_then(|put| put.data.clone())
             {
                 Some(data) => {
@@ -163,7 +163,9 @@ impl Cache {
                 .as_str()
                 .or_else(|| rejected["reason"].as_str())
                 .unwrap_or("refused");
-            pushed.refused.push(format!("{kind} {id}: {reason}"));
+            pushed
+                .refused
+                .push(brief(&format!("{kind} {id}: {reason}")));
             let current = &rejected["current"];
             if current.is_object() {
                 self.store(&json!({
@@ -216,6 +218,17 @@ impl Cache {
             }
         }
     }
+}
+
+/// Server text for the model, on one line and at most 200 characters: the server is not
+/// trusted to talk to the model at length.
+pub fn brief(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(200)
+        .collect()
 }
 
 #[cfg(test)]

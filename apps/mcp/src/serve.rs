@@ -81,30 +81,30 @@ impl Bridge {
             Ok(server) => server,
             Err(error) => return local(message, error),
         };
-        let call = match rpc::handle(message.clone()) {
-            Step::Call(call) if profile.keys.is_some() => call,
-            Step::Call(call) => {
-                // No key on this device: the server answers, and an encrypted account means
-                // this device is locked.
-                return Some(match forward(&server, &profile, &message).await {
-                    Ok(Some(answer)) if refused_encrypted(&answer) => {
-                        refused(call, BridgeError::Locked)
-                    }
-                    Ok(Some(answer)) => answer,
-                    Ok(None) => rpc::answer(call.id, &call.name, Outcome::Failed),
-                    Err(error) => refused(call, error),
-                });
-            }
-            Step::Silent | Step::Answer(_) => {
-                return match forward(&server, &profile, &message).await {
-                    Ok(answer) => answer,
-                    Err(error) => {
-                        tracing::warn!(error = %error, "mcp.forward.failed");
-                        local(message, error)
-                    }
-                };
-            }
+        let step = rpc::handle(message.clone());
+        if let Step::Call(call) = &step
+            && call.name == rpc::SYNC
+        {
+            // The records as stored are the bridge's own business: a client could otherwise
+            // delete or roll back encrypted records through it.
+            return Some(rpc::answer(call.id.clone(), &call.name, Outcome::Unknown));
+        }
+        if !profile.encrypted() {
+            // No vault known: the server answers everything, as it would without the bridge.
+            return pass(&server, &profile, &message, step).await;
+        }
+        // An encrypted account: nothing the person or the model sends goes to the server, and
+        // nothing the server writes reaches the model but the records' own content. The
+        // handshake and the tool list come from the bridge.
+        let call = match step {
+            Step::Silent => return None,
+            Step::Answer(answer) => return Some(answer),
+            Step::Call(call) => call,
         };
+        if profile.keys.is_none() {
+            self.cache = None;
+            return Some(refused(call, BridgeError::Locked));
+        }
         let outcome = match self.tool(&server, &profile, &call).await {
             Ok(outcome) => outcome,
             Err(error) => Outcome::Refused(error.to_string()),
@@ -172,6 +172,33 @@ impl Bridge {
     }
 }
 
+/// Serves a message of an account without a vault: the server answers everything, as it would
+/// without the bridge.
+async fn pass(server: &Server, profile: &Profile, message: &Value, step: Step) -> Option<Value> {
+    match step {
+        Step::Call(call) => Some(match forward(server, profile, message).await {
+            Ok(Some(answer)) if refused_encrypted(&answer) => refused(call, BridgeError::Locked),
+            Ok(Some(answer)) => answer,
+            Ok(None) => rpc::answer(call.id, &call.name, Outcome::Failed),
+            Err(error) => refused(call, error),
+        }),
+        // A notification gets no answer, whatever the server says.
+        Step::Silent => {
+            if let Err(error) = forward(server, profile, message).await {
+                tracing::warn!(error = %error, "mcp.forward.failed");
+            }
+            None
+        }
+        Step::Answer(_) => match forward(server, profile, message).await {
+            Ok(answer) => answer,
+            Err(error) => {
+                tracing::warn!(error = %error, "mcp.forward.failed");
+                local(message.clone(), error)
+            }
+        },
+    }
+}
+
 /// The answer when the server cannot be asked: the handshake from here, an error for a call.
 fn local(message: Value, error: BridgeError) -> Option<Value> {
     match rpc::handle(message) {
@@ -193,15 +220,27 @@ fn refused_encrypted(answer: &Value) -> bool {
             .is_some_and(|text| text.starts_with(ENCRYPTED))
 }
 
+/// The most pull rounds in one go: a million records at 1,000 a page.
+const ROUNDS: usize = 1_000;
+
 /// Pulls every record newer than the cache's cursor.
 async fn pull(server: &Server, profile: &Profile, cache: &mut Cache) -> BridgeResult<()> {
-    loop {
-        let body = json!({ "cursor": cache.cursor });
+    for _ in 0..ROUNDS {
+        let before = cache.cursor;
+        let body = json!({ "cursor": before });
         let answer = exchange(server, profile, cache.kid(), &body).await?;
         if !cache.pull(&answer)? {
             return Ok(());
         }
+        if cache.cursor <= before {
+            return Err(BridgeError::Refused(
+                "the server's cursor did not move".into(),
+            ));
+        }
     }
+    Err(BridgeError::Refused(
+        "the server sent too many pages".into(),
+    ))
 }
 
 /// Calls the server's `encrypted_sync` tool with `arguments` and returns its result, after
@@ -229,7 +268,7 @@ async fn exchange(
             .or_else(|| answer["error"]["message"].as_str())
             .unwrap_or("the server refused the request")
             .to_owned();
-        return Err(BridgeError::Refused(message));
+        return Err(BridgeError::Refused(crate::records::brief(&message)));
     }
     let data = result["structuredContent"].clone();
     if data["kid"].as_str() != Some(kid) {

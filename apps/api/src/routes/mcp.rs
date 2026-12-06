@@ -360,7 +360,8 @@ mod tests {
             server: format!("http://{address}/"),
             token: token.clone(),
             keys: Some(keys.export().to_string()),
-            epoch: 0,
+            kid: Some(taskies_mcp::vault::kid(&keys)),
+            epoch: 1,
         };
         Store::File(path.clone()).save(&profile).expect("profile");
 
@@ -408,9 +409,33 @@ mod tests {
         let response = call(&app, "POST", "/api/mcp", Some(&token), Some(search)).await;
         assert_eq!(response.body["result"]["isError"], true);
 
-        // A device without the key is locked, and says how to unlock.
+        // The bridge keeps the stored records to itself.
+        let raw = rpc(
+            5,
+            "tools/call",
+            json!({ "name": "encrypted_sync", "arguments": { "push": [] } }),
+        );
+        let answer = fresh.line(&raw.to_string()).await.expect("answer");
+        assert!(answer["error"].is_object(), "{answer}");
+
+        // A locked device answers without asking the server, and says how to unlock.
         let mut locked = profile.clone();
         locked.keys = None;
+        Store::File(path.clone()).save(&locked).expect("profile");
+        let answer = Bridge::new(Store::File(path.clone()))
+            .line(&add.to_string())
+            .await
+            .expect("answer");
+        assert_eq!(answer["result"]["isError"], true);
+        assert!(
+            answer["result"]["content"][0]["text"]
+                .as_str()
+                .expect("text")
+                .contains("locked")
+        );
+
+        // A device that never unlocked asks the server, which refuses: also "locked".
+        locked.kid = None;
         Store::File(path.clone()).save(&locked).expect("profile");
         let answer = Bridge::new(Store::File(path.clone()))
             .line(&add.to_string())
@@ -429,6 +454,7 @@ mod tests {
         let mut plain = profile.clone();
         plain.token = bob;
         plain.keys = None;
+        plain.kid = None;
         Store::File(path.clone()).save(&plain).expect("profile");
         let answer = Bridge::new(Store::File(path.clone()))
             .line(&add.to_string())
@@ -453,6 +479,7 @@ mod tests {
 
         // ...but a device that holds a key refuses a server that says there is no vault.
         plain.keys = profile.keys.clone();
+        plain.kid = profile.kid.clone();
         Store::File(path.clone()).save(&plain).expect("profile");
         let answer = Bridge::new(Store::File(path.clone()))
             .line(&add.to_string())

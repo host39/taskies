@@ -21,6 +21,8 @@ pub struct Login {
     /// or email).
     pub token: bool,
     pub recovery: bool,
+    /// Accept a server that reports no vault for an account this device knew as encrypted.
+    pub off: bool,
 }
 
 /// Writes a line for the person on stderr (stdout belongs to MCP).
@@ -74,17 +76,20 @@ pub async fn login(store: &Store, name: &str, options: Login) -> BridgeResult<()
                 .to_owned(),
         )
     };
-    let previous = store.load().ok().flatten();
+    // What this device knew of the account's vault survives a new sign-in to the same server.
+    let previous = store
+        .load()
+        .ok()
+        .flatten()
+        .filter(|old| old.server == server.base());
     let mut profile = Profile {
         server: server.base().to_owned(),
         token: token.to_string(),
         keys: None,
-        // The highest epoch seen survives a new sign-in to the same server.
-        epoch: previous
-            .filter(|old| old.server == server.base())
-            .map_or(0, |old| old.epoch),
+        kid: previous.as_ref().and_then(|old| old.kid.clone()),
+        epoch: previous.as_ref().map_or(0, |old| old.epoch),
     };
-    unlock_vault(store, &server, &mut profile, options.recovery).await?;
+    unlock_vault(store, &server, &mut profile, options.recovery, options.off).await?;
     say("");
     say("Signed in. Add this MCP server to your AI client:");
     say(&config(name));
@@ -92,11 +97,11 @@ pub async fn login(store: &Store, name: &str, options: Login) -> BridgeResult<()
 }
 
 /// Unlocks again with the saved session (after `lock`, or when the vault's key changed).
-pub async fn unlock(store: &Store, recovery: bool) -> BridgeResult<()> {
+pub async fn unlock(store: &Store, recovery: bool, off: bool) -> BridgeResult<()> {
     let mut profile = store.load()?.ok_or(BridgeError::SignedOut)?;
     let server = Server::new(&profile.server)?;
     profile.keys = None;
-    unlock_vault(store, &server, &mut profile, recovery).await
+    unlock_vault(store, &server, &mut profile, recovery, off).await
 }
 
 async fn unlock_vault(
@@ -104,11 +109,28 @@ async fn unlock_vault(
     server: &Server,
     profile: &mut Profile,
     recovery: bool,
+    off: bool,
 ) -> BridgeResult<()> {
     let answer = server
         .send(Method::GET, "api/auth/vault", Some(&profile.token), None)
         .await?;
     if answer.status == 404 {
+        if profile.encrypted() {
+            // Only a device that holds the key can turn encryption off, so a server that
+            // simply reports no vault is not believed without the person's confirmation.
+            if !off {
+                return Err(BridgeError::Usage(
+                    "The server reports no end-to-end encryption for an account this device knew as encrypted. If you turned encryption off in the Taskies app, run this again with --encryption-off. For another account on the same server, use --profile NAME.".into(),
+                ));
+            }
+            if ask("Type OFF to send tool calls for this account to the server in the clear: ")?
+                != "OFF"
+            {
+                return Err(BridgeError::Usage("Not confirmed; nothing changed.".into()));
+            }
+            profile.kid = None;
+            profile.epoch = 0;
+        }
         store.save(profile)?;
         say(
             "This account has no end-to-end encryption: tool calls go to the server's MCP endpoint.",
@@ -120,7 +142,14 @@ async fn unlock_vault(
     }
     let header: Header =
         serde_json::from_value(answer.body["data"].clone()).map_err(|_| BridgeError::Tampered)?;
-    if header.epoch < profile.epoch {
+    if profile.kid.as_deref() != Some(header.kid.as_str()) {
+        // Another key (a new vault after encryption was turned off and on, or another account):
+        // its epochs start over.
+        if profile.encrypted() {
+            say("Note: this account's vault has a different key than the one this device knew.");
+        }
+        profile.epoch = 0;
+    } else if header.epoch < profile.epoch {
         return Err(BridgeError::Tampered);
     }
     let typed = if recovery {
@@ -135,6 +164,7 @@ async fn unlock_vault(
     };
     let (keys, slot) = vault::open(&header, &unlock)?;
     profile.keys = Some(keys.export().to_string());
+    profile.kid = Some(header.kid.clone());
     profile.epoch = header.epoch.max(profile.epoch);
     store.save(profile)?;
     // Lets the settings page show which slots are in use; failure changes nothing.
@@ -184,8 +214,10 @@ pub async fn status(store: &Store) -> BridgeResult<()> {
         .await?;
     let state = match (answer.status, profile.keys.is_some()) {
         (401, _) => "session expired: run `taskies-mcp login`",
-        (404, false) => "no end-to-end encryption: tool calls go to the server",
-        (404, true) => "the server reports no vault: run `taskies-mcp login` to confirm",
+        (404, false) if !profile.encrypted() => {
+            "no end-to-end encryption: tool calls go to the server"
+        }
+        (404, _) => "the server reports no vault: see `taskies-mcp unlock --encryption-off`",
         (200, true) => "end-to-end encrypted, unlocked on this device",
         (200, false) => "end-to-end encrypted, locked: run `taskies-mcp unlock`",
         _ => return Err(answer.error()),
