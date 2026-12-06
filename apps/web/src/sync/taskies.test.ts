@@ -7,6 +7,7 @@ import {
   disableKeyring,
   type Envelope,
   isEnvelope,
+  keyringOff,
   type NewVault,
   openRecord,
   sealRecord,
@@ -455,8 +456,10 @@ describe("Taskies adapter with a key vault", () => {
       vault: vault.keys.kid,
       vaultEpoch: 1,
       keyring: off,
-      keyringSeq: 41,
+      // Under a vault a pulled keyring only moves the push base, never the plaintext window.
+      keyringBase: 41,
     });
+    expect(output.state).not.toHaveProperty("keyringSeq");
     expect(output.vault).toEqual(vault.header);
   });
 
@@ -525,6 +528,62 @@ describe("Taskies adapter with a key vault", () => {
     expect(state.keyring).toEqual(off);
     expect(output.vault).toBeNull();
     expect(output.done).toEqual([syncKey("a1", "tasks", "t1")]);
+  });
+
+  test("a vault of another key stops a device that holds a key, unless that key was turned off", async () => {
+    // The device holds the keyring's key; the server serves a vault of a key of its own.
+    const swapped = withVault({ header: vault.header }, sync({ cursor: 40 }));
+    await expect(
+      swapped.adapter.run({
+        ...input([change("tasks", "t1", { title: "Secret" })]),
+        account: plain({ keyring: ring.keyring, keyringSeq: 30 }),
+        key: key(),
+      })
+    ).rejects.toMatchObject({ status: "error" });
+    // Only reads: nothing pushed.
+    expect(swapped.calls.map((call) => call.body.push)).toEqual([undefined]);
+
+    // With a keyring that says off for the held key, sealed with it, the device follows (and
+    // locks, since it lacks the new key).
+    const off = disableKeyring(ring.keyring, ring.key, 200);
+    const followed = withVault(
+      { header: vault.header },
+      sync({
+        cursor: 41,
+        pull: [{ kind: "keyring", id: "keyring", data: off, seq: 41, updatedAt: 1 }],
+      })
+    );
+    const output = await followed.adapter.run({
+      ...input([change("tasks", "t1", { title: "Secret" })]),
+      account: plain({ keyring: ring.keyring, keyringSeq: 30 }),
+      key: key(),
+    });
+    expect(output.locked).toBe(true);
+    expect(output.state).toMatchObject({ vault: vault.keys.kid, released: ring.keyring.kid });
+  });
+
+  test("a removal whose answer was lost finishes turning off from the kept keyring", async () => {
+    const off = keyringOff(vault.keys, 300);
+    const { calls, adapter } = server(
+      sync({ cursor: 41, accepted: [{ kind: "keyring", id: "keyring", seq: 41 }] }),
+      sync({ cursor: 41 }),
+      sync({ cursor: 41 }),
+      sync({ cursor: 41 })
+    );
+    const output = await adapter.run({
+      ...input([]),
+      account: plain({ vault: vault.keys.kid, vaultEpoch: 1, off }),
+      key: vault.keys,
+    });
+    // The rewrite reads the account first; the push then carries the keyring.
+    const pushes = calls.flatMap((call) => (call.body.push ?? []) as { kind: string }[]);
+    expect(pushes.find((change) => change.kind === "keyring")).toMatchObject({
+      data: { enabled: false, kid: vault.keys.kid },
+    });
+    const state = readState(output.state);
+    expect(state.vault).toBeUndefined();
+    expect(state.off).toBeUndefined();
+    expect(state.keyring).toEqual(off);
   });
 
   test("moves an enabled keyring into a vault with the same key after the run", async () => {
