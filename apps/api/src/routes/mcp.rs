@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use taskies_contracts::SyncRequest;
 use taskies_core::{DomainError, ToolOutput};
 use taskies_middleware::Caller;
-use taskies_tools::rpc::{self, Outcome, Step, VERSIONS};
+use taskies_tools::rpc::{self, MAX_BATCH, Outcome, Step, VERSIONS};
 use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
 
@@ -44,6 +44,9 @@ async fn mcp(
         return reply(StatusCode::BAD_REQUEST, rpc::unsupported(version));
     }
     match message {
+        Value::Array(batch) if batch.is_empty() || batch.len() > MAX_BATCH => {
+            reply(StatusCode::BAD_REQUEST, rpc::oversized(batch.len()))
+        }
         Value::Array(batch) => {
             let mut answers = Vec::new();
             for item in batch {
@@ -317,6 +320,138 @@ mod tests {
         let token = sign_up(&app, "alice").await;
         let response = call(&app, "GET", "/api/mcp", Some(&token), None).await;
         assert_eq!(response.status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    #[tokio::test]
+    async fn batches_are_answered_in_order_and_bounded() {
+        let app = app().await;
+        let token = sign_up(&app, "alice").await;
+        let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        let batch = json!([rpc(1, "ping", json!({})), note, rpc(2, "ping", json!({}))]);
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(batch)).await;
+        assert_eq!(response.status, StatusCode::OK);
+        let ids: Vec<&Value> = response
+            .body
+            .as_array()
+            .expect("batch answer")
+            .iter()
+            .map(|answer| &answer["id"])
+            .collect();
+        assert_eq!(ids, [&json!(1), &json!(2)]);
+
+        let notes = json!([note_only(), note_only()]);
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(notes)).await;
+        assert_eq!(response.status, StatusCode::ACCEPTED);
+
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(json!([]))).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST);
+        assert_eq!(response.body["error"]["code"], -32600);
+        assert_eq!(response.body["error"]["message"], "The batch is empty.");
+
+        let long: Vec<Value> = (0..=20).map(|id| rpc(id, "ping", json!({}))).collect();
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(json!(long))).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST);
+        assert_eq!(response.body["error"]["code"], -32600);
+    }
+
+    fn note_only() -> Value {
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+    }
+
+    #[tokio::test]
+    async fn malformed_messages_get_protocol_errors() {
+        let app = app().await;
+        let token = sign_up(&app, "alice").await;
+        for body in [json!("text"), json!(42), json!({ "id": 1 }), json!([1, 2])] {
+            let response = call(&app, "POST", "/api/mcp", Some(&token), Some(body.clone())).await;
+            assert!(
+                response.status == StatusCode::OK || response.status == StatusCode::BAD_REQUEST,
+                "{body}: {}",
+                response.status
+            );
+            let first = if response.body.is_array() {
+                &response.body[0]
+            } else {
+                &response.body
+            };
+            assert_eq!(first["error"]["code"], -32600, "{body}: {}", response.body);
+        }
+        let unknown = rpc(
+            1,
+            "tools/call",
+            json!({ "name": "search_tasks", "arguments": 5 }),
+        );
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(unknown)).await;
+        assert!(response.body.get("error").is_some() || response.body["result"]["isError"] == true);
+    }
+
+    #[tokio::test]
+    async fn refuses_unparsable_bodies_and_unknown_versions() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        let app = app().await;
+        let token = sign_up(&app, "alice").await;
+        let send = |body: &'static str, version: Option<&'static str>| {
+            let mut request = Request::post("/api/mcp")
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json");
+            if let Some(version) = version {
+                request = request.header("mcp-protocol-version", version);
+            }
+            app.clone()
+                .oneshot(request.body(Body::from(body)).expect("request"))
+        };
+        let response = send("{ not json", None).await.expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let response = send(ping, Some("1999-01-01")).await.expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let response = send(ping, Some("2025-06-18")).await.expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        // initialize negotiates, whatever the header says.
+        let initialize = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#;
+        let response = send(initialize, Some("1999-01-01"))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_bridge_tool_reports_plain_accounts_without_touching_records() {
+        let app = app().await;
+        let token = sign_up(&app, "alice").await;
+        let push = json!({ "push": [{
+            "kind": "labels", "id": "l1", "updatedAt": 1, "base": null,
+            "data": { "id": "l1", "name": "Home", "createdAt": 1, "updatedAt": 1 },
+        }] });
+        let body = rpc(
+            1,
+            "tools/call",
+            json!({ "name": "encrypted_sync", "arguments": push }),
+        );
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(body)).await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+        assert_eq!(
+            response.body["result"]["structuredContent"]["kid"],
+            Value::Null
+        );
+        let status = call(&app, "GET", "/api/v1/sync/status", Some(&token), None).await;
+        assert_eq!(status.body["data"]["seq"], 0, "nothing was written");
+
+        let bad = rpc(
+            2,
+            "tools/call",
+            json!({ "name": "encrypted_sync", "arguments": { "cursor": "x" } }),
+        );
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(bad)).await;
+        assert_eq!(
+            response.body["result"]["isError"], true,
+            "{}",
+            response.body
+        );
     }
 
     /// The local bridge (`apps/mcp`) against the real routes over a socket: it runs the tools

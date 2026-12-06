@@ -308,6 +308,121 @@ mod tests {
         }
     }
 
+    /// Two devices push the same new record at once: the per-user lock serializes them, so one
+    /// write lands and the other is judged against it (a tie keeps the stored copy).
+    #[sqlx::test(migrations = false)]
+    #[ignore = "requires Postgres: run `make test-db`"]
+    async fn concurrent_pushes_of_one_record_keep_one_winner(pool: PgPool) {
+        let user = setup(&pool, "alice").await;
+        let service = Arc::new(SyncService::new(Arc::new(SqlxRecordRepository::new(
+            pool.clone(),
+        ))));
+        let pushes = (0..8).map(|device| {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move {
+                service
+                    .sync(
+                        user,
+                        0,
+                        vec![label("l1", &format!("Device {device}"), 10, None)],
+                    )
+                    .await
+                    .expect("synced")
+            })
+        });
+        let mut accepted = 0;
+        let mut conflicts = 0;
+        for push in pushes {
+            let synced = push.await.expect("joined");
+            accepted += synced.accepted.len();
+            conflicts += synced
+                .rejected
+                .iter()
+                .filter(|rejected| rejected.reason == Reason::Conflict)
+                .count();
+        }
+        assert_eq!((accepted, conflicts), (1, 7));
+        let status = service.status(user).await.expect("status");
+        assert_eq!(status.counts.get(&Kind::Labels), Some(&1));
+    }
+
+    /// Concurrent pushes of different records each get their own `seq`, and a device that pulls
+    /// afterwards sees every one of them exactly once.
+    #[sqlx::test(migrations = false)]
+    #[ignore = "requires Postgres: run `make test-db`"]
+    async fn concurrent_pushes_never_lose_or_repeat_records(pool: PgPool) {
+        let user = setup(&pool, "alice").await;
+        let service = Arc::new(SyncService::new(Arc::new(SqlxRecordRepository::new(
+            pool.clone(),
+        ))));
+        let pushes = (0..6).map(|device| {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move {
+                let changes = (0..20)
+                    .map(|index| label(&format!("d{device}-{index}"), "x", 10, None))
+                    .collect();
+                service.sync(user, 0, changes).await.expect("synced")
+            })
+        });
+        let mut seqs = Vec::new();
+        for push in pushes {
+            let synced = push.await.expect("joined");
+            assert!(synced.rejected.is_empty());
+            seqs.extend(synced.accepted.iter().map(|accepted| accepted.seq));
+        }
+        seqs.sort_unstable();
+        seqs.dedup();
+        assert_eq!(seqs.len(), 120);
+        let pulled = service.sync(user, 0, Vec::new()).await.expect("pulled");
+        let mut ids: Vec<&str> = pulled
+            .pull
+            .iter()
+            .map(|record| record.id.as_str())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 120);
+        assert_eq!(pulled.cursor, *seqs.last().expect("seq"));
+    }
+
+    /// Text Postgres cannot store is rejected per change, before it reaches the database, so
+    /// the rest of the push still applies.
+    #[sqlx::test(migrations = false)]
+    #[ignore = "requires Postgres: run `make test-db`"]
+    async fn nul_characters_are_rejected_not_failed(pool: PgPool) {
+        let user = setup(&pool, "alice").await;
+        let service = SyncService::new(Arc::new(SqlxRecordRepository::new(pool.clone())));
+        let mut nul = label("l1", "Home", 10, None);
+        nul.data =
+            Some(json!({ "id": "l1", "name": "Ho\u{0}me", "createdAt": 1, "updatedAt": 10 }));
+        let mut nul_id = label("l\u{0}2", "Home", 10, None);
+        nul_id.data = None;
+        let synced = service
+            .sync(user, 0, vec![nul, nul_id, label("l3", "Work", 10, None)])
+            .await
+            .expect("synced");
+        assert_eq!(synced.accepted.len(), 1);
+        assert_eq!(synced.accepted[0].id, "l3");
+        assert_eq!(synced.rejected.len(), 2);
+        assert!(
+            synced
+                .rejected
+                .iter()
+                .all(|rejected| rejected.reason == Reason::Invalid)
+        );
+        // Other escapes round-trip through jsonb unchanged.
+        let tricky = "Tab\t \"quote\" \\ \u{1} \u{2028} 🎉";
+        let mut odd = label("l4", tricky, 10, None);
+        odd.data = Some(json!({ "id": "l4", "name": tricky, "createdAt": 1, "updatedAt": 10 }));
+        service.sync(user, 0, vec![odd]).await.expect("synced");
+        let found = SqlxRecordRepository::new(pool)
+            .find(user, Kind::Labels, "l4")
+            .await
+            .expect("found")
+            .expect("stored");
+        assert_eq!(found.data.expect("data")["name"], tricky);
+    }
+
     #[sqlx::test(migrations = false)]
     #[ignore = "requires Postgres: run `make test-db`"]
     async fn pushes_pulls_and_resolves_conflicts(pool: PgPool) {
