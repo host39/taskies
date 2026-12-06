@@ -6,6 +6,8 @@
 //! as `Error`s whose `name` is the [`CryptoError`] variant, so the app can tell a wrong
 //! passphrase from damaged data.
 
+mod vault;
+
 use js_sys::Error;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
