@@ -94,6 +94,7 @@ Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Con
 | `AUTH_LOCKOUT_MAX_MINUTES` | `1440` | Longest lockout |
 | `AUTH_IP_FAILURE_LIMIT` | `30` | Failed sign-ins (passwords and email codes) per client IP per 15 minutes |
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP per minute to the public auth routes |
+| `AUTH_VAULT` | `true` (Taskies turns it on when unset) | rsauth's key vault at `/api/auth/vault`, where end-to-end encryption keeps each account's wrapped keys ([e2ee.md](./e2ee.md)). The API refuses to start with `false` |
 
 The API checks the `auth` schema at startup, so it needs a reachable, migrated database (`make migrate` runs rsauth's migrations before Taskies' own).
 
@@ -156,7 +157,7 @@ Add `email` to `AUTH_METHODS` and configure a mailer ([Mail](#mail)); without on
 | `AUTH_EMAIL_TTL_MINUTES` | `15` | How long a code and its link work (1 to 60) |
 | `AUTH_EMAIL_PER_HOUR` | `5` | Mails per address per hour |
 | `AUTH_EMAIL_IP_PER_HOUR` | `30` | Requests for a mail per client IP per hour |
-| `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be to change the account's email address (1 to 1440); older sessions get `REAUTH_REQUIRED` and must sign in again |
+| `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be to change the account's email address or to set up its key vault (turning end-to-end encryption on) (1 to 1440); older sessions get `REAUTH_REQUIRED` and must sign in again |
 
 ### Mail
 

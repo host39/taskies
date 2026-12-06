@@ -19,6 +19,8 @@ use taskies_core::{
 use taskies_database::DbPool;
 use taskies_middleware::{CorsOptions, cors, not_found, request_id, request_logger};
 
+use crate::helpers::vaults::AuthVaults;
+
 pub use crate::config::{AppConfig, AppState, AttachmentConfig, StorageConfig};
 
 pub struct AppDependencies {
@@ -55,7 +57,7 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
         blobs,
         config.attachments.quota,
     ));
-    let sync = Arc::new(SyncService::new(records));
+    let sync = Arc::new(SyncService::new(records).vaults(Arc::new(AuthVaults::new(auth.clone()))));
     let state = AppState {
         attachments,
         config: Arc::new(config),

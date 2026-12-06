@@ -1,6 +1,7 @@
 //! Composition root: parse configuration, install the logger, create the database pool, build
 //! rsauth and the services, and build the app. Every entrypoint starts here.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -47,11 +48,14 @@ impl ApiContext {
         // and fails to start without one then.
         let mut builder = RsAuth::builder()
             .pool(db.clone())
-            .config(AuthConfig::parse(env.vars())?);
+            .config(AuthConfig::parse(&auth_vars(&env))?);
         if let Some(mailer) = mailer(&config.mail)? {
             builder = builder.mailer(mailer);
         }
         let auth = builder.build().await?;
+        if auth.vault().is_none() {
+            return Err("api.config.invalid AUTH_VAULT must be on: end-to-end encryption keeps its keys in the vault".into());
+        }
         let records = Arc::new(SqlxRecordRepository::new(db.clone()));
         let blobs: Arc<dyn BlobStore> = match &config.attachments.storage {
             StorageConfig::Local(dir) => Arc::new(LocalBlobs::new(dir.clone())),
@@ -125,4 +129,13 @@ impl ApiContext {
     pub async fn close(self) {
         taskies_database::close(&self.db).await;
     }
+}
+
+/// rsauth's variables, with the key vault on unless `AUTH_VAULT` says otherwise: end-to-end
+/// encryption keeps its keys there (`docs/e2ee.md`).
+fn auth_vars(env: &Env) -> HashMap<String, String> {
+    let mut vars = env.vars().clone();
+    vars.entry("AUTH_VAULT".to_owned())
+        .or_insert_with(|| "true".to_owned());
+    vars
 }
