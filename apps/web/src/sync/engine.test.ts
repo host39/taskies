@@ -265,6 +265,34 @@ describe("sync engine", () => {
     expect((await workspace.addProject({ name: "Here", account: "" })).account).toBeUndefined();
   });
 
+  test("a key vault turns encryption on whatever the keyring says; its header is kept", async () => {
+    const id = await account();
+    const header = { kid: "k2", epoch: 3, verifier: "v", seal: "s", slots: [] };
+    adapter.answer = () => ({
+      state: { cursor: 1, keyring: { enabled: false, kid: "k1" }, vault: "k2", vaultEpoch: 3 },
+      remote: {},
+      meta: [],
+      done: [],
+      warnings: [],
+      vault: header,
+    });
+    await sync.run(id);
+    expect(sync.encryption(id)).toEqual({ enabled: true, unlocked: false });
+    expect(sync.vault(id)).toEqual(header);
+    expect(sync.caldavBlocked()).toContain("End-to-end encryption is on for Server");
+    adapter.answer = () => ({
+      state: { cursor: 2 },
+      remote: {},
+      meta: [],
+      done: [],
+      warnings: [],
+      vault: null,
+    });
+    await sync.run(id);
+    expect(sync.encryption(id).enabled).toBe(false);
+    expect(sync.vault(id)).toBeUndefined();
+  });
+
   describe("CalDAV task lists", () => {
     const list = (href: string, name: string): Collection => ({ href, name, readOnly: false });
 
