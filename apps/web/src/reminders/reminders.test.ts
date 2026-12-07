@@ -108,7 +108,7 @@ describe("Reminders", () => {
     expect(notifier.rings).toHaveLength(2);
   });
 
-  test("completes from a notification, the Tasks.org way for recurring tasks", async () => {
+  test("completes from a notification, a recurring task moves to its next date", async () => {
     const task = await workspace.addTask({
       title: "Water plants",
       due: { date: "2026-12-10", time: null },

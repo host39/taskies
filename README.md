@@ -1,133 +1,82 @@
 <!-- markdownlint-disable MD033 MD041 -->
 
-<div align="center">
+<p align="center"><img src="docs/brand/logo/icon.svg" width="88" height="88" alt=""></p>
 
-# Taskies
+<h1 align="center">Taskies</h1>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo/lockup-dark.svg" />
-  <img src="docs/brand/logo/lockup.svg" alt="taskies" width="360" />
-</picture>
+<p align="center">
+  <strong>A self-hosted todo list application. Private, offline first, and yours.</strong>
+</p>
 
-[![Rust](https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![axum](https://img.shields.io/badge/axum-0.8-6E4A7E)](https://github.com/tokio-rs/axum)
-[![sqlx](https://img.shields.io/badge/sqlx-Postgres-336791?logo=postgresql&logoColor=white)](https://github.com/launchbadge/sqlx)
-[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![pnpm](https://img.shields.io/badge/pnpm-10-f69220?logo=pnpm&logoColor=white)](https://pnpm.io/)
-[![Biome](https://img.shields.io/badge/Biome-2.5-60A5FA?logo=biome&logoColor=white)](https://biomejs.dev/)
-[![Docker](https://img.shields.io/badge/Docker-Postgres-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
-[![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-lightgrey)](./LICENSE.md)
+<p align="center">
+  <a href="https://github.com/host39/taskies/actions/workflows/code-quality.yml"><img src="https://github.com/host39/taskies/actions/workflows/code-quality.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-E8344E" alt="License: PolyForm Noncommercial"></a>
+  <img src="https://img.shields.io/badge/platforms-Web%20%7C%20Linux%20%7C%20Android-E8344E" alt="Platforms: Web, Linux, Android">
+</p>
 
-</div>
+Taskies is a todo list that you run yourself. It works in the browser, on Linux and on Android, fully offline with no account. When you want your tasks on every device, point it at your own Taskies server or any CalDAV server you already use. Nothing is sent anywhere else: no ads, no tracking, no paid tier.
 
-Taskies is a task manager in the spirit of [Todoist](https://todoist.com) and [Tasks.org](https://tasks.org) that runs in the browser, on Linux, and on Android and iOS (Windows and macOS builds are planned). It works fully offline with no account, and can sync through its own self-hosted server or any CalDAV server.
+## How It Works
 
-The task rules live once in Rust (`packages/domain`): the web app runs them as WebAssembly, and the desktop and mobile apps (Tauri 2 around the same React UI) and the server run them natively. The roadmap is in [TASKS.md](./TASKS.md), and the stack is recorded in [ADR 005](./docs/adr/005-cross-platform-stack.md).
+1. **Start right away, no account.** Open the app in a browser, on Linux or on Android. Tasks, projects and settings stay on that device.
+2. **Add tasks the way you think.** Type "Pay rent every month on the 1st p1" and Taskies fills in the date, the repeat and the priority for you.
+3. **Get it done.** Reminders ring on your phone and desktop. Completing a recurring task moves it to its next date, so it never gets lost or crossed out.
+4. **Connect a server when you want to sync.** Sign in to a Taskies server that you or a friend hosts, or add a CalDAV account. Several accounts can sit side by side, and Taskies accounts can be end-to-end encrypted.
 
----
+## Features
 
-## Prerequisites
+- **Tasks your way**: projects, sections, subtasks and labels; quick add; task defaults; undo for every change.
+- **Repeats that behave**: daily, weekly on chosen days, monthly on the last Friday, after completion, with an end date or a count.
+- **Many views**: today, upcoming, filters with a short query language, saved filters, search, sorting and grouping, a board, and calendars for the week, month and year.
+- **Reminders**: complete or snooze from the notification, start on login, exact alarms on Android, and a tray timer on Linux.
+- **Android widgets**: a task list and quick add on the home screen.
+- **Time tracking**: start a timer on a task and keep the time it took.
+- **Your data stays yours**: backup and restore as a ZIP of readable JSON with optional encryption, and optional end-to-end encryption on the server.
+- **Sign in your way**: password, OpenID Connect (for example Authelia), or an email code or link.
+- **Optional AI**: an in-app helper with your own Anthropic, OpenAI or self-hosted model, which asks before deleting or changing many tasks.
+- **AI assistants**: a built-in MCP server lets assistants read and add tasks for you, on the server or locally on the desktop.
+- **Private by design**: the apps talk only to the servers you connect. No web fonts, CDNs, analytics or crash reporting ([privacy](docs/privacy.md)).
 
-- Rust stable (see `rust-toolchain.toml`; rustup installs it on first build), plus the `wasm32-unknown-unknown` target and the matching `wasm-bindgen` CLI: `make tools` installs both
-- Node.js 22 (see `.nvmrc`) and pnpm 10
-- Docker (for the local Postgres database)
-- Make (optional, recommended)
-- Optional: [`watchexec`](https://github.com/watchexec/watchexec) (`cargo install --locked watchexec-cli`) to restart the API on change
+## Get Started
 
----
+**Just using it?** Get the Linux app (`.deb` or AppImage) or the Android APK from the [releases page](https://github.com/host39/taskies/releases), and start adding tasks. You can connect to a server later.
 
-## Quick Start
-
-```bash
-make setup          # install, copy .env.local files, start Postgres, migrate + seed
-make dev            # Postgres, API on :3000 + web on :4000
-```
-
-Open <http://localhost:4000>; the home page calls the API's `/health` endpoint and shows its status. The OpenAPI document is at <http://localhost:3000/doc>.
-
-The API signs in with [rsauth](https://github.com/host39/rsauth): passwords, OpenID Connect (Authelia), and email codes and links, as `AUTH_METHODS` picks. Locally, the first account registers with the setup token from `apps/api/.env.local` (`AUTH_SETUP_TOKEN`); later sign-ups are open there, and email sign-in logs that a mail was sent instead of sending it (`SMTP_LOG_MESSAGES=true` also logs the code). See [docs/env.md](./docs/env.md#authentication) and [docs/sync.md](./docs/sync.md). AI clients connect to the MCP endpoint described in [docs/mcp.md](./docs/mcp.md), and the in-app AI helper is described in [docs/assistant.md](./docs/assistant.md).
-
-For a single app:
+**Hosting a server?** Build and run the API container, then serve the web app next to it:
 
 ```bash
-make dev-api        # starts Postgres, API only on :3000
-make dev-web        # web only on :4000
+docker build -f apps/api/Dockerfile -t taskies-api .
+docker run --rm --env-file api.env taskies-api migrate
+docker run -d --env-file api.env -p 3000:3000 taskies-api
 ```
 
----
+The first account signs up with the setup token from `AUTH_SETUP_TOKEN` and becomes the administrator. Sign-in methods, email, attachments and every other setting are in [docs/env.md](docs/env.md). The [container guide](docs/deployment-container.md) covers health checks and storage, and [AWS Lambda](docs/deployment-lambda.md) is an option too.
 
-## Make Commands
-
-| Command | Description |
-| --- | --- |
-| `make tools` | Install the wasm32 target and the matching `wasm-bindgen` CLI (once) |
-| `make install` | Install pnpm and Cargo dependencies, then build the domain to WebAssembly |
-| `make wasm` | Rebuild the domain to WebAssembly (`packages/wasm/pkg`) after changing `packages/domain` |
-| `make update` | Update dependencies within semver ranges |
-| `make update-latest` | Update pnpm dependencies to latest stable; bump Cargo versions in `Cargo.toml` by hand |
-| `make setup` | Install, copy env, start DB, migrate, seed |
-| `make dev` | Start Postgres, then run API + web in parallel |
-| `make dev-api` | Start Postgres, then run the API only |
-| `make dev-web` | Run the web dev server only |
-| `make migrate` | Apply migrations + readonly grants |
-| `make seed` | Apply local SQL seed files |
-| `make migrations` | Scaffold a migration pair (`name=create_widgets`) |
-| `make contracts` | Regenerate TypeScript bindings from the Rust contracts and the domain types |
-| `pnpm db:stop` / `pnpm db:reset` | Stop or reset the Postgres container |
-| `make test` | Rust and TypeScript unit tests |
-| `make test-db` | Tests that need Postgres |
-| `make test-bruno` | Bruno API tests |
-| `make lint` | rustfmt, Clippy, Rust import paths, Biome, markdownlint |
-| `make format` | Auto-fix lint and format |
-| `make type-check` | `cargo check` + TypeScript across the workspace |
-| `make boundaries` | Enforce crate dependency rules |
-| `make check` | format + lint + type-check + test + boundaries |
-| `make ci` | Same checks without writes, plus contract drift |
-| `make build` | Release binaries + production web bundle |
-| `make clean` | Wipe build output, dependencies, and the database volume |
-
-After `make update` or `make update-latest`, run `make check` to catch breaking changes.
-
----
-
-## Package Map
-
-| Path | Package | Responsibility |
-| --- | --- | --- |
-| `apps/api` | `taskies-api` | axum HTTP adapter; composition root, OpenAPI routes, server and Lambda entrypoints |
-| `apps/native` | `@taskies/native` | Tauri 2 desktop app (Linux `.deb` and AppImage; mobile later): the web UI with a SQLite store and a tray. See [apps/native/README.md](./apps/native/README.md) |
-| `apps/web` | `@taskies/web` | Rsbuild + React Router SPA: the Taskies UI for the browser and for every Tauri app |
-| `packages/domain` | `taskies-domain` | Shared task rules (tasks, projects, and later recurrence, filters, defaults): pure Rust, no IO, also builds for WebAssembly |
-| `packages/wasm` | `taskies-wasm` + `@taskies/wasm` | wasm-bindgen bindings to the domain, and the typed TypeScript entry point the web app imports |
-| `packages/core` | `taskies-core` | Server services, ports, shared errors and types |
-| `packages/database` | `taskies-database` | Postgres pool, env, migrations, seed, sqlx repositories |
-| `packages/middleware` | `taskies-middleware` | CORS, auth, error handler, request id, request logger |
-| `packages/logger` | `taskies-logger` | tracing subscriber (readable locally, JSON elsewhere) |
-| `packages/contracts` | `taskies-contracts` + `@taskies/contracts` | Shared DTOs: OpenAPI schemas, TypeScript bindings, Zod schemas |
-
----
-
-## Environment Variables
-
-See [docs/env.md](./docs/env.md) for the full reference. `make setup` copies `apps/api/.env.sample` to `apps/api/.env.local` and `apps/web/.env.example` to `apps/web/.env.local`.
-
----
+**Working on the code?** `make setup` and then `make dev` start Postgres, the API on port 3000 and the web app on port 4000. See [docs/dev.md](docs/dev.md).
 
 ## Documentation
 
-- **Architecture**: [docs/adr/001-domain-driven-design.md](./docs/adr/001-domain-driven-design.md) (layering, dependency rules, adding a domain end to end)
-- **Rust backend stack**: [docs/adr/003-rust-backend-stack.md](./docs/adr/003-rust-backend-stack.md)
-- **Contracts shared with the web app**: [docs/adr/004-contracts-and-type-sharing.md](./docs/adr/004-contracts-and-type-sharing.md)
-- **Migrations and seed**: [docs/adr/002-database-migrations-and-seed.md](./docs/adr/002-database-migrations-and-seed.md)
-- **Environment variables**: [docs/env.md](./docs/env.md)
-- **OpenAPI / Swagger**: [docs/openapi.md](./docs/openapi.md)
-- **Deployment**: [container](./docs/deployment-container.md) or [AWS Lambda](./docs/deployment-lambda.md)
-- **Claude Code**: [CLAUDE.md](./CLAUDE.md)
-  - **Rules** (auto-applied by path): `.claude/rules/*.md`
-  - **Skills** (on demand): `/add-domain`, `/architecture`, `/api-response-patterns`, `/bruno-tests`, `/dotted-error-messages`, `/undraw-illustrations` in `.claude/skills/`
-
----
+| Need | Read |
+| --- | --- |
+| Development setup and code layout | [docs/dev.md](docs/dev.md) |
+| Settings | [docs/env.md](docs/env.md) |
+| Hosting in a container or on AWS Lambda | [docs/deployment-container.md](docs/deployment-container.md), [docs/deployment-lambda.md](docs/deployment-lambda.md) |
+| Sync with Taskies and CalDAV servers | [docs/sync.md](docs/sync.md) |
+| End-to-end encryption | [docs/e2ee.md](docs/e2ee.md) |
+| Backup format | [docs/backup.md](docs/backup.md) |
+| Recurring tasks, defaults and quick add, filters | [docs/recurrence.md](docs/recurrence.md), [docs/defaults.md](docs/defaults.md), [docs/filters.md](docs/filters.md) |
+| Reminders and Android widgets | [docs/reminders.md](docs/reminders.md), [docs/widgets.md](docs/widgets.md) |
+| MCP server and the AI helper | [docs/mcp.md](docs/mcp.md), [docs/assistant.md](docs/assistant.md) |
+| HTTP API | [docs/openapi.md](docs/openapi.md) |
+| Who the apps talk to | [docs/privacy.md](docs/privacy.md) |
+| Brand and logo | [docs/brand/README.md](docs/brand/README.md) |
+| Architecture decisions | [docs/adr](docs/adr) |
+| Roadmap | [TASKS.md](TASKS.md) |
 
 ## License
 
-[PolyForm Noncommercial License 1.0.0](./LICENSE.md). Noncommercial use, changes, and redistribution are allowed as long as the license terms and the `Required Notice` line travel with the code. Commercial use needs a separate license from the copyright holder.
+Taskies is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+
+- **Free for noncommercial use.** Use it, self-host it, change it and share it for personal, family, hobby, study and research use.
+- **Commercial use needs permission.** For example running it as a paid service, bundling it into a commercial product, or using it inside a business. Ask for a commercial license by opening an issue at <https://github.com/host39/taskies/issues>.
+
+When you share copies or changed versions, include the license and the `Required Notice` line at the top of [LICENSE.md](LICENSE.md).

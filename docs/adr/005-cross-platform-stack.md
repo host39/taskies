@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-Taskies runs in the browser, on Linux (required), Windows and macOS, and on Android and iOS, and it must work fully offline with no server. Task behaviour (recurrence that matches Tasks.org, the filter language, task defaults, the backup format) has to be identical everywhere, including on the self-hosted server and in the MCP tools. The project starts from the RustInit template, which brings a Rust (axum) API and a React web app.
+Taskies runs in the browser, on Linux (required), Windows and macOS, and on Android and iOS, and it must work fully offline with no server. Task behaviour (recurrence, the filter language, task defaults, the backup format) has to be identical everywhere, including on the self-hosted server and in the MCP tools. The project starts from the RustInit template, which brings a Rust (axum) API and a React web app.
 
 ## Decision
 
@@ -30,7 +30,7 @@ Taskies runs in the browser, on Linux (required), Windows and macOS, and on Andr
 
 ### Neutral
 
-- Mobile UI follows Todoist and Tasks.org inside a web view; gestures and bottom sheets are built in React.
+- The mobile UI runs inside a web view with a native-feeling phone layout; gestures and bottom sheets are built in React.
 
 ## Alternatives Considered
 

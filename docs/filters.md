@@ -1,13 +1,13 @@
 # Filters
 
-Taskies filters pick tasks with a short query, close to Todoist's filter syntax. The engine lives in `taskies-domain` (`packages/domain/src/filter/`) and reaches the web app through `@taskies/wasm`, so every app and the server read a query the same way.
+Taskies filters pick tasks with a short query. The engine lives in `taskies-domain` (`packages/domain/src/filter/`) and reaches the web app through `@taskies/wasm`, so every app and the server read a query the same way.
 
 Keywords are case-insensitive, and extra spaces between words do not matter.
 
 ## Two Rules for Every Query
 
 - **Completed tasks.** A query that never names `completed` (anywhere, even under `!`) leaves completed tasks out. `today` means the open tasks due today; `today & completed` finds the finished ones, and `today & (open | completed)` both.
-- **Time zone.** Due dates are floating local dates, like in Tasks.org. Creation and change times are stored as UTC milliseconds; the caller passes the user's offset from UTC in minutes, which maps a timestamp to the user's local date for `created before:` and the like.
+- **Time zone.** Due dates are floating local dates, as in CalDAV. Creation and change times are stored as UTC milliseconds; the caller passes the user's offset from UTC in minutes, which maps a timestamp to the user's local date for `created before:` and the like.
 
 ## Dates
 

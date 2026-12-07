@@ -1,6 +1,6 @@
 # Recurring Tasks
 
-Recurring tasks (issue #6) follow [Tasks.org](https://tasks.org/docs/recurrence). The rules live in `packages/domain/src/recurrence` and reach the web app through `@taskies/wasm`.
+Recurring tasks (issue #6) follow iCalendar recurrence rules (RFC 5545). The rules live in `packages/domain/src/recurrence` and reach the web app through `@taskies/wasm`.
 
 The one rule that matters most: **pressing Done on a recurring task never deletes it, copies it, or shows it crossed out.** The same task moves to its next date at once and stays open. The undo toast says "Rescheduled to Mon 7 Dec" and Undo puts the old date back.
 
@@ -8,15 +8,8 @@ The one rule that matters most: **pressing Done on a recurring task never delete
 
 | Source | What it settles |
 | --- | --- |
-| [Tasks.org recurrence docs](https://tasks.org/docs/recurrence) | Intervals, weekly weekdays, end conditions, due date required, repeat from completion (the haircut example) |
-| [`RepeatTaskHelper.kt`](https://github.com/tasks/tasks/blob/main/kmp/src/commonMain/kotlin/com/todoroo/astrid/repeats/RepeatTaskHelper.kt) | Next date, COUNT, UNTIL, monthly clamp, start date shift, undo |
-| [`TaskCompleter.kt`](https://github.com/tasks/tasks/blob/main/kmp/src/commonMain/kotlin/org/tasks/service/TaskCompleter.kt) | Completing a recurring task and its subtasks |
-| [`Recur.jvm.kt`](https://github.com/tasks/tasks/blob/main/kmp/src/jvmCommonMain/kotlin/org/tasks/repeats/Recur.jvm.kt) | Rules expand with ical4j (RFC 5545) |
-| [`Recur.kt`](https://github.com/tasks/tasks/blob/main/kmp/src/commonMain/kotlin/org/tasks/repeats/Recur.kt) | Rule parts, part order when written, `COUNT=-1` and empty `BYDAY` cleanup |
-| [`TaskExtensions.kt`](https://github.com/tasks/tasks/blob/main/kmp/src/commonMain/kotlin/org/tasks/data/TaskExtensions.kt) | `setDueDateAdjustingHideUntil`: how the start date moves |
-| [`Migrations.kt`](https://github.com/tasks/tasks/blob/main/app/src/main/java/org/tasks/db/Migrations.kt) (84 to 85) | `FROM=COMPLETION` moved out of the rule into its own column |
-| [`iCalendar.kt`](https://github.com/tasks/tasks/blob/main/kmp/src/commonMain/kotlin/org/tasks/caldav/iCalendar.kt), [`iCalendarMerge.kt`](https://github.com/tasks/tasks/blob/main/kmp/src/commonMain/kotlin/org/tasks/caldav/iCalendarMerge.kt) | What goes to CalDAV |
-| [`RepeatRuleToString.kt`](https://github.com/tasks/tasks/blob/main/kmp/src/commonMain/kotlin/org/tasks/repeats/RepeatRuleToString.kt), [`BasicRecurrenceDialog.kt`](https://github.com/tasks/tasks/blob/main/app/src/main/java/org/tasks/repeats/BasicRecurrenceDialog.kt) | The summary text and the "Does not repeat" menu |
+| [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545) section 3.3.10 | Rule parts, expansion, `COUNT` and `UNTIL` |
+| This page | Everything RFC 5545 leaves to the app: completing, repeat after completion, start dates, subtasks, undo |
 
 ## Model
 
@@ -25,9 +18,9 @@ The one rule that matters most: **pressing Done on a recurring task never delete
 | `Task.recurrence` | `{ rule, fromCompletion }`, absent for a one-off task |
 | `rule` | An RRULE value (RFC 5545) in canonical form, for example `FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH` |
 | `fromCompletion` | Repeat after completion instead of from the due date |
-| `Task.start` | Start date (Tasks.org's "hide until"), a `Due` like the due date |
+| `Task.start` | Start date ("hide until"), a `Due` like the due date |
 
-Both new fields use `#[serde(default)]`, so stored tasks keep loading. The canonical rule writes parts in Tasks.org's order (`FREQ`, `WKST`, `UNTIL`, `COUNT`, `INTERVAL`, `BYMONTHDAY`, `BYDAY`), weekdays Monday first, and leaves out `INTERVAL=1`.
+Both new fields use `#[serde(default)]`, so stored tasks keep loading. The canonical rule writes parts in a fixed order (`FREQ`, `WKST`, `UNTIL`, `COUNT`, `INTERVAL`, `BYMONTHDAY`, `BYDAY`), weekdays Monday first, and leaves out `INTERVAL=1`.
 
 ## Supported Rules
 
@@ -41,9 +34,9 @@ Both new fields use `#[serde(default)]`, so stored tasks keep loading. The canon
 | `UNTIL` | `YYYYMMDD` or `YYYYMMDDTHHMMSS[Z]` |
 | `WKST` | A weekday; weeks start on Monday without it |
 
-Anything else (`SECONDLY`, `BYMONTH`, `BYSETPOS`, `BYHOUR`, `RSCALE`, unknown parts, `COUNT` together with `UNTIL`) is rejected with a `DomainError` on the `recurrence` field that names the part. `BYDAY` on a daily or yearly rule is kept in the text but ignored, as Tasks.org does.
+Anything else (`SECONDLY`, `BYMONTH`, `BYSETPOS`, `BYHOUR`, `RSCALE`, unknown parts, `COUNT` together with `UNTIL`) is rejected with a `DomainError` on the `recurrence` field that names the part. `BYDAY` on a daily or yearly rule is kept in the text but ignored.
 
-## Behaviour Confirmed in Tasks.org
+## Behaviour
 
 | Topic | Behaviour |
 | --- | --- |
@@ -64,17 +57,17 @@ Anything else (`SECONDLY`, `BYMONTH`, `BYSETPOS`, `BYHOUR`, `RSCALE`, unknown pa
 | Subtasks | Completing a recurring parent completes its subtasks and then reopens them all for the next occurrence; recurring subtasks move to their own next dates |
 | Unreadable rule | The task completes normally |
 | Undo | Puts back the old due date, start date and `COUNT` (the web app's undo restores the previous task) |
-| CalDAV | Tasks.org writes the plain RRULE; "repeat after completion" stays local |
+| CalDAV | Taskies writes the plain RRULE; "repeat after completion" stays local |
 
-## Choices Where Tasks.org Is Unclear
+## Design Choices
 
 | Topic | Choice |
 | --- | --- |
-| `FROM=COMPLETION` wire form | Older Tasks.org (and Astrid) kept `;FROM=COMPLETION` inside the rule; current Tasks.org keeps it in its own column and never sends it. `parseRrule` reads the legacy part, `toRrule` writes the plain rule, like current Tasks.org |
-| Monthly on the 31st | Tasks.org checks the month `INTERVAL` months after the start and clamps to its last day. Taskies walks months from the start and clamps the anchor in each, which gives the same dates in every ordinary case and the correct date when `BYMONTHDAY` is later in the current month |
-| Drift after clamping | A plain `FREQ=MONTHLY` from 31 January goes 28 February, then 28 March, as in Tasks.org. The monthly preset adds `BYMONTHDAY` for days 29 to 31 so the series returns to the 31st |
-| 29 February yearly | ical4j's handling is not documented; Taskies moves to 28 February in other years (`FREQ=YEARLY;INTERVAL=4` stays on 29 February) |
-| Recurring subtask of a one-off parent | Tasks.org moves the subtask and then reopens the parent, so the parent cannot stay done. Taskies completes the whole tree when the parent does not repeat |
+| `FROM=COMPLETION` wire form | Some older clients kept `;FROM=COMPLETION` inside the rule, which is not part of RFC 5545. `parseRrule` reads the legacy part, `toRrule` writes the plain rule |
+| Monthly on the 31st | Taskies walks months from the start and clamps the anchor to the last day of each, which also gives the correct date when `BYMONTHDAY` is later in the current month |
+| Drift after clamping | A plain `FREQ=MONTHLY` from 31 January goes 28 February, then 28 March. The monthly preset adds `BYMONTHDAY` for days 29 to 31 so the series returns to the 31st |
+| 29 February yearly | Taskies moves to 28 February in other years (`FREQ=YEARLY;INTERVAL=4` stays on 29 February) |
+| Recurring subtask of a one-off parent | Taskies completes the whole tree when the parent does not repeat |
 | Clearing the due date | Also removes the recurrence, since a recurring task needs a due date |
 | Minute and hour repeats | Need a due time; setting one without it is rejected |
 | `UNTIL` with `Z` | Read as floating local time; Taskies dates have no time zone |
@@ -83,7 +76,7 @@ Anything else (`SECONDLY`, `BYMONTH`, `BYSETPOS`, `BYHOUR`, `RSCALE`, unknown pa
 
 ## Floating Dates and Daylight Saving Time
 
-Due dates and times are floating local values, as in CalDAV `DUE;VALUE=DATE` and Tasks.org. A task due at 09:00 stays at 09:00 across a daylight saving change. Minute and hour repeats add wall-clock time, so "every hour" from 01:30 is 02:30 even on a night when clocks skip that hour; the app shows it at the local time it names.
+Due dates and times are floating local values, as in CalDAV `DUE;VALUE=DATE`. A task due at 09:00 stays at 09:00 across a daylight saving change. Minute and hour repeats add wall-clock time, so "every hour" from 01:30 is 02:30 even on a night when clocks skip that hour; the app shows it at the local time it names.
 
 ## Functions
 

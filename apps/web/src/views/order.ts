@@ -89,7 +89,7 @@ function level(tasks: Task[], task: Task): Task[] {
 }
 
 /**
- * Indent (Todoist's Ctrl+]): the task becomes the last subtask of the task above it at the same
+ * Indent (Ctrl+]): the task becomes the last subtask of the task above it at the same
  * level. `null` when there is no task above.
  */
 export function indent(tasks: Task[], id: string): Placement | null {
@@ -103,7 +103,7 @@ export function indent(tasks: Task[], id: string): Placement | null {
 }
 
 /**
- * Outdent (Todoist's Ctrl+[): the task leaves its parent and follows it, one level up. `null`
+ * Outdent (Ctrl+[): the task leaves its parent and follows it, one level up. `null`
  * for a top-level task.
  */
 export function outdent(tasks: Task[], id: string): Placement | null {

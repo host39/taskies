@@ -1,4 +1,4 @@
-//! Recurring tasks (issue #6), following Tasks.org: completing a recurring task moves the same
+//! Recurring tasks (issue #6): completing a recurring task moves the same
 //! task to its next date and keeps it open. See `docs/recurrence.md`.
 //!
 //! The stored form is `Recurrence` (an RRULE value plus "repeat after completion"); `Rule` is
@@ -46,9 +46,9 @@ impl Recurrence {
     }
 }
 
-/// Reads an RRULE as it arrives over CalDAV or from an old Astrid / Tasks.org export: with or
-/// without the `RRULE:` prefix, and with the legacy `FROM=COMPLETION` part that older Tasks.org
-/// versions kept inside the rule (current Tasks.org keeps "repeat after completion" outside it).
+/// Reads an RRULE as it arrives over CalDAV or from an old export: with or
+/// without the `RRULE:` prefix, and with the legacy `FROM=COMPLETION` part that older clients
+/// kept inside the rule (current clients keep "repeat after completion" outside it).
 pub fn parse_rrule(text: &str) -> Result<Recurrence, DomainError> {
     let mut from_completion = false;
     let parts: Vec<&str> = text
@@ -67,8 +67,8 @@ pub fn parse_rrule(text: &str) -> Result<Recurrence, DomainError> {
     Recurrence::new(&parts.join(";"), from_completion)
 }
 
-/// The RRULE value to write to CalDAV (`RRULE:` is the property name, not part of it). Like
-/// Tasks.org, this writes the standard rule only: "repeat after completion" has no RFC 5545
+/// The RRULE value to write to CalDAV (`RRULE:` is the property name, not part of it). This
+/// writes the standard rule only: "repeat after completion" has no RFC 5545
 /// form, so it stays with the task.
 pub fn to_rrule(recurrence: &Recurrence) -> Result<String, DomainError> {
     Ok(recurrence.parse()?.to_string())

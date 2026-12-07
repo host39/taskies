@@ -5,7 +5,7 @@ use jiff::civil::Date;
 
 use crate::model::Task;
 
-/// Open tasks due today or earlier (overdue ones included), like Todoist's Today.
+/// Open tasks due today or earlier (overdue ones included).
 pub fn today(task: &Task, today: Date) -> bool {
     !task.is_completed() && task.due.is_some_and(|due| due.date <= today)
 }

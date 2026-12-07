@@ -159,15 +159,15 @@ A CalDAV account maps each task calendar (a collection with `VTODO` in `supporte
 | `title`, `notes` | `SUMMARY`, `DESCRIPTION` |
 | `due` (date or date and time) | `DUE` (`VALUE=DATE` or local date-time with `TZID`) |
 | `start` | `DTSTART` |
-| `recurrence` | `RRULE` (the subset in `docs/recurrence.md`); "repeat after completion" stays on the device, as in Tasks.org, which defines no property for it (a legacy `FROM=COMPLETION` part is read) |
-| `order` | `X-APPLE-SORT-ORDER` (Tasks.org and Apple), written when the resource has one or Taskies made it |
+| `recurrence` | `RRULE` (the subset in `docs/recurrence.md`); "repeat after completion" stays on the device, since iCalendar defines no property for it (a legacy `FROM=COMPLETION` part is read) |
+| `order` | `X-APPLE-SORT-ORDER` (used by common CalDAV clients), written when the resource has one or Taskies made it |
 | `priority` 1 to 4 | `PRIORITY` 1, 5, 9 and absent (`1` to `4` are p1, `5` is p2, `6` to `9` are p3) |
 | `labels` | `CATEGORIES` |
 | `parentId` | `RELATED-TO;RELTYPE=PARENT` |
 | `completedAt` | `STATUS:COMPLETED` plus `COMPLETED`; open tasks `STATUS:NEEDS-ACTION` |
 | `createdAt`, `updatedAt` | `CREATED`, `LAST-MODIFIED` |
 
-Properties Taskies does not know (alarms, attendees, `X-` properties) are kept and written back unchanged, so editing a task in Taskies never strips what another client stored. Sections, time entries, estimates and attachments have no CalDAV form and stay on the device. A completed recurring task follows Tasks.org: the same `VTODO` moves to its next `DUE`, it is never marked completed or duplicated.
+Properties Taskies does not know (alarms, attendees, `X-` properties) are kept and written back unchanged, so editing a task in Taskies never strips what another client stored. Sections, time entries, estimates and attachments have no CalDAV form and stay on the device. When a recurring task is completed, the same `VTODO` moves to its next `DUE`, it is never marked completed or duplicated.
 
 Sync uses the collection's `sync-token` (RFC 6578 `sync-collection` REPORT) when the server offers it, and otherwise compares `getctag` and each resource's `getetag`. Pushes use `If-Match` with the stored ETag (or `If-None-Match: *` for new tasks); a `412` means the server copy changed, so the adapter fetches it and the later `LAST-MODIFIED` wins, as on the Taskies API.
 

@@ -1,4 +1,4 @@
-//! Quick-add syntax (Todoist style, English): reads a task's fields from its title.
+//! Quick-add syntax (English): reads a task's fields from its title.
 //!
 //! `Pay rent every month on the 1st #Home @bills p1` becomes the title `Pay rent` in project
 //! Home with the label `bills`, priority 1, repeating monthly on the 1st. Every recognised token

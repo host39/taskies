@@ -1,4 +1,4 @@
-//! Date, time and repeat phrases in English, Todoist style. Each parser reads words from the
+//! Date, time and repeat phrases in English. Each parser reads words from the
 //! start of a slice and returns how many words it used with the value, or `None`.
 
 use jiff::ToSpan;

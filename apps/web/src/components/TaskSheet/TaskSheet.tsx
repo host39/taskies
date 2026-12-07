@@ -46,7 +46,7 @@ type NewTaskSheetProps = {
 };
 
 /**
- * A new task on a phone, as in Tasks.org: the whole screen, one row per field. Save adds it
+ * A new task on a phone: the whole screen, one row per field. Save adds it
  * (with the subtasks typed in), Close discards it.
  */
 export function NewTaskSheet({ defaults, onClose }: NewTaskSheetProps) {
@@ -76,7 +76,7 @@ export function TaskSheet({ taskId, onClose, onAsk }: TaskSheetProps) {
   );
 }
 
-/** The bar on top: Save at the left, Close at the right, as in Tasks.org. */
+/** The bar on top: Save at the left, Close at the right. */
 function Frame({
   onSave,
   onClose,
@@ -164,7 +164,7 @@ function NewTask({ defaults, onClose }: { defaults: Defaults; onClose: () => voi
       </Row>
       <DueRow
         due={due}
-        // A recurring task always has a due date, as in Tasks.org.
+        // A recurring task always has a due date.
         onChange={(next) => change(next ? { due: next } : { due: null, recurrence: null })}
       />
       <NotesRow notes={fields.notes} onChange={(notes) => change({ notes })} />

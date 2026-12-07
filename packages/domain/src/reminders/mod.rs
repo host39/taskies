@@ -5,7 +5,7 @@
 //! for the latest. Times are floating wall-clock times like due dates (`crate::model::Due`); the
 //! caller converts them to and from its clock.
 //!
-//! The rules follow Tasks.org where its docs are clear, and are decided here where they are not:
+//! The rules are decided here:
 //!
 //! - **At start** and **at due** ring at the date's time, or at `Options::time` for an all-day
 //!   date. **Before due** rings `minutes` before that.
@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Due, Reminder, ReminderMode, Task};
 
-/// Tasks.org's default reminder time for all-day tasks.
+/// The default reminder time for all-day tasks.
 pub const DEFAULT_TIME: Time = Time::constant(9, 0, 0, 0);
 
 /// Settings that shape when reminders ring.

@@ -21,7 +21,7 @@ pub struct Task {
     pub notes: String,
     #[serde(default)]
     pub due: Option<Due>,
-    /// Start date (Tasks.org's "hide until"): the task is not meant to be worked on before it.
+    /// Start date ("hide until"): the task is not meant to be worked on before it.
     /// It moves with the due date when a recurring task repeats.
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     #[serde(default)]
@@ -30,7 +30,7 @@ pub struct Task {
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     #[serde(default)]
     pub recurrence: Option<Recurrence>,
-    /// 1 (highest) to 4 (none), as in Todoist's p1 to p4.
+    /// 1 (highest) to 4 (none), written p1 to p4 in quick-add.
     #[serde(default = "crate::model::task::no_priority")]
     pub priority: u8,
     /// Label ids.
