@@ -240,7 +240,7 @@ impl Task {
         }
         if let Some(due) = patch.due {
             next.due = due;
-            // A recurring task needs a due date (Tasks.org): clearing it stops the repeats.
+            // A recurring task needs a due date: clearing it stops the repeats.
             if due.is_none() {
                 next.recurrence = None;
             }
@@ -282,7 +282,7 @@ impl Task {
     }
 
     /// Sets or removes (`None`) how the task repeats. A recurring task needs a due date, so a
-    /// task without one becomes due `today`, as in Tasks.org. Minute and hour repeats need a due
+    /// task without one becomes due `today`. Minute and hour repeats need a due
     /// time. The rule is stored in canonical form.
     pub fn set_recurrence(
         &mut self,
@@ -305,8 +305,8 @@ impl Task {
         Ok(())
     }
 
-    /// The task moved to its next occurrence after a completion at the local time `completed`
-    /// (Tasks.org's `handleRepeat`): still open, due on the next date, the start date moved by
+    /// The task moved to its next occurrence after a completion at the local time `completed`:
+    /// still open, due on the next date, the start date moved by
     /// the same amount, and `COUNT` lowered by one. `None` when the task does not repeat, its
     /// series has ended, or its rule cannot be read; the caller then completes it normally.
     pub fn roll(&self, now: Timestamp, completed: DateTime) -> Option<Self> {

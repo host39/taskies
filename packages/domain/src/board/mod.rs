@@ -11,7 +11,7 @@
 //!   without a value ("No section", "No priority", "No label", "No date").
 //! - A subtask whose parent is also on the board rides on its parent's card; one whose parent is
 //!   not (a label board) gets its own card.
-//! - A recurring task has one card, on its current due date (Tasks.org).
+//! - A recurring task has one card, on its current due date.
 //! - A task with several labels has a card in each label's column.
 //! - Due columns: `overdue` (before today), `today`, `this-week` (after today through the week's
 //!   last day), `later`, `no-date`. Dropping a card on overdue or today makes it due today; on

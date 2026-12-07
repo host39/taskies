@@ -12,7 +12,7 @@ use crate::model::{NO_PRIORITY, Recurrence, Reminder, ReminderMode};
 /// Largest "in N days" or "N days before due" a default may use.
 pub const MAX_DAYS: u16 = 3_650;
 
-/// A default due date, relative to the day the task is created (Tasks.org's "Default due date").
+/// A default due date, relative to the day the task is created.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase", tag = "kind")]
@@ -22,15 +22,14 @@ pub enum DueDefault {
     Tomorrow,
     /// The day after tomorrow.
     DayAfter,
-    /// Seven days from today, as in Tasks.org.
+    /// Seven days from today.
     NextWeek,
     InDays {
         days: u16,
     },
 }
 
-/// A default start (hide until) date: relative to today, or to the new task's due date (Tasks.org's
-/// "Default start date").
+/// A default start (hide until) date: relative to today, or to the new task's due date.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase", tag = "kind")]
@@ -43,11 +42,11 @@ pub enum StartDefault {
     InDays {
         days: u16,
     },
-    /// The due date (Tasks.org's "Due date").
+    /// The due date.
     DueDate,
-    /// The due date and time (Tasks.org's "Due time").
+    /// The due date and time.
     DueTime,
-    /// `days` before the due date (Tasks.org's "Day before due" is 1, "Week before due" 7).
+    /// `days` before the due date (1 for a day before, 7 for a week before).
     BeforeDue {
         days: u16,
     },
@@ -67,7 +66,7 @@ pub enum TimeDefault {
     },
 }
 
-/// A default recurrence (Tasks.org's "Default recurrence" plus "Repeats from").
+/// A default recurrence and whether it repeats from the due date or the completion.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase", tag = "kind")]
@@ -141,7 +140,7 @@ fn check_days(field: &'static str, days: u16) -> Result<(), DomainError> {
 
 impl TaskDefaults {
     /// The app's own defaults, what every absent field means: no project (the Inbox), no labels,
-    /// no priority, no dates, no repeat, empty notes, and Tasks.org's default reminders (at start,
+    /// no priority, no dates, no repeat, empty notes, and the default reminders (at start,
     /// at due, when overdue) ringing once.
     pub fn app() -> Self {
         Self {

@@ -1,4 +1,4 @@
-//! The next date of a recurring task, following Tasks.org's `RepeatTaskHelper`.
+//! The next date of a recurring task.
 
 use jiff::Span;
 use jiff::civil::{Date, DateTime, Time, Weekday};
@@ -24,7 +24,7 @@ fn month_start(date: Date, months: i64) -> Option<Date> {
 }
 
 /// `day` in the month that starts at `start`, or the month's last day when the month is shorter
-/// (31 January monthly gives 28 or 29 February, as in Tasks.org).
+/// (31 January monthly gives 28 or 29 February).
 fn clamp(start: Date, day: i8) -> Option<Date> {
     Date::new(start.year(), start.month(), day.min(start.days_in_month())).ok()
 }
@@ -116,7 +116,7 @@ fn weekly(rule: &Rule, seed: Date) -> Option<Date> {
     })
 }
 
-/// Tasks.org's weekly repeat after completion: skip `interval - 1` weeks, then take the first
+/// The weekly repeat after completion: skip `interval - 1` weeks, then take the first
 /// chosen weekday after that day.
 fn weekly_after(rule: &Rule, seed: Date) -> Option<Date> {
     let base = add_days(seed, (i64::from(rule.interval) - 1) * 7)?;
@@ -156,7 +156,7 @@ fn need_time() -> DomainError {
 }
 
 /// The first occurrence strictly after `seed`, ignoring `COUNT` but not `UNTIL`.
-/// `after_completion` selects Tasks.org's weekday rule for weekly repeats after completion.
+/// `after_completion` selects the weekday rule for weekly repeats after completion.
 pub(crate) fn after(
     rule: &Rule,
     seed: Due,
@@ -189,7 +189,7 @@ pub(crate) fn after(
 }
 
 /// Where the next date is counted from: the due date, or the completion (at the due time of day
-/// for daily and longer repeats, as Tasks.org does).
+/// for daily and longer repeats).
 fn seed(rule: &Rule, due: Due, from_completion: bool, completed: DateTime) -> Due {
     if !from_completion {
         return due;
@@ -208,7 +208,7 @@ fn seed(rule: &Rule, due: Due, from_completion: bool, completed: DateTime) -> Du
 /// the series has ended (this was the last of `COUNT`, or the next date is past `UNTIL`).
 ///
 /// Missed occurrences are not skipped: a daily task 3 days overdue moves to the day after its
-/// due date, as in Tasks.org. Dates and times are floating, so daylight saving time never moves
+/// due date. Dates and times are floating, so daylight saving time never moves
 /// a due time.
 pub fn next(
     due: Due,
@@ -235,7 +235,7 @@ pub(crate) fn step(
     after(rule, seed, from_completion)
 }
 
-/// Moves a start date along with its due date (Tasks.org's `setDueDateAdjustingHideUntil`): a
+/// Moves a start date along with its due date: a
 /// start equal to the due date stays equal; otherwise it moves by the same number of days, or by
 /// the same time span for minute and hour repeats.
 pub(crate) fn shift(start: Due, old: Due, new: Due, timed: bool) -> Due {

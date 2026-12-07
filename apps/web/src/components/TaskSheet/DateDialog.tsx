@@ -14,7 +14,7 @@ type DateDialogProps = {
   onClose: () => void;
 };
 
-/** A date and time picker with shortcuts (Today, Tomorrow, Next week, No date), as in Tasks.org. */
+/** A date and time picker with shortcuts (Today, Tomorrow, Next week, No date). */
 export function DateDialog({ open, label, value, onSave, onClose }: DateDialogProps) {
   return (
     <Dialog

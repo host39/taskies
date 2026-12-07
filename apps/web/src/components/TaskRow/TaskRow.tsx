@@ -128,7 +128,7 @@ function repeatItems(task: Task, act: { forever: () => void; remove: () => void 
 
 /**
  * The title's colour: struck through when done, muted while it starts later. A recurring task is
- * never struck through (Tasks.org): completing it moves it to its next date.
+ * never struck through: completing it moves it to its next date.
  */
 function titleTone(done: boolean, later: boolean, repeats: boolean): string {
   if (done) return repeats ? "text-muted" : "text-muted line-through";

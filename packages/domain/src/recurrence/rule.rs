@@ -1,4 +1,4 @@
-//! The RRULE subset Tasks.org supports: parsing, validation and canonical text.
+//! The RRULE subset Taskies supports: parsing, validation and canonical text.
 
 use std::fmt;
 
@@ -9,7 +9,7 @@ use crate::error::DomainError;
 /// Most repeats a rule may count (`COUNT`) and the largest `INTERVAL`.
 pub const MAX_NUMBER: u32 = 10_000;
 
-/// How often a rule repeats (`FREQ`). `SECONDLY` is not supported, as in Tasks.org's editor.
+/// How often a rule repeats (`FREQ`). `SECONDLY` is not supported.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum Frequency {
@@ -71,18 +71,17 @@ impl Until {
     }
 }
 
-/// A parsed recurrence rule. `Display` writes the canonical text in Tasks.org's part order.
+/// A parsed recurrence rule. `Display` writes the canonical text in a fixed part order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Rule {
     pub frequency: Frequency,
     /// 1 or more.
     pub interval: u32,
-    /// Occurrences left, counting the current one. Tasks.org lowers it by one on every completion
+    /// Occurrences left, counting the current one. It is lowered by one on every completion
     /// and ends the series when the task is completed at 1.
     pub count: Option<u32>,
     pub until: Option<Until>,
-    /// Weekdays (weekly and monthly rules). Kept but ignored for other frequencies, as Tasks.org
-    /// does.
+    /// Weekdays (weekly and monthly rules). Kept but ignored for other frequencies.
     pub by_day: Vec<ByDay>,
     /// Days of the month, 1 to 31 or -31 to -1 from the end (monthly rules only).
     pub by_month_day: Vec<i8>,
@@ -222,7 +221,7 @@ fn parse_month_days(value: &str) -> Result<Vec<i8>, DomainError> {
     Ok(days)
 }
 
-/// Parts of RFC 5545 that Tasks.org cannot edit and Taskies does not repeat by.
+/// Parts of RFC 5545 that Taskies cannot edit or repeat by.
 const UNSUPPORTED: [&str; 9] = [
     "BYSECOND",
     "BYMINUTE",
@@ -271,7 +270,7 @@ impl Rule {
             let name = name.trim().to_ascii_uppercase();
             let value = value.trim().to_ascii_uppercase();
             // ical4j writes COUNT=-1 next to UNTIL, and some clients write an empty BYDAY;
-            // Tasks.org drops both.
+            // Both are dropped.
             if (name == "COUNT" && value == "-1") || (name == "BYDAY" && value.is_empty()) {
                 continue;
             }

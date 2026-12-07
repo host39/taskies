@@ -11,7 +11,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 ### Changed
 
 - New app icons on every platform (web favicon and manifest, Linux, Windows, macOS, Android adaptive and themed icons, iOS), and the logo in the sidebar and sign-in pages, which follows the chosen accent colour.
-- The default accent is now Taskies Rose (`#E8344E`), a cool pink-red that sits clearly apart from Todoist's red; priority colours are tuned to match. The setting keeps its stored name, so existing choices carry over.
+- The default accent is now Taskies Rose (`#E8344E`), a cool pink-red of its own; priority colours are tuned to match. The setting keeps its stored name, so existing choices carry over.
 
 - The apps talk only to the servers a person connects ([privacy.md](./docs/privacy.md)): the browser build carries a Content Security Policy, the Android web view sends nothing to Safe Browsing or Google metrics and app data stays out of cloud backups, and `pnpm egress` in `make lint` rejects third-party hosts and tracking libraries.
 
@@ -26,7 +26,7 @@ The first pre-release: the web app, the self-hosted API, the Linux desktop app, 
 ### Added
 
 - Tasks, subtasks, projects, sections and labels, with quick add, task defaults, and an undo for every change (#2, #8).
-- Recurring tasks that move to their next date when completed, as in Tasks.org (#6).
+- Recurring tasks that move to their next date when completed (#6).
 - Filters, sorting, grouping, saved filters and search (#12); calendar views for week, month and year (#3); a board view (#16); time tracking (#17).
 - Works fully offline with no account: IndexedDB in the browser, SQLite in the apps (#10).
 - Backup and restore as a ZIP of readable JSON and attachments, with optional encryption (#11).

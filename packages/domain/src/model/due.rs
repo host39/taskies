@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// When a task is due: a calendar date, and optionally a wall-clock time.
 ///
-/// Both are floating (no time zone), like due dates in Tasks.org and CalDAV `DUE;VALUE=DATE`:
+/// Both are floating (no time zone), like CalDAV `DUE;VALUE=DATE`:
 /// a task due at 09:00 is due at 09:00 wherever the user is.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]

@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Taskies: a Todoist / Tasks.org style task manager for the web, desktop and mobile. Rust (axum) API + Rsbuild/React web on clean/DDD layering, started from the RustInit template. Task rules live once in `packages/domain` (pure Rust) and reach the web app as WebAssembly; desktop and mobile are Tauri 2 shells around the web app ([ADR 005](./docs/adr/005-cross-platform-stack.md)). The roadmap is [TASKS.md](./TASKS.md).
+Taskies: a self-hosted todo list application for the web, desktop and mobile. Rust (axum) API + Rsbuild/React web on clean/DDD layering, started from the RustInit template. Task rules live once in `packages/domain` (pure Rust) and reach the web app as WebAssembly; desktop and mobile are Tauri 2 shells around the web app ([ADR 005](./docs/adr/005-cross-platform-stack.md)). The roadmap is [TASKS.md](./TASKS.md).
 
 ## Commands
 
@@ -68,7 +68,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 - Contracts are for the API and the web app; core does not depend on contracts. After changing a contract struct, run `make contracts` and update the Zod schema in `packages/contracts/ts/index.ts` (it must `satisfies` the generated type).
 - `apps/web` imports `@taskies/contracts` (API) and `@taskies/wasm` (domain), and talks to the API over HTTP. After changing a domain type, run `make contracts`; after changing domain code, `make wasm`.
 - The apps talk only to the servers a person connects: no web fonts, CDNs, analytics, tracking, crash reporting, or update checks ([privacy.md](./docs/privacy.md), rule `no-third-party-requests`; `pnpm egress` in `make lint`).
-- Recurring tasks follow Tasks.org: completing one moves the same task to its next date; it is never deleted, copied, or shown crossed out.
+- Recurring tasks: completing one moves the same task to its next date; it is never deleted, copied, or shown crossed out.
 - Log with `tracing` macros and dotted keys; no `println!` / `eprintln!` / `dbg!` (Clippy denies them) and no `console.*` outside `apps/web/src/logging.ts` (Biome denies it).
 - TypeScript uses alias imports only (no `./` or `../`); Rust uses `crate::` paths (no `super::` outside test modules).
 - Committed migrations are immutable and only the developer applies migrations (see `no-migration-edits`).

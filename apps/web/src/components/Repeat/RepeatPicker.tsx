@@ -20,7 +20,7 @@ function same(a: Recurrence | null, b: Recurrence | null): boolean {
 }
 
 /**
- * The repeat button, as in Tasks.org: "Does not repeat" opens the presets for the due date and
+ * The repeat button: "Does not repeat" opens the presets for the due date and
  * "Custom..."; once set, the button reads the rule in words ("Every week on Mon, Thu").
  */
 export function RepeatPicker({ value, due, today, onChange, trigger }: RepeatPickerProps) {

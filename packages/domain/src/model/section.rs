@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Timestamp;
 
-/// A named group of tasks inside a project (Todoist's sections, and the columns of a board).
+/// A named group of tasks inside a project (also the columns of a board).
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]

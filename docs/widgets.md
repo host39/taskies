@@ -21,7 +21,7 @@ Each list carries at most 50 tasks, with `id`, `title`, `date`, `time`, `priorit
 
 ## Completing From a Widget
 
-Ticking a task on a widget queues its id in `widget-pending.json` and hides it on every task list widget at once. The next time the app runs (on start, or when it comes back to the front), the web app takes the queue through the plugin's `pending` command and completes each task that still exists and is still open with the normal completion (`Workspace.toggleTask`), which uses the domain. A recurring task therefore moves to its next date, the Tasks.org way, and is never copied or crossed out. The app then publishes the lists again.
+Ticking a task on a widget queues its id in `widget-pending.json` and hides it on every task list widget at once. The next time the app runs (on start, or when it comes back to the front), the web app takes the queue through the plugin's `pending` command and completes each task that still exists and is still open with the normal completion (`Workspace.toggleTask`), which uses the domain. A recurring task therefore moves to its next date and is never copied or crossed out. The app then publishes the lists again.
 
 Until the app runs, a ticked task stays hidden on the widgets but is not completed: sync, reminders, and the app's other devices see it open. A recurring task shows its next date only after the app ran.
 

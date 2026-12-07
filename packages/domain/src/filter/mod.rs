@@ -1,4 +1,4 @@
-//! Filters (issue #12): a query language close to Todoist's, with sorting, grouping and search.
+//! Filters (issue #12): a query language with sorting, grouping and search.
 //!
 //! A run goes `parse` (text to `Filter`), `Context::new` (once per screen update), `select`
 //! (ids per query), `sort` and `group`; `run` does the last three in one call. `print` turns a

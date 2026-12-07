@@ -2,6 +2,6 @@
 import type { Recurrence } from "./Recurrence";
 
 /**
- * A default recurrence (Tasks.org's "Default recurrence" plus "Repeats from").
+ * A default recurrence and whether it repeats from the due date or the completion.
  */
 export type RepeatDefault = { "kind": "none" } | { "kind": "every", recurrence: Recurrence, };

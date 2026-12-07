@@ -1,4 +1,4 @@
-// Task priorities as Todoist shows them: 1 is the highest and red, 4 is none and grey.
+// Task priorities: 1 is the highest and red, 4 is none and grey.
 
 export type Priority = 1 | 2 | 3 | 4;
 

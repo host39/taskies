@@ -175,8 +175,8 @@ fn preset(rule: &Rule, due: Due) -> Preset {
     }
 }
 
-/// The repeat presets for a task due on `due` (today when it has no due date yet), as Tasks.org
-/// offers them: daily, weekly on that weekday, monthly on that day, yearly on that date, and for
+/// The repeat presets for a task due on `due` (today when it has no due date yet):
+/// daily, weekly on that weekday, monthly on that day, yearly on that date, and for
 /// monthly also the nth weekday, the last such weekday when the date is in the month's last
 /// week, and the last day when it is the month's last day.
 pub fn presets(due: Due) -> Vec<Preset> {

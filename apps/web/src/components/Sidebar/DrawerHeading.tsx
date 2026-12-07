@@ -17,7 +17,7 @@ type DrawerHeadingProps = {
 
 /**
  * A group's heading in the sidebar: a small caps title on wide screens; on a phone a full row
- * with an icon, a collapse arrow, and an add button, like the drawer of Tasks.org.
+ * with an icon, a collapse arrow, and an add button.
  */
 export function DrawerHeading({
   id,

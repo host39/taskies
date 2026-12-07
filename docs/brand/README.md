@@ -2,7 +2,7 @@
 
 How Taskies looks, in one place: the logo, colours, type, spacing, and the few components everything else is built from. The visual version of this page is [guide.html](./guide.html) (open it from a checkout; it loads nothing from the network).
 
-The goal is simple and calm. Taskies borrows the clarity of Todoist and the layout of Tasks.org, and keeps its own identity: one cool rose, plenty of white space, and a list that is already getting done.
+The goal is simple and calm: one cool rose, plenty of white space, clear lists, and a list that is already getting done.
 
 ## Logo
 
@@ -52,7 +52,7 @@ Tokens live in `apps/web/src/assets/styles/main.css` as CSS variables and Tailwi
 | Rose text (`--accent-text`) | `#C41D3A` | `#FF8FA0` | Rose text and links on the page background |
 | On rose (`--accent-fg`) | `#FFFFFF` | `#1E1E1E` | Text and icons on a rose fill |
 
-Taskies Rose is a cool pink-red, chosen to sit clearly apart from Todoist's orange-red. The icons always use `#E8344E`. Rose is the default accent (its setting is still called "red"). People can switch it in Settings, Look and feel: orange, green, blue, indigo, purple, pink, or graphite (each has a light and dark value in `main.css`). Every accent drives the same tokens, so components never check which one is on.
+Taskies Rose is a cool pink-red that gives Taskies a colour of its own. The icons always use `#E8344E`. Rose is the default accent (its setting is still called "red"). People can switch it in Settings, Look and feel: orange, green, blue, indigo, purple, pink, or graphite (each has a light and dark value in `main.css`). Every accent drives the same tokens, so components never check which one is on.
 
 ### Neutrals
 

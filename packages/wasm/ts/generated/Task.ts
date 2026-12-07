@@ -18,7 +18,7 @@ sectionId: string | null,
  */
 parentId: string | null, title: string, notes: string, due: Due | null, 
 /**
- * Start date (Tasks.org's "hide until"): the task is not meant to be worked on before it.
+ * Start date ("hide until"): the task is not meant to be worked on before it.
  * It moves with the due date when a recurring task repeats.
  */
 start?: Due | null, 
@@ -27,7 +27,7 @@ start?: Due | null,
  */
 recurrence?: Recurrence | null, 
 /**
- * 1 (highest) to 4 (none), as in Todoist's p1 to p4.
+ * 1 (highest) to 4 (none), written p1 to p4 in quick-add.
  */
 priority: number, 
 /**

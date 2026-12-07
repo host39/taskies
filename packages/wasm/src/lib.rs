@@ -685,7 +685,7 @@ fn chars(text: &str, offset: usize) -> usize {
     text.chars().count()
 }
 
-/// Reads Todoist-style quick-add syntax. Token ranges in the result, and `ignore` ranges in the
+/// Reads quick-add syntax. Token ranges in the result, and `ignore` ranges in the
 /// options, are UTF-16 string indexes.
 #[wasm_bindgen(js_name = parseQuickAdd)]
 pub fn parse_quick_add(text: &str, options: JsValue) -> Result<JsValue, JsError> {

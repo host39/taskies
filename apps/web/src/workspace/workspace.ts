@@ -361,7 +361,7 @@ export class Workspace {
 
   /**
    * Sets how a task repeats, or stops it repeating with `null`. A task without a due date
-   * becomes due today, as in Tasks.org.
+   * becomes due today.
    */
   async setRecurrence(id: string, recurrence: Recurrence | null): Promise<Task> {
     const now = this.now();

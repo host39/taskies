@@ -192,7 +192,7 @@ function DueChips({ due, onChange }: { due: Due | null; onChange: (patch: Typed)
         value={due?.date ?? ""}
         onChange={(event) => {
           const date = event.target.value;
-          // A recurring task always has a due date, as in Tasks.org.
+          // A recurring task always has a due date.
           change(
             date ? { due: { date, time: due?.time ?? null } } : { due: null, recurrence: null }
           );

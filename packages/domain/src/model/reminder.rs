@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// When a task reminds the user, as in Tasks.org's reminder list. Stored as plain data for now;
+/// When a task reminds the user. Stored as plain data for now;
 /// the reminders step (#7) schedules them.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -16,7 +16,7 @@ pub enum Reminder {
     Overdue,
 }
 
-/// How a reminder rings (Tasks.org's "Default ring mode").
+/// How a reminder rings.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]

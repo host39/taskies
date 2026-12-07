@@ -8,9 +8,9 @@ This is the current order of work. The step is the order of work, and the issue 
 | 2 | #10 | Work fully offline without any backend (IndexedDB on web, SQLite on mobile and desktop) | Linux is the minimum desktop platform | Done |
 | 3 | #11 | Backup and restore as a ZIP (readable JSON + attachments) with optional encryption | | Done |
 | 4 | #12 | Robust filtering, sorting, grouping, saved filters and search | | Done |
-| 5 | #2 | Polished UI and UX inspired by Todoist (web, desktop) and Todoist / Tasks.org (mobile) | Ongoing focus across all steps | Ongoing |
-| 6 | #8 | Configurable defaults for new tasks (like Tasks.org task defaults) | | Done |
-| 7 | #6 | Recurring tasks with the same behaviour as Tasks.org | | Done |
+| 5 | #2 | Polished UI and UX (web, desktop and mobile) | Ongoing focus across all steps | Ongoing |
+| 6 | #8 | Configurable defaults for new tasks | | Done |
+| 7 | #6 | Recurring tasks that move to their next date when completed | | Done |
 | 8 | #7 | Robust notification and reminder system for phone and desktop apps | | Done |
 | 9 | #3 | Calendar view for tasks (week, month and year) | | Done |
 | 10 | #9 | Android home screen widgets | | Done (task list and quick add) |

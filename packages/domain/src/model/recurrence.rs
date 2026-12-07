@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// How a task repeats, as Tasks.org stores it: an iCalendar RRULE value (RFC 5545, without the
+/// How a task repeats: an iCalendar RRULE value (RFC 5545, without the
 /// `RRULE:` prefix, for example `FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH`) plus whether the next date
 /// counts from the completion date instead of the due date.
 ///

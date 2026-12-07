@@ -13,7 +13,7 @@ import type {
 export type DueKind = DueDefault["kind"];
 export type StartKind = StartDefault["kind"];
 
-/** Due date choices, as in Tasks.org, plus "in N days". */
+/** Due date choices, plus "in N days". */
 export const DUE_CHOICES: readonly { value: DueKind; label: string }[] = [
   { value: "none", label: "No due date" },
   { value: "today", label: "Today" },
@@ -23,7 +23,7 @@ export const DUE_CHOICES: readonly { value: DueKind; label: string }[] = [
   { value: "inDays", label: "In a number of days" },
 ];
 
-/** Start date choices: relative to today, or to the due date as in Tasks.org. */
+/** Start date choices: relative to today, or to the due date. */
 export const START_CHOICES: readonly { value: StartKind; label: string }[] = [
   { value: "none", label: "No start date" },
   { value: "today", label: "Today" },
