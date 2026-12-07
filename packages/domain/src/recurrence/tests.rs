@@ -135,7 +135,7 @@ fn monthly_on_the_same_day() {
 
 #[test]
 fn the_31st_moves_to_the_last_day_of_shorter_months() {
-    // Without BYMONTHDAY the day follows the last due date, as in Tasks.org.
+    // Without BYMONTHDAY the day follows the last due date.
     assert_eq!(
         chain("FREQ=MONTHLY", day(2027, 1, 31), 2),
         dates(&[(2027, 2, 28), (2027, 3, 28)])

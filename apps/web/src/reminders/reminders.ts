@@ -3,7 +3,7 @@
 // open; the Tauri apps show them from the app, with Complete and Snooze buttons on Linux.
 //
 // The last check and snoozes stay on this device (localStorage): a snooze on the laptop does
-// not quiet the phone, and two devices both ring, as two Tasks.org installs would.
+// not quiet the phone, and two devices both ring.
 
 import {
   type Alarm,

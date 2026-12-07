@@ -259,7 +259,7 @@ impl Edit<'_> {
         if was.is_some() == done.is_some() {
             return;
         }
-        // Tasks.org and Apple write a percentage: 100 when done, gone when reopened.
+        // Some clients write a percentage: 100 when done, gone when reopened.
         let percent = self.todo.property("PERCENT-COMPLETE").is_some();
         if percent {
             self.set(

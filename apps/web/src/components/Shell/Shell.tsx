@@ -244,7 +244,7 @@ export function Shell({ notices }: { notices: Notices }) {
           onQuickAdd={settingsMatch || assistantMatch ? undefined : () => quickAdd()}
         />
       </DragProvider>
-      {/* Phones edit a task on a full screen sheet, as in Tasks.org; wider screens in the panel. */}
+      {/* Phones edit a task on a full screen sheet; wider screens in the panel. */}
       {phone ? (
         <>
           <TaskSheet taskId={taskId} onClose={() => setTaskId(null)} onAsk={ask} />

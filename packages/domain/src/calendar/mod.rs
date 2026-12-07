@@ -261,7 +261,7 @@ pub fn year(date: Date) -> Range {
 }
 
 /// Moves a task dropped on `date`: its due date moves there, keeping its time, and its start
-/// date moves by the same number of days (Tasks.org moves the start with the due date). A task
+/// date moves by the same number of days (the start moves with the due date). A task
 /// without a due date becomes due that day, all day. Applied as a `TaskPatch`, so the usual
 /// checks hold and the change is one undoable edit.
 pub fn reschedule(task: &mut Task, date: Date, now: Timestamp) -> Result<(), DomainError> {

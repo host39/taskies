@@ -32,7 +32,7 @@ export type Settings = {
   parallelTimers?: boolean;
   /**
    * When reminders of all-day tasks ring, and when "when overdue" rings each day (`HH:MM:SS`,
-   * #7); absent means 09:00, as in Tasks.org.
+   * #7); absent means 09:00.
    */
   reminderTime?: string;
   /**

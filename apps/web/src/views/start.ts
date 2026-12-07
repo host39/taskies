@@ -1,4 +1,4 @@
-// Start dates (Tasks.org's "hide until"): an open task whose start date is after today waits out
+// Start dates ("hide until"): an open task whose start date is after today waits out
 // of the Inbox, project and label lists unless the list shows tasks starting later.
 
 import type { Task } from "@taskies/wasm";

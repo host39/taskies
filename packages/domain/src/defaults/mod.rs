@@ -1,4 +1,4 @@
-//! Task defaults (issue #8), following Tasks.org's "Task defaults" settings: what a new task
+//! Task defaults (issue #8): what a new task
 //! starts with when the user does not say otherwise. See `docs/defaults.md`.
 //!
 //! `TaskDefaults` is stored globally (in the app settings) and optionally on each project;

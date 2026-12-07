@@ -11,8 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::DomainError;
 use crate::model::{Due, Project, Task, Timestamp};
 
-/// The deepest a subtask may be nested: a task, its subtask, and two more levels (Todoist's
-/// limit).
+/// The deepest a subtask may be nested: a task, its subtask, and two more levels.
 pub const MAX_DEPTH: usize = 4;
 
 /// Where to put a task.
@@ -169,10 +168,10 @@ pub struct Completion {
     pub rescheduled: Option<Due>,
 }
 
-/// Completes a task and its open subtasks, as Todoist does, at `now` (UTC) and `local` (the
+/// Completes a task and its open subtasks at `now` (UTC) and `local` (the
 /// user's wall clock, for repeats after completion).
 ///
-/// A recurring task is never completed (Tasks.org): it moves to its next date and stays open,
+/// A recurring task is never completed: it moves to its next date and stays open,
 /// its subtasks are reopened for the next occurrence, and recurring subtasks move to their own
 /// next dates. When its series has ended (`COUNT` reached or past `UNTIL`) it completes like
 /// any other task. Recurring subtasks of a task that does not repeat are completed with it.

@@ -351,7 +351,7 @@ fn ambiguous_words_stay_in_the_title() {
         let found = run(text);
         let ok = text == "Look at 9 dogs later";
         if ok {
-            // "at 9" is a time, as in Todoist.
+            // "at 9" is a time.
             continue;
         }
         assert_eq!(title(&found), text, "{text}");

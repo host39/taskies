@@ -348,7 +348,7 @@ body {
   }
 
   /* Phone task sheet */
-  /* The task editor on phones (`TaskSheet.tsx`), as in Tasks.org: the whole screen, a bar with
+  /* The task editor on phones (`TaskSheet.tsx`): the whole screen, a bar with
      Save and Close, then one field per row with its icon in a fixed column. */
   .sheet.task-sheet {
     @apply m-0 h-dvh max-h-none w-full max-w-none rounded-none border-0 bg-canvas;
@@ -422,7 +422,7 @@ body {
     outline-offset: 5px;
   }
 
-  /* Tasks.org draws the sheet's checkbox square. */
+  /* The sheet's checkbox is square. */
   .task-sheet .task-check,
   .task-sheet .task-check input {
     @apply size-[22px] rounded-[5px];
@@ -627,7 +627,7 @@ body {
   }
 
   /* Settings rows: preferences */
-  /* A settings page as in Tasks.org (`Settings/Pref.tsx`): groups of full-width rows in a rounded
+  /* A settings page (`Settings/Pref.tsx`): groups of full-width rows in a rounded
      card, a small accent title above, a muted footnote below. A row is an icon column, a title
      with a one-line summary, and a switch or nothing at the right. The card clips the rows'
      corners, so dialogs and hidden rows inside it never break the rounding. */
@@ -874,7 +874,7 @@ body {
     @apply inline-flex size-14 shrink-0 items-center justify-center rounded-2xl bg-accent text-accent-fg shadow-lg transition-colors hover:bg-accent-hover active:scale-95;
   }
 
-  /* The phone drawer, like Tasks.org: each group is a white card on a grey ground, with big
+  /* The phone drawer: each group is a white card on a grey ground, with big
      rows that run to the card's edges. On wide screens the sidebar stays plain. */
   .drawer {
     @apply max-md:bg-card;

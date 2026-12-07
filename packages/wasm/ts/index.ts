@@ -534,7 +534,7 @@ export interface QuickAddOptions extends Catalog {
 }
 
 /**
- * Reads Todoist-style quick-add syntax (`#Project /Section @label p1 tomorrow 5pm every week`).
+ * Reads quick-add syntax (`#Project /Section @label p1 tomorrow 5pm every week`).
  * Token ranges are string indexes into `text`.
  */
 export function parseQuickAdd(text: string, options: QuickAddOptions): QuickAdd {

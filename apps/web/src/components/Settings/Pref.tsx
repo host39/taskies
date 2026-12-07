@@ -1,4 +1,4 @@
-// Preference rows for the settings pages, as in Tasks.org on Android: rows of a 24px icon, a
+// Preference rows for the settings pages: rows of a 24px icon, a
 // title and a one-line summary, grouped in rounded cards under a small accent title. Styles are
 // the `pref-*` classes in `main.css` ("Settings rows: preferences").
 

@@ -3,7 +3,7 @@
 /**
  * When a task is due: a calendar date, and optionally a wall-clock time.
  *
- * Both are floating (no time zone), like due dates in Tasks.org and CalDAV `DUE;VALUE=DATE`:
+ * Both are floating (no time zone), like CalDAV `DUE;VALUE=DATE`:
  * a task due at 09:00 is due at 09:00 wherever the user is.
  */
 export type Due = { 
