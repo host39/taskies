@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taskies Brand Guide</title>
+<style>
+/* VOICE: calm, friendly product guide; the same restraint as the app.
+   IDEA: the app's own task list, used as the page's spine.
+   PICTURE: the icon in its three themes, large, beside the lockup; a live task list.
+   COLOUR and TYPE: Taskies Rose on white (night: near-black), system UI font, no web fonts.
+   LAYOUT: one rose band up top, then sections in a 1100px column, swatch grids, live components. */
+:root{color-scheme:light dark;
+  --canvas:light-dark(#fff,#1e1e1e);--sidebar:light-dark(#fcfaf8,#262626);--card:light-dark(#f6f4f1,#2a2a2a);
+  --hover:light-dark(#f2efed,#333);--line:light-dark(#e6e6e6,#3a3a3a);--fg:light-dark(#202020,#ececec);
+  --muted:light-dark(#666,#b3b3b3);--faint:light-dark(#8a8a8a,#8f8f8f);
+  --accent:light-dark(#e8344e,#f25c72);--accent-hover:light-dark(#d01e3a,#f67a8c);--accent-text:light-dark(#c41d3a,#ff8fa0);
+  --accent-fg:light-dark(#fff,#1e1e1e);--p1:light-dark(#d92d4a,#ff6b81);--p2:light-dark(#e67700,#ffa94d);
+  --p3:light-dark(#1c7ed6,#4dabf7);--today:light-dark(#058527,#4cc86a);--focus:light-dark(#2563eb,#7aa7ff);
+  --toast:light-dark(#282828,#f0f0f0);--toast-fg:light-dark(#fff,#1e1e1e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--canvas);color:var(--fg);font:16px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+a{color:var(--accent-text)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.wrap{max-width:1100px;margin:0 auto;padding:0 max(5vw,16px)}
+header.hero{background:#e8344e;color:#fff}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:40px;align-items:center;padding-block:clamp(40px,6vw,80px)}
+.hero h1{font-size:clamp(34px,5vw,52px);line-height:1.05;margin:20px 0 12px;letter-spacing:-.02em;text-wrap:balance}
+.hero p{font-size:17px;max-width:34em;margin:0;opacity:.92}
+.hero .lockup{height:56px;display:block}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.trio img{width:100%;display:block;filter:drop-shadow(0 10px 18px rgb(0 0 0/.18))}
+nav.toc{position:sticky;top:0;z-index:2;background:color-mix(in srgb,var(--canvas) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav.toc .wrap{display:flex;gap:4px;overflow-x:auto;padding-block:8px}
+nav.toc a{flex:none;color:var(--muted);text-decoration:none;font-size:14px;font-weight:600;padding:8px 12px;border-radius:6px}
+nav.toc a:hover{background:var(--hover);color:var(--fg)}
+section{padding:clamp(36px,5vw,64px) 0;border-bottom:1px solid var(--line)}
+h2{font-size:28px;line-height:1.1;letter-spacing:-.015em;margin:0 0 8px}
+h3{font-size:17px;margin:32px 0 12px}
+.lead{color:var(--muted);max-width:44em;margin:0 0 24px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.tile{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--canvas)}
+.tile .art{display:flex;align-items:center;justify-content:center;height:180px;padding:24px}
+.tile .art img{max-height:132px;max-width:100%;width:auto;height:auto}
+.tile p{margin:0;padding:10px 14px;font-size:13px;color:var(--muted);border-top:1px solid var(--line)}
+.tile code{font-size:12px;color:var(--fg)}
+.on-white{background:#fff}.on-rose{background:#e8344e}.on-night{background:#1e1e1e}.on-card{background:var(--card)}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:24px}
+.rules ul{margin:0;padding-left:20px}.rules li{margin:6px 0}
+.dont{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
+.dont figure{margin:0;text-align:center;font-size:13px;color:var(--muted)}
+.dont .box{height:110px;border-radius:12px;background:var(--card);display:grid;place-items:center;position:relative;overflow:hidden}
+.dont .box img{width:64px}
+.dont .box::after{content:"";position:absolute;inset:auto 8px 8px auto;width:18px;height:18px;border-radius:50%;background:var(--p1) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 6l8 8M14 6l-8 8' stroke='white' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E")}
+.clear{position:relative;width:220px;height:220px;border-radius:12px;background:var(--card);display:grid;place-items:center}
+.clear::before{content:"";position:absolute;inset:28px;border:1.5px dashed var(--accent);border-radius:8px}
+.clear img{width:110px;position:relative}
+.sizes{display:flex;align-items:flex-end;gap:20px;flex-wrap:wrap}
+.sizes figure{margin:0;text-align:center;font-size:12px;color:var(--muted)}
+.platforms{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
+.platforms figure{margin:0;text-align:center;font-size:13px;color:var(--muted)}
+.platforms .shape{width:112px;height:112px;margin:0 auto 10px;background:#fff;box-shadow:0 0 0 1px var(--line),0 6px 14px rgb(0 0 0/.12);display:grid;place-items:center}
+.platforms .shape img{width:72%}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.sw{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.sw .chips{display:flex;height:72px}.sw .chips span{flex:1}
+.sw div:last-child{padding:10px 12px;font-size:13px}
+.sw b{display:block;font-size:14px}.sw code{color:var(--muted);font-size:12px}
+.accents{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0 4px;border:0;padding:0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.accents button{width:44px;height:44px;border-radius:50%;border:3px solid var(--canvas);outline:2px solid transparent;cursor:pointer;background:var(--c)}
+.accents button[aria-pressed=true]{outline-color:var(--c)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:baseline}
+th{font-size:12px;color:var(--muted);font-weight:600}
+.scale td:first-child{white-space:nowrap}
+.radii{display:flex;gap:16px;flex-wrap:wrap}
+.radii figure{margin:0;text-align:center;font-size:12px;color:var(--muted)}
+.radii span{display:block;width:84px;height:84px;background:var(--card);border:2px solid var(--accent);margin-bottom:8px}
+.space{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap}
+.space figure{margin:0;font-size:12px;color:var(--muted);text-align:center}
+.space span{display:block;background:var(--accent);opacity:.85;border-radius:2px;margin:0 auto 6px}
+.demo{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:24px;align-items:start}
+.panel{border:1px solid var(--line);border-radius:12px;padding:16px 20px;background:var(--canvas)}
+.panel h4{margin:0 0 8px;font-size:20px;letter-spacing:-.01em}
+.row{display:flex;gap:12px;align-items:flex-start;padding:10px 8px;margin:0 -8px;border-radius:8px;border-bottom:1px solid var(--line)}
+.row:hover{background:var(--hover)}
+.check{--c:var(--faint);flex:none;width:20px;height:20px;margin-top:2px;border-radius:50%;border:1.5px solid var(--c);background:transparent;display:grid;place-items:center;cursor:pointer;padding:0;color:transparent;transition:background .2s ease-out}
+.check[data-p="1"]{--c:var(--p1);border-width:2px;background:color-mix(in srgb,var(--p1) 12%,transparent)}
+.check[data-p="2"]{--c:var(--p2);border-width:2px;background:color-mix(in srgb,var(--p2) 12%,transparent)}
+.check[data-p="3"]{--c:var(--p3);border-width:2px;background:color-mix(in srgb,var(--p3) 12%,transparent)}
+.check:hover{color:var(--c)}
+.check[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.title{font-size:15px}
+.row.done .title{color:var(--faint);text-decoration:line-through}.meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.chip{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:0 8px;font-size:12px;line-height:20px;background:var(--hover);color:var(--muted)}
+.chip.today{color:var(--today)}.chip.over{color:var(--p1)}
+.buttons{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 16px}
+.btn{font:inherit;font-size:14px;font-weight:600;border:0;border-radius:6px;padding:7px 14px;cursor:pointer}
+.btn.primary{background:var(--accent);color:var(--accent-fg)}.btn.primary:hover{background:var(--accent-hover)}
+.btn.secondary{background:var(--hover);color:var(--fg)}
+.btn.danger{background:transparent;color:var(--p1)}.btn.danger:hover{background:var(--hover)}
+.field{width:100%;font:inherit;font-size:14px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--canvas);color:var(--fg)}
+.toast{display:flex;align-items:center;gap:16px;border-radius:8px;background:var(--toast);color:var(--toast-fg);padding:12px 16px;font-size:14px;box-shadow:0 10px 15px -3px rgb(0 0 0/.2);margin-top:16px}
+.toast button{margin-left:auto;background:none;border:0;color:inherit;font:inherit;font-weight:700;cursor:pointer;text-decoration:underline}
+.fab{width:56px;height:56px;border-radius:50%;background:var(--accent);color:var(--accent-fg);display:grid;place-items:center;font-size:30px;line-height:1;box-shadow:0 8px 16px rgb(0 0 0/.2);margin-top:16px}
+.voice{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.voice div{border-radius:12px;padding:16px;background:var(--card);font-size:15px}
+.voice b{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+footer{padding:32px 0 48px;color:var(--muted);font-size:13px}
+@media(max-width:760px){.hero .wrap,.demo{grid-template-columns:minmax(0,1fr)}.scale th:nth-child(4),.scale td:nth-child(4){display:none}}
+@media(prefers-reduced-motion:reduce){.check{transition:none}}
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <div>
+      <img class="lockup" src="logo/lockup-rose.svg" alt="taskies">
+      <h1>Simple, calm, done.</h1>
+      <p>The Taskies brand kit: the logo, colours, type, spacing, and the handful of components every screen is built from. One cool rose, lots of white space, and a list that is already getting done.</p>
+    </div>
+    <div class="trio">
+      <img src="logo/icon.svg" alt="Taskies icon">
+      <img src="logo/icon-rose.svg" alt="Taskies icon, rose">
+      <img src="logo/icon-dark.svg" alt="Taskies icon, dark">
+    </div>
+  </div>
+</header>
+<nav class="toc" aria-label="Sections"><div class="wrap">
+  <a href="#logo">Logo</a><a href="#icons">App icons</a><a href="#colour">Colour</a><a href="#type">Type</a><a href="#space">Spacing and shape</a><a href="#components">Components</a><a href="#voice">Voice</a>
+</div></nav>
+<main class="wrap">
+<section id="logo">
+  <h2>Logo</h2>
+  <p class="lead">A short list whose first item is done: a rounded-square bullet with a tick and a bold line, then two rows that fade out. Square bullets set it apart from the round checkboxes of most task apps. The wordmark "taskies" is Inter Bold set as outlines, so it never needs a font.</p>
+  <div class="grid">
+    <div class="tile"><div class="art on-white"><img src="logo/mark.svg" alt=""></div><p><code>mark.svg</code> on light</p></div>
+    <div class="tile"><div class="art on-rose"><img src="logo/mark-white.svg" alt=""></div><p><code>mark-white.svg</code> on rose</p></div>
+    <div class="tile"><div class="art on-white"><img src="logo/mark-ink.svg" alt=""></div><p><code>mark-ink.svg</code> one colour</p></div>
+    <div class="tile"><div class="art on-night"><img src="logo/icon-dark.svg" alt=""></div><p><code>icon-dark.svg</code> dark surfaces</p></div>
+  </div>
+  <div class="grid" style="margin-top:16px;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr))">
+    <div class="tile"><div class="art on-white" style="height:140px"><img style="max-height:84px" src="logo/lockup.svg" alt=""></div><p><code>lockup.svg</code> headers, README, stores</p></div>
+    <div class="tile"><div class="art on-night" style="height:140px"><img style="max-height:84px" src="logo/lockup-dark.svg" alt=""></div><p><code>lockup-dark.svg</code> on dark</p></div>
+    <div class="tile"><div class="art on-rose" style="height:140px"><img style="max-height:84px" src="logo/lockup-rose.svg" alt=""></div><p><code>lockup-rose.svg</code> on rose</p></div>
+  </div>
+  <h3>Clear space and size</h3>
+  <div class="rules">
+    <div class="clear"><img src="logo/icon.svg" alt="Icon with its clear space marked"></div>
+    <div>
+      <ul>
+        <li>Keep a quarter of the icon's width clear on every side.</li>
+        <li>Smallest: icon 16 px, lockup 96 px wide.</li>
+        <li>The wordmark is lowercase ("taskies"); in running text the name is "Taskies".</li>
+        <li>In the app the mark follows the accent the user picks. App icons, stores and the favicon stay rose.</li>
+      </ul>
+      <div class="sizes" style="margin-top:16px">
+        <figure><img src="logo/icon-rose.svg" width="64" alt=""><br>64</figure>
+        <figure><img src="logo/icon-rose.svg" width="32" alt=""><br>32</figure>
+        <figure><img src="logo/icon-rose.svg" width="24" alt=""><br>24</figure>
+        <figure><img src="logo/icon-rose.svg" width="16" alt=""><br>16</figure>
+      </div>
+    </div>
+  </div>
+  <h3>Please don't</h3>
+  <div class="dont">
+    <figure><div class="box"><img src="logo/icon.svg" alt="" style="transform:scaleX(1.4)"></div>Stretch it</figure>
+    <figure><div class="box"><img src="logo/icon.svg" alt="" style="transform:rotate(-18deg)"></div>Rotate it</figure>
+    <figure><div class="box"><img src="logo/icon.svg" alt="" style="filter:hue-rotate(150deg)"></div>Recolour it</figure>
+    <figure><div class="box"><img src="logo/icon.svg" alt="" style="filter:drop-shadow(6px 6px 0 #000)"></div>Add effects</figure>
+    <figure><div class="box" style="background:#e8344e"><img src="logo/icon-rose.svg" alt=""></div>Rose on rose</figure>
+  </div>
+</section>
+
+<section id="icons">
+  <h2>App icons</h2>
+  <p class="lead">One geometry, every platform. <code>node scripts/brand/build.mjs --png</code> renders them all; never edit the PNGs by hand.</p>
+  <div class="platforms">
+    <figure><div class="shape" style="border-radius:26%"><img src="logo/mark.svg" alt=""></div>Desktop: squircle</figure>
+    <figure><div class="shape" style="border-radius:50%"><img src="logo/mark.svg" alt="" style="width:62%"></div>Android: adaptive, round</figure>
+    <figure><div class="shape" style="border-radius:22%"><img src="logo/mark.svg" alt="" style="width:70%"></div>iOS: full bleed</figure>
+    <figure><div class="shape" style="border-radius:8px;width:48px;height:48px;margin-top:64px;background:#e8344e"><img src="logo/mark-white.svg" alt="" style="width:80%"></div>Web favicon</figure>
+    <figure><div class="shape" style="border-radius:50%;background:#e8e4f0"><img src="logo/mark-ink.svg" alt="" style="width:62%;opacity:.75"></div>Android themed</figure>
+  </div>
+</section>
+
+<section id="colour">
+  <h2>Colour</h2>
+  <p class="lead">Taskies Rose by default, warm neutrals in light, plain greys at night. People can change the accent in Settings; every accent drives the same tokens. Try one:</p>
+  <fieldset class="accents" id="accents"><legend class="sr">Accent colour</legend></fieldset>
+  <h3>Brand</h3>
+  <div class="swatches" id="brand"></div>
+  <h3>Neutrals</h3>
+  <div class="swatches" id="neutral"></div>
+  <h3>Meaning</h3>
+  <div class="swatches" id="meaning"></div>
+  <p class="lead" style="margin-top:20px">Contrast: body text 16:1 light, 14:1 dark; muted 5.7:1 and 8:1. White on Taskies Rose is 4.2:1, good for icons and bold labels from 18 px. Small button labels should move to the pressed rose <code>#D01E3A</code> (5.4:1).</p>
+</section>
+
+<section id="type">
+  <h2>Typography</h2>
+  <p class="lead">No web fonts, by design: the apps use the device's own UI font (SF Pro, Segoe UI, Roboto, Cantarell), with Inter first when installed. Three weights: 400, 600, 700.</p>
+  <table class="scale">
+    <thead><tr><th>Role</th><th>Sample</th><th>Size and weight</th><th>Tailwind</th></tr></thead>
+    <tbody>
+      <tr><td>Page title, phone</td><td style="font-size:28px;font-weight:700;letter-spacing:-.02em;line-height:1.1">Today</td><td>28 / 700</td><td><code>text-[28px] font-bold</code></td></tr>
+      <tr><td>Page title, desktop</td><td style="font-size:22px;font-weight:700">Upcoming</td><td>20 to 24 / 700</td><td><code>text-xl font-bold</code></td></tr>
+      <tr><td>Section heading</td><td style="font-size:14px;font-weight:700">Overdue</td><td>14 / 700</td><td><code>.section-heading</code></td></tr>
+      <tr><td>Body, phone</td><td style="font-size:16px">Water the plants</td><td>16 / 400</td><td><code>text-base</code></td></tr>
+      <tr><td>Body, desktop</td><td style="font-size:14px">Book the dentist</td><td>14 / 400</td><td><code>text-sm</code></td></tr>
+      <tr><td>Small</td><td style="font-size:12px;color:var(--muted)">Tomorrow, 9:00</td><td>12 / 400 or 600</td><td><code>text-xs</code></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="space">
+  <h2>Spacing and shape</h2>
+  <p class="lead">A 4 px grid, soft corners, quiet elevation: borders first, shadows only for things that float. Touch targets are at least 44 px.</p>
+  <div class="space" id="spacing"></div>
+  <h3>Corner radius</h3>
+  <div class="radii">
+    <figure><span style="border-radius:4px"></span>4 px: keys, badges</figure>
+    <figure><span style="border-radius:6px"></span>6 px: buttons, fields</figure>
+    <figure><span style="border-radius:8px"></span>8 px: rows, toasts</figure>
+    <figure><span style="border-radius:12px"></span>12 px: dialogs</figure>
+    <figure><span style="border-radius:24px 24px 0 0"></span>24 px: phone sheets</figure>
+    <figure><span style="border-radius:50%"></span>Pill: checks, chips</figure>
+  </div>
+  <h3>Icons and motion</h3>
+  <p class="lead">Lucide icons (2 px strokes, round ends, like the mark), 18 px in rows and navigation. Motion is 150 to 300 ms, ease-out, and turns off with reduced motion.</p>
+</section>
+
+<section id="components">
+  <h2>Components</h2>
+  <p class="lead">The shared classes in <code>main.css</code> are the kit. Tick a task to see the accent at work.</p>
+  <div class="demo">
+    <div class="panel">
+      <h4>Today</h4>
+      <div id="tasks"></div>
+      <div class="toast" id="toast" hidden><span id="toastText">Task completed.</span><button type="button" id="undo">Undo</button></div>
+    </div>
+    <div class="panel">
+      <h4>Controls</h4>
+      <div class="buttons">
+        <button class="btn primary" type="button">Add task</button>
+        <button class="btn secondary" type="button">Cancel</button>
+        <button class="btn danger" type="button">Delete</button>
+      </div>
+      <label for="f" style="display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px">Task name</label>
+      <input class="field" id="f" value="Call the plumber tomorrow p1">
+      <div class="meta" style="margin-top:12px">
+        <span class="chip today">Today</span><span class="chip over">Yesterday</span><span class="chip"># Home</span><span class="chip">@errands</span>
+      </div>
+      <div class="fab" aria-hidden="true">+</div>
+    </div>
+  </div>
+</section>
+
+<section id="voice">
+  <h2>Voice</h2>
+  <p class="lead">Short, plain, friendly. Say what happened and what to do next. Sentence case, no exclamation marks.</p>
+  <div class="voice">
+    <div><b>Yes</b>Task completed. Undo</div>
+    <div><b>Yes</b>No tasks today. Enjoy the quiet.</div>
+    <div><b>No</b>Awesome!! You crushed it!!!</div>
+    <div><b>No</b>Error 0x13: sync pipeline failure</div>
+  </div>
+</section>
+</main>
+<footer class="wrap">Taskies brand guide. Source: <code>docs/brand/README.md</code>. Assets: <code>docs/brand/taskies-brand-kit.zip</code>.</footer>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const accents = [
+  ["Rose", "#e8344e", "#f25c72", "#d01e3a", "#f67a8c", "#c41d3a", "#ff8fa0"],
+  ["Orange", "#c2570c", "#f08c3c", "#a84b0a", "#f5a263", "#a84b0a", "#ffab66"],
+  ["Green", "#1b7f45", "#4cc27a", "#166b3a", "#6fd896", "#166b3a", "#6fd896"],
+  ["Blue", "#2f6fdb", "#5c9bff", "#255ec0", "#7db0ff", "#255ec0", "#8ab8ff"],
+  ["Indigo", "#5856d6", "#8b88ff", "#4f4bc9", "#a09eff", "#4f4bc9", "#a5a3ff"],
+  ["Purple", "#8e44c9", "#b98bf0", "#7b36b3", "#c9a6f5", "#7b36b3", "#c9a6f5"],
+  ["Pink", "#c93673", "#f07aa8", "#b02a62", "#f598bd", "#b02a62", "#ff9cc2"],
+  ["Graphite", "#4b5563", "#b0b7c3", "#374151", "#c9ced6", "#374151", "#c9ced6"],
+];
+const root = document.documentElement.style;
+const pick = (index) => {
+  const [, light, dark, hover, darkHover, text, darkText] = accents[index];
+  root.setProperty("--accent", `light-dark(${light},${dark})`);
+  root.setProperty("--accent-hover", `light-dark(${hover},${darkHover})`);
+  root.setProperty("--accent-text", `light-dark(${text},${darkText})`);
+  for (const b of $("accents").querySelectorAll("button")) b.setAttribute("aria-pressed", String(+b.dataset.i === index));
+};
+$("accents").insertAdjacentHTML("beforeend", accents.map(([name, light], i) =>
+  `<button type="button" data-i="${i}" aria-pressed="${i === 0}" aria-label="${name}" title="${name}" style="--c:${light}"></button>`).join(""));
+$("accents").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) pick(+b.dataset.i); });
+
+const swatch = ([name, light, dark, use]) => `<div class="sw"><div class="chips"><span style="background:${light}"></span><span style="background:${dark}"></span></div><div><b>${esc(name)}</b><code>${light} / ${dark}</code><br>${esc(use)}</div></div>`;
+$("brand").innerHTML = [
+  ["Taskies Rose", "#E8344E", "#F25C72", "Buttons, FAB, selection, logo"],
+  ["Pressed rose", "#D01E3A", "#F67A8C", "Hover and pressed"],
+  ["Rose text", "#C41D3A", "#FF8FA0", "Rose words and links"],
+].map(swatch).join("");
+$("neutral").innerHTML = [
+  ["Canvas", "#FFFFFF", "#1E1E1E", "Page background"],
+  ["Sidebar", "#FCFAF8", "#262626", "Sidebar, drawer"],
+  ["Card", "#F6F4F1", "#2A2A2A", "Grouped cards"],
+  ["Hover", "#F2EFED", "#333333", "Hover rows"],
+  ["Line", "#E6E6E6", "#3A3A3A", "Borders"],
+  ["Text", "#202020", "#ECECEC", "Body text"],
+  ["Muted", "#666666", "#B3B3B3", "Secondary text"],
+  ["Faint", "#8A8A8A", "#8F8F8F", "Hints only"],
+].map(swatch).join("");
+$("meaning").innerHTML = [
+  ["Priority 1", "#d92d4a", "#ff6b81", "Also overdue"],
+  ["Priority 2", "#e67700", "#ffa94d", "Priority flag"],
+  ["Priority 3", "#1c7ed6", "#4dabf7", "Priority flag"],
+  ["Today", "#058527", "#4CC86A", "Due today"],
+  ["Focus", "#2563EB", "#7AA7FF", "Keyboard focus ring"],
+].map(swatch).join("");
+$("spacing").innerHTML = [4, 8, 12, 16, 24, 32, 48].map((n) => `<figure><span style="width:${n}px;height:${n}px"></span>${n}</figure>`).join("");
+
+const tasks = [
+  ["Pay the electricity bill", 1, "Yesterday", "over", "# Home"],
+  ["Pick up dry cleaning", 2, "Today", "today", "@errands"],
+  ["Draft the trip packing list", 3, "Today", "today", "# Travel"],
+  ["Water the plants", 0, "Every 3 days", "", "# Home"],
+];
+let last = null;
+let timer = 0;
+$("tasks").innerHTML = tasks.map(([title, p, date, kind, tag], i) =>
+  `<div class="row" data-i="${i}"><button type="button" class="check" data-p="${p}" aria-pressed="false" aria-label="Complete ${esc(title)}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div><div class="title">${esc(title)}</div><div class="meta"><span class="chip ${kind}">${esc(date)}</span><span class="chip">${esc(tag)}</span></div></div></div>`).join("");
+const toggle = (row, on) => {
+  row.classList.toggle("done", on);
+  row.querySelector(".check").setAttribute("aria-pressed", String(on));
+};
+$("tasks").addEventListener("click", (e) => {
+  const b = e.target.closest(".check");
+  if (!b) return;
+  const row = b.closest(".row");
+  const on = b.getAttribute("aria-pressed") !== "true";
+  toggle(row, on);
+  if (on) {
+    last = row;
+    $("toastText").textContent = "Task completed.";
+    $("toast").hidden = false;
+    clearTimeout(timer);
+    timer = setTimeout(() => { $("toast").hidden = true; }, 5000);
+  }
+});
+$("undo").addEventListener("click", () => { if (last) toggle(last, false); $("toast").hidden = true; });
+}
+</script>
+</body>
+</html>

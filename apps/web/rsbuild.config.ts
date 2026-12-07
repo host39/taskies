@@ -31,6 +31,16 @@ export default defineConfig({
   plugins: [pluginReact()],
   html: {
     title: "Taskies",
+    // The brand icons (docs/brand/README.md), built by `node scripts/brand/build.mjs --png`.
+    favicon: "./src/assets/icons/favicon.svg",
+    appIcon: {
+      name: "Taskies",
+      icons: [
+        { src: "./src/assets/icons/icon-192.png", size: 192, target: "web-app-manifest" },
+        { src: "./src/assets/icons/icon-512.png", size: 512, target: "web-app-manifest" },
+        { src: "./src/assets/icons/apple-touch-icon.png", size: 180, target: "apple-touch-icon" },
+      ],
+    },
     // `viewport-fit=cover` lets the page draw under the phone's system bars; the shell pads
     // itself with the safe area insets (`--safe-*` in main.css). `resizes-content` shrinks the
     // page above the on-screen keyboard, so a field at the bottom stays in sight.
