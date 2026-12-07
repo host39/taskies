@@ -69,7 +69,6 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 - `apps/web` imports `@taskies/contracts` (API) and `@taskies/wasm` (domain), and talks to the API over HTTP. After changing a domain type, run `make contracts`; after changing domain code, `make wasm`.
 - The apps talk only to the servers a person connects: no web fonts, CDNs, analytics, tracking, crash reporting, or update checks ([privacy.md](./docs/privacy.md), rule `no-third-party-requests`; `pnpm egress` in `make lint`).
 - Recurring tasks: completing one moves the same task to its next date; it is never deleted, copied, or shown crossed out.
-- Never name other task or todo apps (rule `no-competitor-names`): describe Taskies on its own terms, as a self-hosted todo list application.
 - Log with `tracing` macros and dotted keys; no `println!` / `eprintln!` / `dbg!` (Clippy denies them) and no `console.*` outside `apps/web/src/logging.ts` (Biome denies it).
 - TypeScript uses alias imports only (no `./` or `../`); Rust uses `crate::` paths (no `super::` outside test modules).
 - Committed migrations are immutable and only the developer applies migrations (see `no-migration-edits`).
@@ -115,5 +114,4 @@ Use skills when adding domains, API routes, Bruno tests, or reviewing layer boun
 | `shared-css-styles` | Shared Tailwind classes in `main.css`, not TS exports |
 | `parallel-db-reads` | Parallel SELECTs outside transactions, bounded by the pool |
 | `no-third-party-requests` | Clients and API talk only to servers a person or operator connects; no CDNs, fonts, analytics, tracking |
-| `no-competitor-names` | Never name other task or todo apps in the README, docs, UI, code, commits, or PRs |
 | `model-routing` | Free fixes first, the Rust compile and lint loop on a small model, Cargo habits that avoid rebuilds |

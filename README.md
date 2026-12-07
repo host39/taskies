@@ -5,7 +5,11 @@
 <h1 align="center">Taskies</h1>
 
 <p align="center">
-  <strong>A self-hosted todo list application. Private, offline first, and yours.</strong>
+  <strong>A self-hosted todo list application.</strong>
+</p>
+
+<p align="center">
+  Plan your day on the web, on Linux and on Android, fully offline, and sync through your own server when you want to.
 </p>
 
 <p align="center">
@@ -14,14 +18,9 @@
   <img src="https://img.shields.io/badge/platforms-Web%20%7C%20Linux%20%7C%20Android-E8344E" alt="Platforms: Web, Linux, Android">
 </p>
 
-Taskies is a todo list that you run yourself. It works in the browser, on Linux and on Android, fully offline with no account. When you want your tasks on every device, point it at your own Taskies server or any CalDAV server you already use. Nothing is sent anywhere else: no ads, no tracking, no paid tier.
-
-## How It Works
-
-1. **Start right away, no account.** Open the app in a browser, on Linux or on Android. Tasks, projects and settings stay on that device.
-2. **Add tasks the way you think.** Type "Pay rent every month on the 1st p1" and Taskies fills in the date, the repeat and the priority for you.
-3. **Get it done.** Reminders ring on your phone and desktop. Completing a recurring task moves it to its next date, so it never gets lost or crossed out.
-4. **Connect a server when you want to sync.** Sign in to a Taskies server that you or a friend hosts, or add a CalDAV account. Several accounts can sit side by side, and Taskies accounts can be end-to-end encrypted.
+<p align="center">
+  <img src="docs/images/hero.webp" alt="Taskies on desktop and phone: the upcoming week and today's tasks" width="900">
+</p>
 
 ## Features
 
@@ -53,24 +52,25 @@ The first account signs up with the setup token from `AUTH_SETUP_TOKEN` and beco
 
 **Working on the code?** `make setup` and then `make dev` start Postgres, the API on port 3000 and the web app on port 4000. See [docs/dev.md](docs/dev.md).
 
-## Documentation
+<h2 align="center">Documentation</h2>
 
-| Need | Read |
-| --- | --- |
-| Development setup and code layout | [docs/dev.md](docs/dev.md) |
-| Settings | [docs/env.md](docs/env.md) |
-| Hosting in a container or on AWS Lambda | [docs/deployment-container.md](docs/deployment-container.md), [docs/deployment-lambda.md](docs/deployment-lambda.md) |
-| Sync with Taskies and CalDAV servers | [docs/sync.md](docs/sync.md) |
-| End-to-end encryption | [docs/e2ee.md](docs/e2ee.md) |
-| Backup format | [docs/backup.md](docs/backup.md) |
-| Recurring tasks, defaults and quick add, filters | [docs/recurrence.md](docs/recurrence.md), [docs/defaults.md](docs/defaults.md), [docs/filters.md](docs/filters.md) |
-| Reminders and Android widgets | [docs/reminders.md](docs/reminders.md), [docs/widgets.md](docs/widgets.md) |
-| MCP server and the AI helper | [docs/mcp.md](docs/mcp.md), [docs/assistant.md](docs/assistant.md) |
-| HTTP API | [docs/openapi.md](docs/openapi.md) |
-| Who the apps talk to | [docs/privacy.md](docs/privacy.md) |
-| Brand and logo | [docs/brand/README.md](docs/brand/README.md) |
-| Architecture decisions | [docs/adr](docs/adr) |
-| Roadmap | [TASKS.md](TASKS.md) |
+<table align="center">
+  <tr><th>Need</th><th>Read</th></tr>
+  <tr><td>Development setup and code layout</td><td><a href="docs/dev.md">docs/dev.md</a></td></tr>
+  <tr><td>Settings</td><td><a href="docs/env.md">docs/env.md</a></td></tr>
+  <tr><td>Hosting in a container or on AWS Lambda</td><td><a href="docs/deployment-container.md">docs/deployment-container.md</a>, <a href="docs/deployment-lambda.md">docs/deployment-lambda.md</a></td></tr>
+  <tr><td>Sync with Taskies and CalDAV servers</td><td><a href="docs/sync.md">docs/sync.md</a></td></tr>
+  <tr><td>End-to-end encryption</td><td><a href="docs/e2ee.md">docs/e2ee.md</a></td></tr>
+  <tr><td>Backup format</td><td><a href="docs/backup.md">docs/backup.md</a></td></tr>
+  <tr><td>Recurring tasks, defaults and quick add, filters</td><td><a href="docs/recurrence.md">docs/recurrence.md</a>, <a href="docs/defaults.md">docs/defaults.md</a>, <a href="docs/filters.md">docs/filters.md</a></td></tr>
+  <tr><td>Reminders and Android widgets</td><td><a href="docs/reminders.md">docs/reminders.md</a>, <a href="docs/widgets.md">docs/widgets.md</a></td></tr>
+  <tr><td>MCP server and the AI helper</td><td><a href="docs/mcp.md">docs/mcp.md</a>, <a href="docs/assistant.md">docs/assistant.md</a></td></tr>
+  <tr><td>HTTP API</td><td><a href="docs/openapi.md">docs/openapi.md</a></td></tr>
+  <tr><td>Who the apps talk to</td><td><a href="docs/privacy.md">docs/privacy.md</a></td></tr>
+  <tr><td>Brand and logo</td><td><a href="docs/brand/README.md">docs/brand/README.md</a></td></tr>
+  <tr><td>Architecture decisions</td><td><a href="docs/adr">docs/adr</a></td></tr>
+  <tr><td>Roadmap</td><td><a href="TASKS.md">TASKS.md</a></td></tr>
+</table>
 
 ## License
 
