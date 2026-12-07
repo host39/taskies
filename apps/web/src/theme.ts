@@ -71,7 +71,7 @@ export function followTheme(): () => void {
   return () => query.removeEventListener("change", listener);
 }
 
-/** The accent colour: red by default, like the app icon. `main.css` maps each to its colours. */
+/** The accent colour: rose by default (stored as `red`), like the app icon. `main.css` maps each to its colours. */
 export type Accent =
   | "red"
   | "orange"

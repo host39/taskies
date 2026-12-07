@@ -2,31 +2,31 @@
 
 How Taskies looks, in one place: the logo, colours, type, spacing, and the few components everything else is built from. The visual version of this page is [guide.html](./guide.html) (open it from a checkout; it loads nothing from the network).
 
-The goal is simple and calm. Taskies borrows the clarity of Todoist and the layout of Tasks.org, and keeps its own identity: one warm red, plenty of white space, and a t with a full stop.
+The goal is simple and calm. Taskies borrows the clarity of Todoist and the layout of Tasks.org, and keeps its own identity: one cool rose, plenty of white space, and a list that is already getting done.
 
 ## Logo
 
-The mark is a lowercase "t" with a full stop: the t is the task, the stop is the moment it is done. It is the first letter of the name, needs no explanation, and stays legible down to 16 px. Everything you need is in [taskies-brand-kit.zip](./taskies-brand-kit.zip): SVGs, PNG exports at common sizes, app icons, and this guide.
+The mark is a short list whose first item is done: a rose rounded-square bullet with a white tick and a bold line, then two lighter rows that fade out. It shows what Taskies is at a glance, the square bullets set it apart from the round checkboxes of most task apps, and it holds up from a store icon down to a favicon. Everything is in [taskies-brand-kit.zip](./taskies-brand-kit.zip): SVGs, PNG exports at common sizes, app icons, colour tokens, and this guide.
 
 | File | Use |
 | --- | --- |
-| [logo/icon.svg](./logo/icon.svg) | The app icon: white mark on a red squircle. Default everywhere. |
-| [logo/icon-light.svg](./logo/icon-light.svg) | Red mark on white, for red or busy backgrounds. |
-| [logo/icon-dark.svg](./logo/icon-dark.svg) | Coral mark on near-black, for dark surfaces. |
-| [logo/mark.svg](./logo/mark.svg) | The mark alone in red, on light backgrounds. |
-| [logo/mark-white.svg](./logo/mark-white.svg) | The mark alone in white, on red or dark backgrounds. |
-| [logo/mark-ink.svg](./logo/mark-ink.svg) | Ink t with a red full stop, for light documents and print. |
-| [logo/wordmark.svg](./logo/wordmark.svg) / [wordmark-white.svg](./logo/wordmark-white.svg) | "taskies." in Inter Bold, as outlines (no font needed); the full stop is red on light, white on red. |
-| [logo/lockup.svg](./logo/lockup.svg) / [lockup-dark.svg](./logo/lockup-dark.svg) | Icon and wordmark side by side, for headers, the README, and stores. |
-| [logo/lockup-white.svg](./logo/lockup-white.svg) | White tile and wordmark, for red backgrounds. |
+| [logo/icon.svg](./logo/icon.svg) | The app icon: rose mark on a white squircle. Default everywhere. |
+| [logo/icon-rose.svg](./logo/icon-rose.svg) | White mark on rose, for small sizes, favicons, and lockups. |
+| [logo/icon-dark.svg](./logo/icon-dark.svg) | Rose mark on near-black, for dark surfaces. |
+| [logo/mark.svg](./logo/mark.svg) | The mark alone in rose, on light backgrounds. |
+| [logo/mark-white.svg](./logo/mark-white.svg) | The mark alone in white, on rose backgrounds. |
+| [logo/mark-ink.svg](./logo/mark-ink.svg) | One-colour ink, for print and monochrome places. |
+| [logo/wordmark.svg](./logo/wordmark.svg) / [wordmark-white.svg](./logo/wordmark-white.svg) | "taskies" in Inter Bold, as outlines (no font needed). |
+| [logo/lockup.svg](./logo/lockup.svg) / [lockup-dark.svg](./logo/lockup-dark.svg) | Rose icon and wordmark side by side, for headers, the README, and stores. |
+| [logo/lockup-rose.svg](./logo/lockup-rose.svg) | White icon and wordmark, for rose backgrounds. |
 
 ### Rules
 
 - Clear space around the icon is at least a quarter of its width. Nothing else sits inside it.
 - Smallest sizes: icon 16 px, lockup 96 px wide.
-- The wordmark is lowercase with its full stop ("taskies."). In running text the name is "Taskies", without the stop.
-- Use the files as they are. Don't stretch, rotate, outline, add shadows or gradients, recolour outside the palette, or put the red icon on a red background (use `icon-light.svg`).
-- Inside the app the mark takes the accent colour the user picked (`apps/web/src/components/Logo/Logo.tsx`). App icons, store listings, and the favicon are always red.
+- The wordmark is lowercase ("taskies"). In running text the name is "Taskies".
+- Use the files as they are. Don't stretch, rotate, outline, add shadows or gradients, recolour outside the palette, or put the rose icon on a rose background (use `icon.svg` or `lockup-rose.svg`).
+- Inside the app the mark takes the accent colour the user picked (`apps/web/src/components/Logo/Logo.tsx`). App icons, store listings, and the favicon are always rose.
 
 ### App Icons
 
@@ -34,10 +34,10 @@ The mark is a lowercase "t" with a full stop: the t is the task, the stop is the
 
 | Platform | Files | Shape |
 | --- | --- | --- |
-| Web | `apps/web/src/assets/icons/`: `favicon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` (wired in `rsbuild.config.ts`, with a web manifest) | Full-bleed for the favicon, square for home screens |
-| Linux, Windows, macOS | `apps/native/icon.svg`, `apps/native/src-tauri/icons/` (`*.png`, `icon.ico`, `icon.icns`, Windows `Square*Logo.png`) | Red squircle, transparent corners |
-| Android | `mipmap-*` in `src-tauri/icons/android` and `src-tauri/gen/android/.../res` | Adaptive icon: white mark (foreground and themed monochrome) on red `#DC4C3E`, inside the 66 dp safe zone; round and square legacy icons for Android 7 |
-| iOS | `src-tauri/icons/ios/` | Full-bleed red square (iOS rounds the corners) |
+| Web | `apps/web/src/assets/icons/`: `favicon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` (wired in `rsbuild.config.ts`, with a web manifest) | Rose tile, edge to edge, for the favicon; white square for home screens |
+| Linux, Windows, macOS | `apps/native/icon.svg`, `apps/native/src-tauri/icons/` (`*.png`, `icon.ico`, `icon.icns`, Windows `Square*Logo.png`) | White squircle with a hairline edge, transparent corners |
+| Android | `mipmap-*` in `src-tauri/icons/android` and `src-tauri/gen/android/.../res` | Adaptive icon: rose mark (foreground and themed monochrome) on white, inside the 66 dp safe zone; round and square legacy icons for Android 7 |
+| iOS | `src-tauri/icons/ios/` | Full-bleed white square (iOS rounds the corners) |
 
 ## Colour
 
@@ -47,13 +47,12 @@ Tokens live in `apps/web/src/assets/styles/main.css` as CSS variables and Tailwi
 
 | Name | Light | Dark | Use |
 | --- | --- | --- | --- |
-| Taskies Red (`--accent`) | `#DC4C3E` | `#E25A4C` | Primary buttons, the FAB, selection, the app icon |
-| Red, pressed (`--accent-hover`) | `#C3392C` | `#EE6D60` | Hover and pressed states |
-| Red text (`--accent-text`) | `#B8382B` | `#FF8A7E` | Red text and links on the page background |
-| On red (`--accent-fg`) | `#FFFFFF` | `#1E1E1E` | Text and icons on a red fill |
-| Coral | `#FF8A7E` | `#FF8A7E` | The mark on dark icons |
+| Taskies Rose (`--accent`) | `#E8344E` | `#F25C72` | Primary buttons, the FAB, selection, the logo |
+| Rose, pressed (`--accent-hover`) | `#D01E3A` | `#F67A8C` | Hover and pressed states |
+| Rose text (`--accent-text`) | `#C41D3A` | `#FF8FA0` | Rose text and links on the page background |
+| On rose (`--accent-fg`) | `#FFFFFF` | `#1E1E1E` | Text and icons on a rose fill |
 
-Red is the default accent. People can switch it in Settings, Look and feel: orange, green, blue, indigo, purple, pink, or graphite (each has a light and dark value in `main.css`). Every accent drives the same tokens, so components never check which one is on.
+Taskies Rose is a cool pink-red, chosen to sit clearly apart from Todoist's orange-red. The icons always use `#E8344E`. Rose is the default accent (its setting is still called "red"). People can switch it in Settings, Look and feel: orange, green, blue, indigo, purple, pink, or graphite (each has a light and dark value in `main.css`). Every accent drives the same tokens, so components never check which one is on.
 
 ### Neutrals
 
@@ -69,22 +68,22 @@ Red is the default accent. People can switch it in Settings, Look and feel: oran
 | `--muted` | `#666666` | `#B3B3B3` | Secondary text |
 | `--faint` | `#8A8A8A` | `#8F8F8F` | Placeholders, empty checkboxes |
 
-The light neutrals are slightly warm, so the red feels at home; the dark ones are plain greys, so it doesn't glow.
+The light neutrals are slightly warm and the dark ones plain greys, so the rose stays the one colour that stands out. Priority colours are tuned to Taskies too, not borrowed from another app.
 
 ### Meaning
 
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |
-| `--p1` | `#D1453B` | `#FF7066` | Priority 1 |
-| `--p2` | `#EB8909` | `#FF9A14` | Priority 2 |
-| `--p3` | `#246FE0` | `#5297FF` | Priority 3 |
-| `--overdue` | `#D1453B` | `#FF7B70` | Overdue dates, destructive actions |
+| `--p1` | `#D92D4A` | `#FF6B81` | Priority 1 |
+| `--p2` | `#E67700` | `#FFA94D` | Priority 2 |
+| `--p3` | `#1C7ED6` | `#4DABF7` | Priority 3 |
+| `--overdue` | `#D92D4A` | `#FF7A8E` | Overdue dates, destructive actions |
 | `--today` | `#058527` | `#4CC86A` | Today |
 | `--focus` | `#2563EB` | `#7AA7FF` | Keyboard focus ring (always blue, whatever the accent) |
 
 ### Contrast
 
-Body text is 16:1 (light) and 14:1 (dark); muted text is 5.7:1 and 8:1. Faint text (3.5:1 in light) is only for placeholders and hints, never for content. White on Taskies Red is 4.1:1: fine for icons and bold labels of 18 px and up, a little under 4.5:1 for small text. Primary buttons with 14 px labels should move to the pressed red `#C3392C` (5.3:1) as their resting fill when the button styles are next touched.
+Body text is 16:1 (light) and 14:1 (dark); muted text is 5.7:1 and 8:1. Faint text (3.5:1 in light) is only for placeholders and hints, never for content. White on Taskies Rose is 4.2:1: fine for icons and bold labels of 18 px and up, a little under 4.5:1 for small text. Primary buttons with 14 px labels should move to the pressed rose `#D01E3A` (5.4:1) as their resting fill when the button styles are next touched.
 
 ## Typography
 

@@ -4,7 +4,14 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ## [Unreleased]
 
+### Added
+
+- The Taskies brand kit ([docs/brand](./docs/brand/README.md)): a new logo (a short list whose first item is done, with square bullets), the wordmark, colour, type, spacing and component guide, and a downloadable `taskies-brand-kit.zip`. `node scripts/brand/build.mjs` draws every logo file and app icon from one geometry.
+
 ### Changed
+
+- New app icons on every platform (web favicon and manifest, Linux, Windows, macOS, Android adaptive and themed icons, iOS), and the logo in the sidebar and sign-in pages, which follows the chosen accent colour.
+- The default accent is now Taskies Rose (`#E8344E`), a cool pink-red that sits clearly apart from Todoist's red; priority colours are tuned to match. The setting keeps its stored name, so existing choices carry over.
 
 - The apps talk only to the servers a person connects ([privacy.md](./docs/privacy.md)): the browser build carries a Content Security Policy, the Android web view sends nothing to Safe Browsing or Google metrics and app data stays out of cloud backups, and `pnpm egress` in `make lint` rejects third-party hosts and tracking libraries.
 

@@ -107,7 +107,7 @@ export function Sidebar() {
           count={count.inbox}
           drop={{ type: "project", id: inbox.id, label: "Inbox", inbox: true }}
         >
-          <LuInbox aria-hidden size={18} className="text-[#246fe0] dark:text-[#6fa2f0]" />
+          <LuInbox aria-hidden size={18} className="text-[#1c7ed6] dark:text-[#6fa2f0]" />
         </NavItem>
         <NavItem to={path.today} label="Today" count={count.today}>
           <LuCalendarDays aria-hidden size={18} className="text-today" />
@@ -116,7 +116,7 @@ export function Sidebar() {
           <LuCalendarRange aria-hidden size={18} className="text-[#692fc2] dark:text-[#b28cf0]" />
         </NavItem>
         <NavItem to={path.calendar} label="Calendar" count={0}>
-          <LuCalendar aria-hidden size={18} className="text-[#eb8909] dark:text-[#f5a83d]" />
+          <LuCalendar aria-hidden size={18} className="text-[#e67700] dark:text-[#f5a83d]" />
         </NavItem>
         <NavItem to={path.assistant} label="AI helper" count={0}>
           <LuSparkles aria-hidden size={18} className="text-accent" />

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { LuCheck } from "react-icons/lu";
 
 export const ACCENT_LABEL: Record<Accent, string> = {
-  red: "Red",
+  red: "Rose",
   orange: "Orange",
   green: "Green",
   blue: "Blue",

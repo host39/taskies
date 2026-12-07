@@ -6,7 +6,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo/lockup-dark.svg" />
-  <img src="docs/brand/logo/lockup.svg" alt="taskies." width="360" />
+  <img src="docs/brand/logo/lockup.svg" alt="taskies" width="360" />
 </picture>
 
 [![Rust](https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)

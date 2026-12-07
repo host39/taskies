@@ -17,16 +17,16 @@
   --muted: #666666;
   --faint: #8a8a8a;
   --line: #e6e6e6;
-  --accent: #dc4c3e;
-  --accent-hover: #c3392c;
+  --accent: #e8344e;
+  --accent-hover: #d01e3a;
   --accent-fg: #ffffff;
-  --accent-text: #b8382b;
-  --overdue: #d1453b;
+  --accent-text: #c41d3a;
+  --overdue: #d92d4a;
   --today: #058527;
   --focus: #2563eb;
-  --p1: #d1453b;
-  --p2: #eb8909;
-  --p3: #246fe0;
+  --p1: #d92d4a;
+  --p2: #e67700;
+  --p3: #1c7ed6;
   --toast: #282828;
   --toast-fg: #ffffff;
   --backdrop: rgb(0 0 0 / 0.4);
@@ -49,16 +49,16 @@
   --muted: #b3b3b3;
   --faint: #8f8f8f;
   --line: #3a3a3a;
-  --accent: #e25a4c;
-  --accent-hover: #ee6d60;
+  --accent: #f25c72;
+  --accent-hover: #f67a8c;
   --accent-fg: #1e1e1e;
-  --accent-text: #ff8a7e;
-  --overdue: #ff7b70;
+  --accent-text: #ff8fa0;
+  --overdue: #ff7a8e;
   --today: #4cc86a;
   --focus: #7aa7ff;
-  --p1: #ff7066;
-  --p2: #ff9a14;
-  --p3: #5297ff;
+  --p1: #ff6b81;
+  --p2: #ffa94d;
+  --p3: #4dabf7;
   --toast: #f0f0f0;
   --toast-fg: #1e1e1e;
   --backdrop: rgb(0 0 0 / 0.6);
@@ -67,9 +67,9 @@
 /* Accent colours (`theme.ts` lists them), light first, then dark. Any element can carry
    `data-accent`, so the colour picker draws each swatch in its own colour. */
 [data-accent="red"] {
-  --accent: #dc4c3e;
-  --accent-hover: #c3392c;
-  --accent-text: #b8382b;
+  --accent: #e8344e;
+  --accent-hover: #d01e3a;
+  --accent-text: #c41d3a;
 }
 [data-accent="orange"] {
   --accent: #c2570c;
@@ -108,9 +108,9 @@
 }
 [data-theme="dark"][data-accent="red"],
 [data-theme="dark"] [data-accent="red"] {
-  --accent: #e25a4c;
-  --accent-hover: #ee6d60;
-  --accent-text: #ff8a7e;
+  --accent: #f25c72;
+  --accent-hover: #f67a8c;
+  --accent-text: #ff8fa0;
 }
 [data-theme="dark"][data-accent="orange"],
 [data-theme="dark"] [data-accent="orange"] {

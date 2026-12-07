@@ -271,7 +271,7 @@ describe("pages", () => {
       expect(html).toContain(`href="/settings/${section}"`);
     }
     expect(html).toContain("Look and feel");
-    expect(html).toContain("Red, system theme");
+    expect(html).toContain("Rose, system theme");
     expect(html).toContain("No accounts, all on this device");
     expect(html).toContain("One timer at a time");
     // AI apps (MCP) are only in the desktop app.

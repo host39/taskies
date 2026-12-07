@@ -8,15 +8,15 @@
 /* VOICE: calm, friendly product guide; the same restraint as the app.
    IDEA: the app's own task list, used as the page's spine.
    PICTURE: the icon in its three themes, large, beside the lockup; a live task list.
-   COLOUR and TYPE: Taskies Red on white (night: near-black), system UI font, no web fonts.
-   LAYOUT: one red band up top, then sections in a 1100px column, swatch grids, live components. */
+   COLOUR and TYPE: Taskies Rose on white (night: near-black), system UI font, no web fonts.
+   LAYOUT: one rose band up top, then sections in a 1100px column, swatch grids, live components. */
 :root{color-scheme:light dark;
   --canvas:light-dark(#fff,#1e1e1e);--sidebar:light-dark(#fcfaf8,#262626);--card:light-dark(#f6f4f1,#2a2a2a);
   --hover:light-dark(#f2efed,#333);--line:light-dark(#e6e6e6,#3a3a3a);--fg:light-dark(#202020,#ececec);
   --muted:light-dark(#666,#b3b3b3);--faint:light-dark(#8a8a8a,#8f8f8f);
-  --accent:light-dark(#dc4c3e,#e25a4c);--accent-hover:light-dark(#c3392c,#ee6d60);--accent-text:light-dark(#b8382b,#ff8a7e);
-  --accent-fg:light-dark(#fff,#1e1e1e);--p1:light-dark(#d1453b,#ff7066);--p2:light-dark(#eb8909,#ff9a14);
-  --p3:light-dark(#246fe0,#5297ff);--today:light-dark(#058527,#4cc86a);--focus:light-dark(#2563eb,#7aa7ff);
+  --accent:light-dark(#e8344e,#f25c72);--accent-hover:light-dark(#d01e3a,#f67a8c);--accent-text:light-dark(#c41d3a,#ff8fa0);
+  --accent-fg:light-dark(#fff,#1e1e1e);--p1:light-dark(#d92d4a,#ff6b81);--p2:light-dark(#e67700,#ffa94d);
+  --p3:light-dark(#1c7ed6,#4dabf7);--today:light-dark(#058527,#4cc86a);--focus:light-dark(#2563eb,#7aa7ff);
   --toast:light-dark(#282828,#f0f0f0);--toast-fg:light-dark(#fff,#1e1e1e)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -24,7 +24,7 @@ body{margin:0;background:var(--canvas);color:var(--fg);font:16px/1.55 Inter,-app
 a{color:var(--accent-text)}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .wrap{max-width:1100px;margin:0 auto;padding:0 max(5vw,16px)}
-header.hero{background:#dc4c3e;color:#fff}
+header.hero{background:#e8344e;color:#fff}
 .hero .wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:40px;align-items:center;padding-block:clamp(40px,6vw,80px)}
 .hero h1{font-size:clamp(34px,5vw,52px);line-height:1.05;margin:20px 0 12px;letter-spacing:-.02em;text-wrap:balance}
 .hero p{font-size:17px;max-width:34em;margin:0;opacity:.92}
@@ -45,7 +45,7 @@ h3{font-size:17px;margin:32px 0 12px}
 .tile .art img{max-height:132px;max-width:100%;width:auto;height:auto}
 .tile p{margin:0;padding:10px 14px;font-size:13px;color:var(--muted);border-top:1px solid var(--line)}
 .tile code{font-size:12px;color:var(--fg)}
-.on-white{background:#fff}.on-red{background:#dc4c3e}.on-night{background:#1e1e1e}.on-card{background:var(--card)}
+.on-white{background:#fff}.on-rose{background:#e8344e}.on-night{background:#1e1e1e}.on-card{background:var(--card)}
 .rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:24px}
 .rules ul{margin:0;padding-left:20px}.rules li{margin:6px 0}
 .dont{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
@@ -60,7 +60,7 @@ h3{font-size:17px;margin:32px 0 12px}
 .sizes figure{margin:0;text-align:center;font-size:12px;color:var(--muted)}
 .platforms{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
 .platforms figure{margin:0;text-align:center;font-size:13px;color:var(--muted)}
-.platforms .shape{width:112px;height:112px;margin:0 auto 10px;background:#dc4c3e;display:grid;place-items:center}
+.platforms .shape{width:112px;height:112px;margin:0 auto 10px;background:#fff;box-shadow:0 0 0 1px var(--line),0 6px 14px rgb(0 0 0/.12);display:grid;place-items:center}
 .platforms .shape img{width:72%}
 .swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
 .sw{border:1px solid var(--line);border-radius:12px;overflow:hidden}
@@ -117,13 +117,13 @@ footer{padding:32px 0 48px;color:var(--muted);font-size:13px}
 <header class="hero">
   <div class="wrap">
     <div>
-      <img class="lockup" src="logo/lockup-white.svg" alt="taskies.">
+      <img class="lockup" src="logo/lockup-rose.svg" alt="taskies">
       <h1>Simple, calm, done.</h1>
-      <p>The Taskies brand kit: the logo, colours, type, spacing, and the handful of components every screen is built from. One warm red, lots of white space, and a t with a full stop: the task, then done.</p>
+      <p>The Taskies brand kit: the logo, colours, type, spacing, and the handful of components every screen is built from. One cool rose, lots of white space, and a list that is already getting done.</p>
     </div>
     <div class="trio">
-      <img src="logo/icon.svg" alt="Taskies icon, red">
-      <img src="logo/icon-light.svg" alt="Taskies icon, light">
+      <img src="logo/icon.svg" alt="Taskies icon">
+      <img src="logo/icon-rose.svg" alt="Taskies icon, rose">
       <img src="logo/icon-dark.svg" alt="Taskies icon, dark">
     </div>
   </div>
@@ -134,17 +134,17 @@ footer{padding:32px 0 48px;color:var(--muted);font-size:13px}
 <main class="wrap">
 <section id="logo">
   <h2>Logo</h2>
-  <p class="lead">A lowercase t with a full stop. The t is the task, the stop is the moment it is done. The wordmark "taskies." is Inter Bold set as outlines, so it never needs a font, and its full stop carries the red.</p>
+  <p class="lead">A short list whose first item is done: a rounded-square bullet with a tick and a bold line, then two rows that fade out. Square bullets set it apart from the round checkboxes of most task apps. The wordmark "taskies" is Inter Bold set as outlines, so it never needs a font.</p>
   <div class="grid">
     <div class="tile"><div class="art on-white"><img src="logo/mark.svg" alt=""></div><p><code>mark.svg</code> on light</p></div>
-    <div class="tile"><div class="art on-red"><img src="logo/mark-white.svg" alt=""></div><p><code>mark-white.svg</code> on red or dark</p></div>
-    <div class="tile"><div class="art on-white"><img src="logo/mark-ink.svg" alt=""></div><p><code>mark-ink.svg</code> ink, red stop</p></div>
+    <div class="tile"><div class="art on-rose"><img src="logo/mark-white.svg" alt=""></div><p><code>mark-white.svg</code> on rose</p></div>
+    <div class="tile"><div class="art on-white"><img src="logo/mark-ink.svg" alt=""></div><p><code>mark-ink.svg</code> one colour</p></div>
     <div class="tile"><div class="art on-night"><img src="logo/icon-dark.svg" alt=""></div><p><code>icon-dark.svg</code> dark surfaces</p></div>
   </div>
   <div class="grid" style="margin-top:16px;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr))">
     <div class="tile"><div class="art on-white" style="height:140px"><img style="max-height:84px" src="logo/lockup.svg" alt=""></div><p><code>lockup.svg</code> headers, README, stores</p></div>
     <div class="tile"><div class="art on-night" style="height:140px"><img style="max-height:84px" src="logo/lockup-dark.svg" alt=""></div><p><code>lockup-dark.svg</code> on dark</p></div>
-    <div class="tile"><div class="art on-red" style="height:140px"><img style="max-height:84px" src="logo/lockup-white.svg" alt=""></div><p><code>lockup-white.svg</code> on red</p></div>
+    <div class="tile"><div class="art on-rose" style="height:140px"><img style="max-height:84px" src="logo/lockup-rose.svg" alt=""></div><p><code>lockup-rose.svg</code> on rose</p></div>
   </div>
   <h3>Clear space and size</h3>
   <div class="rules">
@@ -153,15 +153,14 @@ footer{padding:32px 0 48px;color:var(--muted);font-size:13px}
       <ul>
         <li>Keep a quarter of the icon's width clear on every side.</li>
         <li>Smallest: icon 16 px, lockup 96 px wide.</li>
-        <li>The wordmark is lowercase with its full stop ("taskies."); in running text the name is "Taskies".</li>
-        <li>The full stop is the one place red appears next to ink type.</li>
-        <li>In the app the mark follows the accent the user picks. App icons, stores and the favicon stay red.</li>
+        <li>The wordmark is lowercase ("taskies"); in running text the name is "Taskies".</li>
+        <li>In the app the mark follows the accent the user picks. App icons, stores and the favicon stay rose.</li>
       </ul>
       <div class="sizes" style="margin-top:16px">
-        <figure><img src="logo/icon.svg" width="64" alt=""><br>64</figure>
-        <figure><img src="logo/icon.svg" width="32" alt=""><br>32</figure>
-        <figure><img src="logo/icon.svg" width="24" alt=""><br>24</figure>
-        <figure><img src="logo/icon.svg" width="16" alt=""><br>16</figure>
+        <figure><img src="logo/icon-rose.svg" width="64" alt=""><br>64</figure>
+        <figure><img src="logo/icon-rose.svg" width="32" alt=""><br>32</figure>
+        <figure><img src="logo/icon-rose.svg" width="24" alt=""><br>24</figure>
+        <figure><img src="logo/icon-rose.svg" width="16" alt=""><br>16</figure>
       </div>
     </div>
   </div>
@@ -171,7 +170,7 @@ footer{padding:32px 0 48px;color:var(--muted);font-size:13px}
     <figure><div class="box"><img src="logo/icon.svg" alt="" style="transform:rotate(-18deg)"></div>Rotate it</figure>
     <figure><div class="box"><img src="logo/icon.svg" alt="" style="filter:hue-rotate(150deg)"></div>Recolour it</figure>
     <figure><div class="box"><img src="logo/icon.svg" alt="" style="filter:drop-shadow(6px 6px 0 #000)"></div>Add effects</figure>
-    <figure><div class="box" style="background:#dc4c3e"><img src="logo/icon.svg" alt=""></div>Red on red</figure>
+    <figure><div class="box" style="background:#e8344e"><img src="logo/icon-rose.svg" alt=""></div>Rose on rose</figure>
   </div>
 </section>
 
@@ -179,17 +178,17 @@ footer{padding:32px 0 48px;color:var(--muted);font-size:13px}
   <h2>App icons</h2>
   <p class="lead">One geometry, every platform. <code>node scripts/brand/build.mjs --png</code> renders them all; never edit the PNGs by hand.</p>
   <div class="platforms">
-    <figure><div class="shape" style="border-radius:26%"><img src="logo/mark-white.svg" alt=""></div>Desktop: squircle</figure>
-    <figure><div class="shape" style="border-radius:50%"><img src="logo/mark-white.svg" alt="" style="width:62%"></div>Android: adaptive, round</figure>
-    <figure><div class="shape" style="border-radius:22%"><img src="logo/mark-white.svg" alt="" style="width:66%"></div>iOS: full bleed</figure>
-    <figure><div class="shape" style="border-radius:8px;width:48px;height:48px;margin-top:64px"><img src="logo/mark-white.svg" alt=""></div>Web favicon</figure>
+    <figure><div class="shape" style="border-radius:26%"><img src="logo/mark.svg" alt=""></div>Desktop: squircle</figure>
+    <figure><div class="shape" style="border-radius:50%"><img src="logo/mark.svg" alt="" style="width:62%"></div>Android: adaptive, round</figure>
+    <figure><div class="shape" style="border-radius:22%"><img src="logo/mark.svg" alt="" style="width:70%"></div>iOS: full bleed</figure>
+    <figure><div class="shape" style="border-radius:8px;width:48px;height:48px;margin-top:64px;background:#e8344e"><img src="logo/mark-white.svg" alt="" style="width:80%"></div>Web favicon</figure>
     <figure><div class="shape" style="border-radius:50%;background:#e8e4f0"><img src="logo/mark-ink.svg" alt="" style="width:62%;opacity:.75"></div>Android themed</figure>
   </div>
 </section>
 
 <section id="colour">
   <h2>Colour</h2>
-  <p class="lead">Taskies Red by default, warm neutrals in light, plain greys at night. People can change the accent in Settings; every accent drives the same tokens. Try one:</p>
+  <p class="lead">Taskies Rose by default, warm neutrals in light, plain greys at night. People can change the accent in Settings; every accent drives the same tokens. Try one:</p>
   <fieldset class="accents" id="accents"><legend class="sr">Accent colour</legend></fieldset>
   <h3>Brand</h3>
   <div class="swatches" id="brand"></div>
@@ -197,7 +196,7 @@ footer{padding:32px 0 48px;color:var(--muted);font-size:13px}
   <div class="swatches" id="neutral"></div>
   <h3>Meaning</h3>
   <div class="swatches" id="meaning"></div>
-  <p class="lead" style="margin-top:20px">Contrast: body text 16:1 light, 14:1 dark; muted 5.7:1 and 8:1. White on Taskies Red is 4.1:1, good for icons and bold labels from 18 px. Small button labels should move to the pressed red <code>#C3392C</code> (5.3:1).</p>
+  <p class="lead" style="margin-top:20px">Contrast: body text 16:1 light, 14:1 dark; muted 5.7:1 and 8:1. White on Taskies Rose is 4.2:1, good for icons and bold labels from 18 px. Small button labels should move to the pressed rose <code>#D01E3A</code> (5.4:1).</p>
 </section>
 
 <section id="type">
@@ -276,7 +275,7 @@ footer{padding:32px 0 48px;color:var(--muted);font-size:13px}
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const accents = [
-  ["Red", "#dc4c3e", "#e25a4c", "#c3392c", "#ee6d60", "#b8382b", "#ff8a7e"],
+  ["Rose", "#e8344e", "#f25c72", "#d01e3a", "#f67a8c", "#c41d3a", "#ff8fa0"],
   ["Orange", "#c2570c", "#f08c3c", "#a84b0a", "#f5a263", "#a84b0a", "#ffab66"],
   ["Green", "#1b7f45", "#4cc27a", "#166b3a", "#6fd896", "#166b3a", "#6fd896"],
   ["Blue", "#2f6fdb", "#5c9bff", "#255ec0", "#7db0ff", "#255ec0", "#8ab8ff"],
@@ -299,10 +298,9 @@ $("accents").addEventListener("click", (e) => { const b = e.target.closest("butt
 
 const swatch = ([name, light, dark, use]) => `<div class="sw"><div class="chips"><span style="background:${light}"></span><span style="background:${dark}"></span></div><div><b>${esc(name)}</b><code>${light} / ${dark}</code><br>${esc(use)}</div></div>`;
 $("brand").innerHTML = [
-  ["Taskies Red", "#DC4C3E", "#E25A4C", "Buttons, FAB, selection, icon"],
-  ["Pressed red", "#C3392C", "#EE6D60", "Hover and pressed"],
-  ["Red text", "#B8382B", "#FF8A7E", "Red words and links"],
-  ["Coral", "#FF8A7E", "#FF8A7E", "The mark on dark icons"],
+  ["Taskies Rose", "#E8344E", "#F25C72", "Buttons, FAB, selection, logo"],
+  ["Pressed rose", "#D01E3A", "#F67A8C", "Hover and pressed"],
+  ["Rose text", "#C41D3A", "#FF8FA0", "Rose words and links"],
 ].map(swatch).join("");
 $("neutral").innerHTML = [
   ["Canvas", "#FFFFFF", "#1E1E1E", "Page background"],
@@ -315,9 +313,9 @@ $("neutral").innerHTML = [
   ["Faint", "#8A8A8A", "#8F8F8F", "Hints only"],
 ].map(swatch).join("");
 $("meaning").innerHTML = [
-  ["Priority 1", "#D1453B", "#FF7066", "Also overdue"],
-  ["Priority 2", "#EB8909", "#FF9A14", "Priority flag"],
-  ["Priority 3", "#246FE0", "#5297FF", "Priority flag"],
+  ["Priority 1", "#d92d4a", "#ff6b81", "Also overdue"],
+  ["Priority 2", "#e67700", "#ffa94d", "Priority flag"],
+  ["Priority 3", "#1c7ed6", "#4dabf7", "Priority flag"],
   ["Today", "#058527", "#4CC86A", "Due today"],
   ["Focus", "#2563EB", "#7AA7FF", "Keyboard focus ring"],
 ].map(swatch).join("");
