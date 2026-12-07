@@ -1,5 +1,6 @@
 import { CenteredPage } from "@web/components/Layout/CenteredPage";
 import { PageTitle } from "@web/components/Layout/PageTitle";
+import { Logo } from "@web/components/Logo/Logo";
 import { settingsPath } from "@web/routes/path";
 import { useSync } from "@web/sync/hooks";
 import { finishOidc } from "@web/sync/oidc";
@@ -88,7 +89,10 @@ export function AuthPanel({ title, children }: { title: string; children: ReactN
       <PageTitle page={title} />
       <meta name="referrer" content="no-referrer" />
       <div className="settings-card space-y-4 text-left">
-        <h1 className="text-lg font-semibold">Taskies</h1>
+        <h1 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+          <Logo size={28} />
+          Taskies
+        </h1>
         {children}
       </div>
     </CenteredPage>

@@ -4,6 +4,7 @@ import { useDragging } from "@web/components/Drag/useDragging";
 import { FilterItem } from "@web/components/Filters/FilterItem";
 import { AddLabel } from "@web/components/Labels/AddLabel";
 import { LabelItem } from "@web/components/Labels/LabelItem";
+import { Logo } from "@web/components/Logo/Logo";
 import { collapsedIds, toggleCollapsed, useCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
 import { AccountHeading } from "@web/components/Sidebar/AccountHeading";
@@ -96,12 +97,7 @@ export function Sidebar() {
       className="flex h-full flex-col gap-3 overflow-y-auto px-3 pt-[calc(0.75rem+var(--safe-top))] pb-[calc(1rem+var(--safe-bottom))] md:gap-4"
     >
       <div className="flex items-center gap-2 px-2 pt-1 pb-2 max-md:hidden">
-        <span
-          aria-hidden
-          className="inline-flex size-6 items-center justify-center rounded-md bg-accent text-xs font-black text-accent-fg"
-        >
-          T
-        </span>
+        <Logo size={24} />
         <span className="text-[15px] font-bold tracking-tight">Taskies</span>
       </div>
       <ul className="drawer-card space-y-0.5">

@@ -4,7 +4,10 @@
 
 # Taskies
 
-<img src="docs/images/readme-hero.svg" alt="Full-stack development illustration" width="420" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo/lockup-dark.svg" />
+  <img src="docs/brand/logo/lockup.svg" alt="taskies." width="360" />
+</picture>
 
 [![Rust](https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![axum](https://img.shields.io/badge/axum-0.8-6E4A7E)](https://github.com/tokio-rs/axum)
