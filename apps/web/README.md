@@ -1,6 +1,6 @@
 # Taskies: Web
 
-The Rsbuild and React Router app: the Taskies UI in the browser, and the same build inside every Tauri app ([Desktop](../desktop/README.md), [Android](../apk/README.md), [iOS](../ios/README.md)). Task rules come from `packages/domain` as WebAssembly through `@taskies/wasm`; API types come from `@taskies/contracts`.
+The Rsbuild and React Router app: the Taskies UI in the browser, and the same build inside every Tauri app ([Desktop](../dap/README.md), [Android](../apk/README.md), [iOS](../ios/README.md)). Task rules come from `packages/domain` as WebAssembly through `@taskies/wasm`; API types come from `@taskies/contracts`.
 
 | Command | Does |
 | --- | --- |

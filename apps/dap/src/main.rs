@@ -1,4 +1,4 @@
-//! Taskies for Linux, Windows, and macOS (`apps/desktop/README.md`): the web app in a Tauri 2
+//! Taskies for Linux, Windows, and macOS (`apps/dap/README.md`): the web app in a Tauri 2
 //! window, with the shared store (`packages/native`), the tray, notifications, start on login,
 //! and the local MCP server for AI apps.
 

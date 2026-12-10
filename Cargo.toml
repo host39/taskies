@@ -10,7 +10,7 @@ members = [
   "packages/wasm/tools",
 ]
 # The Tauri apps and `packages/native` are their own workspace (`packages/native/README.md`).
-exclude = ["apps/apk", "apps/desktop", "apps/ios", "packages/native"]
+exclude = ["apps/apk", "apps/dap", "apps/ios", "packages/native"]
 
 [workspace.package]
 version = "0.1.0-alpha.1"

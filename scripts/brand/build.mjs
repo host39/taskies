@@ -120,7 +120,7 @@ export function sources() {
     "docs/brand/logo/lockup.svg": lockup(COLORS.ink),
     "docs/brand/logo/lockup-dark.svg": lockup(COLORS.white),
     "docs/brand/logo/lockup-rose.svg": lockup(COLORS.white, COLORS.white, COLORS.rose),
-    "apps/desktop/icon.svg": icon,
+    "apps/dap/icon.svg": icon,
     // Browser tabs are small and often white: the rose tile, edge to edge, reads best there.
     "apps/web/src/assets/icons/favicon.svg": svg(
       1024,
@@ -139,7 +139,7 @@ function rasters() {
   const foreground = mark(COLORS.rose, 0.8);
   const round = `<circle cx="512" cy="512" r="510" fill="${COLORS.white}"/>${mark(COLORS.rose, 1)}`;
   const legacy = tile(COLORS.white, COLORS.rose, 48, 1.05);
-  const icons = "apps/desktop/icons";
+  const icons = "apps/dap/icons";
   const list = [
     [`${icons}/32x32.png`, 32, desktop],
     [`${icons}/64x64.png`, 64, desktop],
@@ -257,7 +257,7 @@ async function render() {
   const sizes = [16, 24, 32, 48, 64, 256];
   const icoImages = [];
   for (const size of sizes) icoImages.push([size, await png(size, desktop)]);
-  write("apps/desktop/icons/icon.ico", ico(icoImages));
+  write("apps/dap/icons/icon.ico", ico(icoImages));
   const types = [
     ["icp4", 16],
     ["icp5", 32],
@@ -269,7 +269,7 @@ async function render() {
   ];
   const icnsImages = [];
   for (const [type, size] of types) icnsImages.push([type, await png(size, desktop)]);
-  write("apps/desktop/icons/icon.icns", icns(icnsImages));
+  write("apps/dap/icons/icon.icns", icns(icnsImages));
   await close();
 }
 
@@ -353,7 +353,7 @@ async function kit() {
     "128x128.png",
     "128x128@2x.png",
   ]) {
-    copy(`apps/desktop/icons/${file}`, `app-icons/desktop/${file}`);
+    copy(`apps/dap/icons/${file}`, `app-icons/desktop/${file}`);
   }
   copy("apps/web/src/assets/icons", "app-icons/web");
   const zip = path.join(ROOT, "docs/brand/taskies-brand-kit.zip");

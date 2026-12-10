@@ -29,7 +29,7 @@ help:
 	@echo "  test-bruno     Bruno API tests (starts the API if needed)"
 	@echo "  test-caldav    Live CalDAV tests against a server (CALDAV_TEST_URL, _USER, _PASSWORD)"
 	@echo "  native         Build the Linux desktop app (.deb, AppImage) into packages/native/target"
-	@echo "  native-check   rustfmt, clippy, and tests of the Tauri apps (needs WebKitGTK, apps/desktop/README.md)"
+	@echo "  native-check   rustfmt, clippy, and tests of the Tauri apps (needs WebKitGTK, apps/dap/README.md)"
 	@echo "  android        Build the Android debug APK (needs the Android SDK and NDK, apps/apk/README.md)"
 	@echo "  dev-native     Run the desktop app against the web dev server (:4000)"
 	@echo "  lint           rustfmt, clippy, Rust import paths, Biome, markdownlint"
@@ -95,14 +95,14 @@ contracts:
 wasm:
 	pnpm --filter @taskies/wasm build
 
-# The Tauri apps (`apps/desktop`, `apps/apk`, `apps/ios`) and `packages/native` are their own Cargo
+# The Tauri apps (`apps/dap`, `apps/apk`, `apps/ios`) and `packages/native` are their own Cargo
 # workspace (`packages/native/README.md`): the root targets never build them, since they need
 # WebKitGTK and other system libraries.
 NATIVE := packages/native
 
 native: wasm
 	TASKIES_NATIVE=1 pnpm --filter @taskies/web build
-	pnpm --filter @taskies/desktop tauri build
+	pnpm --filter @taskies/dap tauri build
 
 android: wasm
 	TASKIES_NATIVE=1 pnpm --filter @taskies/web build
@@ -117,7 +117,7 @@ dev-native: wasm
 	$(MAKE) --no-print-directory -j 2 dev-web native-window
 
 native-window:
-	pnpm --filter @taskies/desktop tauri dev
+	pnpm --filter @taskies/dap tauri dev
 
 tools:
 	rustup target add wasm32-unknown-unknown
