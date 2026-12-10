@@ -168,13 +168,55 @@ pub struct Completion {
     pub rescheduled: Option<Due>,
 }
 
-/// Completes a task and its open subtasks at `now` (UTC) and `local` (the
-/// user's wall clock, for repeats after completion).
+/// Ids of the subtasks, at every level, that keep a task from being completed: the open ones
+/// that do not repeat. An open recurring subtask never completes (it only moves to its next
+/// date), so it does not block its parent.
+pub fn blockers(tasks: &[Task], id: &str) -> Vec<String> {
+    let by_id = index(tasks);
+    descendants(tasks, id)
+        .into_iter()
+        .filter(|child| {
+            by_id
+                .get(child.as_str())
+                .is_some_and(|task| !task.is_completed() && task.recurrence.is_none())
+        })
+        .collect()
+}
+
+/// Fails when an open task still has open subtasks, naming them so a person or an AI client
+/// can finish them first.
+fn check_blockers(tasks: &[Task], task: &Task) -> Result<(), DomainError> {
+    if task.is_completed() {
+        return Ok(());
+    }
+    let open = blockers(tasks, &task.id);
+    if open.is_empty() {
+        return Ok(());
+    }
+    let by_id = index(tasks);
+    let titles: Vec<String> = open
+        .iter()
+        .filter_map(|id| by_id.get(id.as_str()))
+        .map(|task| format!("\"{}\"", task.title))
+        .collect();
+    let count = match open.len() {
+        1 => "1 subtask is still open, finish it first".to_owned(),
+        n => format!("{n} subtasks are still open, finish them first"),
+    };
+    Err(DomainError::invalid(
+        "subtasks",
+        format!("{count}: {}", titles.join(", ")),
+    ))
+}
+
+/// Completes a task at `now` (UTC) and `local` (the user's wall clock, for repeats after
+/// completion). A task with open subtasks that do not repeat (see [`blockers`]) cannot be
+/// completed, nor moved to its next date: finish the subtasks first.
 ///
 /// A recurring task is never completed: it moves to its next date and stays open,
 /// its subtasks are reopened for the next occurrence, and recurring subtasks move to their own
 /// next dates. When its series has ended (`COUNT` reached or past `UNTIL`) it completes like
-/// any other task. Recurring subtasks of a task that does not repeat are completed with it.
+/// any other task. Open recurring subtasks of a task that does not repeat are completed with it.
 pub fn complete(
     tasks: &[Task],
     id: &str,
@@ -185,6 +227,7 @@ pub fn complete(
     let task = by_id
         .get(id)
         .ok_or_else(|| DomainError::invalid("id", "this task no longer exists"))?;
+    check_blockers(tasks, task)?;
     let rolled = if task.is_completed() {
         None
     } else {
@@ -226,14 +269,17 @@ pub fn complete(
     })
 }
 
-/// Completes a recurring task for good: its recurrence is removed, then it completes with its
-/// open subtasks like a one-off task.
+/// Completes a recurring task for good: its recurrence is removed, then it completes like a
+/// one-off task. Open subtasks that do not repeat block it, as in [`complete`].
 pub fn complete_forever(
     tasks: &[Task],
     id: &str,
     now: Timestamp,
     local: DateTime,
 ) -> Result<Completion, DomainError> {
+    if let Some(task) = tasks.iter().find(|task| task.id == id) {
+        check_blockers(tasks, task)?;
+    }
     let mut tasks = tasks.to_vec();
     let task = tasks
         .iter_mut()
@@ -409,18 +455,69 @@ mod tests {
         assert!(place(&tasks, "d", target, 5).is_err());
     }
 
+    fn local() -> DateTime {
+        jiff::civil::date(2026, 12, 4).at(9, 0, 0, 0)
+    }
+
+    fn daily() -> Option<crate::model::Recurrence> {
+        Some(crate::model::Recurrence::new("FREQ=DAILY", false).expect("valid"))
+    }
+
     #[test]
-    fn completing_a_parent_completes_open_subtasks() {
+    fn a_parent_with_an_open_subtask_cannot_be_completed() {
         let mut tasks = tree();
         tasks[2].complete(2);
-        let changed = complete(
-            &tasks,
-            "a",
-            5,
-            jiff::civil::date(2026, 12, 4).at(9, 0, 0, 0),
-        )
-        .expect("valid")
-        .changed;
+        let error = complete(&tasks, "a", 5, local()).expect_err("blocked");
+        assert_eq!(
+            error.to_string(),
+            "subtasks: 1 subtask is still open, finish it first: \"b\""
+        );
+        assert!(complete_forever(&tasks, "a", 5, local()).is_err());
+    }
+
+    #[test]
+    fn an_open_grandchild_blocks_the_top_task() {
+        let mut tasks = tree();
+        tasks[1].complete(2);
+        assert!(complete(&tasks, "a", 5, local()).is_err());
+        assert_eq!(blockers(&tasks, "a"), ["c"]);
+        // b itself is completed already, so completing it again changes nothing.
+        assert!(complete(&tasks, "b", 5, local()).is_ok());
+    }
+
+    #[test]
+    fn a_parent_completes_once_its_subtasks_are_done() {
+        let mut tasks = tree();
+        tasks[1].complete(2);
+        tasks[2].complete(2);
+        let changed = complete(&tasks, "a", 5, local()).expect("valid").changed;
+        let ids: Vec<_> = changed.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["a"]);
+        assert_eq!(changed[0].completed_at, Some(5));
+    }
+
+    #[test]
+    fn a_recurring_parent_with_open_subtasks_does_not_roll() {
+        let mut tasks = tree();
+        tasks[0].due = Some(Due::day(jiff::civil::date(2026, 12, 4)));
+        tasks[0].recurrence = daily();
+        tasks[2].complete(2);
+        assert!(complete(&tasks, "a", 5, local()).is_err());
+        tasks[1].complete(2);
+        let completion = complete(&tasks, "a", 5, local()).expect("valid");
+        assert!(completion.rescheduled.is_some());
+        // The subtasks reopen for the next occurrence.
+        assert!(completion.changed.iter().all(|t| t.completed_at.is_none()));
+    }
+
+    #[test]
+    fn open_recurring_subtasks_do_not_block() {
+        let mut tasks = tree();
+        tasks[1].due = Some(Due::day(jiff::civil::date(2026, 12, 4)));
+        tasks[1].recurrence = daily();
+        tasks[2].complete(2);
+        assert!(blockers(&tasks, "a").is_empty());
+        let changed = complete(&tasks, "a", 5, local()).expect("valid").changed;
         let ids: Vec<_> = changed.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["a", "b"]);
         assert!(changed.iter().all(|t| t.completed_at == Some(5)));

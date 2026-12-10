@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import {
   appDefaults,
+  blockers,
   boardColumns,
   boardPrefill,
   calendarCounts,
@@ -224,9 +225,14 @@ describe("recurrence in WebAssembly", () => {
       fromCompletion: false,
     });
 
-    const result = completeTree([repeating, task("child", { parentId: "r" })], "r", 20, local);
+    const child = task("child", { parentId: "r", completedAt: 15 });
+    const result = completeTree([repeating, child], "r", 20, local);
     expect(result.rescheduled).toEqual({ date: "2026-12-07", time: null });
-    expect(result.changed).toHaveLength(1);
+    // The done subtask reopens for the next occurrence.
+    expect(result.changed.map((t) => [t.id, t.completedAt])).toEqual([
+      ["r", null],
+      ["child", null],
+    ]);
     expect(result.changed[0]).toMatchObject({
       id: "r",
       completedAt: null,
@@ -234,10 +240,15 @@ describe("recurrence in WebAssembly", () => {
     });
   });
 
-  test("a one-off task completes with its subtasks", () => {
-    const result = completeTree([task("a"), task("b", { parentId: "a" })], "a", 20, local);
+  test("a parent completes only once its subtasks are done", () => {
+    const open = [task("a"), task("b", { parentId: "a" })];
+    expect(blockers(open, "a")).toEqual(["b"]);
+    expect(() => completeTree(open, "a", 20, local)).toThrow("finish it first");
+    const done = [task("a"), task("b", { parentId: "a", completedAt: 15 })];
+    expect(blockers(done, "a")).toEqual([]);
+    const result = completeTree(done, "a", 20, local);
     expect(result.rescheduled).toBeNull();
-    expect(result.changed.map((t) => t.completedAt)).toEqual([20, 20]);
+    expect(result.changed.map((t) => [t.id, t.completedAt])).toEqual([["a", 20]]);
   });
 
   test("complete forever stops the repeats", () => {

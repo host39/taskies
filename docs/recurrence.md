@@ -54,7 +54,7 @@ Anything else (`SECONDLY`, `BYMONTH`, `BYSETPOS`, `BYHOUR`, `RSCALE`, unknown pa
 | `UNTIL` | A next date after it ends the series; an `UNTIL` date covers the whole day for a timed task |
 | Series ended | The task completes like a one-off task and keeps its rule |
 | Start date | Equal to the due date: stays equal. Otherwise it moves by the same number of days (by the same time span for minute and hour repeats) |
-| Subtasks | Completing a recurring parent completes its subtasks and then reopens them all for the next occurrence; recurring subtasks move to their own next dates |
+| Subtasks | A recurring parent moves to its next date only once its subtasks are done (open recurring subtasks do not block); its subtasks then reopen for the next occurrence and recurring subtasks move to their own next dates |
 | Unreadable rule | The task completes normally |
 | Undo | Puts back the old due date, start date and `COUNT` (the web app's undo restores the previous task) |
 | CalDAV | Taskies writes the plain RRULE; "repeat after completion" stays local |
@@ -67,7 +67,7 @@ Anything else (`SECONDLY`, `BYMONTH`, `BYSETPOS`, `BYHOUR`, `RSCALE`, unknown pa
 | Monthly on the 31st | Taskies walks months from the start and clamps the anchor to the last day of each, which also gives the correct date when `BYMONTHDAY` is later in the current month |
 | Drift after clamping | A plain `FREQ=MONTHLY` from 31 January goes 28 February, then 28 March. The monthly preset adds `BYMONTHDAY` for days 29 to 31 so the series returns to the 31st |
 | 29 February yearly | Taskies moves to 28 February in other years (`FREQ=YEARLY;INTERVAL=4` stays on 29 February) |
-| Recurring subtask of a one-off parent | Taskies completes the whole tree when the parent does not repeat |
+| Recurring subtask of a one-off parent | An open recurring subtask never completes, so it does not block its parent; completing the parent completes it too |
 | Clearing the due date | Also removes the recurrence, since a recurring task needs a due date |
 | Minute and hour repeats | Need a due time; setting one without it is rejected |
 | `UNTIL` with `Z` | Read as floating local time; Taskies dates have no time zone |

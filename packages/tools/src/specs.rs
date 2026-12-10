@@ -128,7 +128,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "complete_task",
-            "Completes a task and its open subtasks. A recurring task is not completed: it moves to its next date and stays open (set `forever` to stop the repeats and complete it).",
+            "Completes a task. A task with open subtasks cannot be completed: the error names them, so complete those first (open recurring subtasks do not block). A recurring task is not completed: it moves to its next date and stays open (set `forever` to stop the repeats and complete it).",
             object(
                 json!({
                     "id": id,

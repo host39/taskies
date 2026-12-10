@@ -343,8 +343,8 @@ export class Workspace {
   }
 
   /**
-   * Completes an open task (and its subtasks) or reopens a completed one (and its parents). A
-   * recurring task moves to its next date instead and stays open.
+   * Completes an open task or reopens a completed one (and its parents). A recurring task moves
+   * to its next date instead and stays open. Throws while the task has open subtasks.
    */
   async toggleTask(id: string): Promise<void> {
     if (this.require(id).completedAt !== null) {
@@ -370,7 +370,7 @@ export class Workspace {
     return after;
   }
 
-  /** Stops a recurring task repeating and completes it, with its open subtasks. */
+  /** Stops a recurring task repeating and completes it. Throws while it has open subtasks. */
   async completeForever(id: string): Promise<void> {
     this.require(id);
     const now = this.now();

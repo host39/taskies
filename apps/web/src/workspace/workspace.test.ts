@@ -106,12 +106,15 @@ describe("Workspace with sections, labels and subtasks", () => {
     ]);
   });
 
-  test("completing a parent completes its subtasks, and one undo reopens all", async () => {
+  test("a parent completes only after its subtasks, and reopening a subtask reopens it", async () => {
     const parent = await workspace.addTask({ title: "Trip" });
     const child = await workspace.addTask({ title: "Pack", parentId: parent.id });
+    await expect(workspace.toggleTask(parent.id)).rejects.toThrow('finish it first: "Pack"');
+    expect(workspace.task(parent.id)?.completedAt).toBeNull();
+    await workspace.toggleTask(child.id);
     await workspace.toggleTask(parent.id);
-    expect(workspace.task(child.id)?.completedAt).not.toBeNull();
-    await workspace.undo();
+    expect(workspace.task(parent.id)?.completedAt).not.toBeNull();
+    await workspace.toggleTask(child.id);
     expect(workspace.task(parent.id)?.completedAt).toBeNull();
     expect(workspace.task(child.id)?.completedAt).toBeNull();
   });

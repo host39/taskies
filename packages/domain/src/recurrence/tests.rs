@@ -434,7 +434,6 @@ fn subtasks_reopen_for_the_next_occurrence() {
     done_child.complete(2);
     let tasks = vec![
         recurring("parent", None, "FREQ=WEEKLY", day(2026, 12, 4)),
-        task("open", Some("parent")),
         done_child,
         recurring("own", Some("parent"), "FREQ=DAILY", day(2026, 12, 4)),
     ];
@@ -469,11 +468,14 @@ fn completing_a_recurring_subtask_moves_only_it() {
 
 #[test]
 fn complete_forever_stops_the_recurrence() {
+    let mut done_child = task("b", Some("a"));
+    done_child.complete(2);
     let tasks = vec![
         recurring("a", None, "FREQ=DAILY", day(2026, 12, 4)),
-        task("b", Some("a")),
+        done_child,
     ];
     let result = complete_forever(&tasks, "a", 9, date(2026, 12, 4).at(9, 0, 0, 0)).expect("valid");
+    assert_eq!(result.changed.len(), 1);
     assert_eq!(result.rescheduled, None);
     assert_eq!(result.changed[0].recurrence, None);
     assert_eq!(result.changed[0].due, Some(day(2026, 12, 4)));

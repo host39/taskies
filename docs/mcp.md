@@ -78,7 +78,7 @@ Dates are `YYYY-MM-DD`, optionally with a time (`YYYY-MM-DDTHH:MM`). The server 
 | `get_task` | One task with its subtasks, project and label names |
 | `add_task` | `text` with quick-add syntax, plus `notes`, `projectId`, `sectionId`, `parentId`, `due`, `priority`, `labels` |
 | `update_task` | Any field; `null` clears `due`, `start`, `estimateMinutes`, `recurrence`; moving with `projectId`, `sectionId`, `parentId` |
-| `complete_task` | Domain completion; `forever` ends a repeating task |
+| `complete_task` | Domain completion; `forever` ends a repeating task; fails naming the open subtasks while any are open |
 | `reopen_task` | Reopens a task and its completed parents |
 | `delete_task` | Deletes a task and its subtasks |
 | `get_today` | Open tasks due today or earlier |

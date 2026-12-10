@@ -241,15 +241,23 @@ export function placeTask(tasks: Task[], id: string, target: Placement, now: num
 }
 
 /**
- * Completes a task and its open subtasks. A recurring task is not completed: it moves to its next
- * date and stays open, and `rescheduled` holds that date. `local` is the user's wall clock,
- * `YYYY-MM-DDTHH:MM:SS`.
+ * Ids of the open subtasks, at every level, that keep a task from being completed. Open recurring
+ * subtasks do not count: they only move to their next date.
+ */
+export function blockers(tasks: Task[], id: string): string[] {
+  return wasm.blockers(tasks, id);
+}
+
+/**
+ * Completes a task, and throws while it has open subtasks that do not repeat (see `blockers`). A
+ * recurring task is not completed: it moves to its next date and stays open, and `rescheduled`
+ * holds that date. `local` is the user's wall clock, `YYYY-MM-DDTHH:MM:SS`.
  */
 export function completeTree(tasks: Task[], id: string, now: number, local: string): Completion {
   return wasm.completeTree(tasks, id, now, local);
 }
 
-/** Removes a recurring task's recurrence and completes it with its open subtasks. */
+/** Removes a recurring task's recurrence and completes it; open subtasks block it, as above. */
 export function completeForever(tasks: Task[], id: string, now: number, local: string): Completion {
   return wasm.completeForever(tasks, id, now, local);
 }
