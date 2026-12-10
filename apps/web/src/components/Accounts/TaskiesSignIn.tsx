@@ -1,6 +1,7 @@
 import { EmailSignIn } from "@web/components/Accounts/EmailSignIn";
 import { describe, Failure, Field } from "@web/components/Accounts/Field";
 import { useUi } from "@web/components/Shell/ui";
+import { isNative } from "@web/native";
 import {
   AuthError,
   type Method,
@@ -11,8 +12,9 @@ import {
   setupStatus,
   signIn,
 } from "@web/sync/auth";
-import { startOidc } from "@web/sync/oidc";
-import { browserStore, type Intent, PENDING_NOTICE } from "@web/sync/signin";
+import { flowStore, startOidc, webRedirect } from "@web/sync/oidc";
+import { appRedirect, openExternal } from "@web/sync/return";
+import { type Intent, PENDING_NOTICE } from "@web/sync/signin";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 
 type TaskiesSignInProps = {
@@ -126,7 +128,10 @@ export function TaskiesSignIn({
   );
 }
 
-/** "Sign in with <provider>": leaves for the provider; the callback page finishes. */
+/**
+ * "Sign in with <provider>": leaves for the provider; the callback page finishes. The apps open the
+ * provider in the system browser and stay here until it sends the person back.
+ */
 function ProviderButton({
   url,
   provider,
@@ -141,18 +146,29 @@ function ProviderButton({
   onError: (problem: Problem) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [away, setAway] = useState(false);
   const redirect = async () => {
     setBusy(true);
+    setAway(false);
     onError(null);
     const problem = await leave(url, provider, intent, claim);
     onError(problem);
-    // Stays busy while the browser leaves.
-    setBusy(problem === null);
+    // The web app stays busy while the browser leaves; the apps wait for the browser to return.
+    const native = isNative();
+    setBusy(problem === null && !native);
+    setAway(problem === null && native);
   };
   return (
-    <button type="button" className="secondary-button w-full" disabled={busy} onClick={redirect}>
-      {`Sign in with ${provider.name}`}
-    </button>
+    <>
+      <button type="button" className="secondary-button w-full" disabled={busy} onClick={redirect}>
+        {`Sign in with ${provider.name}`}
+      </button>
+      {away && (
+        <p role="status" className="text-xs text-muted">
+          {`Finish signing in with ${provider.name} in your browser. Taskies opens again when you are done.`}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -206,7 +222,8 @@ function Intro({ setup }: { setup: Setup | null }) {
 }
 
 /**
- * Sends the browser to the provider to sign in; the callback page finishes. Returns what went
+ * Sends the browser to the provider to sign in; the callback page finishes. The apps open the
+ * system browser (RFC 8252), which returns to the app (`@web/sync/return`). Returns what went
  * wrong when it cannot leave.
  */
 async function leave(
@@ -218,15 +235,14 @@ async function leave(
   if (setupToken !== undefined && !setupToken.trim()) {
     return { message: "Enter the setup token first.", field: "setupToken" };
   }
-  const storage = browserStore("session");
+  const storage = flowStore();
   if (!storage) return { message: "This browser blocks the storage sign-in needs." };
+  const native = isNative();
   try {
-    const target = await startOidc(url, provider, intent, {
-      storage,
-      origin: window.location.origin,
-      setupToken,
-    });
-    window.location.assign(target.toString());
+    const redirectUri = native ? await appRedirect(url) : webRedirect(window.location.origin);
+    const target = await startOidc(url, provider, intent, { storage, redirectUri, setupToken });
+    if (native) await openExternal(target.toString());
+    else window.location.assign(target.toString());
     return null;
   } catch (caught) {
     return { message: describe(caught) };

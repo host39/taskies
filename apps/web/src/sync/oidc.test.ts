@@ -1,7 +1,7 @@
 // OpenID Connect sign-in in the browser, against a mocked provider and Taskies server.
 
 import { describe, expect, test } from "@rstest/core";
-import { FLOW_KEY, finishOidc, OidcError, startOidc } from "@web/sync/oidc";
+import { FLOW_KEY, finishOidc, OidcError, startOidc, webRedirect } from "@web/sync/oidc";
 
 const ISSUER = "https://auth.example.com";
 const SERVER = "https://tasks.example.com";
@@ -70,13 +70,13 @@ const SESSION = {
   },
 };
 
-async function started(storage = new MapStore()) {
+async function started(storage = new MapStore(), redirectUri = webRedirect(ORIGIN)) {
   const discovery = network(json(DISCOVERY));
   const url = await startOidc(
     SERVER,
     PROVIDER,
     { kind: "add", name: "Work" },
-    { storage, origin: ORIGIN, fetcher: discovery.fetcher, setupToken: " setup-1234567890 " }
+    { storage, redirectUri, fetcher: discovery.fetcher, setupToken: " setup-1234567890 " }
   );
   const flow = JSON.parse(storage.getItem(FLOW_KEY) ?? "null");
   return { storage, url, flow, discovery };
@@ -114,7 +114,7 @@ describe("startOidc", () => {
         { kind: "add", name: "" },
         {
           storage,
-          origin: ORIGIN,
+          redirectUri: webRedirect(ORIGIN),
           fetcher: discovery.fetcher,
         }
       )
@@ -134,7 +134,7 @@ describe("finishOidc", () => {
       id_token: idToken(flow.nonce),
     };
     const { calls, fetcher } = network(json(tokens), json(SESSION));
-    const result = await finishOidc(callback, { storage, origin: ORIGIN, fetcher });
+    const result = await finishOidc(callback, { storage, fetcher });
 
     expect(calls[0]?.url).toBe(DISCOVERY.token_endpoint);
     const form = new URLSearchParams(String(calls[0]?.init.body));
@@ -155,11 +155,23 @@ describe("finishOidc", () => {
     expect(storage.items.has(FLOW_KEY)).toBe(false);
   });
 
+  test("sends the code back with the redirect URI the app started with", async () => {
+    const loopback = "http://127.0.0.1:49152/callback";
+    const { storage, flow, url } = await started(new MapStore(), loopback);
+    expect(url.searchParams.get("redirect_uri")).toBe(loopback);
+    const callback = new URL(`${loopback}?code=abc&state=${flow.state}`);
+    const tokens = { access_token: "a", token_type: "Bearer", id_token: idToken(flow.nonce) };
+    const { calls, fetcher } = network(json(tokens), json(SESSION));
+    await finishOidc(callback, { storage, fetcher });
+    const form = new URLSearchParams(String(calls[0]?.init.body));
+    expect(form.get("redirect_uri")).toBe(loopback);
+  });
+
   test("refuses a callback whose state does not match, and forgets the flow", async () => {
     const { storage } = await started();
     const { calls, fetcher } = network();
     const callback = new URL(`${ORIGIN}/auth/callback?code=abc&state=forged`);
-    await expect(finishOidc(callback, { storage, origin: ORIGIN, fetcher })).rejects.toThrow(
+    await expect(finishOidc(callback, { storage, fetcher })).rejects.toThrow(
       "Unexpected sign-in response"
     );
     expect(calls).toHaveLength(0);
@@ -172,7 +184,7 @@ describe("finishOidc", () => {
     const callback = new URL(
       `${ORIGIN}/auth/callback?error=access_denied&error_description=No&state=${flow.state}`
     );
-    await expect(finishOidc(callback, { storage, origin: ORIGIN, fetcher })).rejects.toThrow(
+    await expect(finishOidc(callback, { storage, fetcher })).rejects.toThrow(
       "cancelled or refused"
     );
     expect(calls).toHaveLength(0);
@@ -183,9 +195,7 @@ describe("finishOidc", () => {
     const callback = new URL(`${ORIGIN}/auth/callback?code=abc&state=${flow.state}`);
     const tokens = { access_token: "a", token_type: "Bearer", id_token: idToken("other") };
     const { calls, fetcher } = network(json(tokens));
-    await expect(finishOidc(callback, { storage, origin: ORIGIN, fetcher })).rejects.toThrow(
-      OidcError
-    );
+    await expect(finishOidc(callback, { storage, fetcher })).rejects.toThrow(OidcError);
     expect(calls).toHaveLength(1);
   });
 
@@ -195,21 +205,19 @@ describe("finishOidc", () => {
     const tokens = { access_token: "a", token_type: "Bearer", id_token: idToken(flow.nonce) };
     const refused = json({ error: "Your account is disabled.", code: "FORBIDDEN" }, 403);
     const { fetcher } = network(json(tokens), refused);
-    await expect(finishOidc(callback, { storage, origin: ORIGIN, fetcher })).rejects.toThrow(
+    await expect(finishOidc(callback, { storage, fetcher })).rejects.toThrow(
       "Your account is disabled."
     );
   });
 
   test("refuses a callback without a flow or after it expired", async () => {
     const callback = new URL(`${ORIGIN}/auth/callback?code=abc&state=x`);
-    await expect(finishOidc(callback, { storage: new MapStore(), origin: ORIGIN })).rejects.toThrow(
+    await expect(finishOidc(callback, { storage: new MapStore() })).rejects.toThrow(
       "not started here"
     );
     const { storage, flow } = await started();
     const late = new URL(`${ORIGIN}/auth/callback?code=abc&state=${flow.state}`);
     const now = () => flow.startedAt + 16 * 60 * 1000;
-    await expect(finishOidc(late, { storage, origin: ORIGIN, now })).rejects.toThrow(
-      "took too long"
-    );
+    await expect(finishOidc(late, { storage, now })).rejects.toThrow("took too long");
   });
 });

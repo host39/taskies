@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "mobile",
-  "description": "Android: the store commands, scheduled reminder notifications, HTTP to the sync servers a person adds, the home screen widgets, alarms, and leaving the app when back is pressed on the home screen.",
+  "description": "Android: the store commands, scheduled reminder notifications, HTTP to the sync servers a person adds, the home screen widgets, alarms, leaving the app when back is pressed on the home screen, and OpenID Connect sign-in in the system browser with the app link app.taskies:/oidc back.",
   "windows": ["main"],
   "platforms": ["android"],
   "permissions": [
@@ -20,6 +20,18 @@
           "url": "http://*:*"
         }
       ]
-    }
+    },
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://*"
+        },
+        {
+          "url": "http://*"
+        }
+      ]
+    },
+    "deep-link:default"
   ]
 }

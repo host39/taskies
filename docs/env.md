@@ -104,7 +104,7 @@ New OpenID Connect and email accounts wait for an administrator's approval by de
 
 ### OpenID Connect
 
-Add `oidc` to `AUTH_METHODS`. The web app runs the authorization code flow with PKCE (`S256`) against the provider in the browser and trades the ID token once for a Taskies session at `POST /api/auth/oidc/session`; the provider's tokens never reach the API otherwise.
+Add `oidc` to `AUTH_METHODS`. The web app runs the authorization code flow with PKCE (`S256`) against the provider in the browser and trades the ID token once for a Taskies session at `POST /api/auth/oidc/session`; the provider's tokens never reach the API otherwise. The desktop and phone apps run the same flow in the system browser ([sync.md](./sync.md#openid-connect-in-the-apps)).
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -116,7 +116,7 @@ Add `oidc` to `AUTH_METHODS`. The web app runs the authorization code flow with 
 | `AUTH_OIDC_KEYS_URL` | empty | Only for providers whose keys live on another origin than the issuer |
 | `AUTH_OIDC_NEW_ACCOUNTS` | `pending` | `pending`: a first sign-in creates an account that waits for approval; `active`: usable at once |
 
-The API fetches the provider's discovery document and keys over HTTPS (it honours `HTTPS_PROXY`). Register a **public** client (no secret) whose redirect URI is the web app's `/auth/callback`, for example in Authelia's configuration (check the keys against your Authelia version):
+The API fetches the provider's discovery document and keys over HTTPS (it honours `HTTPS_PROXY`). Register a **public** client (no secret) with three kinds of redirect URI: the web app's `/auth/callback`, the desktop apps' loopback `http://127.0.0.1/callback` (any port), and the API's `/api/oidc/app` for Android and iOS. For example in Authelia's configuration (check the keys against your Authelia version):
 
 ```yaml
 identity_providers:
@@ -134,14 +134,21 @@ identity_providers:
         require_pkce: true
         pkce_challenge_method: 'S256'
         redirect_uris:
+          # The web app.
           - 'https://tasks.example.com/auth/callback'
+          # Linux, Windows, and macOS: a loopback listener on a free port (RFC 8252 section 7.3).
+          - 'http://127.0.0.1/callback'
+          # Android and iOS: the API's page that opens the app (`app.taskies:/oidc`).
+          - 'https://api.tasks.example.com/api/oidc/app'
         scopes: ['openid', 'profile', 'email']
         response_types: ['code']
         grant_types: ['authorization_code']
         id_token_signed_response_alg: 'RS256'
 ```
 
-With `AUTH_OIDC_ISSUER=https://auth.example.com`, `AUTH_OIDC_CLIENT_ID=taskies`, and `AUTH_OIDC_NAME=Authelia`. List one redirect URI per origin the web app is served from (`http://localhost:4000/auth/callback` for development). Who may sign in is decided at Authelia (`authorization_policy`, access control rules) and by `AUTH_OIDC_NEW_ACCOUNTS`. Revoking someone at Authelia does not end their Taskies sessions: disable the account in Taskies too. The Tauri apps cannot use this browser redirect yet.
+With `AUTH_OIDC_ISSUER=https://auth.example.com`, `AUTH_OIDC_CLIENT_ID=taskies`, and `AUTH_OIDC_NAME=Authelia`. List one redirect URI per origin the web app is served from (`http://localhost:4000/auth/callback` for development). Who may sign in is decided at Authelia (`authorization_policy`, access control rules) and by `AUTH_OIDC_NEW_ACCOUNTS`. Revoking someone at Authelia does not end their Taskies sessions: disable the account in Taskies too.
+
+The apps' redirect URIs: list `http://127.0.0.1/callback` without a port, since the desktop app listens on whichever port is free and providers match loopback addresses on any port (RFC 8252 section 7.3; Authelia's OAuth library does for public clients). Use the API's own address for `/api/oidc/app`, the one people type into the apps. Leave either out to keep OpenID Connect off for those apps; they still offer password and email sign-in where the server does.
 
 ### Email
 

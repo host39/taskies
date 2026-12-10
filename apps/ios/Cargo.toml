@@ -17,10 +17,14 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build.workspace = true
 
 [dependencies]
+# `tauri::generate_context!` reads the plugin configuration (the deep link) with serde_json.
+serde_json.workspace = true
 taskies-native.workspace = true
 tauri.workspace = true
+tauri-plugin-deep-link.workspace = true
 tauri-plugin-http.workspace = true
 tauri-plugin-notification.workspace = true
+tauri-plugin-opener.workspace = true
 tracing.workspace = true
 
 [lints]

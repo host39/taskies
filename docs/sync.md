@@ -66,9 +66,19 @@ rsauth, mounted at `/api/auth` through its axum adapter, with the methods `AUTH_
 
 - **Password:** `POST /api/auth/login`; the first account is made with the setup token (`POST /api/auth/register`).
 - **OpenID Connect:** "Sign in with `AUTH_OIDC_NAME`" runs the authorization code flow with PKCE (`S256`) in the browser (`oauth4webapi`): discovery from the issuer the server reports, a random `state`, `nonce` and verifier in the tab's sessionStorage, the redirect to the provider, and the callback route `/auth/callback`, which removes the flow from storage, checks `state`, redeems the code at the provider's token endpoint, and posts `{ idToken, nonce }` to `POST /api/auth/oidc/session`. The account being added (its server and name) or signed in again travels in the same flow; after sign-in the app returns to Settings, never to an address from the request.
+- **In the apps:** the desktop and phone apps open the provider in the system browser instead; see [OpenID Connect in the Apps](#openid-connect-in-the-apps).
 - **Email:** the address goes to `POST /api/auth/email/start`; the code from the mail to `POST /api/auth/email/verify` `{ email, code }`. The mail's link opens `/auth/email#token=...`, which removes the token from the address bar, sends no referrer, and posts `{ token }` only when "Continue signing in" is pressed, and only to the server this browser asked for the mail (kept in localStorage without any secret until the code expires).
 - **First run without passwords:** the setup token is entered on the sign-in screen and sent with `POST /api/auth/oidc/setup` or `/api/auth/email/setup` right after sign-in (email: with the code, not the link).
 - **Pending accounts:** new OpenID Connect and email accounts may wait for approval; the app adds the account and says so, and it syncs once an administrator approves it.
+
+### OpenID Connect in the Apps
+
+The Tauri apps never show the provider's sign-in page in their own web view: they open it in the system browser, which holds the person's provider session and password manager, as RFC 8252 asks of native apps. The flow is the web app's, with another redirect URI, and the flow's secrets in localStorage (the app may be closed while the person is at the provider):
+
+- **Desktop** (`apps/desktop/src/oidc.rs`): `oidc_listen` binds `127.0.0.1` on a free port and the redirect URI is `http://127.0.0.1:<port>/callback`. The listener takes the one `GET /callback`, answers "You can close this tab", hands the URL to the web app (event `oidc-return`), shows the window, and stops; a newer sign-in replaces it and it gives up after 15 minutes.
+- **Android and iOS**: providers such as Authelia take only `http` and `https` redirect URIs, so the redirect URI is the API's `GET /api/oidc/app` (`apps/api/src/routes/oidc.rs`). That page passes only the answer's parameters (`code`, `state`, `iss`, `error`, `error_description`, `error_uri`) on to the app link `app.taskies:/oidc`, which the deep-link plugin registers, at once and behind an "Open Taskies" button for browsers that wait for a tap. It loads nothing, runs no script, and sends no referrer.
+
+Either way the app opens `/auth/callback` with the answer (`apps/web/src/sync/return.ts`), which finishes as in the browser. Another app that claims the same scheme or port gets a code it cannot redeem without the PKCE verifier, which never leaves the app. The provider's client stays one public client with the three redirect URIs ([env.md](./env.md#openid-connect)); rsauth checks only the ID token, so it needs no change.
 
 ### Storage
 
@@ -223,4 +233,4 @@ CALDAV_TEST_URL=https://dav.example.com/dav/ CALDAV_TEST_USER=me CALDAV_TEST_PAS
 
 ## Not Yet
 
-EteSync, DecSync, WebDAV, DAVx⁵, and OIDC sign-in are later steps. For CalDAV: renaming or recolouring a project does not change its calendar (`PROPPATCH`), and deleting a project leaves its emptied calendar on the server. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.
+EteSync, DecSync, WebDAV, and DAVx⁵ are later steps. For CalDAV: renaming or recolouring a project does not change its calendar (`PROPPATCH`), and deleting a project leaves its emptied calendar on the server. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.

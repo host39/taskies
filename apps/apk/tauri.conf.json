@@ -35,5 +35,15 @@
     "category": "Productivity",
     "shortDescription": "Tasks, projects, and reminders that work offline",
     "icon": ["icons/icon.png"]
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": ["app.taskies"],
+          "appLink": false
+        }
+      ]
+    }
   }
 }

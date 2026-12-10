@@ -6,6 +6,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Added
 
+- OpenID Connect sign-in (Authelia) in the desktop, Android, and iOS apps: the provider opens in the system browser and returns to the app through a loopback listener on desktop and the API's page `/api/oidc/app` with the app link `app.taskies:/oidc` on phones ([sync.md](./docs/sync.md#openid-connect-in-the-apps)). Operators: add `http://127.0.0.1/callback` and `https://<api>/api/oidc/app` to the client's redirect URIs ([env.md](./docs/env.md#openid-connect)).
 - The Taskies brand kit ([docs/brand](./docs/brand/README.md)): a new logo (a short list whose first item is done, with square bullets), the wordmark, colour, type, spacing and component guide, and a downloadable `taskies-brand-kit.zip`. `node scripts/brand/build.mjs` draws every logo file and app icon from one geometry.
 
 ### Changed

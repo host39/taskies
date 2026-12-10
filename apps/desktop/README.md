@@ -39,4 +39,4 @@ The tray needs a desktop with status icons: KDE, Xfce, Cinnamon, and GNOME with 
 
 ## Limits
 
-- OpenID Connect sign-in (Authelia) needs a browser redirect to the web app and does not work in the app yet; use password or email sign-in. An email link opens in the browser; type the code from the mail into the app instead.
+- An email sign-in link opens in the browser; type the code from the mail into the app instead. OpenID Connect sign-in (Authelia) opens in the system browser and comes back to the app ([sync.md](../../docs/sync.md#openid-connect-in-the-apps)).
