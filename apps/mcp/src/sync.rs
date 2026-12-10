@@ -1,0 +1,125 @@
+//! Running a tool as a sync client (`docs/mcp.md`): pull the account's records through
+//! `POST /api/v1/sync`, run the tool from `taskies-tools` on them, and push its writes back the
+//! same way, so every change gets a `seq` and reaches the devices like any other edit.
+//!
+//! Both transports use it: the stdio bridge with the profile's token, the HTTP server with the
+//! caller's. Neither reads the database or the API's services.
+
+use hyper::Method;
+use serde_json::{Value, json};
+use taskies_tools::rpc::{Call, Outcome};
+
+use crate::client::Server;
+use crate::error::{BridgeError, BridgeResult};
+use crate::records::{BATCH, Cache, brief};
+
+/// The most pull rounds in one go: a million records at 1,000 a page.
+const ROUNDS: usize = 1_000;
+
+/// The key id of the account's vault, `None` when the account has none. An expired session is
+/// [`BridgeError::Expired`].
+pub async fn vault(server: &Server, token: &str) -> BridgeResult<Option<String>> {
+    let answer = server
+        .send(Method::GET, "api/auth/vault", Some(token), None)
+        .await?;
+    if answer.status == 404 {
+        return Ok(None);
+    }
+    if !answer.ok() {
+        return Err(answer.error());
+    }
+    match answer.body["data"]["kid"].as_str() {
+        Some(kid) => Ok(Some(kid.to_owned())),
+        None => Err(BridgeError::Tampered),
+    }
+}
+
+/// Runs `call` on the cached records after pulling what is new, and pushes its writes. The
+/// caller checks the vault first: the cache's key decides whether writes are sealed.
+///
+/// A plain cache whose records say encryption is on (an enabled keyring of before the vault)
+/// is [`BridgeError::Locked`]: the tools must never write plaintext next to ciphertext.
+pub async fn run(
+    server: &Server,
+    token: &str,
+    cache: &mut Cache,
+    call: &Call,
+) -> BridgeResult<Outcome> {
+    pull(server, token, cache).await?;
+    let skipped = cache.take_skipped();
+    let records = cache.records();
+    if cache.kid().is_none() && taskies_tools::encrypted(&records) {
+        return Err(BridgeError::Locked);
+    }
+    let now = jiff::Timestamp::now().as_millisecond();
+    let mut ids = || uuid::Uuid::new_v4().to_string();
+    let result = taskies_tools::call(&records, &call.name, call.arguments.clone(), now, &mut ids);
+    let Ok(Some((mut output, puts))) = result else {
+        return Ok(Outcome::from(
+            result.map(|done| done.map(|(output, _)| output)),
+        ));
+    };
+    let mut refused = Vec::new();
+    for chunk in puts.chunks(BATCH) {
+        let mut random = |bytes: &mut [u8]| {
+            getrandom::fill(bytes).expect("the platform has a secure random generator");
+        };
+        let changes = cache.changes(chunk, &mut random)?;
+        let body = json!({ "cursor": cache.cursor, "push": changes });
+        let answer = exchange(server, token, &body).await?;
+        let pushed = cache.settle(chunk, &answer)?;
+        refused.extend(pushed.refused);
+        if pushed.more {
+            pull(server, token, cache).await?;
+        }
+    }
+    if !refused.is_empty() {
+        output.text.push_str(&format!(
+            "\n\nNot saved, because the server refused them (another device may have changed them first; read them again): {}",
+            refused.join("; ")
+        ));
+    }
+    if skipped > 0 {
+        output.text.push_str(&format!(
+            "\n\n{skipped} record(s) could not be read and were left out."
+        ));
+    }
+    Ok(Outcome::Done(output))
+}
+
+/// Pulls every record newer than the cache's cursor.
+async fn pull(server: &Server, token: &str, cache: &mut Cache) -> BridgeResult<()> {
+    for _ in 0..ROUNDS {
+        let before = cache.cursor;
+        let answer = exchange(server, token, &json!({ "cursor": before })).await?;
+        if !cache.pull(&answer)? {
+            return Ok(());
+        }
+        if cache.cursor <= before {
+            return Err(BridgeError::Refused(
+                "the server's cursor did not move".into(),
+            ));
+        }
+    }
+    Err(BridgeError::Refused(
+        "the server sent too many pages".into(),
+    ))
+}
+
+/// One `POST /api/v1/sync`. Server text reaches the model only as one short line, so an
+/// untrusted server cannot instruct the model that reads the tasks.
+async fn exchange(server: &Server, token: &str, body: &Value) -> BridgeResult<Value> {
+    let answer = server
+        .send(Method::POST, "api/v1/sync", Some(token), Some(body))
+        .await?;
+    if !answer.ok() {
+        return Err(match answer.error() {
+            BridgeError::Server { status, message } => BridgeError::Server {
+                status,
+                message: brief(&message),
+            },
+            other => other,
+        });
+    }
+    Ok(answer.body)
+}

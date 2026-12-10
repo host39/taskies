@@ -11,7 +11,7 @@ use http_body_util::BodyExt;
 use rsauth::testing::{FAKE_ISSUER, Fakes};
 use rsauth::{AuthConfig, AuthMethod, EmailAccounts, EmailConfig, OidcConfig, RsAuth};
 use serde_json::{Value, json};
-use taskies_core::testing::{CountingIds, FixedClock, MemoryBlobs, MemoryRecords};
+use taskies_core::testing::{MemoryBlobs, MemoryRecords};
 use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
 use tower::ServiceExt;
@@ -116,8 +116,6 @@ fn app_on(config: AppConfig, auth: RsAuth) -> Router {
         auth,
         records: Arc::new(MemoryRecords::default()),
         blobs: Arc::new(MemoryBlobs::default()),
-        clock: Arc::new(FixedClock::new(1_796_378_400_000)),
-        ids: Arc::new(CountingIds::default()),
     })
 }
 

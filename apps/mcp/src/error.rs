@@ -41,7 +41,7 @@ pub enum BridgeError {
     /// The server answered with an error.
     #[error("The Taskies server answered {status}: {message}")]
     Server { status: u16, message: String },
-    /// The server's MCP endpoint refused a request.
+    /// The server refused a request, or sent an answer that cannot be used.
     #[error("The Taskies server refused: {0}")]
     Refused(String),
     /// The network or TLS failed.

@@ -133,7 +133,7 @@ async fn unlock_vault(
         }
         store.save(profile)?;
         say(
-            "This account has no end-to-end encryption: tool calls go to the server's MCP endpoint.",
+            "This account has no end-to-end encryption: the tools run here on its records, synced in the clear.",
         );
         return Ok(());
     }
@@ -215,7 +215,7 @@ pub async fn status(store: &Store) -> BridgeResult<()> {
     let state = match (answer.status, profile.keys.is_some()) {
         (401, _) => "session expired: run `taskies-mcp login`",
         (404, false) if !profile.encrypted() => {
-            "no end-to-end encryption: tool calls go to the server"
+            "no end-to-end encryption: the tools run here on records synced in the clear"
         }
         (404, _) => "the server reports no vault: see `taskies-mcp unlock --encryption-off`",
         (200, true) => "end-to-end encrypted, unlocked on this device",

@@ -39,11 +39,13 @@ A struct with private fields, a validating constructor (`Widget::new(input) -> D
 #[async_trait]
 pub trait WidgetRepository: Send + Sync {
     async fn get(&self, id: Uuid) -> DomainResult<Option<Widget>>;
-    async fn list(&self, page: PaginationOptions) -> DomainResult<PaginatedResult<Widget>>;
+    async fn list(&self, owner: Uuid) -> DomainResult<Vec<Widget>>;
     async fn save(&self, widget: &Widget) -> DomainResult<()>;
     async fn delete(&self, id: Uuid) -> DomainResult<()>;
 }
 ```
+
+The server never pages, searches, filters, or sorts for the apps ([#64](https://github.com/host39/taskies/issues/64)): the client pulls all of a user's data and does that on the device through `taskies-domain`, so a `list` returns everything the caller owns.
 
 Method names follow the `naming` rule: the trait already says `Widget`, so `get`, `list`, `save`, `delete`, not `get_widget`. Add `uuid` / `chrono` to core's `Cargo.toml` as workspace dependencies when the entity needs them.
 

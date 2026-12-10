@@ -21,7 +21,6 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 taskies-crypto = { workspace = true }
 taskies-domain = { workspace = true }
-taskies-tools = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }
 

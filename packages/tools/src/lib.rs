@@ -1,9 +1,9 @@
 //! The MCP tools of Taskies (`docs/mcp.md`): the tools an AI client uses to read and manage a
-//! user's tasks, and MCP's JSON-RPC messages, defined once for the server and the apps.
+//! user's tasks, and MCP's JSON-RPC messages, defined once for every app that serves them.
 //!
-//! Pure Rust and no IO: the caller holds the records (the server loads them from Postgres, the
-//! desktop app from its local store), passes them with the clock and an id source to [`call`],
-//! and stores the [`Put`]s it gets back. Task rules come from `taskies-domain`; nothing is
+//! Pure Rust and no IO: the caller holds the records (`taskies-mcp` pulls them through the sync
+//! API, the desktop app reads its local store), passes them with the clock and an id source to
+//! [`call`], and stores the [`Put`]s it gets back. Task rules come from `taskies-domain`; nothing is
 //! reimplemented.
 //!
 //! - [`call`] runs a tool; [`tools`] lists them with their input schemas.

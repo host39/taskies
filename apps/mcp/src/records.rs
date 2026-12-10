@@ -1,8 +1,10 @@
-//! The account's records, decrypted, in memory only: what the sync API pulled, opened with the
-//! data key, and what the tools wrote, sealed before it goes out (`docs/e2ee.md`).
+//! The account's records, in memory only: what the sync API pulled and what the tools wrote.
 //!
-//! Plaintext never touches the disk and is never pushed: every write is an envelope under the
-//! vault's key id, and a pulled record that is not one (or does not open) is left out.
+//! For an account with end-to-end encryption (`docs/e2ee.md`) the cache holds the data key:
+//! pulled envelopes are opened with it, and every write is sealed before it goes out, so
+//! plaintext never touches the disk and is never pushed; a pulled record that is not an envelope
+//! of the vault's key (or does not open) is left out. For an account without one, records are
+//! kept as pulled, and an envelope is left out, so a tool never writes plaintext next to it.
 
 use std::collections::BTreeMap;
 
@@ -23,9 +25,15 @@ struct Entry {
     data: Value,
 }
 
-pub struct Cache {
+/// The vault's data key and its key id.
+struct Sealer {
     key: DataKey,
     kid: String,
+}
+
+pub struct Cache {
+    /// `None` for an account without end-to-end encryption.
+    sealer: Option<Sealer>,
     /// The highest `seq` seen.
     pub cursor: i64,
     records: BTreeMap<(String, String), Entry>,
@@ -43,18 +51,28 @@ pub struct Pushed {
 }
 
 impl Cache {
-    pub fn new(key: DataKey, kid: String) -> Self {
+    /// A cache for an account with end-to-end encryption, under the vault's key.
+    pub fn sealed(key: DataKey, kid: String) -> Self {
+        Self::with(Some(Sealer { key, kid }))
+    }
+
+    /// A cache for an account without end-to-end encryption.
+    pub fn plain() -> Self {
+        Self::with(None)
+    }
+
+    fn with(sealer: Option<Sealer>) -> Self {
         Self {
-            key,
-            kid,
+            sealer,
             cursor: 0,
             records: BTreeMap::new(),
             skipped: 0,
         }
     }
 
-    pub fn kid(&self) -> &str {
-        &self.kid
+    /// The vault's key id, `None` for an account without end-to-end encryption.
+    pub fn kid(&self) -> Option<&str> {
+        self.sealer.as_ref().map(|sealer| sealer.kid.as_str())
     }
 
     /// Stores one page of a pull (`pull` of `POST /api/v1/sync`) and the response's cursor.
@@ -85,8 +103,8 @@ impl Cache {
             .collect()
     }
 
-    /// The push items for the tools' writes, each sealed under the vault's key, with the `seq`
-    /// the record had when read as `base`.
+    /// The push items for the tools' writes, with the `seq` the record had when read as `base`;
+    /// with a vault, each sealed under its key.
     pub fn changes(&self, puts: &[Put], random: &mut dyn Random) -> BridgeResult<Vec<Value>> {
         puts.iter()
             .map(|put| {
@@ -98,14 +116,23 @@ impl Cache {
                             put.kind
                         )));
                     }
-                    Some(data) => {
-                        let envelope = Envelope::seal(
-                            &self.key, &self.kid, &put.kind, &put.id, data, None, random,
-                        )
-                        .map_err(|error| BridgeError::Internal(error.to_string()))?;
-                        serde_json::to_value(envelope)
-                            .map_err(|error| BridgeError::Internal(error.to_string()))?
-                    }
+                    Some(data) => match &self.sealer {
+                        None => data.clone(),
+                        Some(sealer) => {
+                            let envelope = Envelope::seal(
+                                &sealer.key,
+                                &sealer.kid,
+                                &put.kind,
+                                &put.id,
+                                data,
+                                None,
+                                random,
+                            )
+                            .map_err(|error| BridgeError::Internal(error.to_string()))?;
+                            serde_json::to_value(envelope)
+                                .map_err(|error| BridgeError::Internal(error.to_string()))?
+                        }
+                    },
                 };
                 let base = self
                     .records
@@ -194,24 +221,28 @@ impl Cache {
         let seq = item["seq"].as_i64().unwrap_or(0);
         let key = (kind.to_owned(), id.to_owned());
         let data = &item["data"];
-        if kind == KEYRING || data.is_null() {
+        if data.is_null() || (kind == KEYRING && self.sealer.is_some()) {
             self.records.remove(&key);
             return;
         }
-        let opened = Envelope::parse(kind, data)
-            .map_err(|_| "not an envelope")
-            .and_then(|envelope| {
-                envelope
-                    .open(&self.key, &self.kid, kind, id)
-                    .map_err(|_| "does not open")
-            });
+        let envelope = Envelope::parse(kind, data);
+        let opened = match (&self.sealer, envelope) {
+            // A plain account keeps its keyring, so the tools see when encryption is on.
+            (None, Err(_)) => Ok(data.clone()),
+            (None, Ok(_)) => Err("an envelope without a key"),
+            (Some(_), Err(_)) => Err("not an envelope"),
+            (Some(sealer), Ok(envelope)) => envelope
+                .open(&sealer.key, &sealer.kid, kind, id)
+                .map_err(|_| "does not open"),
+        };
         match opened {
             Ok(data) => {
                 self.records.insert(key, Entry { seq, data });
             }
             Err(why) => {
-                // A plaintext leftover, a record of an older key, or a damaged record: the
-                // tools never see it, so they never write plaintext next to it.
+                // A plaintext leftover, a record of an older key, a damaged record, or an
+                // envelope in a plain account: the tools never see it, so they never write
+                // plaintext next to it.
                 tracing::warn!(kind, why, "mcp.records.skipped");
                 self.skipped += 1;
                 self.records.remove(&key);
@@ -238,7 +269,7 @@ mod tests {
     const KID: &str = "BwcHBwcHBwcHBwcHBwcHBw";
 
     fn cache() -> Cache {
-        Cache::new(DataKey::new([9; 32]), KID.to_owned())
+        Cache::sealed(DataKey::new([9; 32]), KID.to_owned())
     }
 
     fn sealed(kind: &str, id: &str, data: &Value) -> Value {
@@ -356,17 +387,49 @@ mod tests {
     }
 
     #[test]
-    fn tools_never_write_attachments_or_keyrings() {
-        let cache = cache();
+    fn a_plain_account_keeps_records_as_pulled_and_skips_envelopes() {
+        let mut cache = Cache::plain();
+        let label = json!({ "id": "l1", "name": "Home" });
+        let keyring = json!({ "id": "keyring", "enabled": false });
+        cache
+            .pull(&json!({ "cursor": 4, "pull": [
+                { "kind": "labels", "id": "l1", "data": label, "seq": 2 },
+                { "kind": "labels", "id": "l2", "data": sealed("labels", "l2", &label), "seq": 3 },
+                { "kind": "keyring", "id": "keyring", "data": keyring, "seq": 4 },
+            ] }))
+            .expect("pull");
+        assert_eq!(cache.kid(), None);
+        assert_eq!(cache.take_skipped(), 1);
+        let records = cache.records();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[1].data, Some(label));
+
+        let renamed = json!({ "id": "l1", "name": "House" });
+        let puts = vec![Put {
+            kind: "labels".into(),
+            id: "l1".into(),
+            data: Some(renamed.clone()),
+            updated_at: 10,
+        }];
         let mut random = |bytes: &mut [u8]| bytes.fill(2);
-        for kind in ["attachments", "keyring"] {
-            let put = Put {
-                kind: kind.into(),
-                id: "x".into(),
-                data: Some(json!({ "id": "x" })),
-                updated_at: 1,
-            };
-            assert!(cache.changes(&[put], &mut random).is_err());
+        let changes = cache.changes(&puts, &mut random).expect("changes");
+        assert_eq!(changes[0]["data"], renamed);
+        assert_eq!(changes[0]["base"], 2);
+    }
+
+    #[test]
+    fn tools_never_write_attachments_or_keyrings() {
+        let mut random = |bytes: &mut [u8]| bytes.fill(2);
+        for cache in [cache(), Cache::plain()] {
+            for kind in ["attachments", "keyring"] {
+                let put = Put {
+                    kind: kind.into(),
+                    id: "x".into(),
+                    data: Some(json!({ "id": "x" })),
+                    updated_at: 1,
+                };
+                assert!(cache.changes(&[put], &mut random).is_err());
+            }
         }
     }
 }

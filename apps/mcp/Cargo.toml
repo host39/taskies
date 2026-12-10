@@ -1,6 +1,6 @@
 [package]
 name = "taskies-mcp"
-description = "Local MCP server for Taskies accounts with end-to-end encryption: unlocks the key vault on the device, decrypts what the tools read, and encrypts what they write."
+description = "The MCP server of Taskies: runs the tools on records it syncs through the API, over stdio on the device (with end-to-end encryption) or hosted over HTTP."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,8 @@ name = "taskies-mcp"
 path = "src/main.rs"
 
 [dependencies]
+# The HTTP transport (`taskies-mcp http`).
+axum = { workspace = true, features = ["http1", "json", "tokio"] }
 bytes = { workspace = true }
 dirs = { workspace = true }
 getrandom = { workspace = true }
@@ -30,10 +32,11 @@ rsauth = { workspace = true, features = ["vault"] }
 rustls = { workspace = true, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 taskies-crypto = { workspace = true }
 taskies-tools = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["io-std", "io-util"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "net", "signal"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 url = { workspace = true }
@@ -45,6 +48,7 @@ zeroize = { workspace = true }
 # A local TLS server for the post-quantum key exchange test of the server client.
 rcgen = { workspace = true, features = ["aws_lc_rs"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
+tower = { workspace = true, features = ["util"] }
 tokio-rustls = { workspace = true }
 
 [lints]

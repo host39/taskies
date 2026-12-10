@@ -40,6 +40,14 @@ export default {
       to: ["taskies-desktop", "taskies-apk", "taskies-ios", "taskies-api", "taskies-mcp"],
     },
     {
+      name: "api-no-mcp",
+      severity: "error",
+      comment:
+        "MCP is its own app (apps/mcp, #64): the API serves no MCP tools (dev-dependencies for end-to-end tests are fine)",
+      from: "taskies-api",
+      to: ["taskies-mcp", "taskies-tools"],
+    },
+    {
       name: "database-no-apps",
       severity: "error",
       comment: "packages/database must not depend on apps or HTTP crates",
@@ -229,7 +237,7 @@ export default {
       name: "mcp-bridge-client-only",
       severity: "error",
       comment:
-        "apps/mcp is a client on the person's device: it talks to a Taskies server over HTTP like the apps, runs taskies-tools on decrypted records, and never links the server's services, database, or HTTP framework",
+        "apps/mcp is its own app and a sync client of the API (#64): it talks to a Taskies server over HTTP like the apps and runs taskies-tools on its own copy of the records; it never links the server's services, middleware, or database (axum only serves its own HTTP transport)",
       from: "taskies-mcp",
       to: [
         "taskies-api",
@@ -237,7 +245,6 @@ export default {
         "taskies-database",
         "taskies-middleware",
         "taskies-storage",
-        "axum",
         "reqwest",
         "sqlx",
         "tower-http",
@@ -248,7 +255,7 @@ export default {
       name: "tools-pure",
       severity: "error",
       comment:
-        "packages/tools is the MCP tools and their JSON-RPC messages, shared by the server and the apps: records in, writes out, no IO, no async, builds for WebAssembly; it may use the domain but no other workspace crate",
+        "packages/tools is the MCP tools and their JSON-RPC messages, shared by the MCP app and the other apps: records in, writes out, no IO, no async, builds for WebAssembly; it may use the domain but no other workspace crate",
       from: "taskies-tools",
       to: [
         "taskies-api",

@@ -14,7 +14,7 @@ use taskies_storage::{LocalBlobs, S3Blobs};
 
 use crate::config::{AppConfig, StorageConfig};
 use crate::helpers::mail::mailer;
-use crate::helpers::system::{RandomIds, SystemClock};
+use crate::helpers::system::SystemClock;
 use crate::{AppDependencies, create_app};
 
 /// How often expired sessions and stale sign-in failures are purged.
@@ -90,8 +90,6 @@ impl ApiContext {
             auth: auth.clone(),
             records,
             blobs,
-            clock: Arc::new(SystemClock),
-            ids: Arc::new(RandomIds),
         });
 
         Ok(Self {

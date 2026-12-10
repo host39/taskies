@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 
 use taskies_mcp::commands::{self, Login, say};
-use taskies_mcp::{Bridge, BridgeError, BridgeResult, Store};
+use taskies_mcp::{Bridge, BridgeError, BridgeResult, Store, http};
 
 const USAGE: &str = "\
 taskies-mcp: Taskies tools for AI clients, with end-to-end encryption on this device.
@@ -16,13 +16,24 @@ Usage:
   taskies-mcp [--profile NAME] status
   taskies-mcp [--profile NAME] config
   taskies-mcp [--profile NAME] serve      (what the AI client runs; the default)
+  taskies-mcp http --server URL [--listen ADDRESS] [--allow-http] [--origin ORIGIN]...
 
 login signs in with a password (or a pasted session token with --token) and unlocks the
 account's key vault with its encryption passphrase (or a recovery key with --recovery).
 The session and the data key are kept in the system's secret store; set
 TASKIES_MCP_STORE=file to keep them in a private file instead. Once an account was
 unlocked here, a server that reports no encryption is refused until you confirm with
---encryption-off (after turning encryption off in the Taskies app).";
+--encryption-off (after turning encryption off in the Taskies app).
+
+http serves the tools over HTTP at POST /mcp for AI clients that need a URL, with each
+caller's own session token (Authorization: Bearer). It listens on 127.0.0.1:3100 by
+default (TASKIES_MCP_LISTEN), reaches the API at --server (TASKIES_MCP_SERVER), and
+cannot read accounts with end-to-end encryption. --allow-http permits plain http:// to
+an API on a private network (TASKIES_MCP_ALLOW_HTTP=true); --origin (or the
+comma-separated TASKIES_MCP_ORIGINS) lists browser origins that may call it.";
+
+/// The default address of `taskies-mcp http`.
+const LISTEN: &str = "127.0.0.1:3100";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -56,7 +67,6 @@ async fn run(args: Vec<String>) -> BridgeResult<()> {
     }
     let command = args.next().unwrap_or_else(|| "serve".into());
     let rest: Vec<String> = args.collect();
-    let store = Store::open(&profile)?;
     let flag = |name: &str| rest.iter().any(|arg| arg == name);
     let value = |name: &str| {
         rest.iter()
@@ -64,6 +74,17 @@ async fn run(args: Vec<String>) -> BridgeResult<()> {
             .and_then(|index| rest.get(index + 1))
             .cloned()
     };
+    if command == "http" {
+        // No profile: every request brings its own session.
+        return http::serve(hosting(
+            &rest,
+            flag("--allow-http"),
+            value("--server"),
+            value("--listen"),
+        )?)
+        .await;
+    }
+    let store = Store::open(&profile)?;
     match command.as_str() {
         "serve" => Bridge::new(store).run().await,
         "login" => {
@@ -94,4 +115,49 @@ async fn run(args: Vec<String>) -> BridgeResult<()> {
             "Unknown command '{other}'.\n\n{USAGE}"
         ))),
     }
+}
+
+/// The options of `taskies-mcp http`: flags first, then the environment.
+fn hosting(
+    rest: &[String],
+    allow: bool,
+    server: Option<String>,
+    listen: Option<String>,
+) -> BridgeResult<http::Options> {
+    let env = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+    };
+    let server = server
+        .or_else(|| env("TASKIES_MCP_SERVER"))
+        .ok_or_else(|| {
+            BridgeError::Usage("http needs --server URL (or TASKIES_MCP_SERVER).".into())
+        })?;
+    let listen = listen
+        .or_else(|| env("TASKIES_MCP_LISTEN"))
+        .unwrap_or_else(|| LISTEN.to_owned());
+    let listen = listen
+        .parse()
+        .map_err(|_| BridgeError::Usage(format!("'{listen}' is not an address and port.")))?;
+    let mut origins: Vec<String> = rest
+        .iter()
+        .zip(rest.iter().skip(1))
+        .filter(|(flag, _)| flag.as_str() == "--origin")
+        .map(|(_, origin)| origin.clone())
+        .collect();
+    origins.extend(
+        env("TASKIES_MCP_ORIGINS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|origin| !origin.is_empty())
+            .map(str::to_owned),
+    );
+    Ok(http::Options {
+        listen,
+        server,
+        plain: allow || env("TASKIES_MCP_ALLOW_HTTP").as_deref() == Some("true"),
+        origins,
+    })
 }

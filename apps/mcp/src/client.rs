@@ -2,7 +2,8 @@
 //! key exchange X25519MLKEM768 first, Mozilla's root certificates).
 //!
 //! It talks only to the server the person signed in to. Plain HTTP is allowed for `localhost`
-//! and loopback addresses only, so a token never crosses a network in the clear. Errors never
+//! and loopback addresses only, so a token never crosses a network in the clear, unless the
+//! operator of the HTTP transport allows it for a private network (`Server::internal`). Errors never
 //! carry the token.
 
 use std::sync::Arc;
@@ -76,6 +77,14 @@ impl Server {
         let mut roots = RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         Ok(Self::with_tls(parse(base)?, config(roots)?))
+    }
+
+    /// A client for an API on a private network that the operator set up (`taskies-mcp http
+    /// --allow-http`): plain `http://` to any host is allowed too.
+    pub fn internal(base: &str) -> BridgeResult<Self> {
+        let mut roots = RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        Ok(Self::with_tls(read(base, true)?, config(roots)?))
     }
 
     fn with_tls(base: Url, tls: ClientConfig) -> Self {
@@ -169,6 +178,11 @@ fn config(roots: RootCertStore) -> BridgeResult<ClientConfig> {
 
 /// Reads a server address: `https`, or `http` for `localhost` and loopback addresses only.
 pub fn parse(base: &str) -> BridgeResult<Url> {
+    read(base, false)
+}
+
+/// Reads a server address; `plain` allows `http` for every host.
+fn read(base: &str, plain: bool) -> BridgeResult<Url> {
     let mut url = Url::parse(base.trim())
         .map_err(|_| BridgeError::Usage(format!("'{base}' is not a server address.")))?;
     let loopback = match url.host() {
@@ -179,7 +193,7 @@ pub fn parse(base: &str) -> BridgeResult<Url> {
     };
     match url.scheme() {
         "https" => {}
-        "http" if loopback => {}
+        "http" if loopback || plain => {}
         _ => {
             return Err(BridgeError::Usage(
                 "The server address must start with https:// (http:// only for localhost).".into(),
