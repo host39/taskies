@@ -4,6 +4,7 @@
 // ticked on a widget waits in a queue until the app runs again, which completes it here with the
 // normal completion (a recurring task moves to its next date).
 
+import { blockers } from "@taskies/wasm";
 import { log } from "@web/logging";
 import { localDate } from "@web/views/dates";
 import { snapshot } from "@web/widgets/snapshot";
@@ -20,12 +21,16 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   return invoke<T>(`plugin:widgets|${command}`, args);
 }
 
-/** Completes the tasks ticked on a widget that are still open; returns how many it completed. */
+/**
+ * Completes the tasks ticked on a widget that are still open; returns how many it completed. A
+ * parent with open subtasks stays open, and the widget shows it unticked on its next refresh.
+ */
 export async function completePending(workspace: Workspace, ids: string[]): Promise<number> {
   let done = 0;
   for (const id of new Set(ids)) {
     const task = workspace.task(id);
     if (!task || task.completedAt !== null) continue;
+    if (blockers(workspace.getState().tasks, id).length > 0) continue;
     await workspace.toggleTask(id);
     done += 1;
   }

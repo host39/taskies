@@ -195,7 +195,16 @@ fn parse_local(value: &str) -> Result<jiff::civil::DateTime, JsError> {
         .map_err(|_| JsError::new(&format!("local: {value} is not a YYYY-MM-DDTHH:MM:SS time")))
 }
 
-/// Completes a task and its open subtasks, or moves a recurring task to its next date. `local`
+/// Ids of the open subtasks, at every level, that keep a task from being completed (recurring
+/// subtasks do not count).
+#[wasm_bindgen]
+pub fn blockers(tasks: JsValue, id: &str) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    write(&tree::blockers(&tasks, id))
+}
+
+/// Completes a task, or moves a recurring task to its next date; open subtasks that do not
+/// repeat block it. `local`
 /// is the user's wall clock (`YYYY-MM-DDTHH:MM:SS`). Returns `{ changed, rescheduled }`.
 #[wasm_bindgen(js_name = completeTree)]
 pub fn complete_tree(tasks: JsValue, id: &str, now: f64, local: &str) -> Result<JsValue, JsError> {
@@ -204,7 +213,7 @@ pub fn complete_tree(tasks: JsValue, id: &str, now: f64, local: &str) -> Result<
     write(&tree::complete(&tasks, id, millis(now), local).map_err(reject)?)
 }
 
-/// Removes a task's recurrence and completes it with its open subtasks.
+/// Removes a task's recurrence and completes it; open subtasks that do not repeat block it.
 #[wasm_bindgen(js_name = completeForever)]
 pub fn complete_forever(
     tasks: JsValue,

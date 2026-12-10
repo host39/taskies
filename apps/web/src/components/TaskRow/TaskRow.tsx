@@ -1,7 +1,7 @@
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { describeRecurrence, type Task } from "@taskies/wasm";
+import { blockers, describeRecurrence, type Task } from "@taskies/wasm";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
@@ -165,7 +165,8 @@ function Row({
 
   const toggle = () => {
     if (ticking) return;
-    if (done || reducedMotion()) {
+    // A parent with open subtasks cannot be completed: skip the tick so the message shows at once.
+    if (done || reducedMotion() || blockers(tasks, task.id).length > 0) {
       run(() => workspace.toggleTask(task.id));
       return;
     }

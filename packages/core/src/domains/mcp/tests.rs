@@ -241,7 +241,7 @@ async fn forever_completes_a_recurring_task_for_good() {
 }
 
 #[tokio::test]
-async fn one_off_tasks_complete_and_reopen_with_their_subtasks() {
+async fn parents_complete_after_their_subtasks_and_reopen_with_them() {
     let harness = harness().await;
     let parent = harness.call("add_task", json!({ "text": "Trip" })).await;
     let parent_id = parent["task"]["id"].as_str().expect("id").to_owned();
@@ -254,10 +254,18 @@ async fn one_off_tasks_complete_and_reopen_with_their_subtasks() {
     let child_id = child["task"]["id"].as_str().expect("id").to_owned();
     // A subtask follows its parent's project.
     assert_eq!(child["task"]["projectId"], "inbox");
+    let refused = harness
+        .fails("complete_task", json!({ "id": parent_id }))
+        .await;
+    assert!(refused.contains("\"Pack\""), "{refused}");
+    assert_eq!(harness.task(&parent_id).await["completed"], false);
+    harness
+        .call("complete_task", json!({ "id": child_id }))
+        .await;
     harness
         .call("complete_task", json!({ "id": parent_id }))
         .await;
-    assert_eq!(harness.task(&child_id).await["completed"], true);
+    assert_eq!(harness.task(&parent_id).await["completed"], true);
     harness.call("reopen_task", json!({ "id": child_id })).await;
     assert_eq!(harness.task(&parent_id).await["completed"], false);
     assert_eq!(harness.task(&child_id).await["completed"], false);
