@@ -68,7 +68,7 @@ Accounts that turned encryption on before the vault keep their DEK and `kid`; no
 - **Turning off**: the device keeps the keyring saying off for its `kid` (`keyringOff`) in `state` (`off`), removes the vault (`POST /api/auth/vault/disable`, with the proof), pushes that keyring, and rewrites every record in plaintext. If the answer to the removal is lost, the next sync finds no vault and finishes turning off from `off`.
 - **Changing the passphrase**, **a new recovery key**, **a new security key**, **removing a slot**: `changeVault` and `PATCH /api/auth/vault`. The last slot cannot be removed. A conflict (`VAULT_CONFLICT`, another device changed the vault) reads the vault again and asks the user to retry.
 - **Recovery**: "Use recovery key" opens a recovery slot and then sets a new passphrase.
-- The settings page lists every slot with its label, kind and last use, offers "Make a new recovery key", "Add security key" (where the browser can), and removing a recovery key or security key, and warns while only one slot is left.
+- The settings page lists every slot with its label, kind and last use, offers "Make a new recovery key", "Add security key" (where the browser can), "Change passphrase" (or "Add passphrase" when the vault has none), and removing any slot, the passphrase too, while another remains, and warns while only one slot is left. Adding and removing rewraps the same DEK, so no record is encrypted again. Without a passphrase slot, the unlock screen offers a security key or the recovery key (which sets a new passphrase).
 
 ### Security Keys
 
