@@ -629,4 +629,153 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(folder);
     }
+
+    /// Drops the fields that differ between two runs of one script (ids, times, and `today`,
+    /// as the server runs on a fixed clock and the bridge on the real one), so the answers of a
+    /// plain and an encrypted account can be compared.
+    fn comparable(value: &Value) -> Value {
+        match value {
+            Value::Object(map) => map
+                .iter()
+                .filter(|(key, _)| {
+                    !(key.as_str() == "id"
+                        || key.ends_with("Id")
+                        || key.ends_with("Ids")
+                        || key.ends_with("At")
+                        || key.as_str() == "deleted"
+                        || key.as_str() == "changed"
+                        || key.as_str() == "today")
+                })
+                .map(|(key, item)| (key.clone(), comparable(item)))
+                .collect(),
+            Value::Array(items) => Value::Array(items.iter().map(comparable).collect()),
+            other => other.clone(),
+        }
+    }
+
+    /// One script of every tool, run on a plain account through the server's endpoint and on
+    /// an encrypted account through the local bridge: the answers match, and the encrypted
+    /// account's records on the server stay envelopes.
+    #[tokio::test]
+    async fn every_tool_answers_alike_with_and_without_encryption() {
+        use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
+        use taskies_mcp::{Bridge, Profile, Store};
+
+        let app = app().await;
+        let plain = sign_up(&app, "plain").await;
+        let sealed = sign_up(&app, "sealed").await;
+        let mut counter = 0u8;
+        let mut source = |bytes: &mut [u8]| {
+            for byte in bytes {
+                counter = counter.wrapping_add(1);
+                *byte = counter;
+            }
+        };
+        let keys = Keys::new(DataKey::new([9; 32]), Kid::new([7; 16]));
+        let id = new_id(&mut source);
+        let recovery = RecoveryKey::generate(&mut source);
+        let slot = keys
+            .recovery(&mut source, &id, "Recovery key", &recovery)
+            .expect("slot");
+        let vault = serde_json::to_value(keys.create(vec![slot]).expect("vault")).expect("json");
+        let response = call(&app, "POST", "/api/auth/vault", Some(&sealed), Some(vault)).await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let address = listener.local_addr().expect("address");
+        let served = app
+            .clone()
+            .into_make_service_with_connect_info::<std::net::SocketAddr>();
+        tokio::spawn(async move { axum::serve(listener, served).await });
+        let folder = std::env::temp_dir().join(format!(
+            "taskies-mcp-alike-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let path = folder.join("default.json");
+        let profile = Profile {
+            server: format!("http://{address}/"),
+            token: sealed.clone(),
+            keys: Some(keys.export().to_string()),
+            kid: Some(taskies_mcp::vault::kid(&keys)),
+            epoch: 1,
+        };
+        Store::File(path.clone()).save(&profile).expect("profile");
+        let mut bridge = Bridge::new(Store::File(path));
+
+        // Steps name the task they act on by its title; its id differs between the accounts.
+        let steps: Vec<(&str, Value, Option<&str>)> = vec![
+            ("add_task", json!({ "text": "Buy oat milk" }), None),
+            ("add_task", json!({ "text": "Call the plumber" }), None),
+            ("list_projects", json!({}), None),
+            ("list_labels", json!({}), None),
+            ("search_tasks", json!({ "text": "oat" }), None),
+            ("get_task", json!({}), Some("Buy oat milk")),
+            (
+                "update_task",
+                json!({ "title": "Buy almond milk" }),
+                Some("Buy oat milk"),
+            ),
+            ("complete_task", json!({}), Some("Call the plumber")),
+            ("search_tasks", json!({ "text": "milk" }), None),
+            ("reopen_task", json!({}), Some("Call the plumber")),
+            ("get_overdue", json!({}), None),
+            ("delete_task", json!({}), Some("Buy almond milk")),
+            ("search_tasks", json!({ "text": "milk" }), None),
+            ("get_task", json!({ "id": "missing" }), None),
+        ];
+        let mut ids: [std::collections::HashMap<String, String>; 2] = Default::default();
+        for (index, (name, arguments, target)) in steps.into_iter().enumerate() {
+            let mut answers = Vec::new();
+            for (side, ids) in ids.iter_mut().enumerate() {
+                let mut arguments = arguments.clone();
+                if let Some(title) = target {
+                    arguments["id"] = json!(ids.get(title).expect("known task"));
+                }
+                let id = i64::try_from(index).expect("small");
+                let message = rpc(
+                    id,
+                    "tools/call",
+                    json!({ "name": name, "arguments": arguments }),
+                );
+                let answer = if side == 0 {
+                    call(&app, "POST", "/api/mcp", Some(&plain), Some(message))
+                        .await
+                        .body
+                } else {
+                    bridge.line(&message.to_string()).await.expect("answer")
+                };
+                let result = &answer["result"];
+                let task = &result["structuredContent"]["task"];
+                if let (Some(title), Some(id)) = (task["title"].as_str(), task["id"].as_str()) {
+                    ids.insert(title.to_owned(), id.to_owned());
+                }
+                answers.push((
+                    result["isError"].clone(),
+                    comparable(&result["structuredContent"]),
+                ));
+            }
+            assert_eq!(answers[0], answers[1], "step {index}: {name}");
+            assert_eq!(
+                answers[0].0,
+                json!(name == "get_task" && target.is_none()),
+                "step {index}: {name}"
+            );
+        }
+
+        let pulled = call(&app, "POST", "/api/v1/sync", Some(&sealed), Some(json!({}))).await;
+        let records = pulled.body["pull"].as_array().expect("pull");
+        assert!(!records.is_empty());
+        assert!(
+            records
+                .iter()
+                .all(|record| record["data"].is_null() || record["data"]["e2ee"] == 1)
+        );
+        assert!(!pulled.body.to_string().contains("plumber"));
+        let pulled = call(&app, "POST", "/api/v1/sync", Some(&plain), Some(json!({}))).await;
+        assert!(pulled.body.to_string().contains("plumber"));
+        let _ = std::fs::remove_dir_all(folder);
+    }
 }
