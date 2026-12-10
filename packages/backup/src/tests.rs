@@ -769,3 +769,50 @@ fn a_restore_keeps_each_project_in_its_account() {
         plan.change.projects.put
     );
 }
+
+/// A backup file comes from anywhere (a download, another device), so a damaged or hostile
+/// one must fail with an error, never a panic: seeded byte edits of a plain and an encrypted
+/// export, so a failure repeats.
+#[test]
+fn damaged_files_fail_without_panicking() {
+    let plain = export(&sample(), &[photo()], &options()).expect("exports");
+    let mut locked = options();
+    locked.password = Some("correct horse".to_owned());
+    locked.work_factor = 10;
+    let sealed = export(&sample(), &[photo()], &locked).expect("exports");
+    let mut state: u64 = 3;
+    let mut below = |bound: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(state >> 33).unwrap_or(0) % bound.max(1)
+    };
+    for (original, password, rounds) in [(&plain, None, 400), (&sealed, Some("correct horse"), 40)]
+    {
+        for _ in 0..rounds {
+            let mut bytes = original.clone();
+            match below(4) {
+                0 => bytes.truncate(below(bytes.len())),
+                1 => {
+                    for _ in 0..1 + below(8) {
+                        let at = below(bytes.len());
+                        bytes[at] ^= 1 << below(8);
+                    }
+                }
+                2 => {
+                    let at = below(bytes.len());
+                    let end = (at + below(64)).min(bytes.len());
+                    bytes.drain(at..end);
+                }
+                _ => {
+                    let at = below(bytes.len());
+                    let copy: Vec<u8> = bytes[at..(at + below(64)).min(bytes.len())].to_vec();
+                    bytes.splice(at..at, copy);
+                }
+            }
+            let _ = open(&bytes, password);
+        }
+    }
+    assert!(open(&[], None).is_err());
+    assert!(open(b"PK\x03\x04", None).is_err());
+}
