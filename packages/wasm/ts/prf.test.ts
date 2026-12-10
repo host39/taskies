@@ -227,6 +227,18 @@ describe("security key slots", () => {
     expect(request.allowCredentials).toHaveLength(1);
   });
 
+  test("an older header than this device saw is refused, like a passphrase unlock", () => {
+    const blue = new Authenticator("blue");
+    const header = { ...add(blue).edited.header, epoch: 2 };
+    const asserted = blue.get(unlockOptions(header, RP));
+    expect(
+      isVaultError(
+        thrown(() => unlockSecurityKey(header, asserted, 3)),
+        "Rollback"
+      )
+    ).toBe(true);
+  });
+
   test("slots are offered only at their relying party, which the seal covers", () => {
     const header = { ...add(new Authenticator("blue")).edited.header, epoch: 2 };
     expect(usableKeys(header, RP)).toHaveLength(1);

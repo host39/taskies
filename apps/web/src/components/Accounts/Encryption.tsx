@@ -63,6 +63,16 @@ function SlotIcon({ kind }: { kind: VaultSlotKind }) {
   return <LuShieldCheck aria-hidden size={24} />;
 }
 
+/** Names the site a security key is bound to when it is not this one, as it cannot unlock here. */
+function hostHint(slot: VaultSlot): string {
+  return slot.rpId && slot.rpId !== rpId() ? ` for ${slot.rpId}` : "";
+}
+
+/** Whether the vault has a passphrase slot; an account without a vault always has one. */
+function hasPassphrase(header: VaultHeader | undefined): boolean {
+  return !header || header.slots.some((slot) => slot.kind === "passphrase");
+}
+
 /** When a slot last unlocked, as a summary. */
 function lastUse(slot: VaultSlot): string {
   const date = slot.lastUsedAt ? new Date(slot.lastUsedAt) : undefined;
@@ -74,7 +84,8 @@ function lastUse(slot: VaultSlot): string {
  * Settings, Accounts: end-to-end encryption of one Taskies account (`docs/e2ee.md`). Shows
  * whether it is on and whether this device is unlocked, and turns it on or off, changes the
  * passphrase, unlocks (also with a security key), and lists the key vault's ways to unlock
- * (slots) with a new recovery key, a new security key, and removal. Nothing secret is shown after a recovery key step.
+ * (slots) with a new recovery key, a new security key, and removal. Nothing secret is shown
+ * after a recovery key step.
  */
 export function Encryption({ account }: { account: Account }) {
   const sync = useSync();
@@ -121,7 +132,7 @@ export function Encryption({ account }: { account: Account }) {
         <>
           <PrefButton
             icon={<LuKeyRound aria-hidden size={24} />}
-            title="Change passphrase"
+            title={hasPassphrase(header) ? "Change passphrase" : "Add passphrase"}
             onClick={() => setMode("passphrase")}
           />
           {header && <Slots account={account} header={header} />}
@@ -156,7 +167,12 @@ export function Encryption({ account }: { account: Account }) {
       )}
       <EnableDialog open={mode === "enable" && !caldav} account={account} onClose={close} />
       <DisableDialog open={mode === "disable"} account={account} onClose={close} />
-      <ChangeDialog open={mode === "passphrase"} account={account} onClose={close} />
+      <ChangeDialog
+        open={mode === "passphrase"}
+        account={account}
+        adding={!hasPassphrase(header)}
+        onClose={close}
+      />
       <UnlockDialog open={mode === "unlock"} account={account} onClose={close} />
     </PrefGroup>
   );
@@ -313,8 +329,8 @@ function Saved({ checked, onChange }: { checked: boolean; onChange: (checked: bo
 
 /**
  * The key vault's slots (`docs/e2ee.md`, "Vault Client Rules"): each way to unlock with its kind
- * and last use, a new recovery key, a new security key, removing a recovery key or security key
- * (never the last slot), and a warning while only one is left.
+ * and last use, a new recovery key, a new security key, removing any of them (the passphrase
+ * too, but never the last slot), and a warning while only one is left.
  */
 function Slots({ account, header }: { account: Account; header: VaultHeader }) {
   const sync = useSync();
@@ -339,9 +355,8 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
             key={slot.id}
             icon={<SlotIcon kind={slot.kind} />}
             title={<span className="block truncate">{name}</span>}
-            summary={`${KIND[slot.kind]} · ${lastUse(slot)}`}
+            summary={`${KIND[slot.kind]}${hostHint(slot)} · ${lastUse(slot)}`}
             end={
-              slot.kind !== "passphrase" &&
               !last && (
                 <button
                   type="button"
@@ -388,12 +403,12 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
       />
       <ConfirmDialog
         open={removing !== null}
-        title={removing?.kind === "security_key" ? "Remove security key?" : "Remove recovery key?"}
+        title={`Remove ${KIND[removing?.kind ?? "recovery_key"].toLowerCase()}?`}
         confirm="Remove"
         onConfirm={() => void remove()}
         onCancel={() => setRemoving(null)}
       >
-        It stops unlocking this account on new devices.
+        It stops unlocking this account on new devices. Devices that are unlocked stay unlocked.
       </ConfirmDialog>
     </>
   );
@@ -750,10 +765,13 @@ function DisableDialog({
 function ChangeDialog({
   open,
   account,
+  adding,
   onClose,
 }: {
   open: boolean;
   account: Account;
+  /** The vault has no passphrase slot yet, so this adds one. */
+  adding: boolean;
   onClose: () => void;
 }) {
   const sync = useSync();
@@ -780,11 +798,15 @@ function ChangeDialog({
   };
 
   return (
-    <Frame open={open} label="Change encryption passphrase" onClose={onClose}>
+    <Frame
+      open={open}
+      label={adding ? "Add encryption passphrase" : "Change encryption passphrase"}
+      onClose={onClose}
+    >
       <form onSubmit={submit} className="space-y-3">
         <p className="text-sm text-muted">
-          Your other devices stay unlocked. New devices need the new passphrase; the recovery key
-          keeps working.
+          Your other devices stay unlocked. New devices can unlock with{" "}
+          {adding ? "this" : "the new"} passphrase; your other ways to unlock keep working.
         </p>
         <NewPassphrase
           label="New passphrase"
@@ -801,7 +823,7 @@ function ChangeDialog({
             Cancel
           </button>
           <button type="submit" className="primary-button" disabled={busy}>
-            {busy ? "Saving..." : "Change passphrase"}
+            {busy ? "Saving..." : adding ? "Add passphrase" : "Change passphrase"}
           </button>
         </div>
       </form>
@@ -823,7 +845,10 @@ export function UnlockDialog({
   const supported = useKeySupport();
   const header = sync?.vault(account.id);
   const keys = supported && header !== undefined && usableKeys(header, rpId()).length > 0;
-  const [recovering, setRecovering] = useState(false);
+  const [chosen, setChosen] = useState(false);
+  // Without a passphrase slot, a security key or the recovery key (which sets a new passphrase).
+  const phrase = hasPassphrase(header);
+  const recovering = chosen || !phrase;
   const [secret, setSecret] = useState("");
   const [value, setValue] = useState("");
   const [again, setAgain] = useState("");
@@ -836,7 +861,7 @@ export function UnlockDialog({
     setValue("");
     setAgain("");
     setProblem(null);
-    setRecovering(false);
+    setChosen(false);
     onClose();
   };
 
@@ -873,7 +898,7 @@ export function UnlockDialog({
   return (
     <Frame open={open} label={`Unlock ${account.name}`} onClose={finish}>
       <form onSubmit={submit} className="space-y-3">
-        {keys && !recovering && (
+        {keys && (!recovering || !phrase) && (
           <button
             type="button"
             className="pref-button"
@@ -886,7 +911,9 @@ export function UnlockDialog({
         )}
         <p className="text-sm text-muted">
           {recovering
-            ? "Enter the recovery key you saved when you turned encryption on, then choose a new passphrase."
+            ? phrase
+              ? "Enter the recovery key you saved when you turned encryption on, then choose a new passphrase."
+              : "Touch a security key, or enter the recovery key and choose a passphrase."
             : "This account is end-to-end encrypted. Enter its encryption passphrase (not your sign-in password) to sync on this device."}
         </p>
         <div>
@@ -918,17 +945,21 @@ export function UnlockDialog({
         )}
         <Problem text={problem} />
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <button
-            type="button"
-            className="text-sm underline"
-            onClick={() => {
-              setRecovering(!recovering);
-              setSecret("");
-              setProblem(null);
-            }}
-          >
-            {recovering ? "Use the passphrase" : "Use recovery key"}
-          </button>
+          {phrase ? (
+            <button
+              type="button"
+              className="text-sm underline"
+              onClick={() => {
+                setChosen(!chosen);
+                setSecret("");
+                setProblem(null);
+              }}
+            >
+              {recovering ? "Use the passphrase" : "Use recovery key"}
+            </button>
+          ) : (
+            <span />
+          )}
           <div className="flex gap-2">
             <button type="button" className="secondary-button" onClick={finish}>
               Cancel

@@ -33,7 +33,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Upgrade Notes
 
-- Run the migrations (`make migrate`, or the `migrate` binary) before starting the new API. rsauth adds `20261213120000_add_vault_rp_ids` (a nullable column, expand only). Do not roll the API back below this release once someone has added a security key: an older server drops the slot's `rpId`, and every device then reports the vault as changed. Update every app before adding security keys: older apps report such a vault as changed and stop syncing (fail closed).
+- Run the migrations (`make migrate`, or the `migrate` binary) before starting the new API. rsauth adds `20261212120000_create_opaque` (three empty `auth.opaque_*` tables; OPAQUE sign-in stays off, as the API does not enable rsauth's `opaque` feature) and `20261213120000_add_vault_rp_ids` (a nullable column, expand only). Do not roll the API back below this release once someone has added a security key: an older server drops the slot's `rpId`, and every device then reports the vault as changed. Update every app before adding security keys: older apps report such a vault as changed and stop syncing (fail closed).
 
 ## [0.1.0-alpha.1] - 2026-12-05
 
