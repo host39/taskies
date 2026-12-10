@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "mobile",
-  "description": "Android and iOS: the store commands, scheduled reminder notifications, HTTP to the sync servers a person adds, the Android home screen widgets, and Android alarms.",
+  "description": "Android and iOS: the store commands, scheduled reminder notifications, HTTP to the sync servers a person adds, the Android home screen widgets, Android alarms, and leaving the app when back is pressed on the home screen.",
   "windows": ["main"],
   "platforms": ["android", "iOS"],
   "permissions": [
     "core:default",
+    "core:app:allow-exit",
     "notification:default",
     "widgets:default",
     "alarms:default",

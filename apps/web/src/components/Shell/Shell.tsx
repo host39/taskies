@@ -1,4 +1,5 @@
 import type { Task } from "@taskies/wasm";
+import { startBack } from "@web/back";
 import type { ChatState } from "@web/components/Assistant/Chat";
 import { askText } from "@web/components/Assistant/items";
 import { Banner } from "@web/components/Banner/Banner";
@@ -162,6 +163,20 @@ export function Shell({ notices }: { notices: Notices }) {
     };
     handlers[action]();
   });
+
+  // The Android back button closes the top overlay, then the drawer, then goes back a screen.
+  const drawer = useRef(sidebar);
+  drawer.current = sidebar && !wide();
+  useEffect(
+    () =>
+      startBack({
+        drawer: () => drawer.current,
+        closeDrawer: () => setSidebar(false),
+        back: () => navigate(-1),
+        home: () => navigate(path.inbox, { replace: true }),
+      }),
+    [navigate]
+  );
 
   // Escape closes the drawer (dialogs close themselves).
   useEffect(() => {
