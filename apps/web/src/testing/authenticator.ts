@@ -1,0 +1,155 @@
+// A fake browser with WebAuthn PRF for tests: `navigator.credentials`, `PublicKeyCredential`, and
+// `location`, with keys whose PRF output is a deterministic function of their secret and the
+// salt, as a real authenticator's is.
+
+import { createHmac } from "node:crypto";
+
+type Binary = ArrayBuffer | ArrayBufferView;
+
+function text(bytes: Binary | string): string {
+  if (typeof bytes === "string") return bytes;
+  const view =
+    bytes instanceof ArrayBuffer
+      ? new Uint8Array(bytes)
+      : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return Buffer.from(view).toString("base64url");
+}
+
+function buffer(value: string): ArrayBuffer {
+  const bytes = Buffer.from(value, "base64url");
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+}
+
+/** A security key or passkey. */
+export class FakeKey {
+  readonly id: string;
+  constructor(
+    readonly secret: string,
+    /** Whether it has PRF (`hmac-secret`). */
+    readonly prf = true
+  ) {
+    this.id = Buffer.from(`credential-${secret}`).toString("base64url");
+  }
+
+  output(salt: string): string {
+    return createHmac("sha256", this.secret).update(salt).digest("base64url");
+  }
+
+  /** A `PublicKeyCredential` with `first` (base64url) as its PRF output, if any. */
+  credential(results: { enabled?: boolean; first?: string } | undefined) {
+    return {
+      id: this.id,
+      rawId: buffer(this.id),
+      type: "public-key",
+      getClientExtensionResults: () => ({
+        ...(results
+          ? {
+              prf: {
+                ...(results.enabled === undefined ? {} : { enabled: results.enabled }),
+                ...(results.first ? { results: { first: buffer(results.first) } } : {}),
+              },
+            }
+          : {}),
+      }),
+    };
+  }
+}
+
+type Options = {
+  extensions?: {
+    prf?: {
+      eval?: { first: Binary | string };
+      evalByCredential?: Record<string, { first: Binary | string }>;
+    };
+  };
+};
+
+/** What the fake browser saw and does. */
+export type FakeBrowser = {
+  /** The key the person touches next. */
+  key: FakeKey;
+  /** Options the page passed, as JSON or binary. */
+  calls: { kind: "create" | "get"; options: Options }[];
+  /** Makes the next ceremony fail with this `DOMException` name. */
+  fail?: string;
+  /** Whether `PublicKeyCredential` has the `parse*FromJSON` helpers. */
+  parse: boolean;
+  restore: () => void;
+};
+
+/**
+ * Installs the fake browser on `globalThis` at `hostname`. `capabilities` is what
+ * `getClientCapabilities` answers (`undefined`: the browser lacks it).
+ */
+export function fakeBrowser(
+  key: FakeKey,
+  {
+    hostname = "tasks.example.com",
+    capabilities,
+    parse = true,
+  }: { hostname?: string; capabilities?: Record<string, boolean>; parse?: boolean } = {}
+): FakeBrowser {
+  const browser: FakeBrowser = { key, calls: [], parse, restore: () => undefined };
+  const credentials = {
+    create: async ({ publicKey }: { publicKey: Options }) => {
+      browser.calls.push({ kind: "create", options: publicKey });
+      if (browser.fail) throw new DOMException("refused", browser.fail);
+      const current = browser.key;
+      if (!current.prf) return current.credential(undefined);
+      const salt = publicKey.extensions?.prf?.eval?.first;
+      return current.credential({
+        enabled: true,
+        first: salt === undefined ? undefined : current.output(text(salt)),
+      });
+    },
+    get: async ({ publicKey }: { publicKey: Options }) => {
+      browser.calls.push({ kind: "get", options: publicKey });
+      if (browser.fail) throw new DOMException("refused", browser.fail);
+      const current = browser.key;
+      const salt = publicKey.extensions?.prf?.evalByCredential?.[current.id]?.first;
+      if (!current.prf) return current.credential(undefined);
+      // A key the options do not name still answers here, as a key with the same id would.
+      const first = current.output(text(salt ?? "unknown"));
+      return current.credential({ first });
+    },
+  };
+  const api = {
+    ...(capabilities ? { getClientCapabilities: async () => capabilities } : {}),
+    ...(parse
+      ? {
+          parseCreationOptionsFromJSON: (options: unknown) => options,
+          parseRequestOptionsFromJSON: (options: unknown) => options,
+        }
+      : {}),
+  };
+  const target = globalThis as Record<string, unknown>;
+  const saved = {
+    location: Object.getOwnPropertyDescriptor(globalThis, "location"),
+    PublicKeyCredential: Object.getOwnPropertyDescriptor(globalThis, "PublicKeyCredential"),
+    credentials: Object.getOwnPropertyDescriptor(globalThis.navigator, "credentials"),
+  };
+  Object.defineProperty(globalThis, "location", {
+    value: { hostname, href: `https://${hostname}/`, origin: `https://${hostname}` },
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "PublicKeyCredential", { value: api, configurable: true });
+  Object.defineProperty(globalThis.navigator, "credentials", {
+    value: credentials,
+    configurable: true,
+  });
+  browser.restore = () => {
+    for (const [name, descriptor] of [
+      ["location", saved.location],
+      ["PublicKeyCredential", saved.PublicKeyCredential],
+    ] as const) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete target[name];
+    }
+    if (saved.credentials) {
+      Object.defineProperty(globalThis.navigator, "credentials", saved.credentials);
+    } else {
+      delete (globalThis.navigator as unknown as Record<string, unknown>).credentials;
+    }
+  };
+  return browser;
+}

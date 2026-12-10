@@ -154,6 +154,8 @@ export type VaultSlot = {
   kdf?: KdfParams;
   prfSalt?: string;
   credentialId?: string;
+  /** The WebAuthn relying party id a security key slot is bound to; sealed. */
+  rpId?: string;
   /** Only in the server's answers. */
   lastUsedAt?: string | null;
 };
@@ -198,12 +200,14 @@ export type VaultEdit = {
   rewrapRecovery?: { slot: string; recovery: string };
   /** Adds a new recovery key, returned once as `recovery`. */
   newRecovery?: boolean;
+  /** Adds a security key slot, confirmed with a fresh assertion before it is sent. */
+  securityKey?: NewSecurityKey;
   /** Slot ids to remove. */
   remove?: string[];
 };
 
 /** Extra `name`s of vault failures, next to `CryptoErrorName`. */
-export type VaultErrorName = "WrongSecret" | "Rollback" | "UnknownScheme" | "MissingSlot";
+export type VaultErrorName = "WrongSecret" | "Rollback" | "UnknownScheme" | "MissingSlot" | "NoPrf";
 
 /** True when `error` is a vault failure with that name. */
 export function isVaultError(error: unknown, name: VaultErrorName | CryptoErrorName): boolean {
@@ -282,4 +286,183 @@ export function disableVault(
 /** The keyring record saying "off" for the key, pushed after the vault is removed. */
 export function keyringOff(keys: VaultKeys, now: number): Keyring {
   return wasm.keyringOff(keys, now);
+}
+
+// Security keys and passkeys as vault slots, through the WebAuthn PRF extension (rsauth ADR-012,
+// `docs/e2ee.md`, "Security Keys"). Options and credentials cross as WebAuthn JSON (base64url);
+// the PRF output in a credential is the slot's secret: read it here, never send or log it.
+
+/** The PRF result of a credential, base64url. */
+export type PrfResults = { enabled?: boolean; results?: { first: string } };
+
+/** What this module reads of `credential.toJSON()`: id, type, and extension results. */
+export type CredentialJson = {
+  id: string;
+  rawId: string;
+  type: string;
+  clientExtensionResults?: { prf?: PrfResults; credProps?: { rk?: boolean } };
+};
+
+/** Bytes as a browser returns them. */
+type Binary = ArrayBuffer | ArrayBufferView;
+
+/** The parts of a `PublicKeyCredential` this module reads. */
+export type CredentialObject = {
+  id: string;
+  rawId: ArrayBuffer;
+  type: string;
+  getClientExtensionResults(): {
+    prf?: { enabled?: boolean; results?: { first: Binary } };
+    credProps?: { rk?: boolean };
+  };
+};
+
+/** A credential descriptor, id base64url. */
+export type CredentialDescriptor = { type: "public-key"; id: string };
+
+/** `PublicKeyCredentialCreationOptionsJSON` of a vault-only credential. */
+export type CreationOptionsJson = {
+  rp: { id: string; name: string };
+  user: { id: string; name: string; displayName: string };
+  challenge: string;
+  pubKeyCredParams: { type: "public-key"; alg: number }[];
+  timeout: number;
+  excludeCredentials: CredentialDescriptor[];
+  authenticatorSelection: {
+    authenticatorAttachment?: string;
+    residentKey: string;
+    requireResidentKey: boolean;
+    userVerification: string;
+  };
+  hints?: string[];
+  attestation: string;
+  extensions: { credProps: boolean; prf: { eval: { first: string } } };
+};
+
+/** `PublicKeyCredentialRequestOptionsJSON` of a vault assertion. */
+export type RequestOptionsJson = {
+  challenge: string;
+  timeout: number;
+  rpId: string;
+  allowCredentials: CredentialDescriptor[];
+  userVerification: string;
+  extensions: { prf: { evalByCredential: Record<string, { first: string }> } };
+};
+
+/** What a new security key needs: the browser's credential and a fresh assertion of it. */
+export type NewSecurityKey = {
+  label: string;
+  rpId: string;
+  /** The salt `securityKeyOptions` returned. */
+  salt: string;
+  created: CredentialJson;
+  asserted: CredentialJson;
+};
+
+/** What the browser shows for a new key; `account` is stable per vault (only its hash leaves). */
+export type KeySetup = {
+  rpId: string;
+  rpName: string;
+  account: string;
+  name: string;
+  display?: string;
+};
+
+function base64url(bytes: Binary): string {
+  const view =
+    bytes instanceof ArrayBuffer
+      ? new Uint8Array(bytes)
+      : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let text = "";
+  for (const byte of view) text += String.fromCharCode(byte);
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/**
+ * The JSON of a `PublicKeyCredential` this module reads, with the PRF result read through
+ * `getClientExtensionResults()` (some browsers leave it out of `toJSON()`). It holds the PRF
+ * output: keep it on the device.
+ */
+export function credentialJson(credential: CredentialObject): CredentialJson {
+  const results = credential.getClientExtensionResults();
+  const prf = results.prf;
+  const extensions: NonNullable<CredentialJson["clientExtensionResults"]> = {};
+  if (prf) {
+    extensions.prf = {
+      ...(prf.enabled === undefined ? {} : { enabled: prf.enabled }),
+      ...(prf.results ? { results: { first: base64url(prf.results.first) } } : {}),
+    };
+  }
+  if (results.credProps) extensions.credProps = { rk: results.credProps.rk };
+  return {
+    id: credential.id,
+    rawId: base64url(credential.rawId),
+    type: credential.type,
+    clientExtensionResults: extensions,
+  };
+}
+
+/** True when `value` can be a vault slot's relying party id (a domain with a dot, or localhost). */
+export function isRpId(value: string): boolean {
+  return wasm.isRpId(value);
+}
+
+/**
+ * The security key slots of `header` a client at `rpId` can offer: `rsauth/v1` slots bound to
+ * `rpId`, or bound to none (from clients before relying party ids).
+ */
+export function usableKeys(header: VaultHeader, rpId: string): VaultSlot[] {
+  return header.slots.filter(
+    (slot) =>
+      slot.kind === "security_key" &&
+      slot.scheme === "rsauth/v1" &&
+      (slot.rpId === undefined || slot.rpId === rpId)
+  );
+}
+
+/** Creation options for a new vault-only credential, and its slot's salt. */
+export function securityKeyOptions(
+  header: VaultHeader,
+  setup: KeySetup
+): { options: CreationOptionsJson; salt: string } {
+  return wasm.securityKeyOptions(header, setup);
+}
+
+/**
+ * The id of a new credential, and whether it evaluated PRF at creation. Throws `NoPrf` when the
+ * browser or the key has no PRF: refuse that key.
+ */
+export function readCreated(credential: CredentialJson): {
+  credentialId: string;
+  evaluated: boolean;
+} {
+  return wasm.readCreated(credential);
+}
+
+/** Request options that evaluate a new credential's salt, to confirm its slot before saving. */
+export function evaluationOptions(
+  rpId: string,
+  credentialId: string,
+  salt: string
+): RequestOptionsJson {
+  return wasm.evaluationOptions(rpId, credentialId, salt);
+}
+
+/** Request options that unlock with any of the vault's keys at `rpId`; `MissingSlot` if none. */
+export function unlockOptions(header: VaultHeader, rpId: string): RequestOptionsJson {
+  return wasm.unlockOptions(header, rpId);
+}
+
+/** The key from an assertion of `unlockOptions`; `seen` as for `unlockPassphrase`. */
+export function unlockSecurityKey(
+  header: VaultHeader,
+  credential: CredentialJson,
+  seen: number | null
+): Unlocked {
+  return wasm.unlockSecurityKey(header, credential, seen ?? undefined);
+}
+
+/** A credential's JSON without its PRF result, for anything that leaves the device. */
+export function withoutPrf<T extends object>(credential: T): T {
+  return wasm.withoutPrf(credential);
 }
