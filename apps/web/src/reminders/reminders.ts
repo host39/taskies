@@ -15,6 +15,7 @@ import {
   type Task,
 } from "@taskies/wasm";
 import { log } from "@web/logging";
+import type { Sound } from "@web/reminders/siren";
 import { localDateTime } from "@web/views/dates";
 import type { Workspace } from "@web/workspace/workspace";
 
@@ -97,7 +98,8 @@ export class Reminders {
     private readonly workspace: Workspace,
     private readonly notifier: Notifier,
     private readonly clock: () => number = Date.now,
-    private readonly memory: Memory | undefined = local()
+    private readonly memory: Memory | undefined = local(),
+    private readonly sound: Sound | undefined = undefined
   ) {}
 
   /** Starts the timer. A first start rings nothing that was due before it. */
@@ -166,39 +168,55 @@ export class Reminders {
     const task = this.workspace.task(taskId);
     const limit =
       ringing.alarm.mode === "once" ? 1 : ringing.alarm.mode === "fiveTimes" ? FIVE : Infinity;
-    if (!task || task.completedAt !== null || ringing.count >= limit) {
-      this.ringing.delete(taskId);
+    if (!task || task.completedAt !== null) {
+      this.drop(taskId);
+      return;
+    }
+    // The last ring of five keeps its sound for one more minute.
+    if (ringing.count >= limit) {
+      if (now - ringing.last >= REPEAT) this.drop(taskId);
       return;
     }
     if (ringing.count > 0 && now - ringing.last < REPEAT) return;
     ringing.count += 1;
     ringing.last = now;
+    const loud = ringing.alarm.mode !== "once";
     await this.notifier.show({
       task,
       alarm: ringing.alarm,
       body: describe(ringing.alarm, task),
-      sticky: ringing.alarm.mode !== "once",
+      sticky: loud,
     });
-    if (ringing.count >= limit) this.ringing.delete(taskId);
+    if (loud) this.sound?.start(taskId);
+    else this.drop(taskId);
   }
 
-  /** Acts on a notification: every action stops a repeating ring. */
-  async handle(taskId: string, action: Action): Promise<void> {
+  /** Stops ringing a task. */
+  private drop(taskId: string): void {
     this.ringing.delete(taskId);
+    this.sound?.stop(taskId);
+  }
+
+  /**
+   * Acts on a notification: every action stops a repeating ring. `at` is when the person acted,
+   * for actions that waited in a queue (Android alarms).
+   */
+  async handle(taskId: string, action: Action, at: number = this.clock()): Promise<void> {
+    this.drop(taskId);
     const task = this.workspace.task(taskId);
     if (!task) return;
     if (action === "complete" && task.completedAt === null) {
       await this.workspace.toggleTask(taskId);
     } else if (action === "snooze") {
-      this.snooze(taskId, SNOOZE_MINUTES);
+      this.snooze(taskId, SNOOZE_MINUTES, at);
     } else if (action === "open") {
       for (const opener of this.openers) opener(taskId);
     }
   }
 
-  /** Snoozes a task on this device. */
-  snooze(taskId: string, minutes: number): void {
-    const now = localDateTime(new Date(this.clock()));
+  /** Snoozes a task on this device, from `at` (now unless given). */
+  snooze(taskId: string, minutes: number, at: number = this.clock()): void {
+    const now = localDateTime(new Date(at));
     const added = snoozeTask(taskId, now, minutes);
     const others = this.snoozes().filter((snooze) => snooze.taskId !== taskId);
     this.write(SNOOZES, JSON.stringify([...others, added]));

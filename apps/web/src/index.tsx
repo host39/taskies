@@ -11,6 +11,7 @@ import { type Platform, RemindersContext, type RemindersValue } from "@web/remin
 import { MobileNotifier, MobileSchedule } from "@web/reminders/mobile";
 import { NativeNotifier } from "@web/reminders/native";
 import { Reminders } from "@web/reminders/reminders";
+import { Siren } from "@web/reminders/siren";
 import { startTray } from "@web/reminders/tray";
 import { AppRouter } from "@web/routes";
 import { IndexedDbStore } from "@web/store/indexeddb";
@@ -80,7 +81,14 @@ async function start(root: HTMLElement): Promise<void> {
         ? new MobileNotifier()
         : new BrowserNotifier();
   const reminders: RemindersValue = {
-    reminders: new Reminders(workspace, notifier),
+    // Desktop and browser beep while a repeating reminder is unhandled; phones ring natively.
+    reminders: new Reminders(
+      workspace,
+      notifier,
+      undefined,
+      undefined,
+      platform === "mobile" ? undefined : new Siren()
+    ),
     notifier,
     platform,
   };

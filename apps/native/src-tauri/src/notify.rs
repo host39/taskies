@@ -67,9 +67,11 @@ fn show<R: Runtime>(
         .action("complete", "Complete")
         .action("snooze", "Snooze 15 min");
     if reminder.sticky {
+        // The alarm sound of the freedesktop sound theme; the app beeps on its own as well.
         notification
             .urgency(Urgency::Critical)
-            .timeout(Timeout::Never);
+            .timeout(Timeout::Never)
+            .hint(Hint::SoundName("alarm-clock-elapsed".to_owned()));
     }
     let handle = notification.show()?;
     // Waiting blocks until the person acts or the notification closes.

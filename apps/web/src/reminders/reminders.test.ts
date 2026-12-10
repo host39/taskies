@@ -6,6 +6,7 @@ import {
   Reminders,
   type Ring,
 } from "@web/reminders/reminders";
+import type { Sound } from "@web/reminders/siren";
 import { MemoryStore } from "@web/store/memory";
 import { loadTestDomain } from "@web/testing/domain";
 import { Workspace } from "@web/workspace/workspace";
@@ -30,6 +31,16 @@ class FakeNotifier implements Notifier {
   }
 }
 
+class FakeSound implements Sound {
+  ringing = new Set<string>();
+  start(key: string): void {
+    this.ringing.add(key);
+  }
+  stop(key: string): void {
+    this.ringing.delete(key);
+  }
+}
+
 function memory(): Memory {
   const values = new Map<string, string>();
   return {
@@ -49,6 +60,7 @@ let clock: number;
 let workspace: Workspace;
 let notifier: FakeNotifier;
 let reminders: Reminders;
+let sound: FakeSound;
 
 beforeEach(async () => {
   clock = at(8);
@@ -59,7 +71,8 @@ beforeEach(async () => {
     () => `id-${++next}`
   );
   notifier = new FakeNotifier();
-  reminders = new Reminders(workspace, notifier, () => clock, memory());
+  sound = new FakeSound();
+  reminders = new Reminders(workspace, notifier, () => clock, memory(), sound);
 });
 
 async function check(time: number): Promise<void> {
@@ -106,6 +119,58 @@ describe("Reminders", () => {
     await reminders.handle(task.id, "dismiss");
     await check(at(10, 5));
     expect(notifier.rings).toHaveLength(2);
+  });
+
+  test("an alarm sounds until a nonstop reminder is handled", async () => {
+    const task = await workspace.addTask({
+      title: "Take the pills",
+      due: { date: "2026-12-10", time: "10:00:00" },
+      reminders: [{ kind: "atDue" }],
+      reminderMode: "nonstop",
+    });
+    await check(at(8));
+    await check(at(10, 0));
+    expect(sound.ringing.has(task.id)).toBe(true);
+    await check(at(10, 30));
+    expect(notifier.rings.length).toBeGreaterThan(1);
+    expect(sound.ringing.has(task.id)).toBe(true);
+    await reminders.handle(task.id, "snooze");
+    expect(sound.ringing.size).toBe(0);
+  });
+
+  test("five-times rings five times, then the sound stops", async () => {
+    const task = await workspace.addTask({
+      title: "Stand up",
+      due: { date: "2026-12-10", time: "10:00:00" },
+      reminders: [{ kind: "atDue" }],
+      reminderMode: "fiveTimes",
+    });
+    await check(at(8));
+    for (let minute = 0; minute <= 4; minute += 1) await check(at(10, minute));
+    expect(notifier.rings).toHaveLength(5);
+    expect(sound.ringing.has(task.id)).toBe(true);
+    await check(at(10, 5));
+    expect(notifier.rings).toHaveLength(5);
+    expect(sound.ringing.size).toBe(0);
+  });
+
+  test("a once reminder makes no alarm sound", async () => {
+    await workspace.addTask({
+      title: "Quiet",
+      due: { date: "2026-12-10", time: "10:00:00" },
+      reminders: [{ kind: "atDue" }],
+    });
+    await check(at(8));
+    await check(at(10, 0));
+    expect(notifier.rings).toHaveLength(1);
+    expect(sound.ringing.size).toBe(0);
+  });
+
+  test("a snooze pressed earlier counts from when it was pressed", async () => {
+    const task = await workspace.addTask({ title: "Later", reminders: [{ kind: "atDue" }] });
+    clock = at(12);
+    await reminders.handle(task.id, "snooze", at(11));
+    expect(reminders.snoozes()).toEqual([{ taskId: task.id, until: "2026-12-10T11:15:00" }]);
   });
 
   test("completes from a notification, a recurring task moves to its next date", async () => {
