@@ -162,7 +162,7 @@ async fn unlock_vault(
     } else {
         Unlock::Passphrase(&typed)
     };
-    let (keys, slot) = vault::open(&header, &unlock)?;
+    let (keys, slot) = vault::open(&header, &unlock, profile.epoch)?;
     profile.keys = Some(keys.export().to_string());
     profile.kid = Some(header.kid.clone());
     profile.epoch = header.epoch.max(profile.epoch);

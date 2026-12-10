@@ -220,14 +220,25 @@ export function moveKeyring(keyring: Keyring, keys: VaultKeys): NewVault {
 /** What unlocked: the key, the slot that opened, and whether it is a legacy (keyring) slot. */
 export type Unlocked = { keys: VaultKeys; slot: string; legacy: boolean };
 
-/** The key from the passphrase (about a second of work). */
-export function unlockPassphrase(header: VaultHeader, passphrase: string): Unlocked {
-  return wasm.unlockPassphrase(header, normal(passphrase));
+/**
+ * The key from the passphrase (about a second of work). `seen` is the highest epoch this device
+ * stored of this vault (`null` on a first read); an older header throws `Rollback`.
+ */
+export function unlockPassphrase(
+  header: VaultHeader,
+  passphrase: string,
+  seen: number | null
+): Unlocked {
+  return wasm.unlockPassphrase(header, normal(passphrase), seen ?? undefined);
 }
 
-/** The key from a recovery key (typos are caught by its checksum). */
-export function unlockRecovery(header: VaultHeader, recovery: string): Unlocked {
-  return wasm.unlockRecovery(header, recovery);
+/** The key from a recovery key (typos are caught by its checksum); `seen` as above. */
+export function unlockRecovery(
+  header: VaultHeader,
+  recovery: string,
+  seen: number | null
+): Unlocked {
+  return wasm.unlockRecovery(header, recovery, seen ?? undefined);
 }
 
 /** Throws `Forged` or `Rollback` unless the header is sealed with the key and not older than `seen`. */
@@ -239,15 +250,20 @@ export function checkVault(header: VaultHeader, keys: VaultKeys, seen: number): 
 export function changeVault(
   header: VaultHeader,
   keys: VaultKeys,
-  edit: VaultEdit
+  edit: VaultEdit,
+  seen: number | null
 ): { change: VaultChange; header: VaultHeader; recovery?: string } {
   const normalized = edit.passphrase ? { ...edit, passphrase: normal(edit.passphrase) } : edit;
-  return wasm.changeVault(header, keys, normalized);
+  return wasm.changeVault(header, keys, normalized, seen ?? undefined);
 }
 
-/** The request that removes the vault. */
-export function disableVault(header: VaultHeader, keys: VaultKeys): VaultDisable {
-  return wasm.disableVault(header, keys);
+/** The request that removes the vault; `seen` as for `unlockPassphrase`. */
+export function disableVault(
+  header: VaultHeader,
+  keys: VaultKeys,
+  seen: number | null
+): VaultDisable {
+  return wasm.disableVault(header, keys, seen ?? undefined);
 }
 
 /** The keyring record saying "off" for the key, pushed after the vault is removed. */
