@@ -27,6 +27,7 @@ The image sets `HOST=0.0.0.0` and `PORT=3000`. Provide the remaining variables f
 - **OpenID Connect (Authelia):** register a public client with PKCE `S256` whose redirect URI is the web app's `https://<web app>/auth/callback`, allow the web app's origin to call the token endpoint (CORS), and set `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_ID` and `AUTH_OIDC_NAME`. The API needs outbound HTTPS to the provider. Example in [env.md](./env.md#openid-connect).
 - **Email:** set `AUTH_EMAIL_LINK_URL=https://<web app>/auth/email` (the web app's page, not the API), `AUTH_EMAIL_SECRET` (`openssl rand -base64 32`, from your secret store, the same on every instance), `AUTH_EMAIL_PRODUCT_NAME=Taskies`, `AUTH_EMAIL_NEW_ACCOUNTS`, and the mail server: `SMTP_URL` (`smtps://` or `smtp://...?tls=required`, from your secret store) and `SMTP_FROM`. The API needs outbound SMTP. See [env.md](./env.md#email).
 - Serve the web app with `index.html` for `/auth/callback` and `/auth/email` like for its other routes.
+- **TLS:** the API's own connections (Postgres, S3, SMTP) prefer the hybrid post-quantum key exchange X25519MLKEM768. Inbound HTTPS is the reverse proxy's job: let it offer X25519MLKEM768 too (Caddy 2.10 or later, nginx with OpenSSL 3.5 or later), and run Postgres on OpenSSL 3.5 or later to agree on it. See [privacy.md](./privacy.md#transport-security).
 
 Health checks:
 

@@ -1,4 +1,5 @@
-//! The API's rsauth [`Mailer`] for email sign-in: SMTP through `lettre` (tokio, rustls on ring),
+//! The API's rsauth [`Mailer`] for email sign-in: SMTP through `lettre` (tokio, rustls on aws-lc-rs
+//! with the hybrid post-quantum key exchange X25519MLKEM768 first),
 //! or, in `local` without `SMTP_URL`, a log line instead of a message. See `docs/env.md`, "Mail".
 //! Codes and links are secrets: whoever reads them can sign in. They are never logged, except by
 //! [`LogMailer`] with `SMTP_LOG_MESSAGES=true`, which the configuration allows in `local` only.
@@ -103,11 +104,22 @@ impl Mailer for LogMailer {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
     use std::time::Duration;
 
     use axum::http::StatusCode;
+    use lettre::transport::smtp::client::{Certificate, CertificateStore, Tls, TlsParameters};
+    use rcgen::{CertifiedKey, generate_simple_self_signed};
     use rsauth::testing::{FakeMailer, FakeVerifier};
+    use rustls::crypto::aws_lc_rs::{self, kx_group};
+    use rustls::crypto::{CryptoProvider, SupportedKxGroup};
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+    use rustls::version::TLS13;
+    use rustls::{NamedGroup, ServerConfig};
     use serde_json::json;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+    use tokio_rustls::TlsAcceptor;
 
     use super::*;
     use crate::helpers::testing::{call, get, signin_app};
@@ -219,6 +231,90 @@ mod tests {
             .err()
             .expect("invalid url");
         assert!(!error.to_string().contains("secret"));
+    }
+
+    /// An SMTP server behind TLS (`smtps://`) on the loopback host with a fresh self-signed
+    /// certificate, TLS 1.3 only, that offers just the key exchange `groups` and says `250` to
+    /// everything but `QUIT`. Returns its certificate (DER), its port, and the channel that
+    /// yields the group it negotiated once the handshake is done.
+    async fn serve(
+        groups: Vec<&'static dyn SupportedKxGroup>,
+    ) -> (Vec<u8>, u16, mpsc::Receiver<Option<NamedGroup>>) {
+        let CertifiedKey { cert, signing_key } =
+            generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).expect("certificate");
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(signing_key.serialize_der()));
+        let provider = CryptoProvider {
+            kx_groups: groups,
+            ..aws_lc_rs::default_provider()
+        };
+        let config = ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&[&TLS13])
+            .expect("versions")
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.der().clone()], key)
+            .expect("server configuration");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+        let port = listener.local_addr().expect("address").port();
+        let acceptor = TlsAcceptor::from(Arc::new(config));
+        let (sender, receiver) = mpsc::channel();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.expect("connection");
+            let stream = acceptor.accept(socket).await.expect("handshake");
+            let group = stream
+                .get_ref()
+                .1
+                .negotiated_key_exchange_group()
+                .map(|group| group.name());
+            sender.send(group).expect("group");
+            let mut stream = BufReader::new(stream);
+            stream
+                .write_all(b"220 127.0.0.1 ESMTP\r\n")
+                .await
+                .expect("greeting");
+            let mut line = String::new();
+            while stream.read_line(&mut line).await.unwrap_or(0) > 0 {
+                let quit = line.trim().eq_ignore_ascii_case("QUIT");
+                let answer: &[u8] = if quit { b"221 bye\r\n" } else { b"250 ok\r\n" };
+                stream.write_all(answer).await.expect("answer");
+                if quit {
+                    break;
+                }
+                line.clear();
+            }
+        });
+        (cert.der().to_vec(), port, receiver)
+    }
+
+    /// lettre builds its own rustls configuration on the process default provider, or on
+    /// aws-lc-rs when none is installed: servers that offer only the hybrid group, and servers
+    /// that list classical groups first (rustls servers follow the client's order), both end up
+    /// on `X25519MLKEM768`.
+    #[tokio::test]
+    async fn sends_over_hybrid_post_quantum_tls() {
+        let servers: [Vec<&'static dyn SupportedKxGroup>; 2] = [
+            vec![kx_group::X25519MLKEM768],
+            vec![
+                kx_group::X25519,
+                kx_group::SECP256R1,
+                kx_group::X25519MLKEM768,
+            ],
+        ];
+        for groups in servers {
+            let (der, port, group) = serve(groups).await;
+            let tls = TlsParameters::builder("127.0.0.1".to_owned())
+                .certificate_store(CertificateStore::None)
+                .add_root_certificate(Certificate::from_der(der).expect("root"))
+                .build_rustls()
+                .expect("TLS parameters");
+            let transport: AsyncSmtpTransport<Tokio1Executor> =
+                AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
+                    .port(port)
+                    .tls(Tls::Wrapper(tls))
+                    .build();
+            assert!(transport.test_connection().await.expect("connected"));
+            let group = group.try_recv().expect("handshake");
+            assert_eq!(group, Some(NamedGroup::X25519MLKEM768));
+        }
     }
 
     #[test]

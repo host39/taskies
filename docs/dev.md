@@ -7,6 +7,7 @@ The task rules live once in Rust (`packages/domain`): the web app runs them as W
 ## Prerequisites
 
 - Rust stable (see `rust-toolchain.toml`; rustup installs it on first build), plus the `wasm32-unknown-unknown` target and the matching `wasm-bindgen` CLI: `make tools` installs both
+- A C compiler (`build-essential` on Debian and Ubuntu, the Xcode command line tools on macOS): rustls's aws-lc-rs provider, which gives every TLS client the hybrid post-quantum key exchange, builds the AWS-LC C library (`aws-lc-sys`)
 - Node.js 22 (see `.nvmrc`) and pnpm 10
 - Docker (for the local Postgres database)
 - Make (optional, recommended)

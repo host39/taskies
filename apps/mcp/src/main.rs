@@ -26,6 +26,9 @@ unlocked here, a server that reports no encryption is refused until you confirm 
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    // The server client passes its provider explicitly; this keeps any other TLS client on
+    // aws-lc-rs with the hybrid post-quantum key exchange first. Fails only when one is installed.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(
