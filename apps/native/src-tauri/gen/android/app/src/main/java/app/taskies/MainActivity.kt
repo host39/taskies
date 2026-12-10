@@ -18,12 +18,17 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     // A home screen widget opened the app at a list or task (docs/widgets.md).
-    if (savedInstanceState == null) WidgetData.launched(intent)
+    if (savedInstanceState == null) {
+      WidgetData.launched(intent)
+      // Opening the app from a ringing reminder stops it (docs/reminders.md).
+      Alarms.opened(this, intent)
+    }
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     WidgetData.launched(intent)
+    Alarms.opened(this, intent)
   }
 
   // The app draws edge to edge, so the page pads itself with the system bars' size. Newer

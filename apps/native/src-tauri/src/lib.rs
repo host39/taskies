@@ -1,6 +1,8 @@
 //! Taskies for desktop and mobile (`apps/native/README.md`): a Tauri 2 shell around the web app,
 //! with the SQLite store, the tray, and outbound HTTP for sync servers that send no CORS headers.
 
+#[cfg(target_os = "android")]
+mod alarms;
 mod commands;
 #[cfg(desktop)]
 mod mcp;
@@ -71,6 +73,9 @@ pub fn run() {
     // Home screen widgets (`docs/widgets.md`).
     #[cfg(target_os = "android")]
     let builder = builder.plugin(widgets::init());
+    // Reminders that ring like an alarm (`docs/reminders.md`).
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(alarms::init());
 
     let result = builder
         .plugin(tauri_plugin_http::init())

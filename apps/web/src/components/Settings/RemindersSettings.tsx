@@ -8,11 +8,20 @@ import {
 } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import { useReminders } from "@web/reminders/hooks";
+import { type Access, alarmAccess, openAlarmSettings } from "@web/reminders/mobile";
 import { autostart } from "@web/reminders/tray";
 import { SETTINGS } from "@web/store/types";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useEffect, useState } from "react";
-import { LuBellOff, LuBellRing, LuCalendarClock, LuClock, LuPower } from "react-icons/lu";
+import {
+  LuAlarmClock,
+  LuBellOff,
+  LuBellRing,
+  LuCalendarClock,
+  LuClock,
+  LuPower,
+  LuSmartphone,
+} from "react-icons/lu";
 
 /** The time all-day tasks ring, notification permission, start on login, and the next ring. */
 export function RemindersSettings() {
@@ -22,6 +31,7 @@ export function RemindersSettings() {
   const value = useReminders();
   const [permission, setPermission] = useState<NotificationPermission | null>(null);
   const [login, setLogin] = useState<boolean | null>(null);
+  const [access, setAccess] = useState<Access | null>(null);
   const time = (settings.find((item) => item.id === SETTINGS)?.reminderTime ?? "09:00:00").slice(
     0,
     5
@@ -51,6 +61,25 @@ export function RemindersSettings() {
       live = false;
     };
   }, [desktop]);
+
+  // Android: alarms need the lock screen and exact times; the person may grant them in the
+  // system settings and come back.
+  useEffect(() => {
+    if (!mobile) return;
+    let live = true;
+    const read = () => {
+      alarmAccess().then((next) => live && setAccess(next));
+    };
+    read();
+    const visible = () => {
+      if (document.visibilityState === "visible") read();
+    };
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      live = false;
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [mobile]);
 
   const allow = async () => {
     if (notifier) setPermission(await notifier.request());
@@ -93,6 +122,24 @@ export function RemindersSettings() {
                 ? "Allow them for Taskies in your phone's settings."
                 : "Allow them for this site in your browser settings."
             }
+          />
+        )}
+        {access && !access.fullScreen && (
+          <PrefButton
+            icon={<LuSmartphone aria-hidden size={24} />}
+            tone="accent"
+            title="Show alarms on the lock screen"
+            summary="Reminders that ring until dismissed need this to fill the screen"
+            onClick={() => run(() => openAlarmSettings("fullScreen"))}
+          />
+        )}
+        {access && !access.exact && (
+          <PrefButton
+            icon={<LuAlarmClock aria-hidden size={24} />}
+            tone="accent"
+            title="Ring on time"
+            summary="Allow alarms and reminders so reminders ring to the minute"
+            onClick={() => run(() => openAlarmSettings("exact"))}
           />
         )}
         {desktop && login !== null && (
