@@ -25,7 +25,7 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `DB_NAME` | Yes | none | Postgres database name |
 | `DB_USER` | Yes | none | Postgres username |
 | `DB_PASSWORD` | Yes | none | Postgres password (inject from your secret store outside `local`) |
-| `DB_SSL` | No | off for `local`, on elsewhere | `true` or `false`; overrides the default |
+| `DB_SSL` | No | off for `local`, on elsewhere | `true` or `false`; overrides the default. With TLS the API offers the hybrid post-quantum key exchange X25519MLKEM768 first; the Postgres server needs OpenSSL 3.5 or later to agree on it ([privacy.md](./privacy.md#transport-security)) |
 | `DB_SSL_ROOT_CERT` | No | bundled Mozilla roots | PEM file with the CA that signed the server certificate (for example a cloud provider bundle) |
 | `DB_READONLY_USER` | No | none | Must be `readonly` when set; used by `make migrate` to create the role |
 | `DB_READONLY_PASSWORD` | No | none | Password for the readonly role; `make migrate` skips the role when both readonly variables are unset |
@@ -54,7 +54,7 @@ The API keeps attachment files in one of two stores (crate `taskies-storage`, th
 
 A restored database without its files serves `404` for the missing ones until a device uploads them again.
 
-With `s3`, the adapter (cargo feature `s3` of `taskies-storage`, which the API turns on) signs each request with AWS Signature Version 4 as a presigned URL valid for five minutes (`rusty-s3`, which does no IO) and sends it with hyper over rustls on ring, which the API already uses. Details:
+With `s3`, the adapter (cargo feature `s3` of `taskies-storage`, which the API turns on) signs each request with AWS Signature Version 4 as a presigned URL valid for five minutes (`rusty-s3`, which does no IO) and sends it with hyper over rustls on aws-lc-rs, which prefers the hybrid post-quantum key exchange X25519MLKEM768 ([privacy.md](./privacy.md#transport-security)). Details:
 
 - Timeouts: 10 seconds to connect, 30 seconds for an answer (5 minutes for an upload), and a download fails when no bytes arrive for 30 seconds.
 - Downloads stream from the bucket to the client; uploads are sent whole (at most 25 MiB).
@@ -161,7 +161,7 @@ Add `email` to `AUTH_METHODS` and configure a mailer ([Mail](#mail)); without on
 
 ### Mail
 
-The API sends email sign-in's mail itself (crate `lettre`, over rustls on ring):
+The API sends email sign-in's mail itself (crate `lettre`, over rustls on aws-lc-rs, which prefers the hybrid post-quantum key exchange X25519MLKEM768; [privacy.md](./privacy.md#transport-security)):
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |

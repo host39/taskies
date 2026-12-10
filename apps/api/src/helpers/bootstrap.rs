@@ -31,11 +31,21 @@ pub struct ApiContext {
     pub attachments: Arc<AttachmentService>,
 }
 
+/// Installs rustls's aws-lc-rs provider, with the hybrid post-quantum key exchange
+/// X25519MLKEM768 first, as the process default. The S3 and Postgres clients pass that provider
+/// explicitly and the SMTP client takes the default; with both ring (rsauth's key fetches) and
+/// aws-lc-rs linked, a client built without one would otherwise panic. Does nothing when a
+/// provider is already installed.
+pub fn install_tls() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 impl ApiContext {
     /// Builds the context from the process environment. Must run inside a Tokio runtime, and the
     /// database must answer: rsauth checks the `auth` schema once at startup (run `migrate`
     /// first).
     pub async fn create() -> Result<Self, BoxError> {
+        install_tls();
         let env = Env::load();
         let config = AppConfig::parse(&env)?;
         taskies_logger::init(LoggerOptions {
@@ -138,4 +148,30 @@ fn auth_vars(env: &Env) -> HashMap<String, String> {
     vars.entry("AUTH_VAULT".to_owned())
         .or_insert_with(|| "true".to_owned());
     vars
+}
+
+#[cfg(test)]
+mod tests {
+    use rustls::{ClientConfig, NamedGroup, RootCertStore};
+
+    use super::*;
+
+    /// This binary links rustls with both ring and aws-lc-rs, where `ClientConfig::builder()`
+    /// panics without a process default. After `install_tls` it builds on aws-lc-rs with the
+    /// hybrid post-quantum group first.
+    #[test]
+    fn installs_post_quantum_tls() {
+        install_tls();
+        let config = ClientConfig::builder()
+            .with_root_certificates(RootCertStore::empty())
+            .with_no_client_auth();
+        let groups: Vec<NamedGroup> = config
+            .crypto_provider()
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect();
+        assert_eq!(groups.first(), Some(&NamedGroup::X25519MLKEM768));
+        assert!(groups.contains(&NamedGroup::X25519), "classical fallback");
+    }
 }

@@ -21,6 +21,8 @@ Install the system libraries once (Debian and Ubuntu; see the [Tauri prerequisit
 sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev file
 ```
 
+A C compiler is needed as well (`build-essential`): the app's TLS (rustls on aws-lc-rs, which prefers the hybrid post-quantum key exchange X25519MLKEM768, `packages/native/src/tls.rs`, [privacy.md](../../docs/privacy.md#transport-security)) builds the AWS-LC C library. Android and iOS builds use the NDK's and Xcode's compilers, which already build the bundled SQLite; Windows x64 builds also need NASM, or `AWS_LC_SYS_PREBUILT_NASM=1`.
+
 Then, from the repository root:
 
 | Command | Does |

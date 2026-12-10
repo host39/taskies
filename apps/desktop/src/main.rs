@@ -16,6 +16,8 @@ use tauri::Manager;
 const HIDDEN: &str = "--hidden";
 
 fn main() {
+    // Before any HTTP client: fetches prefer hybrid post-quantum key exchange.
+    taskies_native::tls::install();
     // `taskies --mcp`: the stdio bridge for AI apps, before anything writes to stdout.
     if std::env::args().any(|arg| arg == "--mcp") {
         if let Err(error) = mcp::bridge() {

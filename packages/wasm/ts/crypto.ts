@@ -168,7 +168,14 @@ export type VaultHeader = {
 };
 
 /** The `POST /auth/vault` body. */
-export type NewVault = { kid: string; verifier: string; seal: string; slots: VaultSlot[] };
+export type NewVault = {
+  kid: string;
+  verifier: string;
+  seal: string;
+  slots: VaultSlot[];
+  /** The start epoch the seal covers; left out when 1. */
+  epoch?: number;
+};
 
 /** The `PATCH /auth/vault` body. Holds the proof: keep it out of logs. */
 export type VaultChange = {
@@ -203,18 +210,24 @@ export function isVaultError(error: unknown, name: VaultErrorName | CryptoErrorN
   return error instanceof Error && error.name === name;
 }
 
-/** Turns encryption on: a new key, the vault to create, and the recovery key to show once. */
-export function createVault(passphrase: string): {
+/**
+ * Turns encryption on: a new key, the vault to create sealed for `start` (the server's
+ * `GET /auth/vault/next`), and the recovery key to show once.
+ */
+export function createVault(
+  passphrase: string,
+  start: number
+): {
   vault: NewVault;
   keys: VaultKeys;
   recovery: string;
 } {
-  return wasm.createVault(normal(passphrase));
+  return wasm.createVault(normal(passphrase), start);
 }
 
-/** The vault that carries an enabled keyring's wraps, for the key that opens it. */
-export function moveKeyring(keyring: Keyring, keys: VaultKeys): NewVault {
-  return wasm.moveKeyring(keyring, keys);
+/** The vault that carries an enabled keyring's wraps, for the key that opens it, from `start`. */
+export function moveKeyring(keyring: Keyring, keys: VaultKeys, start: number): NewVault {
+  return wasm.moveKeyring(keyring, keys, start);
 }
 
 /** What unlocked: the key, the slot that opened, and whether it is a legacy (keyring) slot. */

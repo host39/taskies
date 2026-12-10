@@ -56,6 +56,8 @@ class Server {
   seq = 0;
   pushes: Push[] = [];
   vault: VaultHeader | undefined;
+  /** The epoch of the last disabled vault: a new one starts above it, as rsauth keeps it. */
+  retired = 0;
   /** The sign-in is too old to create a vault (`REAUTH_REQUIRED`). */
   reauth = false;
   /** Another device changes the vault before each change (`VAULT_CONFLICT`). */
@@ -91,12 +93,20 @@ class Server {
     if (path === "/api/auth/vault" && method === "GET") {
       return this.vault ? Response.json({ data: this.vault }) : refusal(404, "VAULT_MISSING");
     }
+    if (path === "/api/auth/vault/next" && method === "GET") {
+      const epoch = Math.max(this.vault?.epoch ?? 0, this.retired) + 1;
+      return Response.json({ data: { epoch } });
+    }
     if (path === "/api/auth/vault" && method === "POST") {
       if (this.reauth) return refusal(401, "REAUTH_REQUIRED");
       if (this.vault) return refusal(409, "VAULT_EXISTS");
       const created = body as NewVault;
+      const epoch = created.epoch ?? 1;
+      if (created.epoch !== undefined && epoch <= this.retired) {
+        return refusal(409, "VAULT_CONFLICT");
+      }
       const slots = created.slots.map((slot) => ({ ...slot, lastUsedAt: null }));
-      this.vault = { ...created, epoch: 1, slots };
+      this.vault = { ...created, epoch, slots };
       return Response.json({ data: this.vault }, { status: 201 });
     }
     const vault = this.vault;
@@ -112,6 +122,7 @@ class Server {
     if ((await digest(request.proof)) !== vault.verifier) return refusal(403, "PROOF_INVALID");
     if (this.conflict || request.epoch !== vault.epoch) return refusal(409, "VAULT_CONFLICT");
     if (path === "/api/auth/vault/disable") {
+      this.retired = Math.max(this.retired, vault.epoch);
       this.vault = undefined;
       return new Response(null, { status: 204 });
     }
@@ -576,6 +587,20 @@ describe("end-to-end encryption", () => {
 });
 
 describe("key vault", () => {
+  test("a vault turned on again starts above the old epoch", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    expect(server.vault?.epoch).toBe(1);
+    await laptop.sync.disableEncryption(laptop.id);
+    expect(server.retired).toBe(1);
+    await laptop.sync.run(laptop.id);
+    await enable(laptop);
+    expect(server.vault?.epoch).toBe(2);
+    await laptop.sync.run(laptop.id);
+    expect(status(laptop)).toBe("synced");
+  });
+
   test("turning it on needs a recent sign-in", async () => {
     const server = new Server();
     server.reauth = true;

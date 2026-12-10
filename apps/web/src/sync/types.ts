@@ -80,6 +80,11 @@ export type VaultInput = { account: Account; secret: string | undefined };
 export interface Vault {
   /** The header, `undefined` while the account has no vault. */
   get(input: VaultInput): Promise<VaultHeader | undefined>;
+  /**
+   * The epoch a new vault starts at: above every vault the account had, so epochs never go
+   * back (1 on a server from before start epochs).
+   */
+  next(input: VaultInput): Promise<number>;
   create(input: VaultInput, vault: NewVault): Promise<VaultHeader>;
   change(input: VaultInput, change: VaultChange): Promise<VaultHeader>;
   disable(input: VaultInput, request: VaultDisable): Promise<void>;

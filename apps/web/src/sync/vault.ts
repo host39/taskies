@@ -32,6 +32,8 @@ const headerSchema = z.object({
   }),
 });
 
+const nextSchema = z.object({ data: z.object({ epoch: z.number().int().min(1) }) });
+
 /** A refused vault request, with the server's error `code` (`REAUTH_REQUIRED`, ...). */
 export class VaultFailure extends SyncError {
   constructor(
@@ -111,6 +113,19 @@ export class TaskiesVault implements Vault {
     if (response.status === 404) return undefined;
     if (!response.ok) throw await failure(response);
     return header(response);
+  }
+
+  async next(input: VaultInput): Promise<number> {
+    const response = await this.send(input, `${VAULT}/next`, "GET");
+    // A server from before start epochs: new vaults start at 1 there.
+    if (response.status === 404) return 1;
+    if (!response.ok) throw await failure(response);
+    const json: unknown = await response.json().catch(() => undefined);
+    const parsed = nextSchema.safeParse(json);
+    if (!parsed.success) {
+      throw new SyncError("The server sent an answer this app does not understand.", "error");
+    }
+    return parsed.data.data.epoch;
   }
 
   async create(input: VaultInput, vault: NewVault): Promise<VaultHeader> {

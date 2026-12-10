@@ -27,6 +27,24 @@ Links to the source code and docs (Settings > About, the CalDAV help) open in th
 - **API docs.** The API serves its OpenAPI document at `/doc` but no Swagger UI page, which would load from a CDN ([openapi.md](./openapi.md)).
 - **CI check.** `pnpm egress` (part of `make lint`, `scripts/check-egress.mjs`) fails when app code names a host outside its short list (this device, placeholders, XML namespaces, the AI provider preset, S3, links to GitHub), or when a manifest adds an analytics, tracking, or crash reporting library.
 
+## Transport Security
+
+Every TLS client that Taskies runs prefers the hybrid post-quantum key exchange X25519MLKEM768 (X25519 with ML-KEM-768), so that traffic recorded today stays safe from decryption by a future quantum computer, as long as the other side offers it too. Each one falls back to X25519, P-256, or P-384 for servers that do not offer it yet.
+
+| Client | Connection |
+| --- | --- |
+| API | Postgres (with `DB_SSL`), S3 storage, the SMTP server (`lettre`) |
+| Local MCP bridge (`taskies-mcp`) | The Taskies server it signed in to |
+| Desktop and Android apps | Every server the person adds (the HTTP plugin's reqwest) |
+
+All of them run on rustls's aws-lc-rs provider with its `prefer-post-quantum` feature; ring has no ML-KEM. The API, the one-shot `migrate` and `seed` binaries, the MCP bridge, and the Tauri apps install that provider as the process default at startup, and the S3, Postgres, and MCP clients also pass it explicitly. Tests start local TLS servers that offer only X25519MLKEM768, or list X25519 first, and check that each client lands on X25519MLKEM768. rsauth's OpenID Connect key fetches move to the same provider with the next rsauth update. Building aws-lc-rs needs a C compiler ([dev.md](./dev.md#prerequisites)).
+
+The other side of each connection decides too. For operators:
+
+- **Inbound HTTPS** to the API and the web app ends at the reverse proxy, not at the API. Configure it to offer X25519MLKEM768: Caddy 2.10 or later does by default, nginx does with OpenSSL 3.5 or later (`ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;`).
+- **Postgres** agrees on the hybrid group only when the server is built with OpenSSL 3.5 or later; older servers fall back to X25519.
+- **S3 and SMTP** use whatever their providers offer; the API offers X25519MLKEM768 first.
+
 ## Adding a Destination
 
 A new outbound host needs a reason a person would agree with: a server they connect themselves. Add it to the list in `scripts/check-egress.mjs` with that reason, and to this page.

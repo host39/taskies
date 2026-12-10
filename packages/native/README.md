@@ -6,6 +6,7 @@ Shared Rust for the Tauri apps ([ADR 005](../../docs/adr/005-cross-platform-stac
 | --- | --- |
 | Store | `src/store.rs`: the web app's `Store` port on SQLite; the web side is `apps/web/src/store/native.ts` |
 | Store commands | `src/commands.rs`: `store_load`, `store_write`, `blob_*`, registered by every shell |
+| TLS | `src/tls.rs`: aws-lc-rs as the process TLS provider, preferring hybrid post-quantum key exchange, installed first by every shell |
 | App setup | `src/lib.rs`: logging, opening the store in the app's data folder, showing the main window |
 
 Platform code stays in its app: the tray, notifications, start on login, and the MCP server in `apps/desktop`; widgets, alarms, and the Android project in `apps/apk`. This package never depends on an app (`make boundaries`).

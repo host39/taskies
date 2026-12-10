@@ -10,6 +10,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Changed
 
+- Every TLS client prefers the hybrid post-quantum key exchange X25519MLKEM768, with X25519, P-256, and P-384 as fallbacks: the API's connections to Postgres, S3 storage, and the SMTP server, the local MCP bridge, and the desktop and Android apps' requests to the servers a person adds ([privacy.md](./docs/privacy.md#transport-security)). They run on rustls's aws-lc-rs provider instead of ring, so building Taskies now needs a C compiler ([dev.md](./docs/dev.md#prerequisites)). Operators: let the reverse proxy offer X25519MLKEM768 for inbound HTTPS (Caddy 2.10 or later, nginx with OpenSSL 3.5 or later), and run Postgres on OpenSSL 3.5 or later to agree on it.
 - New app icons on every platform (web favicon and manifest, Linux, Windows, macOS, Android adaptive and themed icons, iOS), and the logo in the sidebar and sign-in pages, which follows the chosen accent colour.
 - The default accent is now Taskies Rose (`#E8344E`), a cool pink-red of its own; priority colours are tuned to match. The setting keeps its stored name, so existing choices carry over.
 
@@ -22,6 +23,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 - A sync change whose text held the NUL character (U+0000) failed the whole request with a server error, as Postgres cannot store it. The API now rejects that change alone. It also rejects ids with control characters, `updatedAt` times outside 0 to the end of the year 9999 (a time far ahead would win every conflict), and negative `base` values ([sync.md](./docs/sync.md)).
 - `POST /api/mcp` answers an empty batch, or one of more than 20 messages, with a JSON-RPC Invalid Request error instead of running it.
 - Unlocking, changing or turning off the key vault now also refuses an older copy of a vault this device knew (a server rolling back to an earlier set of slots), in the web and desktop apps and in `taskies-mcp`. Before, only syncs checked it.
+- Turning encryption on again, or moving a keyring into a vault, starts the new vault above the epoch of the account's earlier vault (rsauth's `GET /auth/vault/next`), so vault epochs never go back for an account.
 
 ### Removed
 

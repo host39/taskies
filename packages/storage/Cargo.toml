@@ -30,17 +30,30 @@ futures-util = { workspace = true }
 taskies-core = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util"] }
 uuid = { workspace = true, features = ["v4"] }
-# S3: rusty-s3 signs the requests, hyper with rustls (ring) sends them.
+# S3: rusty-s3 signs the requests, hyper with rustls sends them. TLS runs on aws-lc-rs with the
+# hybrid post-quantum key exchange (X25519MLKEM768) first; the client gets an explicit provider,
+# so hyper-rustls needs no provider feature.
 http-body-util = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true, features = ["client", "http1"] }
-hyper-rustls = { workspace = true, optional = true, features = ["http1", "ring", "tls12"] }
+hyper-rustls = { workspace = true, optional = true, features = ["http1", "tls12"] }
 hyper-util = { workspace = true, optional = true, features = ["client-legacy", "http1", "tokio"] }
 jiff = { workspace = true, optional = true }
 rusty-s3 = { workspace = true, optional = true }
-rustls = { workspace = true, optional = true, features = ["ring", "std", "tls12"] }
+rustls = { workspace = true, optional = true, features = [
+  "aws_lc_rs",
+  "prefer-post-quantum",
+  "std",
+  "tls12",
+] }
 tracing = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 webpki-roots = { workspace = true, optional = true }
+
+[dev-dependencies]
+# A local TLS server for the post-quantum key exchange test of the S3 transport.
+rcgen = { workspace = true, features = ["aws_lc_rs"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
+tokio-rustls = { workspace = true }
 
 [lints]
 workspace = true

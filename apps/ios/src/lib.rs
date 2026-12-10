@@ -6,6 +6,8 @@ use taskies_native::commands;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Before any HTTP client: fetches prefer hybrid post-quantum key exchange.
+    taskies_native::tls::install();
     taskies_native::logging();
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
