@@ -26,7 +26,7 @@ beforeAll(async () => {
   await loadTestDomain();
   await loadTestCrypto();
   ring = createKeyring("correct horse battery", 100);
-  const created = createVault("correct horse battery");
+  const created = createVault("correct horse battery", 1);
   vault = { header: { ...created.vault, epoch: 1 }, keys: created.keys };
 });
 

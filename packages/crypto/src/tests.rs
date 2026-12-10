@@ -581,7 +581,7 @@ mod vault {
             VaultKey::new(*created.key.bytes()),
             Kid::parse(&keyring.kid).expect("kid"),
         );
-        let header = keys.create(slots).expect("vault").header();
+        let header = keys.create(slots, 1).expect("vault").header();
         (created, header)
     }
 

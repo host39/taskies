@@ -93,7 +93,7 @@ mod tests {
         let slot = keys
             .recovery(&mut source, &id, "Recovery key", &recovery)
             .expect("slot");
-        let header = keys.create(vec![slot]).expect("vault").header();
+        let header = keys.create(vec![slot], 1).expect("vault").header();
         (keys, recovery, header)
     }
 

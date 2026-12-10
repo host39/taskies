@@ -21,6 +21,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 - A sync change whose text held the NUL character (U+0000) failed the whole request with a server error, as Postgres cannot store it. The API now rejects that change alone. It also rejects ids with control characters, `updatedAt` times outside 0 to the end of the year 9999 (a time far ahead would win every conflict), and negative `base` values ([sync.md](./docs/sync.md)).
 - `POST /api/mcp` answers an empty batch, or one of more than 20 messages, with a JSON-RPC Invalid Request error instead of running it.
 - Unlocking, changing or turning off the key vault now also refuses an older copy of a vault this device knew (a server rolling back to an earlier set of slots), in the web and desktop apps and in `taskies-mcp`. Before, only syncs checked it.
+- Turning encryption on again, or moving a keyring into a vault, starts the new vault above the epoch of the account's earlier vault (rsauth's `GET /auth/vault/next`), so vault epochs never go back for an account.
 
 ### Removed
 

@@ -85,16 +85,18 @@ struct Created {
 }
 
 /// Turns encryption on: a new data key, a vault with a passphrase slot and a recovery key slot
-/// (the `POST /auth/vault` body), the key to cache, and the recovery key to show once.
+/// (the `POST /auth/vault` body) sealed for the start epoch `start`, the key to cache, and the
+/// recovery key to show once.
 #[wasm_bindgen(js_name = createVault)]
-pub fn create_vault(passphrase: &str) -> Result<JsValue, JsValue> {
+pub fn create_vault(passphrase: &str, start: f64) -> Result<JsValue, JsValue> {
+    let start = first(start)?;
     let keys = Keys::generate(&mut system);
     let recovery = RecoveryKey::generate(&mut system);
     let slots = vec![
         passphrase_slot(&keys, &new_id(), passphrase)?,
         recovery_slot(&keys, &new_id(), &recovery)?,
     ];
-    let vault = keys.create(slots).map_err(thrown)?;
+    let vault = keys.create(slots, start).map_err(thrown)?;
     write(&Created {
         vault,
         keys: cached(&keys)?,
@@ -103,9 +105,11 @@ pub fn create_vault(passphrase: &str) -> Result<JsValue, JsValue> {
 }
 
 /// The `POST /auth/vault` body that moves an enabled keyring into a vault: the same key and key
-/// id, the keyring's two wraps as legacy slots. `keys` must open the keyring's seal.
+/// id, the keyring's two wraps as legacy slots, sealed for the start epoch `start`. `keys` must
+/// open the keyring's seal.
 #[wasm_bindgen(js_name = moveKeyring)]
-pub fn move_keyring(keyring: JsValue, held: JsValue) -> Result<JsValue, JsValue> {
+pub fn move_keyring(keyring: JsValue, held: JsValue, start: f64) -> Result<JsValue, JsValue> {
+    let start = first(start)?;
     let keyring: Keyring = read(keyring)?;
     let keys = keys(held)?;
     let cached = cached(&keys)?;
@@ -115,7 +119,17 @@ pub fn move_keyring(keyring: JsValue, held: JsValue) -> Result<JsValue, JsValue>
     let key = taskies_crypto::DataKey::import(&cached.key).map_err(fail)?;
     keyring.verify(&key).map_err(fail)?;
     let slots = slots(&keyring, new_id(), new_id()).map_err(fail)?;
-    write(&keys.create(slots).map_err(thrown)?)
+    write(&keys.create(slots, start).map_err(thrown)?)
+}
+
+/// The start epoch of a new vault, from JavaScript: a whole number from 1.
+fn first(start: f64) -> Result<i64, JsValue> {
+    match epoch(Some(start))? {
+        Some(start) if start >= 1 => Ok(start),
+        _ => Err(JsValue::from_str(
+            "The start epoch must be a whole number from 1.",
+        )),
+    }
 }
 
 #[derive(Serialize)]
