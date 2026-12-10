@@ -1,4 +1,4 @@
-# Taskies for iOS
+# Taskies: iOS
 
 The Tauri 2 app for iOS ([ADR 005](../../docs/adr/005-cross-platform-stack.md)): the same web build in a system web view, with the shared SQLite store from [packages/native](../../packages/native/README.md) and scheduled reminder notifications (iOS keeps 64 pending, so the app hands it at most 50; [docs/reminders.md](../../docs/reminders.md)).
 

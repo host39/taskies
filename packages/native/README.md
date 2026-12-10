@@ -1,4 +1,4 @@
-# Taskies Native
+# Taskies: Native
 
 Shared Rust for the Tauri apps ([ADR 005](../../docs/adr/005-cross-platform-stack.md)): `apps/desktop` (Linux, Windows, macOS), `apps/apk` (Android), and `apps/ios`. Each app is a thin shell that adds its platform's plugins and calls in here.
 
