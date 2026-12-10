@@ -3,6 +3,7 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { createProject } from "@taskies/wasm";
 import { createKeyring } from "@taskies/wasm/crypto";
+import { UnlockDialog } from "@web/components/Accounts/Encryption";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
 import { AppRouter } from "@web/routes";
@@ -10,6 +11,8 @@ import { MemoryStore } from "@web/store/memory";
 import { Sync } from "@web/sync/engine";
 import { SyncContext } from "@web/sync/hooks";
 import { type RunInput, SyncError } from "@web/sync/types";
+import { keySupport } from "@web/sync/webauthn";
+import { FakeKey, fakeBrowser } from "@web/testing/authenticator";
 import { loadTestCrypto, loadTestDomain } from "@web/testing/domain";
 import { WorkspaceContext } from "@web/workspace/hooks";
 import { Workspace } from "@web/workspace/workspace";
@@ -168,6 +171,82 @@ describe("accounts", () => {
     expect(html).toContain("Only one way to unlock");
     expect(html).not.toContain("Spare");
     expect(html).not.toContain('aria-label="Remove Passphrase"');
+  });
+
+  test("security keys are listed, added, and offered at unlock where the browser can", async () => {
+    const store = new MemoryStore();
+    const space = await Workspace.open(store);
+    const key = JSON.stringify({ kid: "k1", key: "secret" });
+    await space.applyRemote({}, { secrets: { put: [{ id: "e2ee:acc-2", secret: key }] } });
+    const passphrase = {
+      id: "s1",
+      kind: "passphrase" as const,
+      scheme: "rsauth/v1",
+      label: "Passphrase",
+      wrap: "w",
+      lastUsedAt: null,
+    };
+    const blue = {
+      ...passphrase,
+      id: "s3",
+      kind: "security_key" as const,
+      label: "Blue key",
+      credentialId: "Y3JlZA",
+      prfSalt: "c2FsdA",
+      rpId: "tasks.example.com",
+    };
+    const engine = await Sync.open(
+      space,
+      store,
+      {
+        taskies: {
+          run: async () => ({
+            state: { cursor: 1, vault: "k1", vaultEpoch: 2 },
+            remote: {},
+            meta: [],
+            done: [],
+            warnings: [],
+            vault: { kid: "k1", epoch: 2, verifier: "v", seal: "s", slots: [passphrase, blue] },
+          }),
+        },
+      },
+      { id: () => "acc-2" }
+    );
+    const account = await engine.addAccount(
+      { kind: "taskies", name: "Key server", url: "https://tasks.example.com", order: 0 },
+      "token"
+    );
+    const unlock = () =>
+      renderToString(
+        <SyncContext.Provider value={engine}>
+          <UnlockDialog open account={account} onClose={() => undefined} />
+        </SyncContext.Provider>
+      );
+
+    // Without WebAuthn: listed and removable, but nothing to add or touch.
+    await keySupport();
+    let html = render("/settings/accounts", true, engine, space);
+    expect(html).toContain("Blue key");
+    expect(html).toContain("Security key · Never used");
+    expect(html).toContain('aria-label="Remove Blue key"');
+    expect(html).not.toContain(">Add security key<");
+    expect(unlock()).not.toContain("Use security key");
+
+    let browser = fakeBrowser(new FakeKey("blue"));
+    try {
+      await keySupport();
+      html = render("/settings/accounts", true, engine, space);
+      expect(html).toContain(">Add security key<");
+      expect(unlock()).toContain("Use security key");
+      // A slot bound to another relying party is not offered here.
+      browser.restore();
+      browser = fakeBrowser(new FakeKey("blue"), { hostname: "other.example.com" });
+      await keySupport();
+      expect(unlock()).not.toContain("Use security key");
+    } finally {
+      browser.restore();
+      await keySupport();
+    }
   });
 
   test("without a sync engine the section offers nothing to add", () => {

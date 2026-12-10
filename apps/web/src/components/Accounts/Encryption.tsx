@@ -1,13 +1,20 @@
 import type { Account } from "@taskies/wasm";
-import type { VaultHeader, VaultSlot, VaultSlotKind } from "@taskies/wasm/crypto";
+import {
+  usableKeys,
+  type VaultHeader,
+  type VaultSlot,
+  type VaultSlotKind,
+} from "@taskies/wasm/crypto";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import type { Prepared } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { keySupport, knownSupport, rpId } from "@web/sync/webauthn";
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import {
+  LuFingerprint,
   LuKeyRound,
   LuLock,
   LuLockOpen,
@@ -33,6 +40,29 @@ const KIND: Record<VaultSlotKind, string> = {
   security_key: "Security key",
 };
 
+/** Whether this device can add and use security keys; false until the check is done. */
+function useKeySupport(): boolean {
+  const [supported, setSupported] = useState(knownSupport);
+  useEffect(() => {
+    let live = true;
+    keySupport().then(
+      (value) => live && setSupported(value),
+      () => undefined
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return supported;
+}
+
+/** The icon of a slot's kind. */
+function SlotIcon({ kind }: { kind: VaultSlotKind }) {
+  if (kind === "passphrase") return <LuKeyRound aria-hidden size={24} />;
+  if (kind === "security_key") return <LuFingerprint aria-hidden size={24} />;
+  return <LuShieldCheck aria-hidden size={24} />;
+}
+
 /** When a slot last unlocked, as a summary. */
 function lastUse(slot: VaultSlot): string {
   const date = slot.lastUsedAt ? new Date(slot.lastUsedAt) : undefined;
@@ -43,8 +73,8 @@ function lastUse(slot: VaultSlot): string {
 /**
  * Settings, Accounts: end-to-end encryption of one Taskies account (`docs/e2ee.md`). Shows
  * whether it is on and whether this device is unlocked, and turns it on or off, changes the
- * passphrase, unlocks, and lists the key vault's ways to unlock (slots) with a new recovery key
- * and removal. Nothing secret is shown after a recovery key step.
+ * passphrase, unlocks (also with a security key), and lists the key vault's ways to unlock
+ * (slots) with a new recovery key, a new security key, and removal. Nothing secret is shown after a recovery key step.
  */
 export function Encryption({ account }: { account: Account }) {
   const sync = useSync();
@@ -283,13 +313,15 @@ function Saved({ checked, onChange }: { checked: boolean; onChange: (checked: bo
 
 /**
  * The key vault's slots (`docs/e2ee.md`, "Vault Client Rules"): each way to unlock with its kind
- * and last use, a new recovery key, removing a recovery key (never the last slot), and a warning
- * while only one is left.
+ * and last use, a new recovery key, a new security key, removing a recovery key or security key
+ * (never the last slot), and a warning while only one is left.
  */
 function Slots({ account, header }: { account: Account; header: VaultHeader }) {
   const sync = useSync();
   const { run } = useUi();
+  const keys = useKeySupport();
   const [making, setMaking] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<VaultSlot | null>(null);
   const last = header.slots.length <= 1;
   const remove = async () => {
@@ -305,17 +337,11 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
         return (
           <PrefItem
             key={slot.id}
-            icon={
-              slot.kind === "passphrase" ? (
-                <LuKeyRound aria-hidden size={24} />
-              ) : (
-                <LuShieldCheck aria-hidden size={24} />
-              )
-            }
+            icon={<SlotIcon kind={slot.kind} />}
             title={<span className="block truncate">{name}</span>}
             summary={`${KIND[slot.kind]} · ${lastUse(slot)}`}
             end={
-              slot.kind === "recovery_key" &&
+              slot.kind !== "passphrase" &&
               !last && (
                 <button
                   type="button"
@@ -345,6 +371,15 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
         title="Make a new recovery key"
         onClick={() => setMaking(true)}
       />
+      {keys && (
+        <PrefButton
+          icon={<LuFingerprint aria-hidden size={24} />}
+          tone="accent"
+          title="Add security key"
+          onClick={() => setAdding(true)}
+        />
+      )}
+      <KeyDialog open={adding} account={account} onClose={() => setAdding(false)} />
       <RecoveryDialog
         open={making}
         account={account}
@@ -353,7 +388,7 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
       />
       <ConfirmDialog
         open={removing !== null}
-        title="Remove recovery key?"
+        title={removing?.kind === "security_key" ? "Remove security key?" : "Remove recovery key?"}
         confirm="Remove"
         onConfirm={() => void remove()}
         onCancel={() => setRemoving(null)}
@@ -361,6 +396,78 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
         It stops unlocking this account on new devices.
       </ConfirmDialog>
     </>
+  );
+}
+
+/** Adds a security key or passkey: a label, then the browser's prompts (two touches). */
+function KeyDialog({
+  open,
+  account,
+  onClose,
+}: {
+  open: boolean;
+  account: Account;
+  onClose: () => void;
+}) {
+  const sync = useSync();
+  const [label, setLabel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const id = useId();
+
+  const reset = () => {
+    setLabel("");
+    setProblem(null);
+    onClose();
+  };
+
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!sync) return;
+    setBusy(true);
+    try {
+      await sync.addKey(account.id, label);
+      reset();
+    } catch (error) {
+      setProblem(message(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Frame open={open} label="Add security key" onClose={busy ? () => undefined : reset}>
+      <form onSubmit={add} className="space-y-3">
+        <p className="text-sm text-muted">
+          A security key or passkey with PIN or fingerprint unlocks this account in this browser.
+          Touch it twice when asked.
+        </p>
+        <div>
+          <label htmlFor={id} className="field-label">
+            Name
+          </label>
+          <input
+            id={id}
+            className="text-field"
+            maxLength={64}
+            autoComplete="off"
+            placeholder="Blue key"
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+            data-autofocus
+          />
+        </div>
+        <Problem text={problem} />
+        <div className="sheet-actions pt-1">
+          <button type="button" className="secondary-button" onClick={reset} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" className="primary-button" disabled={busy}>
+            {busy ? "Touch your key..." : "Add key"}
+          </button>
+        </div>
+      </form>
+    </Frame>
   );
 }
 
@@ -713,6 +820,9 @@ export function UnlockDialog({
   onClose: () => void;
 }) {
   const sync = useSync();
+  const supported = useKeySupport();
+  const header = sync?.vault(account.id);
+  const keys = supported && header !== undefined && usableKeys(header, rpId()).length > 0;
   const [recovering, setRecovering] = useState(false);
   const [secret, setSecret] = useState("");
   const [value, setValue] = useState("");
@@ -747,9 +857,33 @@ export function UnlockDialog({
     }
   };
 
+  const touch = async () => {
+    if (!sync) return;
+    setBusy(true);
+    try {
+      await sync.unlockKey(account.id);
+      finish();
+    } catch (error) {
+      setProblem(message(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <Frame open={open} label={`Unlock ${account.name}`} onClose={finish}>
       <form onSubmit={submit} className="space-y-3">
+        {keys && !recovering && (
+          <button
+            type="button"
+            className="pref-button"
+            disabled={busy}
+            onClick={() => void touch()}
+          >
+            <LuFingerprint aria-hidden size={24} />
+            Use security key
+          </button>
+        )}
         <p className="text-sm text-muted">
           {recovering
             ? "Enter the recovery key you saved when you turned encryption on, then choose a new passphrase."

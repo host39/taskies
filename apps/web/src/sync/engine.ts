@@ -18,16 +18,22 @@ import {
   createVault,
   disableKeyring,
   disableVault,
+  evaluationOptions,
+  isRpId,
   isVaultError,
   keyringOff,
   loadCrypto,
   type NewVault,
+  readCreated,
   recoverKeyring,
   rewrapKeyring,
+  securityKeyOptions,
   type Unlocked,
   unlockKeyring,
+  unlockOptions,
   unlockPassphrase,
   unlockRecovery,
+  unlockSecurityKey,
   type VaultEdit,
   type VaultHeader,
   type VaultKeys,
@@ -71,6 +77,7 @@ import {
   type VaultInput,
 } from "@web/sync/types";
 import { refused } from "@web/sync/vault";
+import { createKey, getKey, rpId } from "@web/sync/webauthn";
 import type { Workspace } from "@web/workspace/workspace";
 
 /** Wait after the last local write before a run. */
@@ -123,6 +130,18 @@ const LAST_SLOT = "The last way to unlock cannot be removed.";
 const NO_VAULT =
   "This account's keys are not in its key vault yet. Sign in to this account again, then sync.";
 const MOVED = "This account's encryption keys changed on the server. Try again.";
+const NO_PRF = "This key can't unlock encryption. Try another key or a passkey.";
+
+/** A failed security key step as a message for the user. */
+function keyProblem(error: unknown): Error {
+  if (isVaultError(error, "NoPrf")) return new Error(NO_PRF);
+  if (isVaultError(error, "MissingSlot")) {
+    return new Error("That key is not set up for this account here.");
+  }
+  if (isVaultError(error, "WrongSecret"))
+    return new Error("That key does not unlock this account.");
+  return error instanceof Error ? error : new Error(String(error));
+}
 
 /** The state without the vault's fields, once the vault is gone. */
 function vaultless(state: TaskiesState): TaskiesState {
@@ -1085,6 +1104,76 @@ export class Sync {
       { ...state, vault: current.kid, vaultEpoch: current.epoch },
       opened.keys
     );
+  }
+
+  /**
+   * Unlocks the account on this device with a security key or passkey (`docs/e2ee.md`, "Security
+   * Keys"): one touch of any key that holds a slot for this page's relying party, then syncs.
+   */
+  async unlockKey(id: string): Promise<void> {
+    await this.idle(id);
+    const account = this.taskies(id);
+    const state = readState(account.state);
+    await loadCrypto();
+    const header = await this.readVault(account);
+    if (!header) throw new Error("Unlock with the passphrase: this account has no key vault yet.");
+    let opened: Unlocked;
+    try {
+      const asserted = await getKey(unlockOptions(header, rpId()));
+      opened = unlockSecurityKey(header, asserted, seenEpoch(account, header));
+    } catch (error) {
+      throw keyProblem(error);
+    }
+    await this.markUsed(account, opened.slot);
+    await this.saveKeyring(
+      account,
+      { ...state, vault: header.kid, vaultEpoch: header.epoch },
+      opened.keys
+    );
+  }
+
+  /**
+   * Adds a security key or passkey as a way to unlock: the browser makes a vault-only credential
+   * for this page's relying party, a second touch evaluates it again, and the slot is sent only
+   * once that output opens it (some keys give another output after creation).
+   */
+  async addKey(id: string, label: string): Promise<void> {
+    await this.idle(id);
+    const { account, state, key } = this.unlocked(id);
+    await loadCrypto();
+    const header = await this.ownVault(account);
+    const rp = rpId();
+    if (!isRpId(rp)) throw new Error("Security keys need this app on a domain name, not an IP.");
+    const { options, salt } = securityKeyOptions(header, {
+      rpId: rp,
+      rpName: "Taskies",
+      // Stable per vault and on every device; only its hash reaches the key.
+      account: header.kid,
+      name: account.name,
+      display: `${account.name} encryption`,
+    });
+    const created = await createKey(options);
+    let result: { header: VaultHeader };
+    try {
+      const made = readCreated(created);
+      const asserted = await getKey(evaluationOptions(rp, made.credentialId, salt));
+      const securityKey = {
+        label: label.trim() || "Security key",
+        rpId: rp,
+        salt,
+        created,
+        asserted,
+      };
+      result = await this.changeKeys(account, header, key, { securityKey });
+    } catch (error) {
+      if (isVaultError(error, "WrongSecret")) {
+        throw new Error(
+          "The key answered differently the second time. Try again or use another key."
+        );
+      }
+      throw keyProblem(error);
+    }
+    await this.saveKeyring(account, this.changed(state, result.header), undefined);
   }
 
   /**

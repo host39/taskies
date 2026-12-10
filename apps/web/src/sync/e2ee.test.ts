@@ -2,7 +2,7 @@
 // that follows the sync rules of `docs/sync.md`, and the key vault and keyring rules of
 // `docs/e2ee.md`.
 
-import { beforeAll, describe, expect, test } from "@rstest/core";
+import { afterEach, beforeAll, describe, expect, test } from "@rstest/core";
 import { createProject } from "@taskies/wasm";
 import {
   type CreatedKeyring,
@@ -20,6 +20,7 @@ import {
 import { MemoryStore } from "@web/store/memory";
 import { keyId, Sync } from "@web/sync/engine";
 import { readState, TaskiesAdapter } from "@web/sync/taskies";
+import { type FakeBrowser, FakeKey, fakeBrowser } from "@web/testing/authenticator";
 import { loadTestCrypto, loadTestDomain } from "@web/testing/domain";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -814,6 +815,125 @@ describe("key vault", () => {
     server.conflict = false;
     await laptop.sync.changePassphrase(laptop.id, "a brand new passphrase");
     expect(server.vault?.epoch).toBe(2);
+  });
+});
+
+describe("security keys", () => {
+  let browser: FakeBrowser | undefined;
+  afterEach(() => browser?.restore());
+
+  /** Every request body the server got, as text: none may hold a PRF output. */
+  function bodies(server: Server): string {
+    return JSON.stringify(server.vault);
+  }
+
+  test("a key added on one device unlocks another with one touch", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await laptop.workspace.addTask({ title: "Under lock and key", projectId: "shared" });
+    await enable(laptop);
+    const blue = new FakeKey("blue");
+    browser = fakeBrowser(blue);
+    await laptop.sync.addKey(laptop.id, "  Blue key ");
+    const slot = server.vault?.slots.find((entry) => entry.kind === "security_key");
+    expect(slot).toMatchObject({ label: "Blue key", rpId: "tasks.example.com" });
+    expect(slot?.credentialId).toBe(blue.id);
+    // A creation and a confirming assertion; the output never reached the server.
+    expect(browser.calls.map((call) => call.kind)).toEqual(["create", "get"]);
+    expect(bodies(server)).not.toContain(blue.output(slot?.prfSalt ?? ""));
+    expect(status(laptop)).toBe("synced");
+
+    const phone = await device(server);
+    expect(status(phone)).toBe("locked");
+    // The locked device knows the vault's slots, for the unlock screen.
+    expect(phone.sync.vault(phone.id)?.slots.some((entry) => entry.kind === "security_key")).toBe(
+      true
+    );
+    await phone.sync.unlockKey(phone.id);
+    expect(status(phone)).toBe("synced");
+    expect(titles(phone)).toContain("Under lock and key");
+    expect(server.vault?.slots.find((entry) => entry.id === slot?.id)?.lastUsedAt).toBeTruthy();
+  });
+
+  test("browsers without the JSON helpers get binary options", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    browser = fakeBrowser(new FakeKey("green"), { parse: false });
+    await laptop.sync.addKey(laptop.id, "Green");
+    const phone = await device(server);
+    await phone.sync.unlockKey(phone.id);
+    expect(status(phone)).toBe("synced");
+    expect(browser.calls.at(-1)?.options.extensions?.prf?.evalByCredential).toBeDefined();
+  });
+
+  test("the wrong key does not unlock", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    const blue = new FakeKey("blue");
+    browser = fakeBrowser(blue);
+    await laptop.sync.addKey(laptop.id, "Blue");
+    const phone = await device(server);
+    browser.key = new FakeKey("red");
+    await expect(phone.sync.unlockKey(phone.id)).rejects.toThrow(
+      "That key is not set up for this account here."
+    );
+    // The same credential id with another secret (a different key claiming it).
+    const forged = new FakeKey("forged");
+    Object.defineProperty(forged, "id", { value: blue.id });
+    browser.key = forged;
+    await expect(phone.sync.unlockKey(phone.id)).rejects.toThrow(
+      "That key does not unlock this account."
+    );
+    expect(status(phone)).toBe("locked");
+  });
+
+  test("a key without PRF is refused and nothing is saved", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    browser = fakeBrowser(new FakeKey("plain", false));
+    await expect(laptop.sync.addKey(laptop.id, "Plain")).rejects.toThrow(
+      "This key can't unlock encryption. Try another key or a passkey."
+    );
+    // Refused after the first touch, before a second one.
+    expect(browser.calls.map((call) => call.kind)).toEqual(["create"]);
+    expect(server.vault?.slots.map((slot) => slot.kind).sort()).toEqual([
+      "passphrase",
+      "recovery_key",
+    ]);
+  });
+
+  test("a cancelled prompt says so and changes nothing", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    browser = fakeBrowser(new FakeKey("blue"));
+    browser.fail = "NotAllowedError";
+    await expect(laptop.sync.addKey(laptop.id, "Blue")).rejects.toThrow("Cancelled");
+    expect(server.vault?.epoch).toBe(1);
+    browser.fail = undefined;
+    await laptop.sync.addKey(laptop.id, "Blue");
+    const phone = await device(server);
+    browser.fail = "NotAllowedError";
+    await expect(phone.sync.unlockKey(phone.id)).rejects.toThrow("Cancelled");
+    expect(status(phone)).toBe("locked");
+  });
+
+  test("a key can be removed like any other way to unlock", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    browser = fakeBrowser(new FakeKey("blue"));
+    await laptop.sync.addKey(laptop.id, "Blue");
+    const slot = server.vault?.slots.find((entry) => entry.kind === "security_key");
+    await laptop.sync.removeSlot(laptop.id, slot?.id ?? "");
+    expect(server.vault?.slots.some((entry) => entry.kind === "security_key")).toBe(false);
+    const phone = await device(server);
+    await expect(phone.sync.unlockKey(phone.id)).rejects.toThrow(
+      "That key is not set up for this account here."
+    );
   });
 });
 

@@ -46,7 +46,7 @@ The passphrase must have at least 12 characters. It protects the DEK against off
 
 ## Key Vault
 
-The keys live in the account's key vault in rsauth (`/api/auth/vault`, [rsauth ADR-007](https://github.com/host39/rsauth/blob/main/docs/adr/007-e2ee-vault.md)), through rsauth's client library (`rsauth::vault`, bound in `@taskies/wasm/crypto`). The vault holds the DEK wrapped once per **slot**, and any one slot unlocks: one passphrase, any number of recovery keys (up to 10), and later security keys (rsauth #10). It also holds a seal (an HMAC with the DEK over the whole vault), an `epoch` that grows with every change, and a verifier of a proof of key possession that the server checks before it accepts any change, rotation or removal, so a stolen session alone cannot change or turn off the vault. Records and files keep the formats below, with the same DEK and `kid`.
+The keys live in the account's key vault in rsauth (`/api/auth/vault`, [rsauth ADR-007](https://github.com/host39/rsauth/blob/main/docs/adr/007-e2ee-vault.md)), through rsauth's client library (`rsauth::vault`, bound in `@taskies/wasm/crypto`). The vault holds the DEK wrapped once per **slot**, and any one slot unlocks: one passphrase, any number of recovery keys (up to 10), and up to 10 security keys or passkeys (see [Security Keys](#security-keys)). It also holds a seal (an HMAC with the DEK over the whole vault), an `epoch` that grows with every change, and a verifier of a proof of key possession that the server checks before it accepts any change, rotation or removal, so a stolen session alone cannot change or turn off the vault. Records and files keep the formats below, with the same DEK and `kid`.
 
 ### Moving From the Keyring
 
@@ -66,9 +66,20 @@ Accounts that turned encryption on before the vault keep their DEK and `kid`; no
 - While the account has a vault, a pulled keyring's `seq` only becomes the `base` of the next keyring push (`keyringBase`); the window of plaintext records a device still accepts (below `keyringSeq`) does not move. A device without the key still refuses a vault whose epoch is below the one it stored.
 - **Turning on**: as in [Switching Rules](#switching-rules), with `createVault` instead of a keyring: the device creates the vault (`POST /api/auth/vault`), stores the DEK, and rewrites every record. `REAUTH_REQUIRED` asks the user to sign in again first.
 - **Turning off**: the device keeps the keyring saying off for its `kid` (`keyringOff`) in `state` (`off`), removes the vault (`POST /api/auth/vault/disable`, with the proof), pushes that keyring, and rewrites every record in plaintext. If the answer to the removal is lost, the next sync finds no vault and finishes turning off from `off`.
-- **Changing the passphrase**, **a new recovery key**, **removing a slot**: `changeVault` and `PATCH /api/auth/vault`. The last slot cannot be removed. A conflict (`VAULT_CONFLICT`, another device changed the vault) reads the vault again and asks the user to retry.
+- **Changing the passphrase**, **a new recovery key**, **a new security key**, **removing a slot**: `changeVault` and `PATCH /api/auth/vault`. The last slot cannot be removed. A conflict (`VAULT_CONFLICT`, another device changed the vault) reads the vault again and asks the user to retry.
 - **Recovery**: "Use recovery key" opens a recovery slot and then sets a new passphrase.
-- The settings page lists every slot with its label, kind and last use, offers "Make a new recovery key" and removing a recovery key, and warns while only one slot is left.
+- The settings page lists every slot with its label, kind and last use, offers "Make a new recovery key", "Add security key" (where the browser can), and removing a recovery key or security key, and warns while only one slot is left.
+
+### Security Keys
+
+A hardware security key or a passkey unlocks the vault through the WebAuthn PRF extension (CTAP2 `hmac-secret` underneath; [rsauth ADR-012](https://github.com/host39/rsauth/blob/main/docs/adr/012-vault-security-keys.md)). The key returns a 32-byte secret for the slot's salt, and the slot wraps the DEK under a key derived from it. `rsauth::vault::prf` builds every option and reads every credential (`securityKeyOptions`, `evaluationOptions`, `unlockOptions`, `readCreated`, `unlockSecurityKey` in `@taskies/wasm/crypto`); `apps/web/src/sync/webauthn.ts` only calls `navigator.credentials`.
+
+- **Relying party id: the page's hostname** (`location.hostname`). A browser lets a page use only credentials of its own site, and vault keys are never verified by a server, so they need neither the server's `AUTH_WEBAUTHN_RP_ID` nor its sign-in settings. Each slot stores its `rpId`, sealed with the vault: a page offers only slots bound to its hostname (or bound to none, from older clients), and a server cannot move a slot to another one unnoticed. The same key used from two hostnames of a server is two credentials and two slots. A page on an IP address cannot use keys (WebAuthn needs a domain name or `localhost`).
+- **Adding** (unlocked, in Settings): a name, then two touches. The first makes a vault-only credential (user verification required, so a lost key needs its PIN or fingerprint too; the user handle is a hash of the vault's `kid`, never a sign-in passkey's), asking for PRF on a new random salt; a key without PRF is refused at once (`NoPrf`: "This key can't unlock encryption. Try another key or a passkey."). The second evaluates the salt again, and the slot is sent (`changeVault`, `PATCH /api/auth/vault`) only after that output opens it, since some authenticators give another output after creation. A platform that gives no output at creation wraps with the second touch's output.
+- **Unlocking**: "Use security key" on the unlock screen, shown when the vault has a slot for this hostname. One touch of any such key opens its slot (`unlockOptions` names every credential with its own salt), with the same seal and rollback checks as a passphrase; the slot's last use is recorded.
+- **Removing**: like a recovery key, from the slot list; the last slot stays.
+- **The output never leaves the device.** The vault's routes take only the wrapped slot; no credential is sent anywhere (`withoutPrf` strips one if a later flow must post it), nothing logs one, and the DEK it opens is cached as after a passphrase unlock.
+- **Where it is offered**: browsers with WebAuthn, unless `PublicKeyCredential.getClientCapabilities()` reports no `extension:prf`; a browser that cannot tell is tried, and a key without PRF is refused then. The Tauri apps (WebKitGTK on Linux, the Android web view) hide it: their web views lack WebAuthn. Native PRF (CTAP2 over HID on the desktop, Android Credential Manager) is a later step. `taskies-mcp` does not use security key slots.
 
 ## Formats
 
@@ -178,6 +189,7 @@ A rewrite takes as many sync requests as there are records divided by 500, plus 
 | Lost | Result |
 | --- | --- |
 | Passphrase | Unlock with the recovery key and set a new passphrase |
+| A security key | Remove its slot from another unlocked device; the passphrase and recovery key keep working |
 | Recovery key | Nothing, while the passphrase is known; turning E2EE off and on makes a new one |
 | Both | The data on the server cannot be decrypted by anyone. Devices that are still unlocked keep their plaintext copy: turn E2EE off there (or export a backup) |
 | The device's cached key | Unlock again with the passphrase |
@@ -194,6 +206,7 @@ A rewrite takes as many sync requests as there are records divided by 500, plus 
 - **Devices without the key.** A device that has never held the vault's key cannot tell a hidden vault from encryption turned off, as with the keyring (trust on first use).
 - **Vault read outside the sync transaction.** The server reads the vault before each sync request's transaction, so a push that races the creation of a vault can still store plaintext; the device that turns encryption on rewrites every record afterwards.
 - **The proof of key possession does not change** while the key stays the same (rsauth ADR-007): anyone who copies one change or removal request can replay its proof. The apps never log these bodies; turning encryption off and on again makes a new key.
+- **Security keys and the served code.** The web app comes from the server, so a server that turns hostile could ship code that reads a key's PRF output. The rules above protect against a curious or compromised API and its logs, not against the origin that serves the app (rsauth ADR-012).
 - **No key rotation without a rewrite.** Turning E2EE off and on again is the way to get a new DEK.
 
 ## Code Map
@@ -205,5 +218,6 @@ A rewrite takes as many sync requests as there are records divided by 500, plus 
 | `packages/core` (`domains/sync`) | Structural checks of keyrings and envelopes, the keyring rule of each sync request, the MCP refusal |
 | `apps/web/src/sync/vault.ts` | The vault routes (`GET`, `POST`, `PATCH /api/auth/vault`, `POST /api/auth/vault/disable`, a slot's last use) and their error codes |
 | `apps/web/src/sync/taskies.ts` | Each run: read and check the vault, the trust-after-vault rule, encrypt on push, decrypt on pull, lock, rewrite, move the keyring (`moveKeyring`), delete it after a change of secrets |
-| `apps/web/src/sync/engine.ts` | Enable (`createVault`), disable (`disableVault`, `keyringOff`), change passphrase, new recovery key, remove a slot (`changeVault`), unlock and recover (`unlockPassphrase`, `unlockRecovery`, rewrapping legacy slots); the keyring functions for accounts without a vault |
+| `apps/web/src/sync/engine.ts` | Enable (`createVault`), disable (`disableVault`, `keyringOff`), change passphrase, new recovery key, remove a slot (`changeVault`), unlock and recover (`unlockPassphrase`, `unlockRecovery`, rewrapping legacy slots), add and unlock with a security key (`addKey`, `unlockKey`); the keyring functions for accounts without a vault |
+| `apps/web/src/sync/webauthn.ts` | The browser's WebAuthn calls for security keys, the relying party id, and whether this device offers keys |
 | `apps/web/src/components/Accounts` | The "End-to-end encryption" section, its slot list and its dialogs |

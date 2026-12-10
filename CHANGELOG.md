@@ -7,9 +7,11 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 ### Added
 
 - The Taskies brand kit ([docs/brand](./docs/brand/README.md)): a new logo (a short list whose first item is done, with square bullets), the wordmark, colour, type, spacing and component guide, and a downloadable `taskies-brand-kit.zip`. `node scripts/brand/build.mjs` draws every logo file and app icon from one geometry.
+- Security keys and passkeys unlock end-to-end encryption in the browser ([e2ee.md](./docs/e2ee.md#security-keys)): "Add security key" in an account's encryption settings, and "Use security key" on the unlock screen. Keys use the WebAuthn PRF extension, are bound to the page's hostname, and are confirmed with a second touch before they are saved; keys without PRF are refused. The secret a key returns never leaves the device. The desktop and Android apps do not offer it yet: their web views lack WebAuthn.
 
 ### Changed
 
+- rsauth is pinned to `4b24ec4` (vault security keys, ADR-012; OPAQUE password authentication, off by default). Vault security key slots carry a sealed relying party id (`rpId`).
 - Every TLS client prefers the hybrid post-quantum key exchange X25519MLKEM768, with X25519, P-256, and P-384 as fallbacks: the API's connections to Postgres, S3 storage, and the SMTP server, the local MCP bridge, and the desktop and Android apps' requests to the servers a person adds ([privacy.md](./docs/privacy.md#transport-security)). They run on rustls's aws-lc-rs provider instead of ring, so building Taskies now needs a C compiler ([dev.md](./docs/dev.md#prerequisites)). Operators: let the reverse proxy offer X25519MLKEM768 for inbound HTTPS (Caddy 2.10 or later, nginx with OpenSSL 3.5 or later), and run Postgres on OpenSSL 3.5 or later to agree on it.
 - New app icons on every platform (web favicon and manifest, Linux, Windows, macOS, Android adaptive and themed icons, iOS), and the logo in the sidebar and sign-in pages, which follows the chosen accent colour.
 - The default accent is now Taskies Rose (`#E8344E`), a cool pink-red of its own; priority colours are tuned to match. The setting keeps its stored name, so existing choices carry over.
@@ -26,6 +28,10 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 ### Removed
 
 - The API's Swagger UI page (`/ui`), which loaded its assets from a CDN. The OpenAPI document stays at `/doc`.
+
+### Upgrade Notes
+
+- Run the migrations (`make migrate`, or the `migrate` binary) before starting the new API. rsauth adds `20261213120000_add_vault_rp_ids` (a nullable column, expand only). Do not roll the API back below this release once someone has added a security key: an older server drops the slot's `rpId`, and every device then reports the vault as changed. Update every app before adding security keys: older apps report such a vault as changed and stop syncing (fail closed).
 
 ## [0.1.0-alpha.1] - 2026-12-05
 
