@@ -227,8 +227,10 @@ describe("accounts", () => {
     await keySupport();
     let html = render("/settings/accounts", true, engine, space);
     expect(html).toContain("Blue key");
-    expect(html).toContain("Security key · Never used");
+    expect(html).toMatch(/Security key( for tasks\.example\.com)? · Never used/);
     expect(html).toContain('aria-label="Remove Blue key"');
+    // Any slot can go while another remains, the passphrase too.
+    expect(html).toContain('aria-label="Remove Passphrase"');
     expect(html).not.toContain(">Add security key<");
     expect(unlock()).not.toContain("Use security key");
 
@@ -237,12 +239,15 @@ describe("accounts", () => {
       await keySupport();
       html = render("/settings/accounts", true, engine, space);
       expect(html).toContain(">Add security key<");
+      expect(html).toContain("Security key · Never used");
       expect(unlock()).toContain("Use security key");
       // A slot bound to another relying party is not offered here.
       browser.restore();
       browser = fakeBrowser(new FakeKey("blue"), { hostname: "other.example.com" });
       await keySupport();
       expect(unlock()).not.toContain("Use security key");
+      html = render("/settings/accounts", true, engine, space);
+      expect(html).toContain("Security key for tasks.example.com · Never used");
     } finally {
       browser.restore();
       await keySupport();
