@@ -41,7 +41,7 @@ Snooze waits 15 minutes. While a snooze is ahead, the task's other alarms are qu
 | Where | How |
 | --- | --- |
 | Browser | The Notification API while a Taskies tab is open. Allow notifications in Settings. Clicking a notification opens the task; browsers show no buttons without a service worker |
-| Linux desktop app | Notifications from the app (`apps/native/src-tauri/src/notify.rs`), also while the window is hidden in the tray, with Open, Complete, and Snooze 15 min |
+| Linux desktop app | Notifications from the app (`apps/desktop/src/notify.rs`), also while the window is hidden in the tray, with Open, Complete, and Snooze 15 min |
 | macOS and Windows apps | The title and text, without buttons |
 | Android | Scheduled with the system ahead of time (`Alarms.kt`): the coming week, refreshed when tasks change or the app comes to the front. Exact alarms; Once on the Reminders channel, the other modes on the Alarms channel with the lock screen alarm. Complete and Snooze buttons |
 | iOS | Scheduled with the system ahead of time: the coming week, at most 50 notifications, refreshed when tasks change or the app comes to the front. Complete and Snooze buttons |

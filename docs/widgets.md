@@ -1,6 +1,6 @@
 # Home Screen Widgets
 
-Issue #9. The Android app has two home screen widgets: a task list and a one-cell quick add button. They are Jetpack Glance widgets in the Android project (`apps/native/src-tauri/gen/android`), fed by the web app that runs inside the Tauri app.
+Issue #9. The Android app has two home screen widgets: a task list and a one-cell quick add button. They are Jetpack Glance widgets in the Android project (`apps/apk/gen/android`), fed by the web app that runs inside the Tauri app.
 
 ## Design
 
@@ -56,8 +56,8 @@ The widgets follow the system's light or dark mode through `GlanceTheme`, with d
 | --- | --- |
 | `apps/web/src/widgets/snapshot.ts` | The lists, computed with the view functions; unit-tested |
 | `apps/web/src/widgets/android.ts` | Publishing, the completion queue, and the launch route, started from `index.tsx` on Android only |
-| `apps/native/src-tauri/src/widgets.rs` | The `widgets` Tauri plugin, Android only: registers the Kotlin class |
-| `apps/native/src-tauri/build.rs` | The plugin's command permissions (`widgets:default`, granted in `capabilities/mobile.json`) |
+| `apps/apk/src/widgets.rs` | The `widgets` Tauri plugin, Android only: registers the Kotlin class |
+| `apps/apk/build.rs` | The plugin's command permissions (`widgets:default`, granted in `capabilities/mobile.json`) |
 | `gen/android/.../WidgetPlugin.kt` | The commands `publish`, `pending`, and `launch` |
 | `gen/android/.../WidgetData.kt` | The shared files, the launch route, the per-widget list choice, and redrawing |
 | `gen/android/.../TaskListWidget.kt` | The task list widget, its receiver, and the tick action |

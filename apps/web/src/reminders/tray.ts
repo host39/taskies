@@ -1,4 +1,4 @@
-// The desktop tray (`apps/native/src-tauri/src/tray.rs`): the running timer next to the icon,
+// The desktop tray (`apps/desktop/src/tray.rs`): the running timer next to the icon,
 // and the tray's Stop timer.
 
 import { entryDuration } from "@taskies/wasm";

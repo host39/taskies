@@ -15,7 +15,7 @@ Run these yourself from the repo root to verify work:
 | `make contracts` | Regenerates `packages/contracts/ts/generated/` and `packages/wasm/ts/generated/` after contract or domain type changes |
 | `make wasm` | Rebuilds the domain to WebAssembly (`packages/wasm/pkg`); `make test` and `make type-check` run it first |
 | `make tools` | Installs the wasm32 target and the `wasm-bindgen` CLI matching the pinned crate |
-| `make native-check` | rustfmt, Clippy, tests of the Tauri app (needs WebKitGTK; `apps/native/README.md`) |
+| `make native-check` | rustfmt, Clippy, tests of the Tauri apps and `packages/native` (needs WebKitGTK; `apps/desktop/README.md`) |
 | `make native` | Builds the Linux `.deb` and AppImage |
 | `make check` | format + lint + type-check + test + boundaries |
 | `make test-db` | Tests marked `#[ignore]` that need Postgres |
@@ -41,8 +41,11 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 | --- | --- |
 | `apps/api` | axum HTTP adapter: composition root (`helpers/bootstrap.rs`), OpenAPI routes, `server` and `lambda` binaries |
 | `apps/mcp` | `taskies-mcp`: local MCP server for AI clients; unlocks the rsauth vault on the device and runs `taskies-tools` on decrypted records (`docs/mcp.md`, Local Bridge) |
-| `apps/native` | Tauri 2 apps (Linux first, `apps/native/README.md`): the web build in a web view, SQLite store, tray; its own Cargo workspace, checked with `make native-check` |
+| `apps/desktop` | Tauri 2 shell for Linux, Windows, macOS (`apps/desktop/README.md`): the web build in a web view, tray, autostart, notifications, local MCP server |
+| `apps/apk` | Tauri 2 shell for Android (`apps/apk/README.md`): widgets, alarms, the Android project in `gen/android` |
+| `apps/ios` | Tauri 2 shell for iOS (`apps/ios/README.md`): builds only on macOS; CI checks that it compiles |
 | `apps/web` | Rsbuild + React Router SPA: the Taskies UI for the browser and every Tauri app |
+| `packages/native` | Shared Rust for the Tauri shells (`packages/native/README.md`): SQLite store, store commands, app setup; root of the shells' own Cargo workspace, checked with `make native-check` |
 | `packages/domain` | Shared task rules (`Task`, `Project`, commands, later recurrence, filters, defaults): pure Rust, no IO, builds for wasm32 |
 | `packages/wasm` | wasm-bindgen bindings to the domain + `@taskies/wasm` (typed wrapper in `ts/index.ts`, generated types in `ts/generated/`) |
 | `packages/backup` | Backup format (`docs/backup.md`): ZIP + readable JSON, age encryption, import planning; bytes in, bytes out, builds for wasm32 |

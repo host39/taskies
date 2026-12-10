@@ -3909,23 +3909,57 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
-name = "taskies-native"
+name = "taskies-apk"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "taskies-native",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-http",
+ "tauri-plugin-notification",
+ "tracing",
+]
+
+[[package]]
+name = "taskies-desktop"
 version = "0.1.0-alpha.1"
 dependencies = [
  "dirs 7.0.0",
  "getrandom 0.4.3",
  "notify-rust",
- "rusqlite",
  "serde",
  "serde_json",
+ "taskies-native",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
  "tauri-plugin-http",
- "tauri-plugin-notification",
  "tauri-plugin-single-instance",
- "thiserror 2.0.21",
  "tiny_http",
+ "tracing",
+]
+
+[[package]]
+name = "taskies-ios"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "taskies-native",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-http",
+ "tauri-plugin-notification",
+ "tracing",
+]
+
+[[package]]
+name = "taskies-native"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tauri",
+ "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
 ]

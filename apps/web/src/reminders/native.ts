@@ -1,4 +1,4 @@
-// Notifications in the Tauri apps: the app shows them (`apps/native/src-tauri/src/notify.rs`),
+// Notifications in the Tauri apps: the app shows them (`apps/desktop/src/notify.rs`),
 // also while the window is hidden, and sends back what the person pressed.
 
 import type { Action, Notifier, Ring } from "@web/reminders/reminders";

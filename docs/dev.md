@@ -67,7 +67,9 @@ After `make update` or `make update-latest`, run `make check` to catch breaking 
 | Path | Package | Responsibility |
 | --- | --- | --- |
 | `apps/api` | `taskies-api` | axum HTTP adapter; composition root, OpenAPI routes, server and Lambda entrypoints |
-| `apps/native` | `@taskies/native` | Tauri 2 desktop app (Linux `.deb` and AppImage; mobile later): the web UI with a SQLite store and a tray. See [apps/native/README.md](../apps/native/README.md) |
+| `apps/desktop` | `@taskies/desktop` | Tauri 2 shell for Linux, Windows, and macOS (`.deb` and AppImage): the web UI with the shared SQLite store, a tray, and the local MCP server. See [apps/desktop/README.md](../apps/desktop/README.md) |
+| `apps/apk` | `@taskies/apk` | Tauri 2 shell for Android: widgets, alarms, scheduled reminders. See [apps/apk/README.md](../apps/apk/README.md) |
+| `apps/ios` | `@taskies/ios` | Tauri 2 shell for iOS (compile check in CI). See [apps/ios/README.md](../apps/ios/README.md) |
 | `apps/web` | `@taskies/web` | Rsbuild + React Router SPA: the Taskies UI for the browser and for every Tauri app |
 | `packages/domain` | `taskies-domain` | Shared task rules (tasks, projects, and later recurrence, filters, defaults): pure Rust, no IO, also builds for WebAssembly |
 | `packages/wasm` | `taskies-wasm` + `@taskies/wasm` | wasm-bindgen bindings to the domain, and the typed TypeScript entry point the web app imports |

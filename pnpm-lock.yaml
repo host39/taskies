@@ -54,7 +54,19 @@ importers:
         specifier: 'catalog:'
         version: 7.0.2
 
-  apps/native:
+  apps/apk:
+    devDependencies:
+      '@tauri-apps/cli':
+        specifier: ^2.13.0
+        version: 2.13.0
+
+  apps/desktop:
+    devDependencies:
+      '@tauri-apps/cli':
+        specifier: ^2.13.0
+        version: 2.13.0
+
+  apps/ios:
     devDependencies:
       '@tauri-apps/cli':
         specifier: ^2.13.0
@@ -4599,7 +4611,7 @@ snapshots:
       '@usebruno/js': 0.56.0(debug@4.4.3)
       '@usebruno/lang': 0.42.0
       '@usebruno/requests': 0.23.0
-      aws4-axios: 3.4.0(axios@1.21.0)
+      aws4-axios: 3.4.0(axios@1.21.0(debug@4.4.3))
       axios: 1.21.0(debug@4.4.3)
       axios-ntlm: 1.4.6(debug@4.4.3)
       chai: 4.5.0
@@ -4797,7 +4809,7 @@ snapshots:
 
   atob@2.1.2: {}
 
-  aws4-axios@3.4.0(axios@1.21.0):
+  aws4-axios@3.4.0(axios@1.21.0(debug@4.4.3)):
     dependencies:
       '@aws-sdk/client-sts': 3.1178.0
       aws4: 1.13.2

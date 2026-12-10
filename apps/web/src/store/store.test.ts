@@ -48,7 +48,7 @@ function fakeWrite(records: Map<string, Map<string, string>>, change: FakeChange
 }
 
 /**
- * Stands in for the Tauri app's store commands (`apps/native/src-tauri/src/commands.rs`): records
+ * Stands in for the Tauri app's store commands (`packages/native/src/commands.rs`): records
  * cross as JSON, a write that names an unknown kind or a row without an id changes nothing.
  */
 function fakeApp(): Invoke {

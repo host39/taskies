@@ -14,7 +14,7 @@ Settings > AI helper adds one or more providers, each with a kind, a name, a mod
 
 "Test connection" sends a one-word request and shows the provider's error when the key, URL or model is wrong. The default provider is used for new conversations, and the chat can switch providers at any time.
 
-Provider names, models and URLs are kept in local storage. API keys are kept with the device's sync credentials (the `secrets` store, ids `ai:<provider id>`): never synced and never in backups. Moving all of them to the system keychain is planned (`apps/native/README.md`, "Data").
+Provider names, models and URLs are kept in local storage. API keys are kept with the device's sync credentials (the `secrets` store, ids `ai:<provider id>`): never synced and never in backups. Moving all of them to the system keychain is planned (`packages/native/README.md`, "Data").
 
 In a browser, a provider must allow requests from the page (CORS). Anthropic does through the SDK's opt-in; a self-hosted server may need its allowed origins set (for Ollama, `OLLAMA_ORIGINS`). The desktop and phone apps send requests through the app, so CORS does not apply there.
 

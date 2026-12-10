@@ -1,0 +1,42 @@
+//! Taskies for Android (`apps/apk/README.md`): the web app in a Tauri 2 web view, with the shared
+//! store (`packages/native`), scheduled reminder notifications, alarms, and home screen widgets.
+//! The Android Studio project is `gen/android`.
+
+#[cfg(target_os = "android")]
+mod alarms;
+#[cfg(target_os = "android")]
+mod widgets;
+
+use taskies_native::commands;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    taskies_native::logging();
+    let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
+    // Home screen widgets (`docs/widgets.md`) and reminders that ring like an alarm
+    // (`docs/reminders.md`).
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(widgets::init()).plugin(alarms::init());
+
+    let result = builder
+        .plugin(tauri_plugin_http::init())
+        .setup(|app| {
+            taskies_native::open(app.handle())?;
+            taskies_native::show(app.handle());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::store_load,
+            commands::store_load_device,
+            commands::store_write,
+            commands::blob_get,
+            commands::blob_put,
+            commands::blob_delete,
+            commands::blob_ids,
+        ])
+        .run(tauri::generate_context!());
+    if let Err(error) = result {
+        tracing::error!(error = %error, "native.app.failed");
+        std::process::exit(1);
+    }
+}

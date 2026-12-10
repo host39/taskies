@@ -1,0 +1,27 @@
+[package]
+name = "taskies-apk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Taskies for Android: a Tauri 2 shell around the web app"
+workspace = "../../packages/native"
+
+# Phones load the app as a library (`#[tauri::mobile_entry_point]`).
+[lib]
+name = "taskies_apk"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+taskies-native.workspace = true
+tauri.workspace = true
+tauri-plugin-http.workspace = true
+tauri-plugin-notification.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
