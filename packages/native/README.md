@@ -1,6 +1,6 @@
-# Taskies Native
+# Taskies: Native
 
-Shared Rust for the Tauri apps ([ADR 005](../../docs/adr/005-cross-platform-stack.md)): `apps/desktop` (Linux, Windows, macOS), `apps/apk` (Android), and `apps/ios`. Each app is a thin shell that adds its platform's plugins and calls in here.
+Shared Rust for the Tauri apps ([ADR 005](../../docs/adr/005-cross-platform-stack.md)): `apps/dap` (Linux, Windows, macOS), `apps/apk` (Android), and `apps/ios`. Each app is a thin shell that adds its platform's plugins and calls in here.
 
 | Part | Where |
 | --- | --- |
@@ -9,7 +9,7 @@ Shared Rust for the Tauri apps ([ADR 005](../../docs/adr/005-cross-platform-stac
 | TLS | `src/tls.rs`: aws-lc-rs as the process TLS provider, preferring hybrid post-quantum key exchange, installed first by every shell |
 | App setup | `src/lib.rs`: logging, opening the store in the app's data folder, showing the main window |
 
-Platform code stays in its app: the tray, notifications, start on login, and the MCP server in `apps/desktop`; widgets, alarms, and the Android project in `apps/apk`. This package never depends on an app (`make boundaries`).
+Platform code stays in its app: the tray, notifications, start on login, and the MCP server in `apps/dap`; widgets, alarms, and the Android project in `apps/apk`. This package never depends on an app (`make boundaries`).
 
 ## Cargo Workspace
 

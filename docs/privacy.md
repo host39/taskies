@@ -21,7 +21,7 @@ Links to the source code and docs (Settings > About, the CalDAV help) open in th
 
 ## How It Is Enforced
 
-- **Content Security Policy.** The browser build carries a policy (`apps/web/rsbuild.config.ts`): scripts, styles, fonts, images, media, and workers load from the app's own origin only, nothing is framed, and only requests (`connect-src`) may reach other hosts, because the servers a person adds can be anywhere. The Tauri apps use the stricter policy in `tauri.conf.json` of each app (`apps/desktop`, `apps/apk`, `apps/ios`): the web view reaches only the app itself, and every outbound request goes through the app to a server the person added.
+- **Content Security Policy.** The browser build carries a policy (`apps/web/rsbuild.config.ts`): scripts, styles, fonts, images, media, and workers load from the app's own origin only, nothing is framed, and only requests (`connect-src`) may reach other hosts, because the servers a person adds can be anywhere. The Tauri apps use the stricter policy in `tauri.conf.json` of each app (`apps/dap`, `apps/apk`, `apps/ios`): the web view reaches only the app itself, and every outbound request goes through the app to a server the person added.
 - **System fonts.** The UI uses the device's own fonts; no font is downloaded.
 - **Android.** The web view's Safe Browsing lookups and usage metrics are off, and no app data goes to a cloud backup (`AndroidManifest.xml`, `res/xml/data_extraction_rules.xml`). Tasks move to a new phone through sync or a backup file ([backup.md](./backup.md)).
 - **API docs.** The API serves its OpenAPI document at `/doc` but no Swagger UI page, which would load from a CDN ([openapi.md](./openapi.md)).
