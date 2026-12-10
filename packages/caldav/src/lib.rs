@@ -50,6 +50,8 @@ pub mod sync;
 
 #[cfg(test)]
 mod fixtures;
+#[cfg(test)]
+mod hostile;
 
 pub use crate::dav::{Collection, DavResponse, Multistatus};
 pub use crate::error::CaldavError;
