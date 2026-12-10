@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use taskies_contracts::SyncRequest;
 use taskies_core::{DomainError, ToolOutput};
 use taskies_middleware::Caller;
-use taskies_tools::rpc::{self, Outcome, Step, VERSIONS};
+use taskies_tools::rpc::{self, MAX_BATCH, Outcome, Step, VERSIONS};
 use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
 
@@ -44,6 +44,9 @@ async fn mcp(
         return reply(StatusCode::BAD_REQUEST, rpc::unsupported(version));
     }
     match message {
+        Value::Array(batch) if batch.is_empty() || batch.len() > MAX_BATCH => {
+            reply(StatusCode::BAD_REQUEST, rpc::oversized(batch.len()))
+        }
         Value::Array(batch) => {
             let mut answers = Vec::new();
             for item in batch {
@@ -319,6 +322,138 @@ mod tests {
         assert_eq!(response.status, StatusCode::METHOD_NOT_ALLOWED);
     }
 
+    #[tokio::test]
+    async fn batches_are_answered_in_order_and_bounded() {
+        let app = app().await;
+        let token = sign_up(&app, "alice").await;
+        let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        let batch = json!([rpc(1, "ping", json!({})), note, rpc(2, "ping", json!({}))]);
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(batch)).await;
+        assert_eq!(response.status, StatusCode::OK);
+        let ids: Vec<&Value> = response
+            .body
+            .as_array()
+            .expect("batch answer")
+            .iter()
+            .map(|answer| &answer["id"])
+            .collect();
+        assert_eq!(ids, [&json!(1), &json!(2)]);
+
+        let notes = json!([note_only(), note_only()]);
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(notes)).await;
+        assert_eq!(response.status, StatusCode::ACCEPTED);
+
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(json!([]))).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST);
+        assert_eq!(response.body["error"]["code"], -32600);
+        assert_eq!(response.body["error"]["message"], "The batch is empty.");
+
+        let long: Vec<Value> = (0..=20).map(|id| rpc(id, "ping", json!({}))).collect();
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(json!(long))).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST);
+        assert_eq!(response.body["error"]["code"], -32600);
+    }
+
+    fn note_only() -> Value {
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+    }
+
+    #[tokio::test]
+    async fn malformed_messages_get_protocol_errors() {
+        let app = app().await;
+        let token = sign_up(&app, "alice").await;
+        for body in [json!("text"), json!(42), json!({ "id": 1 }), json!([1, 2])] {
+            let response = call(&app, "POST", "/api/mcp", Some(&token), Some(body.clone())).await;
+            assert!(
+                response.status == StatusCode::OK || response.status == StatusCode::BAD_REQUEST,
+                "{body}: {}",
+                response.status
+            );
+            let first = if response.body.is_array() {
+                &response.body[0]
+            } else {
+                &response.body
+            };
+            assert_eq!(first["error"]["code"], -32600, "{body}: {}", response.body);
+        }
+        let unknown = rpc(
+            1,
+            "tools/call",
+            json!({ "name": "search_tasks", "arguments": 5 }),
+        );
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(unknown)).await;
+        assert!(response.body.get("error").is_some() || response.body["result"]["isError"] == true);
+    }
+
+    #[tokio::test]
+    async fn refuses_unparsable_bodies_and_unknown_versions() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        let app = app().await;
+        let token = sign_up(&app, "alice").await;
+        let send = |body: &'static str, version: Option<&'static str>| {
+            let mut request = Request::post("/api/mcp")
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json");
+            if let Some(version) = version {
+                request = request.header("mcp-protocol-version", version);
+            }
+            app.clone()
+                .oneshot(request.body(Body::from(body)).expect("request"))
+        };
+        let response = send("{ not json", None).await.expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let response = send(ping, Some("1999-01-01")).await.expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let response = send(ping, Some("2025-06-18")).await.expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        // initialize negotiates, whatever the header says.
+        let initialize = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#;
+        let response = send(initialize, Some("1999-01-01"))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_bridge_tool_reports_plain_accounts_without_touching_records() {
+        let app = app().await;
+        let token = sign_up(&app, "alice").await;
+        let push = json!({ "push": [{
+            "kind": "labels", "id": "l1", "updatedAt": 1, "base": null,
+            "data": { "id": "l1", "name": "Home", "createdAt": 1, "updatedAt": 1 },
+        }] });
+        let body = rpc(
+            1,
+            "tools/call",
+            json!({ "name": "encrypted_sync", "arguments": push }),
+        );
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(body)).await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+        assert_eq!(
+            response.body["result"]["structuredContent"]["kid"],
+            Value::Null
+        );
+        let status = call(&app, "GET", "/api/v1/sync/status", Some(&token), None).await;
+        assert_eq!(status.body["data"]["seq"], 0, "nothing was written");
+
+        let bad = rpc(
+            2,
+            "tools/call",
+            json!({ "name": "encrypted_sync", "arguments": { "cursor": "x" } }),
+        );
+        let response = call(&app, "POST", "/api/mcp", Some(&token), Some(bad)).await;
+        assert_eq!(
+            response.body["result"]["isError"], true,
+            "{}",
+            response.body
+        );
+    }
+
     /// The local bridge (`apps/mcp`) against the real routes over a socket: it runs the tools
     /// on the device for an account with a vault, and the server only ever holds ciphertext.
     #[tokio::test]
@@ -492,6 +627,155 @@ mod tests {
                 .expect("text")
                 .contains("turned off")
         );
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Drops the fields that differ between two runs of one script (ids, times, and `today`,
+    /// as the server runs on a fixed clock and the bridge on the real one), so the answers of a
+    /// plain and an encrypted account can be compared.
+    fn comparable(value: &Value) -> Value {
+        match value {
+            Value::Object(map) => map
+                .iter()
+                .filter(|(key, _)| {
+                    !(key.as_str() == "id"
+                        || key.ends_with("Id")
+                        || key.ends_with("Ids")
+                        || key.ends_with("At")
+                        || key.as_str() == "deleted"
+                        || key.as_str() == "changed"
+                        || key.as_str() == "today")
+                })
+                .map(|(key, item)| (key.clone(), comparable(item)))
+                .collect(),
+            Value::Array(items) => Value::Array(items.iter().map(comparable).collect()),
+            other => other.clone(),
+        }
+    }
+
+    /// One script of every tool, run on a plain account through the server's endpoint and on
+    /// an encrypted account through the local bridge: the answers match, and the encrypted
+    /// account's records on the server stay envelopes.
+    #[tokio::test]
+    async fn every_tool_answers_alike_with_and_without_encryption() {
+        use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
+        use taskies_mcp::{Bridge, Profile, Store};
+
+        let app = app().await;
+        let plain = sign_up(&app, "plain").await;
+        let sealed = sign_up(&app, "sealed").await;
+        let mut counter = 0u8;
+        let mut source = |bytes: &mut [u8]| {
+            for byte in bytes {
+                counter = counter.wrapping_add(1);
+                *byte = counter;
+            }
+        };
+        let keys = Keys::new(DataKey::new([9; 32]), Kid::new([7; 16]));
+        let id = new_id(&mut source);
+        let recovery = RecoveryKey::generate(&mut source);
+        let slot = keys
+            .recovery(&mut source, &id, "Recovery key", &recovery)
+            .expect("slot");
+        let vault = serde_json::to_value(keys.create(vec![slot]).expect("vault")).expect("json");
+        let response = call(&app, "POST", "/api/auth/vault", Some(&sealed), Some(vault)).await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let address = listener.local_addr().expect("address");
+        let served = app
+            .clone()
+            .into_make_service_with_connect_info::<std::net::SocketAddr>();
+        tokio::spawn(async move { axum::serve(listener, served).await });
+        let folder = std::env::temp_dir().join(format!(
+            "taskies-mcp-alike-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let path = folder.join("default.json");
+        let profile = Profile {
+            server: format!("http://{address}/"),
+            token: sealed.clone(),
+            keys: Some(keys.export().to_string()),
+            kid: Some(taskies_mcp::vault::kid(&keys)),
+            epoch: 1,
+        };
+        Store::File(path.clone()).save(&profile).expect("profile");
+        let mut bridge = Bridge::new(Store::File(path));
+
+        // Steps name the task they act on by its title; its id differs between the accounts.
+        let steps: Vec<(&str, Value, Option<&str>)> = vec![
+            ("add_task", json!({ "text": "Buy oat milk" }), None),
+            ("add_task", json!({ "text": "Call the plumber" }), None),
+            ("list_projects", json!({}), None),
+            ("list_labels", json!({}), None),
+            ("search_tasks", json!({ "text": "oat" }), None),
+            ("get_task", json!({}), Some("Buy oat milk")),
+            (
+                "update_task",
+                json!({ "title": "Buy almond milk" }),
+                Some("Buy oat milk"),
+            ),
+            ("complete_task", json!({}), Some("Call the plumber")),
+            ("search_tasks", json!({ "text": "milk" }), None),
+            ("reopen_task", json!({}), Some("Call the plumber")),
+            ("get_overdue", json!({}), None),
+            ("delete_task", json!({}), Some("Buy almond milk")),
+            ("search_tasks", json!({ "text": "milk" }), None),
+            ("get_task", json!({ "id": "missing" }), None),
+        ];
+        let mut ids: [std::collections::HashMap<String, String>; 2] = Default::default();
+        for (index, (name, arguments, target)) in steps.into_iter().enumerate() {
+            let mut answers = Vec::new();
+            for (side, ids) in ids.iter_mut().enumerate() {
+                let mut arguments = arguments.clone();
+                if let Some(title) = target {
+                    arguments["id"] = json!(ids.get(title).expect("known task"));
+                }
+                let id = i64::try_from(index).expect("small");
+                let message = rpc(
+                    id,
+                    "tools/call",
+                    json!({ "name": name, "arguments": arguments }),
+                );
+                let answer = if side == 0 {
+                    call(&app, "POST", "/api/mcp", Some(&plain), Some(message))
+                        .await
+                        .body
+                } else {
+                    bridge.line(&message.to_string()).await.expect("answer")
+                };
+                let result = &answer["result"];
+                let task = &result["structuredContent"]["task"];
+                if let (Some(title), Some(id)) = (task["title"].as_str(), task["id"].as_str()) {
+                    ids.insert(title.to_owned(), id.to_owned());
+                }
+                answers.push((
+                    result["isError"].clone(),
+                    comparable(&result["structuredContent"]),
+                ));
+            }
+            assert_eq!(answers[0], answers[1], "step {index}: {name}");
+            assert_eq!(
+                answers[0].0,
+                json!(name == "get_task" && target.is_none()),
+                "step {index}: {name}"
+            );
+        }
+
+        let pulled = call(&app, "POST", "/api/v1/sync", Some(&sealed), Some(json!({}))).await;
+        let records = pulled.body["pull"].as_array().expect("pull");
+        assert!(!records.is_empty());
+        assert!(
+            records
+                .iter()
+                .all(|record| record["data"].is_null() || record["data"]["e2ee"] == 1)
+        );
+        assert!(!pulled.body.to_string().contains("plumber"));
+        let pulled = call(&app, "POST", "/api/v1/sync", Some(&plain), Some(json!({}))).await;
+        assert!(pulled.body.to_string().contains("plumber"));
         let _ = std::fs::remove_dir_all(folder);
     }
 }

@@ -383,4 +383,182 @@ mod tests {
             taskies_core::ENCRYPTION_ON
         );
     }
+
+    /// A record of every content kind, as the web store keeps it.
+    fn every_kind() -> Vec<(&'static str, &'static str, Value)> {
+        let times = json!({ "createdAt": 1, "updatedAt": 1 });
+        let with = |mut value: Value| {
+            for (key, item) in times.as_object().expect("object") {
+                value[key] = item.clone();
+            }
+            value
+        };
+        vec![
+            (
+                "projects",
+                "p1",
+                with(json!({ "id": "p1", "name": "Home" })),
+            ),
+            (
+                "sections",
+                "s1",
+                with(json!({ "id": "s1", "projectId": "p1", "name": "Kitchen" })),
+            ),
+            (
+                "labels",
+                "l1",
+                with(json!({ "id": "l1", "name": "errand" })),
+            ),
+            (
+                "tasks",
+                "t1",
+                with(json!({ "id": "t1", "projectId": "p1", "title": "Buy milk" })),
+            ),
+            (
+                "filters",
+                "f1",
+                with(json!({ "id": "f1", "name": "Soon", "query": "today" })),
+            ),
+            ("views", "today", json!({ "id": "today", "layout": "list" })),
+            (
+                "settings",
+                "general",
+                json!({ "id": "general", "theme": "dark" }),
+            ),
+            (
+                "timeEntries",
+                "e1",
+                with(json!({ "id": "e1", "taskId": "t1", "startedAt": 1 })),
+            ),
+        ]
+    }
+
+    /// One sync script on a plain account and on an encrypted one (records as envelopes of the
+    /// account's vault key): every kind is accepted, pulled by another device, conflicts and
+    /// deletions behave alike, and each account's form of data is refused on the other.
+    #[tokio::test]
+    async fn every_kind_syncs_alike_with_and_without_encryption() {
+        use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
+        use taskies_core::testing::e2ee::envelope;
+
+        let app = app().await;
+        let plain = sign_up(&app, "plain").await;
+        let sealed = sign_up(&app, "sealed").await;
+        let mut counter = 0u8;
+        let mut source = |bytes: &mut [u8]| {
+            for byte in bytes {
+                counter = counter.wrapping_add(1);
+                *byte = counter;
+            }
+        };
+        let keys = Keys::new(DataKey::new([9; 32]), Kid::new([7; 16]));
+        let id = new_id(&mut source);
+        let recovery = RecoveryKey::generate(&mut source);
+        let slot = keys
+            .recovery(&mut source, &id, "Recovery key", &recovery)
+            .expect("slot");
+        let vault = serde_json::to_value(keys.create(vec![slot]).expect("vault")).expect("json");
+        let response = call(&app, "POST", "/api/auth/vault", Some(&sealed), Some(vault)).await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+
+        let form = |encrypted: bool, kind: &str, id: &str, data: &Value| {
+            if encrypted {
+                envelope(kind, id, data, None)
+            } else {
+                data.clone()
+            }
+        };
+        let change = |data: Value, kind: &str, id: &str, updated_at: i64, base: Value| json!({ "kind": kind, "id": id, "data": data, "updatedAt": updated_at, "base": base });
+        let mut seen = Vec::new();
+        for (token, encrypted) in [(&plain, false), (&sealed, true)] {
+            let push: Vec<Value> = every_kind()
+                .iter()
+                .map(|(kind, id, data)| {
+                    change(form(encrypted, kind, id, data), kind, id, 10, Value::Null)
+                })
+                .collect();
+            let response = call(
+                &app,
+                "POST",
+                "/api/v1/sync",
+                Some(token),
+                Some(json!({ "push": push })),
+            )
+            .await;
+            assert_eq!(response.status, StatusCode::OK);
+            assert_eq!(
+                response.body["rejected"],
+                json!([]),
+                "encrypted {encrypted}"
+            );
+            assert_eq!(response.body["accepted"].as_array().map(Vec::len), Some(8));
+            let cursor = response.body["cursor"].clone();
+
+            // The other form is refused, each change alone.
+            let (kind, id, data) = &every_kind()[3];
+            let wrong = change(
+                form(!encrypted, kind, id, data),
+                kind,
+                "t2",
+                10,
+                Value::Null,
+            );
+            let response = call(
+                &app,
+                "POST",
+                "/api/v1/sync",
+                Some(token),
+                Some(json!({ "push": [wrong] })),
+            )
+            .await;
+            assert_eq!(
+                response.body["rejected"][0]["reason"], "invalid",
+                "encrypted {encrypted}"
+            );
+
+            // A stale, older edit loses; a deletion with the right base wins.
+            let stale = change(form(encrypted, kind, id, data), kind, id, 5, json!(0));
+            let response = call(
+                &app,
+                "POST",
+                "/api/v1/sync",
+                Some(token),
+                Some(json!({ "push": [stale] })),
+            )
+            .await;
+            assert_eq!(response.body["rejected"][0]["reason"], "conflict");
+            let base = response.body["rejected"][0]["current"]["seq"].clone();
+            let delete = change(Value::Null, kind, id, 20, base);
+            let response = call(
+                &app,
+                "POST",
+                "/api/v1/sync",
+                Some(token),
+                Some(json!({ "cursor": cursor, "push": [delete] })),
+            )
+            .await;
+            assert_eq!(
+                response.body["accepted"][0]["id"], "t1",
+                "encrypted {encrypted}"
+            );
+
+            // Another device pulls every record in the account's form, the deletion as null.
+            let response = call(&app, "POST", "/api/v1/sync", Some(token), Some(json!({}))).await;
+            let pulled = response.body["pull"].as_array().expect("pull").clone();
+            assert_eq!(pulled.len(), 8);
+            for record in &pulled {
+                let data = &record["data"];
+                if record["id"] == "t1" {
+                    assert!(data.is_null());
+                } else {
+                    assert_eq!(data["e2ee"] == 1, encrypted, "{record}");
+                }
+            }
+            let status = call(&app, "GET", "/api/v1/sync/status", Some(token), None).await;
+            seen.push(status.body["data"]["counts"].clone());
+        }
+        assert_eq!(seen[0], seen[1]);
+        assert_eq!(seen[0]["tasks"], Value::Null, "the only task was deleted");
+        assert_eq!(seen[0]["projects"], 1);
+    }
 }

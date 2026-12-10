@@ -20,6 +20,10 @@ pub const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 /// cannot use ciphertext.
 pub const SYNC: &str = "encrypted_sync";
 
+/// Most messages one batch may hold. Every message can run a tool over all of the caller's
+/// records, so a long batch would hold the server for one request.
+pub const MAX_BATCH: usize = 20;
+
 /// JSON-RPC error codes.
 pub const PARSE_ERROR: i64 = -32700;
 pub const INVALID_REQUEST: i64 = -32600;
@@ -89,6 +93,16 @@ pub fn success(id: Value, result: Value) -> Value {
 /// The error for a body that is not JSON.
 pub fn unparsable() -> Value {
     failure(Value::Null, PARSE_ERROR, "The body is not valid JSON.")
+}
+
+/// The error for an empty batch or one longer than [`MAX_BATCH`].
+pub fn oversized(length: usize) -> Value {
+    let message = if length == 0 {
+        "The batch is empty.".to_owned()
+    } else {
+        format!("A batch can hold at most {MAX_BATCH} messages.")
+    };
+    failure(Value::Null, INVALID_REQUEST, message)
 }
 
 /// The error for a protocol version the server does not speak.

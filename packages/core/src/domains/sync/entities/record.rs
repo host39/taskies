@@ -19,6 +19,9 @@ pub const PULL_LIMIT: usize = 1000;
 pub const MAX_DATA: usize = 256 * 1024;
 /// Longest record id, in characters.
 pub const MAX_ID: usize = 200;
+/// Latest `updatedAt` a change may carry, in Unix milliseconds (the end of the year 9999). A
+/// change from further ahead would win every conflict for good.
+pub const MAX_TIME: i64 = 253_402_300_799_999;
 
 /// The kind of a record: the store it lives in on the device.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -147,6 +150,18 @@ pub fn key_id(data: Option<&Value>) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+/// True when a key or string anywhere in `value` holds U+0000.
+fn has_nul(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(items) => items.iter().any(has_nul),
+        Value::Object(map) => map
+            .iter()
+            .any(|(key, item)| key.contains('\0') || has_nul(item)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
 fn parse<T: serde::de::DeserializeOwned>(data: &Value) -> Result<(), String> {
     T::deserialize(data)
         .map(|_| ())
@@ -192,6 +207,15 @@ impl Change {
         if length == 0 || length > MAX_ID {
             return Err(format!("The id must be 1 to {MAX_ID} characters."));
         }
+        if self.id.chars().any(char::is_control) {
+            return Err("The id cannot contain control characters.".to_owned());
+        }
+        if !(0..=MAX_TIME).contains(&self.updated_at) {
+            return Err("The updatedAt time must be a Unix time in milliseconds.".to_owned());
+        }
+        if self.base.is_some_and(|base| base < 0) {
+            return Err("The base cannot be negative.".to_owned());
+        }
         let Some(data) = &self.data else {
             return Ok(kind);
         };
@@ -201,6 +225,10 @@ impl Change {
                 "The record is larger than {} KiB.",
                 MAX_DATA / 1024
             ));
+        }
+        // Postgres stores JSON as `jsonb`, which has no NUL character.
+        if has_nul(data) {
+            return Err("The record cannot contain the NUL character (U+0000).".to_owned());
         }
         kind.accepts(data)?;
         // An envelope has no readable id; the encryption binds it to `id` instead.
@@ -321,6 +349,54 @@ mod tests {
         );
         // Characters, not bytes.
         assert!(change("labels", &"é".repeat(MAX_ID), None).check().is_ok());
+    }
+
+    #[test]
+    fn refuses_control_characters_in_ids() {
+        for id in ["t\u{0}1", "t\n1", "t\u{7f}"] {
+            let error = change("labels", id, None).check().expect_err("control");
+            assert_eq!(error, "The id cannot contain control characters.");
+        }
+    }
+
+    #[test]
+    fn refuses_nul_anywhere_in_the_data() {
+        let mut titled = task("t1");
+        titled["title"] = json!("Buy\u{0}milk");
+        let mut keyed = json!({ "id": "s" });
+        keyed["a\u{0}"] = json!(1);
+        let nested = json!({ "id": "s", "list": [{ "deep": ["\u{0}"] }] });
+        for (kind, id, data) in [
+            ("tasks", "t1", titled),
+            ("settings", "s", keyed),
+            ("settings", "s", nested),
+        ] {
+            let error = change(kind, id, Some(data)).check().expect_err("nul");
+            assert_eq!(
+                error,
+                "The record cannot contain the NUL character (U+0000)."
+            );
+        }
+        // Other control characters and escapes are fine in data.
+        let mut tabbed = task("t1");
+        tabbed["title"] = json!("Buy\tmilk\u{1}");
+        assert!(change("tasks", "t1", Some(tabbed)).check().is_ok());
+    }
+
+    #[test]
+    fn bounds_times_and_bases() {
+        let at = |updated_at: i64, base: Option<i64>| Change {
+            updated_at,
+            base,
+            ..change("labels", "l1", None)
+        };
+        assert!(at(0, Some(0)).check().is_ok());
+        assert!(at(MAX_TIME, None).check().is_ok());
+        assert!(at(-1, None).check().is_err());
+        assert!(at(MAX_TIME + 1, None).check().is_err());
+        assert!(at(i64::MAX, None).check().is_err());
+        let error = at(1, Some(-1)).check().expect_err("negative base");
+        assert_eq!(error, "The base cannot be negative.");
     }
 
     #[test]

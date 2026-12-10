@@ -15,6 +15,11 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 - The apps talk only to the servers a person connects ([privacy.md](./docs/privacy.md)): the browser build carries a Content Security Policy, the Android web view sends nothing to Safe Browsing or Google metrics and app data stays out of cloud backups, and `pnpm egress` in `make lint` rejects third-party hosts and tracking libraries.
 
+### Fixed
+
+- A sync change whose text held the NUL character (U+0000) failed the whole request with a server error, as Postgres cannot store it. The API now rejects that change alone. It also rejects ids with control characters, `updatedAt` times outside 0 to the end of the year 9999 (a time far ahead would win every conflict), and negative `base` values ([sync.md](./docs/sync.md)).
+- `POST /api/mcp` answers an empty batch, or one of more than 20 messages, with a JSON-RPC Invalid Request error instead of running it.
+
 ### Removed
 
 - The API's Swagger UI page (`/ui`), which loaded its assets from a CDN. The OpenAPI document stays at `/doc`.

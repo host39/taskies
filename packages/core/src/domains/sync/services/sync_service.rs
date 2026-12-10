@@ -965,4 +965,134 @@ mod tests {
             .expect_err("refused");
         assert_eq!(error.code(), "VALIDATION_ERROR");
     }
+
+    /// A device in the simulation: its copy of each record (data, the `seq` it last saw), the
+    /// records it changed since its last sync, and its cursor.
+    #[derive(Default)]
+    struct Device {
+        records: HashMap<String, (Option<Value>, Option<i64>, i64)>,
+        pending: Vec<String>,
+        cursor: i64,
+    }
+
+    impl Device {
+        async fn sync(&mut self, service: &SyncService, user: Uuid) -> Synced {
+            let push = self
+                .pending
+                .drain(..)
+                .map(|id| {
+                    let (data, seq, updated_at) = self.records[&id].clone();
+                    Change {
+                        base: seq,
+                        ..change("labels", &id, data, updated_at)
+                    }
+                })
+                .collect();
+            let synced = service.sync(user, self.cursor, push).await.expect("synced");
+            for accepted in &synced.accepted {
+                if let Some(record) = self.records.get_mut(&accepted.id) {
+                    record.1 = Some(accepted.seq);
+                }
+            }
+            for rejected in &synced.rejected {
+                assert_eq!(rejected.reason, Reason::Conflict, "{rejected:?}");
+                let current = rejected.current.as_ref().expect("the server's copy");
+                self.records.insert(
+                    rejected.id.clone(),
+                    (current.data.clone(), Some(current.seq), current.updated_at),
+                );
+            }
+            for record in &synced.pull {
+                self.records.insert(
+                    record.id.clone(),
+                    (record.data.clone(), Some(record.seq), record.updated_at),
+                );
+            }
+            assert!(synced.cursor >= self.cursor, "the cursor never moves back");
+            self.cursor = synced.cursor;
+            synced
+        }
+    }
+
+    /// Random edits, deletions, and syncs on several devices (a fixed seed per run, so a
+    /// failure repeats): every accepted change gets a new, higher `seq`, no device pulls its own
+    /// write back, and once every device synced twice with nothing pending, all of them hold
+    /// exactly the server's records.
+    #[tokio::test]
+    async fn devices_converge_on_the_server_copy() {
+        for seed in 1..=40u64 {
+            let (service, _) = service();
+            let mut devices: Vec<Device> = (0..3).map(|_| Device::default()).collect();
+            let mut state = seed;
+            let mut next = |bound: u64| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                (state >> 33) % bound
+            };
+            let mut clock = 100;
+            let mut last_seq = 0;
+            for _ in 0..60 {
+                let device = &mut devices[usize::try_from(next(3)).expect("small")];
+                let id = format!("l{}", next(5));
+                clock += 1 + i64::try_from(next(3)).expect("small");
+                match next(4) {
+                    0 => {
+                        let seq = device.records.get(&id).and_then(|record| record.1);
+                        device.records.insert(id.clone(), (None, seq, clock));
+                        device.pending.retain(|pending| pending != &id);
+                        device.pending.push(id);
+                    }
+                    1 => {
+                        let synced = device.sync(&service, user()).await;
+                        for accepted in &synced.accepted {
+                            assert!(accepted.seq > last_seq, "seed {seed}");
+                            last_seq = accepted.seq;
+                        }
+                        let accepted: HashSet<i64> = synced
+                            .accepted
+                            .iter()
+                            .map(|accepted| accepted.seq)
+                            .collect();
+                        assert!(
+                            synced
+                                .pull
+                                .iter()
+                                .all(|record| !accepted.contains(&record.seq)),
+                            "seed {seed}: a device pulled its own write"
+                        );
+                    }
+                    _ => {
+                        let mut data = label(&id, &format!("name {clock}"));
+                        data["updatedAt"] = json!(clock);
+                        let seq = device.records.get(&id).and_then(|record| record.1);
+                        device.records.insert(id.clone(), (Some(data), seq, clock));
+                        device.pending.retain(|pending| pending != &id);
+                        device.pending.push(id);
+                    }
+                }
+            }
+            for _ in 0..2 {
+                for device in &mut devices {
+                    device.sync(&service, user()).await;
+                }
+            }
+            let server: HashMap<String, Value> = service
+                .load(user())
+                .await
+                .expect("loaded")
+                .into_iter()
+                .filter_map(|record| record.data.map(|data| (record.id, data)))
+                .collect();
+            for (index, device) in devices.iter().enumerate() {
+                assert!(device.pending.is_empty());
+                let held: HashMap<String, Value> = device
+                    .records
+                    .iter()
+                    .filter_map(|(id, (data, ..))| data.clone().map(|data| (id.clone(), data)))
+                    .collect();
+                assert_eq!(held, server, "seed {seed}, device {index}");
+            }
+        }
+    }
 }
