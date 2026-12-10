@@ -961,7 +961,8 @@ export class Sync {
       );
     }
     await loadCrypto();
-    return createVault(passphrase);
+    const { client, input } = this.vaultClient(account);
+    return createVault(passphrase, await client.next(input));
   }
 
   /**
@@ -985,7 +986,7 @@ export class Sync {
       throw error;
     }
     await loadCrypto();
-    checkVault(header, prepared.keys, 1);
+    checkVault(header, prepared.keys, prepared.vault.epoch ?? 1);
     this.remember(id, header);
     const current = this.taskies(id);
     const state = readState(current.state);

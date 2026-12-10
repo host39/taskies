@@ -731,7 +731,8 @@ export class TaskiesAdapter implements Adapter {
     let header: VaultHeader | undefined;
     try {
       await loadCrypto();
-      header = await this.vault.create(remote, moveKeyring(keyring, key));
+      const start = await this.vault.next(remote);
+      header = await this.vault.create(remote, moveKeyring(keyring, key, start));
     } catch (error) {
       if (!refused(error, "VAULT_EXISTS")) {
         const reauth = refused(error, "REAUTH_REQUIRED");

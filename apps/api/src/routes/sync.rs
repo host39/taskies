@@ -362,7 +362,7 @@ mod tests {
         let slot = keys
             .recovery(&mut source, &id, "Recovery key", &recovery)
             .expect("slot");
-        let vault = keys.create(vec![slot]).expect("vault");
+        let vault = keys.create(vec![slot], 1).expect("vault");
         let body = serde_json::to_value(&vault).expect("json");
         let response = call(&app, "POST", "/api/auth/vault", Some(&token), Some(body)).await;
         assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
@@ -457,7 +457,7 @@ mod tests {
         let slot = keys
             .recovery(&mut source, &id, "Recovery key", &recovery)
             .expect("slot");
-        let vault = serde_json::to_value(keys.create(vec![slot]).expect("vault")).expect("json");
+        let vault = serde_json::to_value(keys.create(vec![slot], 1).expect("vault")).expect("json");
         let response = call(&app, "POST", "/api/auth/vault", Some(&sealed), Some(vault)).await;
         assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
 
