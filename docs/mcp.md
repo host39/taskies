@@ -1,20 +1,17 @@
 # MCP
 
-Issue #13. The Taskies API serves a remote MCP endpoint, so an AI client such as Claude can read and manage a user's tasks. For accounts with end-to-end encryption, the local bridge `taskies-mcp` ("Local Bridge" below) and the desktop app ("Desktop") serve the same tools on the person's device; OAuth comes later.
+Issues #13 and #64. An AI client such as Claude can read and manage a person's tasks through MCP. MCP is an app of its own, `taskies-mcp` (`apps/mcp`), not part of the API: it runs the tools of `taskies-tools` on **its own copy** of an account's records, which it pulls through `POST /api/v1/sync` like any other client ([sync.md](./sync.md)), and writes back as sync changes, so every change gets a `seq` and reaches the devices. It never reads the database or links `taskies-core`. The desktop app serves the same tools on its local records ("Desktop" below).
 
-## Endpoint
+| Transport | Runs | Accounts |
+| --- | --- | --- |
+| [stdio](#stdio) | On the person's device, started by the AI client | Every account; the way for accounts with end-to-end encryption |
+| [HTTP](#http) | Hosted beside the API, for AI clients that need a URL | Accounts without end-to-end encryption only |
 
-| Item | Value |
-| --- | --- |
-| URL | `POST /api/mcp` (for example `https://tasks.example.com/api/mcp`) |
-| Transport | MCP Streamable HTTP, one JSON-RPC message per POST, answered with one JSON object |
-| Protocol versions | `2025-11-25`, `2025-06-18`, `2025-03-26` (negotiated in `initialize`) |
-| Auth | `Authorization: Bearer <rsauth session token>` |
-| Other methods | `405`: there is no GET stream and no session, so a request never depends on an earlier one |
+End-to-end encryption ([e2ee.md](./e2ee.md)): a hosted MCP could read an encrypted account only with the account's data key, which would put the key on the server and defeat the encryption. So for an encrypted account the stdio transport on the person's device (or the desktop app's AI apps setting) is the path, and the HTTP transport answers every tool call with "Your data is end-to-end encrypted, so this server cannot read it."
 
-Notifications (`notifications/initialized`) get `202`. The endpoint answers `initialize`, `ping`, `tools/list` and `tools/call`. The `2026-07-28` revision of the spec drops the `initialize` handshake; clients that speak it fall back to the earlier flow when the server does not know the revision.
+## Shared Code
 
-The endpoint is in `apps/api/src/routes/mcp.rs` and only handles HTTP (status codes, the `mcp-protocol-version` header, batches). The tools and the JSON-RPC messages live in `taskies-tools` (`packages/tools`), pure Rust that builds for WebAssembly, so the desktop app can run the same tools on the records it holds locally:
+The tools and the JSON-RPC messages live in `taskies-tools` (`packages/tools`), pure Rust that builds for WebAssembly, so every app runs the same tools on the records it holds; nothing reimplements them:
 
 | Item | Does |
 | --- | --- |
@@ -24,51 +21,13 @@ The endpoint is in `apps/api/src/routes/mcp.rs` and only handles HTTP (status co
 | `taskies_tools::rpc::handle` | Answers one JSON-RPC message (`initialize`, `ping`, `tools/list`, notifications, errors); a `tools/call` comes back as `Step::Call` for the caller to run |
 | `taskies_tools::rpc::answer` | The response to a tool call: a result, a result with `isError`, or a JSON-RPC error |
 
-On the server, `McpService` in `taskies-core` loads the caller's records through `SyncService`, runs the tool, and writes each `Put` back through `SyncService` with the `seq` the record had when read as `base`, so each change gets a `seq` and reaches every device on its next sync. Tools never reach another user's records.
+In `taskies-mcp`, `sync::run` pulls what is new after the cached cursor, runs the tool, and pushes each `Put` with the `seq` the record had when read as `base`, in batches of 500; a refused change (another device was faster) keeps the server's copy, and the answer names it. Records stay in memory and are never written to disk; tools never write attachments or keyrings. Text from the server reaches the model only as one short line (a refused change, an error), so an untrusted server cannot instruct the model that reads the tasks.
 
-## Connecting a Client
-
-1. Get a session token: `POST /api/auth/login` with the username and password returns `data.token`.
-2. Add the server to the client with that token as a bearer header.
-
-Claude Code:
-
-```sh
-claude mcp add --transport http taskies https://tasks.example.com/api/mcp \
-  --header "Authorization: Bearer <token>"
-```
-
-Any client that takes a JSON config (the field names differ a little between clients):
-
-```json
-{
-  "mcpServers": {
-    "taskies": {
-      "type": "http",
-      "url": "https://tasks.example.com/api/mcp",
-      "headers": { "Authorization": "Bearer <token>" }
-    }
-  }
-}
-```
-
-A quick check with curl:
-
-```sh
-curl -s https://tasks.example.com/api/mcp \
-  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-```
-
-A token is a normal rsauth session: it expires with the session and signing out revokes it, so treat it like a password. Connectors that only offer OAuth (Claude.ai and ChatGPT custom connectors) cannot connect yet.
-
-## OAuth
-
-MCP's authorization flow (OAuth 2.1 with discovery and dynamic client registration) needs an authorization server. rsauth has none, and rsauth is used as it is for now, so the endpoint takes bearer tokens only. OAuth for MCP needs changes in rsauth and is deferred until rsauth gets them.
+Protocol: MCP `2025-11-25`, `2025-06-18` and `2025-03-26` (negotiated in `initialize`). The server answers `initialize`, `ping`, `tools/list` and `tools/call`. The `2026-07-28` revision of the spec drops the `initialize` handshake; clients that speak it fall back to the earlier flow when the server does not know the revision.
 
 ## Tools
 
-Dates are `YYYY-MM-DD`, optionally with a time (`YYYY-MM-DDTHH:MM`). The server has no user time zone, so tools that depend on "today" take `utcOffsetMinutes` (default 0, UTC). Results carry a readable text and `structuredContent` (JSON). A failed rule (an invalid date, an unknown id) comes back as a result with `isError: true` and a human-readable message; an unknown tool or a malformed request is a JSON-RPC error.
+Dates are `YYYY-MM-DD`, optionally with a time (`YYYY-MM-DDTHH:MM`). The tools know no user time zone, so tools that depend on "today" take `utcOffsetMinutes` (default 0, UTC). Results carry a readable text and `structuredContent` (JSON). A failed rule (an invalid date, an unknown id) comes back as a result with `isError: true` and a human-readable message; an unknown tool or a malformed request is a JSON-RPC error.
 
 | Tool | Does |
 | --- | --- |
@@ -91,9 +50,9 @@ Rules the tools follow:
 - **Recurring tasks.** `complete_task` moves a repeating task to its next date and keeps it open; it is never deleted, copied or crossed out ([recurrence](./recurrence.md)). Repeats after completion count from the day in the caller's `utcOffsetMinutes`.
 - **Conflicts.** Writes use the `seq` read a moment earlier as `base`; if a device changed the record in between, the later change wins as in [sync](./sync.md).
 
-## Local Bridge
+## Stdio
 
-`taskies-mcp` (`apps/mcp`) is a small program an AI client starts on the person's device, like any local MCP server. It serves the same tools for every Taskies account, and it is how an account with end-to-end encryption ([e2ee.md](./e2ee.md)) works with AI clients without the desktop app: the tools run on the device, on records it decrypts there, and every write is encrypted before it leaves. The server keeps seeing ciphertext only.
+`taskies-mcp serve` is a small program an AI client starts on the person's device, like any local MCP server. It serves every Taskies account, with or without end-to-end encryption.
 
 ```sh
 cargo build --release -p taskies-mcp          # target/release/taskies-mcp
@@ -117,24 +76,84 @@ With Claude Code: `claude mcp add taskies -- /usr/local/bin/taskies-mcp serve`.
 | `status` | Shows the server and whether the account is encrypted, unlocked or locked |
 | `config` | Prints the client configuration |
 | `serve` | The MCP server on stdin and stdout (the default); what the AI client runs |
+| `http` | The [HTTP](#http) transport, for a server operator |
 
 `--profile NAME` before the command keeps several accounts apart (`default` otherwise).
 
 How it works:
 
+- **Everything runs here.** The bridge answers `initialize`, `ping` and `tools/list` itself and runs every tool call on the device; nothing the client sends goes to the server as it is. Before each tool call it reads the account's vault (`GET /api/auth/vault`).
+- **An account without encryption:** the records are pulled and pushed in the clear. A server that reports a vault for it is refused with "this device is locked" until `taskies-mcp login` unlocks it.
+- **An encrypted account** (one this device unlocked once; it stays marked after `lock`): pulled envelopes are opened with the data key, and every write is sealed under the vault's key id before it leaves, so the server keeps seeing ciphertext only. Records that are not envelopes of the vault's key are left out (the answer says how many). While locked, a tool call is refused on the device.
 - **Keys.** The vault is unlocked with rsauth's client (`rsauth::vault::unlock`), which checks the vault's seal, including slots moved from the old keyring. The session token, the data key and the highest vault epoch seen are kept in the system's secret store: Keychain on macOS, Credential Manager on Windows, Secret Service on Linux. Machines without one (a headless server) set `TASKIES_MCP_STORE=file`, which keeps them in `taskies-mcp/<profile>.json` in the user's configuration folder, readable by the owner only (written through a new temporary file, in a folder only the owner can open); that file holds the key in the clear, like the desktop app's local store. Secrets are read from the terminal without echo and never printed or logged.
-- **An account without encryption:** every message goes to the server's `POST /api/mcp` unchanged, with the profile's token, so it works exactly as with the server endpoint. A tool call the server refuses as encrypted is answered with "this device is locked".
-- **An encrypted account** (one this device unlocked once; it stays marked after `lock`): nothing the client sends goes to the server. The bridge answers `initialize`, `ping` and `tools/list` itself and runs tool calls here (`taskies_tools::call`, the same code as the server's), since the tools read and write the content of tasks, which the server cannot see. While locked, a tool call is refused on the device. Text from the server reaches the model only as one short line (a refused change, an error), so an untrusted server cannot instruct the model that reads the decrypted tasks.
-- **Records.** The server's `encrypted_sync` tool (below) returns the records as stored, envelopes included: all of them on the first call, then only the changes. The bridge opens each envelope with the data key, so search and filters run on the device. Records that are not envelopes of the vault's key are left out (the answer says how many). Writes are sealed as envelopes with the `seq` read as `base` and go back through the same tool in batches of 500; a refused change (another device was faster) keeps the server's copy, and the answer names it. Decrypted records stay in memory and are never written to disk; tools never write attachments or keyrings.
-- **Key checks.** Every `encrypted_sync` answer carries the vault's key id. When it differs from the device's key, or says there is no vault, the bridge stops with a message and sends nothing, so a server cannot switch the device to plaintext or another key. Only a device that holds the key can turn encryption off, so `login` and `unlock` refuse a server that reports no vault for an account this device knew as encrypted, until the person runs them with `--encryption-off` and types `OFF` (after turning encryption off in the Taskies app). At sign-in, `rsauth::vault::unlock` checks the vault's seal, and a vault older than the highest epoch seen for its key is refused. A client cannot call `encrypted_sync` through the bridge.
+- **Key checks.** When the vault's key id differs from the device's key, or the server says there is no vault, the bridge stops with a message and sends nothing, so a server cannot switch the device to plaintext or another key. Only a device that holds the key can turn encryption off, so `login` and `unlock` refuse a server that reports no vault for an account this device knew as encrypted, until the person runs them with `--encryption-off` and types `OFF` (after turning encryption off in the Taskies app). At sign-in, `rsauth::vault::unlock` checks the vault's seal, and a vault older than the highest epoch seen for its key is refused. The sync API itself accepts only envelopes of the vault's key id for an encrypted account.
 - **Old keyrings.** Slots moved from the keyring of before the vault unlock with their old passphrase and recovery key (`taskies_crypto::legacy`). An account still on that keyring alone is moved to the vault by the Taskies apps: open one of them once before using the bridge.
 - **Network.** It talks only to the server in the profile, over HTTPS (plain HTTP only for `localhost`), with rustls on aws-lc-rs (hybrid post-quantum key exchange X25519MLKEM768 first) and Mozilla's root certificates.
 
 The bridge has the same powers as the person's session: an AI client that runs it can read and change every task. Lock it when it is not in use, and sign out on devices you no longer trust.
 
-### `encrypted_sync`
+## HTTP
 
-A tool of the server's endpoint for the local bridge, not listed by `tools/list` (a model cannot use ciphertext). Arguments are the body of `POST /api/v1/sync` (`cursor`, `push`, [sync.md](./sync.md)); `structuredContent` is its answer plus `kid`, the key id of the caller's vault. For an account without a vault it answers `{ "kid": null }` and reads or writes nothing. The same rules apply as for the sync API: with a vault, only envelopes of its key id are accepted.
+`taskies-mcp http` serves the same tools over MCP's Streamable HTTP for AI clients that need a URL. It is a separate process beside the API (the API image ships the binary; [deployment-container.md](./deployment-container.md#mcp)) and talks to the API as a sync client with **each caller's own session token**; it holds no account of its own.
+
+| Item | Value |
+| --- | --- |
+| URL | `POST /mcp` on the address it listens on, behind the reverse proxy (for example `https://mcp.tasks.example.com/mcp`) |
+| Transport | MCP Streamable HTTP, one JSON-RPC message (or a batch of at most 20) per POST, answered with one JSON object |
+| Auth | `Authorization: Bearer <rsauth session token>`; `401` without one, or for a tool call when the API refuses it |
+| Other methods | `405`: there is no GET stream and no session, so a request never depends on an earlier one |
+| Origin | A request with an `Origin` header is refused (`403`) unless the origin is listed, so web pages cannot reach it through a person's browser |
+
+Notifications (`notifications/initialized`) get `202`.
+
+| Option | Environment | Default |
+| --- | --- | --- |
+| `--server URL` | `TASKIES_MCP_SERVER` | Required: the API's base URL |
+| `--listen ADDRESS` | `TASKIES_MCP_LISTEN` | `127.0.0.1:3100` |
+| `--allow-http` | `TASKIES_MCP_ALLOW_HTTP=true` | Off: plain `http://` only to `localhost`; on, also to an API on a private network |
+| `--origin ORIGIN` (repeatable) | `TASKIES_MCP_ORIGINS` (comma-separated) | None |
+
+Each tool call first reads the caller's vault from the API (`GET /api/auth/vault`), so a revoked session never reads a cache, and an account with a vault gets the end-to-end encryption answer. The records of each session stay in memory, keyed by the SHA-256 of its token, for at most 256 sessions at a time; a later call pulls only what changed.
+
+### Connecting a Client
+
+1. Get a session token: `POST /api/auth/login` with the username and password returns `data.token`.
+2. Add the server to the client with that token as a bearer header.
+
+Claude Code:
+
+```sh
+claude mcp add --transport http taskies https://mcp.tasks.example.com/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+Any client that takes a JSON config (the field names differ a little between clients):
+
+```json
+{
+  "mcpServers": {
+    "taskies": {
+      "type": "http",
+      "url": "https://mcp.tasks.example.com/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+A quick check with curl:
+
+```sh
+curl -s https://mcp.tasks.example.com/mcp \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+A token is a normal rsauth session: it expires with the session and signing out revokes it, so treat it like a password. Connectors that only offer OAuth (Claude.ai and ChatGPT custom connectors) cannot connect yet.
+
+## OAuth
+
+MCP's authorization flow (OAuth 2.1 with discovery and dynamic client registration) needs an authorization server. rsauth has none, and rsauth is used as it is for now, so the HTTP transport takes bearer tokens only. OAuth for MCP needs changes in rsauth and is deferred until rsauth gets them.
 
 ## Desktop
 
@@ -152,4 +171,4 @@ Claude Desktop configuration, as Settings shows it:
 
 ## Not Yet
 
-Sections, projects and labels cannot be created or changed, and reminders, time entries and saved filters have no tools. Resources (today, upcoming), scopes (read-only tokens), a confirmation setting for deletes and an action log from the issue are still open. Accounts with end-to-end encryption on ([e2ee.md](./e2ee.md)) cannot be read by the server endpoint, by design (use the local bridge or the desktop app's AI apps setting): every tool answers "Your data is end-to-end encrypted, so the server cannot read it."
+Sections, projects and labels cannot be created or changed, and reminders, time entries and saved filters have no tools. Resources (today, upcoming), scopes (read-only tokens), a confirmation setting for deletes and an action log from the issue are still open. Accounts with end-to-end encryption on ([e2ee.md](./e2ee.md)) cannot be read by the HTTP transport, by design (use the stdio transport or the desktop app's AI apps setting).

@@ -3788,7 +3788,6 @@ dependencies = [
  "taskies-mcp",
  "taskies-middleware",
  "taskies-storage",
- "taskies-tools",
  "tokio",
  "tokio-rustls",
  "tower",
@@ -3874,7 +3873,6 @@ dependencies = [
  "sha2 0.10.9",
  "taskies-crypto",
  "taskies-domain",
- "taskies-tools",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -3956,6 +3954,7 @@ dependencies = [
 name = "taskies-mcp"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "axum",
  "bytes",
  "dirs",
  "getrandom 0.4.3",
@@ -3971,11 +3970,13 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "taskies-crypto",
  "taskies-tools",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "url",

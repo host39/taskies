@@ -40,7 +40,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 | Path | Role |
 | --- | --- |
 | `apps/api` | axum HTTP adapter: composition root (`helpers/bootstrap.rs`), OpenAPI routes, `server` and `lambda` binaries |
-| `apps/mcp` | `taskies-mcp`: local MCP server for AI clients; unlocks the rsauth vault on the device and runs `taskies-tools` on decrypted records (`docs/mcp.md`, Local Bridge) |
+| `apps/mcp` | `taskies-mcp`: the MCP server, an app of its own and a sync client of the API (`docs/mcp.md`); stdio on the device (unlocks the rsauth vault, runs `taskies-tools` on decrypted records) and HTTP hosted beside the API |
 | `apps/desktop` | Tauri 2 shell for Linux, Windows, macOS (`apps/desktop/README.md`): the web build in a web view, tray, autostart, notifications, local MCP server |
 | `apps/apk` | Tauri 2 shell for Android (`apps/apk/README.md`): widgets, alarms, the Android project in `gen/android` |
 | `apps/ios` | Tauri 2 shell for iOS (`apps/ios/README.md`): builds only on macOS; CI checks that it compiles |
@@ -54,7 +54,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 | `packages/wasm/backup` | Bindings to the backup format, a separate module loaded on demand: `@taskies/wasm/backup` (`ts/backup.ts`) |
 | `packages/crypto` | End-to-end encryption (`docs/e2ee.md`): keyring, key wraps, record envelopes, encrypted files, recovery key on RustCrypto; randomness passed in, no IO, builds for wasm32 |
 | `packages/wasm/crypto` | Bindings to end-to-end encryption, a separate module loaded on demand: `@taskies/wasm/crypto` (`ts/crypto.ts`) |
-| `packages/tools` | MCP tools and their JSON-RPC messages (`docs/mcp.md`): records in, writes out, no IO, builds for wasm32; the server's `McpService` wraps it, and the desktop MCP server and the AI helper run it on local records (`packages/wasm/tools`) |
+| `packages/tools` | MCP tools and their JSON-RPC messages (`docs/mcp.md`): records in, writes out, no IO, builds for wasm32; `taskies-mcp`, the desktop MCP server and the AI helper run it on local records (`packages/wasm/tools`) |
 | `packages/core` | Server services, repository traits (ports), `DomainError` |
 | `packages/database` | Postgres pool, env parsing, sqlx migrations, seed, repository implementations, `migrate` and `seed` binaries |
 | `packages/contracts` | Shared DTOs: Rust structs (source of truth, OpenAPI schemas) + generated TS types + Zod schemas |
@@ -64,6 +64,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 ## Non-Negotiables
 
 - Task rules (validation, recurrence, filters, defaults) live in `taskies-domain` and nowhere else: the web app calls them through `@taskies/wasm`, never reimplements them in TypeScript. `taskies-domain` does no IO and takes the clock and ids as arguments (`make boundaries`).
+- The client pulls all of an account's data and keeps it locally; lists, search, filters, sorting, and paging run on the device. The API syncs records and never pages, searches, or filters for the apps ([#64](https://github.com/host39/taskies/issues/64)). MCP is its own app (`apps/mcp`) that talks to the API as a sync client, never to the database or `taskies-core`.
 - Server services live in `taskies-core`; sqlx adapters in `taskies-database`. No domain logic in repositories or handlers.
 - `taskies-core` must not depend on `axum`, `sqlx`, `utoipa`, contracts, database, middleware, logger, or apps (`make boundaries`).
 - Services fail with `DomainError` variants carrying human-readable messages; HTTP mapping lives in `taskies-middleware` (`HttpError`). Infrastructure failures use `DomainError::internal("<dotted.key>", error)`.

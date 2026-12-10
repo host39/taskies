@@ -1,7 +1,3 @@
-/// Default pagination. A request may override limit and offset; these apply when it does not.
-pub const DEFAULT_PAGE_SIZE: u32 = 25;
-pub const DEFAULT_PAGE_OFFSET: u32 = 0;
-
 /// Common durations.
 pub mod time {
     use std::time::Duration;

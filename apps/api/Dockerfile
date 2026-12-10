@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 #
-# API image with the `server` and `migrate` binaries. Build from the repository root:
+# API image with the `server` and `migrate` binaries, and `taskies-mcp` (the MCP server's HTTP
+# transport, run as its own container). Build from the repository root:
 #   docker build -f apps/api/Dockerfile -t taskies-api .
 # See docs/deployment-container.md.
 
@@ -10,9 +11,9 @@ WORKDIR /app
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \
-    cargo build --release --locked -p taskies-api -p taskies-database \
+    cargo build --release --locked -p taskies-api -p taskies-database -p taskies-mcp \
     && mkdir -p /out \
-    && cp target/release/server target/release/migrate /out/
+    && cp target/release/server target/release/migrate target/release/taskies-mcp /out/
 
 FROM debian:bookworm-slim AS runtime
 

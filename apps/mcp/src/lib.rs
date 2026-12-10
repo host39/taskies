@@ -1,17 +1,23 @@
-//! `taskies-mcp`: a local MCP server for Taskies (`docs/mcp.md`, "Local Bridge").
+//! `taskies-mcp`: the MCP server of Taskies (`docs/mcp.md`), an app of its own beside the API.
 //!
-//! An AI client starts it on the person's device. For an account with end-to-end encryption
-//! (`docs/e2ee.md`) it unlocks the rsauth key vault there, runs the same tools as the server
-//! (`taskies-tools`) on records it pulls through the sync API and decrypts in memory, and seals
-//! every write before it leaves, so the server keeps seeing ciphertext only. For an account
-//! without encryption it passes tool calls to the server's MCP endpoint.
+//! It runs the tools of `taskies-tools` on its own copy of an account's records, which it pulls
+//! through the sync API like any other client, and writes back as sync changes. Two transports:
+//!
+//! - **stdio** (`serve`), started by an AI client on the person's device. For an account with
+//!   end-to-end encryption (`docs/e2ee.md`) it unlocks the rsauth key vault there, decrypts the
+//!   records in memory, and seals every write before it leaves, so the server keeps seeing
+//!   ciphertext only.
+//! - **HTTP** (`http`), hosted beside the API for AI clients that need a URL, with each caller's
+//!   session token. It cannot read an account with end-to-end encryption.
 
 pub mod client;
 pub mod commands;
 pub mod error;
+pub mod http;
 pub mod profile;
 pub mod records;
 pub mod serve;
+pub mod sync;
 pub mod vault;
 
 pub use crate::error::{BridgeError, BridgeResult};

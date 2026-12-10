@@ -2,6 +2,17 @@
 
 Taskies works offline first: the device's store (IndexedDB on the web, SQLite in the apps later) is the source of truth, and sync backends exchange changes with it (issue #4). This page is the contract between the web client, the Taskies API (issue #5) and the CalDAV adapter. Change it here first, then in code.
 
+## The Client Holds the Data
+
+The server does no pagination, search, filtering, or sorting for the apps ([#64](https://github.com/host39/taskies/issues/64)):
+
+1. At sign-in (and on a new device) the client pulls **all** of the account's records.
+2. It keeps them locally: IndexedDB in the browser, SQLite in the desktop and Android apps.
+3. Lists, search, filters, sorting, grouping, and paging all run on the device, with the rules of `taskies-domain` through `@taskies/wasm`.
+4. Changes go back as sync pushes, and the client pulls other devices' changes after its cursor.
+
+The only batching is transport: a pull returns at most 1,000 records with `more: true`, so a big account downloads in several requests instead of one slow, fragile one. It is not paging for the UI. Because the server never needs to read a record to answer a request, an account with end-to-end encryption works exactly like a plaintext one ([e2ee.md](./e2ee.md)).
+
 ## Accounts
 
 A sync backend the user connects is an **account** (an "instance" in #4). Any number of accounts of any kind can be connected at once.
@@ -119,7 +130,7 @@ Optional per Taskies account: the devices encrypt every record and file, and the
 
 ### MCP
 
-The server also exposes the records to AI clients as MCP tools at `POST /api/mcp` ([mcp.md](./mcp.md)). The tools write through the same path as `POST /api/v1/sync`, so every change gets a `seq` and reaches the devices.
+The API serves no MCP tools. MCP is its own app, `taskies-mcp` ([mcp.md](./mcp.md)): a sync client like the others, which pulls the records through `POST /api/v1/sync`, runs the tools on its own copy, and pushes the writes back, so every change gets a `seq` and reaches the devices.
 
 ## Attachments
 

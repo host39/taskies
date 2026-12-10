@@ -7,7 +7,8 @@ Optional end-to-end encryption (E2EE) for Taskies API accounts (issue #5, roadma
 - E2EE is per **Taskies account** and only for Taskies accounts. CalDAV servers and their other clients (DAVx⁵, Thunderbird, Apple Reminders) cannot decrypt the data, so E2EE and CalDAV never run on the same device at the same time (see [Switching Rules](#switching-rules)).
 - Data on the device stays plaintext: search, filters, the calendar, boards and reminders work as before. Protecting the device (disk encryption, screen lock) is the operating system's job.
 - Backups are local exports and stay plaintext unless the user sets a backup password, which encrypts the whole archive with age ([backup.md](./backup.md)). E2EE does not change backups.
-- The server's MCP tools ([mcp.md](./mcp.md)) cannot read encrypted data: for an E2EE account every tool answers "Your data is end-to-end encrypted, so the server cannot read it." The local bridge `taskies-mcp` and the desktop app's MCP, which run on the user's device, are the way to use AI clients with an E2EE account ([mcp.md](./mcp.md#local-bridge)).
+- The server never needs to read a record to answer a request: the client holds all of an account's data and runs search, filters and paging on it ([sync.md](./sync.md#the-client-holds-the-data)), so an encrypted account uses the same endpoints and the same client code path as a plaintext one.
+- The API serves no MCP tools. `taskies-mcp` over stdio and the desktop app's MCP, which run on the user's device with the data key, are the way to use AI clients with an E2EE account ([mcp.md](./mcp.md#stdio)). The hosted HTTP transport of `taskies-mcp` would need the data key on the server, which defeats E2EE, so for an E2EE account every tool there answers "Your data is end-to-end encrypted, so this server cannot read it."
 
 ## Threat Model
 
@@ -133,7 +134,7 @@ The file is encrypted before upload as `TKE1` (4 bytes), a random 24-byte nonce,
 
 ## Server Rules
 
-- **Key vault.** While a user has a key vault (see [Key Vault](#key-vault)), the vault decides what is accepted: encryption is on with the vault's `kid`, whatever the keyring says; a keyring change is rejected as `invalid` ("This account's encryption keys moved to its vault: update the app to change them."), and the keyring's deletion is accepted, which it is not without a vault. The API reads the vault before each sync request's transaction. The MCP tools refuse users with a vault like users with an enabled keyring. The rules below about the keyring apply while the account has no vault.
+- **Key vault.** While a user has a key vault (see [Key Vault](#key-vault)), the vault decides what is accepted: encryption is on with the vault's `kid`, whatever the keyring says; a keyring change is rejected as `invalid` ("This account's encryption keys moved to its vault: update the app to change them."), and the keyring's deletion is accepted, which it is not without a vault. The API reads the vault before each sync request's transaction. The rules below about the keyring apply while the account has no vault.
 - `keyring` is a record kind of the sync API ([sync.md](./sync.md)). Its data must have the [keyring](#keyring) shape: `v` 1, a 16-byte `kid`, a seal, and, when enabled, both wraps with Argon2id parameters in the allowed range. The server cannot check the seal or the wraps.
 - A content record whose `data` has an `e2ee` field must be a well-formed envelope (no other fields, base64url values, a 24-byte nonce, `size` for attachments and only for them); the server skips the domain checks for it.
 - The user's keyring decides what is accepted. In each sync request the keyring change, if any, is applied first, so a device can push the keyring and the re-encrypted records in one request.
@@ -143,7 +144,6 @@ The file is encrypted before upload as `TKE1` (4 bytes), a random 24-byte nonce,
   - A pushed keyring must keep the `kid` of a stored keyring that is enabled, whatever its `enabled`, or it is rejected as a `conflict` with the stored keyring as `current`. Only turning encryption off (with the same `kid`) and on again makes a new key, so two devices that turn encryption on at once, or a device that missed a newer keyring, cannot replace the key and strand what it encrypted.
   - Deletions are always accepted.
 - Attachment files: an envelope's `size` must be more than 44 bytes (the overhead of an encrypted file) and at most 25 MiB plus 44 bytes. For an envelope the upload checks the envelope's `size`, that the bytes start with `TKE1` (so no plaintext file lands next to an encrypted record), and the `X-Content-SHA256` header when sent; downloads go out as `application/octet-stream` named after the attachment id.
-- MCP: every tool checks the keyring first and answers the E2EE error for an enabled one.
 
 ## Client Rules
 
@@ -202,7 +202,7 @@ A rewrite takes as many sync requests as there are records divided by 500, plus 
 | --- | --- |
 | `packages/crypto` (`taskies-crypto`) | The formats and the cryptography: keyring, wraps, envelopes, blobs, recovery key. Pure Rust on RustCrypto's `chacha20poly1305` and `argon2`, randomness passed in, builds for wasm32 |
 | `packages/wasm/crypto` | Bindings to it, a module of its own loaded on demand: `@taskies/wasm/crypto` (`ts/crypto.ts`), with randomness from `crypto.getRandomValues` |
-| `packages/core` (`domains/sync`) | Structural checks of keyrings and envelopes, the keyring rule of each sync request, the MCP refusal |
+| `packages/core` (`domains/sync`) | Structural checks of keyrings and envelopes, the keyring rule of each sync request |
 | `apps/web/src/sync/vault.ts` | The vault routes (`GET`, `POST`, `PATCH /api/auth/vault`, `POST /api/auth/vault/disable`, a slot's last use) and their error codes |
 | `apps/web/src/sync/taskies.ts` | Each run: read and check the vault, the trust-after-vault rule, encrypt on push, decrypt on pull, lock, rewrite, move the keyring (`moveKeyring`), delete it after a change of secrets |
 | `apps/web/src/sync/engine.ts` | Enable (`createVault`), disable (`disableVault`, `keyringOff`), change passphrase, new recovery key, remove a slot (`changeVault`), unlock and recover (`unlockPassphrase`, `unlockRecovery`, rewrapping legacy slots); the keyring functions for accounts without a vault |

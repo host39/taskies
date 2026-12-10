@@ -16,7 +16,6 @@ pub use crate::domains::attachments::{
     AttachmentService, Blob, BlobKey, BlobStore, BlobStream, CHECKSUM_MISMATCH, FileInfo,
     QUOTA_EXCEEDED, Stored, TOO_LARGE, Uploaded,
 };
-pub use crate::domains::mcp::{ENCRYPTED, ENCRYPTED_CODE, McpService, Tool, ToolOutput, tools};
 pub use crate::domains::sync::{
     Accepted, Change, ENCRYPTION_OFF, ENCRYPTION_ON, KEYRING, Kind, MAX_DATA, MAX_ID, MAX_PUSH,
     PULL_LIMIT, Reason, Record, RecordRepository, RecordTransaction, Rejected, Status, SyncService,
@@ -26,8 +25,5 @@ pub use crate::domains::sync::{
 pub use crate::ports::clock::{Clock, IdSource};
 pub use crate::ports::logger::LogLevel;
 // Shared errors and types
-pub use crate::shared::constants::{DEFAULT_PAGE_OFFSET, DEFAULT_PAGE_SIZE};
 pub use crate::shared::errors::{BoxError, Context, DomainError, DomainResult};
-pub use crate::shared::types::{
-    Environment, PaginatedResult, PaginationOptions, SortDirection, SortOptions,
-};
+pub use crate::shared::types::Environment;

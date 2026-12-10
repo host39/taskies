@@ -1,6 +1,6 @@
 # Container Deployment
 
-[`apps/api/Dockerfile`](../apps/api/Dockerfile) builds a small Debian image with two binaries: `server` (the API) and `migrate` (migrations + readonly grants). The web app is a static bundle served separately.
+[`apps/api/Dockerfile`](../apps/api/Dockerfile) builds a small Debian image with three binaries: `server` (the API), `migrate` (migrations + readonly grants), and `taskies-mcp` (the MCP server, see [MCP](#mcp)). The web app is a static bundle served separately.
 
 ## Build
 
@@ -39,6 +39,23 @@ Health checks:
 Attachment files go to `ATTACHMENTS_DIR` by default: mount a volume there and back it up with the database. To keep them out of the container, set `ATTACHMENTS_STORAGE=s3` and the `S3_*` variables (AWS S3, MinIO, or another S3-compatible service; [env.md](./env.md#attachments)), and inject `S3_SECRET_ACCESS_KEY` from your secret store.
 
 The server stops accepting connections on `SIGTERM`, finishes in-flight requests, then closes the pool. It purges expired sessions every hour.
+
+## MCP
+
+The API serves no MCP tools ([mcp.md](./mcp.md)). For AI clients that need a URL, run the HTTP transport of `taskies-mcp` from the same image as its own container. It is a sync client of the API: it needs no database, no secrets, and no variables of the API, only the API's address, and each AI client brings its own session token.
+
+```bash
+docker run -d --name taskies-mcp -p 3100:3100 \
+  -e TASKIES_MCP_SERVER=https://api.example.com \
+  -e TASKIES_MCP_LISTEN=0.0.0.0:3100 \
+  taskies-api taskies-mcp http
+```
+
+- Publish `POST /mcp` through the reverse proxy over HTTPS (for example `https://mcp.example.com/mcp`); AI clients use that URL.
+- `TASKIES_MCP_SERVER` is the API's base URL. To reach it over a private network without TLS (`http://api:3000` on a Docker network), also set `TASKIES_MCP_ALLOW_HTTP=true`; never across the internet, as session tokens would travel in the clear.
+- `TASKIES_MCP_ORIGINS` lists browser origins that may call it (comma-separated); requests with any other `Origin` header are refused.
+- It keeps each session's records in memory and nothing on disk, so it needs no volume. Logs go to stderr; `TASKIES_MCP_LOG=info` logs each tool call by name.
+- Accounts with end-to-end encryption cannot use it, by design: their people use `taskies-mcp` on their own device or the desktop app.
 
 ## Web App
 

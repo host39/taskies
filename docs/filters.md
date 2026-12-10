@@ -1,6 +1,6 @@
 # Filters
 
-Taskies filters pick tasks with a short query. The engine lives in `taskies-domain` (`packages/domain/src/filter/`) and reaches the web app through `@taskies/wasm`, so every app and the server read a query the same way.
+Taskies filters pick tasks with a short query. The engine lives in `taskies-domain` (`packages/domain/src/filter/`) and reaches the web app through `@taskies/wasm`, so every app (and the MCP tools in `taskies-tools`) reads a query the same way. Filters and search run on the device only: the server never filters or searches ([sync.md](./sync.md#the-client-holds-the-data)).
 
 Keywords are case-insensitive, and extra spaces between words do not matter.
 

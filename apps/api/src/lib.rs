@@ -13,9 +13,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::middleware::from_fn;
 use rsauth::RsAuth;
-use taskies_core::{
-    AttachmentService, BlobStore, Clock, IdSource, McpService, RecordRepository, SyncService,
-};
+use taskies_core::{AttachmentService, BlobStore, RecordRepository, SyncService};
 use taskies_database::DbPool;
 use taskies_middleware::{CorsOptions, cors, not_found, request_id, request_logger};
 
@@ -32,9 +30,6 @@ pub struct AppDependencies {
     pub records: Arc<dyn RecordRepository>,
     /// Attachment files (local disk in production, memory in tests).
     pub blobs: Arc<dyn BlobStore>,
-    /// The time and new ids for the MCP tools.
-    pub clock: Arc<dyn Clock>,
-    pub ids: Arc<dyn IdSource>,
 }
 
 pub fn create_app(dependencies: AppDependencies) -> Router {
@@ -44,8 +39,6 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
         auth,
         records,
         blobs,
-        clock,
-        ids,
     } = dependencies;
 
     let cors_options = CorsOptions {
@@ -62,7 +55,6 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
         attachments,
         config: Arc::new(config),
         db,
-        mcp: Arc::new(McpService::new(Arc::clone(&sync), clock, ids)),
         sync,
     };
 
