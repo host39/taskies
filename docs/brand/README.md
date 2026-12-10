@@ -10,8 +10,8 @@ The mark is a short list whose first item is done: a rose rounded-square bullet 
 
 | File | Use |
 | --- | --- |
-| [logo/icon.svg](./logo/icon.svg) | The app icon: rose mark on a white squircle. Default everywhere. |
-| [logo/icon-rose.svg](./logo/icon-rose.svg) | White mark on rose, for small sizes, favicons, and lockups. |
+| [logo/icon.svg](./logo/icon.svg) | The app icon: rose mark on a white squircle. Default for app icons and store listings. |
+| [logo/icon-rose.svg](./logo/icon-rose.svg) | White mark on rose, for small sizes, favicons, lockups, and the project README (a white tile would vanish on GitHub's light theme). |
 | [logo/icon-dark.svg](./logo/icon-dark.svg) | Rose mark on near-black, for dark surfaces. |
 | [logo/mark.svg](./logo/mark.svg) | The mark alone in rose, on light backgrounds. |
 | [logo/mark-white.svg](./logo/mark-white.svg) | The mark alone in white, on rose backgrounds. |

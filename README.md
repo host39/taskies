@@ -1,6 +1,6 @@
 <!-- markdownlint-disable MD033 MD041 -->
 
-<p align="center"><img src="docs/brand/logo/icon.svg" width="88" height="88" alt=""></p>
+<p align="center"><img src="docs/brand/logo/icon-rose.svg" width="88" height="88" alt=""></p>
 
 <h1 align="center">Taskies</h1>
 
