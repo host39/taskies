@@ -16,6 +16,8 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 - The apps talk only to the servers a person connects ([privacy.md](./docs/privacy.md)): the browser build carries a Content Security Policy, the Android web view sends nothing to Safe Browsing or Google metrics and app data stays out of cloud backups, and `pnpm egress` in `make lint` rejects third-party hosts and tracking libraries.
 
+- The Tauri apps are split per platform ([#63](https://github.com/host39/taskies/issues/63)): `apps/desktop`, `apps/apk`, and `apps/ios` are thin shells with their configuration at the folder root (no `src-tauri`), sharing the store and its commands in `packages/native`. The desktop binary is now `taskies` (was `taskies-native`): update the command in AI app configurations (`taskies --mcp`), and turn Start on login off and on again once. The Android app keeps its identifier, so it updates in place.
+
 ### Fixed
 
 - A sync change whose text held the NUL character (U+0000) failed the whole request with a server error, as Postgres cannot store it. The API now rejects that change alone. It also rejects ids with control characters, `updatedAt` times outside 0 to the end of the year 9999 (a time far ahead would win every conflict), and negative `base` values ([sync.md](./docs/sync.md)).

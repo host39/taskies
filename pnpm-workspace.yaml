@@ -1,5 +1,7 @@
 packages:
-  - apps/native
+  - apps/apk
+  - apps/desktop
+  - apps/ios
   - apps/web
   - packages/contracts
   - packages/wasm

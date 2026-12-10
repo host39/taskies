@@ -1,6 +1,6 @@
 // The Android home screen widgets (`docs/widgets.md`). The widgets cannot run the task rules,
 // so the app hands them its lists (`snapshot.ts`) through the app's `widgets` plugin
-// (`apps/native/src-tauri/gen/android/.../WidgetPlugin.kt`) whenever the tasks change. A task
+// (`apps/apk/gen/android/.../WidgetPlugin.kt`) whenever the tasks change. A task
 // ticked on a widget waits in a queue until the app runs again, which completes it here with the
 // normal completion (a recurring task moves to its next date).
 

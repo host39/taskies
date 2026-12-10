@@ -4,7 +4,7 @@
   "version": "0.1.0-alpha.1",
   "identifier": "app.taskies",
   "build": {
-    "frontendDist": "../../web/dist",
+    "frontendDist": "../web/dist",
     "devUrl": "http://localhost:4000"
   },
   "app": {
@@ -52,5 +52,6 @@
         "depends": []
       }
     }
-  }
+  },
+  "mainBinaryName": "taskies"
 }

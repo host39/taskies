@@ -89,7 +89,7 @@ fn show<R: Runtime>(
     Ok(())
 }
 
-#[cfg(all(desktop, not(target_os = "linux")))]
+#[cfg(not(target_os = "linux"))]
 fn show<R: Runtime>(
     _app: AppHandle<R>,
     reminder: Reminder,
@@ -100,11 +100,6 @@ fn show<R: Runtime>(
         .body(&reminder.body)
         .show()?;
     Ok(())
-}
-
-#[cfg(mobile)]
-fn show<R: Runtime>(_app: AppHandle<R>, _reminder: Reminder) -> Result<(), String> {
-    Err("Notifications on mobile come with the mobile apps.".to_owned())
 }
 
 #[cfg(all(test, target_os = "linux"))]

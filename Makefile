@@ -28,9 +28,9 @@ help:
 	@echo "  test-db        Tests that need Postgres (ignored by default)"
 	@echo "  test-bruno     Bruno API tests (starts the API if needed)"
 	@echo "  test-caldav    Live CalDAV tests against a server (CALDAV_TEST_URL, _USER, _PASSWORD)"
-	@echo "  native         Build the Linux desktop app (.deb, AppImage) into apps/native/src-tauri/target"
-	@echo "  native-check   rustfmt, clippy, and tests of the desktop app (needs WebKitGTK, README)"
-	@echo "  android        Build the Android debug APK (needs the Android SDK and NDK, apps/native/README.md)"
+	@echo "  native         Build the Linux desktop app (.deb, AppImage) into packages/native/target"
+	@echo "  native-check   rustfmt, clippy, and tests of the Tauri apps (needs WebKitGTK, apps/desktop/README.md)"
+	@echo "  android        Build the Android debug APK (needs the Android SDK and NDK, apps/apk/README.md)"
 	@echo "  dev-native     Run the desktop app against the web dev server (:4000)"
 	@echo "  lint           rustfmt, clippy, Rust import paths, Biome, markdownlint"
 	@echo "  format         Auto-fix formatting and lint"
@@ -95,28 +95,29 @@ contracts:
 wasm:
 	pnpm --filter @taskies/wasm build
 
-# The Tauri apps are their own Cargo workspace (`apps/native/README.md`): the root targets never
-# build them, since they need WebKitGTK and other system libraries.
-NATIVE := apps/native/src-tauri
+# The Tauri apps (`apps/desktop`, `apps/apk`, `apps/ios`) and `packages/native` are their own Cargo
+# workspace (`packages/native/README.md`): the root targets never build them, since they need
+# WebKitGTK and other system libraries.
+NATIVE := packages/native
 
 native: wasm
 	TASKIES_NATIVE=1 pnpm --filter @taskies/web build
-	pnpm --filter @taskies/native tauri build
+	pnpm --filter @taskies/desktop tauri build
 
 android: wasm
 	TASKIES_NATIVE=1 pnpm --filter @taskies/web build
-	pnpm --filter @taskies/native tauri android build --debug --apk --target aarch64
+	pnpm --filter @taskies/apk tauri android build --debug --apk --target aarch64
 
 native-check:
-	cargo fmt --manifest-path $(NATIVE)/Cargo.toml -- --check
-	cargo clippy --manifest-path $(NATIVE)/Cargo.toml --all-targets -- -D warnings
-	cargo test --manifest-path $(NATIVE)/Cargo.toml
+	cargo fmt --manifest-path $(NATIVE)/Cargo.toml --all -- --check
+	cargo clippy --manifest-path $(NATIVE)/Cargo.toml --workspace --all-targets -- -D warnings
+	cargo test --manifest-path $(NATIVE)/Cargo.toml --workspace
 
 dev-native: wasm
 	$(MAKE) --no-print-directory -j 2 dev-web native-window
 
 native-window:
-	pnpm --filter @taskies/native tauri dev
+	pnpm --filter @taskies/desktop tauri dev
 
 tools:
 	rustup target add wasm32-unknown-unknown

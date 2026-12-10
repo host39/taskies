@@ -1,4 +1,4 @@
-// The SQLite store of the Tauri apps (`apps/native`), behind the same `Store` port as IndexedDB.
+// The SQLite store of the Tauri apps (`packages/native`), behind the same `Store` port as IndexedDB.
 // The Rust side keeps each record as the JSON written here and never reads its fields, so the
 // task rules stay in the domain this app runs as WebAssembly.
 

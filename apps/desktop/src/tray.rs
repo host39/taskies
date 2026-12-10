@@ -2,41 +2,17 @@
 //! timers keep running, and the tray's Quit ends the app. A running timer shows next to the icon
 //! (`tray_timer`), and the tray's Stop timer asks the web app to stop it (`timer-stop`).
 
-#[cfg(desktop)]
+use taskies_native::{MAIN, show};
 use tauri::menu::{Menu, MenuItem};
-#[cfg(desktop)]
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
-#[cfg(desktop)]
-use tauri::{Emitter, State};
-
-const MAIN: &str = "main";
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, Window, WindowEvent};
 
 /// The event the tray's Stop timer sends to the web app.
-#[cfg(desktop)]
 pub const TIMER_STOP: &str = "timer-stop";
 
 /// The tray's Stop timer item, enabled while a timer runs.
-#[cfg(desktop)]
 pub struct StopItem<R: Runtime>(pub MenuItem<R>);
 
-/// Shows, unminimizes, and focuses the main window.
-pub fn show<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = app.get_webview_window(MAIN) {
-        #[cfg(desktop)]
-        let shown = window
-            .show()
-            .and_then(|()| window.unminimize())
-            .and_then(|()| window.set_focus());
-        #[cfg(mobile)]
-        let shown = window.show();
-        if let Err(error) = shown {
-            tracing::warn!(error = %error, "native.window.show.failed");
-        }
-    }
-}
-
-#[cfg(desktop)]
 pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "show", "Show Taskies", true, None::<&str>)?;
     let stop = MenuItem::with_id(app, "stop", "Stop timer", false, None::<&str>)?;
@@ -74,10 +50,9 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Closing the main window hides it on desktop; the tray brings it back.
+/// Closing the main window hides it; the tray brings it back.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event
-        && cfg!(desktop)
         && window.label() == MAIN
     {
         api.prevent_close();
@@ -88,7 +63,6 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
 }
 
 /// Shows a running timer next to the tray icon (`"Write report 0:25"`), or clears it with `null`.
-#[cfg(desktop)]
 #[tauri::command]
 pub fn tray_timer<R: Runtime>(
     app: AppHandle<R>,

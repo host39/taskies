@@ -35,9 +35,9 @@ The mark is a short list whose first item is done: a rose rounded-square bullet 
 | Platform | Files | Shape |
 | --- | --- | --- |
 | Web | `apps/web/src/assets/icons/`: `favicon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` (wired in `rsbuild.config.ts`, with a web manifest) | Rose tile, edge to edge, for the favicon; white square for home screens |
-| Linux, Windows, macOS | `apps/native/icon.svg`, `apps/native/src-tauri/icons/` (`*.png`, `icon.ico`, `icon.icns`, Windows `Square*Logo.png`) | White squircle with a hairline edge, transparent corners |
-| Android | `mipmap-*` in `src-tauri/icons/android` and `src-tauri/gen/android/.../res` | Adaptive icon: rose mark (foreground and themed monochrome) on white, inside the 66 dp safe zone; round and square legacy icons for Android 7 |
-| iOS | `src-tauri/icons/ios/` | Full-bleed white square (iOS rounds the corners) |
+| Linux, Windows, macOS | `apps/desktop/icon.svg`, `apps/desktop/icons/` (`*.png`, `icon.ico`, `icon.icns`, Windows `Square*Logo.png`) | White squircle with a hairline edge, transparent corners |
+| Android | `mipmap-*` in `apps/apk/icons/android` and `apps/apk/gen/android/.../res` | Adaptive icon: rose mark (foreground and themed monochrome) on white, inside the 66 dp safe zone; round and square legacy icons for Android 7 |
+| iOS | `apps/ios/icons/ios/` | Full-bleed white square (iOS rounds the corners) |
 
 ## Colour
 
