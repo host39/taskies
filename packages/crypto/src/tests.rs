@@ -593,6 +593,7 @@ mod vault {
             &header,
             PASSPHRASE_SLOT,
             &Secret::Passphrase(PASSPHRASE),
+            None,
             &schemes,
         )
         .expect("passphrase");
@@ -603,6 +604,7 @@ mod vault {
             &header,
             RECOVERY_SLOT,
             &Secret::RecoveryKey(&recovery),
+            None,
             &schemes,
         )
         .expect("recovery");
@@ -617,6 +619,7 @@ mod vault {
             &header,
             PASSPHRASE_SLOT,
             &Secret::Passphrase("not the passphrase at all"),
+            None,
             &schemes,
         );
         assert!(matches!(wrong, Err(VaultError::WrongSecret)));
@@ -624,6 +627,7 @@ mod vault {
             &header,
             RECOVERY_SLOT,
             &Secret::Passphrase(PASSPHRASE),
+            None,
             &schemes,
         );
         assert!(matches!(mismatched, Err(VaultError::WrongSecret)));
@@ -632,6 +636,7 @@ mod vault {
             &header,
             PASSPHRASE_SLOT,
             &Secret::Passphrase(PASSPHRASE),
+            None,
             &[],
         );
         assert!(matches!(unknown, Err(VaultError::UnknownScheme(_))));

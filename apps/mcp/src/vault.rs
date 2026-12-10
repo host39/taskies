@@ -18,8 +18,9 @@ pub enum Unlock<'a> {
 }
 
 /// Opens the vault with the first slot of the matching kind that the secret unlocks, and
-/// returns the keys and that slot's id. `unlock` checks the vault's seal with the key it opened.
-pub fn open(header: &Header, secret: &Unlock<'_>) -> BridgeResult<(Keys, String)> {
+/// returns the keys and that slot's id. `unlock` checks the vault's seal with the key it opened,
+/// and that the epoch is not below `seen`, the highest this device stored.
+pub fn open(header: &Header, secret: &Unlock<'_>, seen: i64) -> BridgeResult<(Keys, String)> {
     let recovery;
     let (kind, secret) = match secret {
         Unlock::Passphrase(text) => (SlotKind::Passphrase, Secret::Passphrase(text)),
@@ -46,7 +47,7 @@ pub fn open(header: &Header, secret: &Unlock<'_>) -> BridgeResult<(Keys, String)
     let schemes = schemes();
     let mut last = BridgeError::WrongSecret;
     for id in slots {
-        match unlock(header, id, &secret, &schemes) {
+        match unlock(header, id, &secret, Some(seen), &schemes) {
             Ok(keys) => return Ok((keys, id.to_owned())),
             Err(rsauth::vault::VaultError::WrongSecret) => {}
             Err(error) => last = error.into(),
@@ -99,7 +100,7 @@ mod tests {
     #[test]
     fn a_recovery_key_unlocks() {
         let (keys, recovery, header) = vault();
-        let (opened, _) = open(&header, &Unlock::Recovery(&recovery.format())).expect("unlock");
+        let (opened, _) = open(&header, &Unlock::Recovery(&recovery.format()), 0).expect("unlock");
         assert_eq!(opened.key().bytes(), keys.key().bytes());
         assert_eq!(kid(&opened), header.kid);
     }
@@ -110,11 +111,11 @@ mod tests {
         let mut source = |bytes: &mut [u8]| bytes.fill(42);
         let other = RecoveryKey::generate(&mut source);
         assert!(matches!(
-            open(&header, &Unlock::Recovery(&other.format())),
+            open(&header, &Unlock::Recovery(&other.format()), 0),
             Err(BridgeError::WrongSecret)
         ));
         assert!(matches!(
-            open(&header, &Unlock::Passphrase("long enough passphrase")),
+            open(&header, &Unlock::Passphrase("long enough passphrase"), 0),
             Err(BridgeError::NoSlot(_))
         ));
     }

@@ -141,31 +141,49 @@ fn opened(header: &Header, id: &str, keys: &Keys) -> Result<JsValue, JsValue> {
 /// The data key from the passphrase (about a second of work), after the header's seal checked.
 /// Throws `WrongSecret`, `Forged`, or `MissingSlot` when the vault has no passphrase.
 #[wasm_bindgen(js_name = unlockPassphrase)]
-pub fn unlock_passphrase(value: JsValue, passphrase: &str) -> Result<JsValue, JsValue> {
+pub fn unlock_passphrase(
+    value: JsValue,
+    passphrase: &str,
+    seen: Option<f64>,
+) -> Result<JsValue, JsValue> {
     let header = header(value)?;
+    let seen = epoch(seen)?;
     let id = header
         .slots
         .iter()
         .find(|slot| slot.kind == SlotKind::Passphrase)
         .map(|slot| slot.id.clone())
         .ok_or_else(|| thrown(VaultError::MissingSlot))?;
-    let keys = rsauth::vault::unlock(&header, &id, &Secret::Passphrase(passphrase), &SCHEMES)
-        .map_err(thrown)?;
+    let keys = rsauth::vault::unlock(
+        &header,
+        &id,
+        &Secret::Passphrase(passphrase),
+        seen,
+        &SCHEMES,
+    )
+    .map_err(thrown)?;
     opened(&header, &id, &keys)
 }
 
 /// The data key from a recovery key, tried on each recovery slot. Throws `RecoveryTypo` before
 /// any decryption, `WrongSecret` when no slot opens.
 #[wasm_bindgen(js_name = unlockRecovery)]
-pub fn unlock_recovery(value: JsValue, text: &str) -> Result<JsValue, JsValue> {
+pub fn unlock_recovery(value: JsValue, text: &str, seen: Option<f64>) -> Result<JsValue, JsValue> {
     let header = header(value)?;
+    let seen = epoch(seen)?;
     let recovery = RecoveryKey::parse(text).map_err(thrown)?;
     for slot in header
         .slots
         .iter()
         .filter(|slot| slot.kind == SlotKind::RecoveryKey)
     {
-        match rsauth::vault::unlock(&header, &slot.id, &Secret::RecoveryKey(&recovery), &SCHEMES) {
+        match rsauth::vault::unlock(
+            &header,
+            &slot.id,
+            &Secret::RecoveryKey(&recovery),
+            seen,
+            &SCHEMES,
+        ) {
             Ok(keys) => return opened(&header, &slot.id, &keys),
             Err(VaultError::WrongSecret) => continue,
             Err(error) => return Err(thrown(error)),
@@ -181,6 +199,17 @@ pub fn check_vault(value: JsValue, held: JsValue, seen: f64) -> Result<(), JsVal
     keys(held)?
         .current(&header(value)?, seen as i64)
         .map_err(thrown)
+}
+
+/// The highest epoch this device stored, from JavaScript: `None` on a first read.
+fn epoch(seen: Option<f64>) -> Result<Option<i64>, JsValue> {
+    match seen {
+        None => Ok(None),
+        Some(value) if value.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&value) => {
+            Ok(Some(value as i64))
+        }
+        Some(_) => Err(JsValue::from_str("The epoch must be a whole number.")),
+    }
 }
 
 /// What to change in the vault's slots.
@@ -221,11 +250,16 @@ struct Edited {
 
 /// A change of the vault's slots, sealed with the key after checking `header`.
 #[wasm_bindgen(js_name = changeVault)]
-pub fn change_vault(value: JsValue, held: JsValue, edit: JsValue) -> Result<JsValue, JsValue> {
+pub fn change_vault(
+    value: JsValue,
+    held: JsValue,
+    edit: JsValue,
+    seen: Option<f64>,
+) -> Result<JsValue, JsValue> {
     let header = header(value)?;
     let keys = keys(held)?;
     let edit: Edit = read(edit)?;
-    let mut changes = keys.change(&header);
+    let mut changes = keys.change(&header, epoch(seen)?);
     if let Some(passphrase) = &edit.passphrase {
         let passphrase = Zeroizing::new(passphrase.clone());
         match header
@@ -260,8 +294,12 @@ pub fn change_vault(value: JsValue, held: JsValue, edit: JsValue) -> Result<JsVa
 
 /// The `POST /auth/vault/disable` body, after checking `header`.
 #[wasm_bindgen(js_name = disableVault)]
-pub fn disable_vault(value: JsValue, held: JsValue) -> Result<JsValue, JsValue> {
-    write(&keys(held)?.disable(&header(value)?).map_err(thrown)?)
+pub fn disable_vault(value: JsValue, held: JsValue, seen: Option<f64>) -> Result<JsValue, JsValue> {
+    write(
+        &keys(held)?
+            .disable(&header(value)?, epoch(seen)?)
+            .map_err(thrown)?,
+    )
 }
 
 /// The keyring record that says "off" for the cached key, pushed after the vault is removed.

@@ -828,13 +828,11 @@ export class Sync {
   private async readVault(account: Account): Promise<VaultHeader | undefined> {
     const { client, input } = this.vaultClient(account);
     const header = await client.get(input);
-    const state = readState(account.state);
     const key = usableKey(account.state, this.key(account.id));
     if (header && key && key.kid === header.kid) {
       // The same checks as a sync: the seal, and no epoch below the highest one stored.
       await loadCrypto();
-      const seen = state.vault === header.kid ? (state.vaultEpoch ?? 0) : 0;
-      checkVault(header, key, seen);
+      checkVault(header, key, seenEpoch(account, header) ?? 0);
     }
     this.remember(account.id, header);
     // A new snapshot, so the settings page shows the slots as they are now.
@@ -865,7 +863,7 @@ export class Sync {
     edit: VaultEdit
   ): Promise<{ header: VaultHeader; recovery?: string }> {
     const { client, input } = this.vaultClient(account);
-    const edited = changeVault(header, keys, edit);
+    const edited = changeVault(header, keys, edit, seenEpoch(account, header));
     let stored: VaultHeader;
     try {
       stored = await client.change(input, edited.change);
@@ -1016,7 +1014,7 @@ export class Sync {
       // Kept before the vault goes, so a lost answer still ends as "off" on the next sync.
       const kept = await this.keep(account, { ...state, off }, undefined);
       try {
-        await client.disable(input, disableVault(header, key));
+        await client.disable(input, disableVault(header, key, seenEpoch(account, header)));
       } catch (error) {
         throw await this.vaultProblem(kept, error);
       }
@@ -1071,7 +1069,7 @@ export class Sync {
     }
     let opened: Unlocked;
     try {
-      opened = unlockPassphrase(header, passphrase);
+      opened = unlockPassphrase(header, passphrase, seenEpoch(account, header));
     } catch (error) {
       if (isVaultError(error, "WrongSecret")) {
         throw new Error("The encryption passphrase is wrong.");
@@ -1129,7 +1127,7 @@ export class Sync {
     }
     let opened: Unlocked;
     try {
-      opened = unlockRecovery(header, recovery);
+      opened = unlockRecovery(header, recovery, seenEpoch(account, header));
     } catch (error) {
       if (isVaultError(error, "WrongSecret")) throw new Error("The recovery key is wrong.");
       throw error;
@@ -1189,4 +1187,13 @@ export class Sync {
   private emit(): void {
     for (const listener of this.listeners) listener();
   }
+}
+
+/**
+ * The highest epoch this device stored of `header`'s vault, or `null` for a vault it never saw
+ * (another key: epochs start over), so an older copy of a known vault is refused as a rollback.
+ */
+function seenEpoch(account: Account, header: VaultHeader): number | null {
+  const state = readState(account.state);
+  return state.vault === header.kid ? (state.vaultEpoch ?? 0) : null;
 }
