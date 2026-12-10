@@ -109,7 +109,7 @@ Three weights only: 400, 600, 700. Respect the system font size; never set text 
 ## Spacing and Shape
 
 - Spacing follows the 4 px grid of Tailwind: 4, 8, 12, 16, 24, 32, 48. Rows use 8 to 12 px vertical padding, sections 24 px apart.
-- Touch targets are at least 44 px on touch screens (the checkbox keeps a 44 px target around its 22 px ring).
+- Touch targets are at least 44 px on touch screens (the checkbox keeps a 44 px target around its 22 px box).
 
 | Radius | Size | Use |
 | --- | --- | --- |
@@ -118,7 +118,7 @@ Three weights only: 400, 600, 700. Respect the system font size; never set text 
 | `rounded-lg` | 8 px | Task rows, toasts, menus |
 | `rounded-xl` | 12 px | Dialogs, cards |
 | `rounded-3xl` | 24 px | Phone bottom sheets (top corners) |
-| `rounded-full` | Pill | Checkboxes, chips, the FAB, avatars |
+| `rounded-full` | Pill | Chips, the FAB, avatars |
 
 Elevation is quiet: borders first, then `shadow-lg` for toasts and menus and `shadow-xl` for dialogs. No coloured shadows.
 
@@ -134,7 +134,7 @@ The shared classes in `main.css` are the component kit; reuse them before adding
 
 | Component | Class | Notes |
 | --- | --- | --- |
-| Task checkbox | `.task-check` | Round, 18 px (22 px on touch); ring tinted by priority, fills with the accent when ticked |
+| Task checkbox | `.task-check` | Rounded square like the logo's bullet, 18 px with a 5 px radius (22 px and 7 px on touch); border tinted by priority, fills with the accent when ticked. The same shape on the Android widgets |
 | Task row | `.task-row` | 8 px radius, hover tint on pointer devices only |
 | Chip | `.task-chip` | Pill, 12 px text, for dates, labels, projects |
 | Primary button | `.primary-button` | Accent fill, 600 weight |

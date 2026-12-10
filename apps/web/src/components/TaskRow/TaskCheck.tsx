@@ -33,7 +33,7 @@ export function TaskCheck({
         aria-label={`Complete ${title}`}
         checked={checked || ticking}
         onChange={onToggle}
-        className="absolute inset-0 m-0 cursor-pointer appearance-none rounded-full focus-visible:outline-none"
+        className="absolute inset-0 m-0 cursor-pointer appearance-none rounded-[inherit] focus-visible:outline-none"
       />
       <LuCheck aria-hidden size={11} strokeWidth={3.5} className="pointer-events-none" />
     </span>

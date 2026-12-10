@@ -244,10 +244,11 @@ body {
     @apply inline-flex min-w-6 items-center justify-center rounded border border-line bg-hover px-1.5 py-0.5 font-mono text-xs text-fg;
   }
 
-  /* A task's round checkbox, tinted by priority: the ring fills briefly when it is ticked. */
+  /* A task's checkbox, a rounded square like the logo's bullet, tinted by priority: it fills
+     briefly when it is ticked. */
   .task-check {
     --check: var(--faint);
-    @apply relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px] text-transparent transition-colors;
+    @apply relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border-[1.5px] text-transparent transition-colors;
     border-color: var(--check);
   }
 
@@ -302,14 +303,14 @@ body {
 
   @media (pointer: coarse) {
     .task-row .task-check {
-      @apply size-[22px];
+      @apply size-[22px] rounded-[7px];
     }
 
     .task-row .task-check svg {
       @apply size-[13px];
     }
 
-    /* The checkbox keeps a 44px touch target around its 22px ring. */
+    /* The checkbox keeps a 44px touch target around its 22px box. */
     .task-row .task-check input {
       inset: -11px;
     }
@@ -422,10 +423,10 @@ body {
     outline-offset: 5px;
   }
 
-  /* The sheet's checkbox is square. */
+  /* The sheet's checkbox is the touch size. */
   .task-sheet .task-check,
   .task-sheet .task-check input {
-    @apply size-[22px] rounded-[5px];
+    @apply size-[22px] rounded-[7px];
   }
 
   /* Phone screens */
@@ -451,9 +452,9 @@ body {
       @apply min-h-12;
     }
 
-    /* A board card's checkbox matches a list row's: a 22px ring in a 44px target. */
+    /* A board card's checkbox matches a list row's: a 22px box in a 44px target. */
     .board-card .task-check {
-      @apply size-[22px];
+      @apply size-[22px] rounded-[7px];
     }
 
     .board-card .task-check svg {
