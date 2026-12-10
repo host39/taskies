@@ -20,6 +20,14 @@ tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+# The process default TLS provider, which the HTTP plugin's reqwest takes (`src/tls.rs`): aws-lc-rs
+# with the hybrid post-quantum key exchange X25519MLKEM768 first. Builds aws-lc-sys (a C compiler;
+# cmake on some targets).
+rustls = { version = "0.23.48", default-features = false, features = [
+  "aws_lc_rs",
+  "prefer-post-quantum",
+  "std",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 tauri = { version = "2.13.0", features = ["tray-icon"] }
@@ -27,6 +35,12 @@ tauri-plugin-http = "2.10.0"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[dev-dependencies]
+# A local TLS server for the post-quantum key exchange test (`src/tls.rs`).
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
 dirs = "7.0.0"

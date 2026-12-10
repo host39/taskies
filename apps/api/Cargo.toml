@@ -27,6 +27,9 @@ axum = { workspace = true }
 http-body-util = { workspace = true }
 lambda_http = { workspace = true, optional = true }
 lettre = { workspace = true }
+# The process default TLS provider (`ApiContext::create`) and lettre's: aws-lc-rs with the hybrid
+# post-quantum key exchange (X25519MLKEM768) first.
+rustls = { workspace = true, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 rsauth = { workspace = true, features = ["axum", "oidc", "postgres"] }
 taskies-contracts = { workspace = true }
 taskies-core = { workspace = true }
@@ -44,6 +47,10 @@ utoipa-axum = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+# A local TLS server for the post-quantum key exchange test of the SMTP mailer.
+rcgen = { workspace = true, features = ["aws_lc_rs"] }
+tokio = { workspace = true, features = ["io-util"] }
+tokio-rustls = { workspace = true }
 rsauth = { workspace = true, features = ["axum", "oidc", "postgres", "testing", "vault"] }
 taskies-core = { workspace = true, features = ["testing"] }
 taskies-mcp = { workspace = true }

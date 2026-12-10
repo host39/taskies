@@ -1,4 +1,5 @@
-//! The Taskies server, over HTTPS with hyper and rustls (ring, Mozilla's root certificates).
+//! The Taskies server, over HTTPS with hyper and rustls (aws-lc-rs with the hybrid post-quantum
+//! key exchange X25519MLKEM768 first, Mozilla's root certificates).
 //!
 //! It talks only to the server the person signed in to. Plain HTTP is allowed for `localhost`
 //! and loopback addresses only, so a token never crosses a network in the clear. Errors never
@@ -72,15 +73,12 @@ pub struct Server {
 impl Server {
     /// A client for the server at `base` (`https://tasks.example.com`).
     pub fn new(base: &str) -> BridgeResult<Self> {
-        let base = parse(base)?;
         let mut roots = RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let tls = ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(|error| BridgeError::Internal(error.to_string()))?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        Ok(Self::with_tls(parse(base)?, config(roots)?))
+    }
+
+    fn with_tls(base: Url, tls: ClientConfig) -> Self {
         let mut http = HttpConnector::new();
         http.enforce_http(false);
         http.set_connect_timeout(Some(CONNECT_TIMEOUT));
@@ -89,10 +87,10 @@ impl Server {
             .https_or_http()
             .enable_http1()
             .wrap_connector(http);
-        Ok(Self {
+        Self {
             base,
             client: Client::builder(TokioExecutor::new()).build(https),
-        })
+        }
     }
 
     pub fn base(&self) -> &str {
@@ -157,6 +155,18 @@ impl Server {
     }
 }
 
+/// A client configuration on aws-lc-rs that trusts `roots`. With rustls's `prefer-post-quantum`
+/// feature the provider lists the hybrid post-quantum group `X25519MLKEM768` first, so the client
+/// sends its key share in the first hello and falls back to `X25519` for servers without it.
+fn config(roots: RootCertStore) -> BridgeResult<ClientConfig> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    Ok(ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| BridgeError::Internal(error.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
+}
+
 /// Reads a server address: `https`, or `http` for `localhost` and loopback addresses only.
 pub fn parse(base: &str) -> BridgeResult<Url> {
     let mut url = Url::parse(base.trim())
@@ -192,7 +202,118 @@ pub fn parse(base: &str) -> BridgeResult<Url> {
 
 #[cfg(test)]
 mod tests {
+    use rcgen::{CertifiedKey, generate_simple_self_signed};
+    use rustls::crypto::aws_lc_rs::{self, kx_group};
+    use rustls::crypto::{CryptoProvider, SupportedKxGroup};
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+    use rustls::version::TLS13;
+    use rustls::{NamedGroup, ServerConfig};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::task::JoinHandle;
+    use tokio_rustls::TlsAcceptor;
+
     use super::*;
+
+    /// A one-request HTTPS server on the loopback host with a fresh self-signed certificate,
+    /// TLS 1.3 only, that offers just the key exchange `groups` and answers `body`. Returns the
+    /// roots that trust it, its port, and the task that yields the group it negotiated.
+    async fn serve(
+        groups: Vec<&'static dyn SupportedKxGroup>,
+        body: &'static str,
+    ) -> (RootCertStore, u16, JoinHandle<Option<NamedGroup>>) {
+        let CertifiedKey { cert, signing_key } =
+            generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).expect("certificate");
+        let mut roots = RootCertStore::empty();
+        roots.add(cert.der().clone()).expect("root");
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(signing_key.serialize_der()));
+        let provider = CryptoProvider {
+            kx_groups: groups,
+            ..aws_lc_rs::default_provider()
+        };
+        let config = ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&[&TLS13])
+            .expect("versions")
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.der().clone()], key)
+            .expect("server configuration");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+        let port = listener.local_addr().expect("address").port();
+        let acceptor = TlsAcceptor::from(Arc::new(config));
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.expect("connection");
+            let mut stream = acceptor.accept(socket).await.expect("handshake");
+            let group = stream
+                .get_ref()
+                .1
+                .negotiated_key_exchange_group()
+                .map(|group| group.name());
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = stream.read(&mut buffer).await.expect("request");
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+            }
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            stream
+                .write_all(format!("{head}{body}").as_bytes())
+                .await
+                .expect("response");
+            stream.shutdown().await.ok();
+            group
+        });
+        (roots, port, server)
+    }
+
+    /// Servers that offer only the hybrid group, and servers that list classical groups first:
+    /// rustls servers pick the first group in the client's order that they support, so the
+    /// second case checks that the client prefers `X25519MLKEM768`, not only that it offers it.
+    fn servers() -> [Vec<&'static dyn SupportedKxGroup>; 2] {
+        [
+            vec![kx_group::X25519MLKEM768],
+            vec![
+                kx_group::X25519,
+                kx_group::SECP256R1,
+                kx_group::X25519MLKEM768,
+            ],
+        ]
+    }
+
+    #[test]
+    fn prefers_hybrid_post_quantum_key_exchange() {
+        let tls = config(RootCertStore::empty()).expect("configuration");
+        let groups: Vec<NamedGroup> = tls
+            .crypto_provider()
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect();
+        assert_eq!(groups.first(), Some(&NamedGroup::X25519MLKEM768));
+        assert!(groups.contains(&NamedGroup::X25519), "classical fallback");
+    }
+
+    #[tokio::test]
+    async fn sends_over_hybrid_post_quantum_tls() {
+        for groups in servers() {
+            let (roots, port, server) = serve(groups, r#"{"ok":true}"#).await;
+            let base = parse(&format!("https://127.0.0.1:{port}")).expect("address");
+            let client = Server::with_tls(base, config(roots).expect("configuration"));
+            let answer = client
+                .send(Method::GET, "/api/v1/sync", None, None)
+                .await
+                .expect("sent");
+            assert_eq!(answer.status, 200);
+            assert_eq!(answer.body["ok"], true);
+            let group = server.await.expect("server");
+            assert_eq!(group, Some(NamedGroup::X25519MLKEM768));
+        }
+    }
 
     #[test]
     fn addresses_need_https_off_loopback() {

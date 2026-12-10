@@ -8,6 +8,7 @@ mod commands;
 mod mcp;
 mod notify;
 mod store;
+mod tls;
 mod tray;
 #[cfg(target_os = "android")]
 mod widgets;
@@ -39,6 +40,8 @@ fn private(folder: &std::path::Path) -> std::io::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Before any HTTP client: fetches prefer hybrid post-quantum key exchange.
+    tls::install();
     // `taskies --mcp`: the stdio bridge for AI apps, before anything writes to stdout.
     #[cfg(desktop)]
     if std::env::args().any(|arg| arg == "--mcp") {
