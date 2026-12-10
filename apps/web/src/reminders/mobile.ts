@@ -2,7 +2,7 @@
 // a phone, so it hands the system the alarms of the coming week ahead of time, and hands them
 // again whenever tasks change or the app comes back to the front.
 //
-// Android: the app's `alarms` plugin (`apps/native/src-tauri/gen/android/.../Alarms.kt`) rings
+// Android: the app's `alarms` plugin (`apps/apk/gen/android/.../Alarms.kt`) rings
 // them as exact alarms, also in Doze. "Ring five times" and "Ring until dismissed" ring like an
 // alarm clock, with a looping sound and a lock screen alarm, until the person acts; what they
 // pressed waits in a queue that the app takes here. iOS keeps at most 64 pending notifications,

@@ -1,0 +1,27 @@
+# Taskies Native
+
+Shared Rust for the Tauri apps ([ADR 005](../../docs/adr/005-cross-platform-stack.md)): `apps/desktop` (Linux, Windows, macOS), `apps/apk` (Android), and `apps/ios`. Each app is a thin shell that adds its platform's plugins and calls in here.
+
+| Part | Where |
+| --- | --- |
+| Store | `src/store.rs`: the web app's `Store` port on SQLite; the web side is `apps/web/src/store/native.ts` |
+| Store commands | `src/commands.rs`: `store_load`, `store_write`, `blob_*`, registered by every shell |
+| TLS | `src/tls.rs`: aws-lc-rs as the process TLS provider, preferring hybrid post-quantum key exchange, installed first by every shell |
+| App setup | `src/lib.rs`: logging, opening the store in the app's data folder, showing the main window |
+
+Platform code stays in its app: the tray, notifications, start on login, and the MCP server in `apps/desktop`; widgets, alarms, and the Android project in `apps/apk`. This package never depends on an app (`make boundaries`).
+
+## Cargo Workspace
+
+`Cargo.toml` here is also the workspace root of the Tauri apps (excluded from the repository's root workspace), because the Tauri crates need WebKitGTK, the Android NDK, or Xcode, which the API, the domain, and the web build do not. One `Cargo.lock` and one `target/` folder serve every shell, so the `tauri` version, its plugins, and the identifier (`app.taskies`) stay in step. `make native-check` runs rustfmt, Clippy, and the tests of the whole workspace; the root `make check` does not build it.
+
+## Data
+
+| Platform | Folder |
+| --- | --- |
+| Linux | `$XDG_DATA_HOME/app.taskies` (`~/.local/share/app.taskies`) |
+| macOS | `~/Library/Application Support/app.taskies` |
+| Windows | `%APPDATA%\app.taskies` |
+| Android, iOS | The app's private data folder |
+
+The folder holds `taskies.sqlite3` (records as the JSON the web app wrote, keyed by kind and id, and attachment bytes) and the web view's own caches. It is readable only by your account on Linux and macOS. Sync credentials are in the store file, like in the browser's IndexedDB; moving them to the system keychain is planned. Back up with the app's own backup (Settings), not by copying the file while the app runs.

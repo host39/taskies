@@ -120,7 +120,7 @@ export function sources() {
     "docs/brand/logo/lockup.svg": lockup(COLORS.ink),
     "docs/brand/logo/lockup-dark.svg": lockup(COLORS.white),
     "docs/brand/logo/lockup-rose.svg": lockup(COLORS.white, COLORS.white, COLORS.rose),
-    "apps/native/icon.svg": icon,
+    "apps/desktop/icon.svg": icon,
     // Browser tabs are small and often white: the rose tile, edge to edge, reads best there.
     "apps/web/src/assets/icons/favicon.svg": svg(
       1024,
@@ -139,7 +139,7 @@ function rasters() {
   const foreground = mark(COLORS.rose, 0.8);
   const round = `<circle cx="512" cy="512" r="510" fill="${COLORS.white}"/>${mark(COLORS.rose, 1)}`;
   const legacy = tile(COLORS.white, COLORS.rose, 48, 1.05);
-  const icons = "apps/native/src-tauri/icons";
+  const icons = "apps/desktop/icons";
   const list = [
     [`${icons}/32x32.png`, 32, desktop],
     [`${icons}/64x64.png`, 64, desktop],
@@ -176,9 +176,11 @@ function rasters() {
     ["83.5x83.5@2x", 167],
     ["512@2x", 1024],
   ];
-  for (const [name, size] of ios) list.push([`${icons}/ios/AppIcon-${name}.png`, size, square]);
+  for (const [name, size] of ios)
+    list.push([`apps/ios/icons/ios/AppIcon-${name}.png`, size, square]);
+  list.push(["apps/apk/icons/icon.png", 512, desktop], ["apps/ios/icons/icon.png", 512, desktop]);
   const densities = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
-  for (const res of [`${icons}/android`, "apps/native/src-tauri/gen/android/app/src/main/res"]) {
+  for (const res of ["apps/apk/icons/android", "apps/apk/gen/android/app/src/main/res"]) {
     for (const [density, factor] of Object.entries(densities)) {
       const dir = `${res}/mipmap-${density}`;
       list.push([`${dir}/ic_launcher.png`, 48 * factor, legacy]);
@@ -255,7 +257,7 @@ async function render() {
   const sizes = [16, 24, 32, 48, 64, 256];
   const icoImages = [];
   for (const size of sizes) icoImages.push([size, await png(size, desktop)]);
-  write("apps/native/src-tauri/icons/icon.ico", ico(icoImages));
+  write("apps/desktop/icons/icon.ico", ico(icoImages));
   const types = [
     ["icp4", 16],
     ["icp5", 32],
@@ -267,7 +269,7 @@ async function render() {
   ];
   const icnsImages = [];
   for (const [type, size] of types) icnsImages.push([type, await png(size, desktop)]);
-  write("apps/native/src-tauri/icons/icon.icns", icns(icnsImages));
+  write("apps/desktop/icons/icon.icns", icns(icnsImages));
   await close();
 }
 
@@ -341,8 +343,8 @@ async function kit() {
     put(`png/${name}@2x.png`, await png(width * 2, source, height * 2));
   }
   await close();
-  copy("apps/native/src-tauri/icons/android", "app-icons/android");
-  copy("apps/native/src-tauri/icons/ios", "app-icons/ios");
+  copy("apps/apk/icons/android", "app-icons/android");
+  copy("apps/ios/icons/ios", "app-icons/ios");
   for (const file of [
     "icon.ico",
     "icon.icns",
@@ -351,7 +353,7 @@ async function kit() {
     "128x128.png",
     "128x128@2x.png",
   ]) {
-    copy(`apps/native/src-tauri/icons/${file}`, `app-icons/desktop/${file}`);
+    copy(`apps/desktop/icons/${file}`, `app-icons/desktop/${file}`);
   }
   copy("apps/web/src/assets/icons", "app-icons/web");
   const zip = path.join(ROOT, "docs/brand/taskies-brand-kit.zip");

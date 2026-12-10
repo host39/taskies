@@ -58,7 +58,7 @@ impl Started {
                     .ok()
                     .map(|path| path.display().to_string())
             })
-            .unwrap_or_else(|| "taskies-native".to_owned());
+            .unwrap_or_else(|| "taskies".to_owned());
         Self {
             port: address.port,
             token: address.token.clone(),

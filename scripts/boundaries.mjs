@@ -15,17 +15,21 @@ const { default: config } = await import(
   pathToFileURL(resolve(ROOT, "boundaries.config.mjs")).href
 );
 
-const metadata = JSON.parse(
-  execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
-    cwd: ROOT,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  })
+/** Both Cargo workspaces: the root one and the Tauri apps' (`packages/native/Cargo.toml`). */
+const packages = ["Cargo.toml", "packages/native/Cargo.toml"].flatMap(
+  (manifest) =>
+    JSON.parse(
+      execFileSync(
+        "cargo",
+        ["metadata", "--format-version", "1", "--no-deps", "--manifest-path", manifest],
+        { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }
+      )
+    ).packages
 );
 
 /** Direct normal and build dependencies per workspace crate. */
 const dependencies = new Map(
-  metadata.packages.map((pkg) => [
+  packages.map((pkg) => [
     pkg.name,
     new Set(pkg.dependencies.filter((dep) => dep.kind !== "dev").map((dep) => dep.name)),
   ])
