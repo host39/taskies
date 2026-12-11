@@ -34,7 +34,15 @@ import {
 } from "@web/sync/auth";
 import { useSync } from "@web/sync/hooks";
 import { registerKey, signInKey, signInKeys } from "@web/sync/webauthn";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   LuFingerprint,
   LuKeyRound,
@@ -129,12 +137,23 @@ export function TwoStep({
     reload().catch(() => undefined);
   }, [initial, reload]);
 
+  // Leaving the page cancels an open prompt, so the change it holds ends.
+  const open = useRef<Asking | null>(null);
+  open.current = asking;
+  useEffect(() => () => open.current?.reject(cancelled()), []);
+
   if (!token || !loaded) return null;
   const { status, totp, saved, on, addable, usesKey } = facts(loaded, device);
   const removing = mode?.kind === "removeKey" ? mode.key : undefined;
 
+  // A newer prompt cancels one still open, so no change waits forever.
   const ask: Ask = (again) =>
-    new Promise<Proof>((resolve, reject) => setAsking({ again, resolve, reject }));
+    new Promise<Proof>((resolve, reject) =>
+      setAsking((open) => {
+        open?.reject(cancelled());
+        return { again, resolve, reject };
+      })
+    );
 
   /** Runs one change; a cancelled prompt is no failure. The state is read again after. */
   const act = async (action: () => Promise<void>) => {
@@ -168,6 +187,8 @@ export function TwoStep({
       // Keys first: the authenticator, while it stays, answers their removal.
       for (const key of saved) {
         await proven(url, token, ask, (proof) => removeKey(url, token, key.id, proof));
+        // The next prompt offers a key only while one is left.
+        await reload();
       }
       if (totp) await proven(url, token, ask, (proof) => removeTotp(url, token, proof));
     });
@@ -507,7 +528,7 @@ export function ProofDialog({
     <Frame open={open} label={again ? "Confirm once more" : "Confirm it's you"} onClose={onCancel}>
       <p className="text-sm text-muted">
         {again
-          ? "Signed in again. Now enter the next code once the app shows it, or touch your key again."
+          ? "Confirmed. Now confirm the change itself: the next code once the app shows it, another recovery code, or your key again."
           : useRecovery
             ? "Enter one of your recovery codes. It is used up."
             : "Enter the code from your authenticator app, or use your security key."}
@@ -526,6 +547,12 @@ export function ProofDialog({
         />
       )}
       {!code && <Failure error={error} />}
+      {!code && !onKey && (
+        <p className="text-sm">
+          Only a security key can confirm this, and this app cannot use one. Make the change in a
+          browser.
+        </p>
+      )}
       {onKey && (
         <button
           type="button"
