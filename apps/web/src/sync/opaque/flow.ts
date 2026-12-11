@@ -70,6 +70,10 @@ export async function opaqueFlow(kind: OpaqueKind, password: string): Promise<Op
   const close = () => {
     closed = true;
     link.close();
+    // A terminated worker never answers: settle what waits for it.
+    const resolve = waiting;
+    waiting = undefined;
+    resolve?.({ type: "failed", name: "Failed", message: "This password flow has ended." });
   };
   const ask = (command: Command) =>
     new Promise<Reply>((resolve) => {

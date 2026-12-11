@@ -18,7 +18,9 @@ import {
   mfaStatus,
   newCodes,
   type Proof,
+  passwordKey,
   proven,
+  REKEY_WAIT,
   register,
   removeKey,
   removeTotp,
@@ -662,5 +664,99 @@ describe("rekey after a password sign-in", () => {
     expect(FakeWorker.all[0]?.terminated).toBe(true);
     expect(await signed.rekey?.run("step-session")).toBeUndefined();
     expect(calls).toHaveLength(2);
+  });
+
+  const waiting = (rekey: string, expiresAt: string) => ({
+    data: {
+      status: "mfa_required",
+      challenge: "challenge-1",
+      factors: ["totp"],
+      expiresAt,
+      rekey,
+    },
+  });
+
+  test("giving up while the rekey runs does not close it", async () => {
+    FakeWorker.install(standIns().clients);
+    const step = waiting("grant-5", new Date(Date.now() + 300_000).toISOString());
+    const { calls, fetcher } = server(started(), json(step, 202), rekeyed(), moved());
+    const signed = await signIn(SERVER, { username: "jane", password: PASSWORD }, fetcher);
+    const running = signed.rekey?.run("step-session");
+    // "Start over" while the move is under way.
+    signed.rekey?.drop();
+    const next = await running;
+    expect(next).toHaveLength(64);
+    expect(calls).toHaveLength(4);
+    expect(FakeWorker.all[0]?.terminated).toBe(true);
+  });
+
+  test("the worker holds the password for ten minutes at most", async () => {
+    FakeWorker.install(standIns().clients);
+    const delays: number[] = [];
+    const real = globalThis.setTimeout;
+    globalThis.setTimeout = ((handler: () => void, delay?: number) => {
+      delays.push(delay ?? 0);
+      return real(handler, delay);
+    }) as typeof setTimeout;
+    try {
+      const far = waiting("grant-6", new Date(Date.now() + 3_600_000).toISOString());
+      const { fetcher } = server(started(), json(far, 202));
+      const signed = await signIn(SERVER, { username: "jane", password: PASSWORD }, fetcher);
+      expect(delays).toEqual([REKEY_WAIT]);
+      expect(REKEY_WAIT).toBe(600_000);
+      signed.rekey?.drop();
+      expect(FakeWorker.all[0]?.terminated).toBe(true);
+
+      // A step that expires sooner keeps the server's time.
+      FakeWorker.install(standIns().clients);
+      delays.length = 0;
+      const soon = waiting("grant-7", new Date(Date.now() + 60_000).toISOString());
+      const next = server(started(), json(soon, 202));
+      const near = await signIn(SERVER, { username: "jane", password: PASSWORD }, next.fetcher);
+      expect(delays).toHaveLength(1);
+      expect(delays[0]).toBeLessThanOrEqual(60_000);
+      near.rekey?.drop();
+    } finally {
+      globalThis.setTimeout = real;
+    }
+  });
+});
+
+describe("password key", () => {
+  afterEach(() => {
+    FakeWorker.reset();
+  });
+
+  test("zeroes the export keys when the sign-out throws", async () => {
+    FakeWorker.install(standIns().clients);
+    const user = { id: "u1", username: "jane", displayName: "Jane", pending: false };
+    const { fetcher } = server(
+      json({ data: user }),
+      json({
+        data: { login: "login-1", credentialResponse: "credential-response", expiresAt: "x" },
+      }),
+      json(SESSION),
+      json({ error: "down" }, 500),
+      json({ error: "down" }, 500)
+    );
+    // The sign-out only throws when its own log line does.
+    const sink = globalThis.console;
+    const warn = sink.warn;
+    sink.warn = () => {
+      throw new Error("log failed");
+    };
+    const zeroed: Uint8Array[] = [];
+    const fill = Uint8Array.prototype.fill;
+    Uint8Array.prototype.fill = function (this: Uint8Array, ...args: [number]) {
+      if (args[0] === 0) zeroed.push(this);
+      return fill.apply(this, args);
+    };
+    try {
+      await expect(passwordKey(SERVER, "token", PASSWORD, fetcher)).rejects.toThrow("log failed");
+    } finally {
+      sink.warn = warn;
+      Uint8Array.prototype.fill = fill;
+    }
+    expect(zeroed.some((key) => key.length === 64)).toBe(true);
   });
 });

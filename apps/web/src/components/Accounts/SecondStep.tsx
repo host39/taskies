@@ -186,7 +186,7 @@ function Verify({
       </p>
       {!asks && (
         <div className="pref-actions">
-          <button type="button" className="secondary-button" onClick={onCancel}>
+          <button type="button" className="secondary-button" disabled={blocked} onClick={onCancel}>
             Start over
           </button>
         </div>
@@ -263,7 +263,7 @@ export function CodeForm({
       </Field>
       <Failure error={error} />
       <div className="pref-actions">
-        <button type="button" className="secondary-button" onClick={onCancel}>
+        <button type="button" className="secondary-button" disabled={blocked} onClick={onCancel}>
           {cancel}
         </button>
         <button type="submit" className="primary-button" disabled={blocked}>
@@ -334,7 +334,12 @@ function Enrollment({
         <>
           <Failure error={error} />
           <div className="pref-actions">
-            <button type="button" className="secondary-button" onClick={onCancel}>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={blocked}
+              onClick={onCancel}
+            >
               Start over
             </button>
           </div>

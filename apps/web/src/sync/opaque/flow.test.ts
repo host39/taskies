@@ -144,6 +144,18 @@ describe("page side", () => {
     expect(FakeWorker.all[0]?.terminated).toBe(true);
   });
 
+  test("close settles an operation that waits for the worker", async () => {
+    global.Worker = FakeWorker;
+    FakeWorker.clients = standIns().clients;
+    const flow = await opaqueFlow("login", PASSWORD);
+    const finishing = flow.finish("credential-response");
+    flow.close();
+    const error = await finishing.catch((caught) => caught);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe("Failed");
+    expect(FakeWorker.all[0]?.terminated).toBe(true);
+  });
+
   test("a sign-in keeps its worker for one registration of the same password", async () => {
     global.Worker = FakeWorker;
     FakeWorker.clients = standIns().clients;

@@ -88,6 +88,18 @@ export function TaskiesSignIn({
   const [picked, setPicked] = useState<Method | null>(null);
   const [second, setSecond] = useState<Second | null>(null);
 
+  // What a second step holds (a password sign-in's worker and export key) ends with the form and
+  // with the page.
+  useEffect(() => {
+    if (!second?.drop) return;
+    const drop = second.drop;
+    window.addEventListener("pagehide", drop);
+    return () => {
+      window.removeEventListener("pagehide", drop);
+      drop();
+    };
+  }, [second]);
+
   /**
    * Hands the session on, after showing that a new account waits for approval. A pending account
    * cannot use the key vault, so the export keys of its password are zeroed then.
