@@ -27,5 +27,16 @@ tauri-plugin-notification.workspace = true
 tauri-plugin-opener.workspace = true
 tracing.workspace = true
 
-[lints]
-workspace = true
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+
+# The workspace lints, except `unsafe_code`: deny instead of forbid, so the one JNI entry point
+# Android's background worker calls (`src/background.rs`) can allow it.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"

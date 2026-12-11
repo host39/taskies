@@ -3,6 +3,7 @@
 //! folder, the main window). Platform code stays in its app: the tray and the MCP server in
 //! `apps/dap`, the widgets and alarms in `apps/apk`.
 
+pub mod backups;
 pub mod commands;
 pub mod store;
 pub mod tls;
@@ -26,12 +27,17 @@ pub fn logging() {
         .init();
 }
 
+/// The store file in the app data folder `data`.
+pub fn store_path(data: &std::path::Path) -> std::path::PathBuf {
+    data.join(STORE_FILE)
+}
+
 /// Opens the store in the app's data folder and hands it to the store commands.
 pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error>> {
     let folder = app.path().app_data_dir()?;
     std::fs::create_dir_all(&folder)?;
     private(&folder)?;
-    let store = Store::open(&folder.join(STORE_FILE))?;
+    let store = Store::open(&store_path(&folder))?;
     tracing::info!(folder = %folder.display(), "native.store.opened");
     app.manage(store);
     Ok(())

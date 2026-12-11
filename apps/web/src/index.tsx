@@ -132,13 +132,19 @@ async function start(root: HTMLElement): Promise<void> {
 
   // Scheduled app backups (#54, #87): made while the app runs, kept in a folder the person picks
   // on the desktop and in Chromium browsers, else in the web view's own storage.
+  const native = isNative() ? await import("@web/backups/native") : undefined;
+  const invoke = native && (await native.NativeShelf.invoker());
   const shelf =
-    platform === "desktop"
-      ? await (await import("@web/backups/native")).NativeShelf.open()
-      : platform === "browser" && canPickFolder()
+    native && invoke
+      ? platform === "desktop"
+        ? new native.DesktopShelf(invoke)
+        : new native.NativeShelf(invoke)
+      : canPickFolder()
         ? new BrowserShelf()
         : deviceShelf();
   const backups = new AppBackups(workspace, store, shelf);
+  // Android runs due backups while the app is closed (`BackupWorker.kt`).
+  if (native && invoke && isAndroid()) await backups.connect(native.scheduleLink(invoke));
   backups.start();
 
   ReactDOM.createRoot(root).render(

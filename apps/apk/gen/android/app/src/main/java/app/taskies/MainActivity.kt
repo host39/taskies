@@ -17,12 +17,24 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // Scheduled backups also run while the app is closed (docs/backup.md).
+    BackupWorker.schedule(this)
     // A home screen widget opened the app at a list or task (docs/widgets.md).
     if (savedInstanceState == null) {
       WidgetData.launched(intent)
       // Opening the app from a ringing reminder stops it (docs/reminders.md).
       Alarms.opened(this, intent)
     }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    BackupWorker.foreground = true
+  }
+
+  override fun onPause() {
+    BackupWorker.foreground = false
+    super.onPause()
   }
 
   override fun onNewIntent(intent: Intent) {

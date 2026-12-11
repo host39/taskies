@@ -11,6 +11,7 @@ mod notify;
 mod oidc;
 mod tray;
 
+use taskies_native::backups::commands as backup_commands;
 use taskies_native::commands;
 use tauri::Manager;
 
@@ -73,13 +74,13 @@ fn main() {
             mcp::mcp_stop,
             mcp::mcp_reply,
             oidc::oidc_listen,
-            backups::backup_folder,
+            backup_commands::backup_folder,
             backups::backup_pick,
             backups::backup_reset,
-            backups::backup_list,
-            backups::backup_write,
-            backups::backup_read,
-            backups::backup_remove,
+            backup_commands::backup_list,
+            backup_commands::backup_write,
+            backup_commands::backup_read,
+            backup_commands::backup_remove,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

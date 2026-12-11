@@ -23,8 +23,12 @@ license = "PolyForm-Noncommercial-1.0.0"
 
 [workspace.dependencies]
 taskies-native = { path = "." }
+# The backup format of the web app, for scheduled backups outside the web view (`src/backups`).
+taskies-backup = { path = "../backup" }
 
 getrandom = "0.4.3"
+# Android calls the background backup run through JNI (`apps/apk/src/background.rs`).
+jni = "0.21.1"
 dirs = "7.0.0"
 notify-rust = "4.19.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
@@ -70,6 +74,7 @@ strip = true
 
 [dependencies]
 rusqlite.workspace = true
+taskies-backup.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
