@@ -2,10 +2,19 @@
 //! library. Headers and request bodies cross as the JSON the vault routes use; the data key
 //! crosses as `{ kid, key }` (base64url), the shape the app caches and the record functions take.
 //! Errors are thrown with the [`VaultError`] variant as `name`.
+//!
+//! Security keys and passkeys (rsauth ADR-012) cross as WebAuthn JSON: the options go to the
+//! browser, and its credentials come back with the PRF result as base64url. The PRF output is the
+//! slot's secret: it is read here and never returned, and nothing here sends a credential on.
 
 use js_sys::Error;
-use rsauth::vault::{Header, Keys, Legacy, RecoveryKey, Secret, Slot, SlotKind, VaultError};
+use rsauth::vault::encoding::{decode, encode};
+use rsauth::vault::prf::{self, Credential, Setup, Target};
+use rsauth::vault::{
+    Header, Keys, Legacy, RecoveryKey, Secret, Slot, SlotKind, VaultError, check_rp_id,
+};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use taskies_crypto::Keyring;
 use taskies_crypto::legacy::{KeyringScheme, PASSPHRASE_LABEL, RECOVERY_LABEL, slots};
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
@@ -25,6 +34,7 @@ fn thrown(error: VaultError) -> JsValue {
         VaultError::UnknownScheme(_) => "UnknownScheme",
         VaultError::MissingSlot => "MissingSlot",
         VaultError::Damaged => "Damaged",
+        VaultError::NoPrf => "NoPrf",
         _ => "Invalid",
     };
     let error = Error::new(&error.to_string());
@@ -240,9 +250,25 @@ struct Edit {
     /// Adds a new recovery key, shown once.
     #[serde(default)]
     new_recovery: bool,
+    /// Adds a security key slot (`docs/e2ee.md`, "Security Keys").
+    #[serde(default)]
+    security_key: Option<NewKey>,
     /// Slot ids to remove.
     #[serde(default)]
     remove: Vec<String>,
+}
+
+/// A new security key slot: the credential the browser made with [`security_key_options`], and
+/// a fresh assertion of it with [`evaluation_options`] (the unwrap before save of rsauth ADR-012).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NewKey {
+    label: String,
+    rp_id: String,
+    /// The salt [`security_key_options`] returned with the creation options.
+    salt: String,
+    created: Credential,
+    asserted: Credential,
 }
 
 #[derive(Deserialize)]
@@ -295,6 +321,9 @@ pub fn change_vault(
         changes = changes.insert(recovery_slot(&keys, &new_id(), &recovery)?);
         shown = Some(recovery.format());
     }
+    if let Some(key) = &edit.security_key {
+        changes = changes.insert(key_slot(&keys, key)?);
+    }
     for id in edit.remove {
         changes = changes.remove(id);
     }
@@ -323,4 +352,146 @@ pub fn keyring_off(held: JsValue, now: f64) -> Result<JsValue, JsValue> {
     let key = taskies_crypto::DataKey::import(&cached.key).map_err(fail)?;
     let keyring = Keyring::off(&key, &cached.kid, now as i64, &mut system).map_err(fail)?;
     write(&keyring)
+}
+
+/// The security key slot of `key`, wrapped with the PRF output of its creation (or of the fresh
+/// assertion when the platform evaluated none at creation) and opened again with the assertion's
+/// output before it is sent, since some authenticators give another output after creation.
+fn key_slot(keys: &Keys, key: &NewKey) -> Result<Slot, JsValue> {
+    let created = key.created.created().map_err(thrown)?;
+    let asserted = key.asserted.asserted().map_err(thrown)?;
+    // The assertion must come from the new credential, or its output would wrap another key.
+    if asserted.credential_id != created.credential_id {
+        return Err(thrown(VaultError::WrongSecret));
+    }
+    let salt = decode(&key.salt, "salt").map_err(thrown)?;
+    let target = Target::new(&created.credential_id, &salt).map_err(thrown)?;
+    let output = created.output.as_ref().unwrap_or(&asserted.output);
+    let slot = keys
+        .security_key(
+            &mut system,
+            &new_id(),
+            key.label.trim(),
+            &target,
+            output.bytes(),
+            &key.rp_id,
+        )
+        .map_err(thrown)?;
+    keys.confirm(&slot, &asserted.output.secret())
+        .map_err(thrown)?;
+    Ok(slot)
+}
+
+/// True when `value` can be a WebAuthn relying party id of a vault slot: a lowercase domain
+/// with at least one dot, or `localhost`; never an IP address.
+#[wasm_bindgen(js_name = isRpId)]
+pub fn is_rp_id(value: &str) -> bool {
+    check_rp_id(value).is_ok()
+}
+
+/// What the browser shows for a new security key.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct KeySetup {
+    rp_id: String,
+    rp_name: String,
+    /// Stable per vault; only its hash leaves the device, as the credential's user handle.
+    account: String,
+    name: String,
+    #[serde(default)]
+    display: String,
+}
+
+#[derive(Serialize)]
+struct KeyOptions {
+    options: prf::CreationOptions,
+    /// The new slot's PRF salt (not a secret), passed back with the credential.
+    salt: String,
+}
+
+/// Creation options for a vault-only credential (`navigator.credentials.create`), asking for PRF
+/// on a new salt and excluding the keys that already hold a slot of `header` at this relying
+/// party.
+#[wasm_bindgen(js_name = securityKeyOptions)]
+pub fn security_key_options(value: JsValue, setup: JsValue) -> Result<JsValue, JsValue> {
+    let header = header(value)?;
+    let setup: KeySetup = read(setup)?;
+    let salt = rsauth::vault::new_prf_salt(&mut system);
+    let options = Setup::new(setup.rp_id, setup.rp_name, setup.account, setup.name)
+        .display(setup.display)
+        .exclude(&header.slots)
+        .options(&mut system, &salt)
+        .map_err(thrown)?;
+    write(&KeyOptions {
+        options,
+        salt: encode(&salt),
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Made {
+    credential_id: String,
+    /// Whether the platform evaluated PRF at creation; the output itself stays here.
+    evaluated: bool,
+}
+
+/// Reads a new credential: its id, base64url. Throws `NoPrf` when the browser or the key has no
+/// PRF, so the app refuses the key before asking for another touch.
+#[wasm_bindgen(js_name = readCreated)]
+pub fn read_created(credential: JsValue) -> Result<JsValue, JsValue> {
+    let credential: Credential = read(credential)?;
+    let created = credential.created().map_err(thrown)?;
+    write(&Made {
+        credential_id: encode(&created.credential_id),
+        evaluated: created.output.is_some(),
+    })
+}
+
+/// Request options (`navigator.credentials.get`) that evaluate a new credential's salt: the
+/// fresh assertion that confirms the slot before it is saved.
+#[wasm_bindgen(js_name = evaluationOptions)]
+pub fn evaluation_options(
+    rp_id: &str,
+    credential_id: &str,
+    salt: &str,
+) -> Result<JsValue, JsValue> {
+    let id = decode(credential_id, "credentialId").map_err(thrown)?;
+    let salt = decode(salt, "salt").map_err(thrown)?;
+    let target = Target::new(&id, &salt).map_err(thrown)?;
+    write(&prf::request_options(&mut system, rp_id, &[target]).map_err(thrown)?)
+}
+
+/// Request options that unlock with any security key slot of `header` at `rp_id`: whichever key
+/// the person touches evaluates its own slot's salt. Throws `MissingSlot` when no slot serves
+/// this relying party.
+#[wasm_bindgen(js_name = unlockOptions)]
+pub fn unlock_options(value: JsValue, rp_id: &str) -> Result<JsValue, JsValue> {
+    let header = header(value)?;
+    let targets = Target::slots(rp_id, &header.slots).map_err(thrown)?;
+    write(&prf::request_options(&mut system, rp_id, &targets).map_err(thrown)?)
+}
+
+/// The data key from an assertion of `unlockOptions`, after the header's seal checked. Throws
+/// `NoPrf` without a PRF result, `MissingSlot` when the key holds no slot, `WrongSecret` when its
+/// output does not open it.
+#[wasm_bindgen(js_name = unlockSecurityKey)]
+pub fn unlock_security_key(
+    value: JsValue,
+    credential: JsValue,
+    seen: Option<f64>,
+) -> Result<JsValue, JsValue> {
+    let header = header(value)?;
+    let credential: Credential = read(credential)?;
+    let (keys, id) = prf::open(&header, &credential, epoch(seen)?).map_err(thrown)?;
+    opened(&header, &id, &keys)
+}
+
+/// A credential's JSON without its PRF result (`clientExtensionResults.prf`), for anything that
+/// leaves the device.
+#[wasm_bindgen(js_name = withoutPrf)]
+pub fn without_prf(credential: JsValue) -> Result<JsValue, JsValue> {
+    let mut credential: Value = read(credential)?;
+    prf::strip(&mut credential);
+    write(&credential)
 }

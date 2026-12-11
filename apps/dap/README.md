@@ -1,4 +1,4 @@
-# Taskies Desktop
+# Taskies: Desktop
 
 The Tauri 2 app for Linux, Windows, and macOS ([ADR 005](../../docs/adr/005-cross-platform-stack.md)): the web app's UI in a system web view, with the data in SQLite instead of IndexedDB. Every web feature works the same here, since it is the same build of `apps/web`. The store and its commands are shared with the phone apps in [packages/native](../../packages/native/README.md).
 

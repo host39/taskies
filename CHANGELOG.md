@@ -8,16 +8,18 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 - OpenID Connect sign-in (Authelia) in the desktop, Android, and iOS apps: the provider opens in the system browser and returns to the app through a loopback listener on desktop and the API's page `/api/oidc/app` with the app link `app.taskies:/oidc` on phones ([sync.md](./docs/sync.md#openid-connect-in-the-apps)). Operators: add `http://127.0.0.1/callback` and `https://<api>/api/oidc/app` to the client's redirect URIs ([env.md](./docs/env.md#openid-connect)).
 - The Taskies brand kit ([docs/brand](./docs/brand/README.md)): a new logo (a short list whose first item is done, with square bullets), the wordmark, colour, type, spacing and component guide, and a downloadable `taskies-brand-kit.zip`. `node scripts/brand/build.mjs` draws every logo file and app icon from one geometry.
+- Security keys and passkeys unlock end-to-end encryption in the browser ([e2ee.md](./docs/e2ee.md#security-keys)): "Add security key" in an account's encryption settings, and "Use security key" on the unlock screen. Keys use the WebAuthn PRF extension, are bound to the page's hostname, and are confirmed with a second touch before they are saved; keys without PRF are refused. The secret a key returns never leaves the device. The desktop and Android apps do not offer it yet: their web views lack WebAuthn.
 
 ### Changed
 
+- rsauth is pinned to `4b24ec4` (vault security keys, ADR-012; OPAQUE password authentication, off by default). Vault security key slots carry a sealed relying party id (`rpId`).
 - Every TLS client prefers the hybrid post-quantum key exchange X25519MLKEM768, with X25519, P-256, and P-384 as fallbacks: the API's connections to Postgres, S3 storage, and the SMTP server, the local MCP bridge, and the desktop and Android apps' requests to the servers a person adds ([privacy.md](./docs/privacy.md#transport-security)). They run on rustls's aws-lc-rs provider instead of ring, so building Taskies now needs a C compiler ([dev.md](./docs/dev.md#prerequisites)). Operators: let the reverse proxy offer X25519MLKEM768 for inbound HTTPS (Caddy 2.10 or later, nginx with OpenSSL 3.5 or later), and run Postgres on OpenSSL 3.5 or later to agree on it.
 - New app icons on every platform (web favicon and manifest, Linux, Windows, macOS, Android adaptive and themed icons, iOS), and the logo in the sidebar and sign-in pages, which follows the chosen accent colour.
 - The default accent is now Taskies Rose (`#E8344E`), a cool pink-red of its own; priority colours are tuned to match. The setting keeps its stored name, so existing choices carry over.
 
 - The apps talk only to the servers a person connects ([privacy.md](./docs/privacy.md)): the browser build carries a Content Security Policy, the Android web view sends nothing to Safe Browsing or Google metrics and app data stays out of cloud backups, and `pnpm egress` in `make lint` rejects third-party hosts and tracking libraries.
 
-- The Tauri apps are split per platform ([#63](https://github.com/host39/taskies/issues/63)): `apps/desktop`, `apps/apk`, and `apps/ios` are thin shells with their configuration at the folder root (no `src-tauri`), sharing the store and its commands in `packages/native`. The desktop binary is now `taskies` (was `taskies-native`): update the command in AI app configurations (`taskies --mcp`), and turn Start on login off and on again once. The Android app keeps its identifier, so it updates in place.
+- The Tauri apps are split per platform ([#63](https://github.com/host39/taskies/issues/63)): `apps/dap`, `apps/apk`, and `apps/ios` are thin shells with their configuration at the folder root (no `src-tauri`), sharing the store and its commands in `packages/native`. The desktop binary is now `taskies` (was `taskies-native`): update the command in AI app configurations (`taskies --mcp`), and turn Start on login off and on again once. The Android app keeps its identifier, so it updates in place.
 
 - MCP is its own app ([#64](https://github.com/host39/taskies/issues/64), [mcp.md](./docs/mcp.md)): `taskies-mcp` runs the tools on its own copy of the records, which it pulls and pushes through `POST /api/v1/sync` like any other client, for accounts with and without end-to-end encryption. Besides stdio it now has an HTTP transport (`taskies-mcp http`, `POST /mcp`) to host beside the API for AI clients that need a URL; it cannot read accounts with end-to-end encryption. Operators who used `/api/mcp`: run `taskies-mcp http` (in the API image) and point the AI clients' URL at it ([deployment-container.md](./docs/deployment-container.md#mcp)).
 - The client keeps all of an account's data and runs lists, search, filters, sorting and paging on the device; the server only syncs records. The docs say so, and nothing on the server searches or pages.
@@ -34,6 +36,10 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 - The API's Swagger UI page (`/ui`), which loaded its assets from a CDN. The OpenAPI document stays at `/doc`.
 - The API's MCP endpoint `POST /api/mcp`, its `encrypted_sync` tool and `McpService` in `taskies-core` ([#64](https://github.com/host39/taskies/issues/64)): MCP is served by `taskies-mcp`.
 - The unused pagination and sort types of the template in `taskies-core` (`PaginatedResult`, `PaginationOptions`, `SortOptions`, `SortDirection`, `DEFAULT_PAGE_SIZE`, `DEFAULT_PAGE_OFFSET`).
+
+### Upgrade Notes
+
+- Run the migrations (`make migrate`, or the `migrate` binary) before starting the new API. rsauth adds `20261212120000_create_opaque` (three empty `auth.opaque_*` tables; OPAQUE sign-in stays off, as the API does not enable rsauth's `opaque` feature) and `20261213120000_add_vault_rp_ids` (a nullable column, expand only). Do not roll the API back below this release once someone has added a security key: an older server drops the slot's `rpId`, and every device then reports the vault as changed. Update every app before adding security keys: older apps report such a vault as changed and stop syncing (fail closed).
 
 ## [0.1.0-alpha.1] - 2026-12-05
 

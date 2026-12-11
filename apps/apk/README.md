@@ -1,4 +1,4 @@
-# Taskies for Android
+# Taskies: Android
 
 The Tauri 2 app for Android ([ADR 005](../../docs/adr/005-cross-platform-stack.md)): the same web build as every other platform in a system web view, with the shared SQLite store from [packages/native](../../packages/native/README.md). Sync and outbound HTTP work as on the desktop.
 

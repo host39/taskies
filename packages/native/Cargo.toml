@@ -12,7 +12,7 @@ description = "Shared Rust for the Taskies Tauri apps: the SQLite store, its com
 # targets never compile them. One lock file keeps `tauri` and its plugins in step across shells.
 [workspace]
 resolver = "3"
-members = [".", "../../apps/desktop", "../../apps/apk", "../../apps/ios"]
+members = [".", "../../apps/dap", "../../apps/apk", "../../apps/ios"]
 
 [workspace.package]
 version = "0.1.0-alpha.1"

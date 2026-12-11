@@ -2,7 +2,7 @@
 // that follows the sync rules of `docs/sync.md`, and the key vault and keyring rules of
 // `docs/e2ee.md`.
 
-import { beforeAll, describe, expect, test } from "@rstest/core";
+import { afterEach, beforeAll, describe, expect, test } from "@rstest/core";
 import { createProject } from "@taskies/wasm";
 import {
   type CreatedKeyring,
@@ -20,6 +20,7 @@ import {
 import { MemoryStore } from "@web/store/memory";
 import { keyId, Sync } from "@web/sync/engine";
 import { readState, TaskiesAdapter } from "@web/sync/taskies";
+import { type FakeBrowser, FakeKey, fakeBrowser } from "@web/testing/authenticator";
 import { loadTestCrypto, loadTestDomain } from "@web/testing/domain";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -62,6 +63,8 @@ class Server {
   reauth = false;
   /** Another device changes the vault before each change (`VAULT_CONFLICT`). */
   conflict = false;
+  /** Every text request body, so tests can check that no secret left the device. */
+  sent: string[] = [];
 
   get enabled(): boolean {
     if (this.vault) return true;
@@ -74,6 +77,7 @@ class Server {
 
   fetch = async (url: string, init: RequestInit = {}): Promise<Response> => {
     const path = new URL(url).pathname;
+    if (typeof init.body === "string") this.sent.push(init.body);
     if (path.startsWith("/api/auth/vault")) return this.keys(path, init);
     if (path === "/api/v1/sync") return this.sync(JSON.parse(String(init.body)));
     const id = decodeURIComponent(path.split("/").pop() ?? "");
@@ -814,6 +818,182 @@ describe("key vault", () => {
     server.conflict = false;
     await laptop.sync.changePassphrase(laptop.id, "a brand new passphrase");
     expect(server.vault?.epoch).toBe(2);
+  });
+});
+
+describe("security keys", () => {
+  let browser: FakeBrowser | undefined;
+  afterEach(() => browser?.restore());
+
+  /** Every request body the server got, as text: none may hold a PRF output. */
+  function bodies(server: Server): string {
+    return [JSON.stringify(server.vault), ...server.sent].join("\n");
+  }
+
+  test("a key added on one device unlocks another with one touch", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await laptop.workspace.addTask({ title: "Under lock and key", projectId: "shared" });
+    await enable(laptop);
+    const blue = new FakeKey("blue");
+    browser = fakeBrowser(blue);
+    await laptop.sync.addKey(laptop.id, "  Blue key ");
+    const slot = server.vault?.slots.find((entry) => entry.kind === "security_key");
+    expect(slot).toMatchObject({ label: "Blue key", rpId: "tasks.example.com" });
+    expect(slot?.credentialId).toBe(blue.id);
+    // A creation and a confirming assertion; the output never reached the server.
+    expect(browser.calls.map((call) => call.kind)).toEqual(["create", "get"]);
+    expect(bodies(server)).not.toContain(blue.output(slot?.prfSalt ?? ""));
+    expect(status(laptop)).toBe("synced");
+
+    const phone = await device(server);
+    expect(status(phone)).toBe("locked");
+    // The locked device knows the vault's slots, for the unlock screen.
+    expect(phone.sync.vault(phone.id)?.slots.some((entry) => entry.kind === "security_key")).toBe(
+      true
+    );
+    await phone.sync.unlockKey(phone.id);
+    expect(status(phone)).toBe("synced");
+    expect(titles(phone)).toContain("Under lock and key");
+    expect(server.vault?.slots.find((entry) => entry.id === slot?.id)?.lastUsedAt).toBeTruthy();
+  });
+
+  test("an older vault than this device saw does not unlock with a key", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    browser = fakeBrowser(new FakeKey("blue"));
+    await laptop.sync.addKey(laptop.id, "Blue");
+    const older = structuredClone(server.vault);
+    await laptop.sync.changePassphrase(laptop.id, "a brand new passphrase");
+    server.vault = older;
+    await expect(laptop.sync.unlockKey(laptop.id)).rejects.toThrow();
+    // Refused before the slot was marked as used.
+    expect(server.vault?.slots.every((slot) => !slot.lastUsedAt)).toBe(true);
+  });
+
+  test("keys and the passphrase can be swapped; only the last way to unlock stays", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await laptop.workspace.addTask({ title: "Kept through swaps", projectId: "shared" });
+    await enable(laptop);
+    browser = fakeBrowser(new FakeKey("blue"));
+    await laptop.sync.addKey(laptop.id, "Blue");
+    const kid = server.vault?.kid;
+    const without = (kind: string) =>
+      (server.vault?.slots ?? []).filter((slot) => slot.kind !== kind).map((slot) => slot.id);
+    const only = (kind: string) =>
+      (server.vault?.slots ?? []).filter((slot) => slot.kind === kind).map((slot) => slot.id);
+
+    // Drop the passphrase and the recovery key: the key alone unlocks.
+    for (const slot of [...only("passphrase"), ...only("recovery_key")]) {
+      await laptop.sync.removeSlot(laptop.id, slot);
+    }
+    expect(server.vault?.slots.map((slot) => slot.kind)).toEqual(["security_key"]);
+    await expect(laptop.sync.removeSlot(laptop.id, only("security_key")[0] ?? "")).rejects.toThrow(
+      "The last way to unlock cannot be removed."
+    );
+
+    // A new key replaces the old one; the vault key, and so the data, stays the same.
+    browser.key = new FakeKey("green");
+    await laptop.sync.addKey(laptop.id, "Green");
+    const blue = server.vault?.slots.find((slot) => slot.label === "Blue");
+    await laptop.sync.removeSlot(laptop.id, blue?.id ?? "");
+    expect(server.vault?.slots.map((slot) => slot.label)).toEqual(["Green"]);
+    expect(server.vault?.kid).toBe(kid);
+    const phone = await device(server);
+    await phone.sync.unlockKey(phone.id);
+    expect(titles(phone)).toContain("Kept through swaps");
+
+    // A passphrase can be added back, then the key removed.
+    await laptop.sync.changePassphrase(laptop.id, "a passphrase added later");
+    for (const slot of without("passphrase")) await laptop.sync.removeSlot(laptop.id, slot);
+    expect(server.vault?.slots.map((slot) => slot.kind)).toEqual(["passphrase"]);
+    const tablet = await device(server);
+    await tablet.sync.unlock(tablet.id, "a passphrase added later");
+    expect(titles(tablet)).toContain("Kept through swaps");
+    expect(status(laptop)).toBe("synced");
+  });
+
+  test("browsers without the JSON helpers get binary options", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    browser = fakeBrowser(new FakeKey("green"), { parse: false });
+    await laptop.sync.addKey(laptop.id, "Green");
+    const phone = await device(server);
+    await phone.sync.unlockKey(phone.id);
+    expect(status(phone)).toBe("synced");
+    expect(browser.calls.at(-1)?.options.extensions?.prf?.evalByCredential).toBeDefined();
+  });
+
+  test("the wrong key does not unlock", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    const blue = new FakeKey("blue");
+    browser = fakeBrowser(blue);
+    await laptop.sync.addKey(laptop.id, "Blue");
+    const phone = await device(server);
+    browser.key = new FakeKey("red");
+    await expect(phone.sync.unlockKey(phone.id)).rejects.toThrow(
+      "That key is not set up for this account here."
+    );
+    // The same credential id with another secret (a different key claiming it).
+    const forged = new FakeKey("forged");
+    Object.defineProperty(forged, "id", { value: blue.id });
+    browser.key = forged;
+    await expect(phone.sync.unlockKey(phone.id)).rejects.toThrow(
+      "That key does not unlock this account."
+    );
+    expect(status(phone)).toBe("locked");
+  });
+
+  test("a key without PRF is refused and nothing is saved", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    browser = fakeBrowser(new FakeKey("plain", false));
+    await expect(laptop.sync.addKey(laptop.id, "Plain")).rejects.toThrow(
+      "This key can't unlock encryption. Try another key or a passkey."
+    );
+    // Refused after the first touch, before a second one.
+    expect(browser.calls.map((call) => call.kind)).toEqual(["create"]);
+    expect(server.vault?.slots.map((slot) => slot.kind).sort()).toEqual([
+      "passphrase",
+      "recovery_key",
+    ]);
+  });
+
+  test("a cancelled prompt says so and changes nothing", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    browser = fakeBrowser(new FakeKey("blue"));
+    browser.fail = "NotAllowedError";
+    await expect(laptop.sync.addKey(laptop.id, "Blue")).rejects.toThrow("Cancelled");
+    expect(server.vault?.epoch).toBe(1);
+    browser.fail = undefined;
+    await laptop.sync.addKey(laptop.id, "Blue");
+    const phone = await device(server);
+    browser.fail = "NotAllowedError";
+    await expect(phone.sync.unlockKey(phone.id)).rejects.toThrow("Cancelled");
+    expect(status(phone)).toBe("locked");
+  });
+
+  test("a key can be removed like any other way to unlock", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    browser = fakeBrowser(new FakeKey("blue"));
+    await laptop.sync.addKey(laptop.id, "Blue");
+    const slot = server.vault?.slots.find((entry) => entry.kind === "security_key");
+    await laptop.sync.removeSlot(laptop.id, slot?.id ?? "");
+    expect(server.vault?.slots.some((entry) => entry.kind === "security_key")).toBe(false);
+    const phone = await device(server);
+    await expect(phone.sync.unlockKey(phone.id)).rejects.toThrow(
+      "That key is not set up for this account here."
+    );
   });
 });
 

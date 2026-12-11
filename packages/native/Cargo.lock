@@ -4212,7 +4212,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "taskies-desktop"
+name = "taskies-dap"
 version = "0.1.0-alpha.1"
 dependencies = [
  "dirs 7.0.0",

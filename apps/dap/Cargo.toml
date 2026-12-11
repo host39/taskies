@@ -1,11 +1,11 @@
 [package]
-name = "taskies-desktop"
+name = "taskies-dap"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Taskies for Linux, Windows, and macOS: a Tauri 2 shell around the web app"
+description = "Taskies: Desktop, for Linux, Windows, and macOS: a Tauri 2 shell around the web app"
 workspace = "../../packages/native"
 default-run = "taskies"
 

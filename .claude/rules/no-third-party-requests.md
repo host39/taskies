@@ -31,5 +31,5 @@ The owner's standing rule: every Taskies client (web app, desktop app, Android A
 
 1. Ask: does a person or operator connect this server themselves? If not, do not add it.
 2. If yes, add the host to `ALLOWED` in `scripts/check-egress.mjs` with the reason, and a line to `docs/privacy.md`.
-3. Keep the Content Security Policies tight: `apps/web/rsbuild.config.ts` (browser) and `apps/desktop`, `apps/apk`, and `apps/ios` `tauri.conf.json` (Tauri apps). Never add a third-party host to `script-src`, `style-src`, `font-src`, `img-src`, or `frame-src`.
+3. Keep the Content Security Policies tight: `apps/web/rsbuild.config.ts` (browser) and `apps/dap`, `apps/apk`, and `apps/ios` `tauri.conf.json` (Tauri apps). Never add a third-party host to `script-src`, `style-src`, `font-src`, `img-src`, or `frame-src`.
 4. Run `pnpm egress` (also part of `make lint`); it fails on unknown hosts in app code and on tracking libraries in manifests.

@@ -69,6 +69,7 @@ pub fn slots(
             }),
             prf_salt: None,
             credential_id: None,
+            rp_id: None,
         },
         Slot {
             id: recovery_id,
@@ -79,6 +80,7 @@ pub fn slots(
             kdf: None,
             prf_salt: None,
             credential_id: None,
+            rp_id: None,
         },
     ])
 }
