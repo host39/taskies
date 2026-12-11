@@ -2,11 +2,11 @@
 // base `seq`, pulls everything after the cursor, and pages while the server says `more`.
 //
 // With end-to-end encryption (`docs/e2ee.md`) it also reads the account's key vault at the start
-// of every run and keeps the keyring in `state`, encrypts what it pushes, decrypts what it pulls,
-// pauses (locked) when encryption needs a key this device lacks, moves an enabled keyring into a
-// new vault, and rewrites every record and file after encryption is turned on or off. While the
-// account has a vault, the vault decides; the keyring only decides for accounts without one. The
-// cryptography is `@taskies/wasm/crypto`, loaded only for accounts that use it.
+// of every run (encryption is on exactly while the account has one), encrypts what it pushes,
+// decrypts what it pulls, pauses (locked) when encryption needs a key this device lacks, pushes
+// the sealed "off" keyring after the vault was removed here, and rewrites every record and file
+// after encryption is turned on or off. The cryptography is `@taskies/wasm/crypto`, loaded only
+// for accounts that use it.
 
 import {
   apiRoutes,
@@ -27,7 +27,6 @@ import {
   isEnvelope,
   type Keyring,
   loadCrypto,
-  moveKeyring,
   openFile,
   openRecord,
   sealedSize,
@@ -36,7 +35,6 @@ import {
   type VaultHeader,
   verifyKeyring,
 } from "@taskies/wasm/crypto";
-import { log } from "@web/logging";
 import type { Change, Kind, SyncMeta } from "@web/store/types";
 import { KINDS, syncKey } from "@web/store/types";
 import { baseUrl } from "@web/sync/auth";
@@ -52,34 +50,30 @@ import {
   remoteRow,
   SyncError,
 } from "@web/sync/types";
-import { refused, TaskiesVault } from "@web/sync/vault";
+import { TaskiesVault } from "@web/sync/vault";
 
 /** The record kind and id of the keyring (`docs/e2ee.md`). */
 export const KEYRING = "keyring";
 
 /**
- * What a Taskies account keeps in `state`: the cursor and, once the account has one, the last
- * keyring seen or made here (`keyringSeq` is its `seq`, the `base` of the next keyring push).
- * `pending` means the keyring still has to be pushed; `rewrite` that every record and file must
- * be rewritten in the current form (encrypted or plaintext). `vault` is the key id of the last
- * key vault seen and `vaultEpoch` the highest epoch checked or seen for it; `drop` means the
- * keyring record must be deleted on the server, since the vault's secrets no longer match it.
- * While the account has a vault, pulled keyrings decide nothing: their `seq` goes to
- * `keyringBase` (the `base` of the next keyring push) and `keyringSeq` stays where it was, so a
- * server cannot widen the window of plaintext records a device accepts. `off` is the sealed
- * "off" keyring of a vault removal in progress. `released` is the key id of a cached key that a
- * sealed "off" keyring showed was turned off, so a vault of another key may follow it.
+ * What a Taskies account keeps in `state`: the cursor; `vault`, the key id of the key vault seen
+ * last (encryption is on while it is set); `vaultEpoch`, the highest vault epoch seen for the
+ * account, which never goes back, also across vaults of new keys; `rewrite` when every record and
+ * file must be rewritten in the current form (encrypted or plaintext). `keyring` is the last
+ * keyring (a sealed "off" for a key id, `docs/e2ee.md`) pulled or made here and `keyringSeq` its
+ * `seq`, the `base` of the next keyring push; `pending` means the keyring still has to be pushed.
+ * `off` is the sealed "off" keyring of a vault removal in progress, and `released` the key id of a
+ * cached key that a sealed "off" keyring showed was turned off, so a vault of another key may
+ * follow it.
  */
 export type TaskiesState = {
   cursor: number;
+  vault?: string;
+  vaultEpoch?: number;
+  rewrite?: boolean;
   keyring?: Keyring;
   keyringSeq?: number;
   pending?: boolean;
-  rewrite?: boolean;
-  vault?: string;
-  vaultEpoch?: number;
-  drop?: boolean;
-  keyringBase?: number;
   off?: Keyring;
   released?: string;
 };
@@ -90,46 +84,25 @@ export function readState(state: unknown): TaskiesState {
   const value = (state ?? {}) as Partial<TaskiesState>;
   const cursor = typeof value.cursor === "number" && value.cursor >= 0 ? value.cursor : 0;
   const result: TaskiesState = { cursor };
+  if (typeof value.vault === "string" && value.vault) result.vault = value.vault;
+  if (typeof value.vaultEpoch === "number") result.vaultEpoch = value.vaultEpoch;
+  if (value.rewrite) result.rewrite = true;
   if (value.keyring && typeof value.keyring === "object") result.keyring = value.keyring;
   if (typeof value.keyringSeq === "number") result.keyringSeq = value.keyringSeq;
   if (value.pending) result.pending = true;
-  if (value.rewrite) result.rewrite = true;
-  if (typeof value.vault === "string" && value.vault) result.vault = value.vault;
-  if (typeof value.vaultEpoch === "number") result.vaultEpoch = value.vaultEpoch;
-  if (value.drop) result.drop = true;
-  if (typeof value.keyringBase === "number") result.keyringBase = value.keyringBase;
   if (value.off && typeof value.off === "object") result.off = value.off;
   if (typeof value.released === "string" && value.released) result.released = value.released;
   return result;
 }
 
-/**
- * The key id encryption is on with: the vault's while the account has one, whatever the keyring
- * says; otherwise an enabled keyring's; `undefined` while it is off.
- */
-export function currentKid(state: TaskiesState): string | undefined {
-  if (state.vault) return state.vault;
-  return state.keyring?.enabled === true ? state.keyring.kid : undefined;
-}
-
-/** The `base` of the next keyring push: the `seq` of the last keyring seen. */
-export function keyringBase(state: TaskiesState): number | null {
-  return state.keyringBase ?? state.keyringSeq ?? null;
-}
-
-/** The key id a cached key must have to be used: the vault's, else the keyring's. */
-function keyKid(state: TaskiesState): string | undefined {
-  return state.vault ?? state.keyring?.kid;
-}
-
-/** True when the account's vault or keyring turns encryption on. */
+/** True when the account's vault turns encryption on. */
 export function encrypted(state: unknown): boolean {
-  return currentKid(readState(state)) !== undefined;
+  return readState(state).vault !== undefined;
 }
 
-/** The cached key when it opens the account's vault, or its keyring without a vault. */
+/** The cached key when it opens the account's vault. */
 export function usableKey(state: unknown, key: DataKey | undefined): DataKey | undefined {
-  const kid = keyKid(readState(state));
+  const kid = readState(state).vault;
   return key && kid !== undefined && key.kid === kid ? key : undefined;
 }
 
@@ -169,15 +142,15 @@ async function failure(response: Response): Promise<SyncError> {
 }
 
 const FORGED =
-  "The encryption keyring on the server does not match this device's key, so sync is stopped for this account. If encryption was turned off and on again on another device, remove this account here and add it again.";
+  "The encryption keys on the server do not match this device's key, so sync is stopped for this account. If encryption was turned off and on again on another device, remove this account here and add it again.";
 
 const LOCKED = "Locked: enter your encryption passphrase.";
 
 /** The server's reasons for refusing a record in the wrong form (`docs/e2ee.md`, "Server Rules"). */
 const ENCRYPTION_REASONS = new Set([
-  "End-to-end encryption is on for this account: update the app and unlock encryption to sync this change.",
+  "End-to-end encryption is on for this account: unlock encryption to sync this change.",
   "End-to-end encryption is off for this account.",
-  "This record is encrypted with another key than the account's keyring: unlock encryption again to sync this change.",
+  "This record is encrypted with another key than the account's key vault: unlock encryption again to sync this change.",
 ]);
 
 /** Drops a record from a change, if it has one. */
@@ -288,15 +261,13 @@ class Run {
   readonly invalid = new Map<string, string>();
   /** What this run sent, in plaintext, by outbox key. */
   readonly pushed = new Map<string, unknown>();
-  /** The keyring changed (pulled from the server): refused changes go out again. */
-  keyringChanged = false;
-  /** A pulled keyring or record needs a key this device does not have: stop. */
+  /** Encryption was turned on or off since the vault was read: refused changes go out again. */
+  formChanged = false;
+  /** A pulled record needs a key this device does not have: stop. */
   locked = false;
   /** Envelopes without a key are leftovers to skip, not a reason to stop. */
   skipUnknown = false;
-  /** The cursor the current request was sent with: records at or below it are not new. */
-  floor = 0;
-  /** Outbox keys of the records this run rewrites into the keyring's form. */
+  /** Outbox keys of the records this run rewrites into the current form. */
   readonly rewriting = new Set<string>();
   /** A rewrite was refused: the next run rewrites again. */
   rewriteRefused = false;
@@ -310,24 +281,25 @@ class Run {
   ) {}
 
   get enabled(): boolean {
-    return currentKid(this.state) !== undefined;
+    return this.state.vault !== undefined;
   }
 
-  /** The key when it opens the vault, or the keyring without a vault. */
+  /** The key when it opens the vault. */
   get usable(): DataKey | undefined {
-    return this.key && keyKid(this.state) === this.key.kid ? this.key : undefined;
+    return this.key && this.state.vault === this.key.kid ? this.key : undefined;
   }
 
   /**
-   * The vault read at the start of the run (`docs/e2ee.md`, "Vault Client Rules"). With the key
-   * of its key id, its seal must verify and its epoch must not be below the one stored for it;
+   * The vault read at the start of the run (`docs/e2ee.md`, "Vault Client Rules"). Its epoch
+   * must not be below the highest one stored for the account, whatever its key id (epochs rise
+   * for the life of the account), and with the key of its key id its seal must verify;
    * otherwise sync stops. Its key id and epoch go into `state`.
    */
   async adoptVault(header: VaultHeader | undefined): Promise<void> {
     this.header = header ?? null;
     if (!header) return;
-    const same = this.state.vault === header.kid;
-    const seen = same ? (this.state.vaultEpoch ?? 0) : 0;
+    const seen = this.state.vaultEpoch ?? 0;
+    if (header.epoch < seen) throw new SyncError(FORGED, "error");
     if (this.key?.kid === header.kid) {
       await loadCrypto();
       try {
@@ -335,19 +307,16 @@ class Run {
       } catch {
         throw new SyncError(FORGED, "error");
       }
-    } else if (same && header.epoch < seen) {
-      // Without the key the seal cannot be checked, but an older epoch is still a rollback.
-      throw new SyncError(FORGED, "error");
     }
     this.state.vault = header.kid;
-    this.state.vaultEpoch = Math.max(seen, header.epoch);
+    this.state.vaultEpoch = header.epoch;
   }
 
   /** True when a keyring says "off" for the held key's id, with a seal of that key. */
   sealedOff(data: unknown): boolean {
     const keyring = data as Keyring | null | undefined;
     const key = this.key;
-    if (!keyring || !key || keyring.enabled !== false || keyring.kid !== key.kid) return false;
+    if (!keyring || !key || keyring.kid !== key.kid) return false;
     try {
       checkKeyring(keyring);
       return verifyKeyring(keyring, key.key);
@@ -362,51 +331,12 @@ class Run {
   }
 
   /**
-   * A keyring from the server. A keyring with this device's key id must carry a seal that
-   * verifies; while this device holds the key of an enabled keyring, encryption can only be
-   * turned off by a keyring sealed with that key. Otherwise sync stops: the server, or someone
-   * on it, tried to replace or turn off the keyring. A keyring of the same key that is older
-   * than the one this device knows (a rollback, or the server's copy of a change not pushed
-   * yet) is ignored, and seeing the same keyring again does not move `keyringSeq`.
+   * A keyring from the server: kept, unchecked, as the `base` of the next keyring push and to
+   * prove "off" later without reading the account from the start. It decides nothing by itself;
+   * `sealedOff` checks it when it is used.
    */
-  async adoptKeyring(data: unknown, seq: number): Promise<void> {
-    if (this.state.vault) {
-      // The vault decides: the keyring is kept, unchecked, for the move and for old devices, whose
-      // copy is stale by design.
-      if (data && typeof data === "object") this.state.keyring = data as Keyring;
-      else delete this.state.keyring;
-      this.state.keyringBase = seq;
-      return;
-    }
-    await loadCrypto();
-    const keyring = data as Keyring | null;
-    const held = this.enabled ? this.usable : undefined;
-    if (!keyring) {
-      if (held) throw new SyncError(FORGED, "error");
-      delete this.state.keyring;
-      return;
-    }
-    try {
-      // The exact shape, so `enabled` is a boolean and nothing reads a field the seal skips.
-      checkKeyring(keyring);
-    } catch {
-      throw new SyncError(FORGED, "error");
-    }
-    const verified = this.key !== undefined && keyring.kid === this.key.kid;
-    if (verified && !verifyKeyring(keyring, (this.key as DataKey).key)) {
-      throw new SyncError(FORGED, "error");
-    }
-    if (held && keyring.enabled !== true && keyring.kid !== held.kid) {
-      throw new SyncError(FORGED, "error");
-    }
-    const known = this.state.keyring;
-    if (known && same(keyring, known) && this.state.keyringSeq !== undefined) return;
-    if (verified && known?.kid === keyring.kid && keyring.updatedAt < known.updatedAt) {
-      this.warnings.push("An older copy of the encryption settings was ignored.");
-      return;
-    }
-    if (!same(keyring, known)) this.keyringChanged = true;
-    this.state.keyring = keyring;
+  adoptKeyring(data: unknown, seq: number): void {
+    if (data && typeof data === "object") this.state.keyring = data as Keyring;
     this.state.keyringSeq = seq;
   }
 
@@ -414,15 +344,14 @@ class Run {
    * A pulled record's data, decrypted. `undefined` means skip it (with a warning); `locked`
    * is set when the record needs a key this device does not have.
    */
-  async open(kind: string, id: string, data: unknown, seq: number): Promise<unknown> {
+  async open(kind: string, id: string, data: unknown): Promise<unknown> {
     if (data === null || !CONTENT.has(kind)) return data;
     if (typeof data === "object" && "e2ee" in data) {
       return this.decrypt(kind, id, data as Envelope);
     }
-    if (this.enabled && (seq > (this.state.keyringSeq ?? 0) || seq <= this.floor)) {
-      // An honest server refuses plaintext while encryption is on, and only sends what is newer
-      // than the cursor: the only plaintext it may still hold is older than the keyring and
-      // not rewritten yet.
+    if (this.enabled) {
+      // An honest server refuses plaintext while the account has a vault: what it still holds is
+      // older than the vault and gets rewritten.
       this.warnings.push(`An unencrypted ${kind} record was ignored: encryption is on.`);
       return undefined;
     }
@@ -433,13 +362,10 @@ class Run {
     await loadCrypto();
     const key = this.key?.kid === envelope.kid ? this.key : undefined;
     if (!key) {
-      // Without the key of the vault or keyring, wait for the passphrase. Without a vault: with
-      // no keyring yet, or one that does not match the record, a newer keyring may come later in
-      // the pull, so stop and look for it (`seeking`); records still unknown after that, or of a
-      // key other than the vault's, are leftovers.
-      const seeking =
-        !this.state.vault && (this.enabled || !this.state.keyring) && !this.skipUnknown;
-      if (this.waiting || seeking) {
+      // Without the vault's key, wait for the passphrase. Without a vault, encryption may have
+      // been turned on since the run read it: stop, and read the vault again (`resume`); records
+      // still unknown after that, or of a key other than the vault's, are leftovers.
+      if (this.waiting || (!this.enabled && !this.skipUnknown)) {
         this.locked = true;
       } else {
         this.warnings.push(
@@ -463,17 +389,14 @@ class Run {
 
   /** Adds one sync response. Returns `false` when the run must stop (locked). */
   async absorb(response: SyncResponse): Promise<boolean> {
-    this.floor = this.state.cursor;
     this.more = response.more;
     for (const accepted of response.accepted) this.accept(accepted);
     for (const rejected of response.rejected) await this.reject(rejected);
-    // The keyring first: it decides how the records of the same page are read.
-    const keyring = response.pull.find((record) => record.kind === KEYRING);
-    if (keyring) await this.adoptKeyring(keyring.data, keyring.seq);
     let cursor = this.state.cursor;
     let stopped = false;
     for (const record of response.pull) {
-      if (record.kind !== KEYRING) await this.store(record);
+      if (record.kind === KEYRING) this.adoptKeyring(record.data, record.seq);
+      else await this.store(record);
       if (this.locked) {
         // Stop right before the record this device cannot read; it comes again after unlock.
         stopped = true;
@@ -488,17 +411,8 @@ class Run {
 
   private accept(accepted: SyncResponse["accepted"][number]): void {
     if (accepted.kind === KEYRING) {
-      if (this.state.vault) {
-        this.state.keyringBase = accepted.seq;
-      } else {
-        this.state.keyringSeq = accepted.seq;
-        delete this.state.keyringBase;
-      }
+      this.state.keyringSeq = accepted.seq;
       delete this.state.pending;
-      if (this.state.drop) {
-        delete this.state.keyring;
-        delete this.state.drop;
-      }
       return;
     }
     // A copy pulled earlier in this run is older than the change the server just took.
@@ -509,17 +423,23 @@ class Run {
   }
 
   private async reject(rejected: SyncResponse["rejected"][number]): Promise<void> {
-    if (rejected.kind === KEYRING && this.state.drop) {
-      delete this.state.drop;
-      this.warnings.push("The old encryption keyring could not be removed from the server.");
-      return;
-    }
     if (rejected.kind === KEYRING) {
-      // Another device changed the keyring first: its keyring wins.
-      delete this.state.pending;
-      delete this.state.rewrite;
-      if (rejected.current) await this.adoptKeyring(rejected.current.data, rejected.current.seq);
-      this.warnings.push("The encryption settings were changed on another device.");
+      // Another device pushed a keyring first. The newer "off" wins: an older one of this device
+      // is dropped, a newer one goes out again on top of the other next time.
+      const mine = this.state.keyring;
+      const current = rejected.current;
+      if (current) this.state.keyringSeq = current.seq;
+      const theirs = current?.data as Keyring | null | undefined;
+      if (
+        !mine ||
+        !theirs ||
+        rejected.reason !== "conflict" ||
+        theirs.updatedAt >= mine.updatedAt
+      ) {
+        delete this.state.pending;
+        if (theirs) this.state.keyring = theirs;
+        this.warnings.push("The encryption settings were changed on another device.");
+      }
       return;
     }
     const key = syncKey(this.account, rejected.kind as Kind, rejected.id);
@@ -527,7 +447,7 @@ class Run {
     if (rejected.reason !== "conflict" || !rejected.current) {
       // Refused because encryption was turned on or off since this run read the vault: the
       // change goes out again, in the new form, next time.
-      if (rejected.message && ENCRYPTION_REASONS.has(rejected.message)) this.keyringChanged = true;
+      if (rejected.message && ENCRYPTION_REASONS.has(rejected.message)) this.formChanged = true;
       this.invalid.set(
         key,
         `A change to ${rejected.kind} was refused: ${rejected.message ?? rejected.reason}.`
@@ -535,16 +455,16 @@ class Run {
       return;
     }
     // The server's copy is newer: store it instead of the local change.
-    const { data, seq } = rejected.current;
-    const opened = await this.open(rejected.kind, rejected.id, data, seq);
+    const { data } = rejected.current;
+    const opened = await this.open(rejected.kind, rejected.id, data);
     if (opened !== undefined) remoteRow(this.remote, rejected.kind as Kind, rejected.id, opened);
-    this.seqs.set(key, seq);
+    this.seqs.set(key, rejected.current.seq);
     this.done.push(key);
   }
 
   /** A pulled record, decrypted, into the run's remote changes. */
   private async store(record: SyncRecord): Promise<void> {
-    const opened = await this.open(record.kind, record.id, record.data, record.seq);
+    const opened = await this.open(record.kind, record.id, record.data);
     if (opened === undefined) return;
     const key = syncKey(this.account, record.kind as Kind, record.id);
     this.seqs.set(key, record.seq);
@@ -568,7 +488,7 @@ class Run {
 
   output(): RunOutput {
     const done = [...this.done];
-    if (this.keyringChanged) {
+    if (this.formChanged) {
       // Refused in the old form: they go out again, in the new one, next time.
     } else {
       done.push(...this.invalid.keys());
@@ -600,74 +520,41 @@ export class TaskiesAdapter implements Adapter {
     const { account, secret, key } = input;
     if (!secret) throw new SyncError("Sign in to sync this account.", "signedOut");
     const run = new Run(account.id, readState(account.state), key);
-    const header = await this.vault.get({ account, secret });
-    if (header) await this.release(account.url, secret, run, header.kid);
-    await run.adoptVault(header);
-    if (!header) await this.leaveVault(account.url, secret, run);
+    await this.readVault(account, secret, run);
     if (run.waiting) {
-      // Never push plaintext, never store what cannot be read: wait for the passphrase. Without
-      // a vault, watch for a newer keyring (encryption turned off, or a key this device has).
-      if (!run.state.vault) await this.watch(account.url, secret, run);
-      if (run.waiting) {
-        run.locked = true;
-        return run.output();
-      }
+      // Never push plaintext, never store what cannot be read: wait for the passphrase.
+      run.locked = true;
+      return run.output();
     }
-    if (!run.enabled && input.changes.some((change) => change.data !== null)) {
-      // Another device may have turned encryption on since the last pull: pull first, before
-      // sending anything in plaintext, since even a refused push would show it to the server.
-      await this.exchange(account.url, secret, run, []);
-      if (run.locked && !run.waiting) await this.resume(account.url, secret, run);
-      if (run.locked || run.waiting) {
-        run.locked = true;
-        return run.output();
-      }
-    }
-    const push = await this.outgoing(input, run);
+    const push = this.outgoing(run);
+    for (const change of await this.changes(input, run)) push.push(change);
     const rewrites = run.state.rewrite
       ? await this.rewrites(account, secret, run)
       : { pushes: [], files: [] };
     push.push(...rewrites.pushes);
     await this.exchange(account.url, secret, run, push);
-    if (run.locked && !run.waiting) await this.resume(account.url, secret, run);
+    if (run.locked && !run.waiting) await this.resume(account, secret, run);
     if (run.state.rewrite && !run.locked && !run.state.pending) {
       const files: FileInput = { account, secret, key: run.enabled ? run.usable : undefined };
       const complete = await this.rewriteFiles(files, run, rewrites.files);
       if (complete && !run.rewriteRefused) delete run.state.rewrite;
     }
-    if (run.state.drop && !run.locked) await this.dropKeyring(account.url, secret, run, input.now);
-    await this.move(input, run);
     return run.output();
   }
 
-  /**
-   * Deletes the keyring record once the vault's secrets no longer match its wraps, so an old
-   * secret stops working on devices of the previous version (`docs/e2ee.md`, "Moving From the
-   * Keyring"). The run has pulled everything, so `state` knows whether there is one.
-   */
-  private async dropKeyring(url: string, secret: string, run: Run, now: number): Promise<void> {
-    const { keyring } = run.state;
-    // A keyring that only says "off" holds no wraps, and devices that hold its key need it.
-    if (!run.state.vault || !keyring?.enabled) {
-      delete run.state.drop;
-      return;
-    }
-    await this.exchange(url, secret, run, [
-      {
-        kind: KEYRING,
-        id: KEYRING,
-        data: null,
-        updatedAt: Math.max(now, keyring.updatedAt + 1),
-        base: keyringBase(run.state),
-      },
-    ]);
+  /** Reads the account's vault and applies it to the run, with the trust-after-vault rules. */
+  private async readVault(account: RunInput["account"], secret: string, run: Run): Promise<void> {
+    const header = await this.vault.get({ account, secret });
+    if (header) await this.release(account.url, secret, run, header.kid);
+    await run.adoptVault(header);
+    if (!header) await this.leaveVault(account.url, secret, run);
   }
 
   /**
    * No vault on the server, after one was seen (`docs/e2ee.md`, "Trust after a vault"). A device
    * that holds the vault's key takes that as "off" only when the keyring, known or pulled, says
    * off for that key id with a seal that verifies; otherwise the server may be hiding the vault,
-   * and sync stops. After that, the keyring rules apply.
+   * and sync stops.
    */
   private async leaveVault(url: string, secret: string, run: Run): Promise<void> {
     const { vault, off } = run.state;
@@ -683,11 +570,6 @@ export class TaskiesAdapter implements Adapter {
     }
     delete run.state.off;
     delete run.state.vault;
-    delete run.state.vaultEpoch;
-    delete run.state.drop;
-    // The keyring decides again, from the last one seen.
-    if (run.state.keyringBase !== undefined) run.state.keyringSeq = run.state.keyringBase;
-    delete run.state.keyringBase;
   }
 
   /**
@@ -711,46 +593,14 @@ export class TaskiesAdapter implements Adapter {
   private async proveOff(url: string, secret: string, run: Run): Promise<void> {
     if (run.sealedOff(run.state.keyring)) return;
     // The keyring may be anywhere in the account's history: read it from the start.
-    const found = await this.find(url, secret, 0);
+    const found = await this.find(url, secret);
     if (!found || !run.sealedOff(found.data)) throw new SyncError(FORGED, "error");
-    run.state.keyring = found.data as unknown as Keyring;
-    if (run.state.vault) run.state.keyringBase = found.seq;
-    else run.state.keyringSeq = found.seq;
+    run.adoptKeyring(found.data, found.seq);
   }
 
-  /**
-   * Moves an enabled keyring into a new vault with the same key (`docs/e2ee.md`, "Moving From
-   * the Keyring"), once the run is done and only with the key. A server that wants a fresh
-   * sign-in first, or any other failure, leaves the account on the keyring until a later run.
-   */
-  private async move({ account, secret }: RunInput, run: Run): Promise<void> {
-    const { keyring } = run.state;
-    const key = run.usable;
-    if (run.state.vault || run.locked || run.state.pending || !keyring?.enabled || !key) return;
-    const remote = { account, secret };
-    let header: VaultHeader | undefined;
-    try {
-      await loadCrypto();
-      const start = await this.vault.next(remote);
-      header = await this.vault.create(remote, moveKeyring(keyring, key, start));
-    } catch (error) {
-      if (!refused(error, "VAULT_EXISTS")) {
-        const reauth = refused(error, "REAUTH_REQUIRED");
-        log("warn", reauth ? "web.sync.vault.reauth-required" : "web.sync.vault.move-failed", {
-          account: account.id,
-          error: error instanceof Error ? error.name : undefined,
-        });
-        return;
-      }
-      // Another device moved it first.
-      header = await this.vault.get(remote).catch(() => undefined);
-    }
-    if (header) await run.adoptVault(header);
-  }
-
-  /** Pulls from `cursor`, applying nothing, until the keyring turns up. */
-  private async find(url: string, secret: string, cursor: number): Promise<SyncRecord | undefined> {
-    let from = cursor;
+  /** Pulls from the start, applying nothing, until the keyring turns up. */
+  private async find(url: string, secret: string): Promise<SyncRecord | undefined> {
+    let from = 0;
     let more = true;
     while (more) {
       const response = await this.post(url, secret, from, []);
@@ -775,19 +625,24 @@ export class TaskiesAdapter implements Adapter {
     } while (more || next < batches.length);
   }
 
-  /** The pending keyring, then the outbox changes, encrypted while encryption is on. */
-  private async outgoing({ changes, meta, now }: RunInput, run: Run): Promise<PushChange[]> {
-    const push: PushChange[] = [];
+  /** The pending keyring, if any. */
+  private outgoing(run: Run): PushChange[] {
     const { keyring } = run.state;
-    if (run.state.pending && keyring) {
-      push.push({
+    if (!run.state.pending || !keyring) return [];
+    return [
+      {
         kind: KEYRING,
         id: KEYRING,
         data: keyring as unknown as PushChange["data"],
         updatedAt: keyring.updatedAt,
-        base: keyringBase(run.state),
-      });
-    }
+        base: run.state.keyringSeq ?? null,
+      },
+    ];
+  }
+
+  /** The outbox changes, encrypted while encryption is on. */
+  private async changes({ changes, meta, now }: RunInput, run: Run): Promise<PushChange[]> {
+    const push: PushChange[] = [];
     for (const { entry, data } of changes) {
       run.pushed.set(entry.id, data);
       const updatedAt = data && typeof data.updatedAt === "number" ? data.updatedAt : now;
@@ -803,14 +658,16 @@ export class TaskiesAdapter implements Adapter {
   }
 
   /**
-   * An encrypted record of an unknown key came before its keyring (a keyring rewrapped later has
-   * a higher seq): finds the keyring, then goes on from where the pull stopped, skipping records
-   * of keys still unknown.
+   * An encrypted record of an unknown key came while the run saw no vault: reads the vault
+   * again (encryption may have been turned on meanwhile), then goes on from where the pull
+   * stopped, skipping records of keys still unknown.
    */
-  private async resume(url: string, secret: string, run: Run): Promise<void> {
-    await this.seek(url, secret, run);
+  private async resume(account: RunInput["account"], secret: string, run: Run): Promise<void> {
+    await this.readVault(account, secret, run);
+    if (run.waiting) return;
     run.locked = false;
-    while (await run.absorb(await this.post(url, secret, run.state.cursor, []))) {
+    run.skipUnknown = true;
+    while (await run.absorb(await this.post(account.url, secret, run.state.cursor, []))) {
       if (!run.more) break;
     }
   }
@@ -830,7 +687,7 @@ export class TaskiesAdapter implements Adapter {
   }
 
   /**
-   * A server record in plaintext, and whether it is in the keyring's form already; `undefined`
+   * A server record in plaintext, and whether it is in the current form already; `undefined`
    * (with a warning) for one this device cannot decrypt.
    */
   private plain(record: SyncRecord, run: Run): { plain: unknown; form: boolean } | undefined {
@@ -850,7 +707,7 @@ export class TaskiesAdapter implements Adapter {
 
   /**
    * Reads every live record on the server from the start. Returns the changes that rewrite the
-   * ones not in the keyring's form yet (local changes of this run take precedence), and every
+   * ones not in the current form yet (local changes of this run take precedence), and every
    * attachment with its plaintext record, whose file may need rewriting too.
    */
   private async rewrites(
@@ -883,7 +740,7 @@ export class TaskiesAdapter implements Adapter {
   }
 
   /**
-   * Rewrites the files of the attachments in the keyring's form. Returns `false` when a file
+   * Rewrites the files of the attachments in the current form. Returns `false` when a file
    * could not be rewritten, so the next run tries again.
    */
   private async rewriteFiles(
@@ -925,41 +782,6 @@ export class TaskiesAdapter implements Adapter {
     } else if (!input.key && sealed) {
       await this.files.put(input, attachment.id, bytes, attachment.sha256);
     }
-  }
-
-  /** Pulls the records after the known keyring, applying nothing, for a newer keyring. */
-  private async watch(url: string, secret: string, run: Run): Promise<void> {
-    let cursor = Math.max(run.state.cursor, run.state.keyringSeq ?? 0);
-    let more = true;
-    while (more) {
-      const response = await this.post(url, secret, cursor, []);
-      const keyring = response.pull.find((record) => record.kind === KEYRING);
-      if (keyring) {
-        await run.adoptKeyring(keyring.data, keyring.seq);
-        return;
-      }
-      cursor = response.cursor;
-      more = response.more;
-    }
-  }
-
-  /** Pulls from the run's cursor, applying nothing, until the keyring turns up. */
-  private async seek(url: string, secret: string, run: Run): Promise<void> {
-    let cursor = run.state.cursor;
-    let more = true;
-    while (more) {
-      const response = await this.post(url, secret, cursor, []);
-      const keyring = response.pull.find((record) => record.kind === KEYRING);
-      if (keyring) {
-        await run.adoptKeyring(keyring.data, keyring.seq);
-        break;
-      }
-      cursor = response.cursor;
-      more = response.more;
-    }
-    // Records of a key still unknown are leftovers this device cannot read; with a keyring
-    // whose key it lacks, it waits for the passphrase instead (`waiting`).
-    run.skipUnknown = true;
   }
 
   private async post(

@@ -38,10 +38,11 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 - A sync change whose text held the NUL character (U+0000) failed the whole request with a server error, as Postgres cannot store it. The API now rejects that change alone. It also rejects ids with control characters, `updatedAt` times outside 0 to the end of the year 9999 (a time far ahead would win every conflict), and negative `base` values ([sync.md](./docs/sync.md)).
 - The MCP server answers an empty batch, or one of more than 20 messages, with a JSON-RPC Invalid Request error instead of running it.
 - Unlocking, changing or turning off the key vault now also refuses an older copy of a vault this device knew (a server rolling back to an earlier set of slots), in the web and desktop apps and in `taskies-mcp`. Before, only syncs checked it.
-- Turning encryption on again, or moving a keyring into a vault, starts the new vault above the epoch of the account's earlier vault (rsauth's `GET /auth/vault/next`), so vault epochs never go back for an account.
+- Turning encryption on again starts the new vault above the epoch of the account's earlier vault (rsauth's `GET /auth/vault/next`), so vault epochs never go back for an account. Devices (web, desktop, `taskies-mcp`) now keep the highest epoch seen per account, not per key, and refuse an older vault of any key as a rollback.
 
 ### Removed
 
+- End-to-end encryption without the key vault ([#80](https://github.com/host39/taskies/issues/80), [e2ee.md](./docs/e2ee.md)): the keyring's passphrase and recovery wraps, moving a keyring into a vault and its `taskies/keyring/v1` slots, and the server's keyring rules. The vault alone decides whether an account is encrypted; the `keyring` record is now only the sealed "off" of the last key, which devices that hold the key need to accept that encryption was turned off. No data from before is carried over.
 - The API's Swagger UI page (`/ui`), which loaded its assets from a CDN. The OpenAPI document stays at `/doc`.
 - The API's MCP endpoint `POST /api/mcp`, its `encrypted_sync` tool and `McpService` in `taskies-core` ([#64](https://github.com/host39/taskies/issues/64)): MCP is served by `taskies-mcp`.
 - The unused pagination and sort types of the template in `taskies-core` (`PaginatedResult`, `PaginationOptions`, `SortOptions`, `SortDirection`, `DEFAULT_PAGE_SIZE`, `DEFAULT_PAGE_OFFSET`).

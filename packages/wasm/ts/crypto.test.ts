@@ -2,11 +2,12 @@ import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import {
   checkKeyring,
-  createKeyring,
-  disableKeyring,
+  createVault,
   isCryptoError,
   isEnvelope,
   isOpaqueError,
+  isVaultError,
+  keyringOff,
   loadCrypto,
   opaqueLogin,
   opaqueRegistration,
@@ -14,12 +15,9 @@ import {
   openRecord,
   passphraseMin,
   qrCode,
-  recoverKeyring,
-  rewrapKeyring,
   sealedSize,
   sealFile,
   sealRecord,
-  unlockKeyring,
   verifyKeyring,
 } from "#ts/crypto";
 
@@ -31,7 +29,11 @@ beforeAll(async () => {
 });
 
 const PASSPHRASE = "correct horse battery";
-const created = () => createKeyring(PASSPHRASE, 1000);
+/** A new vault's key, as `{ keyring: { kid }, key }` for the record and file tests. */
+const created = () => {
+  const { keys } = createVault(PASSPHRASE, 1);
+  return { keyring: { kid: keys.kid }, key: keys.key };
+};
 
 function thrown(run: () => unknown): unknown {
   try {
@@ -43,48 +45,21 @@ function thrown(run: () => unknown): unknown {
 }
 
 describe("keyring", () => {
-  test("unlocks with the passphrase in any Unicode form and the recovery key", () => {
-    const { keyring, key, recovery } = createKeyring("passphrase ça va bien", 1000);
-    checkKeyring(keyring);
-    expect(keyring.enabled).toBe(true);
-    expect(keyring.passphrase?.kdf).toMatchObject({ alg: "argon2id", m: 65536, t: 10, p: 1 });
-    // "ç" typed as "c" plus a combining cedilla.
-    expect(unlockKeyring(keyring, "passphrase ça va bien")).toBe(key);
-    expect(recoverKeyring(keyring, recovery.toLowerCase())).toBe(key);
-    expect(recovery.split("-")).toHaveLength(11);
+  test("says off for the key, sealed with it", () => {
+    const { keys } = createVault(PASSPHRASE, 1);
+    const off = keyringOff(keys, 3000);
+    checkKeyring(off);
+    expect(off).toMatchObject({ id: "keyring", v: 1, kid: keys.kid, updatedAt: 3000 });
+    expect(verifyKeyring(off, keys.key)).toBe(true);
+    expect(verifyKeyring({ ...off, updatedAt: 3001 }, keys.key)).toBe(false);
+    const other = createVault(PASSPHRASE, 1).keys;
+    expect(verifyKeyring(off, other.key)).toBe(false);
   });
 
-  test("names its failures", () => {
-    const { keyring, recovery } = created();
-    expect(
-      isCryptoError(
-        thrown(() => unlockKeyring(keyring, "wrong passphrase!")),
-        "WrongPassphrase"
-      )
-    ).toBe(true);
-    const typo = `${recovery.slice(0, -1)}${recovery.endsWith("A") ? "B" : "A"}`;
-    expect(
-      isCryptoError(
-        thrown(() => recoverKeyring(keyring, typo)),
-        "RecoveryTypo"
-      )
-    ).toBe(true);
-    const weak = thrown(() => createKeyring("short", 1));
-    expect(isCryptoError(weak, "WeakPassphrase")).toBe(true);
-    expect((weak as Error).message).toBe(
-      `The passphrase must have at least ${passphraseMin()} characters.`
-    );
-  });
-
-  test("rewraps and disables with the key", () => {
-    const { keyring, key } = created();
-    const next = rewrapKeyring(keyring, key, "another long passphrase", 2000);
-    expect(unlockKeyring(next, "another long passphrase")).toBe(key);
-    const off = disableKeyring(next, key, 3000);
-    expect(off.enabled).toBe(false);
-    expect(off.passphrase).toBeUndefined();
-    expect(verifyKeyring(off, key)).toBe(true);
-    expect(verifyKeyring({ ...off, updatedAt: 3001 }, key)).toBe(false);
+  test("refuses short passphrases", () => {
+    const weak = thrown(() => createVault("short", 1));
+    expect(isVaultError(weak, "WeakPassphrase")).toBe(true);
+    expect(passphraseMin()).toBe(12);
   });
 });
 

@@ -644,11 +644,13 @@ mod tests {
     #[sqlx::test(migrations = false)]
     #[ignore = "requires Postgres: run `make test-db`"]
     async fn stores_the_keyring_and_encrypted_records(pool: PgPool) {
-        use taskies_core::testing::e2ee::{envelope, keyring};
+        use taskies_core::testing::e2ee::{FixedVault, envelope, keyring, kid};
 
         let user = setup(&pool, "alice").await;
         let records = Arc::new(SqlxRecordRepository::new(pool.clone()));
-        let sync = SyncService::new(records.clone());
+        let vault = Arc::new(FixedVault::default());
+        vault.set(Some(kid()));
+        let sync = SyncService::new(records.clone()).vaults(vault);
         let change = |kind: &str, id: &str, data: serde_json::Value| Change {
             kind: kind.to_owned(),
             id: id.to_owned(),
@@ -663,7 +665,7 @@ mod tests {
                 0,
                 vec![
                     change("labels", "l1", sealed.clone()),
-                    change("keyring", "keyring", keyring(true, 1)),
+                    change("keyring", "keyring", keyring(1)),
                     label("l2", "Plain", 1, None),
                 ],
             )
@@ -674,7 +676,7 @@ mod tests {
             .iter()
             .map(|accepted| accepted.kind)
             .collect();
-        assert_eq!(accepted, vec![Kind::Keyring, Kind::Labels]);
+        assert_eq!(accepted, vec![Kind::Labels, Kind::Keyring]);
         assert_eq!(synced.rejected.len(), 1);
         let stored = records
             .find(user, Kind::Labels, "l1")

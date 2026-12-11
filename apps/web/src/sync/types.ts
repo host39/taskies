@@ -56,7 +56,7 @@ export type RunOutput = {
   done: string[];
   /** Changes the backend refused, shown with the account. */
   warnings: string[];
-  /** The account's encryption keyring needs a key this device does not have: sync paused. */
+  /** The account's key vault needs a key this device does not have: sync paused. */
   locked?: boolean;
   /** The account's key vault as the run last read it, `null` for none (Taskies only). */
   vault?: VaultHeader | null;

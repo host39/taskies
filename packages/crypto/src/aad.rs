@@ -6,11 +6,7 @@
 pub const RECORD: &str = "taskies/record/v1";
 /// Attachment files: `kid`, attachment id.
 pub const BLOB: &str = "taskies/blob/v1";
-/// The DEK under the passphrase key: `kid`, `alg`, `m`, `t`, `p`, `salt`.
-pub const PASSPHRASE: &str = "taskies/wrap/passphrase/v1";
-/// The DEK under the recovery key: `kid`.
-pub const RECOVERY: &str = "taskies/wrap/recovery/v1";
-/// The keyring seal: every keyring field but the seal.
+/// The keyring seal: `v`, `kid`, `updatedAt`.
 pub const KEYRING: &str = "taskies/keyring/v1";
 
 /// Frames `label` and `fields` as associated data.

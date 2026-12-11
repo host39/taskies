@@ -17,7 +17,7 @@ use crate::error::{BridgeError, BridgeResult};
 /// The sync API's limit of changes per request.
 pub const BATCH: usize = 500;
 
-/// The record kind the vault replaced; never handed to the tools.
+/// The sealed "off" record of end-to-end encryption (`docs/e2ee.md`); never handed to the tools.
 const KEYRING: &str = "keyring";
 
 struct Entry {
@@ -221,13 +221,12 @@ impl Cache {
         let seq = item["seq"].as_i64().unwrap_or(0);
         let key = (kind.to_owned(), id.to_owned());
         let data = &item["data"];
-        if data.is_null() || (kind == KEYRING && self.sealer.is_some()) {
+        if data.is_null() || kind == KEYRING {
             self.records.remove(&key);
             return;
         }
         let envelope = Envelope::parse(kind, data);
         let opened = match (&self.sealer, envelope) {
-            // A plain account keeps its keyring, so the tools see when encryption is on.
             (None, Err(_)) => Ok(data.clone()),
             (None, Ok(_)) => Err("an envelope without a key"),
             (Some(_), Err(_)) => Err("not an envelope"),
@@ -299,7 +298,7 @@ mod tests {
                     { "kind": "labels", "id": "l1", "data": sealed("labels", "l1", &label), "seq": 3 },
                     { "kind": "labels", "id": "l2", "data": { "id": "l2", "name": "Plain" }, "seq": 4 },
                     { "kind": "labels", "id": "l3", "data": sealed("labels", "l1", &label), "seq": 5 },
-                    { "kind": "keyring", "id": "keyring", "data": { "enabled": true }, "seq": 6 },
+                    { "kind": "keyring", "id": "keyring", "data": { "id": "keyring", "v": 1 }, "seq": 6 },
                 ],
             }))
             .expect("pull");
@@ -390,7 +389,7 @@ mod tests {
     fn a_plain_account_keeps_records_as_pulled_and_skips_envelopes() {
         let mut cache = Cache::plain();
         let label = json!({ "id": "l1", "name": "Home" });
-        let keyring = json!({ "id": "keyring", "enabled": false });
+        let keyring = json!({ "id": "keyring", "v": 1 });
         cache
             .pull(&json!({ "cursor": 4, "pull": [
                 { "kind": "labels", "id": "l1", "data": label, "seq": 2 },
@@ -401,8 +400,8 @@ mod tests {
         assert_eq!(cache.kid(), None);
         assert_eq!(cache.take_skipped(), 1);
         let records = cache.records();
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[1].data, Some(label));
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].data, Some(label));
 
         let renamed = json!({ "id": "l1", "name": "House" });
         let puts = vec![Put {

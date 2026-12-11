@@ -1,15 +1,8 @@
 //! The account's key vault (rsauth ADR-007): unlocking it with a passphrase or recovery key.
 
-use rsauth::vault::{Header, Keys, Legacy, RecoveryKey, Secret, SlotKind, unlock};
-use taskies_crypto::legacy::KeyringScheme;
+use rsauth::vault::{Header, Keys, RecoveryKey, Secret, SlotKind, unlock};
 
 use crate::error::{BridgeError, BridgeResult};
-
-/// The vault handlers for slots in older formats: the passphrase and recovery slots that
-/// accounts moved from Taskies' own keyring carry (`docs/e2ee.md`).
-fn schemes() -> Vec<&'static dyn Legacy> {
-    vec![&KeyringScheme]
-}
 
 /// What the person typed to unlock.
 pub enum Unlock<'a> {
@@ -44,10 +37,9 @@ pub fn open(header: &Header, secret: &Unlock<'_>, seen: i64) -> BridgeResult<(Ke
             }
         )));
     }
-    let schemes = schemes();
     let mut last = BridgeError::WrongSecret;
     for id in slots {
-        match unlock(header, id, &secret, Some(seen), &schemes) {
+        match unlock(header, id, &secret, Some(seen), &[]) {
             Ok(keys) => return Ok((keys, id.to_owned())),
             Err(rsauth::vault::VaultError::WrongSecret) => {}
             Err(error) => last = error.into(),
@@ -118,16 +110,5 @@ mod tests {
             open(&header, &Unlock::Passphrase("long enough passphrase"), 0),
             Err(BridgeError::NoSlot(_))
         ));
-    }
-
-    #[test]
-    fn slots_moved_from_the_keyring_open() {
-        // `taskies-crypto` tests the scheme itself; the bridge only has to offer it.
-        let schemes = schemes();
-        assert!(
-            schemes
-                .iter()
-                .any(|scheme| scheme.scheme() == taskies_crypto::legacy::SCHEME)
-        );
     }
 }

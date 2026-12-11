@@ -4105,16 +4105,12 @@ dependencies = [
 name = "taskies-crypto"
 version = "0.1.0-alpha.1"
 dependencies = [
- "argon2",
  "chacha20poly1305",
  "data-encoding",
- "rsauth",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "thiserror 2.0.21",
  "ts-rs",
- "unicode-normalization",
  "zeroize",
 ]
 

@@ -190,8 +190,8 @@ async fn unlock_vault(
             {
                 return Err(BridgeError::Usage("Not confirmed; nothing changed.".into()));
             }
+            // The epoch stays: the account's next vault starts above it.
             profile.kid = None;
-            profile.epoch = 0;
         }
         store.save(profile)?;
         say(
@@ -204,15 +204,15 @@ async fn unlock_vault(
     }
     let header: Header =
         serde_json::from_value(answer.body["data"].clone()).map_err(|_| BridgeError::Tampered)?;
-    if profile.kid.as_deref() != Some(header.kid.as_str()) {
-        // Another key (a new vault after encryption was turned off and on, or another account):
-        // its epochs start over.
-        if profile.encrypted() {
-            say("Note: this account's vault has a different key than the one this device knew.");
-        }
-        profile.epoch = 0;
-    } else if header.epoch < profile.epoch {
-        return Err(BridgeError::Tampered);
+    // Epochs rise for the life of the account, across vaults of new keys (rsauth's
+    // `GET /auth/vault/next`), so an older one is a rollback whatever its key.
+    if header.epoch < profile.epoch {
+        return Err(BridgeError::Usage(
+            "The server sent an older copy of this account's key vault than this device saw, so nothing was read or written. For another account on the same server, use --profile NAME.".into(),
+        ));
+    }
+    if profile.encrypted() && profile.kid.as_deref() != Some(header.kid.as_str()) {
+        say("Note: this account's vault has a different key than the one this device knew.");
     }
     let typed = if recovery {
         secret("Recovery key: ")?

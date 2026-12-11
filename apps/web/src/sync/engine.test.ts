@@ -265,11 +265,11 @@ describe("sync engine", () => {
     expect((await workspace.addProject({ name: "Here", account: "" })).account).toBeUndefined();
   });
 
-  test("a key vault turns encryption on whatever the keyring says; its header is kept", async () => {
+  test("a key vault turns encryption on; its header is kept", async () => {
     const id = await account();
     const header = { kid: "k2", epoch: 3, verifier: "v", seal: "s", slots: [] };
     adapter.answer = () => ({
-      state: { cursor: 1, keyring: { enabled: false, kid: "k1" }, vault: "k2", vaultEpoch: 3 },
+      state: { cursor: 1, vault: "k2", vaultEpoch: 3 },
       remote: {},
       meta: [],
       done: [],
@@ -401,7 +401,7 @@ describe("sync engine", () => {
           .sort()
       ).toEqual([caldavId, taskiesId].sort());
       adapter.answer = () => ({
-        state: { keyring: { enabled: true, kid: "k1" } },
+        state: { vault: "k1", vaultEpoch: 1 },
         remote: {},
         meta: [],
         done: [],

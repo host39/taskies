@@ -1,12 +1,11 @@
 use serde_json::{Value, json};
 
 use crate::blob;
+use crate::encoding::encode;
 use crate::envelope::{Envelope, PADDING};
 use crate::error::CryptoError;
-use crate::kdf::{self, KdfParams};
 use crate::key::DataKey;
 use crate::keyring::Keyring;
-use crate::recovery;
 
 /// A fixed stream of bytes: distinct per call, the same every run.
 fn source() -> impl FnMut(&mut [u8]) {
@@ -26,10 +25,17 @@ fn hex(value: &str) -> Vec<u8> {
         .collect()
 }
 
-const PASSPHRASE: &str = "correct horse battery";
+/// A data key and the "off" keyring of its key id.
+struct Created {
+    key: DataKey,
+    keyring: Keyring,
+}
 
-fn created() -> crate::Created {
-    Keyring::create(PASSPHRASE, 1000, &mut source()).expect("created")
+fn created() -> Created {
+    let mut source = source();
+    let key = DataKey::generate(&mut source);
+    let keyring = Keyring::off(&key, &encode(&[9; 16]), 1000, &mut source).expect("off");
+    Created { key, keyring }
 }
 
 fn task() -> Value {
@@ -65,71 +71,16 @@ fn xchacha20poly1305_matches_the_draft_vector() {
     assert_eq!(opened, message);
 }
 
-#[test]
-fn argon2id_matches_the_rfc_vector() {
-    // RFC 9106, section 5.3: the crate this module derives keys with.
-    use argon2::{Algorithm, Argon2, AssociatedData, ParamsBuilder, Version};
-    let params = ParamsBuilder::new()
-        .m_cost(32)
-        .t_cost(3)
-        .p_cost(4)
-        .output_len(32)
-        .data(AssociatedData::new(&[4; 12]).expect("ad"))
-        .build()
-        .expect("params");
-    let argon = Argon2::new_with_secret(&[3; 8], Algorithm::Argon2id, Version::V0x13, params)
-        .expect("argon2");
-    let mut out = [0u8; 32];
-    argon
-        .hash_password_into(&[1; 32], &[2; 16], &mut out)
-        .expect("hashed");
-    assert_eq!(
-        out.to_vec(),
-        hex("0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659")
-    );
-}
-
 // Keyring
 
 #[test]
-fn a_new_keyring_unlocks_with_the_passphrase_and_the_recovery_key() {
+fn an_off_keyring_verifies_with_its_key() {
     let created = created();
-    created.keyring.check().expect("well-formed");
-    assert!(created.keyring.enabled);
-    assert_eq!(created.keyring.id, "keyring");
-    let kdf = &created.keyring.passphrase.as_ref().expect("wrap").kdf;
+    created.keyring.check().expect("shape");
+    created.keyring.verify(&created.key).expect("sealed");
     assert_eq!(
-        (kdf.alg.as_str(), kdf.m, kdf.t, kdf.p),
-        ("argon2id", 65536, 10, 1)
-    );
-    let unlocked = created.keyring.unlock(PASSPHRASE).expect("unlocked");
-    assert_eq!(unlocked.bytes(), created.key.bytes());
-    let recovered = created
-        .keyring
-        .recover(&created.recovery)
-        .expect("recovered");
-    assert_eq!(recovered.bytes(), created.key.bytes());
-}
-
-#[test]
-fn a_wrong_passphrase_or_recovery_key_fails() {
-    let created = created();
-    assert_eq!(
-        created.keyring.unlock("correct horse battery!").map(|_| ()),
-        Err(CryptoError::WrongPassphrase)
-    );
-    let other = recovery::format(&DataKey::new([9; 32]));
-    assert_eq!(
-        created.keyring.recover(&other).map(|_| ()),
-        Err(CryptoError::WrongRecoveryKey)
-    );
-}
-
-#[test]
-fn short_passphrases_are_refused() {
-    assert_eq!(
-        Keyring::create("short", 1, &mut source()).map(|_| ()),
-        Err(CryptoError::WeakPassphrase(12))
+        created.keyring.verify(&DataKey::new([7; 32])),
+        Err(CryptoError::Forged)
     );
 }
 
@@ -138,7 +89,7 @@ fn the_keyring_round_trips_as_json() {
     let created = created();
     let json = serde_json::to_value(&created.keyring).expect("json");
     assert_eq!(json["updatedAt"], 1000);
-    assert!(json["passphrase"]["kdf"]["salt"].is_string());
+    assert_eq!(json["kid"], encode(&[9; 16]));
     let back: Keyring = serde_json::from_value(json).expect("parsed");
     assert_eq!(back, created.keyring);
 }
@@ -146,145 +97,12 @@ fn the_keyring_round_trips_as_json() {
 #[test]
 fn the_seal_catches_any_change() {
     let created = created();
-    created.keyring.verify(&created.key).expect("verifies");
-    let mut changed = created.keyring.clone();
-    changed.updated_at += 1;
-    assert_eq!(changed.verify(&created.key), Err(CryptoError::Forged));
-    let mut flipped = created.keyring.clone();
-    flipped.enabled = false;
-    flipped.passphrase = None;
-    flipped.recovery = None;
-    assert_eq!(flipped.verify(&created.key), Err(CryptoError::Forged));
-    assert_eq!(
-        created.keyring.verify(&DataKey::new([7; 32])),
-        Err(CryptoError::Forged)
-    );
-}
-
-#[test]
-fn changed_kdf_parameters_fail_to_unlock() {
-    let created = created();
-    let mut changed = created.keyring.clone();
-    if let Some(wrap) = changed.passphrase.as_mut() {
-        wrap.kdf.t = 9;
-    }
-    assert_eq!(
-        changed.unlock(PASSPHRASE).map(|_| ()),
-        Err(CryptoError::WrongPassphrase)
-    );
-}
-
-#[test]
-fn kdf_parameters_outside_the_range_are_refused() {
-    let mut params = KdfParams::generate(&mut source());
-    params.check().expect("defaults");
-    for (m, t, p) in [
-        (1024, 3, 1),
-        (1024 * 1024, 3, 1),
-        (65536, 0, 1),
-        (65536, 33, 1),
-        (65536, 3, 5),
-    ] {
-        params.m = m;
-        params.t = t;
-        params.p = p;
-        assert!(params.check().is_err(), "{m} {t} {p}");
-        assert!(params.derive(PASSPHRASE).is_err());
-    }
-    let mut other = KdfParams::generate(&mut source());
-    other.alg = "scrypt".to_owned();
-    assert!(other.check().is_err());
-    let mut salt = KdfParams::generate(&mut source());
-    salt.salt = "AAAA".to_owned();
-    assert!(salt.check().is_err());
-}
-
-#[test]
-fn the_kdf_is_deterministic_per_salt() {
-    let mut params = KdfParams::generate(&mut source());
-    params.m = kdf::MIN_MEMORY;
-    params.t = 1;
-    let one = params.derive(PASSPHRASE).expect("key");
-    assert_eq!(params.derive(PASSPHRASE).expect("key").bytes(), one.bytes());
-    assert_ne!(
-        params.derive("another passphrase").expect("key").bytes(),
-        one.bytes()
-    );
-    params.salt = crate::encoding::encode(&[0; 16]);
-    assert_ne!(params.derive(PASSPHRASE).expect("key").bytes(), one.bytes());
-}
-
-#[test]
-fn rewrap_changes_the_passphrase_and_keeps_the_key() {
-    let created = created();
-    let next = created
-        .keyring
-        .rewrap(&created.key, "a new long passphrase", 2000, &mut source())
-        .expect("rewrapped");
-    assert_eq!(next.kid, created.keyring.kid);
-    assert_eq!(next.recovery, created.keyring.recovery);
-    assert_eq!(next.updated_at, 2000);
-    assert!(next.unlock(PASSPHRASE).is_err());
-    let key = next.unlock("a new long passphrase").expect("unlocked");
-    assert_eq!(key.bytes(), created.key.bytes());
-    assert!(next.recover(&created.recovery).is_ok());
-    assert!(
-        created
-            .keyring
-            .rewrap(
-                &DataKey::new([1; 32]),
-                "a new long passphrase",
-                2000,
-                &mut source()
-            )
-            .is_err()
-    );
-}
-
-#[test]
-fn changes_are_later_than_the_keyring_even_with_a_clock_behind() {
-    let created = created();
-    let behind = created.keyring.updated_at - 500;
-    let rewrapped = created
-        .keyring
-        .rewrap(
-            &created.key,
-            "another long passphrase",
-            behind,
-            &mut source(),
-        )
-        .expect("rewrapped");
-    assert_eq!(rewrapped.updated_at, created.keyring.updated_at + 1);
-    rewrapped.verify(&created.key).expect("sealed");
-    let disabled = rewrapped
-        .disable(&created.key, behind, &mut source())
-        .expect("disabled");
-    assert_eq!(disabled.updated_at, rewrapped.updated_at + 1);
-    let later = created
-        .keyring
-        .disable(&created.key, 9000, &mut source())
-        .expect("disabled");
-    assert_eq!(later.updated_at, 9000);
-}
-
-#[test]
-fn disable_needs_the_key_and_drops_the_wraps() {
-    let created = created();
-    let off = created
-        .keyring
-        .disable(&created.key, 3000, &mut source())
-        .expect("disabled");
-    off.check().expect("well-formed");
-    assert!(!off.enabled);
-    assert!(off.passphrase.is_none() && off.recovery.is_none());
-    off.verify(&created.key).expect("sealed by the key");
-    assert!(off.unlock(PASSPHRASE).is_err());
-    assert!(
-        created
-            .keyring
-            .disable(&DataKey::new([1; 32]), 3000, &mut source())
-            .is_err()
-    );
+    let mut later = created.keyring.clone();
+    later.updated_at += 1;
+    assert_eq!(later.verify(&created.key), Err(CryptoError::Forged));
+    let mut other = created.keyring.clone();
+    other.kid = encode(&[8; 16]);
+    assert_eq!(other.verify(&created.key), Err(CryptoError::Forged));
 }
 
 #[test]
@@ -298,52 +116,11 @@ fn check_refuses_malformed_keyrings() {
     assert!(broken(|k| k.id = "other".to_owned()));
     assert!(broken(|k| k.v = 2));
     assert!(broken(|k| k.kid = "short".to_owned()));
-    assert!(broken(|k| k.recovery = None));
-    assert!(broken(|k| k.enabled = false));
     assert!(broken(|k| k.seal.tag = "AAAA".to_owned()));
-    let json = json!({ "id": "keyring", "v": 1, "enabled": false, "kid": "x", "extra": 1 });
+    assert!(Keyring::off(&created.key, "short", 1, &mut source()).is_err());
+    let mut json = serde_json::to_value(&created.keyring).expect("json");
+    json["enabled"] = json!(false);
     assert!(serde_json::from_value::<Keyring>(json).is_err());
-}
-
-// Recovery key
-
-#[test]
-fn recovery_keys_round_trip_and_forgive_typing() {
-    let key = DataKey::new([0xab; 32]);
-    let text = recovery::format(&key);
-    let groups: Vec<&str> = text.split('-').collect();
-    assert_eq!(groups.len(), 11);
-    assert!(groups[..10].iter().all(|group| group.len() == 5));
-    assert_eq!(recovery::parse(&text).expect("parsed").bytes(), key.bytes());
-    let typed = text
-        .to_lowercase()
-        .replace('-', " ")
-        .replace('0', "o")
-        .replace('1', "l");
-    assert_eq!(
-        recovery::parse(&typed).expect("parsed").bytes(),
-        key.bytes()
-    );
-}
-
-#[test]
-fn recovery_key_typos_are_caught_by_the_checksum() {
-    let text = recovery::format(&DataKey::new([0xab; 32]));
-    let mut chars: Vec<char> = text.chars().collect();
-    chars[3] = if chars[3] == 'A' { 'B' } else { 'A' };
-    let typo: String = chars.into_iter().collect();
-    assert_eq!(
-        recovery::parse(&typo).map(|_| ()),
-        Err(CryptoError::RecoveryTypo)
-    );
-    assert_eq!(
-        recovery::parse(&text[..text.len() - 6]).map(|_| ()),
-        Err(CryptoError::RecoveryTypo)
-    );
-    assert_eq!(
-        recovery::parse("not a key!").map(|_| ()),
-        Err(CryptoError::RecoveryTypo)
-    );
 }
 
 // Records
@@ -554,101 +331,4 @@ fn keys_export_and_import() {
     );
     assert!(DataKey::import("short").is_err());
     assert_eq!(format!("{key:?}"), "DataKey(..)");
-}
-
-mod vault {
-    use rsauth::vault::{
-        DataKey as VaultKey, Header, Keys, Kid, RecoveryKey, Secret, VaultError, unlock,
-    };
-
-    use super::*;
-    use crate::legacy::{KeyringScheme, slots};
-
-    const PASSPHRASE_SLOT: &str = "11111111-1111-4111-8111-111111111111";
-    const RECOVERY_SLOT: &str = "22222222-2222-4222-8222-222222222222";
-
-    /// A keyring moved into a vault the way a device does it: same key, same key id.
-    fn moved() -> (crate::Created, Header) {
-        let created = created();
-        let keyring = &created.keyring;
-        let slots = slots(
-            keyring,
-            PASSPHRASE_SLOT.to_owned(),
-            RECOVERY_SLOT.to_owned(),
-        )
-        .expect("slots");
-        let keys = Keys::new(
-            VaultKey::new(*created.key.bytes()),
-            Kid::parse(&keyring.kid).expect("kid"),
-        );
-        let header = keys.create(slots, 1).expect("vault").header();
-        (created, header)
-    }
-
-    #[test]
-    fn keyring_wraps_unlock_the_vault_with_the_old_secrets() {
-        let (created, header) = moved();
-        let schemes: [&dyn rsauth::vault::Legacy; 1] = [&KeyringScheme];
-        let keys = unlock(
-            &header,
-            PASSPHRASE_SLOT,
-            &Secret::Passphrase(PASSPHRASE),
-            None,
-            &schemes,
-        )
-        .expect("passphrase");
-        let expected = format!("{}.{}", created.keyring.kid, created.key.export());
-        assert_eq!(keys.export().as_str(), expected);
-        let recovery = RecoveryKey::parse(&created.recovery).expect("recovery key");
-        let keys = unlock(
-            &header,
-            RECOVERY_SLOT,
-            &Secret::RecoveryKey(&recovery),
-            None,
-            &schemes,
-        )
-        .expect("recovery");
-        assert_eq!(keys.export().as_str(), expected);
-    }
-
-    #[test]
-    fn wrong_secrets_and_mismatched_kinds_fail() {
-        let (_, header) = moved();
-        let schemes: [&dyn rsauth::vault::Legacy; 1] = [&KeyringScheme];
-        let wrong = unlock(
-            &header,
-            PASSPHRASE_SLOT,
-            &Secret::Passphrase("not the passphrase at all"),
-            None,
-            &schemes,
-        );
-        assert!(matches!(wrong, Err(VaultError::WrongSecret)));
-        let mismatched = unlock(
-            &header,
-            RECOVERY_SLOT,
-            &Secret::Passphrase(PASSPHRASE),
-            None,
-            &schemes,
-        );
-        assert!(matches!(mismatched, Err(VaultError::WrongSecret)));
-        // Without the handler, the scheme is unknown.
-        let unknown = unlock(
-            &header,
-            PASSPHRASE_SLOT,
-            &Secret::Passphrase(PASSPHRASE),
-            None,
-            &[],
-        );
-        assert!(matches!(unknown, Err(VaultError::UnknownScheme(_))));
-    }
-
-    #[test]
-    fn an_off_keyring_verifies_with_its_key() {
-        let created = created();
-        let off = Keyring::off(&created.key, &created.keyring.kid, 5, &mut source()).expect("off");
-        assert!(!off.enabled);
-        off.check().expect("shape");
-        off.verify(&created.key).expect("sealed");
-        assert!(off.verify(&DataKey::new([1; 32])).is_err());
-    }
 }

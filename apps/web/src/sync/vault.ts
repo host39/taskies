@@ -117,8 +117,6 @@ export class TaskiesVault implements Vault {
 
   async next(input: VaultInput): Promise<number> {
     const response = await this.send(input, `${VAULT}/next`, "GET");
-    // A server from before start epochs: new vaults start at 1 there.
-    if (response.status === 404) return 1;
     if (!response.ok) throw await failure(response);
     const json: unknown = await response.json().catch(() => undefined);
     const parsed = nextSchema.safeParse(json);

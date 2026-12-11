@@ -23,5 +23,5 @@ mod tests;
 
 pub use crate::call::{Output, call};
 pub use crate::error::ToolError;
-pub use crate::record::{Put, Record, encrypted};
+pub use crate::record::{Put, Record};
 pub use crate::specs::{Tool, tools};

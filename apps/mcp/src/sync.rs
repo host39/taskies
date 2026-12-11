@@ -36,9 +36,6 @@ pub async fn vault(server: &Server, token: &str) -> BridgeResult<Option<String>>
 
 /// Runs `call` on the cached records after pulling what is new, and pushes its writes. The
 /// caller checks the vault first: the cache's key decides whether writes are sealed.
-///
-/// A plain cache whose records say encryption is on (an enabled keyring of before the vault)
-/// is [`BridgeError::Locked`]: the tools must never write plaintext next to ciphertext.
 pub async fn run(
     server: &Server,
     token: &str,
@@ -48,9 +45,6 @@ pub async fn run(
     pull(server, token, cache).await?;
     let skipped = cache.take_skipped();
     let records = cache.records();
-    if cache.kid().is_none() && taskies_tools::encrypted(&records) {
-        return Err(BridgeError::Locked);
-    }
     let now = jiff::Timestamp::now().as_millisecond();
     let mut ids = || uuid::Uuid::new_v4().to_string();
     let result = taskies_tools::call(&records, &call.name, call.arguments.clone(), now, &mut ids);

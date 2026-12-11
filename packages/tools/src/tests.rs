@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::rpc::{self, Call, Outcome, Step};
-use crate::{Output, Put, Record, ToolError, call, encrypted, tools};
+use crate::{Output, Put, Record, ToolError, call, tools};
 
 fn now() -> i64 {
     "2026-12-04T10:00:00Z"
@@ -199,16 +199,6 @@ fn a_failed_call_writes_nothing() {
         )
         .expect_err("refused");
     assert_eq!(store.records, before);
-}
-
-#[test]
-fn encrypted_reads_the_keyring() {
-    let mut records = Store::new().records;
-    assert!(!encrypted(&records));
-    records.push(record("keyring", "keyring", json!({ "enabled": false })));
-    assert!(!encrypted(&records));
-    records.push(record("keyring", "keyring", json!({ "enabled": true })));
-    assert!(encrypted(&records));
 }
 
 fn request(id: i64, method: &str, params: Value) -> Value {

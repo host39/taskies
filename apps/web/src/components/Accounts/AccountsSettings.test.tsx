@@ -2,7 +2,7 @@
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { createProject } from "@taskies/wasm";
-import { createKeyring } from "@taskies/wasm/crypto";
+import { createVault } from "@taskies/wasm/crypto";
 import { UnlockDialog } from "@web/components/Accounts/Encryption";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
@@ -45,11 +45,11 @@ beforeAll(async () => {
   await loadTestCrypto();
   const other = new MemoryStore();
   lockedSpace = await Workspace.open(other);
-  const keyring = createKeyring("correct horse battery", 1).keyring;
+  const vault = createVault("correct horse battery", 1).vault;
   locked = await Sync.open(lockedSpace, other, {
     taskies: {
       run: async () => ({
-        state: { cursor: 3, keyring, keyringSeq: 3 },
+        state: { cursor: 3, vault: vault.kid, vaultEpoch: 1 },
         remote: {},
         meta: [],
         done: [],

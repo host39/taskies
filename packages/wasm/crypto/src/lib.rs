@@ -16,7 +16,7 @@ use js_sys::Error;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use taskies_crypto::{CryptoError, DataKey, Envelope, Keyring, blob, kdf};
+use taskies_crypto::{CryptoError, DataKey, Envelope, Keyring, blob};
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
 /// Randomness from the platform (`crypto.getRandomValues` in the browser).
@@ -27,10 +27,6 @@ fn system(bytes: &mut [u8]) {
 
 fn fail(error: CryptoError) -> JsValue {
     let name = match &error {
-        CryptoError::WrongPassphrase => "WrongPassphrase",
-        CryptoError::WrongRecoveryKey => "WrongRecoveryKey",
-        CryptoError::RecoveryTypo => "RecoveryTypo",
-        CryptoError::WeakPassphrase(_) => "WeakPassphrase",
         CryptoError::Damaged => "Damaged",
         CryptoError::OtherKey => "OtherKey",
         CryptoError::Forged => "Forged",
@@ -58,49 +54,10 @@ fn key(value: &str) -> Result<DataKey, JsValue> {
     DataKey::import(value).map_err(fail)
 }
 
-#[derive(Serialize)]
-struct Created {
-    keyring: Keyring,
-    key: String,
-    recovery: String,
-}
-
-/// Turns encryption on: `{ keyring, key, recovery }`, with the data key as base64url and the
-/// recovery key formatted for the user. Throws `WeakPassphrase` for short passphrases.
-#[wasm_bindgen(js_name = createKeyring)]
-pub fn create_keyring(passphrase: &str, now: f64) -> Result<JsValue, JsValue> {
-    let created = Keyring::create(passphrase, now as i64, &mut system).map_err(fail)?;
-    write(&Created {
-        key: created.key.export(),
-        recovery: created.recovery.to_string(),
-        keyring: created.keyring,
-    })
-}
-
 /// Checks a keyring's shape; throws `Invalid` with the reason.
 #[wasm_bindgen(js_name = checkKeyring)]
 pub fn check_keyring(keyring: JsValue) -> Result<(), JsValue> {
     read::<Keyring>(keyring)?.check().map_err(fail)
-}
-
-/// The data key, from the passphrase. Throws `WrongPassphrase` or `Forged`.
-#[wasm_bindgen(js_name = unlockKeyring)]
-pub fn unlock_keyring(keyring: JsValue, passphrase: &str) -> Result<String, JsValue> {
-    let keyring: Keyring = read(keyring)?;
-    keyring
-        .unlock(passphrase)
-        .map(|key| key.export())
-        .map_err(fail)
-}
-
-/// The data key, from the recovery key. Throws `RecoveryTypo`, `WrongRecoveryKey` or `Forged`.
-#[wasm_bindgen(js_name = recoverKeyring)]
-pub fn recover_keyring(keyring: JsValue, recovery: &str) -> Result<String, JsValue> {
-    let keyring: Keyring = read(keyring)?;
-    keyring
-        .recover(recovery)
-        .map(|key| key.export())
-        .map_err(fail)
 }
 
 /// True when the keyring's seal verifies with `key`.
@@ -108,31 +65,6 @@ pub fn recover_keyring(keyring: JsValue, recovery: &str) -> Result<String, JsVal
 pub fn verify_keyring(keyring: JsValue, data_key: &str) -> Result<bool, JsValue> {
     let keyring: Keyring = read(keyring)?;
     Ok(keyring.verify(&key(data_key)?).is_ok())
-}
-
-/// The keyring with the data key wrapped under a new passphrase.
-#[wasm_bindgen(js_name = rewrapKeyring)]
-pub fn rewrap_keyring(
-    keyring: JsValue,
-    data_key: &str,
-    passphrase: &str,
-    now: f64,
-) -> Result<JsValue, JsValue> {
-    let keyring: Keyring = read(keyring)?;
-    let next = keyring
-        .rewrap(&key(data_key)?, passphrase, now as i64, &mut system)
-        .map_err(fail)?;
-    write(&next)
-}
-
-/// The keyring turned off, sealed with the data key.
-#[wasm_bindgen(js_name = disableKeyring)]
-pub fn disable_keyring(keyring: JsValue, data_key: &str, now: f64) -> Result<JsValue, JsValue> {
-    let keyring: Keyring = read(keyring)?;
-    let next = keyring
-        .disable(&key(data_key)?, now as i64, &mut system)
-        .map_err(fail)?;
-    write(&next)
 }
 
 /// True when a record's data is an envelope (has an `e2ee` field).
@@ -200,8 +132,12 @@ pub fn open_file(data_key: &str, kid: &str, id: &str, bytes: &[u8]) -> Result<Ve
     blob::open(&key(data_key)?, kid, id, bytes).map_err(fail)
 }
 
+/// The shortest passphrase of a vault slot, in characters: rsauth's minimum, which its client
+/// library refuses below with `WeakPassphrase`.
+const MIN_PASSPHRASE: usize = 12;
+
 /// The shortest passphrase, in characters.
 #[wasm_bindgen(js_name = passphraseMin)]
 pub fn passphrase_min() -> usize {
-    kdf::MIN_PASSPHRASE
+    MIN_PASSPHRASE
 }

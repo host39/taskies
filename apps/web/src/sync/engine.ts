@@ -16,7 +16,6 @@ import {
   changeVault,
   checkVault,
   createVault,
-  disableKeyring,
   disableVault,
   evaluationOptions,
   isRpId,
@@ -25,11 +24,8 @@ import {
   loadCrypto,
   type NewVault,
   readCreated,
-  recoverKeyring,
-  rewrapKeyring,
   securityKeyOptions,
   type Unlocked,
-  unlockKeyring,
   unlockOptions,
   unlockPassphrase,
   unlockRecovery,
@@ -112,7 +108,7 @@ export function keyId(account: string): string {
   return `e2ee:${account}`;
 }
 
-/** The status of an account whose keyring needs a key this device lacks. */
+/** The status of an account whose vault needs a key this device lacks. */
 const LOCKED: AccountStatus = {
   status: "locked",
   message: "Locked: enter your encryption passphrase.",
@@ -127,8 +123,7 @@ export type Prepared = { vault: NewVault; keys: VaultKeys; recovery: string };
 const REAUTH = "Sign in to this account again to turn on encryption.";
 const CONFLICT = "Another device changed this account's encryption keys. Try again.";
 const LAST_SLOT = "The last way to unlock cannot be removed.";
-const NO_VAULT =
-  "This account's keys are not in its key vault yet. Sign in to this account again, then sync.";
+const NO_VAULT = "End-to-end encryption is off.";
 const MOVED = "This account's encryption keys changed on the server. Try again.";
 const NO_PRF = "This key can't unlock encryption. Try another key or a passkey.";
 
@@ -143,15 +138,11 @@ function keyProblem(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
-/** The state without the vault's fields, once the vault is gone. */
+/** The state without the vault, once it is gone; the epoch stays, as the next vault starts above it. */
 function vaultless(state: TaskiesState): TaskiesState {
   const next: TaskiesState = { ...state };
   delete next.vault;
-  delete next.vaultEpoch;
-  delete next.drop;
   delete next.off;
-  if (next.keyringBase !== undefined) next.keyringSeq = next.keyringBase;
-  delete next.keyringBase;
   return next;
 }
 
@@ -841,8 +832,8 @@ export class Sync {
   }
 
   /**
-   * Reads the account's vault again. `undefined` means none: the keyring rules apply. A vault
-   * this device saw that is gone now is first checked by a sync, then reported.
+   * Reads the account's vault again. `undefined` means none: encryption is off. A vault this
+   * device saw that is gone now is first checked by a sync, then reported.
    */
   private async readVault(account: Account): Promise<VaultHeader | undefined> {
     const { client, input } = this.vaultClient(account);
@@ -851,7 +842,7 @@ export class Sync {
     if (header && key && key.kid === header.kid) {
       // The same checks as a sync: the seal, and no epoch below the highest one stored.
       await loadCrypto();
-      checkVault(header, key, seenEpoch(account, header) ?? 0);
+      checkVault(header, key, seenEpoch(account) ?? 0);
     }
     this.remember(account.id, header);
     // A new snapshot, so the settings page shows the slots as they are now.
@@ -882,7 +873,7 @@ export class Sync {
     edit: VaultEdit
   ): Promise<{ header: VaultHeader; recovery?: string }> {
     const { client, input } = this.vaultClient(account);
-    const edited = changeVault(header, keys, edit, seenEpoch(account, header));
+    const edited = changeVault(header, keys, edit, seenEpoch(account));
     let stored: VaultHeader;
     try {
       stored = await client.change(input, edited.change);
@@ -915,23 +906,13 @@ export class Sync {
     await client.used(input, slot).catch(() => undefined);
   }
 
-  /**
-   * The state after a change of the vault's secrets: its key id and new epoch, and the keyring
-   * record to delete if there is one, since its wraps no longer match them.
-   */
+  /** The state after a change of the vault's secrets: its key id and new epoch. */
   private changed(state: TaskiesState, header: VaultHeader): TaskiesState {
-    const next: TaskiesState = {
-      ...state,
-      vault: header.kid,
-      vaultEpoch: header.epoch,
-      drop: true,
-    };
-    delete next.pending;
-    return next;
+    return { ...state, vault: header.kid, vaultEpoch: header.epoch };
   }
 
   /** Stores a new state and key, then syncs, which pushes what the state says is pending. */
-  private async saveKeyring(
+  private async saveKeys(
     account: Account,
     state: TaskiesState,
     key: DataKey | undefined
@@ -981,7 +962,9 @@ export class Sync {
     }
     await loadCrypto();
     const { client, input } = this.vaultClient(account);
-    return createVault(passphrase, await client.next(input));
+    // Epochs rise for the life of the account: above the server's start and every one seen here.
+    const seen = readState(account.state).vaultEpoch ?? 0;
+    return createVault(passphrase, Math.max(await client.next(input), seen + 1));
   }
 
   /**
@@ -1009,7 +992,7 @@ export class Sync {
     this.remember(id, header);
     const current = this.taskies(id);
     const state = readState(current.state);
-    await this.saveKeyring(
+    await this.saveKeys(
       current,
       { ...state, vault: header.kid, vaultEpoch: header.epoch, rewrite: true },
       prepared.keys
@@ -1017,40 +1000,29 @@ export class Sync {
   }
 
   /**
-   * Turns encryption off: removes the vault, pushes a keyring sealed with the key that says so
-   * (or, without a vault, turns the keyring off), and rewrites every record and file in
-   * plaintext. The key stays cached to read records that were missed.
+   * Turns encryption off: removes the vault, pushes a keyring sealed with the key that says so,
+   * and rewrites every record and file in plaintext. The key stays cached to read records that
+   * were missed.
    */
   async disableEncryption(id: string): Promise<void> {
     await this.idle(id);
     const { account, state, key } = this.unlocked(id);
     await loadCrypto();
-    const header = await this.readVault(account);
-    const keyring = state.keyring;
-    const now = Math.max(this.now(), (keyring?.updatedAt ?? 0) + 1);
-    if (header) {
-      const { client, input } = this.vaultClient(account);
-      const off = keyringOff(key, now);
-      // Kept before the vault goes, so a lost answer still ends as "off" on the next sync.
-      const kept = await this.keep(account, { ...state, off }, undefined);
-      try {
-        await client.disable(input, disableVault(header, key, seenEpoch(account, header)));
-      } catch (error) {
-        throw await this.vaultProblem(kept, error);
-      }
-      this.remember(id, undefined);
-      await this.saveKeyring(
-        kept,
-        { ...vaultless(state), keyring: off, pending: true, rewrite: true },
-        undefined
-      );
-      return;
+    const header = await this.ownVault(account);
+    const { client, input } = this.vaultClient(account);
+    // Later than the keyring on the server, so it wins over an older "off".
+    const off = keyringOff(key, Math.max(this.now(), (state.keyring?.updatedAt ?? 0) + 1));
+    // Kept before the vault goes, so a lost answer still ends as "off" on the next sync.
+    const kept = await this.keep(account, { ...state, off }, undefined);
+    try {
+      await client.disable(input, disableVault(header, key, seenEpoch(account)));
+    } catch (error) {
+      throw await this.vaultProblem(kept, error);
     }
-    if (!keyring?.enabled) throw new Error("End-to-end encryption is off.");
-    const off = disableKeyring(keyring, key.key, this.now());
-    await this.saveKeyring(
-      account,
-      { ...state, keyring: off, pending: true, rewrite: true },
+    this.remember(id, undefined);
+    await this.saveKeys(
+      kept,
+      { ...vaultless(state), keyring: off, pending: true, rewrite: true },
       undefined
     );
   }
@@ -1060,50 +1032,29 @@ export class Sync {
     await this.idle(id);
     const { account, state, key } = this.unlocked(id);
     await loadCrypto();
-    const header = await this.readVault(account);
-    if (header) {
-      const result = await this.changeKeys(account, header, key, { passphrase });
-      await this.saveKeyring(account, this.changed(state, result.header), undefined);
-      return;
-    }
-    if (!state.keyring?.enabled) throw new Error("End-to-end encryption is off.");
-    const keyring = rewrapKeyring(state.keyring, key.key, passphrase, this.now());
-    await this.saveKeyring(account, { ...state, keyring, pending: true }, undefined);
+    const header = await this.ownVault(account);
+    const result = await this.changeKeys(account, header, key, { passphrase });
+    await this.saveKeys(account, this.changed(state, result.header), undefined);
   }
 
-  /**
-   * Unlocks the account on this device with its passphrase, then syncs. A legacy slot (moved
-   * from the keyring) is replaced by a current one of the same passphrase on the way.
-   */
+  /** Unlocks the account on this device with its passphrase, then syncs. */
   async unlock(id: string, passphrase: string): Promise<void> {
     await this.idle(id);
     const account = this.taskies(id);
     const state = readState(account.state);
     await loadCrypto();
-    const header = await this.readVault(account);
-    if (!header) {
-      if (!state.keyring?.enabled) throw new Error("End-to-end encryption is off.");
-      const key = unlockKeyring(state.keyring, passphrase);
-      await this.saveKeyring(account, state, { kid: state.keyring.kid, key });
-      return;
-    }
+    const header = await this.ownVault(account);
     let opened: Unlocked;
     try {
-      opened = unlockPassphrase(header, passphrase, seenEpoch(account, header));
+      opened = unlockPassphrase(header, passphrase, seenEpoch(account));
     } catch (error) {
       if (isVaultError(error, "WrongSecret")) {
         throw new Error("The encryption passphrase is wrong.");
       }
       throw error;
     }
-    let current = header;
-    if (opened.legacy) current = await this.rewrap(account, header, opened.keys, { passphrase });
     await this.markUsed(account, opened.slot);
-    await this.saveKeyring(
-      account,
-      { ...state, vault: current.kid, vaultEpoch: current.epoch },
-      opened.keys
-    );
+    await this.saveKeys(account, this.changed(state, header), opened.keys);
   }
 
   /**
@@ -1115,21 +1066,16 @@ export class Sync {
     const account = this.taskies(id);
     const state = readState(account.state);
     await loadCrypto();
-    const header = await this.readVault(account);
-    if (!header) throw new Error("Unlock with the passphrase: this account has no key vault yet.");
+    const header = await this.ownVault(account);
     let opened: Unlocked;
     try {
       const asserted = await getKey(unlockOptions(header, rpId()));
-      opened = unlockSecurityKey(header, asserted, seenEpoch(account, header));
+      opened = unlockSecurityKey(header, asserted, seenEpoch(account));
     } catch (error) {
       throw keyProblem(error);
     }
     await this.markUsed(account, opened.slot);
-    await this.saveKeyring(
-      account,
-      { ...state, vault: header.kid, vaultEpoch: header.epoch },
-      opened.keys
-    );
+    await this.saveKeys(account, this.changed(state, header), opened.keys);
   }
 
   /**
@@ -1173,28 +1119,7 @@ export class Sync {
       }
       throw keyProblem(error);
     }
-    await this.saveKeyring(account, this.changed(state, result.header), undefined);
-  }
-
-  /**
-   * Replaces a legacy slot with a current one of the same secret, so the keyring still matches.
-   * A failure keeps the legacy slot, which still unlocks, until the next unlock.
-   */
-  private async rewrap(
-    account: Account,
-    header: VaultHeader,
-    keys: DataKey,
-    edit: VaultEdit
-  ): Promise<VaultHeader> {
-    try {
-      return (await this.changeKeys(account, header, keys, edit)).header;
-    } catch (error) {
-      log("warn", "web.sync.vault.rewrap-failed", {
-        account: account.id,
-        error: error instanceof Error ? error.name : undefined,
-      });
-      return header;
-    }
+    await this.saveKeys(account, this.changed(state, result.header), undefined);
   }
 
   /** Unlocks with a recovery key and sets a new passphrase. */
@@ -1203,31 +1128,17 @@ export class Sync {
     const account = this.taskies(id);
     const state = readState(account.state);
     await loadCrypto();
-    const header = await this.readVault(account);
-    if (!header) {
-      if (!state.keyring?.enabled) throw new Error("End-to-end encryption is off.");
-      const key = recoverKeyring(state.keyring, recovery);
-      const keyring = rewrapKeyring(state.keyring, key, passphrase, this.now());
-      await this.saveKeyring(
-        account,
-        { ...state, keyring, pending: true },
-        { kid: keyring.kid, key }
-      );
-      return;
-    }
+    const header = await this.ownVault(account);
     let opened: Unlocked;
     try {
-      opened = unlockRecovery(header, recovery, seenEpoch(account, header));
+      opened = unlockRecovery(header, recovery, seenEpoch(account));
     } catch (error) {
       if (isVaultError(error, "WrongSecret")) throw new Error("The recovery key is wrong.");
       throw error;
     }
-    const edit: VaultEdit = opened.legacy
-      ? { passphrase, rewrapRecovery: { slot: opened.slot, recovery } }
-      : { passphrase };
-    const result = await this.changeKeys(account, header, opened.keys, edit);
+    const result = await this.changeKeys(account, header, opened.keys, { passphrase });
     await this.markUsed(account, opened.slot);
-    await this.saveKeyring(account, this.changed(state, result.header), opened.keys);
+    await this.saveKeys(account, this.changed(state, result.header), opened.keys);
   }
 
   /**
@@ -1244,7 +1155,7 @@ export class Sync {
       remove: replace,
     });
     if (!result.recovery) throw new Error("No recovery key was made. Try again.");
-    await this.saveKeyring(account, this.changed(state, result.header), undefined);
+    await this.saveKeys(account, this.changed(state, result.header), undefined);
     return result.recovery;
   }
 
@@ -1256,7 +1167,7 @@ export class Sync {
     const header = await this.ownVault(account);
     if (header.slots.length <= 1) throw new Error(LAST_SLOT);
     const result = await this.changeKeys(account, header, key, { remove: [slot] });
-    await this.saveKeyring(account, this.changed(state, result.header), undefined);
+    await this.saveKeys(account, this.changed(state, result.header), undefined);
   }
 
   private replaceAccount(account: Account): void {
@@ -1280,10 +1191,10 @@ export class Sync {
 }
 
 /**
- * The highest epoch this device stored of `header`'s vault, or `null` for a vault it never saw
- * (another key: epochs start over), so an older copy of a known vault is refused as a rollback.
+ * The highest vault epoch this device stored for the account, or `null` when it never saw one.
+ * Epochs rise for the life of the account, across vaults of new keys, so an older copy of any
+ * vault is refused as a rollback.
  */
-function seenEpoch(account: Account, header: VaultHeader): number | null {
-  const state = readState(account.state);
-  return state.vault === header.kid ? (state.vaultEpoch ?? 0) : null;
+function seenEpoch(account: Account): number | null {
+  return readState(account.state).vaultEpoch ?? null;
 }

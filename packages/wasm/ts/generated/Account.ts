@@ -5,8 +5,8 @@ import type { AccountKind } from "./AccountKind";
  * A sync backend the user connected on this device. Accounts never leave the device: they
  * are not synced and backups leave them out. Credentials live apart, in the secret store.
  *
- * End-to-end encryption (`docs/e2ee.md`) lives in a Taskies account's `state` (its keyring),
- * with the cached key in the secret store. It is mutually exclusive with CalDAV, whose other
+ * End-to-end encryption (`docs/e2ee.md`) lives in a Taskies account's `state` (its key vault's
+ * key id and epoch), with the cached key in the secret store. It is mutually exclusive with CalDAV, whose other
  * clients could not decrypt the data.
  */
 export type Account = { id: string, kind: AccountKind, 
