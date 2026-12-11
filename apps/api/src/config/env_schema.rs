@@ -152,11 +152,14 @@ impl AppConfig {
         if port == 0 {
             parser.reject("PORT");
         }
-        // The sample's OPAQUE server setup is public: refuse it outside local development.
-        if matches!(environment, Environment::Staging | Environment::Production)
-            && parser.optional("AUTH_OPAQUE_SETUP").as_deref() == Some(SAMPLE_OPAQUE_SETUP)
-        {
-            parser.reject("AUTH_OPAQUE_SETUP");
+        // The sample's OPAQUE server setup is public: refuse it outside local development, also as
+        // the setup a rotation keeps answering (rsauth ADR-017).
+        if matches!(environment, Environment::Staging | Environment::Production) {
+            for name in ["AUTH_OPAQUE_SETUP", "AUTH_OPAQUE_SETUP_PREVIOUS"] {
+                if parser.optional(name).as_deref() == Some(SAMPLE_OPAQUE_SETUP) {
+                    parser.reject(name);
+                }
+            }
         }
         if quota_mb == 0 || quota_mb > u64::MAX / MIB {
             parser.reject("ATTACHMENTS_QUOTA_MB");
@@ -543,6 +546,21 @@ mod tests {
         AppConfig::parse(&env(&[
             ("ENVIRONMENT", "local"),
             ("AUTH_OPAQUE_SETUP", SAMPLE_OPAQUE_SETUP),
+        ]))
+        .expect("local may use it");
+    }
+
+    #[test]
+    fn production_refuses_the_sample_as_the_previous_opaque_setup() {
+        let error = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "staging"),
+            ("AUTH_OPAQUE_SETUP_PREVIOUS", SAMPLE_OPAQUE_SETUP),
+        ]))
+        .expect_err("sample setup");
+        assert_eq!(error.fields, vec!["AUTH_OPAQUE_SETUP_PREVIOUS"]);
+        AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("AUTH_OPAQUE_SETUP_PREVIOUS", SAMPLE_OPAQUE_SETUP),
         ]))
         .expect("local may use it");
     }

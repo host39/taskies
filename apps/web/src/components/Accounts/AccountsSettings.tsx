@@ -17,7 +17,7 @@ import {
   Prefs,
 } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
-import { signOut } from "@web/sync/auth";
+import { signOut, wipe } from "@web/sync/auth";
 import { STATUS_LABEL, useProjectAccounts, useSync, useSyncState } from "@web/sync/hooks";
 import { autoUnlock } from "@web/sync/signin";
 import type { AccountStatus } from "@web/sync/types";
@@ -198,13 +198,13 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
                 url={account.url}
                 intent={{ kind: "again", account: account.id }}
                 onCancel={() => setMode(null)}
-                onToken={async (token, exportKey) => {
+                onToken={async (token, keys) => {
                   setMode(null);
                   try {
                     await sync?.setSecret(account.id, token);
-                    if (sync && exportKey) await autoUnlock(sync, account.id, exportKey);
+                    if (sync && keys) await autoUnlock(sync, account.id, keys);
                   } finally {
-                    exportKey?.fill(0);
+                    if (keys) wipe(keys);
                   }
                 }}
               />

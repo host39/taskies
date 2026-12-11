@@ -113,6 +113,7 @@ Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Con
 | --- | --- | --- |
 | `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email`, `passkey` (for example `password,oidc,email`). `passkey` needs `AUTH_MFA=true` and `AUTH_MFA_WEBAUTHN=true` ([Passkey Sign-In](#passkey-sign-in)). The web app shows the ones `GET /api/auth/setup` reports |
 | `AUTH_OPAQUE_SETUP` | required while `password` is in `AUTH_METHODS` | The OPAQUE server setup of password sign-in (128 bytes, base64url; see [Passwords](#passwords)). Without it the API does not start. A long-lived secret: the same on every instance, from the secret store, and backed up |
+| `AUTH_OPAQUE_SETUP_PREVIOUS` | unset | The setup `AUTH_OPAQUE_SETUP` replaced, while a rotation moves records off it ([Rotate the Setup](#rotate-the-setup)). The API does not start when it is unreadable, equals the current setup, or is set without `password` in `AUTH_METHODS`; staging and production refuse the sample's value. A secret like the current setup |
 | `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment token from an administrator (an invited or reset account) stays valid, 1 to 720 hours |
 | `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (an administrator approves each, see [Signup Approval](#signup-approval)) or `open`. The local sample sets `open` |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup (`rsauth.setup.token-issued`) | Token that makes the first account the administrator (16 or more characters). Set it when several instances run |
@@ -142,7 +143,18 @@ Generate `AUTH_OPAQUE_SETUP` once per deployment with rsauth's example, from a c
 cargo run -p rsauth --example opaque-setup
 ```
 
-(`rsauth::opaque::generate_setup()` makes the same.) Keep it in the secret store and give every instance the same value. Every password record depends on it: replacing or losing it makes every password fail, and those accounts must be enrolled again. The local sample carries a fixed value for development only.
+(`rsauth::opaque::generate_setup()` makes the same.) Keep it in the secret store and give every instance the same value. Every password record depends on it: losing it, or replacing it outright, makes every password fail, and those accounts must be enrolled again; to replace it, [rotate](#rotate-the-setup). The local sample carries a fixed value for development only; staging and production refuse it, also as `AUTH_OPAQUE_SETUP_PREVIOUS`.
+
+#### Rotate the Setup
+
+The setup can be replaced without locking anyone out (rsauth ADR-017): the previous setup keeps answering the records made under it, and each client moves its record to the new setup right after its next password sign-in (the web app, the desktop and phone apps, and `taskies-mcp login` do this on their own; see [sync.md](./sync.md#authentication)).
+
+1. Generate a new setup with the command above.
+2. On every instance at once, move the current value of `AUTH_OPAQUE_SETUP` to `AUTH_OPAQUE_SETUP_PREVIOUS`, set the new one as `AUTH_OPAQUE_SETUP`, and restart.
+3. Watch `GET /api/admin/opaque/records` (an administrator's session, and a recent step-up while two-factor authentication is on): `previous` counts the records still under the previous setup and falls as people sign in.
+4. Remove `AUTH_OPAQUE_SETUP_PREVIOUS` once `previous` reaches `0`, or when the remaining accounts may recover their passwords: their records then get the fake answer (logged as `rsauth.opaque.setup-changed`), and they need a recovery by email or an administrator's enrollment.
+
+A rekey gives the password a new export key, so the app wraps the vault's password slot again in the same step ([e2ee.md](./e2ee.md#password-slot)). After a suspected leak of the setup keep step 3 short: until a record moves, whoever holds the old setup and the record table can still guess its password offline.
 
 ### Two-Factor Authentication
 

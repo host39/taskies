@@ -5,7 +5,7 @@ use std::io::{BufRead, Write};
 
 use hyper::Method;
 use rsauth::base64url::{decode, encode};
-use rsauth::opaque::{ClientError, Login as Opaque};
+use rsauth::opaque::{ClientError, Login as Opaque, Registration};
 use rsauth::vault::Header;
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -85,7 +85,9 @@ pub async fn login(store: &Store, name: &str, options: Login) -> BridgeResult<()
 
 /// Signs in with a password over OPAQUE (rsauth ADR-011) and returns the session token. The
 /// password never leaves this device: the server gets a blinded request and then a proof, and
-/// the export key the client derives is dropped (and zeroed) here, never sent or kept.
+/// the export key the client derives is dropped (and zeroed) here, never sent or kept. When the
+/// account's record is still under the server's previous setup, the finish carries a rekey grant
+/// and the same password is registered again under the current one right away ([`rekey`]).
 pub async fn sign_in(
     server: &Server,
     username: &str,
@@ -137,10 +139,63 @@ pub async fn sign_in(
             other => other,
         });
     }
-    answer.body["data"]["token"]
+    let token = answer.body["data"]["token"]
         .as_str()
         .map(|token| Zeroizing::new(token.to_owned()))
-        .ok_or_else(|| BridgeError::Internal("the sign-in answer has no token".into()))
+        .ok_or_else(|| BridgeError::Internal("the sign-in answer has no token".into()))?;
+    if let Some(grant) = answer.body["data"]["rekey"].as_str() {
+        // The sign-in stands either way: a failed move is tried again at the next sign-in.
+        if let Err(error) = rekey(server, &token, grant, password).await {
+            tracing::warn!(error = %error, "mcp.opaque.rekey-failed");
+        }
+    }
+    Ok(token)
+}
+
+/// Moves the account's password record to the server's current OPAQUE setup after a sign-in
+/// under the previous one (rsauth ADR-017): registers the same password again with the sign-in's
+/// session and its rekey `grant`, in two round trips. The new export key is dropped (and zeroed):
+/// this client keeps no vault password slot.
+pub async fn rekey(server: &Server, token: &str, grant: &str, password: &str) -> BridgeResult<()> {
+    let (registration, request) = Registration::start(password).map_err(client)?;
+    let body = json!({ "rekey": grant, "registrationRequest": encode(&request) });
+    let started = server
+        .send(
+            Method::POST,
+            "api/auth/opaque/rekey/start",
+            Some(token),
+            Some(&body),
+        )
+        .await?;
+    if !started.ok() {
+        return Err(started.error());
+    }
+    let data = &started.body["data"];
+    let (Some(state), Some(response)) = (
+        data["registration"].as_str(),
+        data["registrationResponse"].as_str().and_then(decode),
+    ) else {
+        return Err(BridgeError::Refused(
+            "the rekey answer is not an OPAQUE registration response".into(),
+        ));
+    };
+    let upload = registration
+        .finish(password, &response)
+        .map_err(client)?
+        .upload;
+    let body = json!({ "registration": state, "registrationRecord": encode(&upload) });
+    let finished = server
+        .send(
+            Method::POST,
+            "api/auth/opaque/rekey/finish",
+            Some(token),
+            Some(&body),
+        )
+        .await?;
+    if !finished.ok() {
+        return Err(finished.error());
+    }
+    Ok(())
 }
 
 fn wrong() -> BridgeError {

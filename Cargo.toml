@@ -36,7 +36,7 @@ taskies-tools = { path = "packages/tools" }
 
 # Authentication (https://github.com/host39/rsauth): pinned to a commit until the first release
 # tag. Each member enables only the features it uses.
-rsauth = { git = "https://github.com/host39/rsauth", rev = "2e487c5be6856dba31d48269e92a98849e3ef2b4", default-features = false }
+rsauth = { git = "https://github.com/host39/rsauth", rev = "2ae5db50eb2186558d7649150223aec624b26aa7", default-features = false }
 
 # External crates
 age = { version = "0.13.0", default-features = false }

@@ -11,7 +11,7 @@ import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import { isWindows } from "@web/native";
-import { passwordKey, setupStatus } from "@web/sync/auth";
+import { latest, passwordKey, setupStatus } from "@web/sync/auth";
 import { type Prepared, STALE_PASSWORD } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { keyPath, keySupport, knownSupport, rpId } from "@web/sync/webauthn";
@@ -543,7 +543,7 @@ function PasswordDialog({
     if (!sync || !token) return setProblem("Sign in to this account first.");
     setBusy(true);
     try {
-      await sync.addPassword(account.id, await passwordKey(account.url, token, value));
+      await sync.addPassword(account.id, latest(await passwordKey(account.url, token, value)));
       reset();
     } catch (error) {
       setProblem(message(error));
@@ -1070,8 +1070,10 @@ export function UnlockDialog({
   const withPassword = async () => {
     const token = sync?.secret(account.id);
     if (!sync || !token) return;
-    const exportKey = await passwordKey(account.url, token, secret);
-    const result = await sync.unlockPassword(account.id, exportKey);
+    const keys = await passwordKey(account.url, token, secret);
+    const result = keys.next
+      ? await sync.rekeyPassword(account.id, keys.exportKey, keys.next)
+      : await sync.unlockPassword(account.id, keys.exportKey);
     if (result === "stale") throw new Error(STALE_PASSWORD);
     if (result === "none" && !sync.encryption(account.id).unlocked) {
       throw new Error("Your sign-in password does not unlock this account.");

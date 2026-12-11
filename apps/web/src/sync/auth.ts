@@ -6,7 +6,9 @@
 // authentication; the request a pending account sends to the administrators and their decision
 // (rsauth ADR-014); password recovery by email (ADR-013); and password changes. Every OPAQUE finish
 // also gives the export key (rsauth ADR-016) that unlocks the vault's password slot: it is
-// returned to the caller, held in memory only, and zeroed once used. The schemas mirror the parts of
+// returned to the caller, held in memory only, and zeroed once used. A password sign-in under the
+// server's previous OPAQUE setup moves the record to the current one right away (the rekey of
+// rsauth ADR-017), in the same worker, which still holds the password. The schemas mirror the parts of
 // `@rsauth/contracts` (rsauth `docs/integration.md`, section 10) the app reads; the package
 // itself is not a dependency yet, so these are kept to what is used and lenient about fields a
 // newer server may add.
@@ -34,8 +36,18 @@ const providerSchema = z.object({
   clientId: z.string(),
 });
 
+/**
+ * A session. After a password sign-in whose record is still under the server's previous OPAQUE
+ * setup, `rekey` is the grant to register the password again under the current one (rsauth
+ * ADR-017): single use, never logged or stored.
+ */
 const signInSchema = z.object({
-  data: z.object({ token: z.string().min(1), expiresAt: z.string(), user: userSchema }),
+  data: z.object({
+    token: z.string().min(1),
+    expiresAt: z.string(),
+    user: userSchema,
+    rekey: z.string().min(1).optional(),
+  }),
 });
 
 /** Second factors this app offers; kinds a newer server adds are skipped. */
@@ -58,6 +70,8 @@ const stepSchema = z.object({
         values.filter((value): value is Factor => FACTORS.includes(value as Factor))
       ),
     expiresAt: z.string(),
+    /** The rekey grant of a password sign-in, usable once the step finished (rsauth ADR-017). */
+    rekey: z.string().min(1).optional(),
   }),
 });
 
@@ -172,10 +186,26 @@ export type Assertion = {
   clientExtensionResults: Record<string, never>;
 };
 /**
- * A password sign-in or sign-up, with the export key of its OPAQUE finish (rsauth ADR-016), which
- * unlocks the vault's password slot. Keep the export key in memory, and zero it once used.
+ * The export keys of a password sign-in (rsauth ADR-016): `exportKey` of the sign-in, and `next`
+ * of the record a rekey just registered under the server's current OPAQUE setup (rsauth ADR-017),
+ * which replaces it: the vault's password slot opens with `exportKey` and is wrapped again with
+ * `next`. Keep both in memory only, and zero both once used ({@link wipe}).
  */
-export type Signed<T> = { outcome: T; exportKey: Uint8Array };
+export type ExportKeys = { exportKey: Uint8Array; next?: Uint8Array };
+
+/**
+ * The rekey of a password sign-in that waits for its second step (rsauth ADR-017): the sign-in's
+ * worker still holds the password. `run` registers it again with the step's session and returns
+ * the new export key, or `undefined` when the move failed (logged; the next sign-in tries again).
+ * `drop` gives it up. Either ends the worker, and so does the step's expiry.
+ */
+export type Rekey = { run(token: string): Promise<Uint8Array | undefined>; drop(): void };
+
+/**
+ * A password sign-in or sign-up, with the export keys of its OPAQUE finish (see
+ * {@link ExportKeys}). A sign-in that waits for its second step may carry a pending `rekey`.
+ */
+export type Signed<T> = ExportKeys & { outcome: T; rekey?: Rekey };
 export type Provider = z.output<typeof providerSchema>;
 export type Review = z.output<typeof reviewSchema>["data"];
 export type Decision = z.output<typeof decisionSchema>["data"];
@@ -330,11 +360,96 @@ async function finished<T>(exportKey: Uint8Array, send: () => Promise<T>): Promi
   }
 }
 
+/** Zeroes the export keys of a sign-in. */
+export function wipe(keys: ExportKeys): void {
+  keys.exportKey.fill(0);
+  keys.next?.fill(0);
+}
+
+/**
+ * The export key of the account's current password record: `next` after a rekey, with the
+ * sign-in's zeroed, otherwise the sign-in's.
+ */
+export function latest(keys: ExportKeys): Uint8Array {
+  if (!keys.next) return keys.exportKey;
+  keys.exportKey.fill(0);
+  return keys.next;
+}
+
+/**
+ * Registers the password the sign-in's worker still holds again under the server's current
+ * OPAQUE setup, with the rekey `grant` of the sign-in and its session `token` (rsauth ADR-017):
+ * two round trips, the password never leaves the device. Returns the new record's export key, or
+ * `undefined` when the move failed: the sign-in stands, the failure is logged (never the grant,
+ * the token, or a key), and the next sign-in tries again. Ends the worker.
+ */
+async function move(
+  url: string,
+  flow: OpaqueFlow,
+  grant: string,
+  token: string,
+  fetcher?: Fetch
+): Promise<Uint8Array | undefined> {
+  try {
+    const registration = await flow.again();
+    const body = { rekey: grant, registrationRequest: registration.request };
+    const started = await first(registration, async () => {
+      const options = { method: "POST", body, token, fetcher };
+      return (await call(registerStartSchema, url, apiRoutes.opaqueRekeyStart, options)).data;
+    });
+    const { message, exportKey } = await registration.finish(started.registrationResponse);
+    const finish = { registration: started.registration, registrationRecord: message };
+    await finished(exportKey, async () => {
+      const options = { method: "POST", body: finish, token, fetcher };
+      await call(z.unknown(), url, apiRoutes.opaqueRekeyFinish, options);
+    });
+    return exportKey;
+  } catch (caught) {
+    log("warn", "web.auth.rekey.failed", {
+      error: caught instanceof Error ? caught.name : "unknown",
+      status: caught instanceof AuthError ? caught.status : undefined,
+      code: caught instanceof AuthError ? caught.code : undefined,
+    });
+    return undefined;
+  } finally {
+    flow.close();
+  }
+}
+
+/**
+ * The rekey of a sign-in that waits for its second step: it runs with the step's session, once,
+ * and the worker that holds the password ends at the latest when the step expires.
+ */
+function pending(url: string, flow: OpaqueFlow, step: MfaStep, fetcher?: Fetch): Rekey {
+  const grant = step.rekey ?? "";
+  let done = false;
+  const end = Date.parse(step.expiresAt);
+  const wait = Number.isFinite(end) ? Math.max(0, end - Date.now()) : 0;
+  const timer = setTimeout(() => drop(), wait);
+  function drop() {
+    done = true;
+    clearTimeout(timer);
+    flow.close();
+  }
+  return {
+    async run(token) {
+      if (done) return undefined;
+      done = true;
+      clearTimeout(timer);
+      return move(url, flow, grant, token, fetcher);
+    },
+    drop,
+  };
+}
+
 /**
  * Signs in with a password over OPAQUE: two round trips, and the password stays on the device. A
  * wrong password (or an unknown user) fails on the device after the first; the server counts the
  * start as a failed attempt either way. An account with two-factor authentication answers with
- * the second step instead of a session. The export key comes back with either.
+ * the second step instead of a session. The export key comes back with either. When the server
+ * answers with a rekey grant (the record is under its previous OPAQUE setup, rsauth ADR-017), the
+ * same password is registered again under the current setup right away, and `next` holds the new
+ * export key; after a second step that is left to the returned `rekey`.
  */
 export async function signIn(
   url: string,
@@ -349,18 +464,25 @@ export async function signIn(
   });
   const { message, exportKey } = await second(flow, started.credentialResponse);
   const finish = { login: started.login, credentialFinalization: message };
-  const outcome = await finished(exportKey, async () => {
-    try {
-      const options = { method: "POST", body: finish, fetcher };
-      return (await call(outcomeSchema, url, apiRoutes.opaqueLoginFinish, options)).data;
-    } catch (caught) {
-      if (caught instanceof AuthError && caught.status === 401) {
-        throw new AuthError(WRONG, 401, caught.code);
+  const outcome = await first(flow, () =>
+    finished(exportKey, async () => {
+      try {
+        const options = { method: "POST", body: finish, fetcher };
+        return (await call(outcomeSchema, url, apiRoutes.opaqueLoginFinish, options)).data;
+      } catch (caught) {
+        if (caught instanceof AuthError && caught.status === 401) {
+          throw new AuthError(WRONG, 401, caught.code);
+        }
+        throw caught;
       }
-      throw caught;
-    }
-  });
-  return { outcome, exportKey };
+    })
+  );
+  if (!outcome.rekey) {
+    flow.close();
+    return { outcome, exportKey };
+  }
+  if (isStep(outcome)) return { outcome, exportKey, rekey: pending(url, flow, outcome, fetcher) };
+  return { outcome, exportKey, next: await move(url, flow, outcome.rekey, outcome.token, fetcher) };
 }
 
 /**
@@ -431,7 +553,9 @@ export async function changePassword(
     }
     throw opaqueFailure(caught);
   }
-  // Only the new password's export key is of use.
+  // The sign-in only proves the current password: no rekey, and only the new password's export
+  // key is of use.
+  login.close();
   proof.exportKey.fill(0);
   const record = await second(registration, started.registrationResponse);
   const finish = {
@@ -447,20 +571,22 @@ export async function changePassword(
 }
 
 /**
- * The export key of the account's current password, for a password slot: signs in once more over
- * OPAQUE with `password` (the account's username from `GET /auth/me`) and signs that session out
- * again; a second step it asks for is left to expire. A wrong password throws like a sign-in.
+ * The export keys of the account's current password, for a password slot: signs in once more over
+ * OPAQUE with `password` (the account's username from `GET /auth/me`), which also moves the record
+ * to the server's current setup when it asks (rsauth ADR-017), and signs that session out again;
+ * a second step it asks for is left to expire. A wrong password throws like a sign-in.
  */
 export async function passwordKey(
   url: string,
   token: string,
   password: string,
   fetcher?: Fetch
-): Promise<Uint8Array> {
+): Promise<ExportKeys> {
   const { username } = (await call(meSchema, url, apiRoutes.me, { token, fetcher })).data;
-  const { outcome, exportKey } = await signIn(url, { username, password }, fetcher);
+  const { outcome, exportKey, next, rekey } = await signIn(url, { username, password }, fetcher);
+  rekey?.drop();
   if (!isStep(outcome)) await signOut(url, outcome.token, fetcher);
-  return exportKey;
+  return { exportKey, next };
 }
 
 /** Exchanges an ID token from the server's OpenID Connect provider for a session, once. */

@@ -8,12 +8,16 @@ use std::path::PathBuf;
 
 use axum::Router;
 use axum::http::StatusCode;
+use rsauth::opaque::generate_setup;
+use rsauth::testing::Fakes;
 use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
 use serde_json::{Value, json};
 use taskies_mcp::client::Server;
 use taskies_mcp::{Bridge, Profile, Store};
 
-use crate::helpers::testing::{PASSWORD, app, call, opaque_app, opaque_sign_up, sign_up};
+use crate::helpers::testing::{
+    PASSWORD, app, call, opaque_app, opaque_app_on, opaque_sign_up, sign_up,
+};
 
 fn rpc(id: i64, method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
@@ -316,6 +320,71 @@ async fn login_signs_in_over_opaque() {
             "{username}"
         );
     }
+}
+
+/// After a rotation of the server's OPAQUE setup (rsauth ADR-017), `taskies-mcp login` signs in
+/// under the previous setup and moves the record to the current one, so the account still signs
+/// in once the previous setup is gone.
+#[tokio::test]
+async fn login_moves_the_record_after_a_setup_rotation() {
+    let fakes = Fakes::new();
+    let (old, new) = (generate_setup(), generate_setup());
+    let before = opaque_app_on(&fakes, &old, None).await;
+    opaque_sign_up(&before, "alice", PASSWORD).await;
+
+    let rotated = opaque_app_on(&fakes, &new, Some(&old)).await;
+    let address = listen(&rotated).await;
+    let server = Server::new(&format!("http://{address}/")).expect("server");
+    taskies_mcp::commands::sign_in(&server, "alice", PASSWORD)
+        .await
+        .expect("signed in under the previous setup");
+
+    let after = opaque_app_on(&fakes, &new, None).await;
+    let address = listen(&after).await;
+    let server = Server::new(&format!("http://{address}/")).expect("server");
+    let token = taskies_mcp::commands::sign_in(&server, "alice", PASSWORD)
+        .await
+        .expect("signed in under the current setup");
+    let status = call(&after, "GET", "/api/v1/sync/status", Some(&token), None).await;
+    assert_eq!(status.status, StatusCode::OK, "{}", status.body);
+}
+
+/// A rekey that fails does not undo the sign-in that carried it: the session stays, the record
+/// stays under the previous setup, and the next sign-in tries again.
+#[tokio::test]
+async fn a_failed_rekey_keeps_the_mcp_sign_in() {
+    let fakes = Fakes::new();
+    let (old, new) = (generate_setup(), generate_setup());
+    let before = opaque_app_on(&fakes, &old, None).await;
+    opaque_sign_up(&before, "alice", PASSWORD).await;
+    let rotated = opaque_app_on(&fakes, &new, Some(&old)).await;
+    let failing = Router::new()
+        .route(
+            "/api/auth/opaque/rekey/start",
+            axum::routing::post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+        )
+        .fallback_service(rotated.clone());
+    let address = listen(&failing).await;
+    let server = Server::new(&format!("http://{address}/")).expect("server");
+
+    let token = taskies_mcp::commands::sign_in(&server, "alice", PASSWORD)
+        .await
+        .expect("signed in");
+    let status = call(&rotated, "GET", "/api/v1/sync/status", Some(&token), None).await;
+    assert_eq!(status.status, StatusCode::OK, "{}", status.body);
+
+    // The record did not move: the previous setup still answers it, and the next sign-in moves it.
+    let address = listen(&rotated).await;
+    let server = Server::new(&format!("http://{address}/")).expect("server");
+    taskies_mcp::commands::sign_in(&server, "alice", PASSWORD)
+        .await
+        .expect("signed in");
+    let after = opaque_app_on(&fakes, &new, None).await;
+    let address = listen(&after).await;
+    let server = Server::new(&format!("http://{address}/")).expect("server");
+    taskies_mcp::commands::sign_in(&server, "alice", PASSWORD)
+        .await
+        .expect("moved at the second sign-in");
 }
 
 /// The HTTP transport: MCP's Streamable HTTP with each caller's session token, as a sync

@@ -11,7 +11,7 @@ The roadmap: what is still open, then what is done. Issue numbers are GitHub iss
 | #7 | Notifications and reminders on phone and desktop | Windows and macOS app builds (notifications there without buttons); optional location reminders |
 | #13 | MCP for all backends and features | OAuth for cloud MCP clients; tools for projects, sections, labels, reminders, time entries and saved filters; resources; read-only scopes; a delete confirmation setting and an action log; server-side CalDAV, EteSync and WebDAV ([docs/mcp.md](./docs/mcp.md)) |
 | #15 | Optional Authelia sign-in | Forward-auth mode for the web behind a reverse proxy; AI clients signing in to the server MCP through Authelia (needs MCP OAuth from #13) |
-| | End-to-end encryption and sign-in | A vault slot opened by the sign-in password (OPAQUE export key) and OPAQUE setup key rotation, both waiting on rsauth #12; the Argon2 passphrase stretch in a Web Worker instead of the main thread ([docs/e2ee.md](./docs/e2ee.md)) |
+| | End-to-end encryption and sign-in | The Argon2 passphrase stretch in a Web Worker instead of the main thread ([docs/e2ee.md](./docs/e2ee.md)) |
 | | Server checks on synced records | The API checks only the shape of plaintext pushes; run the domain rules there too (follow-up from #64) |
 
 ## Not Yet Tested on Real Devices or Servers
