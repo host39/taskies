@@ -15,13 +15,15 @@ use rsauth::{
     AuthConfig, AuthMethod, Email, EmailConfig, OidcConfig, RsAuth, SignupConfig, Signups,
 };
 use serde_json::{Value, json};
-use taskies_core::testing::{MemoryBlobs, MemoryRecords};
+use taskies_core::Ports;
+use taskies_core::testing::{MemoryBackups, MemoryBlobs, MemoryRecords};
 use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
 use tower::ServiceExt;
 
-use crate::config::{AppConfig, AttachmentConfig};
-use crate::{AppDependencies, create_app};
+use crate::config::{AppConfig, AttachmentConfig, BackupConfig, BackupKey};
+use crate::helpers::vaults::AuthVaults;
+use crate::{AppDependencies, backup_service, create_app};
 
 /// The setup token of the first account in tests.
 pub const SETUP: &str = "a-long-enough-setup-token";
@@ -54,7 +56,20 @@ pub fn config() -> AppConfig {
             quota: 64,
             ..AttachmentConfig::default()
         },
+        backups: BackupConfig {
+            key: Some(BackupKey::new(test_key())),
+            ..BackupConfig::default()
+        },
     }
+}
+
+/// A fresh age post-quantum secret key for server backups.
+pub fn test_key() -> String {
+    use age::secrecy::ExposeSecret;
+    age::pq::Identity::generate()
+        .to_string()
+        .expose_secret()
+        .to_owned()
 }
 
 /// rsauth on in-memory fakes, with open registration after the first (setup) account.
@@ -152,12 +167,25 @@ pub async fn app_with(config: AppConfig) -> Router {
 
 fn app_on(config: AppConfig, auth: RsAuth) -> Router {
     let db = taskies_database::create_pool(&config.db);
+    let records = Arc::new(MemoryRecords::default());
+    let blobs = Arc::new(MemoryBlobs::default());
+    let backups = Arc::new(backup_service(
+        &config.backups,
+        Ports {
+            records: records.clone(),
+            blobs: blobs.clone(),
+            files: Arc::new(MemoryBlobs::default()),
+            repository: Arc::new(MemoryBackups::default()),
+            vaults: Arc::new(AuthVaults::new(auth.clone())),
+        },
+    ));
     create_app(AppDependencies {
         config,
         db,
         auth,
-        records: Arc::new(MemoryRecords::default()),
-        blobs: Arc::new(MemoryBlobs::default()),
+        records,
+        blobs,
+        backups,
     })
 }
 

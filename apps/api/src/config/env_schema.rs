@@ -19,6 +19,54 @@ pub struct AppConfig {
     pub cors_allowed_origins: Vec<String>,
     pub db: DbConfig,
     pub attachments: AttachmentConfig,
+    pub backups: BackupConfig,
+}
+
+/// Server backups (`docs/env.md`, "Backups"): off until the operator sets `BACKUP_KEY`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BackupConfig {
+    /// The folder backup files are written to (`BACKUP_DIR`), apart from attachments.
+    pub dir: PathBuf,
+    /// The age secret key backups are encrypted to (`BACKUP_KEY` or `BACKUP_KEY_FILE`).
+    pub key: Option<BackupKey>,
+    /// The most backups a user may keep (`BACKUP_KEEP_MAX`).
+    pub keep: u16,
+    /// Bytes of backups per user (`BACKUP_STORAGE_MB`); the oldest go first past it.
+    pub storage: u64,
+    /// Time between two "Back up now" requests of one user (`BACKUP_NOW_MINUTES`).
+    pub interval: Duration,
+}
+
+impl Default for BackupConfig {
+    fn default() -> Self {
+        Self {
+            dir: PathBuf::from("data/backups"),
+            key: None,
+            keep: 30,
+            storage: 1024 * MIB,
+            interval: Duration::from_secs(10 * 60),
+        }
+    }
+}
+
+/// The operator's age secret key; never printed.
+#[derive(Clone, Eq, PartialEq)]
+pub struct BackupKey(String);
+
+impl BackupKey {
+    pub fn new(key: String) -> Self {
+        Self(key)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for BackupKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("BackupKey([redacted])")
+    }
 }
 
 /// Where attachment files live and how much each user may store (`docs/env.md`,
@@ -76,6 +124,7 @@ impl AppConfig {
         let quota_mb = parser.parse_or::<u64>("ATTACHMENTS_QUOTA_MB", defaults.quota / MIB);
         let grace_hours = parser.parse_or::<u64>("ATTACHMENTS_GRACE_HOURS", 24);
         dev_mail(&mut parser, environment);
+        let backups = backups(&mut parser);
 
         if port == 0 {
             parser.reject("PORT");
@@ -106,6 +155,7 @@ impl AppConfig {
                 quota: quota_mb.saturating_mul(MIB),
                 grace: Duration::from_secs(grace_hours.saturating_mul(60 * 60)),
             },
+            backups,
         })
     }
 }
@@ -141,6 +191,73 @@ fn storage(parser: &mut EnvParser<'_>, default: StorageConfig) -> StorageConfig 
             parser.reject("ATTACHMENTS_STORAGE");
             default
         }
+    }
+}
+
+/// The `BACKUP_*` variables. The key comes from `BACKUP_KEY`, or from the file
+/// `BACKUP_KEY_FILE` names (kept apart from the database), and must be an age post-quantum
+/// secret key (`age-keygen -pq`).
+fn backups(parser: &mut EnvParser<'_>) -> BackupConfig {
+    let defaults = BackupConfig::default();
+    let dir = parser
+        .optional("BACKUP_DIR")
+        .map_or(defaults.dir, PathBuf::from);
+    let key = match (
+        parser.optional("BACKUP_KEY"),
+        parser.optional("BACKUP_KEY_FILE"),
+    ) {
+        (Some(key), None) => Some(key),
+        (None, Some(path)) => match std::fs::read_to_string(&path) {
+            Ok(text) => text
+                .lines()
+                .map(str::trim)
+                .find(|line| line.starts_with("AGE-SECRET-KEY-"))
+                .map(str::to_owned)
+                .or_else(|| {
+                    parser.reject("BACKUP_KEY_FILE");
+                    None
+                }),
+            Err(_) => {
+                parser.reject("BACKUP_KEY_FILE");
+                None
+            }
+        },
+        (Some(_), Some(_)) => {
+            parser.reject("BACKUP_KEY_FILE");
+            None
+        }
+        (None, None) => None,
+    };
+    let key = key.and_then(|key| {
+        if taskies_backup::recipient(&key).is_some() {
+            Some(BackupKey(key.trim().to_owned()))
+        } else {
+            parser.reject(if parser.optional("BACKUP_KEY").is_some() {
+                "BACKUP_KEY"
+            } else {
+                "BACKUP_KEY_FILE"
+            });
+            None
+        }
+    });
+    let keep = parser.parse_or::<u16>("BACKUP_KEEP_MAX", defaults.keep);
+    let storage_mb = parser.parse_or::<u64>("BACKUP_STORAGE_MB", defaults.storage / MIB);
+    let minutes = parser.parse_or::<u64>("BACKUP_NOW_MINUTES", 10);
+    if keep == 0 || keep > 1000 {
+        parser.reject("BACKUP_KEEP_MAX");
+    }
+    if storage_mb == 0 || storage_mb > u64::MAX / MIB {
+        parser.reject("BACKUP_STORAGE_MB");
+    }
+    if minutes > 24 * 60 {
+        parser.reject("BACKUP_NOW_MINUTES");
+    }
+    BackupConfig {
+        dir,
+        key,
+        keep,
+        storage: storage_mb.saturating_mul(MIB),
+        interval: Duration::from_secs(minutes.saturating_mul(60)),
     }
 }
 
@@ -194,6 +311,7 @@ mod tests {
         assert_eq!(config.log_level, LogLevel::Info);
         assert!(config.cors_allowed_origins.is_empty());
         assert_eq!(config.attachments, AttachmentConfig::default());
+        assert_eq!(config.backups, BackupConfig::default());
     }
 
     #[test]
@@ -345,6 +463,47 @@ mod tests {
         assert_eq!(
             config.cors_allowed_origins,
             vec!["app.example.com", ".example.org"]
+        );
+    }
+
+    #[test]
+    fn reads_backup_settings() {
+        let key = "AGE-SECRET-KEY-PQ-1";
+        let bad = AppConfig::parse(&env(&[("ENVIRONMENT", "local"), ("BACKUP_KEY", key)]))
+            .expect_err("not a key");
+        assert_eq!(bad.fields, vec!["BACKUP_KEY"]);
+        let limits = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("BACKUP_KEEP_MAX", "0"),
+            ("BACKUP_STORAGE_MB", "0"),
+            ("BACKUP_NOW_MINUTES", "100000"),
+        ]))
+        .expect_err("limits");
+        assert_eq!(
+            limits.fields,
+            vec!["BACKUP_KEEP_MAX", "BACKUP_STORAGE_MB", "BACKUP_NOW_MINUTES"]
+        );
+        let config = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("BACKUP_DIR", "/var/backups/taskies"),
+            ("BACKUP_KEEP_MAX", "10"),
+            ("BACKUP_STORAGE_MB", "5"),
+            ("BACKUP_NOW_MINUTES", "0"),
+        ]))
+        .expect("valid");
+        assert_eq!(
+            config.backups,
+            BackupConfig {
+                dir: PathBuf::from("/var/backups/taskies"),
+                key: None,
+                keep: 10,
+                storage: 5 * MIB,
+                interval: Duration::ZERO,
+            }
+        );
+        assert_eq!(
+            format!("{:?}", BackupKey("AGE-SECRET".to_owned())),
+            "BackupKey([redacted])"
         );
     }
 }

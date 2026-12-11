@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod accounts;
 pub mod attachments;
+pub mod backups;
 pub mod docs;
 pub mod health;
 #[cfg(test)]
@@ -26,6 +27,7 @@ use crate::routes::docs::ApiDoc;
 pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
     let v1 = sync::router()
         .merge(attachments::router())
+        .merge(backups::router())
         .layer(auth.guard());
     // utoipa fills `info.license` from the workspace `license` in Cargo.toml.
     OpenApiRouter::with_openapi(ApiDoc::openapi())

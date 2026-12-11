@@ -34,6 +34,12 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `ATTACHMENTS_DIR` | No | `data/attachments` | Folder for attachment files with `local` storage, one subfolder per user |
 | `ATTACHMENTS_QUOTA_MB` | No | `1024` | Storage per user in MiB; an upload past it answers `507 QUOTA_EXCEEDED` |
 | `ATTACHMENTS_GRACE_HOURS` | No | `24` | How long a file whose attachment record is deleted or missing stays before the hourly cleanup removes it |
+| `BACKUP_KEY` | No | none | The age post-quantum secret key (`AGE-SECRET-KEY-PQ-1...`) server backups are encrypted to; without it (or `BACKUP_KEY_FILE`) server backups are off ([Backups](#backups)) |
+| `BACKUP_KEY_FILE` | No | none | A file holding that key instead (for example a mounted secret), kept apart from the database; not with `BACKUP_KEY` |
+| `BACKUP_DIR` | No | `data/backups` | Folder for server backup files, one subfolder per user |
+| `BACKUP_KEEP_MAX` | No | `30` | The most backups a user may keep (1 to 1000) |
+| `BACKUP_STORAGE_MB` | No | `1024` | Backup storage per user in MiB; past it the oldest backups are deleted, never the newest |
+| `BACKUP_NOW_MINUTES` | No | `10` | Minutes between two "Back up now" requests of one user (`429 BACKUP_RATE_LIMITED`); `0` for no limit |
 | `S3_ENDPOINT` | No | `https://s3.<S3_REGION>.amazonaws.com` | With `s3` storage: base URL of the service, `https://` or `http://` (a MinIO on a private network, for example `http://minio:9000`) |
 | `S3_REGION` | No | `us-east-1` | With `s3` storage: the region requests are signed for (MinIO accepts `us-east-1` unless configured otherwise) |
 | `S3_BUCKET` | With `s3` | none | Bucket for the files; it must exist. Use one bucket (or none shared with other data) for Taskies |
@@ -64,6 +70,17 @@ With `s3`, the adapter (cargo feature `s3` of `taskies-storage`, which the API t
 - Static access keys only: session tokens (the temporary credentials of an IAM role, as Lambda provides them) are not read yet, so give the function an IAM user's keys for the bucket.
 
 For a local MinIO: `ATTACHMENTS_STORAGE=s3`, `S3_ENDPOINT=http://localhost:9000`, `S3_PATH_STYLE=true`, `S3_BUCKET=taskies`, and its access keys. `cargo test -p taskies-storage --features s3 -- --ignored` runs a round trip against it (the `S3_TEST_*` variables point the test elsewhere) and passes without checking anything when no server answers.
+
+## Backups
+
+Server backups ([backup.md](./backup.md#server-backups)) are off until the operator gives the API a key:
+
+```sh
+age-keygen -pq -o backup-key.txt   # age 1.3 or later; rage-keygen works too
+BACKUP_KEY_FILE=/run/secrets/backup-key.txt
+```
+
+Every backup is encrypted to the key's public half, and restores need the secret half, so the API keeps it in memory. Keep a copy of `backup-key.txt` somewhere other than the server and the database: with it, `age -d -i backup-key.txt <file>` opens any backup file by hand; without it, no backup opens. Backup files live in `BACKUP_DIR` on local disk (one subfolder per user, named by the SHA-256 of the backup id); S3 storage for backups is not built yet, so a Lambda deployment cannot keep server backups. The `server` binary looks for due backups every minute and deletes files no backup lists every hour; deleting an account deletes its backup rows, and that hourly job then deletes the files.
 
 ## Migrate and Seed Binaries
 
