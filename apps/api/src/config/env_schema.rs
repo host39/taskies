@@ -125,10 +125,11 @@ impl Default for AttachmentConfig {
 const MIB: u64 = 1024 * 1024;
 
 /// The `AUTH_OPAQUE_SETUP` committed in `.env.sample`, which staging and production refuse.
-const SAMPLE_OPAQUE_SETUP: &str = "WSw6lCyyEEoHyikgt6hWSW033-5axKpy4QWJ1qzT1a5bCf5kzdEXv0u7a6vjDeCTLe49zMWiX5eRwSX0gw7ttvORLrbRslVGBMpL4pa36zFGaCeT5N3KEMiE0BZQCtMB_kVfN2y4Cv2Y__Bh7NAEhfM30T20zxf4f4xF8OODS1w";
+const SAMPLE_OPAQUE_SETUP: &str = "opaque-v1:WSw6lCyyEEoHyikgt6hWSW033-5axKpy4QWJ1qzT1a5bCf5kzdEXv0u7a6vjDeCTLe49zMWiX5eRwSX0gw7ttvORLrbRslVGBMpL4pa36zFGaCeT5N3KEMiE0BZQCtMB_kVfN2y4Cv2Y__Bh7NAEhfM30T20zxf4f4xF8OODS1w";
 
-/// Whether `value` is the sample setup: rsauth also accepts padded base64url, so trailing `=` and
-/// surrounding whitespace do not make it another setup.
+/// Whether `value` is the sample setup: it names its suite (`opaque-v1:`, rsauth ADR-018), and rsauth
+/// also accepts padded base64url, so trailing `=` and surrounding whitespace do not make it
+/// another setup.
 fn is_sample(value: &str) -> bool {
     value.trim().trim_end_matches('=') == SAMPLE_OPAQUE_SETUP
 }

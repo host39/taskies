@@ -24,6 +24,7 @@ const slotSchema = z.looseObject({
 
 const headerSchema = z.object({
   data: z.looseObject({
+    scheme: z.string(),
     kid: z.string(),
     epoch: z.number().int(),
     verifier: z.string(),

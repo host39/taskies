@@ -267,7 +267,14 @@ describe("sync engine", () => {
 
   test("a key vault turns encryption on; its header is kept", async () => {
     const id = await account();
-    const header = { kid: "k2", epoch: 3, verifier: "v", seal: "s", slots: [] };
+    const header = {
+      scheme: "rsauth/v1",
+      kid: "k2",
+      epoch: 3,
+      verifier: "v",
+      seal: "s",
+      slots: [],
+    };
     adapter.answer = () => ({
       state: { cursor: 1, vault: "k2", vaultEpoch: 3 },
       remote: {},
