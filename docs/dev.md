@@ -22,7 +22,7 @@ make dev            # Postgres, API on :3000 + web on :4000
 
 Open <http://localhost:4000>; the home page calls the API's `/health` endpoint and shows its status. The OpenAPI document is at <http://localhost:3000/doc>.
 
-The API signs in with [rsauth](https://github.com/host39/rsauth): passwords, OpenID Connect (Authelia), and email codes and links, as `AUTH_METHODS` picks. Locally, the first account registers with the setup token from `apps/api/.env.local` (`AUTH_SETUP_TOKEN`); later sign-ups are open there, and email sign-in logs that a mail was sent instead of sending it (`SMTP_LOG_MESSAGES=true` also logs the code). See [docs/env.md](./env.md#authentication) and [docs/sync.md](./sync.md). AI clients connect to the MCP server `taskies-mcp` described in [docs/mcp.md](./mcp.md), and the in-app AI helper is described in [docs/assistant.md](./assistant.md).
+The API signs in with [rsauth](https://github.com/host39/rsauth): passwords, OpenID Connect (Authelia), and email codes and links, as `AUTH_METHODS` picks. Passwords use OPAQUE, so the server never sees them; `apps/api/.env.local` needs `AUTH_OPAQUE_SETUP` (the sample has a local value). Locally, the first account registers with the setup token from `apps/api/.env.local` (`AUTH_SETUP_TOKEN`); later sign-ups are open there, and email sign-in logs that a mail was sent instead of sending it (`SMTP_LOG_MESSAGES=true` also logs the code). See [docs/env.md](./env.md#authentication) and [docs/sync.md](./sync.md). AI clients connect to the MCP server `taskies-mcp` described in [docs/mcp.md](./mcp.md), and the in-app AI helper is described in [docs/assistant.md](./assistant.md).
 
 For a single app:
 

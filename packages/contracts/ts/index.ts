@@ -75,10 +75,13 @@ export function detailsResponseSchema<T extends z.ZodType>(data: T) {
 /** Taskies API routes (`docs/sync.md`). The auth routes are rsauth's, mounted at `/api/auth`. */
 export const apiRoutes = {
   health: "/api/health",
-  login: "/api/auth/login",
   logout: "/api/auth/logout",
   me: "/api/auth/me",
-  register: "/api/auth/register",
+  /** Password sign-in and sign-up over OPAQUE (rsauth ADR-011): two round trips each. */
+  opaqueLoginStart: "/api/auth/opaque/login/start",
+  opaqueLoginFinish: "/api/auth/opaque/login/finish",
+  opaqueRegisterStart: "/api/auth/opaque/register/start",
+  opaqueRegisterFinish: "/api/auth/opaque/register/finish",
   setup: "/api/auth/setup",
   oidcSession: "/api/auth/oidc/session",
   oidcSetup: "/api/auth/oidc/setup",

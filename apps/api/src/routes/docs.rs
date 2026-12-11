@@ -18,7 +18,7 @@ use crate::config::AppState;
     info(
         title = "Taskies API",
         version = "0.0.0",
-        description = "The Taskies API: password sign-in (rsauth, under /api/auth) and record sync (/api/v1)."
+        description = "The Taskies API: password sign-in over OPAQUE (rsauth, under /api/auth) and record sync (/api/v1)."
     ),
     tags(
         (name = "health", description = "Liveness and readiness checks"),
@@ -59,7 +59,7 @@ mod tests {
         assert!(response.body["components"]["schemas"]["ErrorResponse"].is_object());
         for path in [
             "/api/health",
-            "/api/auth/login",
+            "/api/auth/opaque/login/start",
             "/api/v1/sync",
             "/api/v1/sync/status",
             "/api/v1/attachments/{id}",

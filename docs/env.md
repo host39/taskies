@@ -84,7 +84,9 @@ Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Con
 | Variable | Default | Description |
 | --- | --- | --- |
 | `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email` (for example `password,oidc,email`). The web app shows the ones `GET /api/auth/setup` reports |
-| `AUTH_REGISTRATION_OPEN` | `false` | Allow password sign-ups after the first (administrator) account. The local sample sets `true` |
+| `AUTH_OPAQUE_SETUP` | required while `password` is in `AUTH_METHODS` | The OPAQUE server setup of password sign-in (128 bytes, base64url; see [Passwords](#passwords)). Without it the API does not start. A long-lived secret: the same on every instance, from the secret store, and backed up |
+| `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment token from an administrator (an invited or reset account) stays valid, 1 to 720 hours |
+| `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (an administrator approves each) or `open`. The local sample sets `open` |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup (`rsauth.setup.token-issued`) | Token that makes the first account the administrator (16 or more characters). Set it when several instances run |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime |
@@ -98,9 +100,21 @@ Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Con
 
 The API checks the `auth` schema at startup, so it needs a reachable, migrated database (`make migrate` runs rsauth's migrations before Taskies' own).
 
-Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc`, and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`), each only while its method is on.
+Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc`, and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/opaque/register/start` and `/finish`, `POST /api/auth/opaque/login/start` and `/finish`, `POST /api/auth/opaque/enroll/start` and `/finish`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`), each only while its method is on.
 
 New OpenID Connect and email accounts wait for an administrator's approval by default (`pending`): they can sign in, and the web app keeps their session, but sync answers `403` until an administrator approves them (`POST /api/admin/users/{id}/approve`). On a first run without passwords, the web app asks for the setup token and, after the person signs in with the provider or an email code, calls `POST /api/auth/oidc/setup` or `/api/auth/email/setup`, which makes that account the approved administrator.
+
+### Passwords
+
+Password sign-in is OPAQUE only (RFC 9807, rsauth ADR-011): the password never leaves the device. The web app (and the Tauri apps, which run it) and `taskies-mcp login` run rsauth's OPAQUE client, the web app as WebAssembly from `@taskies/wasm/crypto`; the server stores a record it cannot open. Sign-in, sign-up, and a password change take two round trips each (`/api/auth/opaque/{login,register,password}/start`, then `/finish`). There is no classic sign-in that sends the password, and no move from it: accounts from before OPAQUE must be enrolled again (an administrator's `POST /api/admin/users/{id}/enroll` hands out a one-time enrollment token), or registered anew.
+
+Generate `AUTH_OPAQUE_SETUP` once per deployment with rsauth's example, from a checkout of rsauth at the commit Taskies pins:
+
+```sh
+cargo run -p rsauth --example opaque-setup
+```
+
+(`rsauth::opaque::generate_setup()` makes the same.) Keep it in the secret store and give every instance the same value. Every password record depends on it: replacing or losing it makes every password fail, and those accounts must be enrolled again. The local sample carries a fixed value for development only.
 
 ### OpenID Connect
 

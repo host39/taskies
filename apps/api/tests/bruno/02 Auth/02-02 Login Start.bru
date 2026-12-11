@@ -1,0 +1,35 @@
+meta {
+  name: 02-02 Login Start
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/auth/opaque/login/start
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "username": "{{username}}",
+    "credentialRequest": "4vKuCmq8TnGohKlhxQBRX1jjC2qlgt2NtqZZReCNLXYHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHB-LyrgpqvE5xqISpYcUAUV9Y4wtqpYLdjbamWUXgjS12"
+  }
+}
+
+script:post-response {
+  bru.setVar("login", res.body.data.login);
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.login: isString
+  res.body.data.credentialResponse: isString
+  res.body.data.expiresAt: isString
+}
+
+docs {
+  **Endpoint:** `POST /api/auth/opaque/login/start`
+
+  **This test verifies:** an OPAQUE sign-in starts with a credential request and answers the server's credential response and a one-time `login` token (the same shape for every username). The start counts as a failed attempt until a finish proves the password.
+}
