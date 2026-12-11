@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use taskies_core::{AttachmentService, SyncService};
+use taskies_core::{AttachmentService, BackupService, SyncService};
 use taskies_database::DbPool;
 
 use crate::config::AppConfig;
@@ -12,4 +12,5 @@ pub struct AppState {
     pub db: DbPool,
     pub sync: Arc<SyncService>,
     pub attachments: Arc<AttachmentService>,
+    pub backups: Arc<BackupService>,
 }

@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Runs the Bruno collection against the API. Starts the API with `apps/api/.env.local` when it is
-# not already listening, and stops it afterwards.
+# not already listening, and stops it afterwards. Password sign-in is OPAQUE, which a collection
+# cannot run, so rsauth's Rust client registers a fresh account and signs it in first
+# (`apps/api/examples/opaque-session.rs`); the collection gets its username and session token.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 BASE_URL="${BASE_URL:-http://localhost:3000}"
+# The setup token of the first account (the local sample's, as in the Bruno environment).
+SETUP_TOKEN="${SETUP_TOKEN:-local-setup-token-change-me}"
 RUN_DIR="apps/api/tests/bruno/.run"
 mkdir -p "$RUN_DIR"
 
@@ -36,5 +40,7 @@ if ! curl -sf "$BASE_URL/health" >/dev/null; then
   fi
 fi
 
+read -r username token < <(cargo run -q -p taskies-api --example opaque-session -- "$BASE_URL" "$SETUP_TOKEN")
+
 cd apps/api/tests/bruno
-"$ROOT/node_modules/.bin/bru" run --env development
+"$ROOT/node_modules/.bin/bru" run --env development --env-var "username=$username" --env-var "token=$token"

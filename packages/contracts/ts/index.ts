@@ -3,6 +3,10 @@
 // satisfy its generated type, so drift fails `make type-check`.
 
 import type { AcceptedChange } from "@contracts/generated/AcceptedChange";
+import type { BackupInfo } from "@contracts/generated/BackupInfo";
+import type { BackupOverview } from "@contracts/generated/BackupOverview";
+import type { BackupPreview } from "@contracts/generated/BackupPreview";
+import type { BackupSettings } from "@contracts/generated/BackupSettings";
 import type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 import type { ErrorResponse } from "@contracts/generated/ErrorResponse";
 import type { HealthResponse } from "@contracts/generated/HealthResponse";
@@ -10,6 +14,8 @@ import type { PushChange } from "@contracts/generated/PushChange";
 import type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 import type { RecordVersion } from "@contracts/generated/RecordVersion";
 import type { RejectedChange } from "@contracts/generated/RejectedChange";
+import type { RestoreRequest } from "@contracts/generated/RestoreRequest";
+import type { RestoreResult } from "@contracts/generated/RestoreResult";
 import type { RootResponse } from "@contracts/generated/RootResponse";
 import type { SyncRecord } from "@contracts/generated/SyncRecord";
 import type { SyncRequest } from "@contracts/generated/SyncRequest";
@@ -19,6 +25,10 @@ import type { UploadedAttachment } from "@contracts/generated/UploadedAttachment
 import { z } from "zod";
 
 export type { AcceptedChange } from "@contracts/generated/AcceptedChange";
+export type { BackupInfo } from "@contracts/generated/BackupInfo";
+export type { BackupOverview } from "@contracts/generated/BackupOverview";
+export type { BackupPreview } from "@contracts/generated/BackupPreview";
+export type { BackupSettings } from "@contracts/generated/BackupSettings";
 export type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 export type { DetailsResponse } from "@contracts/generated/DetailsResponse";
 export type { ErrorResponse } from "@contracts/generated/ErrorResponse";
@@ -28,6 +38,8 @@ export type { PushChange } from "@contracts/generated/PushChange";
 export type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 export type { RecordVersion } from "@contracts/generated/RecordVersion";
 export type { RejectedChange } from "@contracts/generated/RejectedChange";
+export type { RestoreRequest } from "@contracts/generated/RestoreRequest";
+export type { RestoreResult } from "@contracts/generated/RestoreResult";
 export type { RootResponse } from "@contracts/generated/RootResponse";
 export type { SyncRecord } from "@contracts/generated/SyncRecord";
 export type { SyncRequest } from "@contracts/generated/SyncRequest";
@@ -75,10 +87,13 @@ export function detailsResponseSchema<T extends z.ZodType>(data: T) {
 /** Taskies API routes (`docs/sync.md`). The auth routes are rsauth's, mounted at `/api/auth`. */
 export const apiRoutes = {
   health: "/api/health",
-  login: "/api/auth/login",
   logout: "/api/auth/logout",
   me: "/api/auth/me",
-  register: "/api/auth/register",
+  /** Password sign-in and sign-up over OPAQUE (rsauth ADR-011): two round trips each. */
+  opaqueLoginStart: "/api/auth/opaque/login/start",
+  opaqueLoginFinish: "/api/auth/opaque/login/finish",
+  opaqueRegisterStart: "/api/auth/opaque/register/start",
+  opaqueRegisterFinish: "/api/auth/opaque/register/finish",
   setup: "/api/auth/setup",
   oidcSession: "/api/auth/oidc/session",
   oidcSetup: "/api/auth/oidc/setup",
@@ -87,10 +102,36 @@ export const apiRoutes = {
   emailStart: "/api/auth/email/start",
   emailVerify: "/api/auth/email/verify",
   emailSetup: "/api/auth/email/setup",
+  /** Password recovery by email (rsauth ADR-013); the new password is an OPAQUE enrollment. */
+  passwordForgot: "/api/auth/password/forgot",
+  passwordReset: "/api/auth/password/reset",
+  opaqueEnrollStart: "/api/auth/opaque/enroll/start",
+  opaqueEnrollFinish: "/api/auth/opaque/enroll/finish",
+  /** Self-signup with administrator approval (rsauth ADR-014). */
+  signup: "/api/auth/signup",
+  signupReview: "/api/auth/signup/review",
+  signupDecide: "/api/auth/signup/decide",
+  /** The second sign-in step (rsauth two-factor authentication), each with the challenge. */
+  mfaVerify: "/api/auth/mfa/verify",
+  totpBegin: "/api/auth/mfa/totp/begin",
+  totpConfirm: "/api/auth/mfa/totp/confirm",
+  webauthnBegin: "/api/auth/mfa/webauthn/begin",
+  webauthnFinish: "/api/auth/mfa/webauthn/finish",
+  /** Managing the factors of a signed-in account; the changes need a step-up and a fresh factor. */
+  mfaStepUp: "/api/auth/mfa/step-up",
+  totp: "/api/auth/mfa/totp",
+  recoveryCodes: "/api/auth/mfa/recovery-codes",
+  webauthnStepUpBegin: "/api/auth/mfa/step-up/webauthn/begin",
+  webauthnRegisterBegin: "/api/auth/mfa/webauthn/register/begin",
+  webauthnRegisterFinish: "/api/auth/mfa/webauthn/register/finish",
+  passkeys: "/api/auth/mfa/webauthn",
   sync: "/api/v1/sync",
   syncStatus: "/api/v1/sync/status",
   records: "/api/v1/records",
   attachments: "/api/v1/attachments",
+  /** Server backups (`docs/backup.md`, "Server Backups"). */
+  backups: "/api/v1/backups",
+  backupSettings: "/api/v1/backups/settings",
 } as const;
 
 /** The header with the SHA-256 of an uploaded attachment file (hexadecimal). */
@@ -181,3 +222,51 @@ export const uploadedAttachmentSchema = z.object({
   size: z.number().int().nonnegative(),
   sha256: z.string(),
 }) satisfies z.ZodType<UploadedAttachment>;
+
+const countsSchema = z.record(z.string(), z.number().int().nonnegative());
+
+export const backupSettingsSchema = z.object({
+  schedule: z.enum(["off", "daily", "weekly"]),
+  minute: z.number().int().min(0).max(1439),
+  weekday: z.number().int().min(0).max(6),
+  zone: z.string().min(1),
+  keep: z.number().int().min(1),
+}) satisfies z.ZodType<BackupSettings>;
+
+export const backupInfoSchema = z.object({
+  id: z.string(),
+  createdAt: z.number().int(),
+  size: z.number().int().nonnegative(),
+  counts: countsSchema,
+  trigger: z.enum(["manual", "scheduled", "restore"]),
+  encrypted: z.boolean(),
+}) satisfies z.ZodType<BackupInfo>;
+
+/** `GET /api/v1/backups` and `PUT /api/v1/backups/settings`, inside `{ data }`. */
+export const backupOverviewSchema = z.object({
+  enabled: z.boolean(),
+  settings: backupSettingsSchema,
+  nextAt: z.number().int().nullable(),
+  failedAt: z.number().int().nullable(),
+  error: z.string().nullable(),
+  maxKeep: z.number().int().positive(),
+  backups: z.array(backupInfoSchema),
+}) satisfies z.ZodType<BackupOverview>;
+
+/** `GET /api/v1/backups/{id}/preview`, inside `{ data }`. */
+export const backupPreviewSchema = z.object({
+  backup: backupInfoSchema,
+  current: countsSchema,
+  keyChanged: z.boolean(),
+}) satisfies z.ZodType<BackupPreview>;
+
+export const restoreRequestSchema = z.object({
+  confirm: z.boolean(),
+}) satisfies z.ZodType<RestoreRequest>;
+
+/** `POST /api/v1/backups/{id}/restore`, inside `{ data }`. */
+export const restoreResultSchema = z.object({
+  undo: backupInfoSchema,
+  written: z.number().int().nonnegative(),
+  deleted: z.number().int().nonnegative(),
+}) satisfies z.ZodType<RestoreResult>;

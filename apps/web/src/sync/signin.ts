@@ -45,8 +45,11 @@ export function recall<T extends z.ZodType>(
   return null;
 }
 
-/** What the screens say about a finished sign-in. */
-export type Outcome = { pending: boolean };
+/**
+ * What the screens say about a finished sign-in: a pending account (waiting for approval) can ask
+ * the administrators with its session `token` at `server`.
+ */
+export type Outcome = { pending: boolean; server: string; token: string };
 
 /**
  * Finishes a sign-in: claims first-run setup with `setupToken` when given, then adds the account
@@ -77,7 +80,7 @@ export async function complete(
       session.token
     );
   }
-  return { pending };
+  return { pending, server, token: session.token };
 }
 
 /** The host of a URL, as a default account name. */

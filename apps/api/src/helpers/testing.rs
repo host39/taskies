@@ -8,19 +8,31 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
-use rsauth::testing::{FAKE_ISSUER, Fakes};
-use rsauth::{AuthConfig, AuthMethod, EmailAccounts, EmailConfig, OidcConfig, RsAuth};
+use rsauth::base64url::encode;
+use rsauth::opaque::{Registration, Server, generate_setup};
+use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes};
+use rsauth::{
+    AuthConfig, AuthMethod, Email, EmailConfig, OidcConfig, RsAuth, SignupConfig, Signups,
+};
 use serde_json::{Value, json};
-use taskies_core::testing::{MemoryBlobs, MemoryRecords};
+use taskies_core::Ports;
+use taskies_core::testing::{MemoryBackups, MemoryBlobs, MemoryRecords};
 use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
 use tower::ServiceExt;
 
-use crate::config::{AppConfig, AttachmentConfig, MailConfig};
-use crate::{AppDependencies, create_app};
+use crate::config::{AppConfig, AttachmentConfig, BackupConfig, BackupKey};
+use crate::helpers::vaults::AuthVaults;
+use crate::{AppDependencies, backup_service, create_app};
 
 /// The setup token of the first account in tests.
 pub const SETUP: &str = "a-long-enough-setup-token";
+
+/// Where [`signin_app`] mails signup requests.
+pub const ADMIN_MAIL: &str = "admin@example.com";
+
+/// The password of the accounts tests register.
+pub const PASSWORD: &str = "correct horse battery";
 
 /// Local config whose database is unreachable (port 1), so readiness reports `down`.
 pub fn config() -> AppConfig {
@@ -44,15 +56,28 @@ pub fn config() -> AppConfig {
             quota: 64,
             ..AttachmentConfig::default()
         },
-        mail: MailConfig::Log { messages: false },
+        backups: BackupConfig {
+            key: Some(BackupKey::new(test_key())),
+            ..BackupConfig::default()
+        },
     }
+}
+
+/// A fresh age post-quantum secret key for server backups.
+pub fn test_key() -> String {
+    use age::secrecy::ExposeSecret;
+    age::pq::Identity::generate()
+        .to_string()
+        .expose_secret()
+        .to_owned()
 }
 
 /// rsauth on in-memory fakes, with open registration after the first (setup) account.
 pub async fn auth() -> RsAuth {
     let config = AuthConfig::builder()
         .setup_token(SETUP)
-        .registration_open(true)
+        .opaque_setup(Fakes::SETUP)
+        .registration(Signups::Open)
         .vault(true)
         .build()
         .expect("valid auth config");
@@ -64,9 +89,11 @@ pub async fn auth() -> RsAuth {
         .expect("built")
 }
 
-/// rsauth on in-memory fakes with every sign-in method Taskies offers: passwords, OpenID Connect
-/// (the fakes' issuer, named "Authelia"), and email (new accounts open). The fakes keep the mail
-/// and accept the ID tokens a test registers.
+/// rsauth on in-memory fakes with every sign-in method Taskies offers: passwords (sign-ups wait for
+/// approval), OpenID Connect (the fakes' issuer, named "Authelia"), and email (new accounts open),
+/// with password recovery and signup requests mailed to [`ADMIN_MAIL`]. The links open the web
+/// app's pages (`/auth/email`, `/auth/recover`, `/auth/signup`). The fakes keep the mail and
+/// accept the ID tokens a test registers.
 pub async fn signin_app() -> (Router, Fakes) {
     let fakes = Fakes::new();
     let settings = AuthConfig::builder()
@@ -76,6 +103,14 @@ pub async fn signin_app() -> (Router, Fakes) {
             AuthMethod::Email,
         ])
         .setup_token(SETUP)
+        .opaque_setup(Fakes::SETUP)
+        .registration(Signups::Pending)
+        .signup(
+            SignupConfig::builder("http://localhost:4000/auth/signup")
+                .notify(vec![Email::new(ADMIN_MAIL).expect("valid address")])
+                .build()
+                .expect("valid signup config"),
+        )
         .vault(true)
         .oidc(
             OidcConfig::builder(FAKE_ISSUER, "taskies")
@@ -89,7 +124,8 @@ pub async fn signin_app() -> (Router, Fakes) {
                 "+PCGPaLpbi9Dsewweeu7snxmPFt9t6h9NmY3Nrz8VtM=",
             )
             .product("Taskies")
-            .new_accounts(EmailAccounts::Open)
+            .recovery("http://localhost:4000/auth/recover")
+            .new_accounts(Signups::Open)
             .build()
             .expect("valid email config"),
         )
@@ -104,18 +140,52 @@ pub async fn signin_app() -> (Router, Fakes) {
     (app_on(config(), auth), fakes)
 }
 
+/// The app on rsauth's in-memory storage with the real OPAQUE server and a fresh setup, for tests
+/// that run rsauth's Rust client of the suite the web app binds.
+pub async fn opaque_app() -> Router {
+    let settings = AuthConfig::builder()
+        .setup_token(SETUP)
+        .opaque_setup(generate_setup())
+        .registration(Signups::Open)
+        .vault(true)
+        .build()
+        .expect("valid auth config");
+    let mut ports = Fakes::new().ports();
+    ports.opaque = Some(Arc::new(Server::new()));
+    let auth = RsAuth::builder()
+        .ports(ports)
+        .config(settings)
+        .build()
+        .await
+        .expect("built");
+    app_on(config(), auth)
+}
+
 pub async fn app_with(config: AppConfig) -> Router {
     app_on(config, auth().await)
 }
 
 fn app_on(config: AppConfig, auth: RsAuth) -> Router {
     let db = taskies_database::create_pool(&config.db);
+    let records = Arc::new(MemoryRecords::default());
+    let blobs = Arc::new(MemoryBlobs::default());
+    let backups = Arc::new(backup_service(
+        &config.backups,
+        Ports {
+            records: records.clone(),
+            blobs: blobs.clone(),
+            files: Arc::new(MemoryBlobs::default()),
+            repository: Arc::new(MemoryBackups::default()),
+            vaults: Arc::new(AuthVaults::new(auth.clone())),
+        },
+    ));
     create_app(AppDependencies {
         config,
         db,
         auth,
-        records: Arc::new(MemoryRecords::default()),
-        blobs: Arc::new(MemoryBlobs::default()),
+        records,
+        blobs,
+        backups,
     })
 }
 
@@ -176,15 +246,106 @@ pub async fn call(
     send(app.clone(), request).await
 }
 
-/// Registers an account (the first one with the setup token) and returns its session token.
+/// Registers an account over OPAQUE (the first one with the setup token) and returns its session
+/// token. The fakes stand in for the OPAQUE client: their messages carry the password in the
+/// clear, which only a test may do.
 pub async fn sign_up(app: &Router, username: &str) -> String {
-    let body = json!({
+    let start = json!({
         "username": username,
-        "password": "correct horse battery",
+        "registrationRequest": encode(&FakeOpaque::request()),
+    });
+    let started = call(
+        app,
+        "POST",
+        "/api/auth/opaque/register/start",
+        None,
+        Some(start),
+    )
+    .await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+    let finish = json!({
+        "registration": started.body["data"]["registration"],
         "displayName": username,
         "setupToken": SETUP,
+        "registrationRecord": encode(&FakeOpaque::upload(PASSWORD)),
     });
-    let response = call(app, "POST", "/api/auth/register", None, Some(body)).await;
+    let response = call(
+        app,
+        "POST",
+        "/api/auth/opaque/register/finish",
+        None,
+        Some(finish),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+    response.body["data"]["token"]
+        .as_str()
+        .expect("token")
+        .to_owned()
+}
+
+/// Signs in over OPAQUE with the fakes' messages and returns the answer of the finish.
+pub async fn sign_in(app: &Router, username: &str, password: &str) -> TestResponse {
+    let start = json!({
+        "username": username,
+        "credentialRequest": encode(&FakeOpaque::request()),
+    });
+    let started = call(
+        app,
+        "POST",
+        "/api/auth/opaque/login/start",
+        None,
+        Some(start),
+    )
+    .await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+    let finish = json!({
+        "login": started.body["data"]["login"],
+        "credentialFinalization": encode(&FakeOpaque::finalization(password)),
+    });
+    call(
+        app,
+        "POST",
+        "/api/auth/opaque/login/finish",
+        None,
+        Some(finish),
+    )
+    .await
+}
+
+/// Registers an account on [`opaque_app`] with rsauth's OPAQUE client (the first one with the
+/// setup token) and returns its session token.
+pub async fn opaque_sign_up(app: &Router, username: &str, password: &str) -> String {
+    let (registration, request) = Registration::start(password).expect("starts");
+    let start = json!({ "username": username, "registrationRequest": encode(&request) });
+    let started = call(
+        app,
+        "POST",
+        "/api/auth/opaque/register/start",
+        None,
+        Some(start),
+    )
+    .await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+    let response = started.body["data"]["registrationResponse"]
+        .as_str()
+        .and_then(rsauth::base64url::decode)
+        .expect("registration response");
+    let registered = registration.finish(password, &response).expect("finishes");
+    let finish = json!({
+        "registration": started.body["data"]["registration"],
+        "displayName": username,
+        "setupToken": SETUP,
+        "registrationRecord": encode(&registered.upload),
+    });
+    let response = call(
+        app,
+        "POST",
+        "/api/auth/opaque/register/finish",
+        None,
+        Some(finish),
+    )
+    .await;
     assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
     response.body["data"]["token"]
         .as_str()

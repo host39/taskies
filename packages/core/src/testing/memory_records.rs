@@ -70,6 +70,16 @@ impl RecordRepository for MemoryRecords {
         Ok(self.lock().rows.get(&(user, kind, id.to_owned())).cloned())
     }
 
+    async fn snapshot(&self, user: Uuid) -> DomainResult<Vec<Record>> {
+        Ok(self
+            .lock()
+            .rows
+            .iter()
+            .filter(|((owner, _, _), record)| *owner == user && record.data.is_some())
+            .map(|(_, record)| record.clone())
+            .collect())
+    }
+
     async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>> {
         Ok(self
             .lock()

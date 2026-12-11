@@ -337,7 +337,7 @@ export default {
       name: "crypto-wasm-bindings-only",
       severity: "error",
       comment:
-        "packages/wasm/crypto only binds end-to-end encryption for the browser, as a module of its own loaded on demand",
+        "packages/wasm/crypto only binds end-to-end encryption, the OPAQUE client of password sign-in, and QR codes of authenticator setup links for the browser, as a module of its own loaded on demand",
       from: "taskies-crypto-wasm",
       to: [
         "taskies-api",

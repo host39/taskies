@@ -1,0 +1,31 @@
+meta {
+  name: 02-09 Signup Review Unknown Link
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/api/auth/signup/review
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+body:json {
+  {
+    "token": "not-a-real-approval-link-token-0000000000"
+  }
+}
+
+assert {
+  res.status: eq 401
+}
+
+docs {
+  **Endpoint:** `POST /api/auth/signup/review`
+
+  **This test verifies:** the decision page cannot read a request with an unknown approval link (`401`), even as a signed-in account.
+}

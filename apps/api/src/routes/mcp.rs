@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use taskies_mcp::client::Server;
 use taskies_mcp::{Bridge, Profile, Store};
 
-use crate::helpers::testing::{app, call, sign_up};
+use crate::helpers::testing::{PASSWORD, app, call, opaque_app, opaque_sign_up, sign_up};
 
 fn rpc(id: i64, method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
@@ -292,6 +292,30 @@ async fn every_tool_answers_alike_with_and_without_encryption() {
     let pulled = call(&app, "POST", "/api/v1/sync", Some(&plain), Some(json!({}))).await;
     assert!(pulled.body.to_string().contains("plumber"));
     let _ = std::fs::remove_dir_all(folder);
+}
+
+/// `taskies-mcp login` signs in with a password over OPAQUE: the right password gets a session,
+/// a wrong one or an unknown user is refused on the device, and nothing sends the password.
+#[tokio::test]
+async fn login_signs_in_over_opaque() {
+    let app = opaque_app().await;
+    opaque_sign_up(&app, "alice", PASSWORD).await;
+    let address = listen(&app).await;
+    let server = Server::new(&format!("http://{address}/")).expect("server");
+
+    let token = taskies_mcp::commands::sign_in(&server, "alice", PASSWORD)
+        .await
+        .expect("signed in");
+    let status = call(&app, "GET", "/api/v1/sync/status", Some(&token), None).await;
+    assert_eq!(status.status, StatusCode::OK, "{}", status.body);
+
+    for (username, password) in [("alice", "not the password at all"), ("nobody", PASSWORD)] {
+        let refused = taskies_mcp::commands::sign_in(&server, username, password).await;
+        assert!(
+            matches!(&refused, Err(taskies_mcp::BridgeError::Usage(message)) if message.contains("Wrong username or password")),
+            "{username}"
+        );
+    }
 }
 
 /// The HTTP transport: MCP's Streamable HTTP with each caller's session token, as a sync

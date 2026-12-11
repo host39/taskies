@@ -4,4 +4,5 @@
 //! domain's public API from `lib.rs`.
 
 pub mod attachments;
+pub mod backups;
 pub mod sync;

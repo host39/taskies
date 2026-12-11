@@ -6,21 +6,26 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use rsauth::smtp::{SmtpConfig, SmtpMailer};
 use rsauth::{AuthConfig, RsAuth};
-use taskies_core::{AttachmentService, BlobStore, BoxError, Clock};
-use taskies_database::{DbPool, Env, SqlxRecordRepository};
+use taskies_core::{AttachmentService, BackupService, BlobStore, BoxError, Clock, Ports};
+use taskies_database::{DbPool, Env, SqlxBackupRepository, SqlxRecordRepository};
 use taskies_logger::LoggerOptions;
 use taskies_storage::{LocalBlobs, S3Blobs};
 
 use crate::config::{AppConfig, StorageConfig};
-use crate::helpers::mail::mailer;
 use crate::helpers::system::SystemClock;
-use crate::{AppDependencies, create_app};
+use crate::helpers::vaults::AuthVaults;
+use crate::{AppDependencies, backup_service, create_app};
 
 /// How often expired sessions and stale sign-in failures are purged.
 const PURGE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// How often attachment files whose record is gone are deleted.
 const CLEAN_INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// How often due scheduled backups are looked for.
+const BACKUP_INTERVAL: Duration = Duration::from_secs(60);
+/// How long a backup file no backup lists is kept before cleanup (a backup being written).
+const BACKUP_GRACE: i64 = 60 * 60 * 1000;
 
 pub struct ApiContext {
     pub config: AppConfig,
@@ -29,11 +34,13 @@ pub struct ApiContext {
     pub auth: RsAuth,
     /// Attachments on the same storage as the app, for the cleanup job.
     pub attachments: Arc<AttachmentService>,
+    /// Server backups, for the scheduler and the cleanup job.
+    pub backups: Arc<BackupService>,
 }
 
 /// Installs rustls's aws-lc-rs provider, with the hybrid post-quantum key exchange
 /// X25519MLKEM768 first, as the process default. The S3 and Postgres clients pass that provider
-/// explicitly and the SMTP client takes the default; with both ring (rsauth's key fetches) and
+/// explicitly and rsauth's SMTP mailer (lettre) takes the default; with both ring (rsauth's key fetches) and
 /// aws-lc-rs linked, a client built without one would otherwise panic. Does nothing when a
 /// provider is already installed.
 pub fn install_tls() {
@@ -54,13 +61,14 @@ impl ApiContext {
         })?;
 
         let db = taskies_database::create_pool(&config.db);
-        // Email sign-in needs a mailer; rsauth uses it only while `email` is in `AUTH_METHODS`
-        // and fails to start without one then.
+        // rsauth's SMTP mailer (`AUTH_SMTP_*`) sends email sign-in codes, password recovery,
+        // and signup approval mail; rsauth fails to start without one while those are on.
+        let vars = auth_vars(&env);
         let mut builder = RsAuth::builder()
             .pool(db.clone())
-            .config(AuthConfig::parse(&auth_vars(&env))?);
-        if let Some(mailer) = mailer(&config.mail)? {
-            builder = builder.mailer(mailer);
+            .config(AuthConfig::parse(&vars)?);
+        if let Some(smtp) = SmtpConfig::parse(&vars)? {
+            builder = builder.mailer(Arc::new(SmtpMailer::start(&smtp).await?));
         }
         let auth = builder.build().await?;
         if auth.vault().is_none() {
@@ -84,12 +92,26 @@ impl ApiContext {
             blobs.clone(),
             config.attachments.quota,
         ));
+        if config.backups.key.is_none() {
+            tracing::info!("api.backups.off");
+        }
+        let backups = Arc::new(backup_service(
+            &config.backups,
+            Ports {
+                records: records.clone(),
+                blobs: blobs.clone(),
+                files: Arc::new(LocalBlobs::new(config.backups.dir.clone())),
+                repository: Arc::new(SqlxBackupRepository::new(db.clone())),
+                vaults: Arc::new(AuthVaults::new(auth.clone())),
+            },
+        ));
         let app = create_app(AppDependencies {
             config: config.clone(),
             db: db.clone(),
             auth: auth.clone(),
             records,
             blobs,
+            backups: backups.clone(),
         });
 
         Ok(Self {
@@ -98,6 +120,7 @@ impl ApiContext {
             db,
             auth,
             attachments,
+            backups,
         })
     }
 
@@ -128,6 +151,48 @@ impl ApiContext {
                     Ok(0) => {}
                     Ok(deleted) => tracing::info!(deleted, "api.attachments.cleaned"),
                     Err(error) => tracing::warn!(error = %error, "api.attachments.clean-failed"),
+                }
+            }
+        });
+    }
+
+    /// Takes the scheduled backups that are due, every minute, and deletes backup files no
+    /// backup lists every hour. For long-running servers; does nothing while backups are off.
+    pub fn back_up_on_schedule(&self) {
+        if !self.backups.enabled() {
+            return;
+        }
+        let service = Arc::clone(&self.backups);
+        tokio::spawn(async move {
+            let mut minutely = tokio::time::interval(BACKUP_INTERVAL);
+            loop {
+                minutely.tick().await;
+                match service.tick(SystemClock.now()).await {
+                    Ok(results) => {
+                        for (user, result) in results {
+                            match result {
+                                Ok(snapshot) => {
+                                    tracing::info!(user_id = %user, backup = %snapshot.id, "api.backups.scheduled")
+                                }
+                                Err(error) => {
+                                    tracing::error!(user_id = %user, error = %error, "api.backups.scheduled-failed")
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => tracing::warn!(error = %error, "api.backups.tick-failed"),
+                }
+            }
+        });
+        let service = Arc::clone(&self.backups);
+        tokio::spawn(async move {
+            let mut hourly = tokio::time::interval(CLEAN_INTERVAL);
+            loop {
+                hourly.tick().await;
+                match service.clean(SystemClock.now(), BACKUP_GRACE).await {
+                    Ok(0) => {}
+                    Ok(deleted) => tracing::info!(deleted, "api.backups.cleaned"),
+                    Err(error) => tracing::warn!(error = %error, "api.backups.clean-failed"),
                 }
             }
         });

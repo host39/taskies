@@ -43,6 +43,7 @@ async fn serve(context: ApiContext) -> Result<(), BoxError> {
 
     context.purge_hourly();
     context.clean_hourly();
+    context.back_up_on_schedule();
     // The peer address feeds rsauth's per-IP limits (`AUTH_TRUSTED_PROXIES` behind a proxy).
     let app = context
         .app

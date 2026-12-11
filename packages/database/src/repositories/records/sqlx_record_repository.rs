@@ -125,6 +125,19 @@ impl RecordRepository for SqlxRecordRepository {
         Ok(deleted)
     }
 
+    async fn snapshot(&self, user: Uuid) -> DomainResult<Vec<Record>> {
+        // One statement reads one consistent snapshot, and takes no lock sync waits for.
+        let rows: Vec<RecordRow> = sqlx::query_as(
+            "SELECT kind, id, data, seq, updated_at FROM records \
+             WHERE user_id = $1 AND data IS NOT NULL ORDER BY kind, id",
+        )
+        .bind(user)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| DomainError::internal("database.records.snapshot.failed", error))?;
+        to_records(rows)
+    }
+
     async fn find(&self, user: Uuid, kind: Kind, id: &str) -> DomainResult<Option<Record>> {
         let key = "database.records.find.failed";
         let row: Option<RecordRow> = sqlx::query_as(
@@ -256,7 +269,8 @@ impl RecordTransaction for SqlxRecordTransaction {
 mod tests {
     use std::sync::Arc;
 
-    use rsauth::{AuthConfig, ClientInfo, Registration, RsAuth, SignedIn};
+    use rsauth::opaque::{Registration, generate_setup};
+    use rsauth::{AuthConfig, ClientInfo, RsAuth, SignedIn};
     use serde_json::json;
     use sqlx::PgPool;
     use taskies_core::{Change, Reason, SyncService};
@@ -277,7 +291,8 @@ mod tests {
             .expect("migrated");
         let config = AuthConfig::builder()
             .setup_token(SETUP)
-            .registration_open(true)
+            .opaque_setup(generate_setup())
+            .registration(rsauth::Signups::Open)
             .build()
             .expect("valid config");
         let auth = RsAuth::builder()
@@ -286,13 +301,25 @@ mod tests {
             .build()
             .await
             .expect("built");
-        let registration =
-            Registration::new(username, username, "correct horse battery".to_owned())
-                .expect("valid registration");
-        let signed = auth
-            .password()
-            .expect("password sign-in")
-            .register(registration, Some(SETUP), &ClientInfo::new(None, "test"))
+        // Password sign-in is OPAQUE only: rsauth's Rust client plays the browser.
+        let password = "correct horse battery";
+        let opaque = auth.opaque().expect("password sign-in");
+        let (registration, request) = Registration::start(password).expect("starts");
+        let step = opaque
+            .register_start(username, &request)
+            .await
+            .expect("answered");
+        let registered = registration
+            .finish(password, &step.response)
+            .expect("finishes");
+        let signed = opaque
+            .register_finish(
+                step.token.expose(),
+                username,
+                Some(SETUP),
+                &registered.upload,
+                &ClientInfo::new(None, "test"),
+            )
             .await
             .expect("registered");
         (auth, signed)

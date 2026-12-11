@@ -88,8 +88,8 @@ impl FileEntry {
     }
 }
 
-/// True for ids that are safe as file names: ASCII letters, digits, `-` and `_`.
-pub(crate) fn is_safe_id(id: &str) -> bool {
+/// True for ids that can name a file in the archive: 1 to 128 ASCII letters, digits, `-`, `_`.
+pub fn is_safe_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id

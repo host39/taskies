@@ -34,6 +34,12 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `ATTACHMENTS_DIR` | No | `data/attachments` | Folder for attachment files with `local` storage, one subfolder per user |
 | `ATTACHMENTS_QUOTA_MB` | No | `1024` | Storage per user in MiB; an upload past it answers `507 QUOTA_EXCEEDED` |
 | `ATTACHMENTS_GRACE_HOURS` | No | `24` | How long a file whose attachment record is deleted or missing stays before the hourly cleanup removes it |
+| `BACKUP_KEY` | No | none | The age post-quantum secret key (`AGE-SECRET-KEY-PQ-1...`) server backups are encrypted to; without it (or `BACKUP_KEY_FILE`) server backups are off ([Backups](#backups)) |
+| `BACKUP_KEY_FILE` | No | none | A file holding that key instead (for example a mounted secret), kept apart from the database; not with `BACKUP_KEY` |
+| `BACKUP_DIR` | No | `data/backups` | Folder for server backup files, one subfolder per user |
+| `BACKUP_KEEP_MAX` | No | `30` | The most backups a user may keep (1 to 1000) |
+| `BACKUP_STORAGE_MB` | No | `1024` | Backup storage per user in MiB; past it the oldest backups are deleted, never the newest |
+| `BACKUP_NOW_MINUTES` | No | `10` | Minutes between two "Back up now" requests of one user (`429 BACKUP_RATE_LIMITED`); `0` for no limit |
 | `S3_ENDPOINT` | No | `https://s3.<S3_REGION>.amazonaws.com` | With `s3` storage: base URL of the service, `https://` or `http://` (a MinIO on a private network, for example `http://minio:9000`) |
 | `S3_REGION` | No | `us-east-1` | With `s3` storage: the region requests are signed for (MinIO accepts `us-east-1` unless configured otherwise) |
 | `S3_BUCKET` | With `s3` | none | Bucket for the files; it must exist. Use one bucket (or none shared with other data) for Taskies |
@@ -65,6 +71,17 @@ With `s3`, the adapter (cargo feature `s3` of `taskies-storage`, which the API t
 
 For a local MinIO: `ATTACHMENTS_STORAGE=s3`, `S3_ENDPOINT=http://localhost:9000`, `S3_PATH_STYLE=true`, `S3_BUCKET=taskies`, and its access keys. `cargo test -p taskies-storage --features s3 -- --ignored` runs a round trip against it (the `S3_TEST_*` variables point the test elsewhere) and passes without checking anything when no server answers.
 
+## Backups
+
+Server backups ([backup.md](./backup.md#server-backups)) are off until the operator gives the API a key:
+
+```sh
+age-keygen -pq -o backup-key.txt   # age 1.3 or later; rage-keygen works too
+BACKUP_KEY_FILE=/run/secrets/backup-key.txt
+```
+
+Every backup is encrypted to the key's public half, and restores need the secret half, so the API keeps it in memory. Keep a copy of `backup-key.txt` somewhere other than the server and the database: with it, `age -d -i backup-key.txt <file>` opens any backup file by hand; without it, no backup opens. Backup files live in `BACKUP_DIR` on local disk (one subfolder per user, named by the SHA-256 of the backup id); S3 storage for backups is not built yet, so a Lambda deployment cannot keep server backups. The `server` binary looks for due backups every minute and deletes files no backup lists every hour; deleting an account deletes its backup rows, and that hourly job then deletes the files.
+
 ## Migrate and Seed Binaries
 
 Both read the `DB_*` variables above, plus:
@@ -84,7 +101,9 @@ Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Con
 | Variable | Default | Description |
 | --- | --- | --- |
 | `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email` (for example `password,oidc,email`). The web app shows the ones `GET /api/auth/setup` reports |
-| `AUTH_REGISTRATION_OPEN` | `false` | Allow password sign-ups after the first (administrator) account. The local sample sets `true` |
+| `AUTH_OPAQUE_SETUP` | required while `password` is in `AUTH_METHODS` | The OPAQUE server setup of password sign-in (128 bytes, base64url; see [Passwords](#passwords)). Without it the API does not start. A long-lived secret: the same on every instance, from the secret store, and backed up |
+| `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment token from an administrator (an invited or reset account) stays valid, 1 to 720 hours |
+| `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (an administrator approves each, see [Signup Approval](#signup-approval)) or `open`. The local sample sets `open` |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup (`rsauth.setup.token-issued`) | Token that makes the first account the administrator (16 or more characters). Set it when several instances run |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime |
@@ -98,9 +117,25 @@ Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Con
 
 The API checks the `auth` schema at startup, so it needs a reachable, migrated database (`make migrate` runs rsauth's migrations before Taskies' own).
 
-Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc`, and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`), each only while its method is on.
+Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc`, and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/opaque/register/start` and `/finish`, `POST /api/auth/opaque/login/start` and `/finish`, `POST /api/auth/opaque/enroll/start` and `/finish`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`, `POST /api/auth/password/forgot` and `/reset`, `POST /api/auth/signup/review` and `/decide`), each only while its method or feature is on.
 
-New OpenID Connect and email accounts wait for an administrator's approval by default (`pending`): they can sign in, and the web app keeps their session, but sync answers `403` until an administrator approves them (`POST /api/admin/users/{id}/approve`). On a first run without passwords, the web app asks for the setup token and, after the person signs in with the provider or an email code, calls `POST /api/auth/oidc/setup` or `/api/auth/email/setup`, which makes that account the approved administrator.
+New OpenID Connect and email accounts wait for an administrator's approval by default (`pending`): they can sign in, and the web app keeps their session, but sync answers `403` until an administrator approves them, from the mailed link ([Signup Approval](#signup-approval)) or `POST /api/admin/users/{id}/approve`. On a first run without passwords, the web app asks for the setup token and, after the person signs in with the provider or an email code, calls `POST /api/auth/oidc/setup` or `/api/auth/email/setup`, which makes that account the approved administrator.
+
+### Passwords
+
+Password sign-in is OPAQUE only (RFC 9807, rsauth ADR-011): the password never leaves the device. The web app (and the Tauri apps, which run it) and `taskies-mcp login` run rsauth's OPAQUE client, the web app as WebAssembly from `@taskies/wasm/crypto`; the server stores a record it cannot open. Sign-in, sign-up, and a password change take two round trips each (`/api/auth/opaque/{login,register,password}/start`, then `/finish`). There is no classic sign-in that sends the password, and no move from it: accounts from before OPAQUE must be enrolled again (an administrator's `POST /api/admin/users/{id}/enroll` hands out a one-time enrollment token), or registered anew.
+
+Generate `AUTH_OPAQUE_SETUP` once per deployment with rsauth's example, from a checkout of rsauth at the commit Taskies pins:
+
+```sh
+cargo run -p rsauth --example opaque-setup
+```
+
+(`rsauth::opaque::generate_setup()` makes the same.) Keep it in the secret store and give every instance the same value. Every password record depends on it: replacing or losing it makes every password fail, and those accounts must be enrolled again. The local sample carries a fixed value for development only.
+
+### Two-Factor Authentication
+
+Off by default. Set `AUTH_MFA=true` and `AUTH_MFA_KEY` (32 random bytes as base64url, `openssl rand -base64 32 | tr '+/' '-_'`, from the secret store) to ask for a second step after password and email sign-in: an authenticator app code or a recovery code. Add `AUTH_MFA_WEBAUTHN=true` with `AUTH_WEBAUTHN_RP_ID` (the web app's host name) and `AUTH_WEBAUTHN_ORIGINS` for security keys and passkeys. The other `AUTH_MFA_*` settings (required roles, lockout) are in the [rsauth integration guide](https://github.com/host39/rsauth/blob/main/docs/integration.md#two-factor-authentication). The web app shows the second step; `taskies-mcp` cannot, so accounts with two-factor sign-in use `--token` there.
 
 ### OpenID Connect
 
@@ -159,24 +194,47 @@ Add `email` to `AUTH_METHODS` and configure a mailer ([Mail](#mail)); without on
 | `AUTH_EMAIL_LINK_URL` | required | The web app's link page: `https://<web app>/auth/email` (`http://localhost:4000/auth/email` in development). rsauth appends `#token=...` as a fragment, which never reaches a server |
 | `AUTH_EMAIL_SECRET` | required | Server secret that keys the HMAC-SHA256 hashes codes and link tokens are stored as, so a copy of the database alone does not reveal them. At least 32 bytes of random text (`openssl rand -base64 32`), the same on every instance, from the secret store. Weak values (short, repetitive, placeholder words) stop the API at startup |
 | `AUTH_EMAIL_SECRET_PREVIOUS` | empty | The secret before a rotation: mail sent under it still works. To rotate, move the old value here, set a new `AUTH_EMAIL_SECRET` everywhere, and remove this after `AUTH_EMAIL_TTL_MINUTES` |
-| `AUTH_EMAIL_PRODUCT_NAME` | empty | Named in the mails, for example `Taskies` |
+| `AUTH_PRODUCT_NAME` | empty | Named in every mail (sign-in, recovery, signup), for example `Taskies` |
+| `AUTH_PASSWORD_RECOVERY_URL` | empty | Turns on "Forgot password" while `password` is on too: the web app's recovery page, `https://<web app>/auth/recover` ([Password Recovery](#password-recovery)) |
 | `AUTH_EMAIL_NEW_ACCOUNTS` | `off` | `off`: only addresses that an account confirmed get mail; `pending`: a first sign-in creates an account that waits for approval; `open`: an active account |
 | `AUTH_EMAIL_TTL_MINUTES` | `15` | How long a code and its link work (1 to 60) |
 | `AUTH_EMAIL_PER_HOUR` | `5` | Mails per address per hour |
 | `AUTH_EMAIL_IP_PER_HOUR` | `30` | Requests for a mail per client IP per hour |
 | `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be to change the account's email address or to set up its key vault (turning end-to-end encryption on) (1 to 1440); older sessions get `REAUTH_REQUIRED` and must sign in again |
 
+### Password Recovery
+
+With `password` and `email` on and `AUTH_PASSWORD_RECOVERY_URL` set, the sign-in form offers "Forgot password?". The server mails a code and a link to the account's confirmed address (addresses are confirmed by email sign-in or an address change; others get no mail, and the answer is the same for every address). The code is typed in the tab that asked; the link opens the web app's `/auth/recover` page in the browser that asked, which redeems it only when the new password is submitted. Redeeming signs the account out everywhere and returns a one-time enrollment, with which the device registers the new password over OPAQUE (`/api/auth/opaque/enroll/start` and `/finish`): the server never sees it, and the old password works until then. A reset does not unlock end-to-end encryption: that needs the passphrase, a security key, or the recovery key ([e2ee.md](./e2ee.md)).
+
+### Signup Approval
+
+Accounts that wait for approval (password sign-ups with `AUTH_REGISTRATION=pending`, and new OpenID Connect or email accounts with `pending`) ask the administrators themselves: right after the sign-up the web app shows a form for an address to tell the answer to and a note, which posts to `POST /api/auth/signup`. The administrators get a mail with Approve and Reject links to the web app's `/auth/signup` page, which shows the request and decides only when the button is pressed, signed in as an administrator of that server in the app's settings. The person gets a mail with the decision; rejected accounts are deleted.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AUTH_SIGNUP_LINK_URL` | empty | Turns signup requests on: the web app's decision page, `https://<web app>/auth/signup`. Needs a mailer |
+| `AUTH_SIGNUP_NOTIFY` | the administrators | Addresses that get the requests, comma-separated, instead of every active administrator with a confirmed address |
+| `AUTH_SIGNUP_TTL_DAYS` | `7` | How long the links work |
+| `AUTH_SIGNUP_TOKEN_ONLY` | `false` | Let the link decide without a signed-in administrator (whoever reads the administrator's mail can then let people in) |
+| `AUTH_SIGNUP_PER_HOUR` / `AUTH_SIGNUP_IP_PER_HOUR` | `20` / `3` | Request mails per hour in all; requests per client IP per hour |
+
+With Authelia as the only identity provider, new people have no Authelia user to sign in with, since Authelia has no self-registration. Turn on `email` next to `oidc` with `AUTH_EMAIL_NEW_ACCOUNTS=pending`: existing Authelia users keep signing in through Authelia, and new people sign in with an email code, ask for approval, and are let in from the mail (rsauth ADR-014).
+
 ### Mail
 
-The API sends email sign-in's mail itself (crate `lettre`, over rustls on aws-lc-rs, which prefers the hybrid post-quantum key exchange X25519MLKEM768; [privacy.md](./privacy.md#transport-security)):
+rsauth's built-in SMTP mailer (its `smtp` feature, rsauth ADR-013: lettre over rustls on aws-lc-rs, which prefers the hybrid post-quantum key exchange X25519MLKEM768; [privacy.md](./privacy.md#transport-security)) sends email sign-in codes, recovery links, and signup mail. Without `AUTH_SMTP_URL` or `AUTH_SMTP_LOG` there is no mailer, and the API refuses to start with `email`, recovery, or signup requests on.
 
-| Variable | Required | Default | Description |
-| --- | --- | --- | --- |
-| `SMTP_URL` | With `email` outside `local` | none | The SMTP server, credentials in the URL: `smtps://user:password@mail.example.com` (TLS, port 465) or `smtp://user:password@mail.example.com:587?tls=required` (STARTTLS). Other `smtp://` URLs only in `local` (a catcher such as Mailpit, `smtp://localhost:1025`). Inject it from your secret store; it is never logged |
-| `SMTP_FROM` | With `SMTP_URL` | none | The sender, `Taskies <taskies@example.com>` |
-| `SMTP_LOG_MESSAGES` | No | `false` | `local` without `SMTP_URL` only: also log each mail's code and link (`api.mail.logged-local-only`). Refused anywhere else |
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AUTH_SMTP_URL` | none | The SMTP server, credentials in the URL: `smtps://user:password@mail.example.com` (TLS, port 465) or `smtp://user:password@mail.example.com:587?tls=required` (STARTTLS). Percent-encode reserved characters of the user and password. Inject it from your secret store; it is never logged |
+| `AUTH_SMTP_FROM` | required with a mailer | The sender, `Taskies <taskies@example.com>` |
+| `AUTH_SMTP_REPLY_TO` | none | The reply address |
+| `AUTH_SMTP_TIMEOUT_SECONDS` | `10` | Connect and command timeout, 1 to 120 |
+| `AUTH_SMTP_CHECK` | `false` | Connect once at startup, so a wrong host or password stops the API |
+| `AUTH_SMTP_ALLOW_PLAIN` | `false` | `local` only: accept a URL without TLS, for a mail catcher. Refused anywhere else |
+| `AUTH_SMTP_LOG` | `false` | `local` only: log the recipient and subject of each mail instead of sending it, never its code or link (so nobody can sign in with it). Refused anywhere else |
 
-In `local` without `SMTP_URL` nothing is sent: the API logs `api.mail.disabled` at startup and `api.mail.not-sent` with the masked address for each mail, never a code or link unless `SMTP_LOG_MESSAGES=true`. Outside `local` without `SMTP_URL` there is no mailer, so `email` cannot be enabled. A failed delivery is logged as `rsauth.email.delivery-failed`; the person sees the same answer either way.
+Locally, `docker compose` (`make dev`) runs [Mailpit](https://mailpit.axllent.org), and the sample sends to it (`AUTH_SMTP_URL=smtp://localhost:1025`): read the codes and links at <http://localhost:8025>. A failed delivery is logged as `rsauth.mail.send.failed` with the masked address; the person sees the same answer either way.
 
 ## Web (`apps/web/.env.local`)
 

@@ -1,11 +1,10 @@
 //! API configuration parsed from environment variables. See `docs/env.md`. The `AUTH_*`
-//! variables are rsauth's, parsed by `rsauth::AuthConfig` in the composition root.
+//! variables are rsauth's, parsed by `rsauth::AuthConfig` and, for mail, `rsauth::smtp::SmtpConfig`
+//! in the composition root; this file only keeps rsauth's development mail switches in `local`.
 
-use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use lettre::message::Mailbox;
 use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, Env, EnvError, EnvParser};
 use taskies_storage::S3Config;
@@ -20,37 +19,53 @@ pub struct AppConfig {
     pub cors_allowed_origins: Vec<String>,
     pub db: DbConfig,
     pub attachments: AttachmentConfig,
-    /// How email sign-in's mail goes out (`SMTP_*`).
-    pub mail: MailConfig,
+    pub backups: BackupConfig,
 }
 
-/// How the API sends the mail of email sign-in (`docs/env.md`, "Mail").
-#[derive(Clone, Eq, PartialEq)]
-pub enum MailConfig {
-    /// No mailer: email sign-in cannot be turned on (rsauth refuses to start with `email` in
-    /// `AUTH_METHODS`). Outside `local` without `SMTP_URL`.
-    Off,
-    /// `local` without `SMTP_URL`: nothing is sent, the log says that a message would have been.
-    /// `messages` (`SMTP_LOG_MESSAGES=true`) also logs its code and link, for development.
-    Log { messages: bool },
-    /// An SMTP server (`SMTP_URL`, credentials in the URL) and the sender (`SMTP_FROM`).
-    Smtp { url: String, from: String },
+/// Server backups (`docs/env.md`, "Backups"): off until the operator sets `BACKUP_KEY`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BackupConfig {
+    /// The folder backup files are written to (`BACKUP_DIR`), apart from attachments.
+    pub dir: PathBuf,
+    /// The age secret key backups are encrypted to (`BACKUP_KEY` or `BACKUP_KEY_FILE`).
+    pub key: Option<BackupKey>,
+    /// The most backups a user may keep (`BACKUP_KEEP_MAX`).
+    pub keep: u16,
+    /// Bytes of backups per user (`BACKUP_STORAGE_MB`); the oldest go first past it.
+    pub storage: u64,
+    /// Time between two "Back up now" requests of one user (`BACKUP_NOW_MINUTES`).
+    pub interval: Duration,
 }
 
-impl fmt::Debug for MailConfig {
-    // The URL carries the SMTP password: never print it.
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Off => formatter.write_str("Off"),
-            Self::Log { messages } => formatter
-                .debug_struct("Log")
-                .field("messages", messages)
-                .finish(),
-            Self::Smtp { from, .. } => formatter
-                .debug_struct("Smtp")
-                .field("from", from)
-                .finish_non_exhaustive(),
+impl Default for BackupConfig {
+    fn default() -> Self {
+        Self {
+            dir: PathBuf::from("data/backups"),
+            key: None,
+            keep: 30,
+            storage: 1024 * MIB,
+            interval: Duration::from_secs(10 * 60),
         }
+    }
+}
+
+/// The operator's age secret key; never printed.
+#[derive(Clone, Eq, PartialEq)]
+pub struct BackupKey(String);
+
+impl BackupKey {
+    pub fn new(key: String) -> Self {
+        Self(key)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for BackupKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("BackupKey([redacted])")
     }
 }
 
@@ -87,6 +102,9 @@ impl Default for AttachmentConfig {
 
 const MIB: u64 = 1024 * 1024;
 
+/// The `AUTH_OPAQUE_SETUP` committed in `.env.sample`, which staging and production refuse.
+const SAMPLE_OPAQUE_SETUP: &str = "WSw6lCyyEEoHyikgt6hWSW033-5axKpy4QWJ1qzT1a5bCf5kzdEXv0u7a6vjDeCTLe49zMWiX5eRwSX0gw7ttvORLrbRslVGBMpL4pa36zFGaCeT5N3KEMiE0BZQCtMB_kVfN2y4Cv2Y__Bh7NAEhfM30T20zxf4f4xF8OODS1w";
+
 impl AppConfig {
     pub fn parse(env: &Env) -> Result<Self, EnvError> {
         let mut parser = EnvParser::new(env);
@@ -105,10 +123,17 @@ impl AppConfig {
         let storage = storage(&mut parser, defaults.storage);
         let quota_mb = parser.parse_or::<u64>("ATTACHMENTS_QUOTA_MB", defaults.quota / MIB);
         let grace_hours = parser.parse_or::<u64>("ATTACHMENTS_GRACE_HOURS", 24);
-        let mail = mail(&mut parser, environment);
+        dev_mail(&mut parser, environment);
+        let backups = backups(&mut parser);
 
         if port == 0 {
             parser.reject("PORT");
+        }
+        // The sample's OPAQUE server setup is public: refuse it outside local development.
+        if matches!(environment, Environment::Staging | Environment::Production)
+            && parser.optional("AUTH_OPAQUE_SETUP").as_deref() == Some(SAMPLE_OPAQUE_SETUP)
+        {
+            parser.reject("AUTH_OPAQUE_SETUP");
         }
         if quota_mb == 0 || quota_mb > u64::MAX / MIB {
             parser.reject("ATTACHMENTS_QUOTA_MB");
@@ -130,7 +155,7 @@ impl AppConfig {
                 quota: quota_mb.saturating_mul(MIB),
                 grace: Duration::from_secs(grace_hours.saturating_mul(60 * 60)),
             },
-            mail,
+            backups,
         })
     }
 }
@@ -169,45 +194,85 @@ fn storage(parser: &mut EnvParser<'_>, default: StorageConfig) -> StorageConfig 
     }
 }
 
-/// `SMTP_URL`, `SMTP_FROM`, and `SMTP_LOG_MESSAGES`. Outside `local` the connection must be
-/// encrypted (`smtps://`, or `smtp://` with `tls=required`), and messages are never logged.
-fn mail(parser: &mut EnvParser<'_>, environment: Environment) -> MailConfig {
-    let log = parser.parse_or("SMTP_LOG_MESSAGES", false);
-    let Some(url) = parser.optional("SMTP_URL") else {
-        if log && !environment.is_local() {
-            parser.reject("SMTP_LOG_MESSAGES");
+/// The `BACKUP_*` variables. The key comes from `BACKUP_KEY`, or from the file
+/// `BACKUP_KEY_FILE` names (kept apart from the database), and must be an age post-quantum
+/// secret key (`age-keygen -pq`).
+fn backups(parser: &mut EnvParser<'_>) -> BackupConfig {
+    let defaults = BackupConfig::default();
+    let dir = parser
+        .optional("BACKUP_DIR")
+        .map_or(defaults.dir, PathBuf::from);
+    let key = match (
+        parser.optional("BACKUP_KEY"),
+        parser.optional("BACKUP_KEY_FILE"),
+    ) {
+        (Some(key), None) => Some(key),
+        (None, Some(path)) => match std::fs::read_to_string(&path) {
+            Ok(text) => text
+                .lines()
+                .map(str::trim)
+                .find(|line| line.starts_with("AGE-SECRET-KEY-"))
+                .map(str::to_owned)
+                .or_else(|| {
+                    parser.reject("BACKUP_KEY_FILE");
+                    None
+                }),
+            Err(_) => {
+                parser.reject("BACKUP_KEY_FILE");
+                None
+            }
+        },
+        (Some(_), Some(_)) => {
+            parser.reject("BACKUP_KEY_FILE");
+            None
         }
-        return if environment.is_local() {
-            MailConfig::Log { messages: log }
-        } else {
-            MailConfig::Off
-        };
+        (None, None) => None,
     };
-    if log {
-        parser.reject("SMTP_LOG_MESSAGES");
+    let key = key.and_then(|key| {
+        if taskies_backup::recipient(&key).is_some() {
+            Some(BackupKey(key.trim().to_owned()))
+        } else {
+            parser.reject(if parser.optional("BACKUP_KEY").is_some() {
+                "BACKUP_KEY"
+            } else {
+                "BACKUP_KEY_FILE"
+            });
+            None
+        }
+    });
+    let keep = parser.parse_or::<u16>("BACKUP_KEEP_MAX", defaults.keep);
+    let storage_mb = parser.parse_or::<u64>("BACKUP_STORAGE_MB", defaults.storage / MIB);
+    let minutes = parser.parse_or::<u64>("BACKUP_NOW_MINUTES", 10);
+    if keep == 0 || keep > 1000 {
+        parser.reject("BACKUP_KEEP_MAX");
     }
-    if !smtp_url(&url, environment) {
-        parser.reject("SMTP_URL");
+    if storage_mb == 0 || storage_mb > u64::MAX / MIB {
+        parser.reject("BACKUP_STORAGE_MB");
     }
-    let from = parser.required("SMTP_FROM");
-    if !from.is_empty() && from.parse::<Mailbox>().is_err() {
-        parser.reject("SMTP_FROM");
+    if minutes > 24 * 60 {
+        parser.reject("BACKUP_NOW_MINUTES");
     }
-    MailConfig::Smtp { url, from }
+    BackupConfig {
+        dir,
+        key,
+        keep,
+        storage: storage_mb.saturating_mul(MIB),
+        interval: Duration::from_secs(minutes.saturating_mul(60)),
+    }
 }
 
-/// Whether `url` names an SMTP server the API may send through: `smtps://`, or `smtp://` with
-/// `tls=required`; plain `smtp://` only in `local` (a local catcher such as Mailpit).
-fn smtp_url(url: &str, environment: Environment) -> bool {
-    if let Some(rest) = url.strip_prefix("smtps://") {
-        return !rest.is_empty();
+/// rsauth's mail switches for development, `AUTH_SMTP_LOG` (log instead of sending) and
+/// `AUTH_SMTP_ALLOW_PLAIN` (a mail catcher without TLS), work only in `local`: elsewhere mail
+/// must go out, encrypted.
+fn dev_mail(parser: &mut EnvParser<'_>, environment: Environment) {
+    if environment.is_local() {
+        return;
     }
-    let Some(rest) = url.strip_prefix("smtp://") else {
-        return false;
-    };
-    let query = rest.split_once('?').map_or("", |(_, query)| query);
-    let required = query.split('&').any(|pair| pair == "tls=required");
-    !rest.is_empty() && (required || environment.is_local())
+    for name in ["AUTH_SMTP_LOG", "AUTH_SMTP_ALLOW_PLAIN"] {
+        if parser.parse_or(name, false) {
+            parser.reject(name);
+        }
+    }
 }
 
 fn comma_list(value: &str) -> Vec<String> {
@@ -246,6 +311,7 @@ mod tests {
         assert_eq!(config.log_level, LogLevel::Info);
         assert!(config.cors_allowed_origins.is_empty());
         assert_eq!(config.attachments, AttachmentConfig::default());
+        assert_eq!(config.backups, BackupConfig::default());
     }
 
     #[test]
@@ -356,99 +422,35 @@ mod tests {
     }
 
     #[test]
-    fn logs_mail_locally_without_smtp() {
-        let config = AppConfig::parse(&env(&[("ENVIRONMENT", "local")])).expect("valid");
-        assert_eq!(config.mail, MailConfig::Log { messages: false });
-        let config = AppConfig::parse(&env(&[
-            ("ENVIRONMENT", "local"),
-            ("SMTP_LOG_MESSAGES", "true"),
-        ]))
-        .expect("valid");
-        assert_eq!(config.mail, MailConfig::Log { messages: true });
-        let config = AppConfig::parse(&env(&[("ENVIRONMENT", "production")])).expect("valid");
-        assert_eq!(config.mail, MailConfig::Off);
-    }
-
-    #[test]
-    fn never_logs_messages_outside_local() {
-        let error = AppConfig::parse(&env(&[
+    fn keeps_development_mail_in_local() {
+        let dev = [("AUTH_SMTP_LOG", "true"), ("AUTH_SMTP_ALLOW_PLAIN", "true")];
+        let mut vars = vec![("ENVIRONMENT", "local")];
+        vars.extend(dev);
+        assert!(AppConfig::parse(&env(&vars)).is_ok());
+        let mut vars = vec![("ENVIRONMENT", "production")];
+        vars.extend(dev);
+        let error = AppConfig::parse(&env(&vars)).expect_err("invalid");
+        assert_eq!(error.fields, vec!["AUTH_SMTP_LOG", "AUTH_SMTP_ALLOW_PLAIN"]);
+        let off = AppConfig::parse(&env(&[
             ("ENVIRONMENT", "production"),
-            ("SMTP_LOG_MESSAGES", "true"),
-        ]))
-        .expect_err("invalid");
-        assert_eq!(error.fields, vec!["SMTP_LOG_MESSAGES"]);
-        let error = AppConfig::parse(&env(&[
-            ("ENVIRONMENT", "local"),
-            ("SMTP_LOG_MESSAGES", "true"),
-            ("SMTP_URL", "smtp://localhost:1025"),
-            ("SMTP_FROM", "Taskies <taskies@example.com>"),
-        ]))
-        .expect_err("invalid");
-        assert_eq!(error.fields, vec!["SMTP_LOG_MESSAGES"]);
-    }
-
-    #[test]
-    fn reads_smtp_settings() {
-        let config = AppConfig::parse(&env(&[
-            ("ENVIRONMENT", "production"),
-            ("SMTP_URL", "smtps://user:secret@mail.example.com"),
-            ("SMTP_FROM", "Taskies <taskies@example.com>"),
-        ]))
-        .expect("valid");
-        assert_eq!(
-            config.mail,
-            MailConfig::Smtp {
-                url: "smtps://user:secret@mail.example.com".to_owned(),
-                from: "Taskies <taskies@example.com>".to_owned(),
-            }
-        );
-        assert!(!format!("{:?}", config.mail).contains("secret"));
-        let starttls = AppConfig::parse(&env(&[
-            ("ENVIRONMENT", "staging"),
-            (
-                "SMTP_URL",
-                "smtp://user:secret@mail.example.com:587?tls=required",
-            ),
-            ("SMTP_FROM", "taskies@example.com"),
+            ("AUTH_SMTP_LOG", "false"),
         ]));
-        assert!(starttls.is_ok());
-        let local = AppConfig::parse(&env(&[
-            ("ENVIRONMENT", "local"),
-            ("SMTP_URL", "smtp://localhost:1025"),
-            ("SMTP_FROM", "taskies@example.com"),
-        ]));
-        assert!(local.is_ok());
+        assert!(off.is_ok());
     }
 
     #[test]
-    fn rejects_unencrypted_smtp() {
-        for url in [
-            "smtp://mail.example.com:25",
-            "smtp://mail.example.com:587?tls=opportunistic",
-            "http://mail.example.com",
-            "smtps://",
-        ] {
-            let error = AppConfig::parse(&env(&[
-                ("ENVIRONMENT", "production"),
-                ("SMTP_URL", url),
-                ("SMTP_FROM", "taskies@example.com"),
-            ]))
-            .expect_err(url);
-            assert_eq!(error.fields, vec!["SMTP_URL"], "{url}");
-        }
+    fn production_refuses_the_sample_opaque_setup() {
         let error = AppConfig::parse(&env(&[
             ("ENVIRONMENT", "production"),
-            ("SMTP_URL", "smtps://mail.example.com"),
-            ("SMTP_FROM", "not an address"),
+            ("AUTH_OPAQUE_SETUP", SAMPLE_OPAQUE_SETUP),
         ]))
-        .expect_err("invalid");
-        assert_eq!(error.fields, vec!["SMTP_FROM"]);
-        let error = AppConfig::parse(&env(&[
-            ("ENVIRONMENT", "production"),
-            ("SMTP_URL", "smtps://mail.example.com"),
+        .expect_err("sample setup");
+        assert_eq!(error.fields, vec!["AUTH_OPAQUE_SETUP"]);
+        AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("AUTH_OPAQUE_SETUP", SAMPLE_OPAQUE_SETUP),
         ]))
-        .expect_err("invalid");
-        assert_eq!(error.fields, vec!["SMTP_FROM"]);
+        .expect("local may use it");
     }
 
     #[test]
@@ -461,6 +463,47 @@ mod tests {
         assert_eq!(
             config.cors_allowed_origins,
             vec!["app.example.com", ".example.org"]
+        );
+    }
+
+    #[test]
+    fn reads_backup_settings() {
+        let key = "AGE-SECRET-KEY-PQ-1";
+        let bad = AppConfig::parse(&env(&[("ENVIRONMENT", "local"), ("BACKUP_KEY", key)]))
+            .expect_err("not a key");
+        assert_eq!(bad.fields, vec!["BACKUP_KEY"]);
+        let limits = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("BACKUP_KEEP_MAX", "0"),
+            ("BACKUP_STORAGE_MB", "0"),
+            ("BACKUP_NOW_MINUTES", "100000"),
+        ]))
+        .expect_err("limits");
+        assert_eq!(
+            limits.fields,
+            vec!["BACKUP_KEEP_MAX", "BACKUP_STORAGE_MB", "BACKUP_NOW_MINUTES"]
+        );
+        let config = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("BACKUP_DIR", "/var/backups/taskies"),
+            ("BACKUP_KEEP_MAX", "10"),
+            ("BACKUP_STORAGE_MB", "5"),
+            ("BACKUP_NOW_MINUTES", "0"),
+        ]))
+        .expect("valid");
+        assert_eq!(
+            config.backups,
+            BackupConfig {
+                dir: PathBuf::from("/var/backups/taskies"),
+                key: None,
+                keep: 10,
+                storage: 5 * MIB,
+                interval: Duration::ZERO,
+            }
+        );
+        assert_eq!(
+            format!("{:?}", BackupKey("AGE-SECRET".to_owned())),
+            "BackupKey([redacted])"
         );
     }
 }

@@ -41,6 +41,13 @@ export class FakeKey {
       id: this.id,
       rawId: buffer(this.id),
       type: "public-key",
+      // An assertion's signed parts, as a key answers `get`; the vault reads none of them.
+      response: {
+        clientDataJSON: buffer(Buffer.from('{"type":"webauthn.get"}').toString("base64url")),
+        authenticatorData: buffer(Buffer.from(`data-${this.secret}`).toString("base64url")),
+        signature: buffer(Buffer.from(`signature-${this.secret}`).toString("base64url")),
+        userHandle: null,
+      },
       getClientExtensionResults: () => ({
         ...(results
           ? {
@@ -95,12 +102,22 @@ export function fakeBrowser(
       browser.calls.push({ kind: "create", options: publicKey });
       if (browser.fail) throw new DOMException("refused", browser.fail);
       const current = browser.key;
-      if (!current.prf) return current.credential(undefined);
-      const salt = publicKey.extensions?.prf?.eval?.first;
-      return current.credential({
-        enabled: true,
-        first: salt === undefined ? undefined : current.output(text(salt)),
+      // A new credential carries its attestation; the vault reads none of it.
+      const attestationObject = buffer(
+        Buffer.from(`attestation-${current.secret}`).toString("base64url")
+      );
+      const made = (credential: ReturnType<FakeKey["credential"]>) => ({
+        ...credential,
+        response: { ...credential.response, attestationObject, getTransports: () => ["usb"] },
       });
+      if (!current.prf) return made(current.credential(undefined));
+      const salt = publicKey.extensions?.prf?.eval?.first;
+      return made(
+        current.credential({
+          enabled: true,
+          first: salt === undefined ? undefined : current.output(text(salt)),
+        })
+      );
     },
     get: async ({ publicKey }: { publicKey: Options }) => {
       browser.calls.push({ kind: "get", options: publicKey });

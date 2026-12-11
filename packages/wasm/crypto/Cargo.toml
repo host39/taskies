@@ -1,6 +1,6 @@
 [package]
 name = "taskies-crypto-wasm"
-description = "WebAssembly bindings to Taskies end-to-end encryption, a separate module the web app loads only for accounts with encryption on."
+description = "WebAssembly bindings to Taskies end-to-end encryption, the OPAQUE client of password sign-in, and QR codes of authenticator setup links, a separate module the web app loads only for Taskies accounts."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,8 +13,11 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 getrandom = { workspace = true }
 js-sys = { workspace = true }
-# The key vault's client library (rsauth ADR-007).
-rsauth = { workspace = true, features = ["vault"] }
+# The QR code of a new authenticator app's setup link, drawn by the web app.
+qrcode = { workspace = true }
+# The key vault's client library (rsauth ADR-007) and the OPAQUE client of password sign-in
+# (rsauth ADR-011).
+rsauth = { workspace = true, features = ["opaque", "vault"] }
 serde = { workspace = true }
 serde-wasm-bindgen = { workspace = true }
 zeroize = { workspace = true }
@@ -25,6 +28,7 @@ wasm-bindgen = { workspace = true }
 # In the browser, randomness comes from `crypto.getRandomValues`.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { workspace = true, features = ["wasm_js"] }
+getrandom-legacy = { workspace = true, features = ["js"] }
 
 [lints]
 workspace = true

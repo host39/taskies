@@ -6,10 +6,14 @@ import {
   disableKeyring,
   isCryptoError,
   isEnvelope,
+  isOpaqueError,
   loadCrypto,
+  opaqueLogin,
+  opaqueRegistration,
   openFile,
   openRecord,
   passphraseMin,
+  qrCode,
   recoverKeyring,
   rewrapKeyring,
   sealedSize,
@@ -108,5 +112,68 @@ describe("records and files", () => {
     expect(sealed.length).toBe(sealedSize(bytes.length));
     expect(sealedSize(5)).toBe(49);
     expect(openFile(key, keyring.kid, "a1", sealed)).toEqual(bytes);
+  });
+});
+
+// The ristretto255 base point: a valid group element, enough for a registration response
+// (evaluated element and server key) that the client can finish.
+const POINT = "4vKuCmq8TnGohKlhxQBRX1jjC2qlgt2NtqZZReCNLXY";
+
+describe("opaque", () => {
+  test("makes base64url messages without sending the password", () => {
+    const login = opaqueLogin(PASSPHRASE);
+    expect(login.request).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(login.request).not.toContain(btoa(PASSPHRASE).replace(/=+$/, ""));
+    login.free();
+    const registration = opaqueRegistration(PASSPHRASE);
+    const point = Buffer.from(POINT, "base64url");
+    const record = registration.finish(Buffer.concat([point, point]).toString("base64url"));
+    // The record: the client's public key, a masking key, and the envelope (192 bytes).
+    expect(Buffer.from(record, "base64url")).toHaveLength(192);
+  });
+
+  test("refuses short passwords and malformed answers", () => {
+    expect(
+      isOpaqueError(
+        thrown(() => opaqueRegistration("short")),
+        "WeakPassword"
+      )
+    ).toBe(true);
+    const login = opaqueLogin(PASSPHRASE);
+    expect(
+      isOpaqueError(
+        thrown(() => login.finish("not base64url!")),
+        "Malformed"
+      )
+    ).toBe(true);
+  });
+
+  test("a response that is not the account's record does not open", () => {
+    const login = opaqueLogin(PASSPHRASE);
+    // Evaluated element, masking nonce, masked response, server nonce, server key share, MAC.
+    const response = Buffer.alloc(320, 7);
+    for (const offset of [0, 224]) Buffer.from(POINT, "base64url").copy(response, offset);
+    const error = thrown(() => login.finish(response.toString("base64url")));
+    expect(error).toBeInstanceOf(Error);
+    expect(["WrongPassword", "Failed"]).toContain((error as Error).name);
+  });
+});
+
+describe("QR codes", () => {
+  test("a setup link becomes square rows with the finder pattern in the corner", () => {
+    const rows = qrCode("otpauth://totp/Taskies:jane?secret=JBSWY3DPEHPK3PXP&issuer=Taskies");
+    expect(rows.length).toBeGreaterThanOrEqual(21);
+    expect(rows.every((row) => row.length === rows.length)).toBe(true);
+    expect(rows[0]?.slice(0, 7)).toEqual(Array(7).fill(true));
+    expect(rows[1]?.[1]).toBe(false);
+  });
+
+  test("text too long for a QR code throws Invalid", () => {
+    expect(() => qrCode("x".repeat(4000))).toThrow();
+    try {
+      qrCode("x".repeat(4000));
+    } catch (error) {
+      expect(isCryptoError(error, "Invalid")).toBe(true);
+    }
   });
 });

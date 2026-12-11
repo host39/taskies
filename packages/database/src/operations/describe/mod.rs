@@ -20,11 +20,23 @@ pub struct TableDoc {
 pub const SCHEMA_OVERVIEW: &str =
     "Register tables in SCHEMA_TABLES as domains are added so readonly grants stay in sync.";
 
-pub const SCHEMA_TABLES: &[TableDoc] = &[TableDoc {
-    name: "records",
-    summary: "Synced records of each user (docs/sync.md): kind, id, seq, and client time",
-    omitted_columns: &[OmittedColumn {
-        name: "data",
-        reason: "the user's own tasks, notes, and settings",
-    }],
-}];
+pub const SCHEMA_TABLES: &[TableDoc] = &[
+    TableDoc {
+        name: "records",
+        summary: "Synced records of each user (docs/sync.md): kind, id, seq, and client time",
+        omitted_columns: &[OmittedColumn {
+            name: "data",
+            reason: "the user's own tasks, notes, and settings",
+        }],
+    },
+    TableDoc {
+        name: "backup_settings",
+        summary: "Server backup schedule of each user (docs/backup.md) and the state of its runs",
+        omitted_columns: &[],
+    },
+    TableDoc {
+        name: "backups",
+        summary: "Server backups of each user: when, size, record counts per kind, key id",
+        omitted_columns: &[],
+    },
+];

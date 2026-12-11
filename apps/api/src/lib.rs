@@ -13,13 +13,15 @@ use std::sync::Arc;
 use axum::Router;
 use axum::middleware::from_fn;
 use rsauth::RsAuth;
-use taskies_core::{AttachmentService, BlobStore, RecordRepository, SyncService};
+use taskies_core::{
+    AttachmentService, BackupService, BlobStore, Limits, Ports, RecordRepository, SyncService,
+};
 use taskies_database::DbPool;
 use taskies_middleware::{CorsOptions, cors, not_found, request_id, request_logger};
 
 use crate::helpers::vaults::AuthVaults;
 
-pub use crate::config::{AppConfig, AppState, AttachmentConfig, StorageConfig};
+pub use crate::config::{AppConfig, AppState, AttachmentConfig, BackupConfig, StorageConfig};
 
 pub struct AppDependencies {
     pub config: AppConfig,
@@ -30,6 +32,22 @@ pub struct AppDependencies {
     pub records: Arc<dyn RecordRepository>,
     /// Attachment files (local disk in production, memory in tests).
     pub blobs: Arc<dyn BlobStore>,
+    /// Server backups, built by [`backup_service`] on the same records and files.
+    pub backups: Arc<BackupService>,
+}
+
+/// The server backup service: backups of `records` and their attachment files (`blobs`),
+/// written to `ports.files` (`BACKUP_DIR`) and encrypted to `BACKUP_KEY`.
+pub fn backup_service(config: &BackupConfig, ports: Ports) -> BackupService {
+    BackupService::new(
+        ports,
+        config.key.as_ref().map(|key| key.expose().to_owned()),
+        Limits {
+            keep: config.keep,
+            storage: config.storage,
+            interval: i64::try_from(config.interval.as_millis()).unwrap_or(i64::MAX),
+        },
+    )
 }
 
 pub fn create_app(dependencies: AppDependencies) -> Router {
@@ -39,6 +57,7 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
         auth,
         records,
         blobs,
+        backups,
     } = dependencies;
 
     let cors_options = CorsOptions {
@@ -53,6 +72,7 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
     let sync = Arc::new(SyncService::new(records).vaults(Arc::new(AuthVaults::new(auth.clone()))));
     let state = AppState {
         attachments,
+        backups,
         config: Arc::new(config),
         db,
         sync,

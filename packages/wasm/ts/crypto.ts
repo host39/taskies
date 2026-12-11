@@ -1,6 +1,7 @@
-// Typed entry point to end-to-end encryption compiled to WebAssembly (`docs/e2ee.md`). It is a
+// Typed entry point to end-to-end encryption compiled to WebAssembly (`docs/e2ee.md`), and to the
+// OPAQUE client of password sign-in (`opaqueLogin`, `opaqueRegistration`, `docs/sync.md`). It is a
 // module of its own, separate from the domain in `index.ts`: Argon2 and the cipher are only
-// needed by Taskies accounts with encryption on. Call `loadCrypto()` before any other function;
+// needed by Taskies accounts. Call `loadCrypto()` before any other function;
 // every function after that is synchronous (deriving a key from a passphrase takes about a
 // second, so call those off the input handler and show progress).
 //
@@ -465,4 +466,69 @@ export function unlockSecurityKey(
 /** A credential's JSON without its PRF result, for anything that leaves the device. */
 export function withoutPrf<T extends object>(credential: T): T {
   return wasm.withoutPrf(credential);
+}
+
+/** The `name` of a thrown OPAQUE failure. */
+export type OpaqueErrorName = "WrongPassword" | "WeakPassword" | "Malformed" | "Failed";
+
+/** True when `error` is an OPAQUE failure with that name. */
+export function isOpaqueError(error: unknown, name: OpaqueErrorName): boolean {
+  return error instanceof Error && error.name === name;
+}
+
+/**
+ * One OPAQUE operation of password sign-in (rsauth ADR-011): send `request` with the start, then
+ * `finish` with the server's answer and send what it returns with the finish. The password stays
+ * on the device, and the export key never leaves WebAssembly. `finish` works once and releases
+ * the client state; call `free` instead when the start fails.
+ */
+export type OpaqueClient = {
+  readonly request: string;
+  finish(response: string): string;
+  free(): void;
+};
+
+function client(state: wasm.OpaqueLogin | wasm.OpaqueRegistration, password: string): OpaqueClient {
+  return {
+    request: state.request,
+    finish(response) {
+      try {
+        return state.finish(password, response);
+      } finally {
+        state.free();
+      }
+    },
+    free: () => state.free(),
+  };
+}
+
+/**
+ * A sign-in: `request` is the `credentialRequest`, and `finish(credentialResponse)` the
+ * `credentialFinalization` (about half a second of key stretching). `finish` throws
+ * `WrongPassword` when the password does not open the account's record, or there is no account.
+ */
+export function opaqueLogin(password: string): OpaqueClient {
+  return client(new wasm.OpaqueLogin(password), password);
+}
+
+/**
+ * A sign-up: `request` is the `registrationRequest`, and `finish(registrationResponse)` the
+ * `registrationRecord`. Throws `WeakPassword` unless the password has 12 to 256 bytes (the server
+ * cannot check it).
+ */
+export function opaqueRegistration(password: string): OpaqueClient {
+  return client(new wasm.OpaqueRegistration(password), password);
+}
+
+/**
+ * The QR code of `text` (a new authenticator app's `otpauth://` setup link) as rows of modules,
+ * `true` for dark, without the quiet zone. Drawn on the device, so the link's secret goes nowhere.
+ * Throws `Invalid` for text too long for a QR code.
+ */
+export function qrCode(text: string): boolean[][] {
+  const cells = wasm.qrModules(text);
+  const side = Math.round(Math.sqrt(cells.length));
+  return Array.from({ length: side }, (_, row) =>
+    Array.from(cells.subarray(row * side, (row + 1) * side), (cell) => cell === 1)
+  );
 }

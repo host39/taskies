@@ -60,7 +60,7 @@ describe("email API", () => {
       { email: "jane@example.com", code: " ABCD-EFGH " },
       code.fetcher
     );
-    expect(session.user.pending).toBe(true);
+    expect("user" in session && session.user.pending).toBe(true);
     expect(JSON.parse(String(code.calls[0]?.init.body))).toEqual({
       email: "jane@example.com",
       code: "ABCD-EFGH",

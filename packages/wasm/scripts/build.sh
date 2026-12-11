@@ -26,7 +26,8 @@ build() {
 build -p taskies-wasm -p taskies-backup-wasm -p taskies-crypto-wasm -p taskies-tools-wasm
 build -p taskies-caldav-wasm
 
+target="${CARGO_TARGET_DIR:-target}"
 for module in taskies_wasm taskies_backup_wasm taskies_caldav_wasm taskies_crypto_wasm taskies_tools_wasm; do
   wasm-bindgen --target web --out-dir packages/wasm/pkg \
-    "target/wasm32-unknown-unknown/$profile/$module.wasm"
+    "$target/wasm32-unknown-unknown/$profile/$module.wasm"
 done

@@ -1,16 +1,17 @@
+import { SignupRequest } from "@web/components/Accounts/SignupRequest";
 import { CenteredPage } from "@web/components/Layout/CenteredPage";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { Logo } from "@web/components/Logo/Logo";
 import { settingsPath } from "@web/routes/path";
 import { useSync } from "@web/sync/hooks";
 import { finishOidc, flowStore } from "@web/sync/oidc";
-import { complete, PENDING_NOTICE } from "@web/sync/signin";
+import { complete } from "@web/sync/signin";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 export type Progress =
   | { step: "working" }
-  | { step: "pending" }
+  | { step: "pending"; server: string; token: string }
   | { step: "failed"; message: string };
 
 /**
@@ -39,8 +40,9 @@ export default function CallbackPage() {
     finishOidc(current, { storage })
       .then(async (result) => {
         const outcome = await complete(sync, { ...result, method: "oidc" });
-        if (outcome.pending) setProgress({ step: "pending" });
-        else navigate(settingsPath("accounts"), { replace: true });
+        if (outcome.pending) {
+          setProgress({ step: "pending", server: outcome.server, token: outcome.token });
+        } else navigate(settingsPath("accounts"), { replace: true });
       })
       .catch((error: unknown) => {
         setProgress({
@@ -62,21 +64,28 @@ export function CallbackView({ progress }: { progress: Progress }) {
         </p>
       )}
       {progress.step === "pending" && (
-        <p role="status" className="text-sm">
-          {PENDING_NOTICE}
-        </p>
+        <SignupRequest
+          server={progress.server}
+          token={progress.token}
+          method="oidc"
+          action={<SettingsLink />}
+        />
       )}
       {progress.step === "failed" && (
         <p role="alert" className="text-sm text-overdue">
           {progress.message}
         </p>
       )}
-      {progress.step !== "working" && (
-        <Link to={settingsPath("accounts")} className="primary-button inline-block">
-          Go to settings
-        </Link>
-      )}
+      {progress.step === "failed" && <SettingsLink />}
     </AuthPanel>
+  );
+}
+
+function SettingsLink() {
+  return (
+    <Link to={settingsPath("accounts")} className="primary-button inline-block">
+      Go to settings
+    </Link>
   );
 }
 

@@ -1,0 +1,31 @@
+meta {
+  name: 02-01 Register Start
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/auth/opaque/register/start
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "username": "bruno_unfinished",
+    "registrationRequest": "4vKuCmq8TnGohKlhxQBRX1jjC2qlgt2NtqZZReCNLXY"
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.registration: isString
+  res.body.data.registrationResponse: isString
+  res.body.data.expiresAt: isString
+}
+
+docs {
+  **Endpoint:** `POST /api/auth/opaque/register/start`
+
+  **This test verifies:** an OPAQUE sign-up starts with a registration request (a blinded group element, here the ristretto255 base point) and answers the server's registration response and a one-time token. Bruno cannot run an OPAQUE client, so `scripts/test-bruno.sh` registers the test account and signs it in beforehand with rsauth's Rust client (`cargo run -p taskies-api --example opaque-session`) and passes `username` and `token` in.
+}
