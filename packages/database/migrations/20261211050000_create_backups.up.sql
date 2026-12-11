@@ -1,0 +1,39 @@
+-- create_backups: server backups (docs/backup.md, "Server Backups"). backup_settings holds each
+-- user's schedule and the state of its runs; backups lists the stored backups, whose files live
+-- in the backup storage (BACKUP_DIR), apart from the database. Deleting a user deletes both
+-- rows; the cleanup job then deletes the files.
+
+CREATE TABLE backup_settings (
+  next_at    timestamptz,
+  failed_at  timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  minute     smallint    NOT NULL CHECK (minute BETWEEN 0 AND 1439),
+  keep       smallint    NOT NULL CHECK (keep >= 1),
+  weekday    smallint    NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+  user_id    uuid        PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+  schedule   text        NOT NULL CHECK (schedule IN ('off', 'daily', 'weekly')),
+  zone       text        NOT NULL,
+  error      text
+);
+
+CREATE INDEX backup_settings_next_at_idx ON backup_settings (next_at) WHERE next_at IS NOT NULL;
+
+COMMENT ON COLUMN backup_settings.minute IS 'Time of day of a scheduled run, minutes after midnight in zone';
+COMMENT ON COLUMN backup_settings.weekday IS 'Day of a weekly run: 0 is Monday';
+COMMENT ON COLUMN backup_settings.zone IS 'IANA time zone name';
+
+CREATE TABLE backups (
+  created_at timestamptz NOT NULL,
+  size       bigint      NOT NULL CHECK (size >= 0),
+  id         uuid        PRIMARY KEY,
+  user_id    uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  trigger    text        NOT NULL CHECK (trigger IN ('manual', 'scheduled', 'restore')),
+  kid        text,
+  counts     jsonb       NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX backups_user_id_created_at_idx ON backups (user_id, created_at DESC);
+
+COMMENT ON COLUMN backups.size IS 'Bytes of the stored, encrypted file';
+COMMENT ON COLUMN backups.kid IS 'Key id of the account''s end-to-end encryption when taken';
+COMMENT ON COLUMN backups.counts IS 'Live records per kind when taken';
