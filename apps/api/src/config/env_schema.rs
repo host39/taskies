@@ -87,6 +87,9 @@ impl Default for AttachmentConfig {
 
 const MIB: u64 = 1024 * 1024;
 
+/// The `AUTH_OPAQUE_SETUP` committed in `.env.sample`, which staging and production refuse.
+const SAMPLE_OPAQUE_SETUP: &str = "WSw6lCyyEEoHyikgt6hWSW033-5axKpy4QWJ1qzT1a5bCf5kzdEXv0u7a6vjDeCTLe49zMWiX5eRwSX0gw7ttvORLrbRslVGBMpL4pa36zFGaCeT5N3KEMiE0BZQCtMB_kVfN2y4Cv2Y__Bh7NAEhfM30T20zxf4f4xF8OODS1w";
+
 impl AppConfig {
     pub fn parse(env: &Env) -> Result<Self, EnvError> {
         let mut parser = EnvParser::new(env);
@@ -109,6 +112,12 @@ impl AppConfig {
 
         if port == 0 {
             parser.reject("PORT");
+        }
+        // The sample's OPAQUE server setup is public: refuse it outside local development.
+        if matches!(environment, Environment::Staging | Environment::Production)
+            && parser.optional("AUTH_OPAQUE_SETUP").as_deref() == Some(SAMPLE_OPAQUE_SETUP)
+        {
+            parser.reject("AUTH_OPAQUE_SETUP");
         }
         if quota_mb == 0 || quota_mb > u64::MAX / MIB {
             parser.reject("ATTACHMENTS_QUOTA_MB");
@@ -449,6 +458,21 @@ mod tests {
         ]))
         .expect_err("invalid");
         assert_eq!(error.fields, vec!["SMTP_FROM"]);
+    }
+
+    #[test]
+    fn production_refuses_the_sample_opaque_setup() {
+        let error = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "production"),
+            ("AUTH_OPAQUE_SETUP", SAMPLE_OPAQUE_SETUP),
+        ]))
+        .expect_err("sample setup");
+        assert_eq!(error.fields, vec!["AUTH_OPAQUE_SETUP"]);
+        AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("AUTH_OPAQUE_SETUP", SAMPLE_OPAQUE_SETUP),
+        ]))
+        .expect("local may use it");
     }
 
     #[test]

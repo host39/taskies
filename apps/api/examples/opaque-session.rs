@@ -4,6 +4,8 @@
 //!
 //! `cargo run -p taskies-api --example opaque-session -- <base url> <setup token>`. The first
 //! account of a database takes the setup token; later ones need `AUTH_REGISTRATION_OPEN=true`.
+//! It refuses any server but this machine's (`localhost`, `127.0.0.1`, `[::1]`), and the
+//! account's password is random and never printed.
 
 use std::io::Write;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,13 +16,15 @@ use rsauth::opaque::Registration;
 use serde_json::json;
 use taskies_mcp::client::Server;
 
-/// The password of the smoke test account; it never leaves this process.
-const PASSWORD: &str = "correct horse battery";
-
 type Failure = Box<dyn std::error::Error>;
 
-async fn register(server: &Server, username: &str, setup: &str) -> Result<(), Failure> {
-    let (registration, request) = Registration::start(PASSWORD)?;
+async fn register(
+    server: &Server,
+    username: &str,
+    password: &str,
+    setup: &str,
+) -> Result<(), Failure> {
+    let (registration, request) = Registration::start(password)?;
     let body = json!({ "username": username, "registrationRequest": encode(&request) });
     let started = server
         .send(
@@ -38,7 +42,7 @@ async fn register(server: &Server, username: &str, setup: &str) -> Result<(), Fa
         .as_str()
         .and_then(decode)
         .ok_or("the registration answer has no registration response")?;
-    let upload = registration.finish(PASSWORD, &response)?.upload;
+    let upload = registration.finish(password, &response)?.upload;
     let body = json!({
         "registration": data["registration"],
         "displayName": "Bruno",
@@ -65,6 +69,13 @@ fn main() -> Result<(), Failure> {
         .next()
         .unwrap_or_else(|| "http://localhost:3000".to_owned());
     let setup = args.next().unwrap_or_default();
+    if !local(&base) {
+        return Err(format!(
+            "{base} is not this machine: this example only runs against a local API"
+        )
+        .into());
+    }
+    let password = format!("bruno-{}", uuid::Uuid::new_v4().simple());
     let username = format!(
         "bruno_{}",
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()
@@ -74,10 +85,27 @@ fn main() -> Result<(), Failure> {
         .build()?;
     let token = runtime.block_on(async {
         let server = Server::new(&base)?;
-        register(&server, &username, &setup).await?;
-        let token = taskies_mcp::commands::sign_in(&server, &username, PASSWORD).await?;
+        register(&server, &username, &password, &setup).await?;
+        let token = taskies_mcp::commands::sign_in(&server, &username, &password).await?;
         Ok::<_, Failure>(token)
     })?;
     writeln!(std::io::stdout(), "{username} {}", token.as_str())?;
     Ok(())
+}
+
+/// Whether the base URL names this machine.
+fn local(base: &str) -> bool {
+    let rest = base
+        .strip_prefix("http://")
+        .or_else(|| base.strip_prefix("https://"))
+        .unwrap_or("");
+    let host = rest.split('/').next().unwrap_or("");
+    let host = host.rsplit_once(':').map_or(host, |(name, port)| {
+        if port.chars().all(|c| c.is_ascii_digit()) {
+            name
+        } else {
+            host
+        }
+    });
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }

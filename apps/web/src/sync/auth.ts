@@ -120,6 +120,14 @@ async function call<T extends z.ZodType>(
       wait
     );
   }
+  // Only a sign-in answers 202: the account needs a second step (rsauth MFA).
+  if (response.status === 202) {
+    throw new AuthError(
+      "This account needs a second sign-in step, which this app does not offer yet.",
+      202,
+      "MFA_REQUIRED"
+    );
+  }
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
     throw new AuthError("This does not look like a Taskies server.", response.status);
