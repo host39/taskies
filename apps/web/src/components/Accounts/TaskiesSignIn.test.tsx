@@ -22,9 +22,12 @@ const UI: Ui = {
   run: async () => true,
 };
 
+const SERVER = "https://tasks.example.com";
+
 const ALL: Setup = {
   needsSetup: false,
-  registrationOpen: false,
+  registration: "off",
+  passwordRecovery: false,
   methods: ["password", "oidc", "email"],
   oidc: { name: "Authelia", issuer: "https://auth.example.com", clientId: "taskies" },
 };
@@ -185,9 +188,9 @@ describe("auth pages", () => {
 
   test("the callback page shows progress, pending approval and failures", () => {
     expect(render(<CallbackView progress={{ step: "working" }} />)).toContain("Finishing sign-in");
-    expect(render(<CallbackView progress={{ step: "pending" }} />)).toContain(
-      "waits for an administrator"
-    );
+    expect(
+      render(<CallbackView progress={{ step: "pending", server: SERVER, token: "t" }} />)
+    ).toContain("waits for an administrator");
     const failed = render(<CallbackView progress={{ step: "failed", message: "Refused." }} />);
     expect(failed).toContain("Refused.");
     expect(failed).toContain("Go to settings");

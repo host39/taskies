@@ -1,10 +1,11 @@
 import { SecondStep } from "@web/components/Accounts/SecondStep";
+import { SignupRequest } from "@web/components/Accounts/SignupRequest";
 import { AuthPanel } from "@web/routes/auth/callback";
 import { settingsPath } from "@web/routes/path";
 import { emailVerify, isStep, type MfaStep, type SignIn } from "@web/sync/auth";
 import { forget, linkToken, masked, type Waiting, waiting } from "@web/sync/email";
 import { useSync } from "@web/sync/hooks";
-import { browserStore, complete, host, PENDING_NOTICE } from "@web/sync/signin";
+import { browserStore, complete, host } from "@web/sync/signin";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -13,7 +14,7 @@ export type LinkState =
   | { step: "ready"; waiting: Waiting }
   | { step: "busy"; waiting: Waiting }
   | { step: "second"; waiting: Waiting; challenge: MfaStep }
-  | { step: "pending" }
+  | { step: "pending"; server: string; token: string }
   | { step: "failed"; message: string };
 
 /**
@@ -65,8 +66,9 @@ export default function EmailLinkPage() {
       session,
       method: "email",
     });
-    if (outcome.pending) setState({ step: "pending" });
-    else navigate(settingsPath("accounts"), { replace: true });
+    if (outcome.pending) {
+      setState({ step: "pending", server: outcome.server, token: outcome.token });
+    } else navigate(settingsPath("accounts"), { replace: true });
   };
 
   if (state.step === "second") {
@@ -125,19 +127,26 @@ export function EmailLinkView({ state, onContinue }: { state: LinkState; onConti
         </>
       )}
       {state.step === "pending" && (
-        <p role="status" className="text-sm">
-          {PENDING_NOTICE}
-        </p>
+        <SignupRequest
+          server={state.server}
+          token={state.token}
+          method="email"
+          action={
+            <Link to={settingsPath("accounts")} className="primary-button inline-block">
+              Go to settings
+            </Link>
+          }
+        />
       )}
       {state.step === "failed" && (
-        <p role="alert" className="text-sm text-overdue">
-          {state.message}
-        </p>
-      )}
-      {(state.step === "pending" || state.step === "failed") && (
-        <Link to={settingsPath("accounts")} className="secondary-button inline-block">
-          Go to settings
-        </Link>
+        <>
+          <p role="alert" className="text-sm text-overdue">
+            {state.message}
+          </p>
+          <Link to={settingsPath("accounts")} className="secondary-button inline-block">
+            Go to settings
+          </Link>
+        </>
       )}
     </AuthPanel>
   );

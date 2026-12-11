@@ -88,6 +88,15 @@ export const apiRoutes = {
   emailStart: "/api/auth/email/start",
   emailVerify: "/api/auth/email/verify",
   emailSetup: "/api/auth/email/setup",
+  /** Password recovery by email (rsauth ADR-013); the new password is an OPAQUE enrollment. */
+  passwordForgot: "/api/auth/password/forgot",
+  passwordReset: "/api/auth/password/reset",
+  opaqueEnrollStart: "/api/auth/opaque/enroll/start",
+  opaqueEnrollFinish: "/api/auth/opaque/enroll/finish",
+  /** Self-signup with administrator approval (rsauth ADR-014). */
+  signup: "/api/auth/signup",
+  signupReview: "/api/auth/signup/review",
+  signupDecide: "/api/auth/signup/decide",
   /** The second sign-in step (rsauth two-factor authentication), each with the challenge. */
   mfaVerify: "/api/auth/mfa/verify",
   totpBegin: "/api/auth/mfa/totp/begin",

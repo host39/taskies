@@ -11,18 +11,23 @@ use http_body_util::BodyExt;
 use rsauth::base64url::encode;
 use rsauth::opaque::{Registration, Server, generate_setup};
 use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes};
-use rsauth::{AuthConfig, AuthMethod, EmailConfig, OidcConfig, RsAuth, Signups};
+use rsauth::{
+    AuthConfig, AuthMethod, Email, EmailConfig, OidcConfig, RsAuth, SignupConfig, Signups,
+};
 use serde_json::{Value, json};
 use taskies_core::testing::{MemoryBlobs, MemoryRecords};
 use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
 use tower::ServiceExt;
 
-use crate::config::{AppConfig, AttachmentConfig, MailConfig};
+use crate::config::{AppConfig, AttachmentConfig};
 use crate::{AppDependencies, create_app};
 
 /// The setup token of the first account in tests.
 pub const SETUP: &str = "a-long-enough-setup-token";
+
+/// Where [`signin_app`] mails signup requests.
+pub const ADMIN_MAIL: &str = "admin@example.com";
 
 /// The password of the accounts tests register.
 pub const PASSWORD: &str = "correct horse battery";
@@ -49,7 +54,6 @@ pub fn config() -> AppConfig {
             quota: 64,
             ..AttachmentConfig::default()
         },
-        mail: MailConfig::Log { messages: false },
     }
 }
 
@@ -70,9 +74,11 @@ pub async fn auth() -> RsAuth {
         .expect("built")
 }
 
-/// rsauth on in-memory fakes with every sign-in method Taskies offers: passwords, OpenID Connect
-/// (the fakes' issuer, named "Authelia"), and email (new accounts open). The fakes keep the mail
-/// and accept the ID tokens a test registers.
+/// rsauth on in-memory fakes with every sign-in method Taskies offers: passwords (sign-ups wait for
+/// approval), OpenID Connect (the fakes' issuer, named "Authelia"), and email (new accounts open),
+/// with password recovery and signup requests mailed to [`ADMIN_MAIL`]. The links open the web
+/// app's pages (`/auth/email`, `/auth/recover`, `/auth/signup`). The fakes keep the mail and
+/// accept the ID tokens a test registers.
 pub async fn signin_app() -> (Router, Fakes) {
     let fakes = Fakes::new();
     let settings = AuthConfig::builder()
@@ -83,6 +89,13 @@ pub async fn signin_app() -> (Router, Fakes) {
         ])
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
+        .registration(Signups::Pending)
+        .signup(
+            SignupConfig::builder("http://localhost:4000/auth/signup")
+                .notify(vec![Email::new(ADMIN_MAIL).expect("valid address")])
+                .build()
+                .expect("valid signup config"),
+        )
         .vault(true)
         .oidc(
             OidcConfig::builder(FAKE_ISSUER, "taskies")
@@ -96,6 +109,7 @@ pub async fn signin_app() -> (Router, Fakes) {
                 "+PCGPaLpbi9Dsewweeu7snxmPFt9t6h9NmY3Nrz8VtM=",
             )
             .product("Taskies")
+            .recovery("http://localhost:4000/auth/recover")
             .new_accounts(Signups::Open)
             .build()
             .expect("valid email config"),

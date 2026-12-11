@@ -1,0 +1,29 @@
+meta {
+  name: 02-08 Reset Wrong Code
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/api/auth/password/reset
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "email": "nobody@example.com",
+    "code": "AAAA-AAAA"
+  }
+}
+
+assert {
+  res.status: eq 401
+  res.body.code: eq INVALID_CODE
+}
+
+docs {
+  **Endpoint:** `POST /api/auth/password/reset`
+
+  **This test verifies:** a wrong recovery code answers `401 INVALID_CODE` and hands out no enrollment.
+}

@@ -16,5 +16,14 @@ services:
       timeout: 5s
       retries: 10
 
+  # Development mail catcher: the API sends sign-in codes, recovery links, and signup approval
+  # mail here (AUTH_SMTP_URL=smtp://localhost:1025 in the local sample); read them at
+  # http://localhost:8025. Bound to the loopback interface only.
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+
 volumes:
   postgres_data:

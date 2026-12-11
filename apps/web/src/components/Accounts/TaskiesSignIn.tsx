@@ -1,6 +1,8 @@
 import { EmailSignIn } from "@web/components/Accounts/EmailSignIn";
 import { describe, Failure, Field } from "@web/components/Accounts/Field";
+import { PasswordRecovery } from "@web/components/Accounts/PasswordRecovery";
 import { SecondStep } from "@web/components/Accounts/SecondStep";
+import { SignupRequest } from "@web/components/Accounts/SignupRequest";
 import { useUi } from "@web/components/Shell/ui";
 import {
   AuthError,
@@ -15,7 +17,7 @@ import {
   signIn,
 } from "@web/sync/auth";
 import { startOidc } from "@web/sync/oidc";
-import { browserStore, type Intent, PENDING_NOTICE } from "@web/sync/signin";
+import { browserStore, type Intent } from "@web/sync/signin";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 
 type TaskiesSignInProps = {
@@ -30,6 +32,9 @@ type TaskiesSignInProps = {
   /** The server's sign-in methods when already known (tests); fetched otherwise. */
   initial?: Setup;
 };
+
+/** How the account signed in. */
+type Sign = "password" | "email";
 
 type Problem = { message: string; field?: string } | null;
 
@@ -53,16 +58,20 @@ export function TaskiesSignIn({
   const { run } = useUi();
   const [setupToken, setSetupToken] = useState("");
   const [error, setError] = useState<Problem>(null);
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ token: string; method: Sign } | null>(null);
+  const [recovering, setRecovering] = useState(false);
+  const [returning, setReturning] = useState("");
   const id = useId();
   const setup = useSetup(url, initial, setError);
   const [picked, setPicked] = useState<Method | null>(null);
   const [second, setSecond] = useState<Second | null>(null);
 
   /** Hands the session on, after showing that a new account waits for approval. */
-  const finish = async (session: SignIn, claimed: boolean) => {
+  const finish = async (session: SignIn, claimed: boolean, method: Sign) => {
     const waits = session.user.pending && !claimed;
-    await (waits ? setPending(session.token) : run(() => onToken(session.token)));
+    await (waits
+      ? setPending({ token: session.token, method })
+      : run(() => onToken(session.token)));
   };
 
   const { methods, method, form, provider, firstRun, canCreate } = shape(setup, picked, again);
@@ -70,7 +79,26 @@ export function TaskiesSignIn({
   const claim = firstRun ? setupToken : undefined;
 
   if (pending) {
-    return <PendingNotice onContinue={() => run(() => onToken(pending))} />;
+    return (
+      <SignupRequest
+        server={url}
+        token={pending.token}
+        method={pending.method}
+        action={<ContinueButton onContinue={() => run(() => onToken(pending.token))} />}
+      />
+    );
+  }
+
+  if (recovering) {
+    return (
+      <PasswordRecovery
+        url={url}
+        onBack={(username) => {
+          setReturning(username ?? "");
+          setRecovering(false);
+        }}
+      />
+    );
   }
 
   if (second) {
@@ -123,7 +151,10 @@ export function TaskiesSignIn({
           firstRun={firstRun}
           setupToken={setupToken}
           setupField={setupField}
-          onSession={(session) => finish(session, false)}
+          recovery={setup?.passwordRecovery === true}
+          initialUsername={returning}
+          onForgot={() => setRecovering(true)}
+          onSession={(session) => finish(session, false, "password")}
           onStep={onStep}
           onCancel={onCancel}
         />
@@ -133,7 +164,7 @@ export function TaskiesSignIn({
           url={url}
           intent={intent}
           setupToken={claim}
-          onSession={finish}
+          onSession={(session, claimed) => finish(session, claimed, "email")}
           onStep={onStep}
           onCancel={onCancel}
         />
@@ -293,6 +324,9 @@ function PasswordSignIn({
   firstRun,
   setupToken,
   setupField,
+  recovery,
+  initialUsername,
+  onForgot,
   onSession,
   onStep,
   onCancel,
@@ -303,6 +337,10 @@ function PasswordSignIn({
   firstRun: boolean;
   setupToken: string;
   setupField: ReactNode;
+  /** The server mails recovery codes: "Forgot password?" is offered. */
+  recovery: boolean;
+  initialUsername: string;
+  onForgot: () => void;
   onSession: (session: SignIn) => Promise<void>;
   /** The account needs a second step after the password. */
   onStep: (step: MfaStep, done: (session: SignIn) => Promise<void>) => void;
@@ -310,7 +348,7 @@ function PasswordSignIn({
 }) {
   const id = useId();
   const [creating, setCreating] = useState(firstRun);
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(initialUsername);
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [error, setError] = useState<Problem>(null);
@@ -389,6 +427,11 @@ function PasswordSignIn({
         />
       </Field>
       {creating && setupField}
+      {recovery && !creating && (
+        <button type="button" className="pref-text-button" onClick={onForgot}>
+          Forgot password?
+        </button>
+      )}
       <Failure error={error} />
       <div className="pref-actions">
         {canCreate && !firstRun && (
@@ -411,23 +454,12 @@ function PasswordSignIn({
   );
 }
 
-/** A new account waits for an administrator's approval. */
-function PendingNotice({ onContinue }: { onContinue: () => void }) {
+/** Continues to the account once its notice was read. */
+function ContinueButton({ onContinue }: { onContinue: () => void }) {
   return (
-    <div className="space-y-3" role="status">
-      <p className="text-sm">{PENDING_NOTICE}</p>
-      <div className="pref-actions">
-        <button
-          type="button"
-          className="primary-button"
-          // biome-ignore lint/a11y/noAutofocus: the notice replaces the form the user just sent
-          autoFocus
-          onClick={onContinue}
-        >
-          Continue
-        </button>
-      </div>
-    </div>
+    <button type="button" className="primary-button" onClick={onContinue}>
+      Continue
+    </button>
   );
 }
 
@@ -474,7 +506,7 @@ function shape(setup: Setup | null, picked: Method | null, again: boolean) {
     form: methods.includes(method) ? method : null,
     provider: methods.includes("oidc") ? setup?.oidc : undefined,
     firstRun,
-    canCreate: !again && (firstRun || (setup?.registrationOpen ?? false)),
+    canCreate: !again && (firstRun || (setup !== null && setup.registration !== "off")),
   };
 }
 

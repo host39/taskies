@@ -1,5 +1,5 @@
 mod env_schema;
 mod state;
 
-pub use crate::config::env_schema::{AppConfig, AttachmentConfig, MailConfig, StorageConfig};
+pub use crate::config::env_schema::{AppConfig, AttachmentConfig, StorageConfig};
 pub use crate::config::state::AppState;

@@ -6,12 +6,12 @@ import {
   AuthError,
   confirmCode,
   emailVerify,
-  enroll,
   expired,
   isStep,
   keyOptions,
   register,
   signIn,
+  startTotp,
   verifyCode,
   verifyKey,
 } from "@web/sync/auth";
@@ -246,7 +246,7 @@ describe("second sign-in step", () => {
   test("enrollment starts an authenticator and confirms it with a code", async () => {
     const setup = { data: { secret: "JBSWY3DPEHPK3PXP", uri: "otpauth://totp/x" } };
     const { calls, fetcher } = server(json(setup), json(SESSION));
-    expect((await enroll(SERVER, "challenge-1", fetcher)).secret).toBe("JBSWY3DPEHPK3PXP");
+    expect((await startTotp(SERVER, "challenge-1", fetcher)).secret).toBe("JBSWY3DPEHPK3PXP");
     const session = await confirmCode(SERVER, "challenge-1", "123456", fetcher);
     expect(session.token).toBe("session-token");
     expect(calls.map((call) => call.url)).toEqual([

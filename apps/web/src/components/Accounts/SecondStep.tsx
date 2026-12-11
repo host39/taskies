@@ -2,11 +2,11 @@ import { describe, Failure, Field } from "@web/components/Accounts/Field";
 import {
   AuthError,
   confirmCode,
-  enroll,
   expired,
   keyOptions,
   type MfaStep,
   type SignIn,
+  startTotp,
   type TotpSetup,
   verifyCode,
   verifyKey,
@@ -288,7 +288,7 @@ function Enrollment({
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    enroll(url, challenge)
+    startTotp(url, challenge)
       .then(setSetup)
       .catch((caught: unknown) => onError({ message: describe(caught) }));
   }, [url, challenge, onError]);

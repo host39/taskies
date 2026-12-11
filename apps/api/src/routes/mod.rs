@@ -1,5 +1,7 @@
 //! Route modules. Each exposes `router()` with its OpenAPI-documented handlers; mount it here.
 
+#[cfg(test)]
+mod accounts;
 pub mod attachments;
 pub mod docs;
 pub mod health;
