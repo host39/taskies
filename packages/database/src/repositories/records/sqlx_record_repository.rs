@@ -279,7 +279,7 @@ mod tests {
         let config = AuthConfig::builder()
             .setup_token(SETUP)
             .opaque_setup(generate_setup())
-            .registration_open(true)
+            .registration(rsauth::Signups::Open)
             .build()
             .expect("valid config");
         let auth = RsAuth::builder()

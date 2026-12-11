@@ -11,7 +11,7 @@ use http_body_util::BodyExt;
 use rsauth::base64url::encode;
 use rsauth::opaque::{Registration, Server, generate_setup};
 use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes};
-use rsauth::{AuthConfig, AuthMethod, EmailAccounts, EmailConfig, OidcConfig, RsAuth};
+use rsauth::{AuthConfig, AuthMethod, EmailConfig, OidcConfig, RsAuth, Signups};
 use serde_json::{Value, json};
 use taskies_core::testing::{MemoryBlobs, MemoryRecords};
 use taskies_core::{Environment, LogLevel};
@@ -58,7 +58,7 @@ pub async fn auth() -> RsAuth {
     let config = AuthConfig::builder()
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
-        .registration_open(true)
+        .registration(Signups::Open)
         .vault(true)
         .build()
         .expect("valid auth config");
@@ -96,7 +96,7 @@ pub async fn signin_app() -> (Router, Fakes) {
                 "+PCGPaLpbi9Dsewweeu7snxmPFt9t6h9NmY3Nrz8VtM=",
             )
             .product("Taskies")
-            .new_accounts(EmailAccounts::Open)
+            .new_accounts(Signups::Open)
             .build()
             .expect("valid email config"),
         )
@@ -117,7 +117,7 @@ pub async fn opaque_app() -> Router {
     let settings = AuthConfig::builder()
         .setup_token(SETUP)
         .opaque_setup(generate_setup())
-        .registration_open(true)
+        .registration(Signups::Open)
         .vault(true)
         .build()
         .expect("valid auth config");
