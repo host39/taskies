@@ -26,11 +26,12 @@ async-trait = { workspace = true }
 axum = { workspace = true }
 http-body-util = { workspace = true }
 lambda_http = { workspace = true, optional = true }
-lettre = { workspace = true }
-# The process default TLS provider (`ApiContext::create`) and lettre's: aws-lc-rs with the hybrid
-# post-quantum key exchange (X25519MLKEM768) first.
+# The process default TLS provider (`ApiContext::create`), which rsauth's SMTP mailer also takes:
+# aws-lc-rs with the hybrid post-quantum key exchange (X25519MLKEM768) first.
 rustls = { workspace = true, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
-rsauth = { workspace = true, features = ["axum", "oidc", "opaque", "postgres"] }
+# `smtp`: rsauth's built-in mailer for email sign-in, signup approval, and password recovery
+# (rsauth ADR-013), configured by the `AUTH_SMTP_*` variables.
+rsauth = { workspace = true, features = ["axum", "oidc", "opaque", "postgres", "smtp"] }
 taskies-contracts = { workspace = true }
 taskies-core = { workspace = true }
 taskies-database = { workspace = true }
@@ -46,11 +47,7 @@ utoipa-axum = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-# A local TLS server for the post-quantum key exchange test of the SMTP mailer.
-rcgen = { workspace = true, features = ["aws_lc_rs"] }
-tokio = { workspace = true, features = ["io-util"] }
-tokio-rustls = { workspace = true }
-rsauth = { workspace = true, features = ["axum", "oidc", "opaque", "postgres", "testing", "vault"] }
+rsauth = { workspace = true, features = ["axum", "oidc", "opaque", "postgres", "smtp", "testing", "vault"] }
 taskies-core = { workspace = true, features = ["testing"] }
 taskies-mcp = { workspace = true }
 tower = { workspace = true, features = ["util"] }

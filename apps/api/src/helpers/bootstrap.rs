@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use rsauth::smtp::{SmtpConfig, SmtpMailer};
 use rsauth::{AuthConfig, RsAuth};
 use taskies_core::{AttachmentService, BlobStore, BoxError, Clock};
 use taskies_database::{DbPool, Env, SqlxRecordRepository};
@@ -13,7 +14,6 @@ use taskies_logger::LoggerOptions;
 use taskies_storage::{LocalBlobs, S3Blobs};
 
 use crate::config::{AppConfig, StorageConfig};
-use crate::helpers::mail::mailer;
 use crate::helpers::system::SystemClock;
 use crate::{AppDependencies, create_app};
 
@@ -33,7 +33,7 @@ pub struct ApiContext {
 
 /// Installs rustls's aws-lc-rs provider, with the hybrid post-quantum key exchange
 /// X25519MLKEM768 first, as the process default. The S3 and Postgres clients pass that provider
-/// explicitly and the SMTP client takes the default; with both ring (rsauth's key fetches) and
+/// explicitly and rsauth's SMTP mailer (lettre) takes the default; with both ring (rsauth's key fetches) and
 /// aws-lc-rs linked, a client built without one would otherwise panic. Does nothing when a
 /// provider is already installed.
 pub fn install_tls() {
@@ -54,13 +54,14 @@ impl ApiContext {
         })?;
 
         let db = taskies_database::create_pool(&config.db);
-        // Email sign-in needs a mailer; rsauth uses it only while `email` is in `AUTH_METHODS`
-        // and fails to start without one then.
+        // rsauth's SMTP mailer (`AUTH_SMTP_*`) sends email sign-in codes, password recovery,
+        // and signup approval mail; rsauth fails to start without one while those are on.
+        let vars = auth_vars(&env);
         let mut builder = RsAuth::builder()
             .pool(db.clone())
-            .config(AuthConfig::parse(&auth_vars(&env))?);
-        if let Some(mailer) = mailer(&config.mail)? {
-            builder = builder.mailer(mailer);
+            .config(AuthConfig::parse(&vars)?);
+        if let Some(smtp) = SmtpConfig::parse(&vars)? {
+            builder = builder.mailer(Arc::new(SmtpMailer::start(&smtp).await?));
         }
         let auth = builder.build().await?;
         if auth.vault().is_none() {
