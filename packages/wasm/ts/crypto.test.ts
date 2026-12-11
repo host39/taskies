@@ -208,6 +208,14 @@ describe("password slots", () => {
     expect(isVaultError(error, "Invalid")).toBe(true);
     expect((error as Error).message).toContain("a password slot cannot be the only slot");
   });
+
+  test("wrapping into a vault of password slots only throws OnlyPassword", () => {
+    const { header, keys } = vault();
+    const added = wrapPassword(header, keys, exportKey(1), 1).header;
+    const alone = { ...added, slots: added.slots.filter((slot) => slot.kind === "password") };
+    const error = thrown(() => wrapPassword(alone, keys, exportKey(2), 1));
+    expect(isVaultError(error, "OnlyPassword")).toBe(true);
+  });
 });
 
 describe("QR codes", () => {

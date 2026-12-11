@@ -976,6 +976,21 @@ describe("password slot", () => {
     expect(laptop.sync.encryption(laptop.id).unlocked).toBe(true);
   });
 
+  test("a slot another device replaced clears this device's stale mark", async () => {
+    const server = new Server();
+    const laptop = await withPassword(server, 5);
+    await laptop.sync.rewrapPassword(laptop.id, exportKey(6));
+    const phone = await device(server);
+    expect(await phone.sync.unlockPassword(phone.id, exportKey(5))).toBe("stale");
+    expect(phone.sync.passwordStale(phone.id)).toBe(true);
+
+    // The laptop wraps the slot again; the phone's mark was for the old slot.
+    await laptop.sync.rewrapPassword(laptop.id, exportKey(7));
+    await phone.sync.run(phone.id);
+    expect(phone.sync.passwordStale(phone.id)).toBe(false);
+    expect(await phone.sync.unlockPassword(phone.id, exportKey(7))).toBe("unlocked");
+  });
+
   test("the password is never the only way to unlock", async () => {
     const server = new Server();
     const laptop = await withPassword(server, 5);

@@ -13,6 +13,7 @@
 
 import { apiRoutes, errorResponseSchema, REQUEST_ID_HEADER } from "@taskies/contracts";
 import { isOpaqueError, type OpaqueFinished } from "@taskies/wasm/crypto";
+import { log } from "@web/logging";
 import { type OpaqueFlow, opaqueFlow } from "@web/sync/opaque/flow";
 import type { OpaqueKind } from "@web/sync/opaque/protocol";
 import type { Fetch } from "@web/sync/types";
@@ -670,12 +671,18 @@ export async function enroll(
   return started.username;
 }
 
-/** Revokes the session on the server. A server that cannot be reached is ignored. */
+/**
+ * Revokes the session on the server. A failure is logged (never the token) and tried once more;
+ * after that it is ignored, as the token is dropped on the device either way.
+ */
 export async function signOut(url: string, token: string, fetcher?: Fetch): Promise<void> {
-  try {
-    await call(z.unknown(), url, apiRoutes.logout, { method: "POST", token, fetcher });
-  } catch {
-    // The token is dropped on the device either way.
+  for (const attempt of [1, 2]) {
+    try {
+      await call(z.unknown(), url, apiRoutes.logout, { method: "POST", token, fetcher });
+      return;
+    } catch (error) {
+      log("warn", "web.auth.signout.failed", { attempt, error: String(error) });
+    }
   }
 }
 

@@ -11,7 +11,7 @@ import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import { isWindows } from "@web/native";
-import { passwordKey } from "@web/sync/auth";
+import { passwordKey, setupStatus } from "@web/sync/auth";
 import { type Prepared, STALE_PASSWORD } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { keyPath, keySupport, knownSupport, rpId } from "@web/sync/webauthn";
@@ -46,6 +46,22 @@ const KIND: Record<VaultSlotKind, string> = {
 };
 
 /** Whether this device can add and use security keys; false until the check is done. */
+/** Whether the server offers password sign-in, which the password unlock needs (as `Password`). */
+function useOffered(url: string): boolean {
+  const [offered, setOffered] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setupStatus(url).then(
+      (setup) => live && setOffered(setup.methods.includes("password")),
+      () => undefined
+    );
+    return () => {
+      live = false;
+    };
+  }, [url]);
+  return offered;
+}
+
 function useKeySupport(): boolean {
   const [supported, setSupported] = useState(knownSupport);
   useEffect(() => {
@@ -108,6 +124,7 @@ function lastUse(slot: VaultSlot): string {
  */
 export function Encryption({ account }: { account: Account }) {
   const sync = useSync();
+  const offered = useOffered(account.url);
   const { accounts, status } = useSyncState();
   const { run } = useUi();
   const [mode, setMode] = useState<Mode | null>(null);
@@ -155,7 +172,7 @@ export function Encryption({ account }: { account: Account }) {
             title={hasPassphrase(header) ? "Change passphrase" : "Add passphrase"}
             onClick={() => setMode("passphrase")}
           />
-          {header && <Slots account={account} header={header} />}
+          {header && <Slots account={account} header={header} offered={offered} />}
           <PrefButton
             icon={<LuLockOpen aria-hidden size={24} />}
             tone="danger"
@@ -366,7 +383,15 @@ function Saved({ checked, onChange }: { checked: boolean; onChange: (checked: bo
  * and last use, a new recovery key, a new security key, removing any of them (the passphrase
  * too, but never the last slot), and a warning while only one is left.
  */
-function Slots({ account, header }: { account: Account; header: VaultHeader }) {
+export function Slots({
+  account,
+  header,
+  offered,
+}: {
+  account: Account;
+  header: VaultHeader;
+  offered: boolean;
+}) {
   const sync = useSync();
   const { run } = useUi();
   const keys = useKeySupport();
@@ -424,7 +449,7 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
           }
         />
       )}
-      {(!hasPassword || stale) && (
+      {offered && (!hasPassword || stale) && (
         <PrefButton
           icon={<LuLogIn aria-hidden size={24} />}
           tone="accent"
@@ -536,6 +561,11 @@ function PasswordDialog({
           too. Keep another way to unlock next to it (a passphrase, recovery key, or security key):
           an administrator or a password reset by email gives you a new password that cannot unlock,
           and without another way nobody could decrypt your data.
+        </p>
+        <p className="text-sm text-muted">
+          This unlock is only as strong as your sign-in password: whoever holds the server's
+          database and its setup secret can guess the password offline. A long passphrase, a
+          security key, or the recovery key is stronger.
         </p>
         <div>
           <label htmlFor={id} className="field-label">

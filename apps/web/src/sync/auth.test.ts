@@ -23,6 +23,7 @@ import {
   removeKey,
   removeTotp,
   signIn,
+  signOut,
   startTotp,
   stepped,
   verifyCode,
@@ -69,6 +70,20 @@ function sent(calls: { body: unknown }[]): string {
 
 beforeAll(async () => {
   await loadTestCrypto();
+});
+
+describe("sign-out", () => {
+  test("a failed sign-out is tried once more", async () => {
+    const { calls, fetcher } = server(json({ error: "down" }, 500), json({ data: {} }));
+    await signOut(SERVER, "session-token", fetcher);
+    expect(calls).toHaveLength(2);
+  });
+
+  test("a sign-out that keeps failing is not an error", async () => {
+    const { calls, fetcher } = server(json({ error: "a" }, 500), json({ error: "b" }, 500));
+    await signOut(SERVER, "session-token", fetcher);
+    expect(calls).toHaveLength(2);
+  });
 });
 
 describe("password sign-in", () => {

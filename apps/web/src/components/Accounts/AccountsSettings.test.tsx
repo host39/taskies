@@ -3,7 +3,7 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { createProject } from "@taskies/wasm";
 import { createVault } from "@taskies/wasm/crypto";
-import { UnlockDialog } from "@web/components/Accounts/Encryption";
+import { Slots, UnlockDialog } from "@web/components/Accounts/Encryption";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
 import { AppRouter } from "@web/routes";
@@ -382,5 +382,38 @@ describe("accounts", () => {
     await sync.renameAccount(account.id, "  Office  ");
     expect(render("/inbox")).toContain("Options for Office");
     await sync.renameAccount(account.id, "Work server");
+  });
+
+  test("the password unlock is offered only where the server offers password sign-in", async () => {
+    const store = new MemoryStore();
+    const space = await Workspace.open(store);
+    const engine = await Sync.open(space, store, {});
+    const header = createVault("correct horse battery", 1).vault;
+    const account = await engine.addAccount(
+      { kind: "taskies", name: "Vault server", url: "https://tasks.example.com", order: 0 },
+      "token"
+    );
+    const ui: Ui = {
+      today: "2026-12-05",
+      openTask: () => undefined,
+      quickAdd: () => undefined,
+      editFilter: () => undefined,
+      showHelp: () => undefined,
+      run: async (action) => {
+        await action();
+        return true;
+      },
+    };
+    const slots = (offered: boolean) =>
+      renderToString(
+        <UiContext.Provider value={ui}>
+          <SyncContext.Provider value={engine}>
+            <Slots account={account} header={{ ...header, epoch: 1 }} offered={offered} />
+          </SyncContext.Provider>
+        </UiContext.Provider>
+      );
+    const summary = "Signing in with your password unlocks too";
+    expect(slots(true)).toContain(summary);
+    expect(slots(false)).not.toContain(summary);
   });
 });

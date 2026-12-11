@@ -50,6 +50,15 @@ fn thrown(error: VaultError) -> JsValue {
     error.into()
 }
 
+/// The vault refuses a slot set of password slots only (rsauth ADR-016). rsauth reports it as a
+/// plain `Invalid` message, so the check is made here, where it gets a name of its own.
+fn only_password() -> JsValue {
+    let error =
+        Error::new("A password slot cannot be the only slot: add a recovery key or another slot.");
+    error.set_name("OnlyPassword");
+    error.into()
+}
+
 fn invalid(message: &str) -> JsValue {
     thrown(VaultError::Invalid(message.to_owned()))
 }
@@ -239,6 +248,13 @@ fn wrap_password(
 ) -> Result<JsValue, JsValue> {
     let header = header(value)?;
     let keys = keys(held)?;
+    if header
+        .slots
+        .iter()
+        .all(|slot| slot.kind == SlotKind::Password)
+    {
+        return Err(only_password());
+    }
     let changes = keys.change(&header, epoch(seen)?);
     let changes = match header.password() {
         Some(slot) => {

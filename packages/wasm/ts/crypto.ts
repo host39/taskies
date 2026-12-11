@@ -180,7 +180,8 @@ export type VaultErrorName =
   | "UnknownScheme"
   | "MissingSlot"
   | "NoPrf"
-  | "StalePassword";
+  | "StalePassword"
+  | "OnlyPassword";
 
 /** True when `error` is a vault failure with that name. */
 export function isVaultError(error: unknown, name: VaultErrorName | CryptoErrorName): boolean {

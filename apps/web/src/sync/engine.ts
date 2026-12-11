@@ -206,8 +206,11 @@ export class Sync {
   private readonly meta: Map<string, number>;
   /** The last key vault header read per account (`docs/e2ee.md`, "Key Vault"). */
   private readonly headers = new Map<string, VaultHeader>();
-  /** Accounts whose password slot failed to open with a current export key (stale). */
-  private readonly stale = new Set<string>();
+  /**
+   * Accounts whose password slot failed to open with a current export key (stale), with the salt
+   * of that slot: a slot another device replaced has a new salt, so the mark no longer applies.
+   */
+  private readonly stale = new Map<string, string>();
   /** The run in flight per account. */
   private readonly runs = new Map<string, Promise<void>>();
   private readonly again = new Set<string>();
@@ -828,7 +831,7 @@ export class Sync {
   passwordStale(id: string): boolean {
     const header = this.headers.get(id);
     const slot = header && passwordSlot(header);
-    return slot !== undefined && (slot.stale === true || this.stale.has(id));
+    return slot !== undefined && (slot.stale === true || this.stale.get(id) === (slot.salt ?? ""));
   }
 
   /** Keeps a vault header for the settings page; `null` or `undefined` forgets it. */
@@ -1244,7 +1247,7 @@ export class Sync {
         opened = unlockPassword(header, exportKey, seenEpoch(current));
       } catch (error) {
         if (!isVaultError(error, "StalePassword")) throw error;
-        this.stale.add(id);
+        this.stale.set(id, slot.salt ?? "");
         this.set({});
         return "stale";
       }
@@ -1291,7 +1294,7 @@ export class Sync {
       if (!header || !passwordSlot(header)) return "none";
       const key = usableKey(current.state, this.key(id));
       if (!key) {
-        this.stale.add(id);
+        this.stale.set(id, passwordSlot(header)?.salt ?? "");
         this.set({});
         return "stale";
       }
@@ -1318,7 +1321,7 @@ export class Sync {
     try {
       edited = wrapPassword(header, key, exportKey, seenEpoch(account));
     } catch (error) {
-      if (isVaultError(error, "Invalid") && message(error).includes("only slot")) {
+      if (isVaultError(error, "OnlyPassword")) {
         throw new Error(ONLY_PASSWORD);
       }
       throw error;
