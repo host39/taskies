@@ -4,18 +4,30 @@
 import { afterEach, beforeAll, describe, expect, test } from "@rstest/core";
 import {
   AuthError,
+  addKey,
+  beginTotp,
   confirmCode,
   emailVerify,
   expired,
+  finishTotp,
   isStep,
+  keyCreation,
   keyOptions,
+  listKeys,
+  mfaStatus,
+  newCodes,
+  type Proof,
+  proven,
   register,
+  removeKey,
+  removeTotp,
   signIn,
   startTotp,
+  stepped,
   verifyCode,
   verifyKey,
 } from "@web/sync/auth";
-import { signInKey } from "@web/sync/webauthn";
+import { registerKey, signInKey } from "@web/sync/webauthn";
 import { type FakeBrowser, FakeKey, fakeBrowser } from "@web/testing/authenticator";
 import { loadTestCrypto } from "@web/testing/domain";
 
@@ -254,5 +266,197 @@ describe("second sign-in step", () => {
       `${SERVER}/api/auth/mfa/totp/confirm`,
     ]);
     expect(calls[1]?.body).toEqual({ challenge: "challenge-1", code: "123456" });
+  });
+});
+
+/** A server that records method, path, token and body of each call. */
+function recorder(...responses: Response[]) {
+  const calls: { method: string; path: string; token?: string; body: Record<string, unknown> }[] =
+    [];
+  const fetcher = async (url: string, init: RequestInit = {}) => {
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    calls.push({
+      method: init.method ?? "GET",
+      path: new URL(url).pathname,
+      token: headers.authorization,
+      body: init.body ? JSON.parse(String(init.body)) : {},
+    });
+    return responses.shift() ?? json({ error: "unexpected" }, 500);
+  };
+  return { calls, fetcher };
+}
+
+const STEP_UP = () => json({ error: "Confirm it's you first.", code: "STEP_UP_REQUIRED" }, 401);
+const DONE = () => new Response(null, { status: 204 });
+
+describe("managing two-step sign-in", () => {
+  test("the status comes from the account, with the factor kinds this app knows", async () => {
+    const { calls, fetcher } = recorder(
+      json({
+        data: {
+          id: "u1",
+          username: "jane",
+          mfa: { factors: ["totp", "push", "recovery_code"], recoveryCodes: 7, required: false },
+        },
+      })
+    );
+    const status = await mfaStatus(SERVER, "session-token", fetcher);
+    expect(status).toEqual({
+      factors: ["totp", "recovery_code"],
+      recoveryCodes: 7,
+      required: false,
+    });
+    expect(calls[0]).toMatchObject({
+      method: "GET",
+      path: "/api/auth/me",
+      token: "Bearer session-token",
+    });
+  });
+
+  test("a server without two-step sign-in has no status, and without keys no key list", async () => {
+    const { fetcher } = recorder(
+      json({ data: { id: "u1", username: "jane" } }),
+      json({ error: "Not found." }, 404)
+    );
+    expect(await mfaStatus(SERVER, "t", fetcher)).toBeNull();
+    expect(await listKeys(SERVER, "t", fetcher)).toBeNull();
+  });
+
+  test("keys are listed", async () => {
+    const key = { id: "k1", label: "Blue key", createdAt: "2026-12-01T00:00:00Z" };
+    const { fetcher } = recorder(json({ items: [{ ...key, transports: ["usb"] }], total: 1 }));
+    expect(await listKeys(SERVER, "t", fetcher)).toEqual([key]);
+  });
+
+  test("an authenticator app starts and confirms with the session", async () => {
+    const { calls, fetcher } = recorder(
+      json({ data: { secret: "JBSWY3DPEHPK3PXP", uri: "otpauth://totp/x" } }),
+      DONE()
+    );
+    expect((await beginTotp(SERVER, "t", fetcher)).secret).toBe("JBSWY3DPEHPK3PXP");
+    await finishTotp(SERVER, "t", " 123456 ", fetcher);
+    expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+      "POST /api/auth/mfa/totp/begin",
+      "POST /api/auth/mfa/totp/confirm",
+    ]);
+    expect(calls[1]?.body).toEqual({ code: "123456" });
+  });
+
+  test("a change needing a step-up steps up with the first code and runs with a second", async () => {
+    const { calls, fetcher } = recorder(
+      STEP_UP(),
+      DONE(),
+      json({ data: { codes: ["ABCDE-FGHJK", "KLMNP-QRSTV"] } })
+    );
+    const asked: boolean[] = [];
+    const ask = async (again: boolean): Promise<Proof> => {
+      asked.push(again);
+      return { code: again ? "222222" : "111111" };
+    };
+    const codes = await proven(
+      SERVER,
+      "t",
+      ask,
+      (proof) => newCodes(SERVER, "t", proof, fetcher),
+      fetcher
+    );
+    expect(codes).toEqual(["ABCDE-FGHJK", "KLMNP-QRSTV"]);
+    expect(asked).toEqual([false, true]);
+    expect(calls.map((call) => `${call.method} ${call.path} ${JSON.stringify(call.body)}`)).toEqual(
+      [
+        'POST /api/auth/mfa/recovery-codes {"code":"111111"}',
+        'POST /api/auth/mfa/step-up {"code":"111111"}',
+        'POST /api/auth/mfa/recovery-codes {"code":"222222"}',
+      ]
+    );
+  });
+
+  test("a recent step-up needs one factor; other failures are not retried", async () => {
+    const { calls, fetcher } = recorder(
+      DONE(),
+      json({ error: "That code did not work.", code: "INVALID_CODE" }, 401)
+    );
+    const ask = async (): Promise<Proof> => ({ code: "111111" });
+    await proven(SERVER, "t", ask, (proof) => removeTotp(SERVER, "t", proof, fetcher), fetcher);
+    expect(calls[0]).toMatchObject({ method: "DELETE", path: "/api/auth/mfa/totp" });
+    const wrong = proven(
+      SERVER,
+      "t",
+      ask,
+      (proof) => removeKey(SERVER, "t", "k 1", proof, fetcher),
+      fetcher
+    );
+    await expect(wrong).rejects.toMatchObject({ code: "INVALID_CODE" });
+    expect(calls[1]).toMatchObject({ method: "DELETE", path: "/api/auth/mfa/webauthn/k%201" });
+    expect(calls).toHaveLength(2);
+  });
+
+  test("an old sign-in is refused as such and asks for nothing", async () => {
+    const { fetcher } = recorder(json({ error: "Sign in again.", code: "REAUTH_REQUIRED" }, 401));
+    let asked = false;
+    const ask = async (): Promise<Proof> => {
+      asked = true;
+      return { code: "1" };
+    };
+    await expect(
+      stepped(SERVER, "t", ask, () => beginTotp(SERVER, "t", fetcher), fetcher)
+    ).rejects.toMatchObject({
+      code: "REAUTH_REQUIRED",
+    });
+    expect(asked).toBe(false);
+  });
+
+  test("a security key registers after a step-up with the browser's credential", async () => {
+    const browser = fakeBrowser(new FakeKey("green", false));
+    try {
+      const creation = {
+        rp: { id: "tasks.example.com", name: "Taskies" },
+        user: { id: "dXNlcg", name: "jane", displayName: "Jane" },
+        challenge: "Y2hhbGxlbmdl",
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        timeout: 60000,
+        excludeCredentials: [],
+        authenticatorSelection: {
+          residentKey: "preferred",
+          requireResidentKey: false,
+          userVerification: "preferred",
+        },
+        attestation: "none",
+        extensions: { credProps: true },
+      };
+      const { calls, fetcher } = recorder(
+        STEP_UP(),
+        DONE(),
+        json({ data: creation }),
+        json({ data: { id: "k1", label: "Green" } }, 201)
+      );
+      const ask = async (): Promise<Proof> => ({ code: "111111" });
+      const options = await stepped(
+        SERVER,
+        "t",
+        ask,
+        () => keyCreation(SERVER, "t", fetcher),
+        fetcher
+      );
+      await addKey(SERVER, "t", await registerKey(options), " Green ", fetcher);
+      expect(calls.map((call) => call.path)).toEqual([
+        "/api/auth/mfa/webauthn/register/begin",
+        "/api/auth/mfa/step-up",
+        "/api/auth/mfa/webauthn/register/begin",
+        "/api/auth/mfa/webauthn/register/finish",
+      ]);
+      const finish = calls[3]?.body as { label: string; credential: Record<string, unknown> };
+      expect(finish.label).toBe("Green");
+      expect(finish.credential).toMatchObject({
+        id: new FakeKey("green", false).id,
+        type: "public-key",
+        response: { transports: ["usb"] },
+        clientExtensionResults: {},
+      });
+      expect(JSON.stringify(finish)).not.toContain("prf");
+      expect(browser.calls[0]?.kind).toBe("create");
+    } finally {
+      browser.restore();
+    }
   });
 });

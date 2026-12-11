@@ -519,3 +519,16 @@ export function opaqueLogin(password: string): OpaqueClient {
 export function opaqueRegistration(password: string): OpaqueClient {
   return client(new wasm.OpaqueRegistration(password), password);
 }
+
+/**
+ * The QR code of `text` (a new authenticator app's `otpauth://` setup link) as rows of modules,
+ * `true` for dark, without the quiet zone. Drawn on the device, so the link's secret goes nowhere.
+ * Throws `Invalid` for text too long for a QR code.
+ */
+export function qrCode(text: string): boolean[][] {
+  const cells = wasm.qrModules(text);
+  const side = Math.round(Math.sqrt(cells.length));
+  return Array.from({ length: side }, (_, row) =>
+    Array.from(cells.subarray(row * side, (row + 1) * side), (cell) => cell === 1)
+  );
+}

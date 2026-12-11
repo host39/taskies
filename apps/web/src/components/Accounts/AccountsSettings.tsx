@@ -4,6 +4,7 @@ import { Calendars } from "@web/components/Accounts/Calendars";
 import { Encryption } from "@web/components/Accounts/Encryption";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
+import { TwoStep } from "@web/components/Accounts/TwoStep";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import {
   PrefBlock,
@@ -35,7 +36,7 @@ const KIND_LABEL: Record<AccountKind, string> = { taskies: "Taskies", caldav: "C
 
 /**
  * Settings, "Accounts" (`docs/sync.md`): the sync accounts with their status, "Sync now",
- * sign-in, sign-out and removal; adding Taskies and CalDAV accounts; and which account new
+ * sign-in, sign-out and removal, two-step sign-in of Taskies accounts; adding Taskies and CalDAV accounts; and which account new
  * projects and the shared data (labels, filters, settings) go to.
  */
 export function AccountsSettings() {
@@ -239,6 +240,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
           }}
         />
       </PrefGroup>
+      {account.kind === "taskies" && signedIn && <TwoStep account={account} />}
       {account.kind === "taskies" && <Encryption account={account} />}
       {account.kind === "caldav" && <Calendars account={account} />}
     </div>

@@ -2,8 +2,9 @@
 // WebAuthn PRF extension (`docs/e2ee.md`, "Security Keys"). `@taskies/wasm/crypto` builds every
 // option and reads every credential; this module only calls `navigator.credentials`. The PRF
 // output in a credential is the vault slot's secret: it stays on this device, and nothing here
-// sends or logs a credential. Keys are also a second sign-in factor (`signInKey`): the server
-// builds those options and verifies the assertion, which carries no PRF output.
+// sends or logs a credential. Keys are also a second sign-in factor (`signInKey`, registered with
+// `registerKey`): the server builds those options and verifies the credential, which carries no
+// PRF output.
 
 import {
   type CreationOptionsJson,
@@ -15,7 +16,7 @@ import {
   type RequestOptionsJson,
 } from "@taskies/wasm/crypto";
 import { isNative } from "@web/native";
-import type { Assertion, KeyOptions } from "@web/sync/auth";
+import type { Assertion, CreationOptions, KeyOptions, Registration } from "@web/sync/auth";
 
 /** `PublicKeyCredential` with the WebAuthn Level 3 helpers some browsers lack. */
 type Credentials = {
@@ -226,6 +227,72 @@ export async function signInKey(options: KeyOptions): Promise<Assertion> {
     const credential = await navigator.credentials.get({ publicKey });
     if (!credential) throw refused(new DOMException("No credential", "NotAllowedError"));
     return assertionJson(credential as unknown as AssertionObject);
+  } catch (error) {
+    throw error instanceof Error && error.name === "Cancelled" ? error : refused(error);
+  }
+}
+
+/** Creation options of a sign-in key for browsers without `parseCreationOptionsFromJSON`. */
+function signInCreation(options: CreationOptions): PublicKeyCredentialCreationOptions {
+  return {
+    rp: options.rp,
+    user: { ...options.user, id: bytes(options.user.id) },
+    challenge: bytes(options.challenge),
+    pubKeyCredParams: options.pubKeyCredParams,
+    timeout: options.timeout,
+    excludeCredentials: options.excludeCredentials.map((entry) => ({
+      type: entry.type,
+      id: bytes(entry.id),
+      transports: entry.transports as AuthenticatorTransport[] | undefined,
+    })),
+    authenticatorSelection: options.authenticatorSelection as AuthenticatorSelectionCriteria,
+    attestation: options.attestation as AttestationConveyancePreference,
+    extensions: options.extensions as AuthenticationExtensionsClientInputs,
+  };
+}
+
+/** The parts of a new credential the server reads. */
+type RegistrationObject = {
+  id: string;
+  rawId: ArrayBuffer;
+  type: string;
+  authenticatorAttachment?: string | null;
+  response: {
+    clientDataJSON: ArrayBuffer;
+    attestationObject: ArrayBuffer;
+    getTransports?: () => string[];
+  };
+  getClientExtensionResults?: () => { credProps?: { rk?: boolean } };
+};
+
+/** A new credential as `credential.toJSON()` writes it, with `credProps` only (never PRF). */
+export function registrationJson(credential: RegistrationObject): Registration {
+  const { response } = credential;
+  const transports = response.getTransports?.();
+  const credProps = credential.getClientExtensionResults?.().credProps;
+  return {
+    id: credential.id,
+    rawId: text(credential.rawId),
+    type: credential.type,
+    response: {
+      clientDataJSON: text(response.clientDataJSON),
+      attestationObject: text(response.attestationObject),
+      ...(transports ? { transports } : {}),
+    },
+    ...(credential.authenticatorAttachment
+      ? { authenticatorAttachment: credential.authenticatorAttachment }
+      : {}),
+    clientExtensionResults: credProps ? { credProps } : {},
+  };
+}
+
+/** Makes a new security key or passkey for sign-in (`navigator.credentials.create`). */
+export async function registerKey(options: CreationOptions): Promise<Registration> {
+  const publicKey = api()?.parseCreationOptionsFromJSON?.(options) ?? signInCreation(options);
+  try {
+    const credential = await navigator.credentials.create({ publicKey });
+    if (!credential) throw refused(new DOMException("No credential", "NotAllowedError"));
+    return registrationJson(credential as unknown as RegistrationObject);
   } catch (error) {
     throw error instanceof Error && error.name === "Cancelled" ? error : refused(error);
   }

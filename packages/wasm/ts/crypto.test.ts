@@ -13,6 +13,7 @@ import {
   openFile,
   openRecord,
   passphraseMin,
+  qrCode,
   recoverKeyring,
   rewrapKeyring,
   sealedSize,
@@ -155,5 +156,24 @@ describe("opaque", () => {
     const error = thrown(() => login.finish(response.toString("base64url")));
     expect(error).toBeInstanceOf(Error);
     expect(["WrongPassword", "Failed"]).toContain((error as Error).name);
+  });
+});
+
+describe("QR codes", () => {
+  test("a setup link becomes square rows with the finder pattern in the corner", () => {
+    const rows = qrCode("otpauth://totp/Taskies:jane?secret=JBSWY3DPEHPK3PXP&issuer=Taskies");
+    expect(rows.length).toBeGreaterThanOrEqual(21);
+    expect(rows.every((row) => row.length === rows.length)).toBe(true);
+    expect(rows[0]?.slice(0, 7)).toEqual(Array(7).fill(true));
+    expect(rows[1]?.[1]).toBe(false);
+  });
+
+  test("text too long for a QR code throws Invalid", () => {
+    expect(() => qrCode("x".repeat(4000))).toThrow();
+    try {
+      qrCode("x".repeat(4000));
+    } catch (error) {
+      expect(isCryptoError(error, "Invalid")).toBe(true);
+    }
   });
 });

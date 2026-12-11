@@ -68,6 +68,8 @@ lambda_http = "1.3.2"
 # S3 request signing (SigV4 presigned URLs) and response parsing, without IO.
 rusty-s3 = "0.12.0"
 rpassword = "7.5.5"
+# QR codes of authenticator setup links in the web app (`taskies-crypto-wasm`): the matrix only.
+qrcode = { version = "0.15.0", default-features = false }
 roxmltree = { version = "0.21.2", default-features = false, features = ["std"] }
 # Every TLS client (S3, SMTP through rsauth, Postgres, `apps/mcp`) runs on rustls's aws-lc-rs provider with
 # `prefer-post-quantum`: the hybrid post-quantum key exchange X25519MLKEM768 is offered first,
