@@ -75,17 +75,7 @@ impl ApiContext {
             return Err("api.config.invalid AUTH_VAULT must be on: end-to-end encryption keeps its keys in the vault".into());
         }
         let records = Arc::new(SqlxRecordRepository::new(db.clone()));
-        let blobs: Arc<dyn BlobStore> = match &config.attachments.storage {
-            StorageConfig::Local(dir) => Arc::new(LocalBlobs::new(dir.clone())),
-            StorageConfig::S3(s3) => {
-                tracing::info!(
-                    endpoint = %s3.endpoint,
-                    bucket = %s3.bucket,
-                    "api.attachments.storage.s3"
-                );
-                Arc::new(S3Blobs::new(s3)?)
-            }
-        };
+        let blobs = store(&config.attachments.storage, "attachments")?;
         // The cleanup job works on the same records and files as the routes.
         let attachments = Arc::new(AttachmentService::new(
             records.clone(),
@@ -100,7 +90,7 @@ impl ApiContext {
             Ports {
                 records: records.clone(),
                 blobs: blobs.clone(),
-                files: Arc::new(LocalBlobs::new(config.backups.dir.clone())),
+                files: store(&config.backups.files, "backups")?,
                 repository: Arc::new(SqlxBackupRepository::new(db.clone())),
                 vaults: Arc::new(AuthVaults::new(auth.clone())),
             },
@@ -206,6 +196,22 @@ impl ApiContext {
 
 /// rsauth's variables, with the key vault on unless `AUTH_VAULT` says otherwise: end-to-end
 /// encryption keeps its keys there (`docs/e2ee.md`).
+/// The blob store `config` names; `files` (`attachments` or `backups`) goes to the log.
+fn store(config: &StorageConfig, files: &'static str) -> Result<Arc<dyn BlobStore>, BoxError> {
+    Ok(match config {
+        StorageConfig::Local(dir) => Arc::new(LocalBlobs::new(dir.clone())),
+        StorageConfig::S3(s3) => {
+            tracing::info!(
+                files,
+                endpoint = %s3.endpoint,
+                bucket = %s3.bucket,
+                "api.storage.s3"
+            );
+            Arc::new(S3Blobs::new(s3)?)
+        }
+    })
+}
+
 fn auth_vars(env: &Env) -> HashMap<String, String> {
     let mut vars = env.vars().clone();
     vars.entry("AUTH_VAULT".to_owned())

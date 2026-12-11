@@ -25,8 +25,8 @@ pub struct AppConfig {
 /// Server backups (`docs/env.md`, "Backups"): off until the operator sets `BACKUP_KEY`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BackupConfig {
-    /// The folder backup files are written to (`BACKUP_DIR`), apart from attachments.
-    pub dir: PathBuf,
+    /// Where backup files are kept, apart from attachments (`BACKUP_STORAGE`).
+    pub files: StorageConfig,
     /// The age secret key backups are encrypted to (`BACKUP_KEY` or `BACKUP_KEY_FILE`).
     pub key: Option<BackupKey>,
     /// The most backups a user may keep (`BACKUP_KEEP_MAX`).
@@ -40,7 +40,7 @@ pub struct BackupConfig {
 impl Default for BackupConfig {
     fn default() -> Self {
         Self {
-            dir: PathBuf::from("data/backups"),
+            files: StorageConfig::Local(PathBuf::from("data/backups")),
             key: None,
             keep: 30,
             storage: 1024 * MIB,
@@ -81,7 +81,7 @@ pub struct AttachmentConfig {
     pub grace: Duration,
 }
 
-/// The blob store of attachment files.
+/// A blob store: of attachment files or of backup files.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StorageConfig {
     /// A folder on local disk (`ATTACHMENTS_DIR`), the default.
@@ -120,7 +120,7 @@ impl AppConfig {
             .unwrap_or_default();
 
         let defaults = AttachmentConfig::default();
-        let storage = storage(&mut parser, defaults.storage);
+        let storage = storage(&mut parser, ATTACHMENT_VARS, defaults.storage);
         let quota_mb = parser.parse_or::<u64>("ATTACHMENTS_QUOTA_MB", defaults.quota / MIB);
         let grace_hours = parser.parse_or::<u64>("ATTACHMENTS_GRACE_HOURS", 24);
         dev_mail(&mut parser, environment);
@@ -141,6 +141,19 @@ impl AppConfig {
         if grace_hours == 0 || grace_hours > 24 * 365 {
             parser.reject("ATTACHMENTS_GRACE_HOURS");
         }
+        // Each cleanup job deletes the files its own table does not list, so the two stores
+        // must not share a folder or a bucket.
+        match (&storage, &backups.files) {
+            (StorageConfig::Local(files), StorageConfig::Local(backup)) if files == backup => {
+                parser.reject("BACKUP_DIR");
+            }
+            (StorageConfig::S3(files), StorageConfig::S3(backup))
+                if files.endpoint == backup.endpoint && files.bucket == backup.bucket =>
+            {
+                parser.reject("BACKUP_S3_BUCKET");
+            }
+            _ => {}
+        }
         parser.finish("api.config.env.invalid")?;
 
         Ok(Self {
@@ -160,13 +173,36 @@ impl AppConfig {
     }
 }
 
-/// `ATTACHMENTS_STORAGE`: `local` (default, `ATTACHMENTS_DIR`) or `s3` (the `S3_*`
-/// variables; bucket and keys required, region `us-east-1` and the AWS endpoint of the region by
-/// default).
-fn storage(parser: &mut EnvParser<'_>, default: StorageConfig) -> StorageConfig {
-    match parser.optional("ATTACHMENTS_STORAGE").as_deref() {
+/// The variables that pick one blob store.
+struct StorageVars {
+    /// `local` or `s3`.
+    kind: &'static str,
+    /// The folder of `local`.
+    dir: &'static str,
+    /// The bucket of `s3`.
+    bucket: &'static str,
+}
+
+const ATTACHMENT_VARS: StorageVars = StorageVars {
+    kind: "ATTACHMENTS_STORAGE",
+    dir: "ATTACHMENTS_DIR",
+    bucket: "S3_BUCKET",
+};
+
+const BACKUP_VARS: StorageVars = StorageVars {
+    kind: "BACKUP_STORAGE",
+    dir: "BACKUP_DIR",
+    bucket: "BACKUP_S3_BUCKET",
+};
+
+/// `ATTACHMENTS_STORAGE` or `BACKUP_STORAGE`: `local` (default, the folder in `ATTACHMENTS_DIR`
+/// or `BACKUP_DIR`) or `s3` (the `S3_*` connection; bucket and keys required, region `us-east-1`
+/// and the AWS endpoint of the region by default). Backups take their own bucket,
+/// `BACKUP_S3_BUCKET`.
+fn storage(parser: &mut EnvParser<'_>, vars: StorageVars, default: StorageConfig) -> StorageConfig {
+    match parser.optional(vars.kind).as_deref() {
         None | Some("local") => parser
-            .optional("ATTACHMENTS_DIR")
+            .optional(vars.dir)
             .map_or(default, |dir| StorageConfig::Local(PathBuf::from(dir))),
         Some("s3") => {
             let region = parser
@@ -180,7 +216,7 @@ fn storage(parser: &mut EnvParser<'_>, default: StorageConfig) -> StorageConfig 
             }
             StorageConfig::S3(S3Config {
                 endpoint,
-                bucket: parser.required("S3_BUCKET"),
+                bucket: parser.required(vars.bucket),
                 access_key_id: parser.required("S3_ACCESS_KEY_ID"),
                 secret_access_key: parser.required("S3_SECRET_ACCESS_KEY"),
                 path_style: parser.parse_or("S3_PATH_STYLE", false),
@@ -188,7 +224,7 @@ fn storage(parser: &mut EnvParser<'_>, default: StorageConfig) -> StorageConfig 
             })
         }
         Some(_) => {
-            parser.reject("ATTACHMENTS_STORAGE");
+            parser.reject(vars.kind);
             default
         }
     }
@@ -199,9 +235,7 @@ fn storage(parser: &mut EnvParser<'_>, default: StorageConfig) -> StorageConfig 
 /// secret key (`age-keygen -pq`).
 fn backups(parser: &mut EnvParser<'_>) -> BackupConfig {
     let defaults = BackupConfig::default();
-    let dir = parser
-        .optional("BACKUP_DIR")
-        .map_or(defaults.dir, PathBuf::from);
+    let files = storage(parser, BACKUP_VARS, defaults.files);
     let key = match (
         parser.optional("BACKUP_KEY"),
         parser.optional("BACKUP_KEY_FILE"),
@@ -253,7 +287,7 @@ fn backups(parser: &mut EnvParser<'_>) -> BackupConfig {
         parser.reject("BACKUP_NOW_MINUTES");
     }
     BackupConfig {
-        dir,
+        files,
         key,
         keep,
         storage: storage_mb.saturating_mul(MIB),
@@ -384,6 +418,54 @@ mod tests {
     }
 
     #[test]
+    fn reads_backup_s3_settings() {
+        let config = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "production"),
+            ("ATTACHMENTS_STORAGE", "s3"),
+            ("BACKUP_STORAGE", "s3"),
+            ("S3_BUCKET", "taskies-files"),
+            ("BACKUP_S3_BUCKET", "taskies-backups"),
+            ("S3_ACCESS_KEY_ID", "AKIDEXAMPLE"),
+            ("S3_SECRET_ACCESS_KEY", "secret"),
+        ]))
+        .expect("valid");
+        let StorageConfig::S3(backups) = config.backups.files else {
+            panic!("s3 expected");
+        };
+        assert_eq!(backups.bucket, "taskies-backups");
+        assert_eq!(backups.endpoint, "https://s3.us-east-1.amazonaws.com");
+
+        let shared = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("ATTACHMENTS_STORAGE", "s3"),
+            ("BACKUP_STORAGE", "s3"),
+            ("S3_BUCKET", "taskies"),
+            ("BACKUP_S3_BUCKET", "taskies"),
+            ("S3_ACCESS_KEY_ID", "AKIDEXAMPLE"),
+            ("S3_SECRET_ACCESS_KEY", "secret"),
+        ]))
+        .expect_err("shared bucket");
+        assert_eq!(shared.fields, vec!["BACKUP_S3_BUCKET"]);
+
+        let missing = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("BACKUP_STORAGE", "s3"),
+            ("S3_ACCESS_KEY_ID", "AKIDEXAMPLE"),
+            ("S3_SECRET_ACCESS_KEY", "secret"),
+        ]))
+        .expect_err("missing bucket");
+        assert_eq!(missing.fields, vec!["BACKUP_S3_BUCKET"]);
+
+        let same_dir = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("ATTACHMENTS_DIR", "/srv/taskies"),
+            ("BACKUP_DIR", "/srv/taskies"),
+        ]))
+        .expect_err("shared folder");
+        assert_eq!(same_dir.fields, vec!["BACKUP_DIR"]);
+    }
+
+    #[test]
     fn reports_missing_s3_settings() {
         let error = AppConfig::parse(&env(&[
             ("ENVIRONMENT", "local"),
@@ -494,7 +576,7 @@ mod tests {
         assert_eq!(
             config.backups,
             BackupConfig {
-                dir: PathBuf::from("/var/backups/taskies"),
+                files: StorageConfig::Local(PathBuf::from("/var/backups/taskies")),
                 key: None,
                 keep: 10,
                 storage: 5 * MIB,
