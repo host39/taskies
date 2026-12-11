@@ -87,7 +87,14 @@ async function call<T extends z.ZodType>(
   schema: T,
   url: string,
   path: string,
-  options: { method?: string; body?: unknown; token?: string; fetcher?: Fetch } = {}
+  options: {
+    method?: string;
+    body?: unknown;
+    token?: string;
+    fetcher?: Fetch;
+    /** A sign-in: 202 means the account needs a second step (rsauth MFA). */
+    signIn?: boolean;
+  } = {}
 ): Promise<z.output<T>> {
   const headers: Record<string, string> = { [REQUEST_ID_HEADER]: crypto.randomUUID() };
   if (options.body !== undefined) headers["content-type"] = "application/json";
@@ -120,8 +127,7 @@ async function call<T extends z.ZodType>(
       wait
     );
   }
-  // Only a sign-in answers 202: the account needs a second step (rsauth MFA).
-  if (response.status === 202) {
+  if (options.signIn && response.status === 202) {
     throw new AuthError(
       "This account needs a second sign-in step, which this app does not offer yet.",
       202,
@@ -216,6 +222,7 @@ export async function signIn(
         method: "POST",
         body: finish,
         fetcher,
+        signIn: true,
       })
     ).data;
   } catch (caught) {

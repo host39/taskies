@@ -1,7 +1,7 @@
 // Password sign-in over OPAQUE: the API calls, and that the password never leaves the device.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
-import { AuthError, register, setupStatus, signIn } from "@web/sync/auth";
+import { AuthError, register, signIn } from "@web/sync/auth";
 import { loadTestCrypto } from "@web/testing/domain";
 
 const SERVER = "https://tasks.example.com";
@@ -118,13 +118,5 @@ describe("password sign-in", () => {
     );
     expect(error).toBeInstanceOf(AuthError);
     expect((error as AuthError).wait).toBe(30);
-  });
-
-  test("a second sign-in step (202) says so instead of a wrong server", async () => {
-    const { fetcher } = server(json({ data: { challenge: "c1", methods: ["totp"] } }, 202));
-    const error = await setupStatus(SERVER, fetcher).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(AuthError);
-    expect((error as AuthError).code).toBe("MFA_REQUIRED");
-    expect((error as AuthError).message).toContain("second sign-in step");
   });
 });
