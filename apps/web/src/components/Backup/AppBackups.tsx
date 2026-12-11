@@ -1,6 +1,6 @@
 import { type AppBackupSettings, MAX_KEEP, type Schedule } from "@web/backups/app";
 import { useAppBackupState, useAppBackups } from "@web/backups/hooks";
-import type { StoredBackup } from "@web/backups/shelf";
+import { type BackupFolder, canPick, type StoredBackup } from "@web/backups/shelf";
 import { download, formatSize } from "@web/components/Backup/backup";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import {
@@ -19,6 +19,7 @@ import {
   LuArchiveRestore,
   LuCalendarClock,
   LuDownload,
+  LuFolderOpen,
   LuKeyRound,
   LuLock,
   LuPaperclip,
@@ -48,10 +49,20 @@ export function AppBackups() {
   const [list, setList] = useState<StoredBackup[]>([]);
   const [shown, setShown] = useState<string>();
   const [picked, setPicked] = useState<StoredBackup>();
+  const [folder, setFolder] = useState<BackupFolder>();
+  const shelf = backups?.shelf;
+  const pickable = shelf && canPick(shelf) ? shelf : undefined;
 
   const refresh = useCallback(async () => {
     if (backups) setList(await backups.shelf.list());
   }, [backups]);
+
+  useEffect(() => {
+    pickable
+      ?.folder()
+      .then(setFolder)
+      .catch(() => undefined);
+  }, [pickable]);
 
   // The list changes with every backup, scheduled or not.
   useEffect(() => {
@@ -79,8 +90,43 @@ export function AppBackups() {
   return (
     <PrefGroup
       title="Automatic backups"
-      note="Backups of this device's data, for every account, made while the app is open and kept in its storage on this device. Download one to keep it elsewhere."
+      note={
+        pickable
+          ? "Backups of this device's data, for every account, made while the app is open and kept in the folder below."
+          : "Backups of this device's data, for every account, made while the app is open and kept in its storage on this device. Download one to keep it elsewhere."
+      }
     >
+      {pickable && (
+        <PrefButton
+          icon={<LuFolderOpen aria-hidden size={24} />}
+          title="Backup folder"
+          summary={folder?.path ?? "…"}
+          aria-label="Choose the backup folder"
+          onClick={() =>
+            run(async () => {
+              const chosen = await pickable.pick();
+              if (chosen) setFolder(chosen);
+              await refresh();
+            })
+          }
+          action={
+            folder && !folder.default ? (
+              <button
+                type="button"
+                className="pref-text-button"
+                onClick={() =>
+                  run(async () => {
+                    setFolder(await pickable.reset());
+                    await refresh();
+                  })
+                }
+              >
+                Use default
+              </button>
+            ) : undefined
+          }
+        />
+      )}
       <PrefChoice
         icon={<LuCalendarClock aria-hidden size={24} />}
         title="Schedule"

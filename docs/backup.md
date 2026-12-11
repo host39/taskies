@@ -176,13 +176,17 @@ Every app (web, desktop, Android, iOS) can write backup files on a schedule (iss
 | Schedule | Off, daily, or weekly (a weekday), at a time of day in the device's time zone |
 | Backups to keep | 1 to 50; the oldest go first, never the newest |
 | Include attachment files | On by default; files a Taskies account never downloaded to this device are left out |
+| Backup folder | Desktop apps and Chromium browsers: a folder the person picks, with "Use default" to go back. Elsewhere the app's own storage |
 | Encrypt | A generated password (24 letters and digits in four groups), kept in the device's secret store (`secrets`, the same store as account credentials), shown when turned on and on request. A downloaded encrypted backup opens only with it |
 
 - The app looks for a due backup when it starts and every minute while it runs (the desktop app keeps running in the tray). A backup missed while the app was closed runs once at the next chance, not once per missed slot. A failure is kept for the settings page ("Last backup failed at ...") and logged as `web.backups.write.failed`.
-- Files are kept in the origin private file system (OPFS) of the app's web view, folder `backups/`, named `taskies-backup-<ms>.zip` or `.zip.age`. Each listed backup can be downloaded.
+- Files are named `taskies-backup-<ms>.zip` or `.zip.age`; only such files are listed, read, or deleted, so a picked folder can hold other files. Each listed backup can be downloaded. Where they live (`Shelf` in `apps/web/src/backups/shelf.ts`):
+  - Desktop apps (`NativeShelf`, `apps/dap/src/backups.rs`): `backups/` in the app's data folder, or a folder picked in the system dialog. The app keeps the folder (file `backup-folder` in its data folder); the web view names only files. Writes go to a temporary file that is flushed and renamed.
+  - Chromium browsers (`BrowserShelf`, `apps/web/src/backups/browser.ts`): the origin private file system (OPFS), or a folder picked through the File System Access API. The browser keeps the folder's handle in IndexedDB (`taskies-backup-folder`) and may ask again for access after a restart; a scheduled backup cannot ask, so it fails with "Choose it again" until the person picks the folder again.
+  - Other browsers, Android, and iOS: OPFS of the web view, folder `backups/`. Clearing the app's data deletes them.
 - A restore is the import above in replace mode, as one step the app can undo; synced accounts then push the change like any other.
 
-Not built yet: writing to a folder the person picks (the desktop apps through Tauri, Chromium through the File System Access API), and running on Android while the app is closed (a background task). Until then the web view's storage holds the backups, and clearing the app's data deletes them.
+Not built yet: running on Android while the app is closed (a background task).
 
 ## Server Backups
 

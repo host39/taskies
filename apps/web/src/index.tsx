@@ -2,6 +2,7 @@ import { loadDomain } from "@taskies/wasm";
 import { AssistantContext, type AssistantValue } from "@web/assistant/hooks";
 import { Providers } from "@web/assistant/providers";
 import { AppBackups } from "@web/backups/app";
+import { BrowserShelf, canPickFolder } from "@web/backups/browser";
 import { AppBackupsContext } from "@web/backups/hooks";
 import { deviceShelf } from "@web/backups/shelf";
 import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
@@ -129,8 +130,15 @@ async function start(root: HTMLElement): Promise<void> {
   // The AI helper (#14): providers and their keys stay on this device.
   const assistant: AssistantValue = { providers: new Providers(store) };
 
-  // Scheduled app backups (#54): kept on this device, made while the app runs.
-  const backups = new AppBackups(workspace, store, deviceShelf());
+  // Scheduled app backups (#54, #87): made while the app runs, kept in a folder the person picks
+  // on the desktop and in Chromium browsers, else in the web view's own storage.
+  const shelf =
+    platform === "desktop"
+      ? await (await import("@web/backups/native")).NativeShelf.open()
+      : platform === "browser" && canPickFolder()
+        ? new BrowserShelf()
+        : deviceShelf();
+  const backups = new AppBackups(workspace, store, shelf);
   backups.start();
 
   ReactDOM.createRoot(root).render(

@@ -1,6 +1,7 @@
 // Where scheduled app backups are kept on the device (`docs/backup.md`, "App Backups"): the
 // origin private file system (OPFS) of the web view, which every platform's web view offers,
-// or memory where it is missing (tests, very old browsers).
+// or memory where it is missing (tests, very old browsers). The desktop app (`native.ts`) and
+// Chromium browsers (`browser.ts`) can write them to a folder the person picks instead.
 
 /** One backup file kept on the device. */
 export type StoredBackup = {
@@ -17,6 +18,27 @@ export interface Shelf {
   write(name: string, bytes: Uint8Array): Promise<void>;
   read(name: string): Promise<Uint8Array>;
   remove(name: string): Promise<void>;
+}
+
+/** Where backups go, on shelves whose folder the person can pick. */
+export type BackupFolder = {
+  /** The folder's path, or its name where the browser shows no path. */
+  path: string;
+  /** True for the app's own storage, before the person picks a folder. */
+  default: boolean;
+};
+
+/** A shelf the person can point at a folder of their own. */
+export interface FolderShelf extends Shelf {
+  folder(): Promise<BackupFolder>;
+  /** Asks for a folder; `undefined` when the person cancels. */
+  pick(): Promise<BackupFolder | undefined>;
+  /** Back to the app's own storage; backups in the picked folder stay there. */
+  reset(): Promise<BackupFolder>;
+}
+
+export function canPick(shelf: Shelf): shelf is FolderShelf {
+  return "pick" in shelf;
 }
 
 const PATTERN = /^taskies-backup-(\d+)\.zip(\.age)?$/;
@@ -60,15 +82,21 @@ export class MemoryShelf implements Shelf {
   }
 }
 
-/** Backups in the `backups` folder of the origin private file system. */
-export class OpfsShelf implements Shelf {
-  private async folder(): Promise<FileSystemDirectoryHandle> {
-    const root = await navigator.storage.getDirectory();
-    return root.getDirectoryHandle("backups", { create: true });
+/** The `backups` folder of the origin private file system. */
+export async function opfsFolder(): Promise<FileSystemDirectoryHandle> {
+  const root = await navigator.storage.getDirectory();
+  return root.getDirectoryHandle("backups", { create: true });
+}
+
+/** Backups in a folder of the File System API: OPFS, or a folder picked in Chromium. */
+export class DirectoryShelf implements Shelf {
+  /** The folder the files go to; OPFS unless a subclass says otherwise. */
+  protected handle(): Promise<FileSystemDirectoryHandle> {
+    return opfsFolder();
   }
 
   async list(): Promise<StoredBackup[]> {
-    const folder = await this.folder();
+    const folder = await this.handle();
     const found: StoredBackup[] = [];
     // `entries()` is missing from the DOM typings of some TypeScript versions.
     const entries = (
@@ -84,24 +112,24 @@ export class OpfsShelf implements Shelf {
   }
 
   async write(name: string, bytes: Uint8Array): Promise<void> {
-    const handle = await (await this.folder()).getFileHandle(name, { create: true });
+    const handle = await (await this.handle()).getFileHandle(name, { create: true });
     const writable = await handle.createWritable();
     await writable.write(bytes as Uint8Array<ArrayBuffer>);
     await writable.close();
   }
 
   async read(name: string): Promise<Uint8Array> {
-    const handle = await (await this.folder()).getFileHandle(name);
+    const handle = await (await this.handle()).getFileHandle(name);
     return new Uint8Array(await (await handle.getFile()).arrayBuffer());
   }
 
   async remove(name: string): Promise<void> {
-    await (await this.folder()).removeEntry(name);
+    await (await this.handle()).removeEntry(name);
   }
 }
 
 /** OPFS where the browser has it, else memory (backups then last until the page closes). */
 export function deviceShelf(): Shelf {
   const storage = typeof navigator === "undefined" ? undefined : navigator.storage;
-  return typeof storage?.getDirectory === "function" ? new OpfsShelf() : new MemoryShelf();
+  return typeof storage?.getDirectory === "function" ? new DirectoryShelf() : new MemoryShelf();
 }

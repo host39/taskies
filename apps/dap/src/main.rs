@@ -1,10 +1,11 @@
 //! Taskies for Linux, Windows, and macOS (`apps/dap/README.md`): the web app in a Tauri 2
 //! window, with the shared store (`packages/native`), the tray, notifications, start on login,
-//! the local MCP server for AI apps, and the loopback redirect of OpenID Connect sign-in.
+//! the local MCP server for AI apps, app backups in a picked folder, and the loopback redirect of OpenID Connect sign-in.
 
 // Hides the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backups;
 mod mcp;
 mod notify;
 mod oidc;
@@ -42,6 +43,8 @@ fn main() {
             Some(vec![HIDDEN]),
         ))
         .plugin(tauri_plugin_http::init())
+        // The system folder dialog of app backups (`src/backups.rs`); the web app cannot open it.
+        .plugin(tauri_plugin_dialog::init())
         // OpenID Connect sign-in opens the provider in the system browser (`src/oidc.rs`).
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -70,6 +73,13 @@ fn main() {
             mcp::mcp_stop,
             mcp::mcp_reply,
             oidc::oidc_listen,
+            backups::backup_folder,
+            backups::backup_pick,
+            backups::backup_reset,
+            backups::backup_list,
+            backups::backup_write,
+            backups::backup_read,
+            backups::backup_remove,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
