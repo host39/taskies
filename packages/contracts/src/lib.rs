@@ -8,12 +8,16 @@
 //! HTTP framework crates.
 
 pub mod attachments;
+pub mod backups;
 pub mod envelopes;
 pub mod error;
 pub mod health;
 pub mod sync;
 
 pub use crate::attachments::{CHECKSUM_HEADER, UploadedAttachment};
+pub use crate::backups::{
+    BackupInfo, BackupOverview, BackupPreview, BackupSettings, RestoreRequest, RestoreResult,
+};
 pub use crate::envelopes::{DetailsResponse, ListResponse};
 pub use crate::error::ErrorResponse;
 pub use crate::health::{HealthResponse, ReadyResponse, RootResponse};

@@ -3974,6 +3974,7 @@ dependencies = [
 name = "taskies-api"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "age",
  "async-trait",
  "axum",
  "http-body-util",
@@ -3981,6 +3982,7 @@ dependencies = [
  "rsauth",
  "rustls",
  "serde_json",
+ "taskies-backup",
  "taskies-contracts",
  "taskies-core",
  "taskies-database",

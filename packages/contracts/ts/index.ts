@@ -3,6 +3,12 @@
 // satisfy its generated type, so drift fails `make type-check`.
 
 import type { AcceptedChange } from "@contracts/generated/AcceptedChange";
+import type { BackupInfo } from "@contracts/generated/BackupInfo";
+import type { BackupOverview } from "@contracts/generated/BackupOverview";
+import type { BackupPreview } from "@contracts/generated/BackupPreview";
+import type { BackupSettings } from "@contracts/generated/BackupSettings";
+import type { RestoreRequest } from "@contracts/generated/RestoreRequest";
+import type { RestoreResult } from "@contracts/generated/RestoreResult";
 import type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 import type { ErrorResponse } from "@contracts/generated/ErrorResponse";
 import type { HealthResponse } from "@contracts/generated/HealthResponse";
@@ -19,6 +25,12 @@ import type { UploadedAttachment } from "@contracts/generated/UploadedAttachment
 import { z } from "zod";
 
 export type { AcceptedChange } from "@contracts/generated/AcceptedChange";
+export type { BackupInfo } from "@contracts/generated/BackupInfo";
+export type { BackupOverview } from "@contracts/generated/BackupOverview";
+export type { BackupPreview } from "@contracts/generated/BackupPreview";
+export type { BackupSettings } from "@contracts/generated/BackupSettings";
+export type { RestoreRequest } from "@contracts/generated/RestoreRequest";
+export type { RestoreResult } from "@contracts/generated/RestoreResult";
 export type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 export type { DetailsResponse } from "@contracts/generated/DetailsResponse";
 export type { ErrorResponse } from "@contracts/generated/ErrorResponse";
@@ -191,3 +203,51 @@ export const uploadedAttachmentSchema = z.object({
   size: z.number().int().nonnegative(),
   sha256: z.string(),
 }) satisfies z.ZodType<UploadedAttachment>;
+
+const countsSchema = z.record(z.string(), z.number().int().nonnegative());
+
+export const backupSettingsSchema = z.object({
+  schedule: z.enum(["off", "daily", "weekly"]),
+  minute: z.number().int().min(0).max(1439),
+  weekday: z.number().int().min(0).max(6),
+  zone: z.string().min(1),
+  keep: z.number().int().min(1),
+}) satisfies z.ZodType<BackupSettings>;
+
+export const backupInfoSchema = z.object({
+  id: z.string(),
+  createdAt: z.number().int(),
+  size: z.number().int().nonnegative(),
+  counts: countsSchema,
+  trigger: z.enum(["manual", "scheduled", "restore"]),
+  encrypted: z.boolean(),
+}) satisfies z.ZodType<BackupInfo>;
+
+/** `GET /api/v1/backups` and `PUT /api/v1/backups/settings`, inside `{ data }`. */
+export const backupOverviewSchema = z.object({
+  enabled: z.boolean(),
+  settings: backupSettingsSchema,
+  nextAt: z.number().int().nullable(),
+  failedAt: z.number().int().nullable(),
+  error: z.string().nullable(),
+  maxKeep: z.number().int().positive(),
+  backups: z.array(backupInfoSchema),
+}) satisfies z.ZodType<BackupOverview>;
+
+/** `GET /api/v1/backups/{id}/preview`, inside `{ data }`. */
+export const backupPreviewSchema = z.object({
+  backup: backupInfoSchema,
+  current: countsSchema,
+  keyChanged: z.boolean(),
+}) satisfies z.ZodType<BackupPreview>;
+
+export const restoreRequestSchema = z.object({
+  confirm: z.boolean(),
+}) satisfies z.ZodType<RestoreRequest>;
+
+/** `POST /api/v1/backups/{id}/restore`, inside `{ data }`. */
+export const restoreResultSchema = z.object({
+  undo: backupInfoSchema,
+  written: z.number().int().nonnegative(),
+  deleted: z.number().int().nonnegative(),
+}) satisfies z.ZodType<RestoreResult>;
