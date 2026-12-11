@@ -646,10 +646,7 @@ function EnableDialog({
               ids, dates of changes and sizes.
             </li>
             <li>AI tools connected to the server (MCP) stop working for this account.</li>
-            <li>
-              CalDAV accounts cannot be used while encryption is on. Update the app on every device
-              first: older versions cannot read encrypted data.
-            </li>
+            <li>CalDAV accounts cannot be used while encryption is on.</li>
             <li>
               If you forget the passphrase and lose the recovery key, nobody can decrypt your data,
               not even the server's operator.

@@ -10,19 +10,19 @@
 use js_sys::Error;
 use rsauth::vault::encoding::{decode, encode};
 use rsauth::vault::prf::{self, Credential, Setup, Target};
-use rsauth::vault::{
-    Header, Keys, Legacy, RecoveryKey, Secret, Slot, SlotKind, VaultError, check_rp_id,
-};
+use rsauth::vault::{Header, Keys, RecoveryKey, Secret, Slot, SlotKind, VaultError, check_rp_id};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use taskies_crypto::Keyring;
-use taskies_crypto::legacy::{KeyringScheme, PASSPHRASE_LABEL, RECOVERY_LABEL, slots};
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 use zeroize::Zeroizing;
 
 use crate::{fail, read, system, write};
 
-const SCHEMES: [&dyn Legacy; 1] = [&KeyringScheme];
+/// The label of a new passphrase slot.
+const PASSPHRASE_LABEL: &str = "Passphrase";
+/// The label of a new recovery key slot.
+const RECOVERY_LABEL: &str = "Recovery key";
 
 fn thrown(error: VaultError) -> JsValue {
     let name = match &error {
@@ -114,24 +114,6 @@ pub fn create_vault(passphrase: &str, start: f64) -> Result<JsValue, JsValue> {
     })
 }
 
-/// The `POST /auth/vault` body that moves an enabled keyring into a vault: the same key and key
-/// id, the keyring's two wraps as legacy slots, sealed for the start epoch `start`. `keys` must
-/// open the keyring's seal.
-#[wasm_bindgen(js_name = moveKeyring)]
-pub fn move_keyring(keyring: JsValue, held: JsValue, start: f64) -> Result<JsValue, JsValue> {
-    let start = first(start)?;
-    let keyring: Keyring = read(keyring)?;
-    let keys = keys(held)?;
-    let cached = cached(&keys)?;
-    if cached.kid != keyring.kid {
-        return Err(invalid("The key does not belong to this keyring."));
-    }
-    let key = taskies_crypto::DataKey::import(&cached.key).map_err(fail)?;
-    keyring.verify(&key).map_err(fail)?;
-    let slots = slots(&keyring, new_id(), new_id()).map_err(fail)?;
-    write(&keys.create(slots, start).map_err(thrown)?)
-}
-
 /// The start epoch of a new vault, from JavaScript: a whole number from 1.
 fn first(start: f64) -> Result<i64, JsValue> {
     match epoch(Some(start))? {
@@ -145,20 +127,14 @@ fn first(start: f64) -> Result<i64, JsValue> {
 #[derive(Serialize)]
 struct Unlocked {
     keys: Cached,
-    /// The slot that opened, so the app can replace a legacy one.
+    /// The slot that opened, to record its last use.
     slot: String,
-    legacy: bool,
 }
 
-fn opened(header: &Header, id: &str, keys: &Keys) -> Result<JsValue, JsValue> {
-    let legacy = header
-        .slots
-        .iter()
-        .any(|slot| slot.id == id && slot.scheme != rsauth::vault::SCHEME);
+fn opened(id: &str, keys: &Keys) -> Result<JsValue, JsValue> {
     write(&Unlocked {
         keys: cached(keys)?,
         slot: id.to_owned(),
-        legacy,
     })
 }
 
@@ -178,15 +154,9 @@ pub fn unlock_passphrase(
         .find(|slot| slot.kind == SlotKind::Passphrase)
         .map(|slot| slot.id.clone())
         .ok_or_else(|| thrown(VaultError::MissingSlot))?;
-    let keys = rsauth::vault::unlock(
-        &header,
-        &id,
-        &Secret::Passphrase(passphrase),
-        seen,
-        &SCHEMES,
-    )
-    .map_err(thrown)?;
-    opened(&header, &id, &keys)
+    let keys = rsauth::vault::unlock(&header, &id, &Secret::Passphrase(passphrase), seen, &[])
+        .map_err(thrown)?;
+    opened(&id, &keys)
 }
 
 /// The data key from a recovery key, tried on each recovery slot. Throws `RecoveryTypo` before
@@ -206,9 +176,9 @@ pub fn unlock_recovery(value: JsValue, text: &str, seen: Option<f64>) -> Result<
             &slot.id,
             &Secret::RecoveryKey(&recovery),
             seen,
-            &SCHEMES,
+            &[],
         ) {
-            Ok(keys) => return opened(&header, &slot.id, &keys),
+            Ok(keys) => return opened(&slot.id, &keys),
             Err(VaultError::WrongSecret) => continue,
             Err(error) => return Err(thrown(error)),
         }
@@ -243,10 +213,6 @@ struct Edit {
     /// A new passphrase: replaces the passphrase slot (keeping its id), or adds one.
     #[serde(default)]
     passphrase: Option<String>,
-    /// Replaces this recovery slot with an `rsauth/v1` one of the same recovery key (after a
-    /// legacy slot opened with it).
-    #[serde(default)]
-    rewrap_recovery: Option<RewrapRecovery>,
     /// Adds a new recovery key, shown once.
     #[serde(default)]
     new_recovery: bool,
@@ -269,13 +235,6 @@ struct NewKey {
     salt: String,
     created: Credential,
     asserted: Credential,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RewrapRecovery {
-    slot: String,
-    recovery: String,
 }
 
 #[derive(Serialize)]
@@ -310,10 +269,6 @@ pub fn change_vault(
             Some(slot) => changes = changes.replace(passphrase_slot(&keys, &slot.id, &passphrase)?),
             None => changes = changes.insert(passphrase_slot(&keys, &new_id(), &passphrase)?),
         }
-    }
-    if let Some(rewrap) = &edit.rewrap_recovery {
-        let recovery = RecoveryKey::parse(&rewrap.recovery).map_err(thrown)?;
-        changes = changes.replace(recovery_slot(&keys, &rewrap.slot, &recovery)?);
     }
     let mut shown = None;
     if edit.new_recovery {
@@ -484,7 +439,7 @@ pub fn unlock_security_key(
     let header = header(value)?;
     let credential: Credential = read(credential)?;
     let (keys, id) = prf::open(&header, &credential, epoch(seen)?).map_err(thrown)?;
-    opened(&header, &id, &keys)
+    opened(&id, &keys)
 }
 
 /// A credential's JSON without its PRF result (`clientExtensionResults.prf`), for anything that

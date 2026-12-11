@@ -31,7 +31,9 @@ pub struct Profile {
     /// that reports no vault is refused until the person confirms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kid: Option<String>,
-    /// The highest epoch seen of that vault, so an older copy is noticed as a rollback.
+    /// The highest vault epoch seen for the account, so an older copy is noticed as a rollback.
+    /// Epochs rise for the life of the account, across vaults of new keys, so it stays when the
+    /// key changes or encryption is turned off.
     #[serde(default)]
     pub epoch: i64,
 }

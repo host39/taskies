@@ -3,14 +3,6 @@ use thiserror::Error;
 /// Why an operation failed, in words the app can show.
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
 pub enum CryptoError {
-    #[error("The encryption passphrase is wrong.")]
-    WrongPassphrase,
-    #[error("The recovery key is wrong.")]
-    WrongRecoveryKey,
-    #[error("The recovery key has a typo: check every group of characters.")]
-    RecoveryTypo,
-    #[error("The passphrase must have at least {0} characters.")]
-    WeakPassphrase(usize),
     /// Decryption failed: the data was damaged or changed, or was made for another record.
     #[error("The encrypted data is damaged or was changed.")]
     Damaged,

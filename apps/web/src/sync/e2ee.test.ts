@@ -1,14 +1,13 @@
 // End-to-end encryption through the engine and the Taskies adapter against an in-memory server
-// that follows the sync rules of `docs/sync.md`, and the key vault and keyring rules of
-// `docs/e2ee.md`.
+// that follows the sync rules of `docs/sync.md`, and the key vault rules of `docs/e2ee.md`.
 
 import { afterEach, beforeAll, describe, expect, test } from "@rstest/core";
 import { createProject } from "@taskies/wasm";
 import {
-  type CreatedKeyring,
-  createKeyring,
+  createVault,
   isEnvelope,
   type Keyring,
+  keyringOff,
   type NewVault,
   sealFile,
   sealRecord,
@@ -67,8 +66,7 @@ class Server {
   sent: string[] = [];
 
   get enabled(): boolean {
-    if (this.vault) return true;
-    return (this.records.get("keyring|keyring")?.data as Keyring | undefined)?.enabled === true;
+    return this.vault !== undefined;
   }
 
   record(kind: string, id: string): Stored | undefined {
@@ -146,16 +144,13 @@ class Server {
   }
 
   private sync(body: { cursor?: number; push?: Push[] }): Response {
-    const push = [...(body.push ?? [])].sort(
-      (a, b) => Number(b.kind === "keyring") - Number(a.kind === "keyring")
-    );
+    const push = body.push ?? [];
     this.pushes.push(...push);
     const accepted: { kind: string; id: string; seq: number }[] = [];
     const rejected: unknown[] = [];
     for (const change of push) {
-      // With a vault, keyring changes are refused and its deletion accepted; without one, the
-      // other way round.
-      if (change.kind === "keyring" && (change.data === null) !== (this.vault !== undefined)) {
+      // The keyring is never deleted.
+      if (change.kind === "keyring" && change.data === null) {
         rejected.push({ kind: change.kind, id: change.id, reason: "invalid", message: "keyring" });
         continue;
       }
@@ -236,26 +231,9 @@ function contents(server: Server): Stored[] {
   return [...server.records.values()].filter((row) => row.kind !== "keyring" && row.data !== null);
 }
 
-/**
- * Turns encryption on as an app version before the key vault did: a keyring, and every record on
- * the server rewritten encrypted under its key.
- */
-function legacy(server: Server): CreatedKeyring {
-  const ring = createKeyring(PASSPHRASE, 5_000);
-  const keyring = ring.keyring;
-  server.records.set("keyring|keyring", {
-    kind: "keyring",
-    id: "keyring",
-    data: keyring,
-    seq: ++server.seq,
-    updatedAt: keyring.updatedAt,
-  });
-  for (const [key, row] of server.records) {
-    if (row.kind === "keyring" || row.data === null) continue;
-    const data = sealRecord(ring.key, keyring.kid, row.kind, row.id, row.data);
-    server.records.set(key, { ...row, data, seq: ++server.seq });
-  }
-  return ring;
+/** The "off" keyring of a key nobody here holds, sealed with it. */
+function foreignOff(updatedAt: number): Keyring {
+  return keyringOff(createVault("some other passphrase", 1).keys, updatedAt);
 }
 
 function titles(phone: Device): string[] {
@@ -341,7 +319,7 @@ describe("end-to-end encryption", () => {
     expect(server.enabled).toBe(false);
     // The keyring says off for the vault's key, so devices that hold it can tell.
     const off = server.record("keyring", "keyring")?.data as Keyring | undefined;
-    expect(off).toMatchObject({ enabled: false, kid });
+    expect(off).toMatchObject({ kid });
     expect(contents(server).length).toBeGreaterThan(0);
     expect(contents(server).some((row) => isEnvelope(row.data))).toBe(false);
     expect(laptop.sync.encryption(laptop.id).enabled).toBe(false);
@@ -367,59 +345,6 @@ describe("end-to-end encryption", () => {
     await phone.sync.run(phone.id);
     expect(phone.sync.getState().status[phone.id]?.status).toBe("synced");
     expect(phone.workspace.snapshot().tasks.map((task) => task.title)).toContain("Shared later");
-  });
-
-  test("a forged keyring stops sync instead of downgrading to plaintext", async () => {
-    const server = new Server();
-    server.reauth = true;
-    const old = await device(server);
-    await old.workspace.addTask({ title: "Private", projectId: "shared" });
-    await old.sync.run(old.id);
-    legacy(server);
-    const laptop = await device(server);
-    await laptop.sync.unlock(laptop.id, PASSPHRASE);
-    expect(server.vault).toBeUndefined();
-    const real = server.record("keyring", "keyring");
-    if (!real) throw new Error("no keyring");
-    const keyring = real.data as Keyring;
-    const forged: Keyring = {
-      id: keyring.id,
-      v: 1,
-      enabled: false,
-      kid: keyring.kid,
-      seal: keyring.seal,
-      updatedAt: keyring.updatedAt + 1,
-    };
-    server.records.set("keyring|keyring", { ...real, data: forged, seq: ++server.seq });
-
-    server.pushes = [];
-    await laptop.workspace.addTask({ title: "Must stay secret", projectId: "shared" });
-    await laptop.sync.run(laptop.id);
-    const status = laptop.sync.getState().status[laptop.id];
-    expect(status?.status).toBe("error");
-    expect(status?.message).toContain("does not match this device's key");
-    expect(JSON.stringify(server.pushes)).not.toContain("Must stay secret");
-    expect(laptop.sync.encryption(laptop.id).enabled).toBe(true);
-  });
-
-  test("a keyring whose enabled flag is not a boolean stops sync", async () => {
-    const server = new Server();
-    server.reauth = true;
-    legacy(server);
-    const laptop = await device(server);
-    await laptop.sync.unlock(laptop.id, PASSPHRASE);
-    const real = server.record("keyring", "keyring");
-    if (!real) throw new Error("no keyring");
-    const keyring = real.data as Keyring;
-    // Truthy for some checks, not `true` for others: it must not read as "off".
-    const forged = { ...keyring, enabled: 1, kid: "AAAAAAAAAAAAAAAAAAAAAA" };
-    server.records.set("keyring|keyring", { ...real, data: forged, seq: ++server.seq });
-    server.pushes = [];
-    await laptop.workspace.addTask({ title: "Must stay secret", projectId: "shared" });
-    await laptop.sync.run(laptop.id);
-    expect(laptop.sync.getState().status[laptop.id]?.status).toBe("error");
-    expect(JSON.stringify(server.pushes)).not.toContain("Must stay secret");
-    expect(laptop.sync.encryption(laptop.id)).toEqual({ enabled: true, unlocked: true });
   });
 
   test("plaintext the server slips in below the cursor is ignored", async () => {
@@ -461,23 +386,6 @@ describe("end-to-end encryption", () => {
     });
     expect(JSON.stringify(output.remote)).not.toContain("Planted");
     expect(output.warnings.join(" ")).toContain("unencrypted labels record was ignored");
-  });
-
-  test("an older keyring of the same key is ignored, not adopted", async () => {
-    const server = new Server();
-    server.reauth = true;
-    legacy(server);
-    const laptop = await device(server);
-    await laptop.sync.unlock(laptop.id, PASSPHRASE);
-    const old = server.record("keyring", "keyring");
-    if (!old) throw new Error("no keyring");
-    await laptop.sync.changePassphrase(laptop.id, "a brand new passphrase");
-    const current = readState(laptop.sync.account(laptop.id)?.state).keyring;
-    // The server serves the keyring from before the change again, as if it were new.
-    server.records.set("keyring|keyring", { ...old, seq: ++server.seq });
-    await laptop.sync.run(laptop.id);
-    expect(laptop.sync.getState().status[laptop.id]?.status).toBe("synced");
-    expect(readState(laptop.sync.account(laptop.id)?.state).keyring).toEqual(current);
   });
 
   test("a record of a key this device does not know is skipped, not a lock", async () => {
@@ -605,6 +513,37 @@ describe("key vault", () => {
     expect(status(laptop)).toBe("synced");
   });
 
+  test("a device that held the old key follows a new vault after the sealed off, and never an older epoch", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await laptop.workspace.addTask({ title: "Across keys", projectId: "shared" });
+    await enable(laptop);
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    const first = structuredClone(server.vault);
+    await laptop.sync.disableEncryption(laptop.id);
+    await enable(laptop);
+    expect(server.vault?.epoch).toBe(2);
+    expect(server.vault?.kid).not.toBe(first?.kid);
+    // The keyring still says off for the phone's key: it follows the new vault, locked.
+    await phone.sync.run(phone.id);
+    expect(status(phone)).toBe("locked");
+    expect(readState(phone.sync.account(phone.id)?.state)).toMatchObject({
+      vault: server.vault?.kid,
+      vaultEpoch: 2,
+      released: first?.kid,
+    });
+    // The first vault again, whose seal the phone's key verifies: its epoch is below what the
+    // phone saw for the account, so it is refused, though its key id is another.
+    const current = server.vault;
+    server.vault = first;
+    await phone.sync.run(phone.id);
+    expect(status(phone)).toBe("error");
+    server.vault = current;
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    expect(titles(phone)).toContain("Across keys");
+  });
+
   test("turning it on needs a recent sign-in", async () => {
     const server = new Server();
     server.reauth = true;
@@ -617,96 +556,15 @@ describe("key vault", () => {
     expect(laptop.sync.encryption(laptop.id).enabled).toBe(false);
   });
 
-  test("a moved account unlocks with its old passphrase and old recovery key", async () => {
-    const server = new Server();
-    const old = await device(server);
-    await old.workspace.addTask({ title: "From the keyring days", projectId: "shared" });
-    await old.sync.run(old.id);
-    const ring = legacy(server);
-
-    // The first device with the key moves the keyring into a vault: same key, legacy slots.
-    const laptop = await device(server);
-    expect(status(laptop)).toBe("locked");
-    await laptop.sync.unlock(laptop.id, PASSPHRASE);
-    expect(status(laptop)).toBe("synced");
-    expect(titles(laptop)).toContain("From the keyring days");
-    expect(server.vault?.kid).toBe(ring.keyring.kid);
-    expect(server.vault?.slots.map((slot) => slot.scheme)).toEqual([
-      "taskies/keyring/v1",
-      "taskies/keyring/v1",
-    ]);
-    // The keyring stays for devices on the previous version.
-    expect(server.record("keyring", "keyring")?.data).toEqual(ring.keyring);
-
-    // The old passphrase opens the legacy slot, which is replaced by a current one of it.
-    const tablet = await device(server);
-    await tablet.sync.unlock(tablet.id, PASSPHRASE);
-    expect(titles(tablet)).toContain("From the keyring days");
-    const passphrase = server.vault?.slots.find((slot) => slot.kind === "passphrase");
-    expect(passphrase?.scheme).not.toBe("taskies/keyring/v1");
-    expect(server.vault?.epoch).toBe(2);
-    expect(server.record("keyring", "keyring")?.data).toEqual(ring.keyring);
-
-    // The old recovery key opens its legacy slot and sets a new passphrase; the keyring, which
-    // no longer matches, is deleted.
-    const phone = await device(server);
-    await phone.sync.recover(phone.id, ring.recovery, "the passphrase after loss");
-    expect(titles(phone)).toContain("From the keyring days");
-    expect(server.vault?.slots.every((slot) => slot.scheme !== "taskies/keyring/v1")).toBe(true);
-    expect(server.record("keyring", "keyring")?.data).toBeNull();
-    expect(status(phone)).toBe("synced");
-
-    // The rewrapped recovery key still works, and so does the new passphrase.
-    const watch = await device(server);
-    await watch.sync.recover(watch.id, ring.recovery, "another passphrase after loss");
-    expect(status(watch)).toBe("synced");
-    const spare = await device(server);
-    await expect(spare.sync.unlock(spare.id, PASSPHRASE)).rejects.toThrow("passphrase is wrong");
-    await spare.sync.unlock(spare.id, "another passphrase after loss");
-    expect(titles(spare)).toContain("From the keyring days");
-
-    // Devices that hold the key follow every change of the vault.
-    await laptop.sync.run(laptop.id);
-    expect(status(laptop)).toBe("synced");
-  });
-
-  test("without a recent sign-in the account keeps its keyring and moves later", async () => {
-    const server = new Server();
-    server.reauth = true;
-    const ring = legacy(server);
-    const laptop = await device(server);
-    await laptop.sync.unlock(laptop.id, PASSPHRASE);
-    expect(status(laptop)).toBe("synced");
-    expect(server.vault).toBeUndefined();
-    await laptop.workspace.addTask({ title: "Still on the keyring", projectId: "shared" });
-    await laptop.sync.run(laptop.id);
-    expect(contents(server).every((row) => isEnvelope(row.data))).toBe(true);
-    expect(JSON.stringify(contents(server))).not.toContain("Still on the keyring");
-
-    // The keyring path still changes the passphrase.
-    await laptop.sync.changePassphrase(laptop.id, "a brand new passphrase");
-    const keyring = server.record("keyring", "keyring")?.data as Keyring | undefined;
-    expect(keyring?.kid).toBe(ring.keyring.kid);
-    expect(server.vault).toBeUndefined();
-
-    server.reauth = false;
-    await laptop.sync.run(laptop.id);
-    expect(server.vault?.kid).toBe(ring.keyring.kid);
-    const phone = await device(server);
-    await phone.sync.unlock(phone.id, "a brand new passphrase");
-    expect(titles(phone)).toContain("Still on the keyring");
-  });
-
   test("the vault decides over the keyring", async () => {
     const server = new Server();
     const laptop = await device(server);
     await enable(laptop);
     // A keyring that says off, under a key nobody has: it decides nothing while a vault exists.
-    const fake = createKeyring("some other passphrase", 1).keyring;
     server.records.set("keyring|keyring", {
       kind: "keyring",
       id: "keyring",
-      data: { id: fake.id, v: 1, enabled: false, kid: fake.kid, seal: fake.seal, updatedAt: 2 },
+      data: foreignOff(2),
       seq: ++server.seq,
       updatedAt: 2,
     });
@@ -730,7 +588,7 @@ describe("key vault", () => {
     await laptop.workspace.addTask({ title: "Must stay secret", projectId: "shared" });
     await laptop.sync.run(laptop.id);
     expect(status(laptop)).toBe("error");
-    expect(laptop.sync.getState().status[laptop.id]?.message).toContain("does not match");
+    expect(laptop.sync.getState().status[laptop.id]?.message).toContain("do not match");
     expect(server.pushes).toEqual([]);
   });
 
@@ -763,11 +621,10 @@ describe("key vault", () => {
     expect(JSON.stringify(server.pushes)).not.toContain("Must stay secret");
 
     // An "off" keyring the server made up does not do either.
-    const fake = createKeyring("some other passphrase", 1).keyring;
     server.records.set("keyring|keyring", {
       kind: "keyring",
       id: "keyring",
-      data: { id: fake.id, v: 1, enabled: false, kid: vault?.kid, seal: fake.seal, updatedAt: 2 },
+      data: { ...foreignOff(2), kid: vault?.kid },
       seq: ++server.seq,
       updatedAt: 2,
     });

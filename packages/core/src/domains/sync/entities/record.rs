@@ -35,8 +35,8 @@ pub enum Kind {
     Settings,
     TimeEntries,
     Attachments,
-    /// The end-to-end encryption keyring of the account (`docs/e2ee.md`): one record, never
-    /// encrypted itself.
+    /// The sealed "off" of the account's last end-to-end encryption key (`docs/e2ee.md`): one
+    /// record, never encrypted itself.
     Keyring,
 }
 
@@ -136,15 +136,7 @@ pub fn encrypted(data: &Value) -> bool {
     Envelope::claims(data)
 }
 
-/// Whether end-to-end encryption is on, by the keyring record's data (`None` or a deletion
-/// means off).
-pub fn keyring_enabled(data: Option<&Value>) -> bool {
-    data.and_then(|data| data.get("enabled"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-}
-
-/// The key id of a keyring or an envelope (`kid`), if the data has one.
+/// The key id of an envelope (`kid`), if the data has one.
 pub fn key_id(data: Option<&Value>) -> Option<&str> {
     data.and_then(|data| data.get("kid"))
         .and_then(Value::as_str)
@@ -471,30 +463,29 @@ mod tests {
     fn keyrings_get_structural_checks() {
         use crate::testing::e2ee::keyring;
         assert_eq!(
-            change("keyring", "keyring", Some(keyring(true, 1))).check(),
+            change("keyring", "keyring", Some(keyring(1))).check(),
             Ok(Kind::Keyring)
         );
-        assert_eq!(
-            change("keyring", "keyring", Some(keyring(false, 1))).check(),
-            Ok(Kind::Keyring)
-        );
-        let mut weak = keyring(true, 1);
-        weak["passphrase"]["kdf"]["m"] = json!(1024);
-        let error = change("keyring", "keyring", Some(weak))
+        let mut short = keyring(1);
+        short["kid"] = json!("short");
+        let error = change("keyring", "keyring", Some(short))
             .check()
-            .expect_err("weak");
+            .expect_err("short kid");
         assert!(
-            error.starts_with("The keyring record is invalid: kdf.m"),
+            error.starts_with("The keyring record is invalid:"),
             "{error}"
         );
-        let mut unsealed = keyring(true, 1);
+        let mut unsealed = keyring(1);
         unsealed["seal"] = json!(null);
         assert!(
             change("keyring", "keyring", Some(unsealed))
                 .check()
                 .is_err()
         );
-        let mut other = keyring(true, 1);
+        let mut extra = keyring(1);
+        extra["enabled"] = json!(true);
+        assert!(change("keyring", "keyring", Some(extra)).check().is_err());
+        let mut other = keyring(1);
         other["id"] = json!("other");
         assert!(change("keyring", "other", Some(other)).check().is_err());
         assert!(!Kind::Keyring.content());
@@ -544,14 +535,6 @@ mod tests {
         assert!(change("attachments", "a1", Some(one)).check().is_ok());
         let missing = envelope("attachments", "a1", &meta, None);
         assert!(change("attachments", "a1", Some(missing)).check().is_err());
-    }
-
-    #[test]
-    fn keyring_state_reads_enabled() {
-        use crate::testing::e2ee::keyring;
-        assert!(keyring_enabled(Some(&keyring(true, 1))));
-        assert!(!keyring_enabled(Some(&keyring(false, 1))));
-        assert!(!keyring_enabled(None));
     }
 
     #[test]

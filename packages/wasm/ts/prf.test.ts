@@ -126,7 +126,6 @@ describe("security key slots", () => {
     const opened = unlockSecurityKey(header, blue.get(request), 1);
     expect(opened.keys).toEqual(vault.keys);
     expect(opened.slot).toBe(slot?.id);
-    expect(opened.legacy).toBe(false);
   });
 
   test("a key that gives no output at creation is evaluated by the confirming touch", () => {

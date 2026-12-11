@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::*;
 use crate::domains::sync::{Change, SyncService};
 use crate::shared::errors::DomainError;
+use crate::testing::e2ee::FixedVault;
 use crate::testing::{MemoryBlobs, MemoryRecords};
 
 const QUOTA: u64 = 10;
@@ -16,15 +17,19 @@ struct Setup {
     sync: SyncService,
     service: AttachmentService,
     blobs: MemoryBlobs,
+    /// The key vault the sync service reads: none until a test turns encryption on.
+    vault: Arc<FixedVault>,
 }
 
 fn setup() -> Setup {
     let records = Arc::new(MemoryRecords::default());
     let blobs = MemoryBlobs::default();
+    let vault = Arc::new(FixedVault::default());
     Setup {
-        sync: SyncService::new(records.clone()),
+        sync: SyncService::new(records.clone()).vaults(vault.clone()),
         service: AttachmentService::new(records, Arc::new(blobs.clone()), QUOTA),
         blobs,
+        vault,
     }
 }
 
@@ -240,33 +245,24 @@ async fn cleans_files_of_deleted_or_missing_records_after_the_grace_period() {
 
 mod e2ee {
     use super::*;
-    use crate::domains::sync::Kind;
-    use crate::testing::e2ee::{envelope, keyring};
+    use crate::testing::e2ee::{envelope, kid};
 
     /// Turns encryption on and stores an encrypted attachment record whose file has `size`
     /// bytes once encrypted.
     async fn encrypted(setup: &Setup, id: &str, size: u64) {
-        let changes = vec![
-            Change {
-                kind: Kind::Keyring.as_str().to_owned(),
-                id: "keyring".to_owned(),
-                data: Some(keyring(true, 1)),
-                updated_at: 1,
-                base: None,
-            },
-            Change {
-                kind: "attachments".to_owned(),
-                id: id.to_owned(),
-                data: Some(envelope(
-                    "attachments",
-                    id,
-                    &json!({ "id": id }),
-                    Some(size),
-                )),
-                updated_at: 1,
-                base: None,
-            },
-        ];
+        setup.vault.set(Some(kid()));
+        let changes = vec![Change {
+            kind: "attachments".to_owned(),
+            id: id.to_owned(),
+            data: Some(envelope(
+                "attachments",
+                id,
+                &json!({ "id": id }),
+                Some(size),
+            )),
+            updated_at: 1,
+            base: None,
+        }];
         setup.sync.write(user(1), changes).await.expect("stored");
     }
 
@@ -281,10 +277,12 @@ mod e2ee {
     fn roomy() -> Setup {
         let records = Arc::new(MemoryRecords::default());
         let blobs = MemoryBlobs::default();
+        let vault = Arc::new(FixedVault::default());
         Setup {
-            sync: SyncService::new(records.clone()),
+            sync: SyncService::new(records.clone()).vaults(vault.clone()),
             service: AttachmentService::new(records, Arc::new(blobs.clone()), 1024),
             blobs,
+            vault,
         }
     }
 

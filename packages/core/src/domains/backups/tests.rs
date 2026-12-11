@@ -11,7 +11,7 @@ use crate::domains::attachments::{AttachmentService, BlobKey, BlobStore, hex};
 use crate::domains::backups::service::Ports;
 use crate::domains::sync::{Change, Kind, RecordRepository, SyncService};
 use crate::shared::errors::DomainError;
-use crate::testing::e2ee::{FixedVault, envelope, keyring, kid};
+use crate::testing::e2ee::{FixedVault, envelope, kid};
 use crate::testing::{MemoryBackups, MemoryBlobs, MemoryRecords};
 
 /// 2026-12-07 (a Monday) 12:00 UTC.
@@ -57,7 +57,7 @@ fn setup_with(limits: Limits) -> Setup {
         limits,
     );
     Setup {
-        sync: SyncService::new(records.clone()),
+        sync: SyncService::new(records.clone()).vaults(vault.clone()),
         attachments: AttachmentService::new(records.clone(), Arc::new(blobs.clone()), 1 << 20),
         records,
         blobs,
@@ -328,7 +328,6 @@ async fn restores_records_deletions_and_files() {
 async fn encrypted_accounts_back_up_ciphertext_only() {
     let setup = setup();
     setup.vault.set(Some(kid()));
-    push(&setup, "keyring", "keyring", Some(keyring(true, 1)), 1).await;
     let secret_task = task("t1", "Secret plan");
     push(
         &setup,

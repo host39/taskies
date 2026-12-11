@@ -9,31 +9,17 @@
 // (`CryptoErrorName`) and whose message can be shown to the user.
 
 import type { Envelope } from "#generated/Envelope";
-import type { KdfParams } from "#generated/KdfParams";
 import type { Keyring } from "#generated/Keyring";
-import type { PassphraseWrap } from "#generated/PassphraseWrap";
 import type { Seal } from "#generated/Seal";
-import type { Wrap } from "#generated/Wrap";
 import init, * as wasm from "#pkg/taskies_crypto_wasm.js";
 
-export type { Envelope, KdfParams, Keyring, PassphraseWrap, Seal, Wrap };
+export type { Envelope, Keyring, Seal };
 
 /** What `loadCrypto` accepts: nothing in the browser, or the module's bytes in tests. */
 export type CryptoSource = Parameters<typeof init>[0];
 
 /** The `name` of a thrown error. */
-export type CryptoErrorName =
-  | "WrongPassphrase"
-  | "WrongRecoveryKey"
-  | "RecoveryTypo"
-  | "WeakPassphrase"
-  | "Damaged"
-  | "OtherKey"
-  | "Forged"
-  | "Invalid";
-
-/** A new keyring, its data key, and the recovery key to show the user once. */
-export type CreatedKeyring = { keyring: Keyring; key: string; recovery: string };
+export type CryptoErrorName = "Damaged" | "OtherKey" | "Forged" | "Invalid";
 
 let loading: Promise<unknown> | undefined;
 
@@ -52,44 +38,14 @@ function normal(passphrase: string): string {
   return passphrase.normalize("NFC");
 }
 
-/** Turns encryption on: a new data key, both wraps and the seal. */
-export function createKeyring(passphrase: string, now: number): CreatedKeyring {
-  return wasm.createKeyring(normal(passphrase), now);
-}
-
 /** Throws `Invalid` when a keyring does not have the expected shape. */
 export function checkKeyring(keyring: Keyring): void {
   wasm.checkKeyring(keyring);
 }
 
-/** The data key from the passphrase (about a second of work). */
-export function unlockKeyring(keyring: Keyring, passphrase: string): string {
-  return wasm.unlockKeyring(keyring, normal(passphrase));
-}
-
-/** The data key from the recovery key (typos are caught by its checksum). */
-export function recoverKeyring(keyring: Keyring, recovery: string): string {
-  return wasm.recoverKeyring(keyring, recovery);
-}
-
 /** True when the keyring's seal verifies with the data key. */
 export function verifyKeyring(keyring: Keyring, key: string): boolean {
   return wasm.verifyKeyring(keyring, key);
-}
-
-/** The keyring with the data key wrapped under a new passphrase. */
-export function rewrapKeyring(
-  keyring: Keyring,
-  key: string,
-  passphrase: string,
-  now: number
-): Keyring {
-  return wasm.rewrapKeyring(keyring, key, normal(passphrase), now);
-}
-
-/** The keyring turned off, sealed with the data key. */
-export function disableKeyring(keyring: Keyring, key: string, now: number): Keyring {
-  return wasm.disableKeyring(keyring, key, now);
 }
 
 /** True when a record's data is an envelope. */
@@ -146,13 +102,16 @@ export type VaultKeys = { kid: string; key: string };
 
 export type VaultSlotKind = "passphrase" | "recovery_key" | "security_key";
 
+/** Argon2id parameters and salt of a passphrase slot. */
+export type VaultKdf = { alg: string; m: number; t: number; p: number; salt: string };
+
 export type VaultSlot = {
   id: string;
   kind: VaultSlotKind;
   scheme: string;
   label: string;
   wrap: string;
-  kdf?: KdfParams;
+  kdf?: VaultKdf;
   prfSalt?: string;
   credentialId?: string;
   /** The WebAuthn relying party id a security key slot is bound to; sealed. */
@@ -197,8 +156,6 @@ export type VaultDisable = { epoch: number; proof: string };
 export type VaultEdit = {
   /** A new passphrase: replaces the passphrase slot, or adds one. */
   passphrase?: string;
-  /** Replaces a legacy recovery slot with a current one of the same recovery key. */
-  rewrapRecovery?: { slot: string; recovery: string };
   /** Adds a new recovery key, returned once as `recovery`. */
   newRecovery?: boolean;
   /** Adds a security key slot, confirmed with a fresh assertion before it is sent. */
@@ -208,7 +165,14 @@ export type VaultEdit = {
 };
 
 /** Extra `name`s of vault failures, next to `CryptoErrorName`. */
-export type VaultErrorName = "WrongSecret" | "Rollback" | "UnknownScheme" | "MissingSlot" | "NoPrf";
+export type VaultErrorName =
+  | "WrongSecret"
+  | "WeakPassphrase"
+  | "RecoveryTypo"
+  | "Rollback"
+  | "UnknownScheme"
+  | "MissingSlot"
+  | "NoPrf";
 
 /** True when `error` is a vault failure with that name. */
 export function isVaultError(error: unknown, name: VaultErrorName | CryptoErrorName): boolean {
@@ -230,17 +194,12 @@ export function createVault(
   return wasm.createVault(normal(passphrase), start);
 }
 
-/** The vault that carries an enabled keyring's wraps, for the key that opens it, from `start`. */
-export function moveKeyring(keyring: Keyring, keys: VaultKeys, start: number): NewVault {
-  return wasm.moveKeyring(keyring, keys, start);
-}
-
-/** What unlocked: the key, the slot that opened, and whether it is a legacy (keyring) slot. */
-export type Unlocked = { keys: VaultKeys; slot: string; legacy: boolean };
+/** What unlocked: the key, and the slot that opened. */
+export type Unlocked = { keys: VaultKeys; slot: string };
 
 /**
- * The key from the passphrase (about a second of work). `seen` is the highest epoch this device
- * stored of this vault (`null` on a first read); an older header throws `Rollback`.
+ * The key from the passphrase (about a second of work). `seen` is the highest vault epoch this
+ * device stored for the account (`null` on a first read); an older header throws `Rollback`.
  */
 export function unlockPassphrase(
   header: VaultHeader,
@@ -408,17 +367,9 @@ export function isRpId(value: string): boolean {
   return wasm.isRpId(value);
 }
 
-/**
- * The security key slots of `header` a client at `rpId` can offer: `rsauth/v1` slots bound to
- * `rpId`, or bound to none (from clients before relying party ids).
- */
+/** The security key slots of `header` a client at `rpId` can offer: those bound to `rpId`. */
 export function usableKeys(header: VaultHeader, rpId: string): VaultSlot[] {
-  return header.slots.filter(
-    (slot) =>
-      slot.kind === "security_key" &&
-      slot.scheme === "rsauth/v1" &&
-      (slot.rpId === undefined || slot.rpId === rpId)
-  );
+  return header.slots.filter((slot) => slot.kind === "security_key" && slot.rpId === rpId);
 }
 
 /** Creation options for a new vault-only credential, and its slot's salt. */

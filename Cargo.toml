@@ -40,7 +40,6 @@ rsauth = { git = "https://github.com/host39/rsauth", rev = "791be656482006302e28
 
 # External crates
 age = { version = "0.13.0", default-features = false }
-argon2 = { version = "0.6.0", default-features = false }
 async-trait = "0.1.89"
 axum = "0.8.9"
 bytes = "1.12.2"
@@ -96,7 +95,6 @@ url = "2.5.9"
 uuid = "1.18.1"
 wasm-bindgen = "=0.2.130"
 webpki-roots = "1.0.12"
-unicode-normalization = { version = "0.1.26", default-features = false }
 zeroize = "1.9.2"
 zip = { version = "9.9.0", default-features = false }
 serde-wasm-bindgen = "0.6.5"

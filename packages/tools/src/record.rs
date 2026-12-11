@@ -21,17 +21,3 @@ pub struct Put {
     pub data: Option<Value>,
     pub updated_at: i64,
 }
-
-/// True when the records hold a keyring with end-to-end encryption on (`docs/e2ee.md`): the
-/// other records are then ciphertext to anyone without the key.
-pub fn encrypted(records: &[Record]) -> bool {
-    records.iter().any(|record| {
-        record.kind == "keyring"
-            && record
-                .data
-                .as_ref()
-                .and_then(|data| data.get("enabled"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-    })
-}
