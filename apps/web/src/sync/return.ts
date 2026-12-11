@@ -2,7 +2,7 @@
 // apps"): the provider opens in the system browser, never in the app's web view, and its answer
 // comes back to the app's callback route.
 //
-// - Desktop: a one-shot listener on `http://127.0.0.1:<port>/callback` (`apps/desktop/src/oidc.rs`),
+// - Desktop: a one-shot listener on `http://127.0.0.1:<port>/callback` (`apps/dap/src/oidc.rs`),
 //   a loopback redirect URI that providers match on any port (RFC 8252 section 7.3).
 // - Android and iOS: the server's page `<server>/api/oidc/app`, which opens the app link
 //   `app.taskies:/oidc` (`apps/api/src/routes/oidc.rs`), since providers such as Authelia take
