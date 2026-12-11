@@ -75,8 +75,8 @@ importers:
   apps/web:
     dependencies:
       '@anthropic-ai/sdk':
-        specifier: ^1.17.0
-        version: 1.17.0(zod@4.6.7)
+        specifier: ^1.18.0
+        version: 1.18.0(zod@4.6.7)
       '@dnd-kit/core':
         specifier: ^6.3.1
         version: 6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -209,8 +209,8 @@ packages:
     resolution: {integrity: sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA==}
     engines: {node: '>=10'}
 
-  '@anthropic-ai/sdk@1.17.0':
-    resolution: {integrity: sha512-5rVmx+2NYKv1UBMyG0kmPsG3IBcxeynpXfQexIZYiWeZZRsE2fP0/S9LQy/yCJ97yVkyj4r3sAheQ0WQHd8NjQ==}
+  '@anthropic-ai/sdk@1.18.0':
+    resolution: {integrity: sha512-cnCZvaAgQy/Z4TPemno9sLqdt0MN9BEdEUx53ULrerYNpqtIWjGe+32f772zL+hJryxV18T4eK8MFXHc5qqNeQ==}
     hasBin: true
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
@@ -585,8 +585,8 @@ packages:
     peerDependencies:
       '@babel/core': ^7.0.0-0
 
-  '@babel/runtime@7.29.15':
-    resolution: {integrity: sha512-304gsbbGVmQc+cNGHzwHBlqepYdWLKj3VXCQBGt/EGcV7PUPfKI7kAUNW1FZEOCwlQiLvQjg1JEaAlRQ616h+Q==}
+  '@babel/runtime@7.29.17':
+    resolution: {integrity: sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw==}
     engines: {node: '>=6.9.0'}
 
   '@babel/template@7.29.7':
@@ -3176,7 +3176,7 @@ snapshots:
 
   '@alloc/quick-lru@5.3.0': {}
 
-  '@anthropic-ai/sdk@1.17.0(zod@4.6.7)':
+  '@anthropic-ai/sdk@1.18.0(zod@4.6.7)':
     dependencies:
       '@opentelemetry/api': 1.10.0
       json-schema-to-ts: 3.1.1
@@ -3879,7 +3879,7 @@ snapshots:
       pirates: 4.0.7
       source-map-support: 0.5.21
 
-  '@babel/runtime@7.29.15': {}
+  '@babel/runtime@7.29.17': {}
 
   '@babel/template@7.29.7':
     dependencies:
@@ -5541,7 +5541,7 @@ snapshots:
 
   json-schema-to-ts@3.1.1:
     dependencies:
-      '@babel/runtime': 7.29.15
+      '@babel/runtime': 7.29.17
       ts-algebra: 2.0.0
 
   json-schema-traverse@1.0.0: {}
@@ -6546,7 +6546,7 @@ snapshots:
 
   yup@0.32.11:
     dependencies:
-      '@babel/runtime': 7.29.15
+      '@babel/runtime': 7.29.17
       '@types/lodash': 4.17.27
       lodash: 4.18.1
       lodash-es: 4.18.1
