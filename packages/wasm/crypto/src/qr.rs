@@ -28,7 +28,7 @@ fn modules(text: &str) -> Result<Vec<u8>, QrError> {
 
 #[cfg(test)]
 mod tests {
-    use super::modules;
+    use crate::qr::modules;
 
     const URI: &str = "otpauth://totp/Taskies:jane?secret=JBSWY3DPEHPK3PXP&issuer=Taskies";
 
