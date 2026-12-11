@@ -46,6 +46,8 @@ Snooze waits 15 minutes. While a snooze is ahead, the task's other alarms are qu
 | Android | Scheduled with the system ahead of time (`Alarms.kt`): the coming week, refreshed when tasks change or the app comes to the front. Exact alarms; Once on the Reminders channel, the other modes on the Alarms channel with the lock screen alarm. Complete and Snooze buttons |
 | iOS | Scheduled with the system ahead of time: the coming week, at most 50 notifications, refreshed when tasks change or the app comes to the front. Complete and Snooze buttons |
 
+Setting the first reminder asks for what reminders need, instead of waiting for Settings: the notification permission (browsers, Android 13 and later, iOS), and on Android, once notifications are on, the "Alarms and reminders" setting for exact alarms. While something is still missing, the reminder says so under its ring times with a button that fixes it: the dialog while it can still show, otherwise the system's notification settings for Taskies, "Alarms and reminders", or, for the ringing modes, lock screen alarms. Settings, Reminders shows the same rows.
+
 The desktop app can start on login (Settings, Reminders). It then starts in the tray, so reminders ring without opening a window. The tray also shows a running timer next to the icon, with Stop timer in its menu.
 
 ## Limits

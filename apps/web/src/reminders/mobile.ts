@@ -15,6 +15,8 @@ import { isAndroid } from "@web/native";
 import {
   type Action,
   describe,
+  local,
+  type Memory,
   type Notifier,
   type Reminders,
   type Ring,
@@ -60,6 +62,12 @@ export type Queued = { taskId: string; action: Action; at: number };
 /** What an Android alarm needs: the lock screen alarm and exact times. */
 export type Access = { fullScreen: boolean; exact: boolean };
 
+/** Set once the app has asked for notifications, so a refusal reads as `denied`. */
+const ASKED = "taskies.reminders.asked";
+
+/** Fired on `window` when the person allows notifications, so the coming week is scheduled. */
+export const GRANTED = "taskies:notifications-granted";
+
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(`plugin:alarms|${command}`, args);
@@ -79,6 +87,16 @@ export async function alarmAccess(): Promise<Access | null> {
 /** Opens the Android setting that grants `kind`. */
 export async function openAlarmSettings(kind: keyof Access): Promise<void> {
   await call("settings", { kind });
+}
+
+/** Opens the system page where the person turns Taskies' notifications back on. */
+export async function openNotificationSettings(): Promise<void> {
+  if (isAndroid()) {
+    await call("settings", { kind: "notifications" });
+    return;
+  }
+  const { openUrl } = await import("@tauri-apps/plugin-opener");
+  await openUrl("app-settings:");
 }
 
 /** The times an alarm rings on iOS: once, or a minute apart for a repeating mode. */
@@ -140,14 +158,27 @@ async function plugin(): Promise<Plugin> {
   return import("@tauri-apps/plugin-notification");
 }
 
-/** Permission and immediate notifications through the system, for the settings page. */
+/**
+ * Permission and immediate notifications through the system. The system shows its dialog only
+ * a limited number of times (Android twice, iOS once), so once the app has asked, "not granted"
+ * is `denied`: the way back is the system settings.
+ */
 export class MobileNotifier implements Notifier {
+  constructor(private readonly memory: Memory | undefined = local()) {}
+
   async permission(): Promise<NotificationPermission> {
-    return (await (await plugin()).isPermissionGranted()) ? "granted" : "default";
+    if (await (await plugin()).isPermissionGranted()) return "granted";
+    return this.memory?.getItem(ASKED) ? "denied" : "default";
   }
 
   async request(): Promise<NotificationPermission> {
-    return (await plugin()).requestPermission();
+    this.memory?.setItem(ASKED, "1");
+    const state = await (await plugin()).requestPermission();
+    if (state === "granted") {
+      globalThis.dispatchEvent?.(new Event(GRANTED));
+      return state;
+    }
+    return "denied";
   }
 
   async show(ring: Ring): Promise<void> {
@@ -234,7 +265,12 @@ export class MobileSchedule {
       else this.soon(0);
     };
     document.addEventListener("visibilitychange", visible);
-    this.stops.push(() => document.removeEventListener("visibilitychange", visible));
+    const granted = () => this.soon(0);
+    window.addEventListener(GRANTED, granted);
+    this.stops.push(
+      () => document.removeEventListener("visibilitychange", visible),
+      () => window.removeEventListener(GRANTED, granted)
+    );
     await this.schedule();
   }
 

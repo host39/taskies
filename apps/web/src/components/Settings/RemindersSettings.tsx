@@ -8,7 +8,12 @@ import {
 } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import { useReminders } from "@web/reminders/hooks";
-import { type Access, alarmAccess, openAlarmSettings } from "@web/reminders/mobile";
+import {
+  type Access,
+  alarmAccess,
+  openAlarmSettings,
+  openNotificationSettings,
+} from "@web/reminders/mobile";
 import { autostart } from "@web/reminders/tray";
 import { SETTINGS } from "@web/store/types";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
@@ -44,9 +49,18 @@ export function RemindersSettings() {
   useEffect(() => {
     if (!notifier || desktop) return;
     let live = true;
-    notifier.permission().then((next) => live && setPermission(next));
+    // Read again on return from the system settings, where the person may turn them on.
+    const read = () => {
+      notifier.permission().then((next) => live && setPermission(next));
+    };
+    read();
+    const visible = () => {
+      if (document.visibilityState === "visible") read();
+    };
+    document.addEventListener("visibilitychange", visible);
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange", visible);
     };
   }, [notifier, desktop]);
 
@@ -113,15 +127,20 @@ export function RemindersSettings() {
             onClick={allow}
           />
         )}
-        {!desktop && permission === "denied" && (
+        {mobile && permission === "denied" && (
+          <PrefButton
+            icon={<LuBellOff aria-hidden size={24} />}
+            tone="accent"
+            title="Notifications are off"
+            summary="Reminders will not ring. Turn notifications on for Taskies in your phone's settings."
+            onClick={() => run(openNotificationSettings)}
+          />
+        )}
+        {!desktop && !mobile && permission === "denied" && (
           <PrefItem
             icon={<LuBellOff aria-hidden size={24} />}
             title="Notifications are blocked"
-            summary={
-              mobile
-                ? "Allow them for Taskies in your phone's settings."
-                : "Allow them for this site in your browser settings."
-            }
+            summary="Allow them for this site in your browser settings."
           />
         )}
         {access && !access.fullScreen && (
@@ -137,8 +156,8 @@ export function RemindersSettings() {
           <PrefButton
             icon={<LuAlarmClock aria-hidden size={24} />}
             tone="accent"
-            title="Ring on time"
-            summary="Allow alarms and reminders so reminders ring to the minute"
+            title="Allow alarms and reminders"
+            summary="Without it, reminders may ring late"
             onClick={() => run(() => openAlarmSettings("exact"))}
           />
         )}

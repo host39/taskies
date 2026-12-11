@@ -61,7 +61,7 @@ const SNOOZES = "taskies.reminders.snoozes";
 export type Memory = Pick<Storage, "getItem" | "setItem">;
 
 /** The device's storage, or nothing where it is unavailable (Node, some private windows). */
-function local(): Memory | undefined {
+export function local(): Memory | undefined {
   try {
     return globalThis.localStorage;
   } catch {

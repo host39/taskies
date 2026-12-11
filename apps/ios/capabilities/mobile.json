@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "mobile",
-  "description": "iOS: the store commands, scheduled reminder notifications, and HTTP to the sync servers a person adds, and OpenID Connect sign-in in the system browser with the app link app.taskies:/oidc back.",
+  "description": "iOS: the store commands, scheduled reminder notifications, and HTTP to the sync servers a person adds, and OpenID Connect sign-in in the system browser with the app link app.taskies:/oidc back, and the app's page in the Settings app for notifications.",
   "windows": ["main"],
   "platforms": ["iOS"],
   "permissions": [
@@ -26,6 +26,9 @@
         },
         {
           "url": "http://*"
+        },
+        {
+          "url": "app-settings:*"
         }
       ]
     },
