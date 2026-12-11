@@ -210,7 +210,6 @@ Accounts that wait for approval (password sign-ups with `AUTH_REGISTRATION=pendi
 | `AUTH_SIGNUP_LINK_URL` | empty | Turns signup requests on: the web app's decision page, `https://<web app>/auth/signup`. Needs a mailer |
 | `AUTH_SIGNUP_NOTIFY` | the administrators | Addresses that get the requests, comma-separated, instead of every active administrator with a confirmed address |
 | `AUTH_SIGNUP_TTL_DAYS` | `7` | How long the links work |
-| `AUTH_SIGNUP_TOKEN_ONLY` | `false` | Let the link decide without a signed-in administrator (whoever reads the administrator's mail can then let people in) |
 | `AUTH_SIGNUP_PER_HOUR` / `AUTH_SIGNUP_IP_PER_HOUR` | `20` / `3` | Request mails per hour in all; requests per client IP per hour |
 
 With Authelia as the only identity provider, new people have no Authelia user to sign in with, since Authelia has no self-registration. Turn on `email` next to `oidc` with `AUTH_EMAIL_NEW_ACCOUNTS=pending`: existing Authelia users keep signing in through Authelia, and new people sign in with an email code, ask for approval, and are let in from the mail (rsauth ADR-014).

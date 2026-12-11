@@ -500,7 +500,7 @@ export async function requestSignup(
 /**
  * Reads the signup request behind an approval link's token, and what the link decides. Spends
  * nothing, so mail scanners that open the link change nothing. `token` is an administrator's
- * session, which the server needs unless `AUTH_SIGNUP_TOKEN_ONLY` is set.
+ * session, which the server always needs: the link alone decides nothing.
  */
 export async function reviewSignup(
   url: string,
