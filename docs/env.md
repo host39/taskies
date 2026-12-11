@@ -116,6 +116,10 @@ cargo run -p rsauth --example opaque-setup
 
 (`rsauth::opaque::generate_setup()` makes the same.) Keep it in the secret store and give every instance the same value. Every password record depends on it: replacing or losing it makes every password fail, and those accounts must be enrolled again. The local sample carries a fixed value for development only.
 
+### Two-Factor Authentication
+
+Off by default. Set `AUTH_MFA=true` and `AUTH_MFA_KEY` (32 random bytes as base64url, `openssl rand -base64 32 | tr '+/' '-_'`, from the secret store) to ask for a second step after password and email sign-in: an authenticator app code or a recovery code. Add `AUTH_MFA_WEBAUTHN=true` with `AUTH_WEBAUTHN_RP_ID` (the web app's host name) and `AUTH_WEBAUTHN_ORIGINS` for security keys and passkeys. The other `AUTH_MFA_*` settings (required roles, lockout) are in the [rsauth integration guide](https://github.com/host39/rsauth/blob/main/docs/integration.md#two-factor-authentication). The web app shows the second step; `taskies-mcp` cannot, so accounts with two-factor sign-in use `--token` there.
+
 ### OpenID Connect
 
 Add `oidc` to `AUTH_METHODS`. The web app runs the authorization code flow with PKCE (`S256`) against the provider in the browser and trades the ID token once for a Taskies session at `POST /api/auth/oidc/session`; the provider's tokens never reach the API otherwise.

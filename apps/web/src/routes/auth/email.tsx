@@ -1,7 +1,8 @@
+import { SecondStep } from "@web/components/Accounts/SecondStep";
 import { SignupRequest } from "@web/components/Accounts/SignupRequest";
 import { AuthPanel } from "@web/routes/auth/callback";
 import { settingsPath } from "@web/routes/path";
-import { emailVerify } from "@web/sync/auth";
+import { emailVerify, isStep, type MfaStep, type SignIn } from "@web/sync/auth";
 import { forget, linkToken, masked, type Waiting, waiting } from "@web/sync/email";
 import { useSync } from "@web/sync/hooks";
 import { browserStore, complete, host } from "@web/sync/signin";
@@ -12,6 +13,7 @@ export type LinkState =
   | { step: "loading" }
   | { step: "ready"; waiting: Waiting }
   | { step: "busy"; waiting: Waiting }
+  | { step: "second"; waiting: Waiting; challenge: MfaStep }
   | { step: "pending"; server: string; token: string }
   | { step: "failed"; message: string };
 
@@ -39,26 +41,48 @@ export default function EmailLinkPage() {
     const found = state.waiting;
     setState({ step: "busy", waiting: found });
     try {
-      const session = await emailVerify(found.server, { token: token.current });
+      const outcome = await emailVerify(found.server, { token: token.current });
       token.current = null;
       const storage = browserStore("local");
       if (storage) forget(storage);
-      const outcome = await complete(sync, {
-        server: found.server,
-        intent: found.intent,
-        session,
-        method: "email",
-      });
-      if (outcome.pending) {
-        setState({ step: "pending", server: outcome.server, token: outcome.token });
-      } else navigate(settingsPath("accounts"), { replace: true });
+      if (isStep(outcome)) setState({ step: "second", waiting: found, challenge: outcome });
+      else await finish(found, outcome);
     } catch (error) {
-      setState({
-        step: "failed",
-        message: error instanceof Error ? error.message : "Sign-in failed. Request a new link.",
-      });
+      fail(error);
     }
   };
+
+  const fail = (error: unknown) =>
+    setState({
+      step: "failed",
+      message: error instanceof Error ? error.message : "Sign-in failed. Request a new link.",
+    });
+
+  const finish = async (found: Waiting, session: SignIn) => {
+    if (!sync) return;
+    const outcome = await complete(sync, {
+      server: found.server,
+      intent: found.intent,
+      session,
+      method: "email",
+    });
+    if (outcome.pending) {
+      setState({ step: "pending", server: outcome.server, token: outcome.token });
+    } else navigate(settingsPath("accounts"), { replace: true });
+  };
+
+  if (state.step === "second") {
+    return (
+      <AuthPanel title="Continue Signing In">
+        <SecondStep
+          url={state.waiting.server}
+          step={state.challenge}
+          onSession={(session) => finish(state.waiting, session)}
+          onCancel={() => navigate(settingsPath("accounts"), { replace: true })}
+        />
+      </AuthPanel>
+    );
+  }
 
   return <EmailLinkView state={state} onContinue={proceed} />;
 }
