@@ -1,5 +1,6 @@
 import type { Account } from "@taskies/wasm";
 import {
+  passwordSlot,
   usableKeys,
   type VaultHeader,
   type VaultSlot,
@@ -10,7 +11,8 @@ import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import { isWindows } from "@web/native";
-import type { Prepared } from "@web/sync/engine";
+import { passwordKey } from "@web/sync/auth";
+import { type Prepared, STALE_PASSWORD } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { keyPath, keySupport, knownSupport, rpId } from "@web/sync/webauthn";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
@@ -19,6 +21,7 @@ import {
   LuKeyRound,
   LuLock,
   LuLockOpen,
+  LuLogIn,
   LuPlus,
   LuShieldCheck,
   LuTrash2,
@@ -39,6 +42,7 @@ const KIND: Record<VaultSlotKind, string> = {
   passphrase: "Passphrase",
   recovery_key: "Recovery key",
   security_key: "Security key",
+  password: "Sign-in password",
 };
 
 /** Whether this device can add and use security keys; false until the check is done. */
@@ -61,6 +65,7 @@ function useKeySupport(): boolean {
 function SlotIcon({ kind }: { kind: VaultSlotKind }) {
   if (kind === "passphrase") return <LuKeyRound aria-hidden size={24} />;
   if (kind === "security_key") return <LuFingerprint aria-hidden size={24} />;
+  if (kind === "password") return <LuLogIn aria-hidden size={24} />;
   return <LuShieldCheck aria-hidden size={24} />;
 }
 
@@ -76,6 +81,15 @@ const NO_KEYS =
 /** Whether the vault has a passphrase slot; an account without a vault always has one. */
 function hasPassphrase(header: VaultHeader | undefined): boolean {
   return !header || header.slots.some((slot) => slot.kind === "passphrase");
+}
+
+/**
+ * Whether removing `slot` leaves a way to unlock: never none, and never the password slot alone,
+ * which a password reset would strand (rsauth ADR-016).
+ */
+function removable(header: VaultHeader, slot: VaultSlot): boolean {
+  const rest = header.slots.filter((other) => other.id !== slot.id);
+  return rest.some((other) => other.kind !== "password");
 }
 
 /** When a slot last unlocked, as a summary. */
@@ -124,6 +138,7 @@ export function Encryption({ account }: { account: Account }) {
           onClick={() => setMode("enable")}
         />
       )}
+      <Stale account={account} enabled={enabled} />
       {locked && (
         <PrefButton
           icon={<LuKeyRound aria-hidden size={24} />}
@@ -180,6 +195,20 @@ export function Encryption({ account }: { account: Account }) {
       />
       <UnlockDialog open={mode === "unlock"} account={account} onClose={close} />
     </PrefGroup>
+  );
+}
+
+/** Says that the password slot no longer opens with the sign-in password, and what to do. */
+function Stale({ account, enabled }: { account: Account; enabled: boolean }) {
+  const sync = useSync();
+  if (!enabled || !sync?.passwordStale(account.id)) return null;
+  return (
+    <PrefItem
+      tone="danger"
+      icon={<LuTriangleAlert aria-hidden size={24} />}
+      title="Your password unlock is out of date"
+      summary={STALE_PASSWORD}
+    />
   );
 }
 
@@ -344,7 +373,11 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
   const [making, setMaking] = useState(false);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<VaultSlot | null>(null);
-  const last = header.slots.length <= 1;
+  const [password, setPassword] = useState(false);
+  const stale = sync?.passwordStale(account.id) ?? false;
+  const hasPassword = passwordSlot(header) !== undefined;
+  // The password slot never counts: a reset strands it, so it may not be the only one left.
+  const last = header.slots.filter((slot) => slot.kind !== "password").length <= 1;
   const remove = async () => {
     const slot = removing;
     setRemoving(null);
@@ -360,9 +393,11 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
             key={slot.id}
             icon={<SlotIcon kind={slot.kind} />}
             title={<span className="block truncate">{name}</span>}
-            summary={`${KIND[slot.kind]}${hostHint(slot, account)} · ${lastUse(slot)}`}
+            summary={`${KIND[slot.kind]}${hostHint(slot, account)} · ${
+              slot.kind === "password" && stale ? "Out of date: replace it" : lastUse(slot)
+            }`}
             end={
-              !last && (
+              removable(header, slot) && (
                 <button
                   type="button"
                   className="pref-icon-button -my-2 -mr-2"
@@ -382,7 +417,24 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
           tone="danger"
           icon={<LuTriangleAlert aria-hidden size={24} />}
           title="Only one way to unlock"
-          summary="Lose it and nobody can decrypt your data. Make a recovery key."
+          summary={
+            hasPassword
+              ? "Besides your password, which a password reset makes stop working. Lose this one too and nobody can decrypt your data. Make a recovery key."
+              : "Lose it and nobody can decrypt your data. Make a recovery key."
+          }
+        />
+      )}
+      {(!hasPassword || stale) && (
+        <PrefButton
+          icon={<LuLogIn aria-hidden size={24} />}
+          tone="accent"
+          title={stale ? "Replace password unlock" : "Unlock with my password"}
+          summary={
+            stale
+              ? "Your password changed or was reset: make your current password unlock again."
+              : "Signing in with your password unlocks too, with no passphrase. Your other ways to unlock stay."
+          }
+          onClick={() => setPassword(true)}
         />
       )}
       <PrefButton
@@ -407,6 +459,12 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
         />
       )}
       <KeyDialog open={adding} account={account} onClose={() => setAdding(false)} />
+      <PasswordDialog
+        open={password}
+        account={account}
+        replacing={hasPassword}
+        onClose={() => setPassword(false)}
+      />
       <RecoveryDialog
         open={making}
         account={account}
@@ -423,6 +481,88 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
         It stops unlocking this account on new devices. Devices that are unlocked stay unlocked.
       </ConfirmDialog>
     </>
+  );
+}
+
+/**
+ * Adds the sign-in password as a way to unlock, or replaces a stale password slot: the password is
+ * checked with an OPAQUE sign-in on this device, whose export key wraps the key (`docs/e2ee.md`,
+ * "Password Slot"). The extra session it makes is signed out at once.
+ */
+function PasswordDialog({
+  open,
+  account,
+  replacing,
+  onClose,
+}: {
+  open: boolean;
+  account: Account;
+  replacing: boolean;
+  onClose: () => void;
+}) {
+  const sync = useSync();
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const id = useId();
+
+  const reset = () => {
+    setValue("");
+    setProblem(null);
+    onClose();
+  };
+
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    const token = sync?.secret(account.id);
+    if (!sync || !token) return setProblem("Sign in to this account first.");
+    setBusy(true);
+    try {
+      await sync.addPassword(account.id, await passwordKey(account.url, token, value));
+      reset();
+    } catch (error) {
+      setProblem(message(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const label = replacing ? "Replace password unlock" : "Unlock with my password";
+  return (
+    <Frame open={open} label={label} onClose={busy ? () => undefined : reset}>
+      <form onSubmit={add} className="space-y-3">
+        <p className="text-sm text-muted">
+          Signing in to {account.name} with your password then unlocks encryption on new devices
+          too. Keep another way to unlock next to it (a passphrase, recovery key, or security key):
+          an administrator or a password reset by email gives you a new password that cannot unlock,
+          and without another way nobody could decrypt your data.
+        </p>
+        <div>
+          <label htmlFor={id} className="field-label">
+            Sign-in password
+          </label>
+          <input
+            id={id}
+            type="password"
+            required
+            autoComplete="current-password"
+            className="text-field"
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            data-autofocus
+          />
+        </div>
+        <Problem text={problem} />
+        <div className="sheet-actions pt-1">
+          <button type="button" className="secondary-button" onClick={reset} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" className="primary-button" disabled={busy}>
+            {busy ? "Checking..." : replacing ? "Replace" : "Use my password"}
+          </button>
+        </div>
+      </form>
+    </Frame>
   );
 }
 
@@ -867,9 +1007,18 @@ export function UnlockDialog({
     keyPath() !== "browser" &&
     (header?.slots.some((slot) => slot.kind === "security_key") ?? false);
   const [chosen, setChosen] = useState(false);
+  // The sign-in password, where the vault has a password slot that is not out of date.
+  const stale = sync?.passwordStale(account.id) ?? false;
+  const offersPassword =
+    header !== undefined &&
+    passwordSlot(header) !== undefined &&
+    !stale &&
+    (sync?.hasSecret(account.id) ?? false);
+  const [signIn, setSignIn] = useState(false);
+  const byPassword = signIn && offersPassword;
   // Without a passphrase slot, a security key or the recovery key (which sets a new passphrase).
   const phrase = hasPassphrase(header);
-  const recovering = chosen || !phrase;
+  const recovering = !byPassword && (chosen || !phrase);
   const [secret, setSecret] = useState("");
   const [value, setValue] = useState("");
   const [again, setAgain] = useState("");
@@ -883,7 +1032,20 @@ export function UnlockDialog({
     setAgain("");
     setProblem(null);
     setChosen(false);
+    setSignIn(false);
     onClose();
+  };
+
+  /** Unlocks with the export key of a fresh sign-in with the account's password. */
+  const withPassword = async () => {
+    const token = sync?.secret(account.id);
+    if (!sync || !token) return;
+    const exportKey = await passwordKey(account.url, token, secret);
+    const result = await sync.unlockPassword(account.id, exportKey);
+    if (result === "stale") throw new Error(STALE_PASSWORD);
+    if (result === "none" && !sync.encryption(account.id).unlocked) {
+      throw new Error("Your sign-in password does not unlock this account.");
+    }
   };
 
   const submit = async (event: FormEvent) => {
@@ -893,7 +1055,8 @@ export function UnlockDialog({
     if (wrong) return setProblem(wrong);
     setBusy(true);
     try {
-      if (recovering) await sync.recover(account.id, secret, value);
+      if (byPassword) await withPassword();
+      else if (recovering) await sync.recover(account.id, secret, value);
       else await sync.unlock(account.id, secret);
       finish();
     } catch (error) {
@@ -930,19 +1093,26 @@ export function UnlockDialog({
             Use security key
           </button>
         )}
+        {stale && <p className="text-sm text-overdue">{STALE_PASSWORD}</p>}
         <p className="text-sm text-muted">
-          {recovering
-            ? phrase
-              ? "Enter the recovery key you saved when you turned encryption on, then choose a new passphrase."
-              : keys
-                ? "Touch a security key, or enter the recovery key and choose a passphrase."
-                : "Enter the recovery key and choose a passphrase."
-            : "This account is end-to-end encrypted. Enter its encryption passphrase (not your sign-in password) to sync on this device."}
+          {byPassword
+            ? "Enter the password you sign in with. It unlocks encryption without the passphrase."
+            : recovering
+              ? phrase
+                ? "Enter the recovery key you saved when you turned encryption on, then choose a new passphrase."
+                : keys
+                  ? "Touch a security key, or enter the recovery key and choose a passphrase."
+                  : "Enter the recovery key and choose a passphrase."
+              : "This account is end-to-end encrypted. Enter its encryption passphrase (not your sign-in password) to sync on this device."}
         </p>
         {elsewhere && <p className="text-sm text-muted">{NO_KEYS}</p>}
         <div>
           <label htmlFor={id} className="field-label">
-            {recovering ? "Recovery key" : "Encryption passphrase"}
+            {byPassword
+              ? "Sign-in password"
+              : recovering
+                ? "Recovery key"
+                : "Encryption passphrase"}
           </label>
           <input
             id={id}
@@ -968,8 +1138,21 @@ export function UnlockDialog({
           />
         )}
         <Problem text={problem} />
+        {offersPassword && (
+          <button
+            type="button"
+            className="text-sm underline"
+            onClick={() => {
+              setSignIn(!signIn);
+              setSecret("");
+              setProblem(null);
+            }}
+          >
+            {byPassword ? "Use another way" : "Use my sign-in password"}
+          </button>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          {phrase ? (
+          {phrase && !byPassword ? (
             <button
               type="button"
               className="text-sm underline"

@@ -20,7 +20,7 @@ const SESSION = {
   data: {
     token: "session-token",
     expiresAt: "2027-01-01T00:00:00Z",
-    user: { id: "u1", username: "jane", displayName: "Jane" },
+    user: { id: "u1", username: "jane", displayName: "Jane", pending: false },
   },
 };
 

@@ -1,4 +1,4 @@
-import { NewPassword } from "@web/components/Accounts/PasswordRecovery";
+import { NewPassword, RESET_NOTE } from "@web/components/Accounts/PasswordRecovery";
 import { AuthPanel } from "@web/routes/auth/callback";
 import { settingsPath } from "@web/routes/path";
 import { AuthError } from "@web/sync/auth";
@@ -108,6 +108,7 @@ export function RecoverView({
           <p role="status" className="text-sm">
             Password changed. Sign in with it as {state.username}.
           </p>
+          <p className="text-sm text-muted">{RESET_NOTE}</p>
           <Link to={settingsPath("accounts")} className="primary-button inline-block">
             Go to settings
           </Link>

@@ -2,6 +2,7 @@ import type { Account, AccountKind } from "@taskies/wasm";
 import { AddAccount } from "@web/components/Accounts/AddAccount";
 import { Calendars } from "@web/components/Accounts/Calendars";
 import { Encryption } from "@web/components/Accounts/Encryption";
+import { Password } from "@web/components/Accounts/Password";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { ServerBackups } from "@web/components/Accounts/ServerBackups";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
@@ -18,6 +19,7 @@ import {
 import { useUi } from "@web/components/Shell/ui";
 import { signOut } from "@web/sync/auth";
 import { STATUS_LABEL, useProjectAccounts, useSync, useSyncState } from "@web/sync/hooks";
+import { autoUnlock } from "@web/sync/signin";
 import type { AccountStatus } from "@web/sync/types";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
@@ -196,9 +198,14 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
                 url={account.url}
                 intent={{ kind: "again", account: account.id }}
                 onCancel={() => setMode(null)}
-                onToken={async (token) => {
+                onToken={async (token, exportKey) => {
                   setMode(null);
-                  await sync?.setSecret(account.id, token);
+                  try {
+                    await sync?.setSecret(account.id, token);
+                    if (sync && exportKey) await autoUnlock(sync, account.id, exportKey);
+                  } finally {
+                    exportKey?.fill(0);
+                  }
                 }}
               />
             ) : (
@@ -241,6 +248,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
           }}
         />
       </PrefGroup>
+      {account.kind === "taskies" && signedIn && <Password account={account} />}
       {account.kind === "taskies" && signedIn && <TwoStep account={account} />}
       {account.kind === "taskies" && <Encryption account={account} />}
       {account.kind === "taskies" && signedIn && <ServerBackups account={account} />}

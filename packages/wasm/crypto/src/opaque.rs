@@ -4,13 +4,15 @@
 //! takes the server's answer and makes the second. Messages cross as base64url without padding,
 //! the encoding of the rsauth routes.
 //!
-//! Passwords come in as owned strings and are zeroed here when the call ends; the export key the
-//! client derives is dropped (and zeroed) without leaving WebAssembly. Errors are thrown with
+//! Passwords come in as owned strings and are zeroed here when the call ends. Each finish also
+//! returns OPAQUE's export key (rsauth ADR-016), the 64 bytes that unlock the vault's password
+//! slot: it leaves WebAssembly once, as a `Uint8Array` the caller wipes after use, and its copy
+//! here is zeroed when the call ends. Errors are thrown with
 //! `name` set to `WrongPassword` (the password does not open the server's record, or there is no
 //! such account), `WeakPassword` (a new password outside 12 to 256 bytes), `Malformed` (the
 //! server's message does not parse), or `Failed`.
 
-use js_sys::Error;
+use js_sys::{Error, Object, Reflect, Uint8Array};
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::{ClientError, Login, Registration};
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
@@ -34,6 +36,19 @@ fn spent() -> JsValue {
 
 fn message(response: &str) -> Result<Vec<u8>, JsValue> {
     decode(response).ok_or_else(|| thrown(ClientError::Malformed))
+}
+
+/// What a finish returns: `{ message, exportKey }`, the message for the server (base64url) and
+/// the export key as fresh bytes outside WebAssembly's memory.
+fn finished(message: &[u8], export_key: &[u8]) -> Result<JsValue, JsValue> {
+    let result = Object::new();
+    Reflect::set(&result, &"message".into(), &encode(message).into())?;
+    Reflect::set(
+        &result,
+        &"exportKey".into(),
+        &Uint8Array::from(export_key).into(),
+    )?;
+    Ok(result.into())
 }
 
 /// A sign-in in progress: `request` goes to `POST /auth/opaque/login/start`, and `finish` turns
@@ -62,15 +77,16 @@ impl OpaqueLogin {
         self.request.clone()
     }
 
-    /// The credential finalization for the server's credential response; throws
-    /// `WrongPassword` when the password does not open the record.
-    pub fn finish(&mut self, password: String, response: &str) -> Result<String, JsValue> {
+    /// `{ message, exportKey }`: the credential finalization for the server's credential
+    /// response, and the export key of this sign-in. Throws `WrongPassword` when the password
+    /// does not open the record.
+    pub fn finish(&mut self, password: String, response: &str) -> Result<JsValue, JsValue> {
         let password = Zeroizing::new(password);
         let state = self.state.take().ok_or_else(spent)?;
         let logged = state
             .finish(&password, &message(response)?)
             .map_err(thrown)?;
-        Ok(encode(&logged.finalization))
+        finished(&logged.finalization, &logged.export_key)
     }
 }
 
@@ -101,13 +117,14 @@ impl OpaqueRegistration {
         self.request.clone()
     }
 
-    /// The registration record for the server's registration response.
-    pub fn finish(&mut self, password: String, response: &str) -> Result<String, JsValue> {
+    /// `{ message, exportKey }`: the registration record for the server's registration
+    /// response, and the export key of the new password.
+    pub fn finish(&mut self, password: String, response: &str) -> Result<JsValue, JsValue> {
         let password = Zeroizing::new(password);
         let state = self.state.take().ok_or_else(spent)?;
         let registered = state
             .finish(&password, &message(response)?)
             .map_err(thrown)?;
-        Ok(encode(&registered.upload))
+        finished(&registered.upload, &registered.export_key)
     }
 }

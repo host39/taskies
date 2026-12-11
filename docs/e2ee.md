@@ -19,7 +19,7 @@ Optional end-to-end encryption (E2EE) for Taskies API accounts (issue #5, roadma
 | Someone on the network | Everything, through HTTPS; E2EE adds nothing here | |
 | Someone with the unlocked device, or malware on it | Nothing: the key is cached on the device after unlock, like the sign-in token | |
 
-The sign-in password and the encryption passphrase are separate. The server sees the sign-in password at sign-in (rsauth hashes it); it never sees the encryption passphrase, the data key or the recovery key.
+The sign-in password and the encryption passphrase are separate. Password sign-in is OPAQUE, so the server never sees the sign-in password either; it never sees the encryption passphrase, the data key, the recovery key, or the export key of a [password slot](#password-slot).
 
 ## What the Server Sees
 
@@ -32,6 +32,7 @@ For every record: `kind`, `id`, `seq`, `updatedAt`, whether it is deleted, and t
 | Data key (DEK) | 256 random bits, one per Taskies account, with a random key id (`kid`, 128 bits) | Wrapped once per slot in the account's [key vault](#key-vault); plaintext only in the device's secret store after unlock |
 | Passphrase key | Argon2id of the encryption passphrase (Unicode NFC, UTF-8) with a random 128-bit salt | Never stored; derived on unlock |
 | Recovery key | 256 random bits shown once to the user | Only with the user (printed or in a password manager) |
+| Password slot key | HKDF-SHA256 of the OPAQUE export key of the sign-in password with the slot's random salt ([Password Slot](#password-slot)) | Never stored; derived at sign-in |
 
 The DEK is wrapped (encrypted) with XChaCha20-Poly1305 under the passphrase key and, separately, under the recovery key. Changing the passphrase rewraps the DEK and keeps the data as it is. Records and files are encrypted with the DEK directly; every use has its own associated data, so a ciphertext made for one purpose never opens as another.
 
@@ -47,7 +48,7 @@ rsauth's recovery key: 32 random bytes plus a 2-byte checksum (the first two byt
 
 ## Key Vault
 
-The keys live in the account's key vault in rsauth (`/api/auth/vault`, [rsauth ADR-007](https://github.com/host39/rsauth/blob/main/docs/adr/007-e2ee-vault.md)), through rsauth's client library (`rsauth::vault`, bound in `@taskies/wasm/crypto`). The vault holds the DEK wrapped once per **slot**, and any one slot unlocks: one passphrase, any number of recovery keys (up to 10), and up to 10 security keys or passkeys (see [Security Keys](#security-keys)). It also holds a seal (an HMAC with the DEK over the whole vault), an `epoch` that grows with every change, and a verifier of a proof of key possession that the server checks before it accepts any change, rotation or removal, so a stolen session alone cannot change or turn off the vault. Records and files keep the formats below, with the same DEK and `kid`.
+The keys live in the account's key vault in rsauth (`/api/auth/vault`, [rsauth ADR-007](https://github.com/host39/rsauth/blob/main/docs/adr/007-e2ee-vault.md)), through rsauth's client library (`rsauth::vault`, bound in `@taskies/wasm/crypto`). The vault holds the DEK wrapped once per **slot**, and any one slot unlocks: one passphrase, any number of recovery keys (up to 10), up to 10 security keys or passkeys (see [Security Keys](#security-keys)), and one sign-in password (see [Password Slot](#password-slot)). It also holds a seal (an HMAC with the DEK over the whole vault), an `epoch` that grows with every change, and a verifier of a proof of key possession that the server checks before it accepts any change, rotation or removal, so a stolen session alone cannot change or turn off the vault. Records and files keep the formats below, with the same DEK and `kid`.
 
 ### Vault Client Rules
 
@@ -56,7 +57,7 @@ The keys live in the account's key vault in rsauth (`/api/auth/vault`, [rsauth A
 - **Trust after a vault.** A device that holds a key takes "no vault" as off only when the [keyring](#keyring) says off for the held key's `kid` with a seal that verifies with it (`keyringOff`), and follows a vault of another `kid` only after the same proof (it remembers the released `kid` in `state`, `released`). Otherwise it stops syncing with the forged-keys error, so a server cannot swap in a key of its own and then hide the vault to turn encryption off. The device looks for the keyring in the last one it pulled (`state.keyring`), then reads the account from the start. rsauth cannot give this proof itself: removing a vault needs a proof of key possession that only the server checks, so a device cannot tell a removal by a holder of the key from a server that hides the vault.
 - **Turning on**: as in [Switching Rules](#switching-rules): the device creates the vault (`createVault`, `POST /api/auth/vault`), stores the DEK, and rewrites every record. `REAUTH_REQUIRED` asks the user to sign in again first.
 - **Turning off**: the device keeps the keyring saying off for its `kid` (`keyringOff`) in `state` (`off`), removes the vault (`POST /api/auth/vault/disable`, with the proof), pushes that keyring, and rewrites every record in plaintext. If the answer to the removal is lost, the next sync finds no vault and finishes turning off from `off`.
-- **Changing the passphrase**, **a new recovery key**, **a new security key**, **removing a slot**: `changeVault` and `PATCH /api/auth/vault`. The last slot cannot be removed. A conflict (`VAULT_CONFLICT`, another device changed the vault) reads the vault again and asks the user to retry.
+- **Changing the passphrase**, **a new recovery key**, **a new security key**, **removing a slot**: `changeVault` and `PATCH /api/auth/vault`. The last slot cannot be removed, nor the last one next to a password slot. A conflict (`VAULT_CONFLICT`, another device changed the vault) reads the vault again and asks the user to retry.
 - **Recovery**: "Use recovery key" opens a recovery slot and then sets a new passphrase.
 - The settings page lists every slot with its label, kind and last use, offers "Make a new recovery key", "Add security key" (where the browser can), "Change passphrase" (or "Add passphrase" when the vault has none), and removing any slot, the passphrase too, while another remains, and warns while only one slot is left. Adding and removing rewraps the same DEK, so no record is encrypted again. Without a passphrase slot, the unlock screen offers a security key or the recovery key (which sets a new passphrase).
 
@@ -70,6 +71,17 @@ A hardware security key or a passkey unlocks the vault through the WebAuthn PRF 
 - **Removing**: like a recovery key, from the slot list; the last slot stays.
 - **The output never leaves the device.** The vault's routes take only the wrapped slot; no credential is sent anywhere (`withoutPrf` strips one if a later flow must post it), nothing logs one, and the DEK it opens is cached as after a passphrase unlock.
 - **Where it is offered**: see [Where Keys Work](#where-keys-work). `taskies-mcp` does not use security key slots.
+
+### Password Slot
+
+The sign-in password unlocks too, with no passphrase prompt ([rsauth ADR-016](https://github.com/host39/rsauth/blob/main/docs/adr/016-vault-password-slots.md)). Every OPAQUE sign-in, sign-up, password change, and enrollment gives the client a 64-byte **export key** that the server never sees and cannot compute, the same for every sign-in with one registration of the password. A `password` slot wraps the DEK under `HKDF-SHA256(export_key, salt, "rsauth/vault/kek/password/v1")` with a random 32-byte salt, sealed with the vault like the other slots (`unlockPassword`, `wrapPassword` in `@taskies/wasm/crypto`). It needs password sign-in and the vault on the server.
+
+- **The export key stays in memory.** The OPAQUE worker hands it to the page with the finish (the buffer is transferred, so the worker keeps no copy); the engine uses it once and zeroes the array (`fill(0)`), and the WebAssembly calls zero the array they get and their own copy. It is never sent, logged, or stored. JavaScript cannot wipe every copy a garbage collector may have made, which rsauth ADR-016 accepts.
+- **Adding** (unlocked, Settings, "Unlock with my password"): the person types the sign-in password; the app signs in once more over OPAQUE for the export key (and signs that session out again, or leaves a second step it asks for to expire), then adds the slot with `PATCH /api/auth/vault`.
+- **Never alone.** A vault of password slots only is refused by the client and the server ("A password slot cannot be the only slot"): an administrator's enrollment or a recovery by email gives a new password whose export key cannot open the slot, so a lone password slot would let anyone who reads the person's mailbox destroy the data. Settings explains this when adding the slot, and does not offer to remove the last other way to unlock while a password slot exists.
+- **Unlocking at sign-in**: after a password sign-in (and its second step, if any), when the device lacks the DEK and the vault has a password slot that the server does not mark `stale`, the export key opens it and the device syncs, with no further prompt. A device that holds the DEK does nothing. The unlock screen also offers "Use my sign-in password" for a device signed in another way.
+- **Password change** (Settings, "Change password"): right after `POST /api/auth/opaque/password/finish`, the engine wraps the slot again with the new password's export key (`rewrapPassword`: same slot id and label, a fresh salt, a `PATCH` with the proof). A locked device cannot: the slot turns stale and Settings says so. If the rewrap fails (offline, a conflict), the slot is stale too.
+- **Stale.** The server marks a password slot `stale` when the account's password registration changed since the slot was made (a change without the rewrap, a recovery reset, an administrator's enrollment, a new `AUTH_OPAQUE_SETUP`). The flag is not sealed, so the unwrap decides: a slot that does not open with a current export key fails with `StalePassword`. Either way the device stays locked, the unlock screen and Settings say "Your sign-in password no longer unlocks encryption", and after unlocking another way Settings offers "Replace password unlock" (the same steps as adding). After a recovery reset the sign-in screen warns that the password unlock no longer works.
 
 ### Where Keys Work
 
@@ -212,6 +224,7 @@ A rewrite takes as many sync requests as there are records divided by 500, plus 
 | Lost | Result |
 | --- | --- |
 | Passphrase | Unlock with the recovery key and set a new passphrase |
+| Sign-in password (reset by email or an administrator) | The password slot turns stale: unlock another way, then replace it |
 | A security key | Remove its slot from another unlocked device; the passphrase and recovery key keep working |
 | Recovery key | Nothing, while the passphrase is known; turning E2EE off and on makes a new one |
 | Both | The data on the server cannot be decrypted by anyone. Devices that are still unlocked keep their plaintext copy: turn E2EE off there (or export a backup) |
@@ -228,6 +241,7 @@ A rewrite takes as many sync requests as there are records divided by 500, plus 
 - **Vault read outside the sync transaction.** The server reads the vault before each sync request's transaction, so a push that races the creation of a vault can still store plaintext; the device that turns encryption on rewrites every record afterwards.
 - **The proof of key possession does not change** while the key stays the same (rsauth ADR-007): anyone who copies one change or removal request can replay its proof. The apps never log these bodies; turning encryption off and on again makes a new key.
 - **Security keys and the served code.** The web app comes from the server, so a server that turns hostile could ship code that reads a key's PRF output. The rules above protect against a curious or compromised API and its logs, not against the origin that serves the app (rsauth ADR-012).
+- **The password slot is as strong as the sign-in password, online.** Guessing it takes an OPAQUE exchange with the server for each guess, which rsauth's sign-in lockout limits; the wrap alone gives an attacker with the database nothing to guess against. Anyone who can reset the password (an administrator, or whoever reads the account's mailbox while recovery by email is on) cannot open the slot, but can make it stale, which is why it never stands alone.
 - **No key rotation without a rewrite.** Turning E2EE off and on again is the way to get a new DEK.
 
 ## Server Backups
@@ -243,7 +257,9 @@ Server backups ([backup.md](./backup.md#server-backups)) copy an encrypted accou
 | `packages/core` (`domains/sync`) | Structural checks of keyrings and envelopes, the vault rule of each sync request |
 | `apps/web/src/sync/vault.ts` | The vault routes (`GET`, `POST`, `PATCH /api/auth/vault`, `GET /api/auth/vault/next`, `POST /api/auth/vault/disable`, a slot's last use) and their error codes |
 | `apps/web/src/sync/taskies.ts` | Each run: read and check the vault, the trust-after-vault rule, encrypt on push, decrypt on pull, lock, rewrite, push the "off" keyring |
-| `apps/web/src/sync/engine.ts` | Enable (`createVault`), disable (`disableVault`, `keyringOff`), change passphrase, new recovery key, remove a slot (`changeVault`), unlock and recover (`unlockPassphrase`, `unlockRecovery`), add and unlock with a security key (`addKey`, `unlockKey`) |
+| `apps/web/src/sync/engine.ts` | Enable (`createVault`), disable (`disableVault`, `keyringOff`), change passphrase, new recovery key, remove a slot (`changeVault`), unlock and recover (`unlockPassphrase`, `unlockRecovery`), add and unlock with a security key (`addKey`, `unlockKey`), the password slot (`unlockPassword`, `addPassword`, `rewrapPassword`, `passwordStale`) |
+| `apps/web/src/sync/opaque` | The OPAQUE worker, which returns the export key with each finish |
+| `apps/web/src/components/Accounts/Password.tsx` | "Change password" and the rewrap after it |
 | `apps/web/src/sync/webauthn.ts` | The WebAuthn calls for security keys, the way this device reaches them (`keyPath`), the relying party id, and whether this device offers keys |
 | `apps/web/src/sync/credentials.ts` | The Android app's bridge to its `credentials` plugin (`apps/apk`, `CredentialPlugin.kt`: Credential Manager) |
 | `apps/api/src/routes/assetlinks.rs` | `/.well-known/assetlinks.json` for the Android app |

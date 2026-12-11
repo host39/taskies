@@ -15,6 +15,8 @@ mod passkey;
 #[cfg(test)]
 mod signin;
 pub mod sync;
+#[cfg(test)]
+mod vault;
 
 use rsauth::RsAuth;
 use utoipa::OpenApi;

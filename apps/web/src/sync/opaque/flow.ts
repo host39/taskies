@@ -1,17 +1,21 @@
 // The page's side of OPAQUE password work: the client runs in a dedicated worker
 // (`@web/sync/opaque/worker`), so the page stays responsive while Argon2id runs. The password
-// crosses to the worker once; only the messages for the server come back.
+// crosses to the worker once; the messages for the server come back, and with the finish the
+// export key (rsauth ADR-016) for the vault's password slot.
 
+import type { OpaqueFinished } from "@taskies/wasm/crypto";
 import { type Command, type OpaqueKind, type Reply, serve } from "@web/sync/opaque/protocol";
 
 /**
  * One OPAQUE operation: send `request` with the start, then `finish` with the server's answer and
- * send what it returns with the finish. `finish` ends the flow; call `close` instead when the start
- * fails. Failures throw an `Error` whose `name` is an `OpaqueErrorName` (`@taskies/wasm/crypto`).
+ * send its `message` with the finish. The `exportKey` it also returns stays in memory: zero it
+ * (`fill(0)`) once used, never log or store it. `finish` ends the flow; call `close` instead when
+ * the start fails. Failures throw an `Error` whose `name` is an `OpaqueErrorName`
+ * (`@taskies/wasm/crypto`).
  */
 export type OpaqueFlow = {
   readonly request: string;
-  finish(response: string): Promise<string>;
+  finish(response: string): Promise<OpaqueFinished>;
   close(): void;
 };
 
@@ -70,7 +74,7 @@ export async function opaqueFlow(kind: OpaqueKind, password: string): Promise<Op
       try {
         const reply = await ask({ type: "finish", response });
         if (reply.type !== "message") throw failure(reply);
-        return reply.message;
+        return { message: reply.message, exportKey: reply.exportKey };
       } finally {
         link.close();
       }

@@ -19,16 +19,26 @@ beforeAll(async () => {
 
 function replies() {
   const sent: Reply[] = [];
-  return { sent, server: serve((reply) => sent.push(reply)) };
+  const moved: ArrayBuffer[] = [];
+  const server = serve((reply, transfer) => {
+    sent.push(reply);
+    moved.push(...(transfer ?? []));
+  });
+  return { sent, moved, server };
 }
 
 describe("worker side", () => {
-  test("answers the start with a request and the finish with a record", async () => {
-    const { sent, server } = replies();
+  test("answers the start with a request and the finish with a record and the export key", async () => {
+    const { sent, moved, server } = replies();
     await server.handle({ type: "start", kind: "registration", password: PASSWORD });
     await server.handle({ type: "finish", response: ANSWER });
     expect(sent.map((reply) => reply.type)).toEqual(["request", "message"]);
     expect(JSON.stringify(sent)).not.toContain(PASSWORD);
+    const finished = sent[1];
+    if (finished?.type !== "message") throw new Error("no message");
+    expect(finished.exportKey).toHaveLength(64);
+    // The export key's buffer moves to the page, so the worker keeps no copy.
+    expect(moved).toEqual([finished.exportKey.buffer]);
   });
 
   test("reports a short password by name", async () => {
@@ -59,11 +69,11 @@ class FakeWorker extends EventTarget {
   static all: FakeWorker[] = [];
   readonly commands: Command[] = [];
   terminated = false;
-  private readonly server = serve((reply) => {
+  private readonly server = serve((reply, transfer) => {
     queueMicrotask(() => {
       if (this.terminated) return;
       const event = new Event("message") as Event & { data: Reply };
-      event.data = structuredClone(reply);
+      event.data = structuredClone(reply, { transfer });
       this.dispatchEvent(event);
     });
   });
@@ -96,7 +106,9 @@ describe("page side", () => {
     global.Worker = FakeWorker;
     const flow = await opaqueFlow("registration", PASSWORD);
     expect(flow.request.length).toBeGreaterThan(0);
-    expect(await flow.finish(ANSWER)).not.toContain(PASSWORD);
+    const finished = await flow.finish(ANSWER);
+    expect(finished.message).not.toContain(PASSWORD);
+    expect(finished.exportKey).toHaveLength(64);
     const [worker] = FakeWorker.all;
     expect(worker?.commands.map((command) => command.type)).toEqual(["start", "finish"]);
     expect(JSON.stringify(worker?.commands.slice(1))).not.toContain(PASSWORD);

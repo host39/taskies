@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import {
+  changeVault,
   checkKeyring,
   createVault,
   isCryptoError,
@@ -14,11 +15,16 @@ import {
   openFile,
   openRecord,
   passphraseMin,
+  passwordSlot,
   qrCode,
   sealedSize,
   sealFile,
   sealRecord,
+  unlockPassphrase,
+  unlockPassword,
+  type VaultHeader,
   verifyKeyring,
+  wrapPassword,
 } from "#ts/crypto";
 
 beforeAll(async () => {
@@ -102,9 +108,13 @@ describe("opaque", () => {
     login.free();
     const registration = opaqueRegistration(PASSPHRASE);
     const point = Buffer.from(POINT, "base64url");
-    const record = registration.finish(Buffer.concat([point, point]).toString("base64url"));
+    const finished = registration.finish(Buffer.concat([point, point]).toString("base64url"));
     // The record: the client's public key, a masking key, and the envelope (192 bytes).
-    expect(Buffer.from(record, "base64url")).toHaveLength(192);
+    expect(Buffer.from(finished.message, "base64url")).toHaveLength(192);
+    // The export key of the new password (SHA-512 output), for a vault's password slot.
+    expect(finished.exportKey).toBeInstanceOf(Uint8Array);
+    expect(finished.exportKey).toHaveLength(64);
+    expect(finished.exportKey.some((byte) => byte !== 0)).toBe(true);
   });
 
   test("refuses short passwords and malformed answers", () => {
@@ -131,6 +141,72 @@ describe("opaque", () => {
     const error = thrown(() => login.finish(response.toString("base64url")));
     expect(error).toBeInstanceOf(Error);
     expect(["WrongPassword", "Failed"]).toContain((error as Error).name);
+  });
+});
+
+// The sign-in password as a vault slot (rsauth ADR-016): any 64 bytes stand in for an export key.
+describe("password slots", () => {
+  const exportKey = (fill: number) => new Uint8Array(64).fill(fill);
+  const vault = () => {
+    const made = createVault(PASSPHRASE, 1);
+    return { header: { ...made.vault, epoch: 1 } as VaultHeader, keys: made.keys };
+  };
+
+  test("the export key wraps the data key and unlocks it, and every call zeroes it", () => {
+    const { header, keys } = vault();
+    const key = exportKey(7);
+    const added = wrapPassword(header, keys, key, 1);
+    expect(key.every((byte) => byte === 0)).toBe(true);
+    const slot = passwordSlot(added.header);
+    expect(slot).toMatchObject({ kind: "password", label: "Password" });
+    expect(slot?.salt).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(added.change.add).toHaveLength(1);
+
+    const again = exportKey(7);
+    const opened = unlockPassword(added.header, again, 2);
+    expect(again.every((byte) => byte === 0)).toBe(true);
+    expect(opened).toEqual({ keys, slot: slot?.id });
+    // The data key, the same for every slot.
+    expect(unlockPassphrase(added.header, PASSPHRASE, 2).keys).toEqual(keys);
+  });
+
+  test("a new password replaces the slot in place; the old export key is stale", () => {
+    const { header, keys } = vault();
+    const first = wrapPassword(header, keys, exportKey(1), 1).header;
+    const id = passwordSlot(first)?.id;
+    const second = wrapPassword(first, keys, exportKey(2), 2);
+    expect(second.change.add).toEqual([]);
+    expect(second.change.replace.map((slot) => slot.id)).toEqual([id]);
+    expect(passwordSlot(second.header)?.id).toBe(id);
+    const old = exportKey(1);
+    expect(
+      isVaultError(
+        thrown(() => unlockPassword(second.header, old, 3)),
+        "StalePassword"
+      )
+    ).toBe(true);
+    // Zeroed on failure too.
+    expect(old.every((byte) => byte === 0)).toBe(true);
+    expect(unlockPassword(second.header, exportKey(2), 3).keys).toEqual(keys);
+  });
+
+  test("a vault without a password slot says so", () => {
+    const { header } = vault();
+    expect(
+      isVaultError(
+        thrown(() => unlockPassword(header, exportKey(1), 1)),
+        "MissingSlot"
+      )
+    ).toBe(true);
+  });
+
+  test("a vault of password slots only is refused", () => {
+    const { header, keys } = vault();
+    const added = wrapPassword(header, keys, exportKey(1), 1).header;
+    const others = added.slots.filter((slot) => slot.kind !== "password").map((slot) => slot.id);
+    const error = thrown(() => changeVault(added, keys, { remove: others }, 2));
+    expect(isVaultError(error, "Invalid")).toBe(true);
+    expect((error as Error).message).toContain("a password slot cannot be the only slot");
   });
 });
 

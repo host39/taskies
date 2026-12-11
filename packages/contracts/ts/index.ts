@@ -94,6 +94,9 @@ export const apiRoutes = {
   opaqueLoginFinish: "/api/auth/opaque/login/finish",
   opaqueRegisterStart: "/api/auth/opaque/register/start",
   opaqueRegisterFinish: "/api/auth/opaque/register/finish",
+  /** A password change of the signed-in account: the current password and the new one. */
+  opaquePasswordStart: "/api/auth/opaque/password/start",
+  opaquePasswordFinish: "/api/auth/opaque/password/finish",
   setup: "/api/auth/setup",
   oidcSession: "/api/auth/oidc/session",
   oidcSetup: "/api/auth/oidc/setup",

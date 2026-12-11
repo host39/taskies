@@ -100,7 +100,7 @@ export function passphraseMin(): number {
 /** The data key as the app caches it. */
 export type VaultKeys = { kid: string; key: string };
 
-export type VaultSlotKind = "passphrase" | "recovery_key" | "security_key";
+export type VaultSlotKind = "passphrase" | "recovery_key" | "security_key" | "password";
 
 /** Argon2id parameters and salt of a passphrase slot. */
 export type VaultKdf = { alg: string; m: number; t: number; p: number; salt: string };
@@ -116,6 +116,13 @@ export type VaultSlot = {
   credentialId?: string;
   /** The WebAuthn relying party id a security key slot is bound to; sealed. */
   rpId?: string;
+  /** The HKDF salt of a password slot (rsauth ADR-016); sealed. */
+  salt?: string;
+  /**
+   * Only in the server's answers: the server's hint that a password slot no longer opens with
+   * the account's password (changed or reset since). Not sealed: the unwrap decides.
+   */
+  stale?: boolean;
   /** Only in the server's answers. */
   lastUsedAt?: string | null;
 };
@@ -172,7 +179,8 @@ export type VaultErrorName =
   | "Rollback"
   | "UnknownScheme"
   | "MissingSlot"
-  | "NoPrf";
+  | "NoPrf"
+  | "StalePassword";
 
 /** True when `error` is a vault failure with that name. */
 export function isVaultError(error: unknown, name: VaultErrorName | CryptoErrorName): boolean {
@@ -216,6 +224,42 @@ export function unlockRecovery(
   seen: number | null
 ): Unlocked {
   return wasm.unlockRecovery(header, recovery, seen ?? undefined);
+}
+
+// The sign-in password as a way to unlock (rsauth ADR-016): a slot wrapped under a key from
+// OPAQUE's export key, which every password sign-in and new password gives this device and never
+// the server. The export key crosses as bytes; each call below zeroes the array it was given.
+
+/** The vault's password slot, if it has one. */
+export function passwordSlot(header: VaultHeader): VaultSlot | undefined {
+  return header.slots.find((slot) => slot.kind === "password");
+}
+
+/**
+ * The key from the export key of the sign-in that just finished; `seen` as for
+ * `unlockPassphrase`. Zeroes `exportKey`. Throws `MissingSlot` without a password slot and
+ * `StalePassword` when the slot was made with an earlier password (changed or reset since).
+ */
+export function unlockPassword(
+  header: VaultHeader,
+  exportKey: Uint8Array,
+  seen: number | null
+): Unlocked {
+  return wasm.unlockPassword(header, exportKey, seen ?? undefined);
+}
+
+/**
+ * A sealed change that wraps the key under the password slot of `exportKey`: it replaces the
+ * vault's password slot (same id and label) or adds one. Zeroes `exportKey`. A vault of password
+ * slots only is refused (`Invalid`), as a password reset would strand it.
+ */
+export function wrapPassword(
+  header: VaultHeader,
+  keys: VaultKeys,
+  exportKey: Uint8Array,
+  seen: number | null
+): { change: VaultChange; header: VaultHeader } {
+  return wasm.passwordSlot(header, keys, exportKey, seen ?? undefined);
 }
 
 /** Throws `Forged` or `Rollback` unless the header is sealed with the key and not older than `seen`. */
@@ -428,14 +472,21 @@ export function isOpaqueError(error: unknown, name: OpaqueErrorName): boolean {
 }
 
 /**
+ * What an OPAQUE finish gives: the `message` for the server, and the operation's export key (64
+ * bytes, rsauth ADR-016), which unlocks the vault's password slot. Keep the export key in memory
+ * only, never log or store it, and zero it (`fill(0)`) once used.
+ */
+export type OpaqueFinished = { message: string; exportKey: Uint8Array };
+
+/**
  * One OPAQUE operation of password sign-in (rsauth ADR-011): send `request` with the start, then
- * `finish` with the server's answer and send what it returns with the finish. The password stays
- * on the device, and the export key never leaves WebAssembly. `finish` works once and releases
- * the client state; call `free` instead when the start fails.
+ * `finish` with the server's answer and send its `message` with the finish. The password stays
+ * on the device. `finish` works once and releases the client state; call `free` instead when the
+ * start fails.
  */
 export type OpaqueClient = {
   readonly request: string;
-  finish(response: string): string;
+  finish(response: string): OpaqueFinished;
   free(): void;
 };
 
@@ -454,8 +505,8 @@ function client(state: wasm.OpaqueLogin | wasm.OpaqueRegistration, password: str
 }
 
 /**
- * A sign-in: `request` is the `credentialRequest`, and `finish(credentialResponse)` the
- * `credentialFinalization` (about half a second of key stretching). `finish` throws
+ * A sign-in: `request` is the `credentialRequest`, and `finish(credentialResponse)` gives the
+ * `credentialFinalization` and the export key (about half a second of key stretching). `finish` throws
  * `WrongPassword` when the password does not open the account's record, or there is no account.
  */
 export function opaqueLogin(password: string): OpaqueClient {
@@ -463,8 +514,8 @@ export function opaqueLogin(password: string): OpaqueClient {
 }
 
 /**
- * A sign-up: `request` is the `registrationRequest`, and `finish(registrationResponse)` the
- * `registrationRecord`. Throws `WeakPassword` unless the password has 12 to 256 bytes (the server
+ * A sign-up or new password: `request` is the `registrationRequest`, and
+ * `finish(registrationResponse)` gives the `registrationRecord` and the new password's export key. Throws `WeakPassword` unless the password has 12 to 256 bytes (the server
  * cannot check it).
  */
 export function opaqueRegistration(password: string): OpaqueClient {

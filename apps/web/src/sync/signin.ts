@@ -2,8 +2,9 @@
 // the server, and whether it adds a new Taskies account or signs an existing one in again. The
 // flows keep it in the browser's storage until they finish; nothing here is a credential.
 
+import { log } from "@web/logging";
 import { claimSetup, type SignIn } from "@web/sync/auth";
-import type { Sync } from "@web/sync/engine";
+import type { PasswordUnlock, Sync } from "@web/sync/engine";
 import { z } from "zod";
 
 /** Where the session goes once signed in: a new account named `name`, or an existing one. */
@@ -95,3 +96,25 @@ export function host(url: string): string {
 /** What a pending account tells the person. */
 export const PENDING_NOTICE =
   "Signed in. Your account waits for an administrator of this server to approve it; it syncs once approved.";
+
+/**
+ * Unlocks encryption with the export key of a password sign-in that just finished, without a
+ * prompt (`docs/e2ee.md`, "Password Slot"). The sign-in stands whatever happens: a failure leaves
+ * the account locked, and the unlock screen offers the other ways. Zeroes the export key.
+ */
+export async function autoUnlock(
+  sync: Sync,
+  account: string,
+  exportKey: Uint8Array
+): Promise<PasswordUnlock> {
+  try {
+    return await sync.unlockPassword(account, exportKey);
+  } catch (caught) {
+    log("warn", "web.e2ee.password-unlock.failed", {
+      error: caught instanceof Error ? caught.name : "unknown",
+    });
+    return "none";
+  } finally {
+    exportKey.fill(0);
+  }
+}

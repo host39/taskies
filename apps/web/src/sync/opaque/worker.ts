@@ -4,7 +4,7 @@
 
 import { type Command, serve } from "@web/sync/opaque/protocol";
 
-const server = serve((reply) => globalThis.postMessage(reply));
+const server = serve((reply, transfer) => globalThis.postMessage(reply, { transfer }));
 
 globalThis.addEventListener("message", (event: MessageEvent<Command>) => {
   void server.handle(event.data);

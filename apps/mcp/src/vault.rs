@@ -39,7 +39,7 @@ pub fn open(header: &Header, secret: &Unlock<'_>, seen: i64) -> BridgeResult<(Ke
     }
     let mut last = BridgeError::WrongSecret;
     for id in slots {
-        match unlock(header, id, &secret, Some(seen), &[]) {
+        match unlock(header, id, &secret, Some(seen)) {
             Ok(keys) => return Ok((keys, id.to_owned())),
             Err(rsauth::vault::VaultError::WrongSecret) => {}
             Err(error) => last = error.into(),
