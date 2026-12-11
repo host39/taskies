@@ -1,22 +1,18 @@
 // Sign-in to a Taskies server (rsauth, mounted at `/api/auth`): passwords over OPAQUE (rsauth
 // ADR-011: the password never leaves the device; the client is rsauth's, bound in
-// `@taskies/wasm/crypto`), OpenID Connect (the ID token exchange; the browser flow is in
-// `@web/sync/oidc`) and email codes and links, each password or email sign-in with rsauth's
-// second step where the account has two-factor authentication; the request a pending account
-// sends to the administrators and their decision (rsauth ADR-014); password recovery by email
-// (ADR-013). The schemas
-// mirror the parts of `@rsauth/contracts` (rsauth `docs/integration.md`, section 10) the app
-// reads; the package itself is not a dependency yet, so these are kept to what is used and
-// lenient about fields a newer server may add.
+// `@taskies/wasm/crypto` and run in a worker by `@web/sync/opaque/flow`), OpenID Connect (the
+// ID token exchange; the browser flow is in `@web/sync/oidc`) and email codes and links, each
+// password or email sign-in with rsauth's second step where the account has two-factor
+// authentication; the request a pending account sends to the administrators and their decision
+// (rsauth ADR-014); password recovery by email (ADR-013). The schemas mirror the parts of
+// `@rsauth/contracts` (rsauth `docs/integration.md`, section 10) the app reads; the package
+// itself is not a dependency yet, so these are kept to what is used and lenient about fields a
+// newer server may add.
 
 import { apiRoutes, errorResponseSchema, REQUEST_ID_HEADER } from "@taskies/contracts";
-import {
-  isOpaqueError,
-  loadCrypto,
-  type OpaqueClient,
-  opaqueLogin,
-  opaqueRegistration,
-} from "@taskies/wasm/crypto";
+import { isOpaqueError } from "@taskies/wasm/crypto";
+import { type OpaqueFlow, opaqueFlow } from "@web/sync/opaque/flow";
+import type { OpaqueKind } from "@web/sync/opaque/protocol";
 import type { Fetch } from "@web/sync/types";
 import { z } from "zod";
 
@@ -273,30 +269,32 @@ function opaqueFailure(error: unknown): AuthError {
   return new AuthError("Signing in failed on this device.", 0);
 }
 
-/** Starts an OPAQUE client; its failures (a short new password) become form errors. */
-async function opaque(start: (password: string) => OpaqueClient, password: string) {
-  await loadCrypto();
+/**
+ * Starts an OPAQUE client in its own worker (the key stretching would freeze the page); its
+ * failures (a short new password) become form errors.
+ */
+async function opaque(kind: OpaqueKind, password: string): Promise<OpaqueFlow> {
   try {
-    return start(password);
+    return await opaqueFlow(kind, password);
   } catch (caught) {
     throw opaqueFailure(caught);
   }
 }
 
-/** Sends the client's first message; frees the client when the start fails. */
-async function first<T>(client: OpaqueClient, send: () => Promise<T>): Promise<T> {
+/** Sends the client's first message; ends the flow when the start fails. */
+async function first<T>(flow: OpaqueFlow, send: () => Promise<T>): Promise<T> {
   try {
     return await send();
   } catch (caught) {
-    client.free();
+    flow.close();
     throw caught;
   }
 }
 
 /** The client's second message for the server's answer. */
-function second(client: OpaqueClient, response: string): string {
+async function second(flow: OpaqueFlow, response: string): Promise<string> {
   try {
-    return client.finish(response);
+    return await flow.finish(response);
   } catch (caught) {
     throw opaqueFailure(caught);
   }
@@ -313,15 +311,15 @@ export async function signIn(
   credentials: { username: string; password: string },
   fetcher?: Fetch
 ): Promise<SignIn | MfaStep> {
-  const client = await opaque(opaqueLogin, credentials.password);
-  const body = { username: credentials.username, credentialRequest: client.request };
-  const started = await first(client, async () => {
+  const flow = await opaque("login", credentials.password);
+  const body = { username: credentials.username, credentialRequest: flow.request };
+  const started = await first(flow, async () => {
     const options = { method: "POST", body, fetcher };
     return (await call(loginStartSchema, url, apiRoutes.opaqueLoginStart, options)).data;
   });
   const finish = {
     login: started.login,
-    credentialFinalization: second(client, started.credentialResponse),
+    credentialFinalization: await second(flow, started.credentialResponse),
   };
   try {
     return (
@@ -348,9 +346,9 @@ export async function register(
   input: { username: string; password: string; displayName: string; setupToken?: string },
   fetcher?: Fetch
 ): Promise<SignIn> {
-  const client = await opaque(opaqueRegistration, input.password);
-  const body = { username: input.username, registrationRequest: client.request };
-  const started = await first(client, async () => {
+  const flow = await opaque("registration", input.password);
+  const body = { username: input.username, registrationRequest: flow.request };
+  const started = await first(flow, async () => {
     const options = { method: "POST", body, fetcher };
     return (await call(registerStartSchema, url, apiRoutes.opaqueRegisterStart, options)).data;
   });
@@ -358,7 +356,7 @@ export async function register(
     registration: started.registration,
     displayName: input.displayName,
     setupToken: input.setupToken?.trim() || undefined,
-    registrationRecord: second(client, started.registrationResponse),
+    registrationRecord: await second(flow, started.registrationResponse),
   };
   return (
     await call(signInSchema, url, apiRoutes.opaqueRegisterFinish, {
@@ -559,15 +557,15 @@ export async function enroll(
   password: string,
   fetcher?: Fetch
 ): Promise<string> {
-  const client = await opaque(opaqueRegistration, password);
-  const body = { enrollment, registrationRequest: client.request };
-  const started = await first(client, async () => {
+  const flow = await opaque("registration", password);
+  const body = { enrollment, registrationRequest: flow.request };
+  const started = await first(flow, async () => {
     const options = { method: "POST", body, fetcher };
     return (await call(enrollStartSchema, url, apiRoutes.opaqueEnrollStart, options)).data;
   });
   const finish = {
     registration: started.registration,
-    registrationRecord: second(client, started.registrationResponse),
+    registrationRecord: await second(flow, started.registrationResponse),
   };
   await call(z.unknown(), url, apiRoutes.opaqueEnrollFinish, {
     method: "POST",

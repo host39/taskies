@@ -1,0 +1,66 @@
+// The messages between the page and the OPAQUE worker (`@web/sync/opaque/worker`), and the worker's
+// side of them. The worker holds the password and the client state from `start` to `finish`: the
+// page sends the password once and gets back only what goes to the server.
+
+import {
+  loadCrypto,
+  type OpaqueClient,
+  opaqueLogin,
+  opaqueRegistration,
+} from "@taskies/wasm/crypto";
+
+/** A sign-in (`login`), or a sign-up or new password (`registration`). */
+export type OpaqueKind = "login" | "registration";
+
+/** What the page sends: the password once, then the server's answer. */
+export type Command =
+  | { type: "start"; kind: OpaqueKind; password: string }
+  | { type: "finish"; response: string };
+
+/** What the worker answers: the start's request, the finish's message, or a failure by name. */
+export type Reply =
+  | { type: "request"; request: string }
+  | { type: "message"; message: string }
+  | { type: "failed"; name: string; message: string };
+
+/** The worker's side: `handle` answers each command once through `post`; `close` frees the state. */
+export type Server = { handle(command: Command): Promise<void>; close(): void };
+
+function failed(caught: unknown): Reply {
+  if (caught instanceof Error) {
+    return { type: "failed", name: caught.name, message: caught.message };
+  }
+  return { type: "failed", name: "Failed", message: "The password work failed." };
+}
+
+export function serve(post: (reply: Reply) => void): Server {
+  let client: OpaqueClient | undefined;
+  let used = false;
+  return {
+    async handle(command) {
+      try {
+        if (command.type === "start") {
+          if (used) throw new Error("This password flow has already started.");
+          used = true;
+          await loadCrypto();
+          const start = command.kind === "login" ? opaqueLogin : opaqueRegistration;
+          client = start(command.password);
+          post({ type: "request", request: client.request });
+          return;
+        }
+        const current = client;
+        client = undefined;
+        if (!current) throw new Error("This password flow has not started.");
+        // `finish` releases the WebAssembly state; the password lives on only in this worker's
+        // heap, which the page discards when it terminates the worker.
+        post({ type: "message", message: current.finish(command.response) });
+      } catch (caught) {
+        post(failed(caught));
+      }
+    },
+    close() {
+      client?.free();
+      client = undefined;
+    },
+  };
+}
