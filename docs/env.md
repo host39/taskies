@@ -82,6 +82,17 @@ BACKUP_KEY_FILE=/run/secrets/backup-key.txt
 
 Every backup is encrypted to the key's public half, and restores need the secret half, so the API keeps it in memory. Keep a copy of `backup-key.txt` somewhere other than the server and the database: with it, `age -d -i backup-key.txt <file>` opens any backup file by hand; without it, no backup opens. Backup files live in the folder `BACKUP_DIR` names (one subfolder per user, named by the SHA-256 of the backup id), never in a bucket: point it at a disk, a mounted volume, or a network share you back up yourself. A Lambda deployment has no lasting folder, so run the `server` binary for server backups. The `server` binary looks for due backups every minute and deletes files no backup lists every hour; deleting an account deletes its backup rows, and that hourly job then deletes the files.
 
+## Android App
+
+The Android app unlocks end-to-end encryption with security keys and passkeys through Credential Manager, which accepts the server's hostname as relying party only when the server lists the app in its Digital Asset Links ([e2ee.md](./e2ee.md#android-app)). The API serves `/.well-known/assetlinks.json` once the fingerprints are set; until then that path answers `404` and the app's keys fail with "The key could not be used."
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `ANDROID_PACKAGE` | No | `app.taskies` | Package name of the Android app; change it only for an app built under another id |
+| `ANDROID_CERT_FINGERPRINTS` | No | none | Comma-separated SHA-256 fingerprints of the certificates the APK is signed with, as `keytool -list -v` prints them (`14:6D:E9:...:44:E5`, 32 hex pairs). Set it to the fingerprint of the build people install (your release key, or the store's app signing key) |
+
+The file must be reachable at `https://<host>/.well-known/assetlinks.json` of the host people type into the app, without a redirect, on the default HTTPS port 443 of that host (Credential Manager ignores other ports): behind a reverse proxy, route that path to the API.
+
 ## Migrate and Seed Binaries
 
 Both read the `DB_*` variables above, plus:

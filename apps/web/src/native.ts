@@ -18,6 +18,11 @@ export function isAndroid(): boolean {
   return /Android/.test(globalThis.navigator?.userAgent ?? "");
 }
 
+/** True in the Windows app, whose web view (WebView2) has WebAuthn (`docs/e2ee.md`). */
+export function isWindows(): boolean {
+  return /Windows/.test(globalThis.navigator?.userAgent ?? "");
+}
+
 /** The URL a `fetch` call asks for, whatever form its input takes. */
 function target(input: RequestInfo | URL): URL | undefined {
   const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

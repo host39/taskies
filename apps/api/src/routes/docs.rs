@@ -22,6 +22,7 @@ use crate::config::AppState;
     ),
     tags(
         (name = "health", description = "Liveness and readiness checks"),
+        (name = "android", description = "Digital Asset Links of the Android app (docs/e2ee.md)"),
         (name = "oidc", description = "The phone apps' OpenID Connect return page (docs/sync.md)"),
         (name = "sync", description = "Record sync for the Taskies API (docs/sync.md)"),
         (name = "attachments", description = "Attachment files of synced attachment records (docs/sync.md)")

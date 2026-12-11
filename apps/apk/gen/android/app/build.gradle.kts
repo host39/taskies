@@ -83,6 +83,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
     // Scheduled backups while the app is closed (BackupWorker.kt, docs/backup.md).
     implementation("androidx.work:work-runtime-ktx:2.10.1")
+    // Security keys and passkeys that unlock end-to-end encryption (CredentialPlugin.kt,
+    // docs/e2ee.md); the Play services part serves Android 13 and earlier.
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")

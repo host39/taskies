@@ -1059,7 +1059,7 @@ export class Sync {
 
   /**
    * Unlocks the account on this device with a security key or passkey (`docs/e2ee.md`, "Security
-   * Keys"): one touch of any key that holds a slot for this page's relying party, then syncs.
+   * Keys"): one touch of any key that holds a slot for this device's relying party, then syncs.
    */
   async unlockKey(id: string): Promise<void> {
     await this.idle(id);
@@ -1069,7 +1069,7 @@ export class Sync {
     const header = await this.ownVault(account);
     let opened: Unlocked;
     try {
-      const asserted = await getKey(unlockOptions(header, rpId()));
+      const asserted = await getKey(unlockOptions(header, rpId(account.url)));
       opened = unlockSecurityKey(header, asserted, seenEpoch(account));
     } catch (error) {
       throw keyProblem(error);
@@ -1079,17 +1079,18 @@ export class Sync {
   }
 
   /**
-   * Adds a security key or passkey as a way to unlock: the browser makes a vault-only credential
-   * for this page's relying party, a second touch evaluates it again, and the slot is sent only
-   * once that output opens it (some keys give another output after creation).
+   * Adds a security key or passkey as a way to unlock: the browser (or Credential Manager on
+   * Android) makes a vault-only credential for this device's relying party, a second touch
+   * evaluates it again, and the slot is sent only once that output opens it (some keys give
+   * another output after creation).
    */
   async addKey(id: string, label: string): Promise<void> {
     await this.idle(id);
     const { account, state, key } = this.unlocked(id);
     await loadCrypto();
     const header = await this.ownVault(account);
-    const rp = rpId();
-    if (!isRpId(rp)) throw new Error("Security keys need this app on a domain name, not an IP.");
+    const rp = rpId(account.url);
+    if (!isRpId(rp)) throw new Error("Security keys need a domain name, not an IP address.");
     const { options, salt } = securityKeyOptions(header, {
       rpId: rp,
       rpName: "Taskies",

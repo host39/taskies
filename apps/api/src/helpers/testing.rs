@@ -22,7 +22,7 @@ use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
 use tower::ServiceExt;
 
-use crate::config::{AppConfig, AttachmentConfig, BackupConfig, BackupKey};
+use crate::config::{AndroidConfig, AppConfig, AttachmentConfig, BackupConfig, BackupKey};
 use crate::helpers::vaults::AuthVaults;
 use crate::{AppDependencies, backup_service, create_app};
 
@@ -61,6 +61,7 @@ pub fn config() -> AppConfig {
             key: Some(BackupKey::new(test_key())),
             ..BackupConfig::default()
         },
+        android: AndroidConfig::default(),
     }
 }
 
