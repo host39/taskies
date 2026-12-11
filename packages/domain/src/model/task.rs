@@ -2,8 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Due, Recurrence, Reminder, ReminderMode, Timestamp};
 
-/// A task. New fields are added with `#[serde(default)]` so stored data from older versions
-/// keeps loading.
+/// A task. `#[serde(default)]` marks the fields a record may leave out.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]

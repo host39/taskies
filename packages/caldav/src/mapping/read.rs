@@ -104,7 +104,7 @@ pub fn read(ics: &str, mapping: &Mapping, local: Option<&Task>) -> Result<Remote
 }
 
 /// The supported recurrence, or the text of an unsupported `RRULE`. "Repeat after
-/// completion" stays local unless the rule carries the legacy `FROM=COMPLETION`.
+/// completion" is not in iCalendar, so it stays as the local task has it.
 fn repeat(
     todo: &Component,
     timed: bool,
@@ -120,9 +120,7 @@ fn repeat(
     if is_timed && !timed {
         return (None, Some(property.value.clone()));
     }
-    if !found.from_completion
-        && let Some(previous) = local.and_then(|task| task.recurrence.as_ref())
-    {
+    if let Some(previous) = local.and_then(|task| task.recurrence.as_ref()) {
         found.from_completion = previous.from_completion;
     }
     (Some(found), None)

@@ -4,8 +4,7 @@ use crate::model::Timestamp;
 
 /// Time spent on a task (issue #17): a span from `started_at` to `ended_at`, less the time it
 /// was paused. A running timer is an entry without `ended_at`, so it survives app restarts and
-/// its elapsed time always comes from the stored start, never from a live counter. New fields
-/// are added with `#[serde(default)]` so stored data from older versions keeps loading.
+/// its elapsed time always comes from the stored start, never from a live counter.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]

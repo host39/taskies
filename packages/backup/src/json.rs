@@ -1,5 +1,4 @@
-//! The JSON side of the format: ISO 8601 timestamps in `data.json`, and upgrades from older
-//! format versions.
+//! The JSON side of the format: ISO 8601 timestamps in `data.json`, and the format version.
 
 use jiff::Timestamp;
 use serde_json::{Map, Value};
@@ -59,35 +58,17 @@ pub(crate) fn to_millis(data: &mut Value) -> Result<(), BackupError> {
     Ok(())
 }
 
-/// One upgrade step: rewrites a manifest and `data.json` of version `n` into version `n + 1`.
-type Step = fn(&mut Value, &mut Value) -> Result<(), BackupError>;
-
-/// `STEPS[n - 1]` upgrades version `n` to `n + 1`. A format change adds its step here and bumps
-/// `FORMAT_VERSION`, so every older backup still imports.
-const STEPS: [Step; (FORMAT_VERSION - 1) as usize] = [];
-
-/// Fails unless this code reads format `version`; returns the index of its first upgrade step.
-pub(crate) fn check(version: u64) -> Result<usize, BackupError> {
-    let unknown = BackupError::Version {
-        found: version,
-        supported: FORMAT_VERSION,
-    };
-    if version == 0 || version > u64::from(FORMAT_VERSION) {
-        return Err(unknown);
+/// Fails unless `version` is the format version this code reads and writes. Only one version is
+/// read: older formats are not upgraded before 1.0.0 (issue #80).
+pub(crate) fn check(version: u64) -> Result<(), BackupError> {
+    if version == u64::from(FORMAT_VERSION) {
+        Ok(())
+    } else {
+        Err(BackupError::Version {
+            found: version,
+            supported: FORMAT_VERSION,
+        })
     }
-    usize::try_from(version - 1).map_err(|_| unknown)
-}
-
-/// Brings a manifest and `data.json` of format `version` up to `FORMAT_VERSION`.
-pub(crate) fn upgrade(
-    version: u64,
-    manifest: &mut Value,
-    data: &mut Value,
-) -> Result<(), BackupError> {
-    for step in &STEPS[check(version)?..] {
-        step(manifest, data)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -115,12 +96,11 @@ mod tests {
     }
 
     #[test]
-    fn only_known_versions_upgrade() {
-        let (mut manifest, mut data) = (json!({}), json!({}));
-        assert!(upgrade(1, &mut manifest, &mut data).is_ok());
+    fn only_the_current_version_is_read() {
+        assert!(check(u64::from(FORMAT_VERSION)).is_ok());
         for version in [0, 2, 99] {
             assert_eq!(
-                upgrade(version, &mut manifest, &mut data),
+                check(version),
                 Err(BackupError::Version {
                     found: version,
                     supported: FORMAT_VERSION

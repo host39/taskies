@@ -381,7 +381,7 @@ export function rescheduleTask(task: Task, date: string, now: number): Task {
   return wasm.rescheduleTask(task, date, now);
 }
 
-/** Reads a CalDAV RRULE (with or without `RRULE:`, legacy `FROM=COMPLETION` included). */
+/** Reads a CalDAV RRULE (with or without `RRULE:`). */
 export function parseRrule(text: string): Recurrence {
   return wasm.parseRrule(text);
 }

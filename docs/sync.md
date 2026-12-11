@@ -183,7 +183,7 @@ A CalDAV account maps each task calendar (a collection with `VTODO` in `supporte
 | `title`, `notes` | `SUMMARY`, `DESCRIPTION` |
 | `due` (date or date and time) | `DUE` (`VALUE=DATE` or local date-time with `TZID`) |
 | `start` | `DTSTART` |
-| `recurrence` | `RRULE` (the subset in `docs/recurrence.md`); "repeat after completion" stays on the device, since iCalendar defines no property for it (a legacy `FROM=COMPLETION` part is read) |
+| `recurrence` | `RRULE` (the subset in `docs/recurrence.md`); "repeat after completion" stays on the device, since iCalendar defines no property for it |
 | `order` | `X-APPLE-SORT-ORDER` (used by common CalDAV clients), written when the resource has one or Taskies made it |
 | `priority` 1 to 4 | `PRIORITY` 1, 5, 9 and absent (`1` to `4` are p1, `5` is p2, `6` to `9` are p3) |
 | `labels` | `CATEGORIES` |
