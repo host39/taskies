@@ -112,7 +112,7 @@ Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Con
 | Variable | Default | Description |
 | --- | --- | --- |
 | `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email`, `passkey` (for example `password,oidc,email`). `passkey` needs `AUTH_MFA=true` and `AUTH_MFA_WEBAUTHN=true` ([Passkey Sign-In](#passkey-sign-in)). The web app shows the ones `GET /api/auth/setup` reports |
-| `AUTH_OPAQUE_SETUP` | required while `password` is in `AUTH_METHODS` | The OPAQUE server setup of password sign-in (128 bytes, base64url; see [Passwords](#passwords)). Without it the API does not start. A long-lived secret: the same on every instance, from the secret store, and backed up |
+| `AUTH_OPAQUE_SETUP` | required while `password` is in `AUTH_METHODS` | The OPAQUE server setup of password sign-in (`opaque-v1:` and 128 bytes as base64url; see [Passwords](#passwords)). Without it the API does not start. A long-lived secret: the same on every instance, from the secret store, and backed up |
 | `AUTH_OPAQUE_SETUP_PREVIOUS` | unset | The setup `AUTH_OPAQUE_SETUP` replaced, while a rotation moves records off it ([Rotate the Setup](#rotate-the-setup)). The API does not start when it is unreadable, equals the current setup, or is set without `password` in `AUTH_METHODS`; staging and production refuse the sample's value. A secret like the current setup |
 | `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment token from an administrator (an invited or reset account) stays valid, 1 to 720 hours |
 | `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (an administrator approves each, see [Signup Approval](#signup-approval)) or `open`. The local sample sets `open` |
@@ -143,7 +143,7 @@ Generate `AUTH_OPAQUE_SETUP` once per deployment with rsauth's example, from a c
 cargo run -p rsauth --example opaque-setup
 ```
 
-(`rsauth::opaque::generate_setup()` makes the same.) Keep it in the secret store and give every instance the same value. Every password record depends on it: losing it, or replacing it outright, makes every password fail, and those accounts must be enrolled again; to replace it, [rotate](#rotate-the-setup). The local sample carries a fixed value for development only; staging and production refuse it, also as `AUTH_OPAQUE_SETUP_PREVIOUS`.
+(`rsauth::opaque::generate_setup()` makes the same.) The value names its suite: `opaque-v1:<base64url>` (rsauth ADR-018); a value without the prefix, or of another suite, stops the startup. A setup made before that change gets the prefix in front, and its records keep working. Keep it in the secret store and give every instance the same value. Every password record depends on it: losing it, or replacing it outright, makes every password fail, and those accounts must be enrolled again; to replace it, [rotate](#rotate-the-setup). The local sample carries a fixed value for development only; staging and production refuse it, also as `AUTH_OPAQUE_SETUP_PREVIOUS`.
 
 #### Rotate the Setup
 

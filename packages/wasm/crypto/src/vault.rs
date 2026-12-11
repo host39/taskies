@@ -39,6 +39,8 @@ fn thrown(error: VaultError) -> JsValue {
         VaultError::Seal => "Forged",
         VaultError::Rollback => "Rollback",
         VaultError::UnknownScheme(_) => "UnknownScheme",
+        VaultError::UnknownVaultScheme(_) => "UnknownVaultScheme",
+        VaultError::UnknownAlgorithm(_) => "UnknownAlgorithm",
         VaultError::MissingSlot => "MissingSlot",
         VaultError::Damaged => "Damaged",
         VaultError::NoPrf => "NoPrf",

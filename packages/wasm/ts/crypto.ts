@@ -129,6 +129,8 @@ export type VaultSlot = {
 
 /** `GET /auth/vault` (`data`); timestamps are ignored by the checks. */
 export type VaultHeader = {
+  /** The vault's scheme (`rsauth/v1`), sealed. */
+  scheme: string;
   kid: string;
   epoch: number;
   verifier: string;
@@ -138,6 +140,8 @@ export type VaultHeader = {
 
 /** The `POST /auth/vault` body. */
 export type NewVault = {
+  /** The vault's scheme (`rsauth/v1`), sealed. */
+  scheme: string;
   kid: string;
   verifier: string;
   seal: string;
@@ -178,6 +182,8 @@ export type VaultErrorName =
   | "RecoveryTypo"
   | "Rollback"
   | "UnknownScheme"
+  | "UnknownVaultScheme"
+  | "UnknownAlgorithm"
   | "MissingSlot"
   | "NoPrf"
   | "StalePassword"
