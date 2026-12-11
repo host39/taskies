@@ -1,4 +1,5 @@
 import { describe, Failure, Field } from "@web/components/Accounts/Field";
+import { QrCode } from "@web/components/Accounts/QrCode";
 import {
   AuthError,
   confirmCode,
@@ -97,7 +98,7 @@ export function SecondStep({ url, step, onSession, onCancel, keys, setup }: Seco
   );
 }
 
-type Shared = {
+export type Shared = {
   error: Problem;
   blocked: boolean;
   onCancel: () => void;
@@ -194,19 +195,28 @@ function Verify({
   );
 }
 
-/** The code field: six digits from the app, or a recovery code (`ABCDE-FGHJK`). */
-function CodeForm({
+/**
+ * The code field: six digits from the app, or a recovery code (`ABCDE-FGHJK`). Settings reuse it
+ * for the factor a change asks for, with their own labels.
+ */
+export function CodeForm({
   recovery,
   error,
   blocked,
   onCode,
   onCancel,
   confirm = false,
+  label = "Second sign-in step",
+  cancel = "Start over",
 }: Shared & {
   recovery: boolean;
   onCode: (code: string) => Promise<void>;
   /** Confirms a new authenticator instead of signing in with one. */
   confirm?: boolean;
+  /** The form's accessible name. */
+  label?: string;
+  /** The cancel button's text. */
+  cancel?: string;
 }) {
   const id = useId();
   const [code, setCode] = useState("");
@@ -215,7 +225,7 @@ function CodeForm({
     void onCode(code);
   };
   return (
-    <form onSubmit={submit} className="space-y-3" aria-label="Second sign-in step">
+    <form onSubmit={submit} className="space-y-3" aria-label={label}>
       <Field id={`${id}-code`} label={recovery ? "Recovery code" : "Code"}>
         {recovery ? (
           <input
@@ -254,7 +264,7 @@ function CodeForm({
       <Failure error={error} />
       <div className="pref-actions">
         <button type="button" className="secondary-button" onClick={onCancel}>
-          Start over
+          {cancel}
         </button>
         <button type="submit" className="primary-button" disabled={blocked}>
           {confirm ? "Confirm" : "Verify"}
@@ -296,11 +306,12 @@ function Enrollment({
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted">
-        This account needs an authenticator app. Add the key below to the app, then enter the code
-        it shows.
+        This account needs an authenticator app. Scan the code or add the key below to the app, then
+        enter the code it shows.
       </p>
       {setup ? (
         <>
+          <QrCode uri={setup.uri} />
           <a href={setup.uri} className="secondary-button block w-full text-center">
             Open in authenticator app
           </a>

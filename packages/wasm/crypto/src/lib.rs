@@ -1,5 +1,6 @@
 //! WebAssembly bindings to `taskies-crypto` (`docs/e2ee.md`) and to rsauth's OPAQUE client of
-//! password sign-in (`opaque`, `docs/sync.md`).
+//! password sign-in (`opaque`, `docs/sync.md`), and the QR code of a new authenticator app's
+//! setup link (`qr`).
 //!
 //! A module of its own: Argon2 and the cipher are only needed by Taskies accounts (password
 //! sign-in and end-to-end encryption), so the web app loads it on demand. The typed wrapper is `ts/crypto.ts`
@@ -8,6 +9,7 @@
 //! passphrase from damaged data.
 
 mod opaque;
+mod qr;
 mod vault;
 
 use js_sys::Error;

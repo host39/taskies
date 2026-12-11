@@ -1,0 +1,175 @@
+// Two-step sign-in in Settings, Accounts: the rows for each state, and the dialogs.
+
+import { beforeAll, describe, expect, test } from "@rstest/core";
+import type { Account } from "@taskies/wasm";
+import { qrCode } from "@taskies/wasm/crypto";
+import {
+  AppDialog,
+  CodesDialog,
+  type Loaded,
+  ProofDialog,
+  TwoStep,
+} from "@web/components/Accounts/TwoStep";
+import { MemoryStore } from "@web/store/memory";
+import { Sync } from "@web/sync/engine";
+import { SyncContext } from "@web/sync/hooks";
+import { SyncError } from "@web/sync/types";
+import { loadTestCrypto, loadTestDomain } from "@web/testing/domain";
+import { Workspace } from "@web/workspace/workspace";
+import { renderToString } from "react-dom/server";
+
+let sync: Sync;
+let account: Account;
+
+beforeAll(async () => {
+  await loadTestDomain();
+  await loadTestCrypto();
+  const store = new MemoryStore();
+  const workspace = await Workspace.open(store);
+  const offline = {
+    run: async () => {
+      throw new SyncError("The server cannot be reached.", "offline");
+    },
+  };
+  sync = await Sync.open(workspace, store, { taskies: offline, caldav: offline });
+  account = await sync.addAccount(
+    { kind: "taskies", name: "Work server", url: "https://tasks.example.com", order: 0 },
+    "token"
+  );
+});
+
+function render(initial: Loaded, keys = true): string {
+  return renderToString(
+    <SyncContext.Provider value={sync}>
+      <TwoStep account={account} initial={initial} keys={keys} />
+    </SyncContext.Provider>
+  );
+}
+
+const KEY = { id: "k1", label: "Blue key", createdAt: "2026-12-01T00:00:00Z" };
+
+describe("two-step sign-in", () => {
+  test("off: a switch to turn it on and a key to add where the server offers keys", () => {
+    const html = render({
+      status: { factors: [], recoveryCodes: 0, required: false },
+      keys: [],
+    });
+    expect(html).toContain("Two-step sign-in");
+    expect(html).toContain('role="switch"');
+    expect(html).not.toMatch(/role="switch"[^>]*checked=""/);
+    expect(html).toContain("Off. Add an app or a key to protect sign-in.");
+    expect(html).toContain(">Add security key<");
+    expect(html).not.toContain("New recovery codes");
+  });
+
+  test("on: the app, each key, and the recovery codes left", () => {
+    const html = render({
+      status: { factors: ["totp", "webauthn", "recovery_code"], recoveryCodes: 8, required: false },
+      keys: [KEY],
+    });
+    expect(html).toMatch(/role="switch"[^>]*checked=""/);
+    expect(html).toContain("Authenticator app");
+    expect(html).toContain('aria-label="Remove authenticator app"');
+    expect(html).toContain("Blue key");
+    expect(html).toContain('aria-label="Remove Blue key"');
+    expect(html).toContain("Never used");
+    expect(html).toContain("8 left");
+  });
+
+  test("a required account cannot turn it off, and no codes saved is flagged", () => {
+    const html = render({
+      status: { factors: ["totp"], recoveryCodes: 0, required: true },
+      keys: null,
+    });
+    expect(html).toContain("On. Required for your account.");
+    expect(html).toMatch(/role="switch"[^>]*disabled=""/);
+    expect(html).toContain("None saved.");
+    expect(html).not.toContain(">Add security key<");
+  });
+
+  test("without WebAuthn here (the Tauri apps) keys cannot be added but are listed", () => {
+    const html = render(
+      { status: { factors: ["webauthn"], recoveryCodes: 2, required: false }, keys: [KEY] },
+      false
+    );
+    expect(html).not.toContain(">Add security key<");
+    expect(html).toContain("Blue key");
+    expect(html).toContain("Add authenticator app");
+  });
+
+  test("a server with two-step sign-in off shows nothing", () => {
+    const html = renderToString(
+      <SyncContext.Provider value={sync}>
+        <TwoStep account={account} />
+      </SyncContext.Provider>
+    );
+    expect(html).toBe("");
+  });
+
+  test("adding an app shows the QR code drawn here and the setup key as text", () => {
+    const setup = {
+      secret: "JBSWY3DPEHPK3PXP",
+      uri: "otpauth://totp/Taskies:jane?secret=JBSWY3DPEHPK3PXP",
+    };
+    const html = renderToString(
+      <AppDialog
+        open
+        setup={setup}
+        rows={qrCode(setup.uri)}
+        onCode={async () => undefined}
+        onClose={() => undefined}
+      />
+    );
+    expect(html).toContain('aria-label="QR code for the authenticator app"');
+    expect(html).toMatch(/<path d="M\d/);
+    expect(html).toContain("JBSW Y3DP EHPK 3PXP");
+    expect(html).toContain('autoComplete="one-time-code"');
+    expect(html).not.toContain("http");
+  });
+
+  test("recovery codes are shown once with copy, download and a warning", () => {
+    const html = renderToString(
+      <CodesDialog
+        open
+        account={account}
+        codes={["ABCDE-FGHJK", "KLMNP-QRSTV"]}
+        onClose={() => undefined}
+      />
+    );
+    expect(html).toContain("ABCDE-FGHJK");
+    expect(html).toContain("KLMNP-QRSTV");
+    expect(html).toContain("Shown only now.");
+    expect(html).toContain("Copy");
+    expect(html).toContain("Download as a file");
+  });
+
+  test("a change asks for a code or a key, and once more after a step-up", () => {
+    const first = renderToString(
+      <ProofDialog
+        open
+        again={false}
+        code
+        recovery
+        onKey={async () => ({ code: "unused" })}
+        onProof={() => undefined}
+        onCancel={() => undefined}
+      />
+    );
+    expect(first).toContain("Confirm it&#x27;s you");
+    expect(first).toContain("Use a security key");
+    expect(first).toContain("Use a recovery code");
+    const again = renderToString(
+      <ProofDialog
+        open
+        again
+        code
+        recovery={false}
+        onProof={() => undefined}
+        onCancel={() => undefined}
+      />
+    );
+    expect(again).toContain("Confirm once more");
+    expect(again).toContain("next code");
+    expect(again).not.toContain("Use a security key");
+  });
+});
