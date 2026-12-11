@@ -86,7 +86,7 @@ Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Con
 | `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email` (for example `password,oidc,email`). The web app shows the ones `GET /api/auth/setup` reports |
 | `AUTH_OPAQUE_SETUP` | required while `password` is in `AUTH_METHODS` | The OPAQUE server setup of password sign-in (128 bytes, base64url; see [Passwords](#passwords)). Without it the API does not start. A long-lived secret: the same on every instance, from the secret store, and backed up |
 | `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment token from an administrator (an invited or reset account) stays valid, 1 to 720 hours |
-| `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (an administrator approves each) or `open`. The local sample sets `open` |
+| `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (an administrator approves each, see [Signup Approval](#signup-approval)) or `open`. The local sample sets `open` |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup (`rsauth.setup.token-issued`) | Token that makes the first account the administrator (16 or more characters). Set it when several instances run |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime |
@@ -100,9 +100,9 @@ Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Con
 
 The API checks the `auth` schema at startup, so it needs a reachable, migrated database (`make migrate` runs rsauth's migrations before Taskies' own).
 
-Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc`, and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/opaque/register/start` and `/finish`, `POST /api/auth/opaque/login/start` and `/finish`, `POST /api/auth/opaque/enroll/start` and `/finish`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`), each only while its method is on.
+Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc`, and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/opaque/register/start` and `/finish`, `POST /api/auth/opaque/login/start` and `/finish`, `POST /api/auth/opaque/enroll/start` and `/finish`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`, `POST /api/auth/password/forgot` and `/reset`, `POST /api/auth/signup/review` and `/decide`), each only while its method or feature is on.
 
-New OpenID Connect and email accounts wait for an administrator's approval by default (`pending`): they can sign in, and the web app keeps their session, but sync answers `403` until an administrator approves them (`POST /api/admin/users/{id}/approve`). On a first run without passwords, the web app asks for the setup token and, after the person signs in with the provider or an email code, calls `POST /api/auth/oidc/setup` or `/api/auth/email/setup`, which makes that account the approved administrator.
+New OpenID Connect and email accounts wait for an administrator's approval by default (`pending`): they can sign in, and the web app keeps their session, but sync answers `403` until an administrator approves them, from the mailed link ([Signup Approval](#signup-approval)) or `POST /api/admin/users/{id}/approve`. On a first run without passwords, the web app asks for the setup token and, after the person signs in with the provider or an email code, calls `POST /api/auth/oidc/setup` or `/api/auth/email/setup`, which makes that account the approved administrator.
 
 ### Passwords
 
@@ -166,24 +166,47 @@ Add `email` to `AUTH_METHODS` and configure a mailer ([Mail](#mail)); without on
 | `AUTH_EMAIL_LINK_URL` | required | The web app's link page: `https://<web app>/auth/email` (`http://localhost:4000/auth/email` in development). rsauth appends `#token=...` as a fragment, which never reaches a server |
 | `AUTH_EMAIL_SECRET` | required | Server secret that keys the HMAC-SHA256 hashes codes and link tokens are stored as, so a copy of the database alone does not reveal them. At least 32 bytes of random text (`openssl rand -base64 32`), the same on every instance, from the secret store. Weak values (short, repetitive, placeholder words) stop the API at startup |
 | `AUTH_EMAIL_SECRET_PREVIOUS` | empty | The secret before a rotation: mail sent under it still works. To rotate, move the old value here, set a new `AUTH_EMAIL_SECRET` everywhere, and remove this after `AUTH_EMAIL_TTL_MINUTES` |
-| `AUTH_EMAIL_PRODUCT_NAME` | empty | Named in the mails, for example `Taskies` |
+| `AUTH_PRODUCT_NAME` | empty | Named in every mail (sign-in, recovery, signup), for example `Taskies` |
+| `AUTH_PASSWORD_RECOVERY_URL` | empty | Turns on "Forgot password" while `password` is on too: the web app's recovery page, `https://<web app>/auth/recover` ([Password Recovery](#password-recovery)) |
 | `AUTH_EMAIL_NEW_ACCOUNTS` | `off` | `off`: only addresses that an account confirmed get mail; `pending`: a first sign-in creates an account that waits for approval; `open`: an active account |
 | `AUTH_EMAIL_TTL_MINUTES` | `15` | How long a code and its link work (1 to 60) |
 | `AUTH_EMAIL_PER_HOUR` | `5` | Mails per address per hour |
 | `AUTH_EMAIL_IP_PER_HOUR` | `30` | Requests for a mail per client IP per hour |
 | `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be to change the account's email address or to set up its key vault (turning end-to-end encryption on) (1 to 1440); older sessions get `REAUTH_REQUIRED` and must sign in again |
 
+### Password Recovery
+
+With `password` and `email` on and `AUTH_PASSWORD_RECOVERY_URL` set, the sign-in form offers "Forgot password?". The server mails a code and a link to the account's confirmed address (addresses are confirmed by email sign-in or an address change; others get no mail, and the answer is the same for every address). The code is typed in the tab that asked; the link opens the web app's `/auth/recover` page in the browser that asked, which redeems it only when the new password is submitted. Redeeming signs the account out everywhere and returns a one-time enrollment, with which the device registers the new password over OPAQUE (`/api/auth/opaque/enroll/start` and `/finish`): the server never sees it, and the old password works until then. A reset does not unlock end-to-end encryption: that needs the passphrase, a security key, or the recovery key ([e2ee.md](./e2ee.md)).
+
+### Signup Approval
+
+Accounts that wait for approval (password sign-ups with `AUTH_REGISTRATION=pending`, and new OpenID Connect or email accounts with `pending`) ask the administrators themselves: right after the sign-up the web app shows a form for an address to tell the answer to and a note, which posts to `POST /api/auth/signup`. The administrators get a mail with Approve and Reject links to the web app's `/auth/signup` page, which shows the request and decides only when the button is pressed, signed in as an administrator of that server in the app's settings. The person gets a mail with the decision; rejected accounts are deleted.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AUTH_SIGNUP_LINK_URL` | empty | Turns signup requests on: the web app's decision page, `https://<web app>/auth/signup`. Needs a mailer |
+| `AUTH_SIGNUP_NOTIFY` | the administrators | Addresses that get the requests, comma-separated, instead of every active administrator with a confirmed address |
+| `AUTH_SIGNUP_TTL_DAYS` | `7` | How long the links work |
+| `AUTH_SIGNUP_TOKEN_ONLY` | `false` | Let the link decide without a signed-in administrator (whoever reads the administrator's mail can then let people in) |
+| `AUTH_SIGNUP_PER_HOUR` / `AUTH_SIGNUP_IP_PER_HOUR` | `20` / `3` | Request mails per hour in all; requests per client IP per hour |
+
+With Authelia as the only identity provider, new people have no Authelia user to sign in with, since Authelia has no self-registration. Turn on `email` next to `oidc` with `AUTH_EMAIL_NEW_ACCOUNTS=pending`: existing Authelia users keep signing in through Authelia, and new people sign in with an email code, ask for approval, and are let in from the mail (rsauth ADR-014).
+
 ### Mail
 
-The API sends email sign-in's mail itself (crate `lettre`, over rustls on aws-lc-rs, which prefers the hybrid post-quantum key exchange X25519MLKEM768; [privacy.md](./privacy.md#transport-security)):
+rsauth's built-in SMTP mailer (its `smtp` feature, rsauth ADR-013: lettre over rustls on aws-lc-rs, which prefers the hybrid post-quantum key exchange X25519MLKEM768; [privacy.md](./privacy.md#transport-security)) sends email sign-in codes, recovery links, and signup mail. Without `AUTH_SMTP_URL` or `AUTH_SMTP_LOG` there is no mailer, and the API refuses to start with `email`, recovery, or signup requests on.
 
-| Variable | Required | Default | Description |
-| --- | --- | --- | --- |
-| `SMTP_URL` | With `email` outside `local` | none | The SMTP server, credentials in the URL: `smtps://user:password@mail.example.com` (TLS, port 465) or `smtp://user:password@mail.example.com:587?tls=required` (STARTTLS). Other `smtp://` URLs only in `local` (a catcher such as Mailpit, `smtp://localhost:1025`). Inject it from your secret store; it is never logged |
-| `SMTP_FROM` | With `SMTP_URL` | none | The sender, `Taskies <taskies@example.com>` |
-| `SMTP_LOG_MESSAGES` | No | `false` | `local` without `SMTP_URL` only: also log each mail's code and link (`api.mail.logged-local-only`). Refused anywhere else |
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AUTH_SMTP_URL` | none | The SMTP server, credentials in the URL: `smtps://user:password@mail.example.com` (TLS, port 465) or `smtp://user:password@mail.example.com:587?tls=required` (STARTTLS). Percent-encode reserved characters of the user and password. Inject it from your secret store; it is never logged |
+| `AUTH_SMTP_FROM` | required with a mailer | The sender, `Taskies <taskies@example.com>` |
+| `AUTH_SMTP_REPLY_TO` | none | The reply address |
+| `AUTH_SMTP_TIMEOUT_SECONDS` | `10` | Connect and command timeout, 1 to 120 |
+| `AUTH_SMTP_CHECK` | `false` | Connect once at startup, so a wrong host or password stops the API |
+| `AUTH_SMTP_ALLOW_PLAIN` | `false` | `local` only: accept a URL without TLS, for a mail catcher. Refused anywhere else |
+| `AUTH_SMTP_LOG` | `false` | `local` only: log the recipient and subject of each mail instead of sending it, never its code or link (so nobody can sign in with it). Refused anywhere else |
 
-In `local` without `SMTP_URL` nothing is sent: the API logs `api.mail.disabled` at startup and `api.mail.not-sent` with the masked address for each mail, never a code or link unless `SMTP_LOG_MESSAGES=true`. Outside `local` without `SMTP_URL` there is no mailer, so `email` cannot be enabled. A failed delivery is logged as `rsauth.email.delivery-failed`; the person sees the same answer either way.
+Locally, `docker compose` (`make dev`) runs [Mailpit](https://mailpit.axllent.org), and the sample sends to it (`AUTH_SMTP_URL=smtp://localhost:1025`): read the codes and links at <http://localhost:8025>. A failed delivery is logged as `rsauth.mail.send.failed` with the masked address; the person sees the same answer either way.
 
 ## Web (`apps/web/.env.local`)
 
