@@ -177,8 +177,8 @@ pub async fn passkey_app(passkey: bool) -> Router {
     app_on(config(), auth)
 }
 
-/// The app on rsauth's in-memory storage with the real OPAQUE server and a fresh setup, for tests
-/// that run rsauth's Rust client of the suite the web app binds.
+/// The app on rsauth's in-memory storage with the real OPAQUE server, a fresh setup, and the
+/// key vault, for tests that run rsauth's Rust clients (OPAQUE and the vault) the web app binds.
 pub async fn opaque_app() -> Router {
     let settings = AuthConfig::builder()
         .setup_token(SETUP)
@@ -189,6 +189,8 @@ pub async fn opaque_app() -> Router {
         .expect("valid auth config");
     let mut ports = Fakes::new().ports();
     ports.opaque = Some(Arc::new(Server::new()));
+    // The vault's proof verifier as real clients compute it (SHA-256), for vault changes.
+    ports.digest = Some(Arc::new(rsauth::ports::ShaDigest));
     let auth = RsAuth::builder()
         .ports(ports)
         .config(settings)

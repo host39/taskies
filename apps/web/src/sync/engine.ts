@@ -23,16 +23,20 @@ import {
   keyringOff,
   loadCrypto,
   type NewVault,
+  passwordSlot,
   readCreated,
   securityKeyOptions,
   type Unlocked,
   unlockOptions,
   unlockPassphrase,
+  unlockPassword,
   unlockRecovery,
   unlockSecurityKey,
+  type VaultChange,
   type VaultEdit,
   type VaultHeader,
   type VaultKeys,
+  wrapPassword,
 } from "@taskies/wasm/crypto";
 import { log } from "@web/logging";
 import {
@@ -120,6 +124,22 @@ export type Encryption = { enabled: boolean; unlocked: boolean };
 /** Encryption made but not turned on yet: the vault to create, its key, and the recovery key. */
 export type Prepared = { vault: NewVault; keys: VaultKeys; recovery: string };
 
+/**
+ * What a sign-in's export key did with the vault's password slot (`docs/e2ee.md`, "Password
+ * Slot"): unlocked this device, found the slot stale (the password changed or was reset since it
+ * was made), or nothing (no vault, no password slot, or already unlocked).
+ */
+export type PasswordUnlock = "unlocked" | "stale" | "none";
+
+/** What a new password did with the vault's password slot: wrapped again, stale, or nothing. */
+export type PasswordRewrap = "rewrapped" | "stale" | "none";
+
+/** Why the password slot does not unlock, and what to do. */
+export const STALE_PASSWORD =
+  "Your sign-in password no longer unlocks encryption: it was changed or reset since you set that up. Unlock another way, then replace the password unlock in Settings, Accounts.";
+/** The vault refuses a slot set of password slots only (rsauth ADR-016). */
+export const ONLY_PASSWORD =
+  "Your password cannot be the only way to unlock: a password reset would make it stop working, and nobody could decrypt your data. Keep a passphrase, recovery key, or security key next to it.";
 const REAUTH = "Sign in to this account again to turn on encryption.";
 const CONFLICT = "Another device changed this account's encryption keys. Try again.";
 const LAST_SLOT = "The last way to unlock cannot be removed.";
@@ -186,6 +206,11 @@ export class Sync {
   private readonly meta: Map<string, number>;
   /** The last key vault header read per account (`docs/e2ee.md`, "Key Vault"). */
   private readonly headers = new Map<string, VaultHeader>();
+  /**
+   * Accounts whose password slot failed to open with a current export key (stale), with the salt
+   * of that slot: a slot another device replaced has a new salt, so the mark no longer applies.
+   */
+  private readonly stale = new Map<string, string>();
   /** The run in flight per account. */
   private readonly runs = new Map<string, Promise<void>>();
   private readonly again = new Set<string>();
@@ -741,6 +766,7 @@ export class Sync {
     this.secrets.delete(id);
     this.secrets.delete(keyId(id));
     this.headers.delete(id);
+    this.stale.delete(id);
     const { [id]: _, ...status } = this.state.status;
     this.set({ accounts: this.state.accounts.filter((account) => account.id !== id), status });
   }
@@ -796,6 +822,16 @@ export class Sync {
    */
   vault(id: string): VaultHeader | undefined {
     return this.headers.get(id);
+  }
+
+  /**
+   * Whether the account's password slot no longer opens with its sign-in password: the server
+   * says so (`stale`), or a sign-in's export key failed to open it here.
+   */
+  passwordStale(id: string): boolean {
+    const header = this.headers.get(id);
+    const slot = header && passwordSlot(header);
+    return slot !== undefined && (slot.stale === true || this.stale.get(id) === (slot.salt ?? ""));
   }
 
   /** Keeps a vault header for the settings page; `null` or `undefined` forgets it. */
@@ -872,8 +908,16 @@ export class Sync {
     keys: DataKey,
     edit: VaultEdit
   ): Promise<{ header: VaultHeader; recovery?: string }> {
+    return this.sendChange(account, keys, changeVault(header, keys, edit, seenEpoch(account)));
+  }
+
+  /** Sends a change made with `keys`, as `changeKeys` does. */
+  private async sendChange(
+    account: Account,
+    keys: DataKey,
+    edited: { change: VaultChange; header: VaultHeader; recovery?: string }
+  ): Promise<{ header: VaultHeader; recovery?: string }> {
     const { client, input } = this.vaultClient(account);
-    const edited = changeVault(header, keys, edit, seenEpoch(account));
     let stored: VaultHeader;
     try {
       stored = await client.change(input, edited.change);
@@ -1160,15 +1204,131 @@ export class Sync {
     return result.recovery;
   }
 
-  /** Removes a way to unlock (a slot) from the vault; the last one stays. */
+  /**
+   * Removes a way to unlock (a slot) from the vault; the last one stays, and so does the last one
+   * next to a password slot, which may never be alone.
+   */
   async removeSlot(id: string, slot: string): Promise<void> {
     await this.idle(id);
     const { account, state, key } = this.unlocked(id);
     await loadCrypto();
     const header = await this.ownVault(account);
-    if (header.slots.length <= 1) throw new Error(LAST_SLOT);
+    const rest = header.slots.filter((other) => other.id !== slot);
+    if (rest.length === 0) throw new Error(LAST_SLOT);
+    if (rest.every((other) => other.kind === "password")) throw new Error(ONLY_PASSWORD);
     const result = await this.changeKeys(account, header, key, { remove: [slot] });
+    if (!passwordSlot(result.header)) this.stale.delete(id);
     await this.saveKeys(account, this.changed(state, result.header), undefined);
+  }
+
+  // The sign-in password as a way to unlock (`docs/e2ee.md`, "Password Slot", rsauth ADR-016).
+  // Each method takes the export key of an OPAQUE finish that just ran on this device and zeroes
+  // it before returning, whatever happens.
+
+  /**
+   * Unlocks with the export key of the sign-in that just finished, without a prompt, when the
+   * vault has a password slot the server does not mark stale; then syncs. A slot that does not
+   * open with it is stale, and the unlock screen says so.
+   */
+  async unlockPassword(id: string, exportKey: Uint8Array): Promise<PasswordUnlock> {
+    try {
+      const account = this.account(id);
+      if (account?.kind !== "taskies") return "none";
+      if (usableKey(account.state, this.key(id))) return "none";
+      await this.idle(id);
+      await loadCrypto();
+      const header = await this.readVault(this.taskies(id));
+      const slot = header && passwordSlot(header);
+      if (!header || !slot) return "none";
+      if (slot.stale) return "stale";
+      const current = this.taskies(id);
+      let opened: Unlocked;
+      try {
+        opened = unlockPassword(header, exportKey, seenEpoch(current));
+      } catch (error) {
+        if (!isVaultError(error, "StalePassword")) throw error;
+        this.stale.set(id, slot.salt ?? "");
+        this.set({});
+        return "stale";
+      }
+      this.stale.delete(id);
+      await this.markUsed(current, opened.slot);
+      await this.saveKeys(current, this.changed(readState(current.state), header), opened.keys);
+      return "unlocked";
+    } finally {
+      exportKey.fill(0);
+    }
+  }
+
+  /**
+   * Adds the sign-in password as a way to unlock, or replaces the password slot (a stale one, or
+   * after a password change), with the export key of the current password. Needs an unlocked
+   * device, and another way to unlock next to it.
+   */
+  async addPassword(id: string, exportKey: Uint8Array): Promise<void> {
+    try {
+      await this.idle(id);
+      const { account, state, key } = this.unlocked(id);
+      await loadCrypto();
+      const header = await this.ownVault(account);
+      const result = await this.wrapped(account, header, key, exportKey);
+      await this.saveKeys(account, this.changed(state, result.header), undefined);
+    } finally {
+      exportKey.fill(0);
+    }
+  }
+
+  /**
+   * Wraps the password slot again right after a password change, with the new password's export
+   * key, so the new password unlocks. Without a password slot nothing changes; on a locked
+   * device the slot turns stale, to be replaced after unlocking another way.
+   */
+  async rewrapPassword(id: string, exportKey: Uint8Array): Promise<PasswordRewrap> {
+    try {
+      const account = this.account(id);
+      if (account?.kind !== "taskies" || !encrypted(account.state)) return "none";
+      await this.idle(id);
+      await loadCrypto();
+      const current = this.taskies(id);
+      const header = await this.readVault(current);
+      if (!header || !passwordSlot(header)) return "none";
+      const key = usableKey(current.state, this.key(id));
+      if (!key) {
+        this.stale.set(id, passwordSlot(header)?.salt ?? "");
+        this.set({});
+        return "stale";
+      }
+      const result = await this.wrapped(current, header, key, exportKey);
+      await this.saveKeys(
+        current,
+        this.changed(readState(current.state), result.header),
+        undefined
+      );
+      return "rewrapped";
+    } finally {
+      exportKey.fill(0);
+    }
+  }
+
+  /** Sends the vault change that wraps the key under the password slot of `exportKey`. */
+  private async wrapped(
+    account: Account,
+    header: VaultHeader,
+    key: DataKey,
+    exportKey: Uint8Array
+  ): Promise<{ header: VaultHeader }> {
+    let edited: ReturnType<typeof wrapPassword>;
+    try {
+      edited = wrapPassword(header, key, exportKey, seenEpoch(account));
+    } catch (error) {
+      if (isVaultError(error, "OnlyPassword")) {
+        throw new Error(ONLY_PASSWORD);
+      }
+      throw error;
+    }
+    const result = await this.sendChange(account, key, edited);
+    this.stale.delete(account.id);
+    return result;
   }
 
   private replaceAccount(account: Account): void {

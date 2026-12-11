@@ -4,13 +4,16 @@
 // ID token exchange; the browser flow is in `@web/sync/oidc`) and email codes and links, each
 // password or email sign-in with rsauth's second step where the account has two-factor
 // authentication; the request a pending account sends to the administrators and their decision
-// (rsauth ADR-014); password recovery by email (ADR-013). The schemas mirror the parts of
+// (rsauth ADR-014); password recovery by email (ADR-013); and password changes. Every OPAQUE finish
+// also gives the export key (rsauth ADR-016) that unlocks the vault's password slot: it is
+// returned to the caller, held in memory only, and zeroed once used. The schemas mirror the parts of
 // `@rsauth/contracts` (rsauth `docs/integration.md`, section 10) the app reads; the package
 // itself is not a dependency yet, so these are kept to what is used and lenient about fields a
 // newer server may add.
 
 import { apiRoutes, errorResponseSchema, REQUEST_ID_HEADER } from "@taskies/contracts";
-import { isOpaqueError } from "@taskies/wasm/crypto";
+import { isOpaqueError, type OpaqueFinished } from "@taskies/wasm/crypto";
+import { log } from "@web/logging";
 import { type OpaqueFlow, opaqueFlow } from "@web/sync/opaque/flow";
 import type { OpaqueKind } from "@web/sync/opaque/protocol";
 import type { Fetch } from "@web/sync/types";
@@ -21,7 +24,7 @@ const userSchema = z.object({
   username: z.string(),
   displayName: z.string(),
   /** The account waits for an administrator's approval (any method, `AUTH_REGISTRATION=pending`). */
-  pending: z.boolean().default(false),
+  pending: z.boolean(),
 });
 
 /** The OpenID Connect provider a server signs in with (`AUTH_OIDC_*`). */
@@ -86,7 +89,7 @@ const setupSchema = z.object({
     needsSetup: z.boolean(),
     /** Who may create a password account: nobody, anyone pending approval, or anyone. */
     registration: z.enum(["off", "pending", "open"]).catch("off"),
-    methods: z.array(z.string()).default(["password"]),
+    methods: z.array(z.string()),
     oidc: providerSchema.optional(),
     /** "Forgot password" works: the server mails a code and a link. */
     passwordRecovery: z.boolean().default(false),
@@ -109,6 +112,18 @@ const registerStartSchema = z.object({
 const enrollmentSchema = z.object({
   data: z.object({ enrollment: z.string().min(1), expiresAt: z.string(), user: userSchema }),
 });
+
+/** The answer to the OPAQUE password change start: one login and one registration response. */
+const changeStartSchema = z.object({
+  data: z.object({
+    change: z.string().min(1),
+    credentialResponse: z.string().min(1),
+    registrationResponse: z.string().min(1),
+  }),
+});
+
+/** The signed-in account (`GET /auth/me`). */
+const meSchema = z.object({ data: userSchema });
 
 /** The answer to the OPAQUE enrollment start. */
 const enrollStartSchema = z.object({
@@ -156,6 +171,11 @@ export type Assertion = {
   authenticatorAttachment?: string;
   clientExtensionResults: Record<string, never>;
 };
+/**
+ * A password sign-in or sign-up, with the export key of its OPAQUE finish (rsauth ADR-016), which
+ * unlocks the vault's password slot. Keep the export key in memory, and zero it once used.
+ */
+export type Signed<T> = { outcome: T; exportKey: Uint8Array };
 export type Provider = z.output<typeof providerSchema>;
 export type Review = z.output<typeof reviewSchema>["data"];
 export type Decision = z.output<typeof decisionSchema>["data"];
@@ -291,8 +311,8 @@ async function first<T>(flow: OpaqueFlow, send: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The client's second message for the server's answer. */
-async function second(flow: OpaqueFlow, response: string): Promise<string> {
+/** The client's second message for the server's answer, and the operation's export key. */
+async function second(flow: OpaqueFlow, response: string): Promise<OpaqueFinished> {
   try {
     return await flow.finish(response);
   } catch (caught) {
@@ -300,71 +320,147 @@ async function second(flow: OpaqueFlow, response: string): Promise<string> {
   }
 }
 
+/** Sends a finish; the export key is zeroed when the server refuses it. */
+async function finished<T>(exportKey: Uint8Array, send: () => Promise<T>): Promise<T> {
+  try {
+    return await send();
+  } catch (caught) {
+    exportKey.fill(0);
+    throw caught;
+  }
+}
+
 /**
  * Signs in with a password over OPAQUE: two round trips, and the password stays on the device. A
  * wrong password (or an unknown user) fails on the device after the first; the server counts the
  * start as a failed attempt either way. An account with two-factor authentication answers with
- * the second step instead of a session.
+ * the second step instead of a session. The export key comes back with either.
  */
 export async function signIn(
   url: string,
   credentials: { username: string; password: string },
   fetcher?: Fetch
-): Promise<SignIn | MfaStep> {
+): Promise<Signed<SignIn | MfaStep>> {
   const flow = await opaque("login", credentials.password);
   const body = { username: credentials.username, credentialRequest: flow.request };
   const started = await first(flow, async () => {
     const options = { method: "POST", body, fetcher };
     return (await call(loginStartSchema, url, apiRoutes.opaqueLoginStart, options)).data;
   });
-  const finish = {
-    login: started.login,
-    credentialFinalization: await second(flow, started.credentialResponse),
-  };
-  try {
-    return (
-      await call(outcomeSchema, url, apiRoutes.opaqueLoginFinish, {
-        method: "POST",
-        body: finish,
-        fetcher,
-      })
-    ).data;
-  } catch (caught) {
-    if (caught instanceof AuthError && caught.status === 401) {
-      throw new AuthError(WRONG, 401, caught.code);
+  const { message, exportKey } = await second(flow, started.credentialResponse);
+  const finish = { login: started.login, credentialFinalization: message };
+  const outcome = await finished(exportKey, async () => {
+    try {
+      const options = { method: "POST", body: finish, fetcher };
+      return (await call(outcomeSchema, url, apiRoutes.opaqueLoginFinish, options)).data;
+    } catch (caught) {
+      if (caught instanceof AuthError && caught.status === 401) {
+        throw new AuthError(WRONG, 401, caught.code);
+      }
+      throw caught;
     }
-    throw caught;
-  }
+  });
+  return { outcome, exportKey };
 }
 
 /**
  * Creates an account over OPAQUE (the first one with the server's setup token) and signs in. The
- * server never sees the password, so the client checks its length (12 to 256 bytes).
+ * server never sees the password, so the client checks its length (12 to 256 bytes). The new
+ * password's export key comes back with the session.
  */
 export async function register(
   url: string,
   input: { username: string; password: string; displayName: string; setupToken?: string },
   fetcher?: Fetch
-): Promise<SignIn> {
+): Promise<Signed<SignIn>> {
   const flow = await opaque("registration", input.password);
   const body = { username: input.username, registrationRequest: flow.request };
   const started = await first(flow, async () => {
     const options = { method: "POST", body, fetcher };
     return (await call(registerStartSchema, url, apiRoutes.opaqueRegisterStart, options)).data;
   });
+  const { message, exportKey } = await second(flow, started.registrationResponse);
   const finish = {
     registration: started.registration,
     displayName: input.displayName,
     setupToken: input.setupToken?.trim() || undefined,
-    registrationRecord: await second(flow, started.registrationResponse),
+    registrationRecord: message,
   };
-  return (
-    await call(signInSchema, url, apiRoutes.opaqueRegisterFinish, {
-      method: "POST",
-      body: finish,
-      fetcher,
+  const outcome = await finished(exportKey, async () => {
+    const options = { method: "POST", body: finish, fetcher };
+    return (await call(signInSchema, url, apiRoutes.opaqueRegisterFinish, options)).data;
+  });
+  return { outcome, exportKey };
+}
+
+/**
+ * Changes the signed-in account's password over OPAQUE (`POST /auth/opaque/password/start` and
+ * `/finish`): a sign-in with the current password and a registration of the new one, in one round
+ * trip, so neither leaves the device. Signs out the account's other sessions. Returns the new
+ * password's export key, to wrap the vault's password slot again right away (rsauth ADR-016);
+ * the current password's is zeroed. A wrong current password fails on the device.
+ */
+export async function changePassword(
+  url: string,
+  token: string,
+  passwords: { current: string; next: string },
+  fetcher?: Fetch
+): Promise<Uint8Array> {
+  const login = await opaque("login", passwords.current);
+  let registration: OpaqueFlow;
+  try {
+    registration = await opaque("registration", passwords.next);
+  } catch (caught) {
+    login.close();
+    throw caught;
+  }
+  const body = { credentialRequest: login.request, registrationRequest: registration.request };
+  const started = await first(login, () =>
+    first(registration, async () => {
+      const options = { method: "POST", body, token, fetcher };
+      return (await call(changeStartSchema, url, apiRoutes.opaquePasswordStart, options)).data;
     })
-  ).data;
+  );
+  let proof: OpaqueFinished;
+  try {
+    proof = await login.finish(started.credentialResponse);
+  } catch (caught) {
+    registration.close();
+    if (isOpaqueError(caught, "WrongPassword")) {
+      throw new AuthError("The current password is wrong.", 400, "VALIDATION_ERROR", "current");
+    }
+    throw opaqueFailure(caught);
+  }
+  // Only the new password's export key is of use.
+  proof.exportKey.fill(0);
+  const record = await second(registration, started.registrationResponse);
+  const finish = {
+    change: started.change,
+    credentialFinalization: proof.message,
+    registrationRecord: record.message,
+  };
+  await finished(record.exportKey, async () => {
+    const options = { method: "POST", body: finish, token, fetcher };
+    await call(z.unknown(), url, apiRoutes.opaquePasswordFinish, options);
+  });
+  return record.exportKey;
+}
+
+/**
+ * The export key of the account's current password, for a password slot: signs in once more over
+ * OPAQUE with `password` (the account's username from `GET /auth/me`) and signs that session out
+ * again; a second step it asks for is left to expire. A wrong password throws like a sign-in.
+ */
+export async function passwordKey(
+  url: string,
+  token: string,
+  password: string,
+  fetcher?: Fetch
+): Promise<Uint8Array> {
+  const { username } = (await call(meSchema, url, apiRoutes.me, { token, fetcher })).data;
+  const { outcome, exportKey } = await signIn(url, { username, password }, fetcher);
+  if (!isStep(outcome)) await signOut(url, outcome.token, fetcher);
+  return exportKey;
 }
 
 /** Exchanges an ID token from the server's OpenID Connect provider for a session, once. */
@@ -549,7 +645,8 @@ export async function resetPassword(
 /**
  * Sets the password of an enrollment (a recovery, or an administrator's invitation) over OPAQUE:
  * the password stays on the device, which checks its length. Returns the account's username to
- * sign in with.
+ * sign in with. The export key is zeroed at once: this device may not hold the vault's key, and
+ * the next sign-in gives the same one (a vault's password slot from before is stale now).
  */
 export async function enroll(
   url: string,
@@ -563,10 +660,9 @@ export async function enroll(
     const options = { method: "POST", body, fetcher };
     return (await call(enrollStartSchema, url, apiRoutes.opaqueEnrollStart, options)).data;
   });
-  const finish = {
-    registration: started.registration,
-    registrationRecord: await second(flow, started.registrationResponse),
-  };
+  const { message, exportKey } = await second(flow, started.registrationResponse);
+  exportKey.fill(0);
+  const finish = { registration: started.registration, registrationRecord: message };
   await call(z.unknown(), url, apiRoutes.opaqueEnrollFinish, {
     method: "POST",
     body: finish,
@@ -575,12 +671,18 @@ export async function enroll(
   return started.username;
 }
 
-/** Revokes the session on the server. A server that cannot be reached is ignored. */
+/**
+ * Revokes the session on the server. A failure is logged (never the token) and tried once more;
+ * after that it is ignored, as the token is dropped on the device either way.
+ */
 export async function signOut(url: string, token: string, fetcher?: Fetch): Promise<void> {
-  try {
-    await call(z.unknown(), url, apiRoutes.logout, { method: "POST", token, fetcher });
-  } catch {
-    // The token is dropped on the device either way.
+  for (const attempt of [1, 2]) {
+    try {
+      await call(z.unknown(), url, apiRoutes.logout, { method: "POST", token, fetcher });
+      return;
+    } catch (error) {
+      log("warn", "web.auth.signout.failed", { attempt, error: String(error) });
+    }
   }
 }
 

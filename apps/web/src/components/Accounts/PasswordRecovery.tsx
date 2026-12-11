@@ -25,6 +25,13 @@ type PasswordRecoveryProps = {
 };
 
 /**
+ * After a reset, a password slot of the account's key vault stays bound to the old password
+ * (rsauth ADR-016), so it no longer unlocks.
+ */
+export const RESET_NOTE =
+  "If your password also unlocked end-to-end encryption, it no longer does: unlock with your passphrase, a recovery key, or a security key, then replace the password unlock in Settings, Accounts.";
+
+/**
  * Forgot password: the address, the code from the mail, then the new password. The mail's link
  * opens the `/auth/recover` page instead, which sets the password in whichever tab opens it.
  */
@@ -113,6 +120,7 @@ export function PasswordRecovery({ url, onBack, initial }: PasswordRecoveryProps
   return (
     <div className="space-y-3" role="status">
       <p className="text-sm">Password changed. Sign in with it.</p>
+      <p className="text-sm text-muted">{RESET_NOTE}</p>
       <div className="pref-actions">
         <button type="button" className="primary-button" onClick={() => onBack(username)}>
           Sign in

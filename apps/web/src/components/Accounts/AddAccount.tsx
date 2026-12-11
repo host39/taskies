@@ -4,6 +4,7 @@ import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { message, useUi } from "@web/components/Shell/ui";
 import { CORS_HELP, calendarProjects, discover, startState } from "@web/sync/caldav";
 import { useSync } from "@web/sync/hooks";
+import { autoUnlock } from "@web/sync/signin";
 import { SyncError } from "@web/sync/types";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
@@ -121,8 +122,13 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           url={url}
           intent={{ kind: "add", name: name.trim() }}
           onCancel={onDone}
-          onToken={async (token) => {
-            await sync?.addAccount(input(), token);
+          onToken={async (token, exportKey) => {
+            try {
+              const account = await sync?.addAccount(input(), token);
+              if (sync && account && exportKey) await autoUnlock(sync, account.id, exportKey);
+            } finally {
+              exportKey?.fill(0);
+            }
             onDone();
           }}
         />

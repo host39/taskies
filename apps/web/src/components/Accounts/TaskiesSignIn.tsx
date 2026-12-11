@@ -29,8 +29,12 @@ type TaskiesSignInProps = {
   url: string;
   /** What the session is for, also after a redirect to the provider or a mailed link. */
   intent: Intent;
-  /** Called with the session token once signed in. */
-  onToken: (token: string) => Promise<void>;
+  /**
+   * Called with the session token once signed in, and after a password sign-in with its export
+   * key, which unlocks encryption without a prompt (`docs/e2ee.md`, "Password Slot"). The callee
+   * zeroes the export key once used.
+   */
+  onToken: (token: string, exportKey?: Uint8Array) => Promise<void>;
   onCancel: () => void;
   /** Sign-in only (an account that was signed out): no sign-up. */
   again?: boolean;
@@ -45,8 +49,14 @@ type Sign = "password" | "email" | "passkey";
 
 type Problem = { message: string; field?: string } | null;
 
-/** A second step under way, and how its session finishes the sign-in. */
-type Second = { step: MfaStep; done: (session: SignIn) => Promise<void> };
+/**
+ * A second step under way, how its session finishes the sign-in, and what to drop when it is
+ * cancelled (a password sign-in's export key).
+ */
+type Second = { step: MfaStep; done: (session: SignIn) => Promise<void>; drop?: () => void };
+
+/** Finishes a sign-in once its second step (if any) is done; `drop` forgets what it holds. */
+type OnStep = (step: MfaStep, done: (session: SignIn) => Promise<void>, drop?: () => void) => void;
 
 /**
  * Sign in to a Taskies server with the methods it offers (`GET /api/auth/setup`): a password,
@@ -75,12 +85,23 @@ export function TaskiesSignIn({
   const [picked, setPicked] = useState<Method | null>(null);
   const [second, setSecond] = useState<Second | null>(null);
 
-  /** Hands the session on, after showing that a new account waits for approval. */
-  const finish = async (session: SignIn, claimed: boolean, method: Sign) => {
+  /**
+   * Hands the session on, after showing that a new account waits for approval. A pending account
+   * cannot use the key vault, so the export key of its password is zeroed then.
+   */
+  const finish = async (
+    session: SignIn,
+    claimed: boolean,
+    method: Sign,
+    exportKey?: Uint8Array
+  ) => {
     const waits = session.user.pending && !claimed;
-    await (waits
-      ? setPending({ token: session.token, method })
-      : run(() => onToken(session.token)));
+    if (waits) {
+      exportKey?.fill(0);
+      setPending({ token: session.token, method });
+      return;
+    }
+    await run(() => onToken(session.token, exportKey));
   };
 
   const { methods, method, form, provider, firstRun, canCreate } = shape(setup, picked, again);
@@ -120,14 +141,16 @@ export function TaskiesSignIn({
           url={url}
           step={second.step}
           onSession={second.done}
-          onCancel={() => setSecond(null)}
+          onCancel={() => {
+            second.drop?.();
+            setSecond(null);
+          }}
         />
       </div>
     );
   }
 
-  const onStep = (step: MfaStep, done: (session: SignIn) => Promise<void>) =>
-    setSecond({ step, done });
+  const onStep: OnStep = (step, done, drop) => setSecond({ step, done, drop });
 
   const setupField = firstRun && (
     <SetupField
@@ -173,7 +196,7 @@ export function TaskiesSignIn({
           initialUsername={returning}
           passkeys={passkeys}
           onForgot={() => setRecovering(true)}
-          onSession={(session) => finish(session, false, "password")}
+          onSession={(session, exportKey) => finish(session, false, "password", exportKey)}
           onStep={onStep}
           onCancel={onCancel}
         />
@@ -378,9 +401,10 @@ function PasswordSignIn({
   /** The browser may offer passkeys in the username field's autofill. */
   passkeys: boolean;
   onForgot: () => void;
-  onSession: (session: SignIn) => Promise<void>;
+  /** The session, with the export key of the password (zeroed by whoever uses it). */
+  onSession: (session: SignIn, exportKey: Uint8Array) => Promise<void>;
   /** The account needs a second step after the password. */
-  onStep: (step: MfaStep, done: (session: SignIn) => Promise<void>) => void;
+  onStep: OnStep;
   onCancel: () => void;
 }) {
   const id = useId();
@@ -405,7 +429,7 @@ function PasswordSignIn({
     setBusy(true);
     setError(null);
     try {
-      const outcome = creating
+      const { outcome, exportKey } = creating
         ? await register(url, {
             username,
             password,
@@ -413,8 +437,13 @@ function PasswordSignIn({
             setupToken,
           })
         : await signIn(url, { username, password });
-      if (isStep(outcome)) onStep(outcome, onSession);
-      else await onSession(outcome);
+      if (isStep(outcome)) {
+        onStep(
+          outcome,
+          (session) => onSession(session, exportKey),
+          () => exportKey.fill(0)
+        );
+      } else await onSession(outcome, exportKey);
     } catch (caught) {
       setError({ message: describe(caught), field: (caught as AuthError).field });
       if (caught instanceof AuthError && caught.wait) setWaitUntil(Date.now() + caught.wait * 1000);

@@ -6,6 +6,7 @@ import {
   AuthError,
   addKey,
   beginTotp,
+  changePassword,
   confirmCode,
   emailVerify,
   expired,
@@ -22,6 +23,7 @@ import {
   removeKey,
   removeTotp,
   signIn,
+  signOut,
   startTotp,
   stepped,
   verifyCode,
@@ -41,7 +43,7 @@ const SESSION = {
   data: {
     token: "session-token",
     expiresAt: "2027-01-01T00:00:00Z",
-    user: { id: "u1", username: "jane", displayName: "Jane" },
+    user: { id: "u1", username: "jane", displayName: "Jane", pending: false },
   },
 };
 
@@ -70,6 +72,20 @@ beforeAll(async () => {
   await loadTestCrypto();
 });
 
+describe("sign-out", () => {
+  test("a failed sign-out is tried once more", async () => {
+    const { calls, fetcher } = server(json({ error: "down" }, 500), json({ data: {} }));
+    await signOut(SERVER, "session-token", fetcher);
+    expect(calls).toHaveLength(2);
+  });
+
+  test("a sign-out that keeps failing is not an error", async () => {
+    const { calls, fetcher } = server(json({ error: "a" }, 500), json({ error: "b" }, 500));
+    await signOut(SERVER, "session-token", fetcher);
+    expect(calls).toHaveLength(2);
+  });
+});
+
 describe("password sign-in", () => {
   test("sign-up sends a registration request and record, never the password", async () => {
     const answer = Buffer.concat([POINT, POINT]).toString("base64url");
@@ -77,12 +93,15 @@ describe("password sign-in", () => {
       json({ data: { registration: "reg-1", registrationResponse: answer, expiresAt: "x" } }),
       json(SESSION, 201)
     );
-    const session = await register(
+    const { outcome: session, exportKey } = await register(
       SERVER,
       { username: "jane", password: PASSWORD, displayName: "Jane", setupToken: " setup " },
       fetcher
     );
     expect(session.token).toBe("session-token");
+    // The new password's export key, for the vault's password slot; never sent anywhere.
+    expect(exportKey).toHaveLength(64);
+    expect(sent(calls)).not.toContain(Buffer.from(exportKey).toString("base64url"));
     expect(calls.map((call) => call.url)).toEqual([
       `${SERVER}/api/auth/opaque/register/start`,
       `${SERVER}/api/auth/opaque/register/finish`,
@@ -131,6 +150,50 @@ describe("password sign-in", () => {
     expect(calls[0]?.url).toBe(`${SERVER}/api/auth/opaque/login/start`);
     expect(Object.keys(calls[0]?.body ?? {}).sort()).toEqual(["credentialRequest", "username"]);
     expect(sent(calls)).not.toContain(PASSWORD);
+  });
+
+  test("a password change sends both requests at once, and a wrong current password stops on the device", async () => {
+    const response = Buffer.alloc(320, 7);
+    POINT.copy(response, 0);
+    POINT.copy(response, 224);
+    const answer = Buffer.concat([POINT, POINT]).toString("base64url");
+    const { calls, fetcher } = server(
+      json({
+        data: {
+          change: "change-1",
+          credentialResponse: response.toString("base64url"),
+          registrationResponse: answer,
+          expiresAt: "x",
+        },
+      })
+    );
+    const error = await changePassword(
+      SERVER,
+      "session-token",
+      { current: PASSWORD, next: "a new and longer password" },
+      fetcher
+    ).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AuthError);
+    expect((error as AuthError).field).toBe("current");
+    expect(calls.map((call) => call.url)).toEqual([`${SERVER}/api/auth/opaque/password/start`]);
+    expect(Object.keys(calls[0]?.body ?? {}).sort()).toEqual([
+      "credentialRequest",
+      "registrationRequest",
+    ]);
+    expect(sent(calls)).not.toContain(PASSWORD);
+    expect(sent(calls)).not.toContain("a new and longer password");
+  });
+
+  test("a short new password fails before the change starts", async () => {
+    const { calls, fetcher } = server();
+    const error = await changePassword(
+      SERVER,
+      "session-token",
+      { current: PASSWORD, next: "short" },
+      fetcher
+    ).catch((caught: unknown) => caught);
+    expect((error as AuthError).field).toBe("password");
+    expect(calls).toHaveLength(0);
   });
 
   test("a refused start shows the server's error", async () => {

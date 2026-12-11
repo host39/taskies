@@ -17,7 +17,7 @@ import {
   type VaultSlot,
 } from "@taskies/wasm/crypto";
 import { MemoryStore } from "@web/store/memory";
-import { keyId, Sync } from "@web/sync/engine";
+import { keyId, ONLY_PASSWORD, Sync } from "@web/sync/engine";
 import { readState, TaskiesAdapter } from "@web/sync/taskies";
 import { type FakeBrowser, FakeKey, fakeBrowser } from "@web/testing/authenticator";
 import { loadTestCrypto, loadTestDomain } from "@web/testing/domain";
@@ -851,6 +851,162 @@ describe("security keys", () => {
     await expect(phone.sync.unlockKey(phone.id)).rejects.toThrow(
       "That key is not set up for this account here."
     );
+  });
+});
+
+// The sign-in password as a way to unlock (rsauth ADR-016): any 64 bytes stand in for the export
+// key an OPAQUE sign-in or new password gives the device.
+describe("password slot", () => {
+  const exportKey = (fill: number) => new Uint8Array(64).fill(fill);
+  const zeroed = (key: Uint8Array) => key.every((byte) => byte === 0);
+  const encoded = (fill: number) => Buffer.from(exportKey(fill)).toString("base64url");
+  const passwordSlot = (server: Server) =>
+    server.vault?.slots.find((slot) => slot.kind === "password");
+
+  /** A laptop with encryption on and its password as a way to unlock. */
+  async function withPassword(server: Server, fill: number): Promise<Device> {
+    const laptop = await device(server);
+    await laptop.workspace.addTask({ title: "Behind the password", projectId: "shared" });
+    await enable(laptop);
+    const key = exportKey(fill);
+    await laptop.sync.addPassword(laptop.id, key);
+    expect(zeroed(key)).toBe(true);
+    return laptop;
+  }
+
+  test("a sign-in's export key unlocks a new device without a prompt", async () => {
+    const server = new Server();
+    await withPassword(server, 5);
+    expect(passwordSlot(server)).toMatchObject({ kind: "password", label: "Password" });
+
+    const phone = await device(server);
+    expect(status(phone)).toBe("locked");
+    const key = exportKey(5);
+    expect(await phone.sync.unlockPassword(phone.id, key)).toBe("unlocked");
+    expect(zeroed(key)).toBe(true);
+    expect(status(phone)).toBe("synced");
+    expect(titles(phone)).toContain("Behind the password");
+    expect(passwordSlot(server)?.lastUsedAt).toBeTruthy();
+    // Nothing the device sent holds the export key.
+    expect(server.sent.join("\n")).not.toContain(encoded(5));
+
+    // An unlocked device has nothing to do with it, and still zeroes it.
+    const again = exportKey(5);
+    expect(await phone.sync.unlockPassword(phone.id, again)).toBe("none");
+    expect(zeroed(again)).toBe(true);
+  });
+
+  test("a vault without a password slot leaves the device locked", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    const phone = await device(server);
+    const key = exportKey(5);
+    expect(await phone.sync.unlockPassword(phone.id, key)).toBe("none");
+    expect(zeroed(key)).toBe(true);
+    expect(status(phone)).toBe("locked");
+    expect(laptop.sync.passwordStale(laptop.id)).toBe(false);
+  });
+
+  test("a password change wraps the slot again with the new export key", async () => {
+    const server = new Server();
+    const laptop = await withPassword(server, 5);
+    const before = passwordSlot(server);
+
+    const key = exportKey(6);
+    expect(await laptop.sync.rewrapPassword(laptop.id, key)).toBe("rewrapped");
+    expect(zeroed(key)).toBe(true);
+    const after = passwordSlot(server);
+    expect(after?.id).toBe(before?.id);
+    expect(after?.wrap).not.toBe(before?.wrap);
+    expect(server.vault?.slots).toHaveLength(3);
+
+    // The new password unlocks; the old one's export key finds the slot stale.
+    const phone = await device(server);
+    expect(await phone.sync.unlockPassword(phone.id, exportKey(5))).toBe("stale");
+    expect(phone.sync.passwordStale(phone.id)).toBe(true);
+    expect(status(phone)).toBe("locked");
+    expect(await phone.sync.unlockPassword(phone.id, exportKey(6))).toBe("unlocked");
+    expect(phone.sync.passwordStale(phone.id)).toBe(false);
+    expect(titles(phone)).toContain("Behind the password");
+  });
+
+  test("a new password on a locked device leaves the slot stale; without one nothing changes", async () => {
+    const server = new Server();
+    await withPassword(server, 5);
+    const phone = await device(server);
+    const epoch = server.vault?.epoch;
+    const key = exportKey(6);
+    expect(await phone.sync.rewrapPassword(phone.id, key)).toBe("stale");
+    expect(zeroed(key)).toBe(true);
+    expect(phone.sync.passwordStale(phone.id)).toBe(true);
+    expect(server.vault?.epoch).toBe(epoch);
+
+    const other = new Server();
+    const plain = await device(other);
+    await enable(plain);
+    expect(await plain.sync.rewrapPassword(plain.id, exportKey(6))).toBe("none");
+    expect(other.vault?.slots.some((slot) => slot.kind === "password")).toBe(false);
+  });
+
+  test("a slot the server marks stale is skipped, and replaced after unlocking another way", async () => {
+    const server = new Server();
+    const laptop = await withPassword(server, 5);
+    // A recovery reset or an administrator's enrollment: the server's hint, not sealed.
+    for (const slot of server.vault?.slots ?? []) {
+      if (slot.kind === "password") slot.stale = true;
+    }
+    const phone = await device(server);
+    const key = exportKey(5);
+    expect(await phone.sync.unlockPassword(phone.id, key)).toBe("stale");
+    expect(zeroed(key)).toBe(true);
+    expect(phone.sync.passwordStale(phone.id)).toBe(true);
+    expect(status(phone)).toBe("locked");
+
+    // Unlocked another way, the phone replaces it with the current password's export key.
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    const id = passwordSlot(server)?.id;
+    await phone.sync.addPassword(phone.id, exportKey(7));
+    expect(passwordSlot(server)?.id).toBe(id);
+    expect(passwordSlot(server)?.stale).toBeUndefined();
+    expect(phone.sync.passwordStale(phone.id)).toBe(false);
+
+    const tablet = await device(server);
+    expect(await tablet.sync.unlockPassword(tablet.id, exportKey(7))).toBe("unlocked");
+    expect(laptop.sync.encryption(laptop.id).unlocked).toBe(true);
+  });
+
+  test("a slot another device replaced clears this device's stale mark", async () => {
+    const server = new Server();
+    const laptop = await withPassword(server, 5);
+    await laptop.sync.rewrapPassword(laptop.id, exportKey(6));
+    const phone = await device(server);
+    expect(await phone.sync.unlockPassword(phone.id, exportKey(5))).toBe("stale");
+    expect(phone.sync.passwordStale(phone.id)).toBe(true);
+
+    // The laptop wraps the slot again; the phone's mark was for the old slot.
+    await laptop.sync.rewrapPassword(laptop.id, exportKey(7));
+    await phone.sync.run(phone.id);
+    expect(phone.sync.passwordStale(phone.id)).toBe(false);
+    expect(await phone.sync.unlockPassword(phone.id, exportKey(7))).toBe("unlocked");
+  });
+
+  test("the password is never the only way to unlock", async () => {
+    const server = new Server();
+    const laptop = await withPassword(server, 5);
+    const passphrase = server.vault?.slots.find((slot) => slot.kind === "passphrase")?.id ?? "";
+    await laptop.sync.removeSlot(laptop.id, passphrase);
+    const recovery = server.vault?.slots.find((slot) => slot.kind === "recovery_key")?.id ?? "";
+    const epoch = server.vault?.epoch;
+    await expect(laptop.sync.removeSlot(laptop.id, recovery)).rejects.toThrow(ONLY_PASSWORD);
+    expect(server.vault?.epoch).toBe(epoch);
+    expect(server.vault?.slots.map((slot) => slot.kind).sort()).toEqual([
+      "password",
+      "recovery_key",
+    ]);
+    // The password slot itself can go while another way stays.
+    await laptop.sync.removeSlot(laptop.id, passwordSlot(server)?.id ?? "");
+    expect(server.vault?.slots.map((slot) => slot.kind)).toEqual(["recovery_key"]);
   });
 });
 

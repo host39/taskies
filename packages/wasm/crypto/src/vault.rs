@@ -6,6 +6,11 @@
 //! Security keys and passkeys (rsauth ADR-012) cross as WebAuthn JSON: the options go to the
 //! browser, and its credentials come back with the PRF result as base64url. The PRF output is the
 //! slot's secret: it is read here and never returned, and nothing here sends a credential on.
+//!
+//! The sign-in password unlocks through its own slot (rsauth ADR-016), wrapped under a key from
+//! OPAQUE's export key. The export key comes in as a `Uint8Array` that the call wipes: a mutable
+//! slice is copied back to JavaScript when the call ends, so zeroing it here zeroes the caller's
+//! array and this module's copy alike.
 
 use js_sys::Error;
 use rsauth::vault::encoding::{decode, encode};
@@ -15,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use taskies_crypto::Keyring;
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{fail, read, system, write};
 
@@ -23,6 +28,8 @@ use crate::{fail, read, system, write};
 const PASSPHRASE_LABEL: &str = "Passphrase";
 /// The label of a new recovery key slot.
 const RECOVERY_LABEL: &str = "Recovery key";
+/// The label of a new password slot.
+const PASSWORD_LABEL: &str = "Password";
 
 fn thrown(error: VaultError) -> JsValue {
     let name = match &error {
@@ -35,10 +42,20 @@ fn thrown(error: VaultError) -> JsValue {
         VaultError::MissingSlot => "MissingSlot",
         VaultError::Damaged => "Damaged",
         VaultError::NoPrf => "NoPrf",
+        VaultError::StalePassword => "StalePassword",
         _ => "Invalid",
     };
     let error = Error::new(&error.to_string());
     error.set_name(name);
+    error.into()
+}
+
+/// The vault refuses a slot set of password slots only (rsauth ADR-016). rsauth reports it as a
+/// plain `Invalid` message, so the check is made here, where it gets a name of its own.
+fn only_password() -> JsValue {
+    let error =
+        Error::new("A password slot cannot be the only slot: add a recovery key or another slot.");
+    error.set_name("OnlyPassword");
     error.into()
 }
 
@@ -154,7 +171,7 @@ pub fn unlock_passphrase(
         .find(|slot| slot.kind == SlotKind::Passphrase)
         .map(|slot| slot.id.clone())
         .ok_or_else(|| thrown(VaultError::MissingSlot))?;
-    let keys = rsauth::vault::unlock(&header, &id, &Secret::Passphrase(passphrase), seen, &[])
+    let keys = rsauth::vault::unlock(&header, &id, &Secret::Passphrase(passphrase), seen)
         .map_err(thrown)?;
     opened(&id, &keys)
 }
@@ -171,19 +188,97 @@ pub fn unlock_recovery(value: JsValue, text: &str, seen: Option<f64>) -> Result<
         .iter()
         .filter(|slot| slot.kind == SlotKind::RecoveryKey)
     {
-        match rsauth::vault::unlock(
-            &header,
-            &slot.id,
-            &Secret::RecoveryKey(&recovery),
-            seen,
-            &[],
-        ) {
+        match rsauth::vault::unlock(&header, &slot.id, &Secret::RecoveryKey(&recovery), seen) {
             Ok(keys) => return opened(&slot.id, &keys),
             Err(VaultError::WrongSecret) => continue,
             Err(error) => return Err(thrown(error)),
         }
     }
     Err(thrown(VaultError::WrongSecret))
+}
+
+/// The data key from the export key of the sign-in that just finished, through the vault's
+/// password slot, after the header's seal checked. Wipes `export_key`. Throws `MissingSlot` when
+/// the vault has no password slot, `StalePassword` when the slot was made with an earlier
+/// password (a change or reset since).
+#[wasm_bindgen(js_name = unlockPassword)]
+pub fn unlock_password(
+    value: JsValue,
+    export_key: &mut [u8],
+    seen: Option<f64>,
+) -> Result<JsValue, JsValue> {
+    let opened = open_password(value, export_key, seen);
+    export_key.zeroize();
+    opened
+}
+
+fn open_password(value: JsValue, export_key: &[u8], seen: Option<f64>) -> Result<JsValue, JsValue> {
+    let header = header(value)?;
+    let seen = epoch(seen)?;
+    let id = header
+        .password()
+        .map(|slot| slot.id.clone())
+        .ok_or_else(|| thrown(VaultError::MissingSlot))?;
+    let keys =
+        rsauth::vault::unlock(&header, &id, &Secret::Password(export_key), seen).map_err(thrown)?;
+    opened(&id, &keys)
+}
+
+/// A change that wraps the key under the password slot of `export_key` (the export key of a
+/// sign-in or new password that just finished), sealed with the key after checking `header`:
+/// it replaces the vault's password slot, keeping its id and label, or adds one. Wipes
+/// `export_key`. The vault refuses a slot set of password slots only, so one always has company.
+#[wasm_bindgen(js_name = passwordSlot)]
+pub fn password_slot(
+    value: JsValue,
+    held: JsValue,
+    export_key: &mut [u8],
+    seen: Option<f64>,
+) -> Result<JsValue, JsValue> {
+    let edited = wrap_password(value, held, export_key, seen);
+    export_key.zeroize();
+    edited
+}
+
+fn wrap_password(
+    value: JsValue,
+    held: JsValue,
+    export_key: &[u8],
+    seen: Option<f64>,
+) -> Result<JsValue, JsValue> {
+    let header = header(value)?;
+    let keys = keys(held)?;
+    if header
+        .slots
+        .iter()
+        .all(|slot| slot.kind == SlotKind::Password)
+    {
+        return Err(only_password());
+    }
+    let changes = keys.change(&header, epoch(seen)?);
+    let changes = match header.password() {
+        Some(slot) => {
+            let label = if slot.label.is_empty() {
+                PASSWORD_LABEL
+            } else {
+                &slot.label
+            };
+            changes.replace(
+                keys.password(&mut system, &slot.id, label, export_key)
+                    .map_err(thrown)?,
+            )
+        }
+        None => changes.insert(
+            keys.password(&mut system, &new_id(), PASSWORD_LABEL, export_key)
+                .map_err(thrown)?,
+        ),
+    };
+    let (change, header) = changes.finish().map_err(thrown)?;
+    write(&Edited {
+        change,
+        header,
+        recovery: None,
+    })
 }
 
 /// Checks a pulled header with the cached key: the seal (`Forged`) and that its epoch is not
