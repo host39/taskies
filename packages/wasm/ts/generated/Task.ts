@@ -5,8 +5,7 @@ import type { Reminder } from "./Reminder";
 import type { ReminderMode } from "./ReminderMode";
 
 /**
- * A task. New fields are added with `#[serde(default)]` so stored data from older versions
- * keeps loading.
+ * A task. `#[serde(default)]` marks the fields a record may leave out.
  */
 export type Task = { id: string, projectId: string, 
 /**

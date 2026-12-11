@@ -63,7 +63,7 @@ Anything else (`SECONDLY`, `BYMONTH`, `BYSETPOS`, `BYHOUR`, `RSCALE`, unknown pa
 
 | Topic | Choice |
 | --- | --- |
-| `FROM=COMPLETION` wire form | Some older clients kept `;FROM=COMPLETION` inside the rule, which is not part of RFC 5545. `parseRrule` reads the legacy part, `toRrule` writes the plain rule |
+| Repeat after completion | `fromCompletion` sits beside the rule, never inside it: RFC 5545 has no part for it, so `parseRrule` and `toRrule` read and write the plain rule |
 | Monthly on the 31st | Taskies walks months from the start and clamps the anchor to the last day of each, which also gives the correct date when `BYMONTHDAY` is later in the current month |
 | Drift after clamping | A plain `FREQ=MONTHLY` from 31 January goes 28 February, then 28 March. The monthly preset adds `BYMONTHDAY` for days 29 to 31 so the series returns to the 31st |
 | 29 February yearly | Taskies moves to 28 February in other years (`FREQ=YEARLY;INTERVAL=4` stays on 29 February) |

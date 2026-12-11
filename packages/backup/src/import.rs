@@ -46,8 +46,7 @@ fn read_json(bytes: &[u8], what: &str) -> Result<Value, BackupError> {
 }
 
 /// Opens a backup: decrypts it when needed, then checks the format version, the files, their
-/// checksums and the JSON shape, upgrading older format versions. Nothing is changed; the result
-/// goes to `plan`.
+/// checksums and the JSON shape. Nothing is changed; the result goes to `plan`.
 pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Backup, BackupError> {
     let decrypted;
     let zip = if crypto::is_encrypted(bytes) {
@@ -60,7 +59,7 @@ pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Backup, BackupError>
         bytes
     };
     let mut archive = Reader::open(zip)?;
-    let mut manifest = read_json(&archive.read(MANIFEST_PATH, MANIFEST_LIMIT)?, MANIFEST_PATH)?;
+    let manifest = read_json(&archive.read(MANIFEST_PATH, MANIFEST_LIMIT)?, MANIFEST_PATH)?;
     if manifest.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err(BackupError::NotBackup);
     }
@@ -85,7 +84,6 @@ pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Backup, BackupError>
         return Err(BackupError::Checksum(DATA_PATH.to_owned()));
     }
     let mut data = read_json(&data_bytes, DATA_PATH)?;
-    json::upgrade(version, &mut manifest, &mut data)?;
     let manifest: Manifest = parse(manifest, MANIFEST_PATH)?;
     json::to_millis(&mut data)?;
     let data = parse::<Data>(data, DATA_PATH)?.portable();

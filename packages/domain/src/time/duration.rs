@@ -47,7 +47,6 @@ pub fn parse_duration(text: &str) -> Result<u32, DomainError> {
         ));
     }
     // In range, so the cast is exact.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     Ok(rounded as u32)
 }
 

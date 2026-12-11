@@ -154,7 +154,6 @@ fn check(range: Range) -> Result<usize, DomainError> {
         ));
     }
     // At most MAX_DAYS, so the cast cannot truncate.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     Ok(length as usize)
 }
 
@@ -181,7 +180,6 @@ fn spread(
     }
     for (index, slot) in days.iter_mut().enumerate().take(length) {
         // Index is below MAX_DAYS.
-        #[allow(clippy::cast_possible_wrap)]
         let day = first + index as i64;
         let from = midnight(day, offset_minutes).max(entry.started_at);
         let to = midnight(day + 1, offset_minutes).min(end);
@@ -190,7 +188,6 @@ fn spread(
         }
         // i128 keeps the product exact; the result is at most `worked`.
         let share = i128::from(to - from) * i128::from(worked) / i128::from(span);
-        #[allow(clippy::cast_possible_truncation)]
         let share = share as i64;
         *slot += share;
     }
@@ -211,7 +208,6 @@ pub fn summary(
     let first = epoch_days(range.from);
     let start = midnight(first, offset_minutes);
     // Length is at most MAX_DAYS.
-    #[allow(clippy::cast_possible_wrap)]
     let stop = midnight(first + length as i64, offset_minutes);
     let by_id: HashMap<&str, &Task> = tasks.iter().map(|task| (task.id.as_str(), task)).collect();
     let mut days = vec![0_i64; length];
@@ -324,7 +320,6 @@ pub fn csv(
     let length = check(range)?;
     let first = epoch_days(range.from);
     let start = midnight(first, offset_minutes);
-    #[allow(clippy::cast_possible_wrap)]
     let stop = midnight(first + length as i64, offset_minutes);
     let tasks: HashMap<&str, &Task> = tasks.iter().map(|task| (task.id.as_str(), task)).collect();
     let projects: HashMap<&str, &str> = projects
