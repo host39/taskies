@@ -7,8 +7,6 @@ import type { BackupInfo } from "@contracts/generated/BackupInfo";
 import type { BackupOverview } from "@contracts/generated/BackupOverview";
 import type { BackupPreview } from "@contracts/generated/BackupPreview";
 import type { BackupSettings } from "@contracts/generated/BackupSettings";
-import type { RestoreRequest } from "@contracts/generated/RestoreRequest";
-import type { RestoreResult } from "@contracts/generated/RestoreResult";
 import type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 import type { ErrorResponse } from "@contracts/generated/ErrorResponse";
 import type { HealthResponse } from "@contracts/generated/HealthResponse";
@@ -16,6 +14,8 @@ import type { PushChange } from "@contracts/generated/PushChange";
 import type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 import type { RecordVersion } from "@contracts/generated/RecordVersion";
 import type { RejectedChange } from "@contracts/generated/RejectedChange";
+import type { RestoreRequest } from "@contracts/generated/RestoreRequest";
+import type { RestoreResult } from "@contracts/generated/RestoreResult";
 import type { RootResponse } from "@contracts/generated/RootResponse";
 import type { SyncRecord } from "@contracts/generated/SyncRecord";
 import type { SyncRequest } from "@contracts/generated/SyncRequest";
@@ -29,8 +29,6 @@ export type { BackupInfo } from "@contracts/generated/BackupInfo";
 export type { BackupOverview } from "@contracts/generated/BackupOverview";
 export type { BackupPreview } from "@contracts/generated/BackupPreview";
 export type { BackupSettings } from "@contracts/generated/BackupSettings";
-export type { RestoreRequest } from "@contracts/generated/RestoreRequest";
-export type { RestoreResult } from "@contracts/generated/RestoreResult";
 export type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 export type { DetailsResponse } from "@contracts/generated/DetailsResponse";
 export type { ErrorResponse } from "@contracts/generated/ErrorResponse";
@@ -40,6 +38,8 @@ export type { PushChange } from "@contracts/generated/PushChange";
 export type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 export type { RecordVersion } from "@contracts/generated/RecordVersion";
 export type { RejectedChange } from "@contracts/generated/RejectedChange";
+export type { RestoreRequest } from "@contracts/generated/RestoreRequest";
+export type { RestoreResult } from "@contracts/generated/RestoreResult";
 export type { RootResponse } from "@contracts/generated/RootResponse";
 export type { SyncRecord } from "@contracts/generated/SyncRecord";
 export type { SyncRequest } from "@contracts/generated/SyncRequest";
@@ -113,6 +113,9 @@ export const apiRoutes = {
   syncStatus: "/api/v1/sync/status",
   records: "/api/v1/records",
   attachments: "/api/v1/attachments",
+  /** Server backups (`docs/backup.md`, "Server Backups"). */
+  backups: "/api/v1/backups",
+  backupSettings: "/api/v1/backups/settings",
 } as const;
 
 /** The header with the SHA-256 of an uploaded attachment file (hexadecimal). */

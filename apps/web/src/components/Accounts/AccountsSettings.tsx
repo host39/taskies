@@ -3,6 +3,7 @@ import { AddAccount } from "@web/components/Accounts/AddAccount";
 import { Calendars } from "@web/components/Accounts/Calendars";
 import { Encryption } from "@web/components/Accounts/Encryption";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
+import { ServerBackups } from "@web/components/Accounts/ServerBackups";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import {
@@ -240,6 +241,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
         />
       </PrefGroup>
       {account.kind === "taskies" && <Encryption account={account} />}
+      {account.kind === "taskies" && signedIn && <ServerBackups account={account} />}
       {account.kind === "caldav" && <Calendars account={account} />}
     </div>
   );
