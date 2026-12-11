@@ -430,7 +430,7 @@ pub fn reschedule_task(task: JsValue, date: &str, now: f64) -> Result<JsValue, J
     write(&task)
 }
 
-/// Reads an RRULE from CalDAV (with or without `RRULE:`, legacy `FROM=COMPLETION` included).
+/// Reads an RRULE from CalDAV (with or without `RRULE:`).
 #[wasm_bindgen(js_name = parseRrule)]
 pub fn parse_rrule(text: &str) -> Result<JsValue, JsError> {
     write(&recurrence::parse_rrule(text).map_err(reject)?)

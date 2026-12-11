@@ -377,17 +377,13 @@ fn setting_and_clearing_a_recurrence() {
 }
 
 #[test]
-fn a_legacy_from_completion_rule_reads_and_stays() {
+fn a_rule_with_a_from_part_stays_as_written() {
     let ics = TASKS_ORG.replace(
         "RRULE:FREQ=WEEKLY;BYDAY=MO,TH",
         "RRULE:FREQ=WEEKLY;BYDAY=MO,TH;FROM=COMPLETION",
     );
     let task = read(&ics, &mapping(None), None).expect("reads").task;
-    assert!(
-        task.recurrence
-            .as_ref()
-            .is_some_and(|recurrence| recurrence.from_completion)
-    );
+    assert!(task.recurrence.is_none());
     assert_eq!(
         write(Some(&ics), &task, &mapping(None)).expect("writes"),
         ics

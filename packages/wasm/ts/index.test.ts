@@ -323,9 +323,9 @@ describe("recurrence in WebAssembly", () => {
   });
 
   test("reads and writes the CalDAV wire form", () => {
-    const legacy = parseRrule("RRULE:FREQ=MONTHLY;BYDAY=-1FR;FROM=COMPLETION");
-    expect(legacy).toEqual({ rule: "FREQ=MONTHLY;BYDAY=-1FR", fromCompletion: true });
-    expect(toRrule(legacy)).toBe("FREQ=MONTHLY;BYDAY=-1FR");
+    const parsed = parseRrule("RRULE:FREQ=MONTHLY;BYDAY=-1FR");
+    expect(parsed).toEqual({ rule: "FREQ=MONTHLY;BYDAY=-1FR", fromCompletion: false });
+    expect(toRrule(parsed)).toBe("FREQ=MONTHLY;BYDAY=-1FR");
   });
 
   test("parses quick-add text with string offsets", () => {

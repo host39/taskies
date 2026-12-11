@@ -82,7 +82,7 @@ taskies-backup-2026-12-04.zip
 Rules:
 
 - Pretty printed with two spaces; keys are sorted alphabetically inside each object, so two backups of the same data are byte for byte the same.
-- Collection names in `data.json`, `counts` and the import report are camelCase (`timeEntries`). Older backups without `attachments` read as having none, so the format version stays 1.
+- Collection names in `data.json`, `counts` and the import report are camelCase (`timeEntries`). A backup without `attachments` has none.
 - Every field named `...At` (`createdAt`, `updatedAt`, `completedAt`, `startedAt`, `endedAt`, `pausedAt`) is an ISO 8601 timestamp in UTC (`2026-12-04T09:30:00.123Z`); in memory these are milliseconds. Due and start dates stay as the domain writes them: `{ "date": "2026-12-05", "time": "09:00:00" }`, floating, without a time zone.
 - A collection this version does not know (for example `settings`, added by a later version) is kept as it is: it is exported, counted, and imported by id like the others. Its rows must be objects with a string `id`; a numeric `updatedAt` takes part in merging.
 - Adding a collection to the Rust side is one line in the `collections!` list in `packages/backup/src/data.rs` (plus a `Record` implementation for a new row type).
@@ -93,7 +93,7 @@ Not in backups yet:
 | --- | --- |
 | Backend instances and their credentials | Only the local backend exists. When sync backends arrive (#4), their list goes into `data.json` as a collection, and passwords, tokens and keys are never written to a backup, encrypted or not |
 | Reminders, task defaults, app settings | Not built yet (#7, #8); they arrive as collections and need no format change |
-| Inline images in task notes | When attachments arrive, images embedded in notes are exported as attachments and their links rewritten to `attachments/<id>.<ext>`, then back on import. That needs a format version 2 with an upgrade step |
+| Inline images in task notes | When attachments arrive, images embedded in notes are exported as attachments and their links rewritten to `attachments/<id>.<ext>`, then back on import. That needs format version 2 |
 
 ## Encryption
 
@@ -113,7 +113,7 @@ There is no way to recover a lost password; the export screen says so next to th
 
 Import has two steps, and only the second changes anything.
 
-1. `open(bytes, password)` decrypts when needed and checks the backup: the `format` marker, the format version (a newer version is refused with "Update Taskies to import it"), that `manifest.json`, `data.json` and every listed attachment are present, their sizes and SHA-256 checksums, the ISO timestamps, and the JSON shape of every row. Older format versions are upgraded here.
+1. `open(bytes, password)` decrypts when needed and checks the backup: the `format` marker, the format version (a newer version is refused with "Update Taskies to import it"), that `manifest.json`, `data.json` and every listed attachment are present, their sizes and SHA-256 checksums, the ISO timestamps, and the JSON shape of every row.
 2. `plan(backup, current, options)` returns one change (rows to put and ids to delete per collection) and a report. The app stores the change in one transaction (`Workspace.importBackup`, one IndexedDB transaction on the web), so an import is all or nothing, and it is undoable as one step.
 
 Modes:
@@ -148,7 +148,7 @@ Importing into a chosen backend instance is not offered yet: only the local back
 
 ## Versions
 
-`FORMAT_VERSION` in `packages/backup/src/json.rs` is the version this code writes. A change to the format bumps it and adds one upgrade step to `STEPS`: a function that rewrites a version `n` manifest and `data.json` into version `n + 1`. Opening a backup runs every step from its version up, then reads it with the current types, so every older backup keeps importing. `packages/backup/tests/fixtures/backup-v1.zip` is a checked-in version 1 backup; the test `version_one_fixture_still_imports` must keep passing, and the fixture never changes.
+`FORMAT_VERSION` in `packages/backup/src/json.rs` is the version this code writes, and the only one it reads: until 1.0.0 there are no upgrade steps for older formats (issue #80), so a format change bumps the version and older backups are refused. `packages/backup/tests/fixtures/backup-v1.zip` is a checked-in backup of the current version, read by the test `the_fixture_imports`; a format change rewrites it with the ignored test `write_fixture`.
 
 ## Size
 

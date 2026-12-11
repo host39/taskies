@@ -610,12 +610,8 @@ fn rules_round_trip_in_canonical_form() {
 }
 
 #[test]
-fn legacy_from_completion_is_read_and_never_written() {
-    let parsed = parse_rrule("RRULE:FREQ=WEEKLY;INTERVAL=4;FROM=COMPLETION").expect("valid");
-    assert_eq!(parsed, after_completion("FREQ=WEEKLY;INTERVAL=4"));
-    assert_eq!(to_rrule(&parsed).expect("valid"), "FREQ=WEEKLY;INTERVAL=4");
-    let due_date = parse_rrule("FREQ=DAILY;FROM=DUE_DATE").expect("valid");
-    assert!(!due_date.from_completion);
+fn a_from_part_is_not_a_rule_part() {
+    assert!(parse_rrule("FREQ=WEEKLY;INTERVAL=4;FROM=COMPLETION").is_err());
 }
 
 #[test]

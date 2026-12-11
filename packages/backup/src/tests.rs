@@ -344,8 +344,8 @@ fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/backup-v1.zip")
 }
 
-/// Writes the version 1 fixture. Run once with `cargo test -p taskies-backup -- --ignored`;
-/// the file is checked in and must never change, so later versions keep importing it.
+/// Writes the fixture of the current format version. Run with
+/// `cargo test -p taskies-backup -- --ignored` when the format changes; only one version is read.
 #[test]
 #[ignore = "writes the checked-in fixture"]
 fn write_fixture() {
@@ -354,7 +354,7 @@ fn write_fixture() {
 }
 
 #[test]
-fn version_one_fixture_still_imports() {
+fn the_fixture_imports() {
     let bytes = std::fs::read(fixture()).expect("fixture");
     let backup = open(&bytes, None).expect("opens");
     assert_eq!(backup.manifest.version, 1);

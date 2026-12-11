@@ -46,25 +46,10 @@ impl Recurrence {
     }
 }
 
-/// Reads an RRULE as it arrives over CalDAV or from an old export: with or
-/// without the `RRULE:` prefix, and with the legacy `FROM=COMPLETION` part that older clients
-/// kept inside the rule (current clients keep "repeat after completion" outside it).
+/// Reads an RRULE as it arrives over CalDAV, with or without the `RRULE:` prefix. "Repeat after
+/// completion" is not part of the rule, so it is always off here.
 pub fn parse_rrule(text: &str) -> Result<Recurrence, DomainError> {
-    let mut from_completion = false;
-    let parts: Vec<&str> = text
-        .split(';')
-        .filter(|part| {
-            let Some((name, value)) = part.split_once('=') else {
-                return true;
-            };
-            if !name.trim().eq_ignore_ascii_case("FROM") {
-                return true;
-            }
-            from_completion = value.trim().eq_ignore_ascii_case("COMPLETION");
-            false
-        })
-        .collect();
-    Recurrence::new(&parts.join(";"), from_completion)
+    Recurrence::new(text, false)
 }
 
 /// The RRULE value to write to CalDAV (`RRULE:` is the property name, not part of it). This
