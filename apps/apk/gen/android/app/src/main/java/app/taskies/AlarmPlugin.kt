@@ -21,7 +21,7 @@ class ScheduleArgs {
 
 @InvokeArg
 class SettingsArgs {
-  /** `fullScreen` or `exact`. */
+  /** `fullScreen`, `exact` or `notifications`. */
   lateinit var kind: String
 }
 
@@ -73,6 +73,9 @@ class AlarmPlugin(private val activity: Activity) : Plugin(activity) {
         Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, target)
       args.kind == "exact" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
         Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, target)
+      args.kind == "notifications" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+          .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
       else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, target)
     }
     try {

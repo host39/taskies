@@ -1,4 +1,6 @@
 import type { Reminder, ReminderMode } from "@taskies/wasm";
+import { RingNote, useRingAccess } from "@web/components/Reminders/RingAccess";
+import { useReminders } from "@web/reminders/hooks";
 import { MODE_CHOICES, sameReminder, splitMinutes, UNITS } from "@web/views/defaults";
 import { useId, useState } from "react";
 import { LuPlus, LuX } from "react-icons/lu";
@@ -46,7 +48,7 @@ export function RemindersEditor({ reminders, mode, onChange }: EditorProps) {
   const id = useId();
   return (
     <div className="flex flex-col gap-3 max-md:gap-4">
-      <ReminderList reminders={reminders} onChange={(next) => onChange(next, mode)} />
+      <ReminderList reminders={reminders} mode={mode} onChange={(next) => onChange(next, mode)} />
       <div className="flex flex-wrap items-center gap-2 max-md:flex-col max-md:items-stretch">
         <label htmlFor={`${id}-mode`} className="text-sm text-muted max-md:text-base">
           Ring mode
@@ -57,14 +59,27 @@ export function RemindersEditor({ reminders, mode, onChange }: EditorProps) {
   );
 }
 
-/** The ring times: fixed ones as switch rows, "before due" offsets as rows with a remove button. */
+/**
+ * The ring times: fixed ones as switch rows, "before due" offsets as rows with a remove button.
+ * Adding one asks for notifications (and Android alarms) the first time, and while reminders
+ * are set, a note says what still keeps them from ringing.
+ */
 export function ReminderList({
   reminders,
+  mode,
   onChange,
 }: {
   reminders: Reminder[];
+  /** The ring mode, when the ringing modes' lock screen access matters. */
+  mode?: ReminderMode;
   onChange: (next: Reminder[]) => void;
 }) {
+  const access = useRingAccess();
+  const browser = useReminders()?.platform === "browser";
+  const change = (next: Reminder[]) => {
+    onChange(next);
+    if (next.length > reminders.length) access.ask();
+  };
   return (
     <div className="flex flex-col gap-2 max-md:gap-3">
       <div className="flex flex-col">
@@ -79,7 +94,7 @@ export function ReminderList({
                 className="pref-switch small-switch"
                 checked={on}
                 aria-checked={on}
-                onChange={() => onChange(toggled(reminders, { kind: item.kind }))}
+                onChange={() => change(toggled(reminders, { kind: item.kind }))}
               />
             </label>
           );
@@ -90,11 +105,12 @@ export function ReminderList({
             <BeforeDue
               key={reminder.minutes}
               minutes={reminder.minutes}
-              onRemove={() => onChange(toggled(reminders, reminder))}
+              onRemove={() => change(toggled(reminders, reminder))}
             />
           ))}
       </div>
-      <AddBefore onAdd={(minutes) => onChange(addBefore(reminders, minutes))} />
+      <AddBefore onAdd={(minutes) => change(addBefore(reminders, minutes))} />
+      {reminders.length > 0 && <RingNote access={access} mode={mode} browser={browser} />}
     </div>
   );
 }
