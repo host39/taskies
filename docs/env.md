@@ -91,7 +91,7 @@ The Android app unlocks end-to-end encryption with security keys and passkeys th
 | `ANDROID_PACKAGE` | No | `app.taskies` | Package name of the Android app; change it only for an app built under another id |
 | `ANDROID_CERT_FINGERPRINTS` | No | none | Comma-separated SHA-256 fingerprints of the certificates the APK is signed with, as `keytool -list -v` prints them (`14:6D:E9:...:44:E5`, 32 hex pairs). Set it to the fingerprint of the build people install (your release key, or the store's app signing key) |
 
-The file must be reachable at `https://<host>/.well-known/assetlinks.json` of the host people type into the app, without a redirect: behind a reverse proxy, route that path to the API.
+The file must be reachable at `https://<host>/.well-known/assetlinks.json` of the host people type into the app, without a redirect, on the default HTTPS port 443 of that host (Credential Manager ignores other ports): behind a reverse proxy, route that path to the API.
 
 ## Migrate and Seed Binaries
 

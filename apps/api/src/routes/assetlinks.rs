@@ -21,7 +21,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 #[utoipa::path(
     get,
     path = "/.well-known/assetlinks.json",
-    tag = "health",
+    tag = "android",
     responses(
         (
             status = OK,

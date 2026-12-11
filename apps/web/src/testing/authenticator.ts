@@ -210,6 +210,8 @@ export type FakeApp = {
   key: FakeKey;
   /** Makes the next Credential Manager ceremony fail with this plugin error code. */
   fail?: string;
+  /** Makes Credential Manager report no passkey support (Android below 9). */
+  unavailable?: boolean;
   restore: () => void;
 };
 
@@ -246,7 +248,7 @@ export function fakeApp(platform: keyof typeof AGENTS, key = new FakeKey("blue")
   });
   const invoke = async (command: string, args: Record<string, unknown> = {}) => {
     app.calls.push({ command, args });
-    if (command === "plugin:credentials|support") return { available: true };
+    if (command === "plugin:credentials|support") return { available: !app.unavailable };
     if (app.fail) throw { message: "refused", code: app.fail };
     const current = app.key;
     const options = JSON.parse(String(args.options)) as Options;

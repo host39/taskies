@@ -52,7 +52,7 @@ export function keyPath(): KeyPath {
  * The relying party id of vault keys made and used here for an account on `server` (its base
  * URL). Where the page's WebAuthn runs, the page's hostname, the only one it may use. In the
  * Android app, the server's hostname, which Credential Manager checks against the server's
- * Digital Asset Links (`docs/e2ee.md`), so the app shares slots with the browser on that host.
+ * Digital Asset Links (`docs/e2ee.md`), so the app shares slots with the browser on that host. On Windows the id is `tauri.localhost`, shared by every Tauri app of this Windows user.
  * Vault keys are never verified by a server, so it need not match the server's sign-in settings.
  */
 export function rpId(server: string): string {

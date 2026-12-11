@@ -265,6 +265,21 @@ describe("accounts", () => {
       app.restore();
     }
 
+    // Android below 9 has the Credential Manager path but no passkeys: say why, too.
+    app = fakeApp("android");
+    app.unavailable = true;
+    try {
+      await keySupport();
+      html = render("/settings/accounts", true, engine, space);
+      expect(html).not.toContain(">Add security key<");
+      expect(html).toContain("use security keys or passkeys yet");
+      expect(unlock()).not.toContain("Use security key");
+      expect(unlock()).toContain("use security keys or passkeys yet");
+    } finally {
+      app.restore();
+      await keySupport();
+    }
+
     // The other apps say why there are no keys instead of offering a button that fails.
     for (const platform of ["linux", "macos", "ios"] as const) {
       app = fakeApp(platform);

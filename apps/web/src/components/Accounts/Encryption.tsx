@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
+import { isWindows } from "@web/native";
 import type { Prepared } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { keyPath, keySupport, knownSupport, rpId } from "@web/sync/webauthn";
@@ -398,7 +399,7 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
           onClick={() => setAdding(true)}
         />
       )}
-      {keyPath() === "none" && (
+      {!keys && keyPath() !== "browser" && (
         <PrefItem
           icon={<LuFingerprint aria-hidden size={24} />}
           title="Security keys"
@@ -468,6 +469,12 @@ function KeyDialog({
           A security key or passkey with PIN or fingerprint unlocks this account on this device.
           Touch it twice when asked.
         </p>
+        {isWindows() && (
+          <p className="text-sm text-muted">
+            On Windows this key is tied to your Windows account, not to Taskies: other programs you
+            run can ask for it too, with a touch or Windows Hello.
+          </p>
+        )}
         <div>
           <label htmlFor={id} className="field-label">
             Name
@@ -856,7 +863,9 @@ export function UnlockDialog({
     supported && header !== undefined && usableKeys(header, rpId(account.url)).length > 0;
   // The vault has keys that this app cannot reach: say so instead of a button that fails.
   const elsewhere =
-    keyPath() === "none" && (header?.slots.some((slot) => slot.kind === "security_key") ?? false);
+    !supported &&
+    keyPath() !== "browser" &&
+    (header?.slots.some((slot) => slot.kind === "security_key") ?? false);
   const [chosen, setChosen] = useState(false);
   // Without a passphrase slot, a security key or the recovery key (which sets a new passphrase).
   const phrase = hasPassphrase(header);
