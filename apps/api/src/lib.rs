@@ -37,7 +37,7 @@ pub struct AppDependencies {
 }
 
 /// The server backup service: backups of `records` and their attachment files (`blobs`),
-/// written to `ports.files` (`BACKUP_STORAGE`) and encrypted to `BACKUP_KEY`.
+/// written to `ports.files` (`BACKUP_DIR`) and encrypted to `BACKUP_KEY`.
 pub fn backup_service(config: &BackupConfig, ports: Ports) -> BackupService {
     BackupService::new(
         ports,

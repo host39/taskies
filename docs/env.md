@@ -36,9 +36,7 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `ATTACHMENTS_GRACE_HOURS` | No | `24` | How long a file whose attachment record is deleted or missing stays before the hourly cleanup removes it |
 | `BACKUP_KEY` | No | none | The age post-quantum secret key (`AGE-SECRET-KEY-PQ-1...`) server backups are encrypted to; without it (or `BACKUP_KEY_FILE`) server backups are off ([Backups](#backups)) |
 | `BACKUP_KEY_FILE` | No | none | A file holding that key instead (for example a mounted secret), kept apart from the database; not with `BACKUP_KEY` |
-| `BACKUP_STORAGE` | No | `local` | Where server backup files are kept: `local` (`BACKUP_DIR`) or `s3` (the `S3_*` connection, bucket `BACKUP_S3_BUCKET`) |
-| `BACKUP_DIR` | No | `data/backups` | With `local`: folder for server backup files, one subfolder per user; not `ATTACHMENTS_DIR` |
-| `BACKUP_S3_BUCKET` | With `s3` | none | With `s3`: bucket for server backup files; it must exist and must not be `S3_BUCKET` on the same endpoint |
+| `BACKUP_DIR` | No | `data/backups` | The folder on the server that server backup files are written to, one subfolder per user; the only backup destination |
 | `BACKUP_KEEP_MAX` | No | `30` | The most backups a user may keep (1 to 1000) |
 | `BACKUP_STORAGE_MB` | No | `1024` | Backup storage per user in MiB; past it the oldest backups are deleted, never the newest |
 | `BACKUP_NOW_MINUTES` | No | `10` | Minutes between two "Back up now" requests of one user (`429 BACKUP_RATE_LIMITED`); `0` for no limit |
@@ -82,7 +80,7 @@ age-keygen -pq -o backup-key.txt   # age 1.3 or later; rage-keygen works too
 BACKUP_KEY_FILE=/run/secrets/backup-key.txt
 ```
 
-Every backup is encrypted to the key's public half, and restores need the secret half, so the API keeps it in memory. Keep a copy of `backup-key.txt` somewhere other than the server and the database: with it, `age -d -i backup-key.txt <file>` opens any backup file by hand; without it, no backup opens. Backup files live in `BACKUP_DIR` on local disk (one subfolder per user, named by the SHA-256 of the backup id), or with `BACKUP_STORAGE=s3` as objects `<user id>/<SHA-256 of the backup id>` in `BACKUP_S3_BUCKET`, through the same S3 connection as attachments (`S3_ENDPOINT`, `S3_REGION`, `S3_PATH_STYLE`, and the keys, which need the same four permissions on this bucket). The backup bucket must not be the attachment bucket, and `BACKUP_DIR` must not be `ATTACHMENTS_DIR`: each cleanup job deletes the files its own table does not list. A Lambda deployment uses `s3`; "Back up now" and restores work there, while scheduled backups need the `server` binary's timer. The `server` binary looks for due backups every minute and deletes files no backup lists every hour; deleting an account deletes its backup rows, and that hourly job then deletes the files.
+Every backup is encrypted to the key's public half, and restores need the secret half, so the API keeps it in memory. Keep a copy of `backup-key.txt` somewhere other than the server and the database: with it, `age -d -i backup-key.txt <file>` opens any backup file by hand; without it, no backup opens. Backup files live in the folder `BACKUP_DIR` names (one subfolder per user, named by the SHA-256 of the backup id), never in a bucket: point it at a disk, a mounted volume, or a network share you back up yourself. A Lambda deployment has no lasting folder, so run the `server` binary for server backups. The `server` binary looks for due backups every minute and deletes files no backup lists every hour; deleting an account deletes its backup rows, and that hourly job then deletes the files.
 
 ## Migrate and Seed Binaries
 
