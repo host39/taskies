@@ -17,7 +17,6 @@ s3 = [
   "dep:jiff",
   "dep:rusty-s3",
   "dep:rustls",
-  "dep:tracing",
   "dep:url",
   "dep:webpki-roots",
   "tokio/time",
@@ -45,7 +44,6 @@ rustls = { workspace = true, optional = true, features = [
   "std",
   "tls12",
 ] }
-tracing = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 webpki-roots = { workspace = true, optional = true }
 
