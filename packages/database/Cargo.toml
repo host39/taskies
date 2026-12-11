@@ -39,7 +39,7 @@ rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
 tokio-rustls = { workspace = true }
 # Registers the accounts that own records in the Postgres tests.
-rsauth = { workspace = true, features = ["migrate", "postgres"] }
+rsauth = { workspace = true, features = ["migrate", "opaque", "postgres"] }
 uuid = { workspace = true, features = ["v4"] }
 # Encrypted records and keyrings for the end-to-end encryption tests.
 taskies-core = { workspace = true, features = ["testing"] }

@@ -36,7 +36,7 @@ taskies-tools = { path = "packages/tools" }
 
 # Authentication (https://github.com/host39/rsauth): pinned to a commit until the first release
 # tag. Each member enables only the features it uses.
-rsauth = { git = "https://github.com/host39/rsauth", rev = "4b24ec4d418634a98f57f2bbebb38eea86df201e", default-features = false }
+rsauth = { git = "https://github.com/host39/rsauth", rev = "f56d7ecf1bc059de635298b03f2b6e2db6886fe1", default-features = false }
 
 # External crates
 age = { version = "0.13.0", default-features = false }
@@ -51,6 +51,9 @@ flate2 = { version = "1.1.11", default-features = false }
 futures-core = "0.3.34"
 futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.3"
+# The random source of rsauth's OPAQUE client (rand_core 0.6 of opaque-ke 4) in WebAssembly, which
+# needs its `js` feature there; see rsauth ADR-011 for the move to opaque-ke 5.
+getrandom-legacy = { package = "getrandom", version = "0.2.17", default-features = false }
 http-body-util = "0.1.3"
 # The S3 client of `taskies-storage` and the server client of `apps/mcp`: hyper (which axum
 # already brings) with rustls on aws-lc-rs.

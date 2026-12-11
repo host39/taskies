@@ -35,7 +35,7 @@ Use the same variables as the local API. See [env.md](./env.md).
 | `ATTACHMENTS_STORAGE=s3`, `S3_*` | Lambda has no lasting disk, so attachment files need a bucket ([env.md](./env.md#attachments)). Use an IAM user's access keys for the bucket: the role's session credentials are not read yet. The hourly cleanup runs only in the `server` binary, so files of deleted attachments stay in the bucket; an S3 lifecycle rule cannot tell them apart, so run a `server` now and then or accept the leftovers |
 | `AUTH_METHODS` with `email` | The mail goes out after `POST /api/auth/email/start` has answered, and Lambda may freeze the instance before it is sent; prefer the `server` binary for email sign-in. Codes and links work across instances when every instance has the same `AUTH_EMAIL_SECRET`. An OpenID Connect ID token is refused a second time on every instance |
 
-Inject `S3_SECRET_ACCESS_KEY`, `SMTP_URL`, and `AUTH_EMAIL_SECRET` the same way as `DB_PASSWORD`.
+Inject `S3_SECRET_ACCESS_KEY`, `SMTP_URL`, `AUTH_EMAIL_SECRET`, and `AUTH_OPAQUE_SETUP` (required with password sign-in, [env.md](./env.md#passwords)) the same way as `DB_PASSWORD`.
 
 Inject `DB_PASSWORD` from Secrets Manager or SSM through your deploy tooling; the template does not read AWS secret stores itself.
 

@@ -28,7 +28,7 @@ jiff = { workspace = true }
 # Secret Service on Linux.
 keyring = { workspace = true }
 rpassword = { workspace = true }
-rsauth = { workspace = true, features = ["vault"] }
+rsauth = { workspace = true, features = ["opaque", "vault"] }
 rustls = { workspace = true, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

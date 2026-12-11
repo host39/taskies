@@ -59,7 +59,7 @@ cargo build --release -p taskies-mcp          # target/release/taskies-mcp
 taskies-mcp login --server https://tasks.example.com
 ```
 
-`login` asks for the username and password (or a pasted session token with `--token`, for accounts that sign in with OpenID Connect or email), then, when the account has a key vault, for the encryption passphrase (or a recovery key with `--recovery`). It prints the client configuration:
+`login` asks for the username and password and signs in over OPAQUE with rsauth's Rust client, so the password never leaves the device (or takes a pasted session token with `--token`, for accounts that sign in with OpenID Connect or email, or that need a second sign-in step), then, when the account has a key vault, for the encryption passphrase (or a recovery key with `--recovery`). It prints the client configuration:
 
 ```json
 { "mcpServers": { "taskies": { "command": "/usr/local/bin/taskies-mcp", "args": ["serve"] } } }
@@ -117,7 +117,7 @@ Each tool call first reads the caller's vault from the API (`GET /api/auth/vault
 
 ### Connecting a Client
 
-1. Get a session token: `POST /api/auth/login` with the username and password returns `data.token`.
+1. Get a session token: sign in to the Taskies web app and copy it, or run `taskies-mcp login` on a device. Password sign-in is OPAQUE (`POST /api/auth/opaque/login/start`, then `/finish`, [sync.md](./sync.md#authentication)), so a plain HTTP call with the password no longer works.
 2. Add the server to the client with that token as a bearer header.
 
 Claude Code:
