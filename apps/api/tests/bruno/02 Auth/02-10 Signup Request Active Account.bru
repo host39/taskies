@@ -1,0 +1,32 @@
+meta {
+  name: 02-10 Signup Request Active Account
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/api/auth/signup
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+body:json {
+  {
+    "note": "Already approved"
+  }
+}
+
+assert {
+  res.status: eq 403
+  res.body.code: eq FORBIDDEN
+}
+
+docs {
+  **Endpoint:** `POST /api/auth/signup`
+
+  **This test verifies:** only accounts that wait for approval can send a signup request; an active account gets `403 FORBIDDEN` and nothing is mailed.
+}

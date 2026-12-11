@@ -1,7 +1,8 @@
 // Sign-in to a Taskies server (rsauth, mounted at `/api/auth`): passwords over OPAQUE (rsauth
 // ADR-011: the password never leaves the device; the client is rsauth's, bound in
 // `@taskies/wasm/crypto`), OpenID Connect (the ID token exchange; the browser flow is in
-// `@web/sync/oidc`) and email codes and links. The schemas
+// `@web/sync/oidc`) and email codes and links; the request a pending account sends to the
+// administrators and their decision (rsauth ADR-014); password recovery by email (ADR-013). The schemas
 // mirror the parts of `@rsauth/contracts` (rsauth `docs/integration.md`, section 10) the app
 // reads; the package itself is not a dependency yet, so these are kept to what is used and
 // lenient about fields a newer server may add.
@@ -21,7 +22,7 @@ const userSchema = z.object({
   id: z.string(),
   username: z.string(),
   displayName: z.string(),
-  /** The account waits for an administrator's approval (OpenID Connect and email sign-up). */
+  /** The account waits for an administrator's approval (any method, `AUTH_REGISTRATION=pending`). */
   pending: z.boolean().default(false),
 });
 
@@ -39,9 +40,12 @@ const signInSchema = z.object({
 const setupSchema = z.object({
   data: z.object({
     needsSetup: z.boolean(),
-    registrationOpen: z.boolean(),
+    /** Who may create a password account: nobody, anyone pending approval, or anyone. */
+    registration: z.enum(["off", "pending", "open"]).catch("off"),
     methods: z.array(z.string()).default(["password"]),
     oidc: providerSchema.optional(),
+    /** "Forgot password" works: the server mails a code and a link. */
+    passwordRecovery: z.boolean().default(false),
   }),
 });
 
@@ -57,9 +61,44 @@ const registerStartSchema = z.object({
   data: z.object({ registration: z.string().min(1), registrationResponse: z.string().min(1) }),
 });
 
+/** The answer to a recovery code or link: the enrollment that sets the new password. */
+const enrollmentSchema = z.object({
+  data: z.object({ enrollment: z.string().min(1), expiresAt: z.string(), user: userSchema }),
+});
+
+/** The answer to the OPAQUE enrollment start. */
+const enrollStartSchema = z.object({
+  data: z.object({
+    registration: z.string().min(1),
+    registrationResponse: z.string().min(1),
+    username: z.string(),
+  }),
+});
+
+const verdictSchema = z.enum(["approve", "reject"]);
+
+/** A signup request as the decision page shows it (`POST /auth/signup/review`). */
+const reviewSchema = z.object({
+  data: z.object({
+    user: userSchema,
+    verdict: verdictSchema,
+    method: z.string(),
+    email: z.string().optional(),
+    emailVerified: z.boolean().default(false),
+    note: z.string().optional(),
+    requestedAt: z.string(),
+    expiresAt: z.string(),
+  }),
+});
+
+const decisionSchema = z.object({ data: z.object({ user: userSchema, verdict: verdictSchema }) });
+
 export type Setup = z.output<typeof setupSchema>["data"];
 export type SignIn = z.output<typeof signInSchema>["data"];
 export type Provider = z.output<typeof providerSchema>;
+export type Review = z.output<typeof reviewSchema>["data"];
+export type Decision = z.output<typeof decisionSchema>["data"];
+export type Verdict = z.output<typeof verdictSchema>;
 /** A sign-in method a server may offer. */
 export type Method = "password" | "oidc" | "email";
 
@@ -309,6 +348,105 @@ export async function claimSetup(
   const path = method === "oidc" ? apiRoutes.oidcSetup : apiRoutes.emailSetup;
   const body = { setupToken: setupToken.trim() };
   await call(z.unknown(), url, path, { method: "POST", body, token, fetcher });
+}
+
+/**
+ * A pending account asks the administrators for approval (`POST /auth/signup`): an address to tell
+ * the decision to (ignored when the account has a verified one) and a note, both optional. The
+ * server mails the administrators; nothing is mailed before this. Asking again replaces the
+ * request. A `404` means the server does not take requests (no `AUTH_SIGNUP_LINK_URL`).
+ */
+export async function requestSignup(
+  url: string,
+  token: string,
+  input: { email?: string; note?: string },
+  fetcher?: Fetch
+): Promise<void> {
+  const body = {
+    email: input.email?.trim() || undefined,
+    note: input.note?.trim() || undefined,
+  };
+  await call(z.unknown(), url, apiRoutes.signup, { method: "POST", body, token, fetcher });
+}
+
+/**
+ * Reads the signup request behind an approval link's token, and what the link decides. Spends
+ * nothing, so mail scanners that open the link change nothing. `token` is an administrator's
+ * session, which the server needs unless `AUTH_SIGNUP_TOKEN_ONLY` is set.
+ */
+export async function reviewSignup(
+  url: string,
+  link: string,
+  token?: string,
+  fetcher?: Fetch
+): Promise<Review> {
+  const options = { method: "POST", body: { token: link }, token, fetcher };
+  return (await call(reviewSchema, url, apiRoutes.signupReview, options)).data;
+}
+
+/** Approves or rejects (the link's own verdict) the signup request behind an approval link, once. */
+export async function decideSignup(
+  url: string,
+  link: string,
+  token?: string,
+  fetcher?: Fetch
+): Promise<Decision> {
+  const options = { method: "POST", body: { token: link }, token, fetcher };
+  return (await call(decisionSchema, url, apiRoutes.signupDecide, options)).data;
+}
+
+/**
+ * Asks the server to mail a recovery code and link to `email`. It answers alike for every
+ * address; returns how long the code works, in seconds.
+ */
+export async function forgotPassword(url: string, email: string, fetcher?: Fetch): Promise<number> {
+  const body = { email: email.trim() };
+  return (await call(startSchema, url, apiRoutes.passwordForgot, { method: "POST", body, fetcher }))
+    .data.expiresInSecs;
+}
+
+/**
+ * Redeems the recovery code (with its address) or the link's token, once: every session of the
+ * account ends, and the answer's enrollment sets the new password with {@link enroll}. The old
+ * password works until then.
+ */
+export async function resetPassword(
+  url: string,
+  body: { email: string; code: string } | { token: string },
+  fetcher?: Fetch
+): Promise<z.output<typeof enrollmentSchema>["data"]> {
+  const input = "token" in body ? body : { email: body.email.trim(), code: body.code.trim() };
+  const options = { method: "POST", body: input, fetcher };
+  return (await call(enrollmentSchema, url, apiRoutes.passwordReset, options)).data;
+}
+
+/**
+ * Sets the password of an enrollment (a recovery, or an administrator's invitation) over OPAQUE:
+ * the password stays on the device, which checks its length. Returns the account's username to
+ * sign in with.
+ */
+export async function enroll(
+  url: string,
+  enrollment: string,
+  password: string,
+  fetcher?: Fetch
+): Promise<string> {
+  const client = await opaque(opaqueRegistration, password);
+  const body = { enrollment, registrationRequest: client.request };
+  const started = await first(client, async () => {
+    const options = { method: "POST", body, fetcher };
+    return (await call(enrollStartSchema, url, apiRoutes.opaqueEnrollStart, options)).data;
+  });
+  const finish = {
+    registration: started.registration,
+    registrationRecord: second(client, started.registrationResponse),
+  };
+  await call(z.unknown(), url, apiRoutes.opaqueEnrollFinish, {
+    method: "POST",
+    body: finish,
+    fetcher,
+  });
+  return started.username;
 }
 
 /** Revokes the session on the server. A server that cannot be reached is ignored. */

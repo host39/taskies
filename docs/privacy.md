@@ -9,7 +9,7 @@ Taskies talks only to the servers a person connects. The web app, the desktop an
 | Web app | The host that serves it (its own files and WebAssembly), and the servers the person adds in the app |
 | Desktop and Android apps | Nothing until the person adds a server; the app's files are inside the app |
 | Local MCP bridge (`taskies-mcp`) | Only the Taskies server it signed in to, and the system's secret store on the device |
-| API | Postgres, and what its operator configures: S3 storage, the SMTP server for email sign-in, the OpenID Connect provider |
+| API | Postgres, and what its operator configures: S3 storage, the SMTP server for sign-in, recovery, and signup mail, the OpenID Connect provider |
 
 Servers a person adds in the app:
 
@@ -33,7 +33,7 @@ Every TLS client that Taskies runs prefers the hybrid post-quantum key exchange 
 
 | Client | Connection |
 | --- | --- |
-| API | Postgres (with `DB_SSL`), S3 storage, the SMTP server (`lettre`) |
+| API | Postgres (with `DB_SSL`), S3 storage, the SMTP server (rsauth's mailer, `lettre`) |
 | Local MCP bridge (`taskies-mcp`) | The Taskies server it signed in to |
 | Desktop and Android apps | Every server the person adds (the HTTP plugin's reqwest) |
 

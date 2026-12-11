@@ -17,6 +17,8 @@ const path = {
   assistant: "/assistant",
   authCallback: "/auth/callback",
   authEmail: "/auth/email",
+  authRecover: "/auth/recover",
+  authSignup: "/auth/signup",
   notFound: "*",
 };
 
