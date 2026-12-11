@@ -125,6 +125,9 @@ export const apiRoutes = {
   webauthnRegisterBegin: "/api/auth/mfa/webauthn/register/begin",
   webauthnRegisterFinish: "/api/auth/mfa/webauthn/register/finish",
   passkeys: "/api/auth/mfa/webauthn",
+  /** Passkey sign-in without a username (rsauth ADR-015), while `passkey` is in `AUTH_METHODS`. */
+  passkeyBegin: "/api/auth/passkey/begin",
+  passkeyFinish: "/api/auth/passkey/finish",
   sync: "/api/v1/sync",
   syncStatus: "/api/v1/sync/status",
   records: "/api/v1/records",

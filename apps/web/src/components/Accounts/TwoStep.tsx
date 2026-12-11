@@ -15,6 +15,7 @@ import {
   type Ask,
   AuthError,
   addKey,
+  addPasskey,
   beginTotp,
   failed,
   finishTotp,
@@ -23,11 +24,14 @@ import {
   type MfaStatus,
   mfaStatus,
   newCodes,
+  offersPasskeys,
   type Passkey,
   type Proof,
+  passkeyCreation,
   proven,
   removeKey,
   removeTotp,
+  setupStatus,
   stepped,
   stepUpOptions,
   type TotpSetup,
@@ -53,8 +57,11 @@ import {
   LuTriangleAlert,
 } from "react-icons/lu";
 
-/** What the server says about the account: its factors, and its keys (`null`: none offered). */
-export type Loaded = { status: MfaStatus; keys: Passkey[] | null };
+/**
+ * What the server says about the account: its factors, its keys (`null`: none offered), and
+ * whether a key can also sign in on its own (`passkey` in the server's methods).
+ */
+export type Loaded = { status: MfaStatus; keys: Passkey[] | null; passkeys?: boolean };
 
 type Mode =
   | { kind: "app"; setup: TotpSetup }
@@ -127,8 +134,12 @@ export function TwoStep({
 
   const reload = useCallback(async () => {
     if (!token) return;
-    const [status, list] = await Promise.all([mfaStatus(url, token), listKeys(url, token)]);
-    setLoaded(status ? { status, keys: list } : null);
+    const [status, list, setup] = await Promise.all([
+      mfaStatus(url, token),
+      listKeys(url, token),
+      setupStatus(url).catch(() => null),
+    ]);
+    setLoaded(status ? { status, keys: list, passkeys: offersPasskeys(setup) } : null);
   }, [url, token]);
 
   useEffect(() => {
@@ -237,10 +248,16 @@ export function TwoStep({
       )}
       <KeyDialog
         open={mode?.kind === "key"}
+        passkeys={loaded.passkeys === true}
         onClose={close}
-        onAdd={async (label) => {
-          const options = await stepped(url, token, ask, () => keyCreation(url, token));
-          await addKey(url, token, await registerKey(options), label);
+        onAdd={async (label, signIn) => {
+          if (signIn) {
+            const options = await stepped(url, token, ask, () => passkeyCreation(url, token));
+            await addPasskey(url, token, await registerKey(options), label);
+          } else {
+            const options = await stepped(url, token, ask, () => keyCreation(url, token));
+            await addKey(url, token, await registerKey(options), label);
+          }
           close();
           await reload().catch(() => undefined);
         }}
@@ -403,6 +420,7 @@ function Rows({
           icon={<LuFingerprint aria-hidden size={24} />}
           title={key.label}
           summary={[
+            key.signIn && "Signs in on its own",
             day(key.createdAt) && `Added ${day(key.createdAt)}`,
             day(key.lastUsedAt) ? `Last used ${day(key.lastUsedAt)}` : "Never used",
           ]
@@ -633,21 +651,27 @@ export function AppDialog({
 }
 
 /** Names and registers a new security key or passkey. */
-function KeyDialog({
+export function KeyDialog({
   open,
+  passkeys,
   onAdd,
   onClose,
 }: {
   open: boolean;
-  onAdd: (label: string) => Promise<void>;
+  /** The server offers passkey sign-in: the key may sign in on its own. */
+  passkeys: boolean;
+  /** `signIn`: register a passkey that signs in without a password (rsauth ADR-015). */
+  onAdd: (label: string, signIn: boolean) => Promise<void>;
   onClose: () => void;
 }) {
   const id = useId();
   const [label, setLabel] = useState("");
+  const [signIn, setSignIn] = useState(false);
   const { busy, error, attempt } = useAttempt();
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void attempt(() => onAdd(label || "Security key"));
+    const chosen = signIn && passkeys;
+    void attempt(() => onAdd(label || (chosen ? "Passkey" : "Security key"), chosen));
   };
   return (
     <Frame open={open} label="Add security key" onClose={busy ? () => undefined : onClose}>
@@ -671,6 +695,23 @@ function KeyDialog({
             data-autofocus
           />
         </div>
+        {passkeys && (
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={signIn}
+              onChange={(event) => setSignIn(event.target.checked)}
+            />
+            <span>
+              Use it to sign in (passkey)
+              <span className="block text-xs text-muted">
+                Signs in without your user name or password. The key must ask for your PIN,
+                fingerprint, or face. A key added before has to be removed and added again for this.
+              </span>
+            </span>
+          </label>
+        )}
         <Failure error={error} />
         <div className="sheet-actions pt-1">
           <button type="button" className="secondary-button" onClick={onClose} disabled={busy}>

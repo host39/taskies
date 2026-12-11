@@ -21,6 +21,7 @@ import type { Assertion, CreationOptions, KeyOptions, Registration } from "@web/
 /** `PublicKeyCredential` with the WebAuthn Level 3 helpers some browsers lack. */
 type Credentials = {
   getClientCapabilities?: () => Promise<Record<string, boolean | undefined>>;
+  isConditionalMediationAvailable?: () => Promise<boolean>;
   parseCreationOptionsFromJSON?: (options: unknown) => PublicKeyCredentialCreationOptions;
   parseRequestOptionsFromJSON?: (options: unknown) => PublicKeyCredentialRequestOptions;
 };
@@ -220,16 +221,36 @@ export async function getKey(options: RequestOptionsJson): Promise<CredentialJso
   }
 }
 
-/** Asks a security key to answer the server's second sign-in step (`navigator.credentials.get`). */
-export async function signInKey(options: KeyOptions): Promise<Assertion> {
+/** How a sign-in asks: `conditional` waits for a passkey picked in the username field's autofill. */
+export type KeyRequest = { mediation?: "conditional"; signal?: AbortSignal };
+
+/**
+ * Asks a security key or passkey to answer the server's options (`navigator.credentials.get`):
+ * the second sign-in step, a step-up, or a passkey sign-in. The assertion carries no extension
+ * results, so no PRF output leaves the device. An aborted request fails as `Cancelled`.
+ */
+export async function signInKey(options: KeyOptions, request: KeyRequest = {}): Promise<Assertion> {
   const publicKey = api()?.parseRequestOptionsFromJSON?.(options) ?? signInRequest(options);
   try {
-    const credential = await navigator.credentials.get({ publicKey });
+    const credential = await navigator.credentials.get({ publicKey, ...request });
     if (!credential) throw refused(new DOMException("No credential", "NotAllowedError"));
     return assertionJson(credential as unknown as AssertionObject);
   } catch (error) {
     throw error instanceof Error && error.name === "Cancelled" ? error : refused(error);
   }
+}
+
+/**
+ * Whether the browser offers passkeys in the username field's autofill (conditional mediation):
+ * a browser with WebAuthn that says so.
+ */
+export async function autofillSupported(): Promise<boolean> {
+  if (!signInKeys()) return false;
+  return (
+    (await api()
+      ?.isConditionalMediationAvailable?.()
+      .catch(() => false)) ?? false
+  );
 }
 
 /** Creation options of a sign-in key for browsers without `parseCreationOptionsFromJSON`. */
