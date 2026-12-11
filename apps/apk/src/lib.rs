@@ -1,12 +1,16 @@
 //! Taskies for Android (`apps/apk/README.md`): the web app in a Tauri 2 web view, with the shared
-//! store (`packages/native`), scheduled reminder notifications, alarms, and home screen widgets.
+//! store (`packages/native`), scheduled reminder notifications, alarms, home screen widgets, and
+//! scheduled backups while the app is closed.
 //! The Android Studio project is `gen/android`.
 
 #[cfg(target_os = "android")]
 mod alarms;
 #[cfg(target_os = "android")]
+mod background;
+#[cfg(target_os = "android")]
 mod widgets;
 
+use taskies_native::backups::{commands as backup_commands, run as backup_run};
 use taskies_native::commands;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -39,6 +43,13 @@ pub fn run() {
             commands::blob_put,
             commands::blob_delete,
             commands::blob_ids,
+            backup_commands::backup_folder,
+            backup_commands::backup_list,
+            backup_commands::backup_write,
+            backup_commands::backup_read,
+            backup_commands::backup_remove,
+            backup_run::backup_schedule_get,
+            backup_run::backup_schedule_save,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

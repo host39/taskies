@@ -1,5 +1,12 @@
 import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
-import { AppBackups, DEFAULTS, generatePassword, nextSlot, SECRET } from "@web/backups/app";
+import {
+  type AppBackupState,
+  AppBackups,
+  DEFAULTS,
+  generatePassword,
+  nextSlot,
+  SECRET,
+} from "@web/backups/app";
 import { MemoryShelf, shelfName } from "@web/backups/shelf";
 import { MemoryStore } from "@web/store/memory";
 import { loadTestBackup, loadTestDomain } from "@web/testing/domain";
@@ -65,6 +72,40 @@ describe("app backup schedule", () => {
     expect(await backups.tick()).toBe(false);
     expect(await shelf.list()).toHaveLength(1);
     expect(backups.getState().status.nextAt).toBe(MONDAY + 3 * DAY + HOUR);
+  });
+});
+
+describe("app backups with a background run", () => {
+  test("shares the schedule and takes a later outcome", async () => {
+    let saved: AppBackupState | undefined;
+    const link = {
+      load: async () => saved,
+      save: async (state: AppBackupState) => {
+        saved = state;
+      },
+    };
+    await backups.configure({ ...DEFAULTS, schedule: "daily", minute: 11 * 60 });
+    await backups.connect(link);
+    expect(saved?.settings.schedule).toBe("daily");
+
+    // The background run wrote a backup while the app was closed.
+    clock = MONDAY + 3 * DAY;
+    saved = { ...(saved as AppBackupState), status: { lastAt: clock - HOUR, nextAt: 1 } };
+    await backups.connect(link);
+    const { status } = backups.getState();
+    expect(status.lastAt).toBe(clock - HOUR);
+    expect(status.nextAt).toBe(nextSlot(backups.getState().settings, clock));
+  });
+
+  test("keeps its own outcome when it is the later one", async () => {
+    await backups.configure({ ...DEFAULTS, schedule: "daily" });
+    await backups.backUp();
+    const lastAt = backups.getState().status.lastAt;
+    await backups.connect({
+      load: async () => ({ settings: DEFAULTS, status: { lastAt: 1 } }),
+      save: async () => undefined,
+    });
+    expect(backups.getState().status.lastAt).toBe(lastAt);
   });
 });
 

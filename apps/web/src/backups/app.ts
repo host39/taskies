@@ -82,11 +82,21 @@ export function generatePassword(): string {
 
 type Listener = () => void;
 
+/**
+ * Where the schedule is also saved for a run outside the web view (Android's background
+ * worker), which records its outcome there.
+ */
+export type ScheduleLink = {
+  load(): Promise<AppBackupState | undefined>;
+  save(state: AppBackupState): Promise<void>;
+};
+
 export class AppBackups {
   private listeners = new Set<Listener>();
   private state: AppBackupState;
   private running: Promise<StoredBackup> | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
+  private link: ScheduleLink | undefined;
 
   constructor(
     private readonly workspace: Workspace,
@@ -114,7 +124,31 @@ export class AppBackups {
   private set(state: AppBackupState): void {
     this.state = state;
     this.storage.setItem(KEY, JSON.stringify(state));
+    this.link
+      ?.save(state)
+      .catch((error: unknown) =>
+        log("warn", "web.backups.schedule-save.failed", { error: String(error) })
+      );
     for (const listener of this.listeners) listener();
+  }
+
+  /**
+   * Shares the schedule with a run outside the web view, and takes the outcome of its runs
+   * since the app last saw them: the later backup or failure wins, and the next slot is planned
+   * again in local time.
+   */
+  async connect(link: ScheduleLink): Promise<void> {
+    this.link = link;
+    const saved = await link.load().catch(() => undefined);
+    const { status } = this.state;
+    const latest = (state?: AppBackupStatus) => Math.max(state?.lastAt ?? 0, state?.failedAt ?? 0);
+    const next = nextSlot(this.state.settings, this.now());
+    if (saved?.status && latest(saved.status) > latest(status)) {
+      const { lastAt, failedAt, error } = saved.status;
+      this.set({ ...this.state, status: { ...status, lastAt, failedAt, error, nextAt: next } });
+    } else {
+      this.set({ ...this.state, status: { ...status, nextAt: status.nextAt ?? next } });
+    }
   }
 
   subscribe = (listener: Listener): (() => void) => {

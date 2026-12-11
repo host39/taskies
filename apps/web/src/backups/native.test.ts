@@ -1,17 +1,17 @@
 import { describe, expect, test } from "@rstest/core";
-import { NativeShelf } from "@web/backups/native";
+import { DesktopShelf, NativeShelf } from "@web/backups/native";
 import { canPick } from "@web/backups/shelf";
 import type { Invoke } from "@web/store/native";
 
 type Call = { command: string; args: unknown; headers?: Record<string, string> };
 
-function fake(answers: Record<string, unknown>): { shelf: NativeShelf; calls: Call[] } {
+function fake(answers: Record<string, unknown>): { shelf: DesktopShelf; calls: Call[] } {
   const calls: Call[] = [];
   const invoke = (async (command, args, options) => {
     calls.push({ command, args, headers: options?.headers });
     return answers[command];
   }) as Invoke;
-  return { shelf: new NativeShelf(invoke), calls };
+  return { shelf: new DesktopShelf(invoke), calls };
 }
 
 describe("NativeShelf", () => {
@@ -45,6 +45,7 @@ describe("NativeShelf", () => {
   test("picks a folder, or nothing when the dialog is cancelled", async () => {
     const { shelf } = fake({ backup_pick: null });
     expect(canPick(shelf)).toBe(true);
+    expect(canPick(new NativeShelf((async () => undefined) as Invoke))).toBe(false);
     expect(await shelf.pick()).toBeUndefined();
     const picked = fake({ backup_pick: { path: "/home/me/Backups", default: false } });
     expect(await picked.shelf.pick()).toEqual({ path: "/home/me/Backups", default: false });
