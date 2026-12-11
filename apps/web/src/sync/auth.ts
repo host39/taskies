@@ -1,7 +1,8 @@
 // Sign-in to a Taskies server (rsauth, mounted at `/api/auth`): passwords over OPAQUE (rsauth
 // ADR-011: the password never leaves the device; the client is rsauth's, bound in
 // `@taskies/wasm/crypto`), OpenID Connect (the ID token exchange; the browser flow is in
-// `@web/sync/oidc`) and email codes and links. The schemas
+// `@web/sync/oidc`) and email codes and links, each password or email sign-in with rsauth's
+// second step where the account has two-factor authentication. The schemas
 // mirror the parts of `@rsauth/contracts` (rsauth `docs/integration.md`, section 10) the app
 // reads; the package itself is not a dependency yet, so these are kept to what is used and
 // lenient about fields a newer server may add.
@@ -36,6 +37,52 @@ const signInSchema = z.object({
   data: z.object({ token: z.string().min(1), expiresAt: z.string(), user: userSchema }),
 });
 
+/** Second factors this app offers; kinds a newer server adds are skipped. */
+const FACTORS = ["totp", "webauthn", "recovery_code"] as const;
+export type Factor = (typeof FACTORS)[number];
+
+/**
+ * The `202` answer of a password or email sign-in while the account needs a second step: no
+ * session yet. `mfa_required` continues with a code or a security key, `mfa_enrollment_required`
+ * with a new authenticator app. The challenge stays in memory only.
+ */
+const stepSchema = z.object({
+  data: z.object({
+    status: z.enum(["mfa_required", "mfa_enrollment_required"]),
+    challenge: z.string().min(1),
+    factors: z
+      .array(z.string())
+      .default([])
+      .transform((values) =>
+        values.filter((value): value is Factor => FACTORS.includes(value as Factor))
+      ),
+    expiresAt: z.string(),
+  }),
+});
+
+/** A session (`200`), or the second step it waits for (`202`). */
+const outcomeSchema = z.union([signInSchema, stepSchema]);
+
+/** A new authenticator secret, shown once: type `secret`, or open `uri` in the app. */
+const totpSchema = z.object({ data: z.object({ secret: z.string().min(1), uri: z.string() }) });
+
+/** Options for `navigator.credentials.get` (WebAuthn Level 3 JSON) of the second step. */
+const keyOptionsSchema = z.object({
+  data: z.object({
+    challenge: z.string().min(1),
+    timeout: z.number().int().nonnegative(),
+    rpId: z.string(),
+    allowCredentials: z.array(
+      z.object({
+        type: z.literal("public-key"),
+        id: z.string(),
+        transports: z.array(z.string()).optional(),
+      })
+    ),
+    userVerification: z.string(),
+  }),
+});
+
 const setupSchema = z.object({
   data: z.object({
     needsSetup: z.boolean(),
@@ -59,6 +106,23 @@ const registerStartSchema = z.object({
 
 export type Setup = z.output<typeof setupSchema>["data"];
 export type SignIn = z.output<typeof signInSchema>["data"];
+export type MfaStep = z.output<typeof stepSchema>["data"];
+export type TotpSetup = z.output<typeof totpSchema>["data"];
+export type KeyOptions = z.output<typeof keyOptionsSchema>["data"];
+/** A security key's assertion, as `credential.toJSON()` writes it. */
+export type Assertion = {
+  id: string;
+  rawId: string;
+  type: string;
+  response: {
+    clientDataJSON: string;
+    authenticatorData: string;
+    signature: string;
+    userHandle?: string;
+  };
+  authenticatorAttachment?: string;
+  clientExtensionResults: Record<string, never>;
+};
 export type Provider = z.output<typeof providerSchema>;
 /** A sign-in method a server may offer. */
 export type Method = "password" | "oidc" | "email";
@@ -92,8 +156,6 @@ async function call<T extends z.ZodType>(
     body?: unknown;
     token?: string;
     fetcher?: Fetch;
-    /** A sign-in: 202 means the account needs a second step (rsauth MFA). */
-    signIn?: boolean;
   } = {}
 ): Promise<z.output<T>> {
   const headers: Record<string, string> = { [REQUEST_ID_HEADER]: crypto.randomUUID() };
@@ -127,18 +189,22 @@ async function call<T extends z.ZodType>(
       wait
     );
   }
-  if (options.signIn && response.status === 202) {
-    throw new AuthError(
-      "This account needs a second sign-in step, which this app does not offer yet.",
-      202,
-      "MFA_REQUIRED"
-    );
-  }
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
     throw new AuthError("This does not look like a Taskies server.", response.status);
   }
   return parsed.data;
+}
+
+/** Whether a sign-in answered with a second step instead of a session. */
+export function isStep(outcome: SignIn | MfaStep): outcome is MfaStep {
+  return "challenge" in outcome;
+}
+
+/** Whether the second step ran out of time; the person signs in again then. */
+export function expired(step: MfaStep, now = Date.now()): boolean {
+  const end = Date.parse(step.expiresAt);
+  return Number.isFinite(end) && now >= end;
 }
 
 /** Whether the server waits for its first account, and if anyone may sign up. */
@@ -199,13 +265,14 @@ function second(client: OpaqueClient, response: string): string {
 /**
  * Signs in with a password over OPAQUE: two round trips, and the password stays on the device. A
  * wrong password (or an unknown user) fails on the device after the first; the server counts the
- * start as a failed attempt either way.
+ * start as a failed attempt either way. An account with two-factor authentication answers with
+ * the second step instead of a session.
  */
 export async function signIn(
   url: string,
   credentials: { username: string; password: string },
   fetcher?: Fetch
-): Promise<SignIn> {
+): Promise<SignIn | MfaStep> {
   const client = await opaque(opaqueLogin, credentials.password);
   const body = { username: credentials.username, credentialRequest: client.request };
   const started = await first(client, async () => {
@@ -218,11 +285,10 @@ export async function signIn(
   };
   try {
     return (
-      await call(signInSchema, url, apiRoutes.opaqueLoginFinish, {
+      await call(outcomeSchema, url, apiRoutes.opaqueLoginFinish, {
         method: "POST",
         body: finish,
         fetcher,
-        signIn: true,
       })
     ).data;
   } catch (caught) {
@@ -283,16 +349,73 @@ export async function emailStart(url: string, email: string, fetcher?: Fetch): P
     .data.expiresInSecs;
 }
 
-/** Redeems the mailed code (with its address) or the link's token for a session. */
+/**
+ * Redeems the mailed code (with its address) or the link's token for a session, or the second
+ * step an account with two-factor authentication needs.
+ */
 export async function emailVerify(
   url: string,
   body: { email: string; code: string } | { token: string },
   fetcher?: Fetch
-): Promise<SignIn> {
+): Promise<SignIn | MfaStep> {
   const input = "token" in body ? body : { email: body.email.trim(), code: body.code.trim() };
   return (
-    await call(signInSchema, url, apiRoutes.emailVerify, { method: "POST", body: input, fetcher })
+    await call(outcomeSchema, url, apiRoutes.emailVerify, { method: "POST", body: input, fetcher })
   ).data;
+}
+
+/** Posts the second step's body and reads the session it answers. */
+async function finishStep(url: string, path: string, body: unknown, fetcher?: Fetch) {
+  return (await call(signInSchema, url, path, { method: "POST", body, fetcher })).data;
+}
+
+/**
+ * Finishes the second step with a six-digit authenticator code or an unused recovery code. A
+ * wrong code answers `INVALID_CODE`; too many lock the step (`MFA_LOCKED`, with a wait).
+ */
+export async function verifyCode(
+  url: string,
+  challenge: string,
+  code: string,
+  fetcher?: Fetch
+): Promise<SignIn> {
+  return finishStep(url, apiRoutes.mfaVerify, { challenge, code: code.trim() }, fetcher);
+}
+
+/** Starts the security key factor of the second step: the options for the browser. */
+export async function keyOptions(
+  url: string,
+  challenge: string,
+  fetcher?: Fetch
+): Promise<KeyOptions> {
+  const options = { method: "POST", body: { challenge }, fetcher };
+  return (await call(keyOptionsSchema, url, apiRoutes.webauthnBegin, options)).data;
+}
+
+/** Finishes the second step with the security key's assertion. */
+export async function verifyKey(
+  url: string,
+  challenge: string,
+  credential: Assertion,
+  fetcher?: Fetch
+): Promise<SignIn> {
+  return finishStep(url, apiRoutes.webauthnFinish, { challenge, credential }, fetcher);
+}
+
+/** Starts the authenticator app an enrollment step requires: its secret, shown once. */
+export async function enroll(url: string, challenge: string, fetcher?: Fetch): Promise<TotpSetup> {
+  const options = { method: "POST", body: { challenge }, fetcher };
+  return (await call(totpSchema, url, apiRoutes.totpBegin, options)).data;
+}
+
+/** Confirms the new authenticator app with its current code, which finishes the sign-in. */
+export async function confirmCode(
+  url: string,
+  challenge: string,
+  code: string,
+  fetcher?: Fetch
+): Promise<SignIn> {
+  return finishStep(url, apiRoutes.totpConfirm, { challenge, code: code.trim() }, fetcher);
 }
 
 /**

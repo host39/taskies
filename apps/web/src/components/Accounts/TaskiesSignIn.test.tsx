@@ -3,11 +3,12 @@
 
 import { describe, expect, test } from "@rstest/core";
 import { EmailSignIn } from "@web/components/Accounts/EmailSignIn";
+import { grouped, SecondStep } from "@web/components/Accounts/SecondStep";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
 import { CallbackView } from "@web/routes/auth/callback";
 import { EmailLinkView } from "@web/routes/auth/email";
-import type { Setup } from "@web/sync/auth";
+import type { MfaStep, Setup } from "@web/sync/auth";
 import type { ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
@@ -89,6 +90,7 @@ describe("sign-in screen", () => {
         url="https://tasks.example.com"
         intent={{ kind: "add", name: "" }}
         onSession={async () => undefined}
+        onStep={() => undefined}
         onCancel={() => undefined}
         sentTo="jane@example.com"
       />
@@ -96,6 +98,63 @@ describe("sign-in screen", () => {
     expect(html).toContain("jane@example.com");
     expect(html).toContain('autoComplete="one-time-code"');
     expect(html).toContain("Use another address");
+  });
+});
+
+const STEP: MfaStep = {
+  status: "mfa_required",
+  challenge: "challenge-1",
+  factors: ["totp", "webauthn", "recovery_code"],
+  expiresAt: "2027-01-01T00:00:00Z",
+};
+
+function second(step: MfaStep, keys: boolean): string {
+  return render(
+    <SecondStep
+      url="https://tasks.example.com"
+      step={step}
+      onSession={async () => undefined}
+      onCancel={() => undefined}
+      keys={keys}
+      setup={{
+        secret: "JBSWY3DPEHPK3PXP",
+        uri: "otpauth://totp/Taskies:jane?secret=JBSWY3DPEHPK3PXP",
+      }}
+    />
+  );
+}
+
+describe("second sign-in step", () => {
+  test("asks for a six-digit code with a numeric keyboard and offers the other factors", () => {
+    const html = second(STEP, true);
+    expect(html).toContain("authenticator app");
+    expect(html).toContain('inputMode="numeric"');
+    expect(html).toContain('autoComplete="one-time-code"');
+    expect(html).toContain("Use a security key");
+    expect(html).toContain("Use a recovery code");
+    expect(html).toContain("Start over");
+  });
+
+  test("hides the security key where WebAuthn is missing, as in the desktop and phone apps", () => {
+    expect(second(STEP, false)).not.toContain("Use a security key");
+  });
+
+  test("a key-only account signs in with the key; a recovery-only one asks for the code", () => {
+    const key = second({ ...STEP, factors: ["webauthn"] }, true);
+    expect(key).toContain("Use your security key");
+    expect(key).not.toContain("one-time-code");
+    const recovery = second({ ...STEP, factors: ["recovery_code"] }, true);
+    expect(recovery).toContain("Recovery code");
+    expect(recovery).toContain("ABCDE-FGHJK");
+  });
+
+  test("enrollment shows the setup key to type and a link for the app", () => {
+    const html = second({ ...STEP, status: "mfa_enrollment_required", factors: [] }, true);
+    expect(html).toContain("needs an authenticator app");
+    expect(html).toContain("JBSW Y3DP EHPK 3PXP");
+    expect(html).toContain('href="otpauth://totp/');
+    expect(html).toContain("Confirm");
+    expect(grouped("ABCDEFGHI")).toBe("ABCD EFGH I");
   });
 });
 

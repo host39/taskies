@@ -1,9 +1,12 @@
 import { EmailSignIn } from "@web/components/Accounts/EmailSignIn";
 import { describe, Failure, Field } from "@web/components/Accounts/Field";
+import { SecondStep } from "@web/components/Accounts/SecondStep";
 import { useUi } from "@web/components/Shell/ui";
 import {
   AuthError,
+  isStep,
   type Method,
+  type MfaStep,
   type Provider,
   register,
   type Setup,
@@ -30,6 +33,9 @@ type TaskiesSignInProps = {
 
 type Problem = { message: string; field?: string } | null;
 
+/** A second step under way, and how its session finishes the sign-in. */
+type Second = { step: MfaStep; done: (session: SignIn) => Promise<void> };
+
 /**
  * Sign in to a Taskies server with the methods it offers (`GET /api/auth/setup`): a password,
  * its OpenID Connect provider ("Sign in with Authelia"), or a code mailed to an address. On a
@@ -51,6 +57,7 @@ export function TaskiesSignIn({
   const id = useId();
   const setup = useSetup(url, initial, setError);
   const [picked, setPicked] = useState<Method | null>(null);
+  const [second, setSecond] = useState<Second | null>(null);
 
   /** Hands the session on, after showing that a new account waits for approval. */
   const finish = async (session: SignIn, claimed: boolean) => {
@@ -65,6 +72,23 @@ export function TaskiesSignIn({
   if (pending) {
     return <PendingNotice onContinue={() => run(() => onToken(pending))} />;
   }
+
+  if (second) {
+    return (
+      <div className="space-y-3">
+        <h3 className="text-base font-semibold">Second step</h3>
+        <SecondStep
+          url={url}
+          step={second.step}
+          onSession={second.done}
+          onCancel={() => setSecond(null)}
+        />
+      </div>
+    );
+  }
+
+  const onStep = (step: MfaStep, done: (session: SignIn) => Promise<void>) =>
+    setSecond({ step, done });
 
   const setupField = firstRun && (
     <SetupField
@@ -100,6 +124,7 @@ export function TaskiesSignIn({
           setupToken={setupToken}
           setupField={setupField}
           onSession={(session) => finish(session, false)}
+          onStep={onStep}
           onCancel={onCancel}
         />
       )}
@@ -109,6 +134,7 @@ export function TaskiesSignIn({
           intent={intent}
           setupToken={claim}
           onSession={finish}
+          onStep={onStep}
           onCancel={onCancel}
         />
       )}
@@ -268,6 +294,7 @@ function PasswordSignIn({
   setupToken,
   setupField,
   onSession,
+  onStep,
   onCancel,
 }: {
   url: string;
@@ -277,6 +304,8 @@ function PasswordSignIn({
   setupToken: string;
   setupField: ReactNode;
   onSession: (session: SignIn) => Promise<void>;
+  /** The account needs a second step after the password. */
+  onStep: (step: MfaStep, done: (session: SignIn) => Promise<void>) => void;
   onCancel: () => void;
 }) {
   const id = useId();
@@ -301,7 +330,7 @@ function PasswordSignIn({
     setBusy(true);
     setError(null);
     try {
-      const session = creating
+      const outcome = creating
         ? await register(url, {
             username,
             password,
@@ -309,7 +338,8 @@ function PasswordSignIn({
             setupToken,
           })
         : await signIn(url, { username, password });
-      await onSession(session);
+      if (isStep(outcome)) onStep(outcome, onSession);
+      else await onSession(outcome);
     } catch (caught) {
       setError({ message: describe(caught), field: (caught as AuthError).field });
       if (caught instanceof AuthError && caught.wait) setWaitUntil(Date.now() + caught.wait * 1000);

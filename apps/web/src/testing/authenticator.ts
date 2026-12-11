@@ -41,6 +41,13 @@ export class FakeKey {
       id: this.id,
       rawId: buffer(this.id),
       type: "public-key",
+      // An assertion's signed parts, as a key answers `get`; the vault reads none of them.
+      response: {
+        clientDataJSON: buffer(Buffer.from('{"type":"webauthn.get"}').toString("base64url")),
+        authenticatorData: buffer(Buffer.from(`data-${this.secret}`).toString("base64url")),
+        signature: buffer(Buffer.from(`signature-${this.secret}`).toString("base64url")),
+        userHandle: null,
+      },
       getClientExtensionResults: () => ({
         ...(results
           ? {

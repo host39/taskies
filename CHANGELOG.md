@@ -9,6 +9,8 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 - The Taskies brand kit ([docs/brand](./docs/brand/README.md)): a new logo (a short list whose first item is done, with square bullets), the wordmark, colour, type, spacing and component guide, and a downloadable `taskies-brand-kit.zip`. `node scripts/brand/build.mjs` draws every logo file and app icon from one geometry.
 - Security keys and passkeys unlock end-to-end encryption in the browser ([e2ee.md](./docs/e2ee.md#security-keys)): "Add security key" in an account's encryption settings, and "Use security key" on the unlock screen. Keys use the WebAuthn PRF extension, are bound to the page's hostname, and are confirmed with a second touch before they are saved; keys without PRF are refused. The secret a key returns never leaves the device. The desktop and Android apps do not offer it yet: their web views lack WebAuthn.
 
+- The second sign-in step of rsauth's two-factor authentication ([sync.md](./docs/sync.md#authentication)): after a password or an email code or link, an account with a factor enters a code from its authenticator app, a recovery code, or uses a security key (in the browser), instead of getting "This account needs a second sign-in step, which this app does not offer yet." An account whose role requires a factor and has none sets up an authenticator app on the spot (setup key and an `otpauth://` link). Wrong codes show the server's message and a lockout keeps the button off for its wait.
+
 ### Changed
 
 - rsauth is pinned to `791be65` (vault security keys, ADR-012; OPAQUE as the only password protocol, ADR-011). Vault security key slots carry a sealed relying party id (`rpId`).

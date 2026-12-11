@@ -1,5 +1,13 @@
 import { describe, Failure, Field } from "@web/components/Accounts/Field";
-import { AuthError, claimSetup, emailStart, emailVerify, type SignIn } from "@web/sync/auth";
+import {
+  AuthError,
+  claimSetup,
+  emailStart,
+  emailVerify,
+  isStep,
+  type MfaStep,
+  type SignIn,
+} from "@web/sync/auth";
 import { forget, remember } from "@web/sync/email";
 import { browserStore, type Intent } from "@web/sync/signin";
 import { type FormEvent, useEffect, useId, useState } from "react";
@@ -11,6 +19,8 @@ type EmailSignInProps = {
   setupToken?: string;
   /** Called with the session; `claimed` once the setup token made it the administrator. */
   onSession: (session: SignIn, claimed: boolean) => Promise<void>;
+  /** The account needs a second step after the code; `done` finishes with its session. */
+  onStep: (step: MfaStep, done: (session: SignIn) => Promise<void>) => void;
   onCancel: () => void;
   /** Starts on the code step for this address (tests). */
   sentTo?: string;
@@ -25,6 +35,7 @@ export function EmailSignIn({
   intent,
   setupToken,
   onSession,
+  onStep,
   onCancel,
   sentTo,
 }: EmailSignInProps) {
@@ -78,12 +89,16 @@ export function EmailSignIn({
   const verify = (event: FormEvent) => {
     event.preventDefault();
     void attempt(async () => {
-      const session = await emailVerify(url, { email, code });
+      const outcome = await emailVerify(url, { email, code });
       const storage = browserStore("local");
       if (storage) forget(storage);
-      const claimed = setupToken !== undefined;
-      if (claimed) await claimSetup(url, "email", session.token, setupToken);
-      await onSession(session, claimed);
+      const done = async (session: SignIn) => {
+        const claimed = setupToken !== undefined;
+        if (claimed) await claimSetup(url, "email", session.token, setupToken);
+        await onSession(session, claimed);
+      };
+      if (isStep(outcome)) onStep(outcome, done);
+      else await done(outcome);
     });
   };
 

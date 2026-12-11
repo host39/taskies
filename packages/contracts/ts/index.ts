@@ -88,6 +88,12 @@ export const apiRoutes = {
   emailStart: "/api/auth/email/start",
   emailVerify: "/api/auth/email/verify",
   emailSetup: "/api/auth/email/setup",
+  /** The second sign-in step (rsauth two-factor authentication), each with the challenge. */
+  mfaVerify: "/api/auth/mfa/verify",
+  totpBegin: "/api/auth/mfa/totp/begin",
+  totpConfirm: "/api/auth/mfa/totp/confirm",
+  webauthnBegin: "/api/auth/mfa/webauthn/begin",
+  webauthnFinish: "/api/auth/mfa/webauthn/finish",
   sync: "/api/v1/sync",
   syncStatus: "/api/v1/sync/status",
   records: "/api/v1/records",
