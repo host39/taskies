@@ -69,7 +69,7 @@ The first account signs up with the setup token from `AUTH_SETUP_TOKEN` and beco
   <tr><td>Who the apps talk to</td><td><a href="docs/privacy.md">docs/privacy.md</a></td></tr>
   <tr><td>Brand and logo</td><td><a href="docs/brand/README.md">docs/brand/README.md</a></td></tr>
   <tr><td>Architecture decisions</td><td><a href="docs/adr">docs/adr</a></td></tr>
-  <tr><td>Roadmap</td><td><a href="TASKS.md">TASKS.md</a></td></tr>
+  <tr><td>Roadmap</td><td><a href="https://github.com/host39/taskies/issues">GitHub issues</a></td></tr>
 </table>
 
 ## License

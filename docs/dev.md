@@ -1,6 +1,6 @@
 # Development
 
-How to build and run Taskies from a checkout, and how the code is laid out. The roadmap is in [TASKS.md](../TASKS.md), and the stack is recorded in [ADR 005](./adr/005-cross-platform-stack.md).
+How to build and run Taskies from a checkout, and how the code is laid out. The roadmap is in the [GitHub issues](https://github.com/host39/taskies/issues), and the stack is recorded in [ADR 005](./adr/005-cross-platform-stack.md).
 
 The task rules live once in Rust (`packages/domain`): the web app runs them as WebAssembly, and the desktop and mobile apps (Tauri 2 around the same React UI) and the server run them natively.
 
