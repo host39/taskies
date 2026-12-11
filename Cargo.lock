@@ -3034,6 +3034,7 @@ dependencies = [
  "rsauth-opaque",
  "rsauth-postgres",
  "rsauth-vault",
+ "rsauth-webauthn",
  "sqlx",
  "thiserror 2.0.21",
  "tracing",
@@ -3165,6 +3166,17 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-normalization",
  "zeroize",
+]
+
+[[package]]
+name = "rsauth-webauthn"
+version = "0.1.0"
+source = "git+https://github.com/host39/rsauth?rev=791be656482006302e28464698f772ab228a999e#791be656482006302e28464698f772ab228a999e"
+dependencies = [
+ "ring",
+ "rsauth-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
