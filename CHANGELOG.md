@@ -11,6 +11,8 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 - Self-signup with administrator approval ([#55](https://github.com/host39/taskies/issues/55), [env.md](./docs/env.md#signup-approval)): right after a sign-up that waits for approval, the app asks for an address and a note and sends them to the administrators, who get Approve and Reject links to the new `/auth/signup` page. The page shows the request and decides only when the button is pressed, signed in as an administrator in the app's settings.
 - Password recovery by email ([env.md](./docs/env.md#password-recovery)): "Forgot password?" mails a code and a link (the new `/auth/recover` page), and the new password is registered over OPAQUE, so the server never sees it.
 
+- The second sign-in step of rsauth's two-factor authentication ([sync.md](./docs/sync.md#authentication)): after a password or an email code or link, an account with a factor enters a code from its authenticator app, a recovery code, or uses a security key (in the browser), instead of getting "This account needs a second sign-in step, which this app does not offer yet." An account whose role requires a factor and has none sets up an authenticator app on the spot (setup key and an `otpauth://` link). Wrong codes show the server's message and a lockout keeps the button off for its wait.
+
 ### Changed
 
 - rsauth is pinned to `791be65` (vault security keys, ADR-012; OPAQUE as the only password protocol, ADR-011). Vault security key slots carry a sealed relying party id (`rpId`).

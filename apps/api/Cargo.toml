@@ -31,7 +31,7 @@ lambda_http = { workspace = true, optional = true }
 rustls = { workspace = true, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 # `smtp`: rsauth's built-in mailer for email sign-in, signup approval, and password recovery
 # (rsauth ADR-013), configured by the `AUTH_SMTP_*` variables.
-rsauth = { workspace = true, features = ["axum", "oidc", "opaque", "postgres", "smtp"] }
+rsauth = { workspace = true, features = ["axum", "oidc", "opaque", "postgres", "smtp", "webauthn"] }
 taskies-backup = { workspace = true }
 taskies-contracts = { workspace = true }
 taskies-core = { workspace = true }
@@ -49,7 +49,7 @@ uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 age = { workspace = true }
-rsauth = { workspace = true, features = ["axum", "oidc", "opaque", "postgres", "smtp", "testing", "vault"] }
+rsauth = { workspace = true, features = ["axum", "oidc", "opaque", "postgres", "smtp", "testing", "vault", "webauthn"] }
 taskies-core = { workspace = true, features = ["testing"] }
 taskies-mcp = { workspace = true }
 tower = { workspace = true, features = ["util"] }
