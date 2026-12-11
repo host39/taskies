@@ -6,6 +6,7 @@ import { qrCode } from "@taskies/wasm/crypto";
 import {
   AppDialog,
   CodesDialog,
+  KeyDialog,
   type Loaded,
   ProofDialog,
   TwoStep,
@@ -74,6 +75,30 @@ describe("two-step sign-in", () => {
     expect(html).toContain('aria-label="Remove Blue key"');
     expect(html).toContain("Never used");
     expect(html).toContain("8 left");
+  });
+
+  test("a key that signs in on its own is marked as such", () => {
+    const html = render({
+      status: { factors: ["webauthn", "recovery_code"], recoveryCodes: 8, required: false },
+      keys: [KEY, { ...KEY, id: "k2", label: "Laptop passkey", signIn: true }],
+      passkeys: true,
+    });
+    expect(html).toContain("Laptop passkey");
+    expect(html.match(/Signs in on its own/g)).toHaveLength(1);
+  });
+
+  test("adding a key offers sign-in only where the server has passkey sign-in", () => {
+    const dialog = (passkeys: boolean) =>
+      renderToString(
+        <KeyDialog
+          open
+          passkeys={passkeys}
+          onAdd={async () => undefined}
+          onClose={() => undefined}
+        />
+      );
+    expect(dialog(true)).toContain("Use it to sign in (passkey)");
+    expect(dialog(false)).not.toContain("Use it to sign in");
   });
 
   test("a required account cannot turn it off, and no codes saved is flagged", () => {

@@ -12,7 +12,8 @@ use rsauth::base64url::encode;
 use rsauth::opaque::{Registration, Server, generate_setup};
 use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes};
 use rsauth::{
-    AuthConfig, AuthMethod, Email, EmailConfig, OidcConfig, RsAuth, SignupConfig, Signups,
+    AuthConfig, AuthMethod, Email, EmailConfig, MfaConfig, OidcConfig, RsAuth, SignupConfig,
+    Signups, WebAuthnConfig,
 };
 use serde_json::{Value, json};
 use taskies_core::Ports;
@@ -138,6 +139,41 @@ pub async fn signin_app() -> (Router, Fakes) {
         .await
         .expect("built");
     (app_on(config(), auth), fakes)
+}
+
+/// The app with passwords and passkey sign-in (rsauth ADR-015), which needs two-factor
+/// authentication with security keys for the relying party `example.com`; `passkey` off leaves
+/// the passkey routes unmounted.
+pub async fn passkey_app(passkey: bool) -> Router {
+    let relying_party =
+        WebAuthnConfig::builder("example.com", vec!["https://example.com".to_owned()])
+            .build()
+            .expect("valid relying party");
+    let mut methods = vec![AuthMethod::Password];
+    if passkey {
+        methods.push(AuthMethod::Passkey);
+    }
+    let settings = AuthConfig::builder()
+        .methods(methods)
+        .setup_token(SETUP)
+        .opaque_setup(Fakes::SETUP)
+        .registration(Signups::Open)
+        .vault(true)
+        .mfa(
+            MfaConfig::builder("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
+                .webauthn(relying_party)
+                .build()
+                .expect("valid mfa config"),
+        )
+        .build()
+        .expect("valid auth config");
+    let auth = RsAuth::builder()
+        .ports(Fakes::new().ports())
+        .config(settings)
+        .build()
+        .await
+        .expect("built");
+    app_on(config(), auth)
 }
 
 /// The app on rsauth's in-memory storage with the real OPAQUE server and a fresh setup, for tests

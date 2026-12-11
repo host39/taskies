@@ -100,7 +100,7 @@ Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Con
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email` (for example `password,oidc,email`). The web app shows the ones `GET /api/auth/setup` reports |
+| `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email`, `passkey` (for example `password,oidc,email`). `passkey` needs `AUTH_MFA=true` and `AUTH_MFA_WEBAUTHN=true` ([Passkey Sign-In](#passkey-sign-in)). The web app shows the ones `GET /api/auth/setup` reports |
 | `AUTH_OPAQUE_SETUP` | required while `password` is in `AUTH_METHODS` | The OPAQUE server setup of password sign-in (128 bytes, base64url; see [Passwords](#passwords)). Without it the API does not start. A long-lived secret: the same on every instance, from the secret store, and backed up |
 | `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment token from an administrator (an invited or reset account) stays valid, 1 to 720 hours |
 | `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (an administrator approves each, see [Signup Approval](#signup-approval)) or `open`. The local sample sets `open` |
@@ -117,7 +117,7 @@ Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Con
 
 The API checks the `auth` schema at startup, so it needs a reachable, migrated database (`make migrate` runs rsauth's migrations before Taskies' own).
 
-Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc`, and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/opaque/register/start` and `/finish`, `POST /api/auth/opaque/login/start` and `/finish`, `POST /api/auth/opaque/enroll/start` and `/finish`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`, `POST /api/auth/password/forgot` and `/reset`, `POST /api/auth/signup/review` and `/decide`), each only while its method or feature is on.
+Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc`, and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/opaque/register/start` and `/finish`, `POST /api/auth/opaque/login/start` and `/finish`, `POST /api/auth/opaque/enroll/start` and `/finish`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`, `POST /api/auth/passkey/begin` and `/finish`, `POST /api/auth/password/forgot` and `/reset`, `POST /api/auth/signup/review` and `/decide`), each only while its method or feature is on.
 
 New OpenID Connect and email accounts wait for an administrator's approval by default (`pending`): they can sign in, and the web app keeps their session, but sync answers `403` until an administrator approves them, from the mailed link ([Signup Approval](#signup-approval)) or `POST /api/admin/users/{id}/approve`. On a first run without passwords, the web app asks for the setup token and, after the person signs in with the provider or an email code, calls `POST /api/auth/oidc/setup` or `/api/auth/email/setup`, which makes that account the approved administrator.
 
@@ -136,6 +136,10 @@ cargo run -p rsauth --example opaque-setup
 ### Two-Factor Authentication
 
 Off by default. Set `AUTH_MFA=true` and `AUTH_MFA_KEY` (32 random bytes as base64url, `openssl rand -base64 32 | tr '+/' '-_'`, from the secret store) to ask for a second step after password and email sign-in: an authenticator app code or a recovery code. Add `AUTH_MFA_WEBAUTHN=true` with `AUTH_WEBAUTHN_RP_ID` (the web app's host name) and `AUTH_WEBAUTHN_ORIGINS` for security keys and passkeys. The other `AUTH_MFA_*` settings (required roles, lockout) are in the [rsauth integration guide](https://github.com/host39/rsauth/blob/main/docs/integration.md#two-factor-authentication). The web app shows the second step; `taskies-mcp` cannot, so accounts with two-factor sign-in use `--token` there.
+
+### Passkey Sign-In
+
+Add `passkey` to `AUTH_METHODS` next to another method (for example `password,passkey`), with two-factor authentication and security keys on (`AUTH_MFA=true`, `AUTH_MFA_KEY`, `AUTH_MFA_WEBAUTHN=true`, `AUTH_WEBAUTHN_RP_ID`, `AUTH_WEBAUTHN_ORIGINS`); without them the API does not start. A signed-in person adds a key in Settings, Accounts with "Use it to sign in (passkey)", and from then on signs in with "Sign in with a passkey" or the username field's autofill, without a username or password and without a second step (rsauth ADR-015). Such a key is also a second factor after a password. Keys added before must be removed and added again to sign in. Every failure answers `401 PASSKEY_REJECTED` and counts against the client IP (`AUTH_IP_FAILURE_LIMIT`). Browsers only: the desktop and phone apps' web views lack WebAuthn. rsauth's migration `20261217120000_add_passkey_sign_in` runs with `make migrate`.
 
 ### OpenID Connect
 

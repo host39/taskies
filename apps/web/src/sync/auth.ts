@@ -638,6 +638,8 @@ const passkeySchema = z.object({
   label: z.string(),
   createdAt: z.string(),
   lastUsedAt: z.string().optional(),
+  /** The key signs in on its own, without a password (a sign-in passkey, rsauth ADR-015). */
+  signIn: z.boolean().optional(),
 });
 
 const passkeysSchema = z.object({ items: z.array(passkeySchema) });
@@ -842,4 +844,77 @@ export async function stepped<T>(
     await stepUp(url, token, await ask(false), fetcher);
     return action();
   }
+}
+
+// Passkey sign-in (rsauth ADR-015, `docs/sync.md`): with `passkey` in the server's methods, a
+// passkey that verifies the user signs in on its own, without a username, for a session that
+// needs no second step. A sign-in passkey is registered like a security key with
+// `passkey: true`, and it is also a second factor after a password.
+
+/** The answer to `POST /auth/passkey/begin`: the ceremony's token, once, and the browser's options. */
+const passkeyBeginSchema = z.object({
+  data: z.object({
+    token: z.string().min(1),
+    options: keyOptionsSchema.shape.data,
+    expiresAt: z.string(),
+  }),
+});
+
+/** A passkey sign-in under way: send `token` back with the passkey's assertion, once. */
+export type PasskeyStart = z.output<typeof passkeyBeginSchema>["data"];
+
+/** Whether the server offers passkey sign-in (`passkey` in `AUTH_METHODS`). */
+export function offersPasskeys(setup: Setup | null): boolean {
+  return setup?.methods.includes("passkey") ?? false;
+}
+
+/**
+ * Starts a passkey sign-in: options for `navigator.credentials.get` that name no account (empty
+ * `allowCredentials`), so they also work for the username field's autofill. The ceremony lasts 5
+ * minutes and is used once.
+ */
+export async function passkeyBegin(url: string, fetcher?: Fetch): Promise<PasskeyStart> {
+  const options = { method: "POST", body: {}, fetcher };
+  return (await call(passkeyBeginSchema, url, apiRoutes.passkeyBegin, options)).data;
+}
+
+/**
+ * Finishes a passkey sign-in with the ceremony's token and the passkey's assertion (no PRF
+ * results). Every refusal answers `PASSKEY_REJECTED` without saying why; a disabled account
+ * `FORBIDDEN`, and too many failures from this address `RATE_LIMITED` with a wait.
+ */
+export async function passkeyFinish(
+  url: string,
+  token: string,
+  credential: Assertion,
+  fetcher?: Fetch
+): Promise<SignIn> {
+  return finishStep(url, apiRoutes.passkeyFinish, { token, credential }, fetcher);
+}
+
+/** Starts registering a passkey that signs in on its own: a discoverable, verified credential. */
+export async function passkeyCreation(
+  url: string,
+  token: string,
+  fetcher?: Fetch
+): Promise<CreationOptions> {
+  const options = { method: "POST", body: { passkey: true }, token, fetcher };
+  return (await call(creationSchema, url, apiRoutes.webauthnRegisterBegin, options)).data;
+}
+
+/** Finishes registering a sign-in passkey, as {@link passkeyCreation} asked; other sessions end. */
+export async function addPasskey(
+  url: string,
+  token: string,
+  credential: Registration,
+  label: string,
+  fetcher?: Fetch
+): Promise<void> {
+  const body = { credential, label: label.trim() || undefined, passkey: true };
+  await call(z.unknown(), url, apiRoutes.webauthnRegisterFinish, {
+    method: "POST",
+    body,
+    token,
+    fetcher,
+  });
 }

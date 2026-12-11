@@ -76,17 +76,29 @@ export type FakeBrowser = {
   /** The key the person touches next. */
   key: FakeKey;
   /** Options the page passed, as JSON or binary. */
-  calls: { kind: "create" | "get"; options: Options }[];
+  calls: { kind: "create" | "get"; options: Options; mediation?: string }[];
   /** Makes the next ceremony fail with this `DOMException` name. */
   fail?: string;
   /** Whether `PublicKeyCredential` has the `parse*FromJSON` helpers. */
   parse: boolean;
+  /** A conditional `get` waits until the page aborts it, as when nobody picks from the autofill. */
+  hold?: boolean;
   restore: () => void;
 };
 
+/** Rejects as a browser does once `signal` aborts the request. */
+function aborted(signal: AbortSignal | undefined): Promise<never> {
+  return new Promise((_, reject) => {
+    const stop = () => reject(new DOMException("aborted", "AbortError"));
+    if (signal?.aborted) stop();
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+}
+
 /**
  * Installs the fake browser on `globalThis` at `hostname`. `capabilities` is what
- * `getClientCapabilities` answers (`undefined`: the browser lacks it).
+ * `getClientCapabilities` answers (`undefined`: the browser lacks it), and `conditional` what
+ * `isConditionalMediationAvailable` answers (`undefined`: the browser lacks it).
  */
 export function fakeBrowser(
   key: FakeKey,
@@ -94,7 +106,13 @@ export function fakeBrowser(
     hostname = "tasks.example.com",
     capabilities,
     parse = true,
-  }: { hostname?: string; capabilities?: Record<string, boolean>; parse?: boolean } = {}
+    conditional,
+  }: {
+    hostname?: string;
+    capabilities?: Record<string, boolean>;
+    parse?: boolean;
+    conditional?: boolean;
+  } = {}
 ): FakeBrowser {
   const browser: FakeBrowser = { key, calls: [], parse, restore: () => undefined };
   const credentials = {
@@ -119,8 +137,18 @@ export function fakeBrowser(
         })
       );
     },
-    get: async ({ publicKey }: { publicKey: Options }) => {
-      browser.calls.push({ kind: "get", options: publicKey });
+    get: async ({
+      publicKey,
+      mediation,
+      signal,
+    }: {
+      publicKey: Options;
+      mediation?: string;
+      signal?: AbortSignal;
+    }) => {
+      browser.calls.push({ kind: "get", options: publicKey, mediation });
+      if (signal?.aborted) throw new DOMException("aborted", "AbortError");
+      if (browser.hold && mediation === "conditional") await aborted(signal);
       if (browser.fail) throw new DOMException("refused", browser.fail);
       const current = browser.key;
       const salt = publicKey.extensions?.prf?.evalByCredential?.[current.id]?.first;
@@ -132,6 +160,9 @@ export function fakeBrowser(
   };
   const api = {
     ...(capabilities ? { getClientCapabilities: async () => capabilities } : {}),
+    ...(conditional === undefined
+      ? {}
+      : { isConditionalMediationAvailable: async () => conditional }),
     ...(parse
       ? {
           parseCreationOptionsFromJSON: (options: unknown) => options,

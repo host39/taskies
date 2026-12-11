@@ -40,7 +40,7 @@ function render(node: ReactNode): string {
   );
 }
 
-function signIn(initial: Setup): string {
+function signIn(initial: Setup, keys = false): string {
   return render(
     <TaskiesSignIn
       url="https://tasks.example.com"
@@ -48,6 +48,7 @@ function signIn(initial: Setup): string {
       onToken={async () => undefined}
       onCancel={() => undefined}
       initial={initial}
+      keys={keys}
     />
   );
 }
@@ -80,6 +81,29 @@ describe("sign-in screen", () => {
     expect(html).toContain("Set up this server");
     expect(html).toContain("Setup token");
     expect(html).toContain("Sign in with Authelia");
+  });
+
+  test("offers a passkey and marks the username field for passkey autofill", () => {
+    const html = signIn({ ...ALL, methods: ["password", "passkey"] }, true);
+    expect(html).toContain("Sign in with a passkey");
+    expect(html).toContain('autoComplete="username webauthn"');
+  });
+
+  test("no passkey without the method, without WebAuthn, or on a first run", () => {
+    const off = signIn({ ...ALL, methods: ["password"] }, true);
+    expect(off).not.toContain("passkey");
+    expect(off).toContain('autoComplete="username"');
+    const app = signIn({ ...ALL, methods: ["password", "passkey"] }, false);
+    expect(app).not.toContain("Sign in with a passkey");
+    expect(app).not.toContain("webauthn");
+    const fresh = signIn({ ...ALL, needsSetup: true, methods: ["password", "passkey"] }, true);
+    expect(fresh).not.toContain("Sign in with a passkey");
+  });
+
+  test("a passkey-only server still offers its passkey", () => {
+    const html = signIn({ ...ALL, methods: ["passkey"], oidc: undefined }, true);
+    expect(html).toContain("Sign in with a passkey");
+    expect(html).not.toContain("offers no sign-in this app supports");
   });
 
   test("says when the server offers nothing this app supports", () => {

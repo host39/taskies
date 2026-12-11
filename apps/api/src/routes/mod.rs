@@ -10,6 +10,8 @@ pub mod health;
 mod mcp;
 pub mod oidc;
 #[cfg(test)]
+mod passkey;
+#[cfg(test)]
 mod signin;
 pub mod sync;
 

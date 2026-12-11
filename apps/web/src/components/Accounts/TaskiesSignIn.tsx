@@ -1,5 +1,6 @@
 import { EmailSignIn } from "@web/components/Accounts/EmailSignIn";
 import { describe, Failure, Field } from "@web/components/Accounts/Field";
+import { PasskeySignIn } from "@web/components/Accounts/PasskeySignIn";
 import { PasswordRecovery } from "@web/components/Accounts/PasswordRecovery";
 import { SecondStep } from "@web/components/Accounts/SecondStep";
 import { SignupRequest } from "@web/components/Accounts/SignupRequest";
@@ -10,6 +11,7 @@ import {
   isStep,
   type Method,
   type MfaStep,
+  offersPasskeys,
   type Provider,
   register,
   type Setup,
@@ -20,6 +22,7 @@ import {
 import { flowStore, startOidc, webRedirect } from "@web/sync/oidc";
 import { appRedirect, openExternal } from "@web/sync/return";
 import type { Intent } from "@web/sync/signin";
+import { signInKeys } from "@web/sync/webauthn";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 
 type TaskiesSignInProps = {
@@ -33,10 +36,12 @@ type TaskiesSignInProps = {
   again?: boolean;
   /** The server's sign-in methods when already known (tests); fetched otherwise. */
   initial?: Setup;
+  /** Whether this device can use passkeys; checked when left out (tests). */
+  keys?: boolean;
 };
 
 /** How the account signed in. */
-type Sign = "password" | "email";
+type Sign = "password" | "email" | "passkey";
 
 type Problem = { message: string; field?: string } | null;
 
@@ -45,7 +50,8 @@ type Second = { step: MfaStep; done: (session: SignIn) => Promise<void> };
 
 /**
  * Sign in to a Taskies server with the methods it offers (`GET /api/auth/setup`): a password,
- * its OpenID Connect provider ("Sign in with Authelia"), or a code mailed to an address. On a
+ * its OpenID Connect provider ("Sign in with Authelia"), a code mailed to an address, or a
+ * passkey (with a button, or from the username field's autofill). On a
  * first run the setup token makes the first account the server's administrator; later, a
  * password account can be created when the server allows sign-up.
  */
@@ -56,6 +62,7 @@ export function TaskiesSignIn({
   onCancel,
   again = false,
   initial,
+  keys,
 }: TaskiesSignInProps) {
   const { run } = useUi();
   const [setupToken, setSetupToken] = useState("");
@@ -77,6 +84,8 @@ export function TaskiesSignIn({
   };
 
   const { methods, method, form, provider, firstRun, canCreate } = shape(setup, picked, again);
+  // Passkeys sign in to existing accounts only, in browsers (the app web views lack WebAuthn).
+  const passkeys = offersPasskeys(setup) && !firstRun && (keys ?? signInKeys());
   // A first run sends the setup token along with whichever method signs in.
   const claim = firstRun ? setupToken : undefined;
 
@@ -134,8 +143,15 @@ export function TaskiesSignIn({
       <h3 id={`${id}-title`} className="text-base font-semibold">
         {firstRun ? "Set up this server" : "Sign in"}
       </h3>
-      <Intro setup={setup} />
+      <Intro setup={setup} passkeys={passkeys} />
       {form !== "password" && setupField}
+      {passkeys && (
+        <PasskeySignIn
+          url={url}
+          autofill={form === "password"}
+          onSession={(session) => finish(session, false, "passkey")}
+        />
+      )}
       {provider && (
         <ProviderButton
           url={url}
@@ -155,6 +171,7 @@ export function TaskiesSignIn({
           setupField={setupField}
           recovery={setup?.passwordRecovery === true}
           initialUsername={returning}
+          passkeys={passkeys}
           onForgot={() => setRecovering(true)}
           onSession={(session) => finish(session, false, "password")}
           onStep={onStep}
@@ -262,7 +279,7 @@ function useSetup(
 }
 
 /** What the server needs: its first administrator, or a method this app supports. */
-function Intro({ setup }: { setup: Setup | null }) {
+function Intro({ setup, passkeys }: { setup: Setup | null; passkeys: boolean }) {
   if (setup?.needsSetup) {
     return (
       <p className="text-xs text-muted">
@@ -271,7 +288,8 @@ function Intro({ setup }: { setup: Setup | null }) {
       </p>
     );
   }
-  const supported = setup?.methods.some((item) => ["password", "oidc", "email"].includes(item));
+  const supported =
+    passkeys || setup?.methods.some((item) => ["password", "oidc", "email"].includes(item));
   if (setup && !supported) {
     return <p className="text-sm text-muted">This server offers no sign-in this app supports.</p>;
   }
@@ -342,6 +360,7 @@ function PasswordSignIn({
   setupField,
   recovery,
   initialUsername,
+  passkeys,
   onForgot,
   onSession,
   onStep,
@@ -356,6 +375,8 @@ function PasswordSignIn({
   /** The server mails recovery codes: "Forgot password?" is offered. */
   recovery: boolean;
   initialUsername: string;
+  /** The browser may offer passkeys in the username field's autofill. */
+  passkeys: boolean;
   onForgot: () => void;
   onSession: (session: SignIn) => Promise<void>;
   /** The account needs a second step after the password. */
@@ -410,7 +431,7 @@ function PasswordSignIn({
         <input
           id={`${id}-user`}
           className="text-field"
-          autoComplete="username"
+          autoComplete={passkeys && !creating ? "username webauthn" : "username"}
           required
           value={username}
           aria-invalid={invalid("username")}
