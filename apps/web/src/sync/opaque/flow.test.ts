@@ -1,11 +1,13 @@
 // The OPAQUE worker protocol: the worker side's answers, and the page's side over a Worker that
-// runs it, with the password sent once and the worker terminated when the flow ends.
+// runs it, with the password sent once and the worker terminated when the flow ends. A sign-in's
+// worker registers the same password once more for a rekey (rsauth ADR-017).
 
 import { afterEach, beforeAll, describe, expect, test } from "@rstest/core";
 import { isOpaqueError } from "@taskies/wasm/crypto";
 import { opaqueFlow } from "@web/sync/opaque/flow";
-import { type Command, type Reply, serve } from "@web/sync/opaque/protocol";
+import { type Clients, type Reply, serve } from "@web/sync/opaque/protocol";
 import { loadTestCrypto } from "@web/testing/domain";
+import { FakeWorker, standIns } from "@web/testing/opaque";
 
 const PASSWORD = "correct horse battery";
 
@@ -17,13 +19,13 @@ beforeAll(async () => {
   await loadTestCrypto();
 });
 
-function replies() {
+function replies(clients?: Clients) {
   const sent: Reply[] = [];
   const moved: ArrayBuffer[] = [];
   const server = serve((reply, transfer) => {
     sent.push(reply);
     moved.push(...(transfer ?? []));
-  });
+  }, clients);
   return { sent, moved, server };
 }
 
@@ -62,37 +64,49 @@ describe("worker side", () => {
       "failed",
     ]);
   });
-});
 
-/** A Worker that runs the worker side on this thread, copying messages as `postMessage` does. */
-class FakeWorker extends EventTarget {
-  static all: FakeWorker[] = [];
-  readonly commands: Command[] = [];
-  terminated = false;
-  private readonly server = serve((reply, transfer) => {
-    queueMicrotask(() => {
-      if (this.terminated) return;
-      const event = new Event("message") as Event & { data: Reply };
-      event.data = structuredClone(reply, { transfer });
-      this.dispatchEvent(event);
-    });
+  test("a finished sign-in registers the same password once more for a rekey", async () => {
+    const { passwords, clients } = standIns();
+    const { sent, moved, server } = replies(clients);
+    await server.handle({ type: "start", kind: "login", password: PASSWORD });
+    await server.handle({ type: "finish", response: "credential-response" });
+    await server.handle({ type: "rekey" });
+    await server.handle({ type: "finish", response: ANSWER });
+    await server.handle({ type: "rekey" });
+    expect(sent.map((reply) => reply.type)).toEqual([
+      "request",
+      "message",
+      "request",
+      "message",
+      "failed",
+    ]);
+    expect(passwords).toEqual([PASSWORD, PASSWORD]);
+    expect(JSON.stringify(sent)).not.toContain(PASSWORD);
+    const record = sent[3];
+    if (record?.type !== "message") throw new Error("no record");
+    expect(record.exportKey).toHaveLength(64);
+    expect(moved).toContain(record.exportKey.buffer);
   });
 
-  constructor() {
-    super();
-    FakeWorker.all.push(this);
-  }
+  test("refuses a rekey before the finish, after a failed one, and after a registration", async () => {
+    const early = replies();
+    await early.server.handle({ type: "start", kind: "login", password: PASSWORD });
+    await early.server.handle({ type: "rekey" });
+    expect(early.sent.map((reply) => reply.type)).toEqual(["request", "failed"]);
 
-  postMessage(command: Command) {
-    this.commands.push(structuredClone(command));
-    void this.server.handle(structuredClone(command));
-  }
+    const wrong = replies();
+    await wrong.server.handle({ type: "start", kind: "login", password: PASSWORD });
+    await wrong.server.handle({ type: "finish", response: "AAAA" });
+    await wrong.server.handle({ type: "rekey" });
+    expect(wrong.sent.map((reply) => reply.type)).toEqual(["request", "failed", "failed"]);
 
-  terminate() {
-    this.terminated = true;
-    this.server.close();
-  }
-}
+    const signUp = replies();
+    await signUp.server.handle({ type: "start", kind: "registration", password: PASSWORD });
+    await signUp.server.handle({ type: "finish", response: ANSWER });
+    await signUp.server.handle({ type: "rekey" });
+    expect(signUp.sent.map((reply) => reply.type)).toEqual(["request", "message", "failed"]);
+  });
+});
 
 describe("page side", () => {
   const global = globalThis as { Worker?: unknown };
@@ -100,6 +114,7 @@ describe("page side", () => {
   afterEach(() => {
     delete global.Worker;
     FakeWorker.all = [];
+    FakeWorker.clients = undefined;
   });
 
   test("sends the password once and terminates the worker after the finish", async () => {
@@ -127,5 +142,50 @@ describe("page side", () => {
     const flow = await opaqueFlow("login", PASSWORD);
     flow.close();
     expect(FakeWorker.all[0]?.terminated).toBe(true);
+  });
+
+  test("close settles an operation that waits for the worker", async () => {
+    global.Worker = FakeWorker;
+    FakeWorker.clients = standIns().clients;
+    const flow = await opaqueFlow("login", PASSWORD);
+    const finishing = flow.finish("credential-response");
+    flow.close();
+    const error = await finishing.catch((caught) => caught);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe("Failed");
+    expect(FakeWorker.all[0]?.terminated).toBe(true);
+  });
+
+  test("a sign-in keeps its worker for one registration of the same password", async () => {
+    global.Worker = FakeWorker;
+    FakeWorker.clients = standIns().clients;
+    const flow = await opaqueFlow("login", PASSWORD);
+    const signed = await flow.finish("credential-response");
+    expect(signed.exportKey).toHaveLength(64);
+    const [worker] = FakeWorker.all;
+    expect(worker?.terminated).toBe(false);
+
+    const registration = await flow.again();
+    expect(registration.request.length).toBeGreaterThan(0);
+    const record = await registration.finish(ANSWER);
+    expect(record.exportKey).toHaveLength(64);
+    expect(worker?.terminated).toBe(true);
+    expect(worker?.commands.map((command) => command.type)).toEqual([
+      "start",
+      "finish",
+      "rekey",
+      "finish",
+    ]);
+    expect(JSON.stringify(worker?.commands.slice(1))).not.toContain(PASSWORD);
+  });
+
+  test("close ends a sign-in's worker, and nothing runs after it", async () => {
+    global.Worker = FakeWorker;
+    FakeWorker.clients = standIns().clients;
+    const flow = await opaqueFlow("login", PASSWORD);
+    await flow.finish("credential-response");
+    flow.close();
+    expect(FakeWorker.all[0]?.terminated).toBe(true);
+    await expect(flow.again()).rejects.toThrow("This password flow has ended.");
   });
 });

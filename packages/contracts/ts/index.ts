@@ -97,6 +97,12 @@ export const apiRoutes = {
   /** A password change of the signed-in account: the current password and the new one. */
   opaquePasswordStart: "/api/auth/opaque/password/start",
   opaquePasswordFinish: "/api/auth/opaque/password/finish",
+  /**
+   * The same password registered again under the server's current OPAQUE setup, right after a
+   * sign-in that answered with a `rekey` grant (rsauth ADR-017).
+   */
+  opaqueRekeyStart: "/api/auth/opaque/rekey/start",
+  opaqueRekeyFinish: "/api/auth/opaque/rekey/finish",
   setup: "/api/auth/setup",
   oidcSession: "/api/auth/oidc/session",
   oidcSetup: "/api/auth/oidc/setup",

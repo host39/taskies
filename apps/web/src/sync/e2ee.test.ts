@@ -976,6 +976,65 @@ describe("password slot", () => {
     expect(laptop.sync.encryption(laptop.id).unlocked).toBe(true);
   });
 
+  test("a rekey opens the slot with the sign-in's export key and wraps it with the rekey's", async () => {
+    const server = new Server();
+    const laptop = await withPassword(server, 5);
+    const before = passwordSlot(server);
+    // The rekey moved the record to the current setup: the server marks the slot stale.
+    for (const slot of server.vault?.slots ?? []) {
+      if (slot.kind === "password") slot.stale = true;
+    }
+
+    const phone = await device(server);
+    const [previous, next] = [exportKey(5), exportKey(6)];
+    expect(await phone.sync.rekeyPassword(phone.id, previous, next)).toBe("unlocked");
+    expect(zeroed(previous) && zeroed(next)).toBe(true);
+    expect(status(phone)).toBe("synced");
+    expect(titles(phone)).toContain("Behind the password");
+    const after = passwordSlot(server);
+    expect(after?.id).toBe(before?.id);
+    expect(after?.wrap).not.toBe(before?.wrap);
+    expect(after?.stale).toBeUndefined();
+    expect(phone.sync.passwordStale(phone.id)).toBe(false);
+    expect(server.sent.join("\n")).not.toContain(encoded(5));
+    expect(server.sent.join("\n")).not.toContain(encoded(6));
+
+    // The rekey's export key unlocks from now on; the sign-in's no longer does.
+    const tablet = await device(server);
+    expect(await tablet.sync.unlockPassword(tablet.id, exportKey(5))).toBe("stale");
+    expect(await tablet.sync.unlockPassword(tablet.id, exportKey(6))).toBe("unlocked");
+
+    // An unlocked device wraps it again with the key it holds.
+    expect(await laptop.sync.rekeyPassword(laptop.id, exportKey(6), exportKey(7))).toBe("none");
+    const watch = await device(server);
+    expect(await watch.sync.unlockPassword(watch.id, exportKey(7))).toBe("unlocked");
+  });
+
+  test("a rekey whose slot does not open stays stale, and a failed rewrap keeps the unlock", async () => {
+    const server = new Server();
+    await withPassword(server, 5);
+    const phone = await device(server);
+    const [previous, next] = [exportKey(9), exportKey(6)];
+    expect(await phone.sync.rekeyPassword(phone.id, previous, next)).toBe("stale");
+    expect(zeroed(previous) && zeroed(next)).toBe(true);
+    expect(phone.sync.passwordStale(phone.id)).toBe(true);
+    expect(status(phone)).toBe("locked");
+
+    // The rewrap is refused: the device is unlocked all the same, and the slot reads stale.
+    const tablet = await device(server);
+    const wrap = passwordSlot(server)?.wrap;
+    server.conflict = true;
+    expect(await tablet.sync.rekeyPassword(tablet.id, exportKey(5), exportKey(6))).toBe("unlocked");
+    server.conflict = false;
+    expect(tablet.sync.encryption(tablet.id).unlocked).toBe(true);
+    expect(tablet.sync.passwordStale(tablet.id)).toBe(true);
+    expect(passwordSlot(server)?.wrap).toBe(wrap);
+
+    // Without a vault nothing changes.
+    const plain = await device(new Server());
+    expect(await plain.sync.rekeyPassword(plain.id, exportKey(5), exportKey(6))).toBe("none");
+  });
+
   test("a slot another device replaced clears this device's stale mark", async () => {
     const server = new Server();
     const laptop = await withPassword(server, 5);

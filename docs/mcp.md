@@ -58,7 +58,7 @@ cargo build --release -p taskies-mcp          # target/release/taskies-mcp
 taskies-mcp login --server https://tasks.example.com
 ```
 
-`login` asks for the username and password and signs in over OPAQUE with rsauth's Rust client, so the password never leaves the device (or takes a pasted session token with `--token`, for accounts that sign in with OpenID Connect or email, or that need a second sign-in step), then, when the account has a key vault, for the encryption passphrase (or a recovery key with `--recovery`). It prints the client configuration:
+`login` asks for the username and password and signs in over OPAQUE with rsauth's Rust client, so the password never leaves the device (after a rotation of the server's OPAQUE setup it also registers the password again under the current setup, rsauth ADR-017; a failure is logged as `mcp.opaque.rekey-failed` and leaves the sign-in as it is) (or takes a pasted session token with `--token`, for accounts that sign in with OpenID Connect or email, or that need a second sign-in step), then, when the account has a key vault, for the encryption passphrase (or a recovery key with `--recovery`). It prints the client configuration:
 
 ```json
 { "mcpServers": { "taskies": { "command": "/usr/local/bin/taskies-mcp", "args": ["serve"] } } }

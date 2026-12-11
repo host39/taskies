@@ -2,6 +2,7 @@ import { type AccountKind, createAccount, type NewAccount } from "@taskies/wasm"
 import type { Collection } from "@taskies/wasm/caldav";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { message, useUi } from "@web/components/Shell/ui";
+import { wipe } from "@web/sync/auth";
 import { CORS_HELP, calendarProjects, discover, startState } from "@web/sync/caldav";
 import { useSync } from "@web/sync/hooks";
 import { autoUnlock } from "@web/sync/signin";
@@ -122,12 +123,12 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           url={url}
           intent={{ kind: "add", name: name.trim() }}
           onCancel={onDone}
-          onToken={async (token, exportKey) => {
+          onToken={async (token, keys) => {
             try {
               const account = await sync?.addAccount(input(), token);
-              if (sync && account && exportKey) await autoUnlock(sync, account.id, exportKey);
+              if (sync && account && keys) await autoUnlock(sync, account.id, keys);
             } finally {
-              exportKey?.fill(0);
+              if (keys) wipe(keys);
             }
             onDone();
           }}

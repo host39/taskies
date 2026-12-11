@@ -8,6 +8,7 @@ import { useUi } from "@web/components/Shell/ui";
 import { isNative } from "@web/native";
 import {
   AuthError,
+  type ExportKeys,
   isStep,
   type Method,
   type MfaStep,
@@ -18,6 +19,7 @@ import {
   type SignIn,
   setupStatus,
   signIn,
+  wipe,
 } from "@web/sync/auth";
 import { flowStore, startOidc, webRedirect } from "@web/sync/oidc";
 import { appRedirect, openExternal } from "@web/sync/return";
@@ -31,10 +33,11 @@ type TaskiesSignInProps = {
   intent: Intent;
   /**
    * Called with the session token once signed in, and after a password sign-in with its export
-   * key, which unlocks encryption without a prompt (`docs/e2ee.md`, "Password Slot"). The callee
-   * zeroes the export key once used.
+   * keys, which unlock encryption without a prompt (`docs/e2ee.md`, "Password Slot"; after a
+   * rekey, rsauth ADR-017, they also wrap the password slot again). The callee zeroes them once
+   * used.
    */
-  onToken: (token: string, exportKey?: Uint8Array) => Promise<void>;
+  onToken: (token: string, keys?: ExportKeys) => Promise<void>;
   onCancel: () => void;
   /** Sign-in only (an account that was signed out): no sign-up. */
   again?: boolean;
@@ -85,23 +88,30 @@ export function TaskiesSignIn({
   const [picked, setPicked] = useState<Method | null>(null);
   const [second, setSecond] = useState<Second | null>(null);
 
+  // What a second step holds (a password sign-in's worker and export key) ends with the form and
+  // with the page.
+  useEffect(() => {
+    if (!second?.drop) return;
+    const drop = second.drop;
+    window.addEventListener("pagehide", drop);
+    return () => {
+      window.removeEventListener("pagehide", drop);
+      drop();
+    };
+  }, [second]);
+
   /**
    * Hands the session on, after showing that a new account waits for approval. A pending account
-   * cannot use the key vault, so the export key of its password is zeroed then.
+   * cannot use the key vault, so the export keys of its password are zeroed then.
    */
-  const finish = async (
-    session: SignIn,
-    claimed: boolean,
-    method: Sign,
-    exportKey?: Uint8Array
-  ) => {
+  const finish = async (session: SignIn, claimed: boolean, method: Sign, keys?: ExportKeys) => {
     const waits = session.user.pending && !claimed;
     if (waits) {
-      exportKey?.fill(0);
+      if (keys) wipe(keys);
       setPending({ token: session.token, method });
       return;
     }
-    await run(() => onToken(session.token, exportKey));
+    await run(() => onToken(session.token, keys));
   };
 
   const { methods, method, form, provider, firstRun, canCreate } = shape(setup, picked, again);
@@ -196,7 +206,7 @@ export function TaskiesSignIn({
           initialUsername={returning}
           passkeys={passkeys}
           onForgot={() => setRecovering(true)}
-          onSession={(session, exportKey) => finish(session, false, "password", exportKey)}
+          onSession={(session, keys) => finish(session, false, "password", keys)}
           onStep={onStep}
           onCancel={onCancel}
         />
@@ -401,8 +411,8 @@ function PasswordSignIn({
   /** The browser may offer passkeys in the username field's autofill. */
   passkeys: boolean;
   onForgot: () => void;
-  /** The session, with the export key of the password (zeroed by whoever uses it). */
-  onSession: (session: SignIn, exportKey: Uint8Array) => Promise<void>;
+  /** The session, with the export keys of the password (zeroed by whoever uses them). */
+  onSession: (session: SignIn, keys: ExportKeys) => Promise<void>;
   /** The account needs a second step after the password. */
   onStep: OnStep;
   onCancel: () => void;
@@ -429,7 +439,7 @@ function PasswordSignIn({
     setBusy(true);
     setError(null);
     try {
-      const { outcome, exportKey } = creating
+      const signed = creating
         ? await register(url, {
             username,
             password,
@@ -437,13 +447,19 @@ function PasswordSignIn({
             setupToken,
           })
         : await signIn(url, { username, password });
+      const { outcome, exportKey, next, rekey } = signed;
       if (isStep(outcome)) {
+        // A rekey the sign-in asked for runs with the step's session (rsauth ADR-017).
         onStep(
           outcome,
-          (session) => onSession(session, exportKey),
-          () => exportKey.fill(0)
+          async (session) =>
+            onSession(session, { exportKey, next: await rekey?.run(session.token) }),
+          () => {
+            exportKey.fill(0);
+            rekey?.drop();
+          }
         );
-      } else await onSession(outcome, exportKey);
+      } else await onSession(outcome, { exportKey, next });
     } catch (caught) {
       setError({ message: describe(caught), field: (caught as AuthError).field });
       if (caught instanceof AuthError && caught.wait) setWaitUntil(Date.now() + caught.wait * 1000);

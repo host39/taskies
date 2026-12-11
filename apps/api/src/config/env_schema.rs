@@ -127,6 +127,12 @@ const MIB: u64 = 1024 * 1024;
 /// The `AUTH_OPAQUE_SETUP` committed in `.env.sample`, which staging and production refuse.
 const SAMPLE_OPAQUE_SETUP: &str = "WSw6lCyyEEoHyikgt6hWSW033-5axKpy4QWJ1qzT1a5bCf5kzdEXv0u7a6vjDeCTLe49zMWiX5eRwSX0gw7ttvORLrbRslVGBMpL4pa36zFGaCeT5N3KEMiE0BZQCtMB_kVfN2y4Cv2Y__Bh7NAEhfM30T20zxf4f4xF8OODS1w";
 
+/// Whether `value` is the sample setup: rsauth also accepts padded base64url, so trailing `=` and
+/// surrounding whitespace do not make it another setup.
+fn is_sample(value: &str) -> bool {
+    value.trim().trim_end_matches('=') == SAMPLE_OPAQUE_SETUP
+}
+
 impl AppConfig {
     pub fn parse(env: &Env) -> Result<Self, EnvError> {
         let mut parser = EnvParser::new(env);
@@ -152,11 +158,14 @@ impl AppConfig {
         if port == 0 {
             parser.reject("PORT");
         }
-        // The sample's OPAQUE server setup is public: refuse it outside local development.
-        if matches!(environment, Environment::Staging | Environment::Production)
-            && parser.optional("AUTH_OPAQUE_SETUP").as_deref() == Some(SAMPLE_OPAQUE_SETUP)
-        {
-            parser.reject("AUTH_OPAQUE_SETUP");
+        // The sample's OPAQUE server setup is public: refuse it outside local development, also as
+        // the setup a rotation keeps answering (rsauth ADR-017).
+        if matches!(environment, Environment::Staging | Environment::Production) {
+            for name in ["AUTH_OPAQUE_SETUP", "AUTH_OPAQUE_SETUP_PREVIOUS"] {
+                if parser.optional(name).is_some_and(|value| is_sample(&value)) {
+                    parser.reject(name);
+                }
+            }
         }
         if quota_mb == 0 || quota_mb > u64::MAX / MIB {
             parser.reject("ATTACHMENTS_QUOTA_MB");
@@ -545,6 +554,35 @@ mod tests {
             ("AUTH_OPAQUE_SETUP", SAMPLE_OPAQUE_SETUP),
         ]))
         .expect("local may use it");
+    }
+
+    #[test]
+    fn production_refuses_the_sample_as_the_previous_opaque_setup() {
+        let error = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "staging"),
+            ("AUTH_OPAQUE_SETUP_PREVIOUS", SAMPLE_OPAQUE_SETUP),
+        ]))
+        .expect_err("sample setup");
+        assert_eq!(error.fields, vec!["AUTH_OPAQUE_SETUP_PREVIOUS"]);
+        AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("AUTH_OPAQUE_SETUP_PREVIOUS", SAMPLE_OPAQUE_SETUP),
+        ]))
+        .expect("local may use it");
+    }
+
+    #[test]
+    fn production_refuses_the_padded_sample_opaque_setup() {
+        let padded = format!(" {SAMPLE_OPAQUE_SETUP}= ");
+        for name in ["AUTH_OPAQUE_SETUP", "AUTH_OPAQUE_SETUP_PREVIOUS"] {
+            let error = AppConfig::parse(&env(&[
+                ("ENVIRONMENT", "production"),
+                (name, padded.as_str()),
+            ]))
+            .expect_err("padded sample setup");
+            assert_eq!(error.fields, vec![name]);
+        }
+        assert!(!is_sample("another"));
     }
 
     #[test]

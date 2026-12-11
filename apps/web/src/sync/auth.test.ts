@@ -18,7 +18,9 @@ import {
   mfaStatus,
   newCodes,
   type Proof,
+  passwordKey,
   proven,
+  REKEY_WAIT,
   register,
   removeKey,
   removeTotp,
@@ -32,6 +34,7 @@ import {
 import { registerKey, signInKey } from "@web/sync/webauthn";
 import { type FakeBrowser, FakeKey, fakeBrowser } from "@web/testing/authenticator";
 import { loadTestCrypto } from "@web/testing/domain";
+import { FakeWorker, standIns } from "@web/testing/opaque";
 
 const SERVER = "https://tasks.example.com";
 const PASSWORD = "correct horse battery";
@@ -56,9 +59,13 @@ function json(body: unknown, status = 200): Response {
 
 /** A server that answers each call with the next response, recording what it was sent. */
 function server(...responses: Response[]) {
-  const calls: { url: string; body: Record<string, unknown> }[] = [];
+  const calls: { url: string; body: Record<string, unknown>; authorization?: string }[] = [];
   const fetcher = async (url: string, init: RequestInit = {}) => {
-    calls.push({ url, body: init.body ? JSON.parse(String(init.body)) : {} });
+    calls.push({
+      url,
+      body: init.body ? JSON.parse(String(init.body)) : {},
+      authorization: (init.headers as Record<string, string> | undefined)?.authorization,
+    });
     return responses.shift() ?? json({ error: "unexpected" }, 500);
   };
   return { calls, fetcher };
@@ -521,5 +528,235 @@ describe("managing two-step sign-in", () => {
     } finally {
       browser.restore();
     }
+  });
+});
+
+// A sign-in under the server's previous OPAQUE setup (rsauth ADR-017): the finish carries a rekey
+// grant, and the same worker registers the password again under the current setup. The stand-in
+// sign-in always proves the password; the registration is rsauth's real client.
+describe("rekey after a password sign-in", () => {
+  const ANSWER = Buffer.concat([POINT, POINT]).toString("base64url");
+  const started = () =>
+    json({
+      data: { login: "login-1", credentialResponse: "credential-response", expiresAt: "x" },
+    });
+  const rekeyed = () =>
+    json({ data: { registration: "rekey-1", registrationResponse: ANSWER, expiresAt: "x" } });
+  const moved = () => new Response(null, { status: 204 });
+  const granted = (rekey: string) => json({ data: { ...SESSION.data, rekey } });
+  const urls = (calls: { url: string }[]) => calls.map((call) => call.url.replace(SERVER, ""));
+
+  afterEach(() => {
+    FakeWorker.reset();
+  });
+
+  test("registers the same password again right away and returns the new export key", async () => {
+    const { passwords, clients } = standIns();
+    FakeWorker.install(clients);
+    const { calls, fetcher } = server(started(), granted("grant-1"), rekeyed(), moved());
+    const signed = await signIn(SERVER, { username: "jane", password: PASSWORD }, fetcher);
+
+    expect(urls(calls)).toEqual([
+      "/api/auth/opaque/login/start",
+      "/api/auth/opaque/login/finish",
+      "/api/auth/opaque/rekey/start",
+      "/api/auth/opaque/rekey/finish",
+    ]);
+    expect(Object.keys(calls[2]?.body ?? {}).sort()).toEqual(["registrationRequest", "rekey"]);
+    expect(calls[2]?.body.rekey).toBe("grant-1");
+    expect(calls[2]?.authorization).toBe("Bearer session-token");
+    expect(calls[3]?.body).toMatchObject({ registration: "rekey-1" });
+    expect(calls[3]?.body.registrationRecord).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(calls[3]?.authorization).toBe("Bearer session-token");
+    // The password was typed once and stays on the device; the worker ends with the move.
+    expect(passwords).toEqual([PASSWORD, PASSWORD]);
+    expect(sent(calls)).not.toContain(PASSWORD);
+    expect(FakeWorker.all[0]?.terminated).toBe(true);
+    expect(FakeWorker.all[0]?.commands.map((command) => command.type)).toEqual([
+      "start",
+      "finish",
+      "rekey",
+      "finish",
+    ]);
+    // Both export keys come back for the password slot; neither was sent.
+    expect(signed.exportKey).toEqual(new Uint8Array(64).fill(1));
+    expect(signed.next).toHaveLength(64);
+    expect(signed.next).not.toEqual(signed.exportKey);
+    expect(sent(calls)).not.toContain(Buffer.from(signed.next ?? []).toString("base64url"));
+  });
+
+  test("a failed rekey does not block the sign-in", async () => {
+    FakeWorker.install(standIns().clients);
+    const refused = json(
+      { error: "Invalid rekey.", code: "VALIDATION_ERROR", field: "rekey" },
+      400
+    );
+    const { calls, fetcher } = server(started(), granted("grant-1"), refused);
+    const signed = await signIn(SERVER, { username: "jane", password: PASSWORD }, fetcher);
+    expect(isStep(signed.outcome)).toBe(false);
+    expect(signed.outcome).toMatchObject({ token: "session-token" });
+    expect(signed.exportKey).toHaveLength(64);
+    expect(signed.next).toBeUndefined();
+    expect(calls).toHaveLength(3);
+    expect(FakeWorker.all[0]?.terminated).toBe(true);
+
+    // The server unreachable for the finish: the same.
+    FakeWorker.install(standIns().clients);
+    const down = server(started(), granted("grant-2"), rekeyed(), json({ error: "down" }, 500));
+    const again = await signIn(SERVER, { username: "jane", password: PASSWORD }, down.fetcher);
+    expect(again.outcome).toMatchObject({ token: "session-token" });
+    expect(again.next).toBeUndefined();
+    expect(FakeWorker.all[1]?.terminated).toBe(true);
+  });
+
+  test("a sign-in without a grant ends the worker at once", async () => {
+    FakeWorker.install(standIns().clients);
+    const { calls, fetcher } = server(started(), json(SESSION));
+    const signed = await signIn(SERVER, { username: "jane", password: PASSWORD }, fetcher);
+    expect(signed.next).toBeUndefined();
+    expect(signed.rekey).toBeUndefined();
+    expect(calls).toHaveLength(2);
+    expect(FakeWorker.all[0]?.terminated).toBe(true);
+  });
+
+  test("after a second step, the rekey runs with the step's session", async () => {
+    FakeWorker.install(standIns().clients);
+    const step = {
+      data: {
+        status: "mfa_required",
+        challenge: "challenge-1",
+        factors: ["totp"],
+        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        rekey: "grant-3",
+      },
+    };
+    const { calls, fetcher } = server(started(), json(step, 202), rekeyed(), moved());
+    const signed = await signIn(SERVER, { username: "jane", password: PASSWORD }, fetcher);
+    expect(isStep(signed.outcome)).toBe(true);
+    expect(signed.next).toBeUndefined();
+    expect(calls).toHaveLength(2);
+    // The worker waits with the password until the step finishes.
+    expect(FakeWorker.all[0]?.terminated).toBe(false);
+
+    const next = await signed.rekey?.run("step-session");
+    expect(next).toHaveLength(64);
+    expect(calls[2]?.body.rekey).toBe("grant-3");
+    expect(calls[2]?.authorization).toBe("Bearer step-session");
+    expect(FakeWorker.all[0]?.terminated).toBe(true);
+    expect(await signed.rekey?.run("step-session")).toBeUndefined();
+    expect(calls).toHaveLength(4);
+  });
+
+  test("a second step given up ends the worker without a rekey", async () => {
+    FakeWorker.install(standIns().clients);
+    const step = {
+      data: {
+        status: "mfa_required",
+        challenge: "challenge-1",
+        factors: ["totp"],
+        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        rekey: "grant-4",
+      },
+    };
+    const { calls, fetcher } = server(started(), json(step, 202));
+    const signed = await signIn(SERVER, { username: "jane", password: PASSWORD }, fetcher);
+    signed.rekey?.drop();
+    expect(FakeWorker.all[0]?.terminated).toBe(true);
+    expect(await signed.rekey?.run("step-session")).toBeUndefined();
+    expect(calls).toHaveLength(2);
+  });
+
+  const waiting = (rekey: string, expiresAt: string) => ({
+    data: {
+      status: "mfa_required",
+      challenge: "challenge-1",
+      factors: ["totp"],
+      expiresAt,
+      rekey,
+    },
+  });
+
+  test("giving up while the rekey runs does not close it", async () => {
+    FakeWorker.install(standIns().clients);
+    const step = waiting("grant-5", new Date(Date.now() + 300_000).toISOString());
+    const { calls, fetcher } = server(started(), json(step, 202), rekeyed(), moved());
+    const signed = await signIn(SERVER, { username: "jane", password: PASSWORD }, fetcher);
+    const running = signed.rekey?.run("step-session");
+    // "Start over" while the move is under way.
+    signed.rekey?.drop();
+    const next = await running;
+    expect(next).toHaveLength(64);
+    expect(calls).toHaveLength(4);
+    expect(FakeWorker.all[0]?.terminated).toBe(true);
+  });
+
+  test("the worker holds the password for ten minutes at most", async () => {
+    FakeWorker.install(standIns().clients);
+    const delays: number[] = [];
+    const real = globalThis.setTimeout;
+    globalThis.setTimeout = ((handler: () => void, delay?: number) => {
+      delays.push(delay ?? 0);
+      return real(handler, delay);
+    }) as typeof setTimeout;
+    try {
+      const far = waiting("grant-6", new Date(Date.now() + 3_600_000).toISOString());
+      const { fetcher } = server(started(), json(far, 202));
+      const signed = await signIn(SERVER, { username: "jane", password: PASSWORD }, fetcher);
+      expect(delays).toEqual([REKEY_WAIT]);
+      expect(REKEY_WAIT).toBe(600_000);
+      signed.rekey?.drop();
+      expect(FakeWorker.all[0]?.terminated).toBe(true);
+
+      // A step that expires sooner keeps the server's time.
+      FakeWorker.install(standIns().clients);
+      delays.length = 0;
+      const soon = waiting("grant-7", new Date(Date.now() + 60_000).toISOString());
+      const next = server(started(), json(soon, 202));
+      const near = await signIn(SERVER, { username: "jane", password: PASSWORD }, next.fetcher);
+      expect(delays).toHaveLength(1);
+      expect(delays[0]).toBeLessThanOrEqual(60_000);
+      near.rekey?.drop();
+    } finally {
+      globalThis.setTimeout = real;
+    }
+  });
+});
+
+describe("password key", () => {
+  afterEach(() => {
+    FakeWorker.reset();
+  });
+
+  test("zeroes the export keys when the sign-out throws", async () => {
+    FakeWorker.install(standIns().clients);
+    const user = { id: "u1", username: "jane", displayName: "Jane", pending: false };
+    const { fetcher } = server(
+      json({ data: user }),
+      json({
+        data: { login: "login-1", credentialResponse: "credential-response", expiresAt: "x" },
+      }),
+      json(SESSION),
+      json({ error: "down" }, 500),
+      json({ error: "down" }, 500)
+    );
+    // The sign-out only throws when its own log line does.
+    const sink = globalThis.console;
+    const warn = sink.warn;
+    sink.warn = () => {
+      throw new Error("log failed");
+    };
+    const zeroed: Uint8Array[] = [];
+    const fill = Uint8Array.prototype.fill;
+    Uint8Array.prototype.fill = function (this: Uint8Array, ...args: [number]) {
+      if (args[0] === 0) zeroed.push(this);
+      return fill.apply(this, args);
+    };
+    try {
+      await expect(passwordKey(SERVER, "token", PASSWORD, fetcher)).rejects.toThrow("log failed");
+    } finally {
+      sink.warn = warn;
+      Uint8Array.prototype.fill = fill;
+    }
+    expect(zeroed.some((key) => key.length === 64)).toBe(true);
   });
 });

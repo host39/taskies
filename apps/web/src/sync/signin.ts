@@ -3,7 +3,7 @@
 // flows keep it in the browser's storage until they finish; nothing here is a credential.
 
 import { log } from "@web/logging";
-import { claimSetup, type SignIn } from "@web/sync/auth";
+import { claimSetup, type ExportKeys, type SignIn, wipe } from "@web/sync/auth";
 import type { PasswordUnlock, Sync } from "@web/sync/engine";
 import { z } from "zod";
 
@@ -99,22 +99,25 @@ export const PENDING_NOTICE =
 
 /**
  * Unlocks encryption with the export key of a password sign-in that just finished, without a
- * prompt (`docs/e2ee.md`, "Password Slot"). The sign-in stands whatever happens: a failure leaves
- * the account locked, and the unlock screen offers the other ways. Zeroes the export key.
+ * prompt (`docs/e2ee.md`, "Password Slot"). After a rekey (rsauth ADR-017) the password slot is
+ * opened with the sign-in's export key and wrapped again with the rekey's. The sign-in stands
+ * whatever happens: a failure leaves the account locked, and the unlock screen offers the other
+ * ways. Zeroes the export keys.
  */
 export async function autoUnlock(
   sync: Sync,
   account: string,
-  exportKey: Uint8Array
+  keys: ExportKeys
 ): Promise<PasswordUnlock> {
   try {
-    return await sync.unlockPassword(account, exportKey);
+    if (keys.next) return await sync.rekeyPassword(account, keys.exportKey, keys.next);
+    return await sync.unlockPassword(account, keys.exportKey);
   } catch (caught) {
     log("warn", "web.e2ee.password-unlock.failed", {
       error: caught instanceof Error ? caught.name : "unknown",
     });
     return "none";
   } finally {
-    exportKey.fill(0);
+    wipe(keys);
   }
 }

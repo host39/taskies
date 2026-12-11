@@ -2,7 +2,9 @@
 // side of them. The worker holds the password and the client state from `start` to `finish`: the
 // page sends the password once and gets back what goes to the server, and with the finish the
 // export key that unlocks the vault's password slot (rsauth ADR-016), moved out of the worker
-// (transferred, so no copy stays there).
+// (transferred, so no copy stays there). A sign-in's worker keeps the password after its finish
+// for one `rekey`, a registration of the same password under the server's current setup (rsauth
+// ADR-017), until the page terminates it.
 
 import {
   loadCrypto,
@@ -14,10 +16,14 @@ import {
 /** A sign-in (`login`), or a sign-up or new password (`registration`). */
 export type OpaqueKind = "login" | "registration";
 
-/** What the page sends: the password once, then the server's answer. */
+/**
+ * What the page sends: the password once, then the server's answer; after a sign-in's finish,
+ * `rekey` starts a registration of the same password, which the next `finish` completes.
+ */
 export type Command =
   | { type: "start"; kind: OpaqueKind; password: string }
-  | { type: "finish"; response: string };
+  | { type: "finish"; response: string }
+  | { type: "rekey" };
 
 /**
  * What the worker answers: the start's request, the finish's message with the export key, or a
@@ -41,29 +47,65 @@ function failed(caught: unknown): Reply {
   return { type: "failed", name: "Failed", message: "The password work failed." };
 }
 
-export function serve(post: Post): Server {
+/** The OPAQUE clients the worker runs: rsauth's, or stand-ins in tests. */
+export type Clients = {
+  login(password: string): OpaqueClient;
+  registration(password: string): OpaqueClient;
+};
+
+const CLIENTS: Clients = { login: opaqueLogin, registration: opaqueRegistration };
+
+export function serve(post: Post, clients: Clients = CLIENTS): Server {
   let client: OpaqueClient | undefined;
   let used = false;
+  // A sign-in's password, kept for one rekey once its finish succeeded.
+  let kept: string | undefined;
+  let finished = false;
+
+  const start = async (kind: OpaqueKind, password: string) => {
+    if (used) throw new Error("This password flow has already started.");
+    used = true;
+    await loadCrypto();
+    client = clients[kind](password);
+    if (kind === "login") kept = password;
+    post({ type: "request", request: client.request });
+  };
+
+  const rekey = () => {
+    const password = finished ? kept : undefined;
+    kept = undefined;
+    if (password === undefined || client) {
+      throw new Error("Only a finished sign-in can register its password again.");
+    }
+    client = clients.registration(password);
+    post({ type: "request", request: client.request });
+  };
+
+  const finish = (response: string) => {
+    const current = client;
+    client = undefined;
+    if (!current) throw new Error("This password flow has not started.");
+    // `finish` releases the WebAssembly state; the password lives on only in this worker's heap,
+    // which the page discards when it terminates the worker. A failed sign-in keeps nothing for a
+    // rekey. The export key's buffer moves to the page.
+    let result: ReturnType<OpaqueClient["finish"]>;
+    try {
+      result = current.finish(response);
+    } catch (caught) {
+      kept = undefined;
+      throw caught;
+    }
+    finished = true;
+    const { message, exportKey } = result;
+    post({ type: "message", message, exportKey }, [exportKey.buffer as ArrayBuffer]);
+  };
+
   return {
     async handle(command) {
       try {
-        if (command.type === "start") {
-          if (used) throw new Error("This password flow has already started.");
-          used = true;
-          await loadCrypto();
-          const start = command.kind === "login" ? opaqueLogin : opaqueRegistration;
-          client = start(command.password);
-          post({ type: "request", request: client.request });
-          return;
-        }
-        const current = client;
-        client = undefined;
-        if (!current) throw new Error("This password flow has not started.");
-        // `finish` releases the WebAssembly state; the password lives on only in this worker's
-        // heap, which the page discards when it terminates the worker. The export key's buffer
-        // moves to the page.
-        const { message, exportKey } = current.finish(command.response);
-        post({ type: "message", message, exportKey }, [exportKey.buffer as ArrayBuffer]);
+        if (command.type === "start") await start(command.kind, command.password);
+        else if (command.type === "rekey") rekey();
+        else finish(command.response);
       } catch (caught) {
         post(failed(caught));
       }
@@ -71,6 +113,7 @@ export function serve(post: Post): Server {
     close() {
       client?.free();
       client = undefined;
+      kept = undefined;
     },
   };
 }

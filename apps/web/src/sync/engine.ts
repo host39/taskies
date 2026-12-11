@@ -1310,6 +1310,88 @@ export class Sync {
     }
   }
 
+  /**
+   * Moves the password slot to a rekey's export key right after the sign-in that asked for it
+   * (rsauth ADR-017): the rekey registered the same password under the server's current OPAQUE
+   * setup, so the slot, still wrapped under the sign-in's export key `previous`, reads stale. It
+   * opens with `previous` (unlocking this device if it was locked) and is wrapped again in place
+   * with the rekey's `next`, in one change with the proof. A failed rewrap is logged and leaves
+   * the slot stale, as a lost rewrap after a password change does; an unlock stands. Without a
+   * vault or a password slot nothing changes. Zeroes both keys.
+   */
+  async rekeyPassword(id: string, previous: Uint8Array, next: Uint8Array): Promise<PasswordUnlock> {
+    try {
+      const account = this.account(id);
+      if (account?.kind !== "taskies") return "none";
+      await this.idle(id);
+      await loadCrypto();
+      const current = this.taskies(id);
+      const header = await this.readVault(current);
+      const slot = header && passwordSlot(header);
+      if (!header || !slot) return "none";
+      const held = usableKey(current.state, this.key(id));
+      const key = held ?? (await this.openPassword(current, header, previous));
+      if (!key) return "stale";
+      await this.movePassword(id, header, key, next, !held);
+      return held ? "none" : "unlocked";
+    } finally {
+      previous.fill(0);
+      next.fill(0);
+    }
+  }
+
+  /**
+   * Opens the password slot with `exportKey` and keeps the key on this device, without syncing;
+   * `undefined` when the slot does not open with it (stale).
+   */
+  private async openPassword(
+    account: Account,
+    header: VaultHeader,
+    exportKey: Uint8Array
+  ): Promise<DataKey | undefined> {
+    let opened: Unlocked;
+    try {
+      opened = unlockPassword(header, exportKey, seenEpoch(account));
+    } catch (error) {
+      if (!isVaultError(error, "StalePassword")) throw error;
+      this.stale.set(account.id, passwordSlot(header)?.salt ?? "");
+      this.set({});
+      return undefined;
+    }
+    await this.markUsed(account, opened.slot);
+    await this.keep(account, this.changed(readState(account.state), header), opened.keys);
+    return opened.keys;
+  }
+
+  /**
+   * Wraps the password slot again with a rekey's export key, then syncs. A failure is logged
+   * and leaves the slot stale; a device it `unlocked` still syncs.
+   */
+  private async movePassword(
+    id: string,
+    header: VaultHeader,
+    key: DataKey,
+    exportKey: Uint8Array,
+    unlocked: boolean
+  ): Promise<void> {
+    const account = this.taskies(id);
+    try {
+      const wrapped = await this.wrapped(account, header, key, exportKey);
+      await this.saveKeys(
+        account,
+        this.changed(readState(account.state), wrapped.header),
+        undefined
+      );
+    } catch (error) {
+      log("warn", "web.e2ee.password-rekey.failed", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      this.stale.set(id, passwordSlot(header)?.salt ?? "");
+      this.set({});
+      if (unlocked) await this.run(id, true);
+    }
+  }
+
   /** Sends the vault change that wraps the key under the password slot of `exportKey`. */
   private async wrapped(
     account: Account,
