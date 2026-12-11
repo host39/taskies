@@ -26,6 +26,7 @@ taskies-native.workspace = true
 tauri = { workspace = true, features = ["tray-icon"] }
 tauri-plugin-autostart.workspace = true
 tauri-plugin-http.workspace = true
+tauri-plugin-opener.workspace = true
 tauri-plugin-single-instance.workspace = true
 tiny_http.workspace = true
 tracing.workspace = true

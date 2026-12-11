@@ -4,8 +4,8 @@ import { PageTitle } from "@web/components/Layout/PageTitle";
 import { Logo } from "@web/components/Logo/Logo";
 import { settingsPath } from "@web/routes/path";
 import { useSync } from "@web/sync/hooks";
-import { finishOidc } from "@web/sync/oidc";
-import { browserStore, complete } from "@web/sync/signin";
+import { finishOidc, flowStore } from "@web/sync/oidc";
+import { complete } from "@web/sync/signin";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -17,6 +17,7 @@ export type Progress =
 /**
  * The redirect URI of OpenID Connect sign-in (`/auth/callback`): checks the provider's answer
  * against the flow this tab started, trades it for a Taskies session, and goes to the settings.
+ * The apps come here too, with the answer the system browser handed back (`@web/sync/return`).
  */
 export default function CallbackPage() {
   const sync = useSync();
@@ -31,12 +32,12 @@ export default function CallbackPage() {
     const current = new URL(window.location.href);
     // The code and state leave the address bar and the history at once.
     window.history.replaceState(null, "", window.location.pathname);
-    const storage = browserStore("session");
+    const storage = flowStore();
     if (!sync || !storage) {
       setProgress({ step: "failed", message: "Sign-in needs this browser's storage." });
       return;
     }
-    finishOidc(current, { storage, origin: window.location.origin })
+    finishOidc(current, { storage })
       .then(async (result) => {
         const outcome = await complete(sync, { ...result, method: "oidc" });
         if (outcome.pending) {

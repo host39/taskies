@@ -17,6 +17,7 @@ import { Reminders } from "@web/reminders/reminders";
 import { Siren } from "@web/reminders/siren";
 import { startTray } from "@web/reminders/tray";
 import { AppRouter } from "@web/routes";
+import { AppReturn } from "@web/routes/auth/return";
 import { IndexedDbStore } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
 import { type Persistence, requestPersistence } from "@web/store/persist";
@@ -140,6 +141,7 @@ async function start(root: HTMLElement): Promise<void> {
             <SyncContext.Provider value={sync}>
               <RemindersContext.Provider value={reminders}>
                 <AssistantContext.Provider value={assistant}>
+                  {isNative() && <AppReturn />}
                   <AppBackupsContext.Provider value={backups}>
                     <AppRouter notices={notices} />
                   </AppBackupsContext.Provider>

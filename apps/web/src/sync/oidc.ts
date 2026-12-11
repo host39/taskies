@@ -5,10 +5,13 @@
 // `exp` and `nonce`); the server checks the ID token's signature and the nonce again.
 //
 // The flow's secrets (`state`, `nonce`, PKCE verifier) and the setup token of a first run stay in
-// this tab's sessionStorage until the callback, which removes them before anything else.
+// this tab's sessionStorage (the apps': localStorage, `flowStore`) until the callback, which removes
+// them before anything else. The apps send the provider to another redirect URI and bring its
+// answer back to the same callback route (`@web/sync/return`).
 
+import { isNative } from "@web/native";
 import { oidcSession, type Provider, type SignIn } from "@web/sync/auth";
-import { type Intent, intentSchema, type KeyStore, recall } from "@web/sync/signin";
+import { browserStore, type Intent, intentSchema, type KeyStore, recall } from "@web/sync/signin";
 import type { Fetch } from "@web/sync/types";
 import * as oauth from "oauth4webapi";
 import { z } from "zod";
@@ -16,7 +19,7 @@ import { z } from "zod";
 /** The sessionStorage key of a flow in progress. */
 export const FLOW_KEY = "taskies.oidc-flow";
 
-/** The web app's callback route, registered as the redirect URI at the provider. */
+/** The web app's callback route, registered as the redirect URI at the provider; the apps finish there too. */
 export const CALLBACK_PATH = "/auth/callback";
 
 /** How long a flow may take at the provider, in milliseconds. */
@@ -26,6 +29,8 @@ const flowSchema = z.object({
   server: z.string(),
   issuer: z.string(),
   clientId: z.string(),
+  /** The redirect URI sent to the provider, sent again with the code. */
+  redirectUri: z.string(),
   /** The provider's validated discovery document. */
   metadata: z.record(z.string(), z.unknown()),
   state: z.string().min(1),
@@ -40,8 +45,6 @@ type Flow = z.output<typeof flowSchema>;
 
 export type OidcOptions = {
   storage: KeyStore;
-  /** The web app's origin; the redirect URI is `<origin>/auth/callback`. */
-  origin: string;
   fetcher?: Fetch;
   now?: () => number;
 };
@@ -58,20 +61,26 @@ function fetchOptions(fetcher?: Fetch) {
   return fetcher ? { [oauth.customFetch]: fetcher as typeof fetch } : {};
 }
 
-function redirectUri(origin: string): string {
+/** The web app's redirect URI on `origin`: `<origin>/auth/callback`. */
+export function webRedirect(origin: string): string {
   return `${origin.replace(/\/+$/, "")}${CALLBACK_PATH}`;
+}
+
+/** Where a flow waits for its callback: the tab's sessionStorage, or localStorage in the apps, which may be closed while the person is at the provider. */
+export function flowStore(): KeyStore | null {
+  return browserStore(isNative() ? "local" : "session");
 }
 
 /**
  * Starts signing in at `provider` for the Taskies server `server`: reads the provider's discovery
  * document, keeps a fresh `state`, `nonce` and PKCE verifier in `storage`, and returns the
- * authorization URL to send the browser to.
+ * authorization URL to send the browser to, which comes back to `options.redirectUri`.
  */
 export async function startOidc(
   server: string,
   provider: Provider,
   intent: Intent,
-  options: OidcOptions & { setupToken?: string }
+  options: OidcOptions & { redirectUri: string; setupToken?: string }
 ): Promise<URL> {
   const issuer = new URL(provider.issuer);
   let metadata: oauth.AuthorizationServer;
@@ -91,6 +100,7 @@ export async function startOidc(
     server,
     issuer: provider.issuer,
     clientId: provider.clientId,
+    redirectUri: options.redirectUri,
     metadata: { ...metadata },
     state: oauth.generateRandomState(),
     nonce: oauth.generateRandomNonce(),
@@ -104,7 +114,7 @@ export async function startOidc(
   url.search = new URLSearchParams({
     response_type: "code",
     client_id: provider.clientId,
-    redirect_uri: redirectUri(options.origin),
+    redirect_uri: flow.redirectUri,
     scope: "openid profile email",
     state: flow.state,
     nonce: flow.nonce,
@@ -155,7 +165,7 @@ export async function finishOidc(current: URL, options: OidcOptions): Promise<Oi
       client,
       oauth.None(),
       params,
-      redirectUri(options.origin),
+      flow.redirectUri,
       flow.verifier,
       fetchOptions(options.fetcher)
     );

@@ -1,12 +1,13 @@
 //! Taskies for Linux, Windows, and macOS (`apps/dap/README.md`): the web app in a Tauri 2
 //! window, with the shared store (`packages/native`), the tray, notifications, start on login,
-//! and the local MCP server for AI apps.
+//! the local MCP server for AI apps, and the loopback redirect of OpenID Connect sign-in.
 
 // Hides the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod mcp;
 mod notify;
+mod oidc;
 mod tray;
 
 use taskies_native::commands;
@@ -41,9 +42,12 @@ fn main() {
             Some(vec![HIDDEN]),
         ))
         .plugin(tauri_plugin_http::init())
+        // OpenID Connect sign-in opens the provider in the system browser (`src/oidc.rs`).
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             taskies_native::open(app.handle())?;
             app.manage(mcp::Server::default());
+            app.manage(oidc::Listener::default());
             tray::create(app.handle())?;
             // The window starts hidden (`tauri.conf.json`), so start on login never flashes it.
             if !std::env::args().any(|arg| arg == HIDDEN) {
@@ -65,6 +69,7 @@ fn main() {
             mcp::mcp_start,
             mcp::mcp_stop,
             mcp::mcp_reply,
+            oidc::oidc_listen,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

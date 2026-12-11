@@ -22,6 +22,10 @@ pub fn run() {
 
     let result = builder
         .plugin(tauri_plugin_http::init())
+        // OpenID Connect sign-in: the provider opens in the system browser and comes back through
+        // the app link `app.taskies:/oidc` (`docs/sync.md`).
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
             taskies_native::open(app.handle())?;
             taskies_native::show(app.handle());
