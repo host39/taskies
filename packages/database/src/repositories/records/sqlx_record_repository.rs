@@ -125,6 +125,19 @@ impl RecordRepository for SqlxRecordRepository {
         Ok(deleted)
     }
 
+    async fn snapshot(&self, user: Uuid) -> DomainResult<Vec<Record>> {
+        // One statement reads one consistent snapshot, and takes no lock sync waits for.
+        let rows: Vec<RecordRow> = sqlx::query_as(
+            "SELECT kind, id, data, seq, updated_at FROM records \
+             WHERE user_id = $1 AND data IS NOT NULL ORDER BY kind, id",
+        )
+        .bind(user)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| DomainError::internal("database.records.snapshot.failed", error))?;
+        to_records(rows)
+    }
+
     async fn find(&self, user: Uuid, kind: Kind, id: &str) -> DomainResult<Option<Record>> {
         let key = "database.records.find.failed";
         let row: Option<RecordRow> = sqlx::query_as(

@@ -15,16 +15,19 @@ testing = []
 async-trait = { workspace = true }
 bytes = { workspace = true }
 futures-core = { workspace = true }
-jiff = { workspace = true }
+# The time zone database is bundled, so schedules work on any host (Lambda included).
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+taskies-backup = { workspace = true }
 taskies-crypto = { workspace = true }
 taskies-domain = { workspace = true }
 thiserror = { workspace = true }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+age = { workspace = true }
 tokio = { workspace = true }
 
 [lints]

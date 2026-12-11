@@ -16,13 +16,13 @@ pub mod manifest;
 mod repair;
 pub mod report;
 
-pub use crate::crypto::{WORK_FACTOR, is_encrypted};
+pub use crate::crypto::{WORK_FACTOR, is_encrypted, recipient, seal, unseal};
 pub use crate::data::{Change, Counts, Data, Record, Rows, ViewSetting};
 pub use crate::error::BackupError;
 pub use crate::export::{ExportOptions, export, file_name, select};
 pub use crate::import::{Backup, ImportOptions, open, plan};
 pub use crate::json::FORMAT_VERSION;
-pub use crate::manifest::{Attachment, AttachmentEntry, FileEntry, Manifest};
+pub use crate::manifest::{Attachment, AttachmentEntry, FileEntry, Manifest, is_safe_id};
 pub use crate::report::{Mode, Plan, Report, Tally};
 
 #[cfg(test)]
