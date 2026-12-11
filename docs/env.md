@@ -86,7 +86,7 @@ Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Con
 | `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email` (for example `password,oidc,email`). The web app shows the ones `GET /api/auth/setup` reports |
 | `AUTH_OPAQUE_SETUP` | required while `password` is in `AUTH_METHODS` | The OPAQUE server setup of password sign-in (128 bytes, base64url; see [Passwords](#passwords)). Without it the API does not start. A long-lived secret: the same on every instance, from the secret store, and backed up |
 | `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment token from an administrator (an invited or reset account) stays valid, 1 to 720 hours |
-| `AUTH_REGISTRATION_OPEN` | `false` | Allow password sign-ups after the first (administrator) account. The local sample sets `true` |
+| `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (an administrator approves each) or `open`. The local sample sets `open` |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup (`rsauth.setup.token-issued`) | Token that makes the first account the administrator (16 or more characters). Set it when several instances run |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime |

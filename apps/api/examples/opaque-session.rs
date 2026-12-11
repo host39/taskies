@@ -3,7 +3,7 @@
 //! plays the client with rsauth's Rust one and writes `<username> <token>` to stdout.
 //!
 //! `cargo run -p taskies-api --example opaque-session -- <base url> <setup token>`. The first
-//! account of a database takes the setup token; later ones need `AUTH_REGISTRATION_OPEN=true`.
+//! account of a database takes the setup token; later ones need `AUTH_REGISTRATION=open`.
 //! It refuses any server but this machine's (`localhost`, `127.0.0.1`, `[::1]`), and the
 //! account's password is random and never printed.
 
