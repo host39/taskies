@@ -122,7 +122,6 @@ fn check(from: Date, to: Date) -> Result<usize, DomainError> {
         ));
     }
     // At most MAX_DAYS, so the cast cannot truncate.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     Ok(length as usize)
 }
 
@@ -185,7 +184,6 @@ pub fn days(
             completed,
         };
         // `walk` only visits dates in the range.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let index = (epoch_days(date) - start) as usize;
         if let Some(list) = found.get_mut(index) {
             list.push((task, entry));
@@ -223,7 +221,6 @@ pub fn counts(
     let start = epoch_days(from);
     let mut counts = vec![0_u32; length];
     walk(tasks, from, to, today, options, |_, date, _| {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let index = (epoch_days(date) - start) as usize;
         if let Some(count) = counts.get_mut(index) {
             *count += 1;

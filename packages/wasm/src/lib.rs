@@ -42,9 +42,7 @@ fn reject(error: DomainError) -> JsError {
 /// Clock values arrive as JavaScript numbers (milliseconds since the epoch).
 fn millis(now: f64) -> i64 {
     // Truncation is intended: timestamps are whole milliseconds well inside i64.
-    #[allow(clippy::cast_possible_truncation)]
-    let value = now as i64;
-    value
+    now as i64
 }
 
 #[wasm_bindgen(js_name = createTask)]
@@ -853,7 +851,6 @@ pub fn update_entry(entry: JsValue, patch: JsValue, now: f64) -> Result<JsValue,
 pub fn entry_duration(entry: JsValue, now: f64) -> Result<f64, JsError> {
     let entry: TimeEntry = read(entry)?;
     // Durations are far below 2^53 milliseconds.
-    #[allow(clippy::cast_precision_loss)]
     Ok(entry.duration(millis(now)) as f64)
 }
 
@@ -1001,9 +998,7 @@ pub fn create_attachment(input: JsValue, id: String, now: f64) -> Result<JsValue
 #[wasm_bindgen(js_name = attachmentMaxSize)]
 pub fn attachment_max_size() -> f64 {
     // 25 MiB fits a JavaScript number exactly.
-    #[allow(clippy::cast_precision_loss)]
-    let size = attachment::MAX_SIZE as f64;
-    size
+    attachment::MAX_SIZE as f64
 }
 
 /// True for image types shown as thumbnails (never SVG).
