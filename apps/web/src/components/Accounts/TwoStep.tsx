@@ -13,6 +13,7 @@ import {
 } from "@web/components/Settings/Pref";
 import {
   type Ask,
+  AuthError,
   addKey,
   beginTotp,
   failed,
@@ -72,6 +73,10 @@ function cancelled(): Error {
 function explain(error: unknown): string {
   if (failed(error, "REAUTH_REQUIRED")) {
     return "For your safety, sign in again first: Sign out, then Sign in, and try again.";
+  }
+  if (failed(error, "MFA_LOCKED") && error instanceof AuthError && error.wait) {
+    const minutes = Math.max(1, Math.ceil(error.wait / 60));
+    return `Too many wrong codes. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`;
   }
   if (failed(error, "LAST_FACTOR")) {
     return "Your role requires two-step sign-in, so the last way to confirm cannot be removed.";
@@ -676,7 +681,8 @@ export function CodesDialog({
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
   return (
-    <Frame open={open} label="Recovery codes" onClose={onClose}>
+    // Escape and a click outside do nothing: the codes are shown once, so only "I saved them" closes.
+    <Frame open={open} label="Recovery codes" onClose={() => undefined}>
       <p role="alert" className="flex items-start gap-2 text-sm">
         <LuTriangleAlert aria-hidden size={18} className="mt-0.5 shrink-0 text-overdue" />
         <span>
