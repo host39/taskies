@@ -21,7 +21,9 @@ use taskies_middleware::{CorsOptions, cors, not_found, request_id, request_logge
 
 use crate::helpers::vaults::AuthVaults;
 
-pub use crate::config::{AppConfig, AppState, AttachmentConfig, BackupConfig, StorageConfig};
+pub use crate::config::{
+    AndroidConfig, AppConfig, AppState, AttachmentConfig, BackupConfig, StorageConfig,
+};
 
 pub struct AppDependencies {
     pub config: AppConfig,

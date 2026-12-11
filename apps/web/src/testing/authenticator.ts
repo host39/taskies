@@ -201,3 +201,85 @@ export function fakeBrowser(
   };
   return browser;
 }
+
+/** A Tauri app the tests run in. */
+export type FakeApp = {
+  /** Plugin commands the page called, with their arguments. */
+  calls: { command: string; args: Record<string, unknown> }[];
+  /** The key the person touches next in Credential Manager (Android). */
+  key: FakeKey;
+  /** Makes the next Credential Manager ceremony fail with this plugin error code. */
+  fail?: string;
+  restore: () => void;
+};
+
+const AGENTS = {
+  android: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/142.0 Mobile",
+  windows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/142.0 Edg/142.0",
+  linux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  macos: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  ios: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+};
+
+/**
+ * Runs the page as a Tauri app on `platform`: `isTauri`, the web view's user agent, and Tauri's
+ * IPC, where the Android `credentials` plugin answers with `key` as Credential Manager would
+ * (WebAuthn JSON, PRF output base64url).
+ */
+export function fakeApp(platform: keyof typeof AGENTS, key = new FakeKey("blue")): FakeApp {
+  const app: FakeApp = { calls: [], key, restore: () => undefined };
+  const target = globalThis as Record<string, unknown>;
+  const saved = {
+    agent: Object.getOwnPropertyDescriptor(globalThis.navigator, "userAgent"),
+    window: Object.getOwnPropertyDescriptor(globalThis, "window"),
+  };
+  const answer = (current: FakeKey, prf: { enabled?: boolean; first?: string } | undefined) => ({
+    credential: JSON.stringify({
+      id: current.id,
+      rawId: current.id,
+      type: "public-key",
+      response: { clientDataJSON: "e30" },
+      clientExtensionResults: prf
+        ? { prf: { enabled: prf.enabled, ...(prf.first ? { results: { first: prf.first } } : {}) } }
+        : {},
+    }),
+  });
+  const invoke = async (command: string, args: Record<string, unknown> = {}) => {
+    app.calls.push({ command, args });
+    if (command === "plugin:credentials|support") return { available: true };
+    if (app.fail) throw { message: "refused", code: app.fail };
+    const current = app.key;
+    const options = JSON.parse(String(args.options)) as Options;
+    if (command === "plugin:credentials|create") {
+      if (!current.prf) return answer(current, undefined);
+      const salt = options.extensions?.prf?.eval?.first;
+      return answer(current, {
+        enabled: true,
+        first: salt === undefined ? undefined : current.output(text(salt)),
+      });
+    }
+    if (command === "plugin:credentials|get") {
+      if (!current.prf) return answer(current, undefined);
+      const salt = options.extensions?.prf?.evalByCredential?.[current.id]?.first;
+      return answer(current, { first: current.output(text(salt ?? "unknown")) });
+    }
+    throw { message: `unknown command ${command}` };
+  };
+  target.isTauri = true;
+  Object.defineProperty(globalThis.navigator, "userAgent", {
+    value: AGENTS[platform],
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "window", {
+    value: { __TAURI_INTERNALS__: { invoke } },
+    configurable: true,
+  });
+  app.restore = () => {
+    delete target.isTauri;
+    if (saved.agent) Object.defineProperty(globalThis.navigator, "userAgent", saved.agent);
+    else delete (globalThis.navigator as unknown as Record<string, unknown>).userAgent;
+    if (saved.window) Object.defineProperty(globalThis, "window", saved.window);
+    else delete target.window;
+  };
+  return app;
+}

@@ -20,6 +20,28 @@ pub struct AppConfig {
     pub db: DbConfig,
     pub attachments: AttachmentConfig,
     pub backups: BackupConfig,
+    pub android: AndroidConfig,
+}
+
+/// The Android app this server vouches for (`docs/env.md`, "Android App"): Credential Manager
+/// lets the app use security keys and passkeys of this host only when
+/// `/.well-known/assetlinks.json` lists it. Off until the operator sets the fingerprints.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AndroidConfig {
+    /// The app's package name (`ANDROID_PACKAGE`).
+    pub package: String,
+    /// SHA-256 fingerprints of the certificates the APK is signed with
+    /// (`ANDROID_CERT_FINGERPRINTS`), uppercase hex pairs joined by colons.
+    pub fingerprints: Vec<String>,
+}
+
+impl Default for AndroidConfig {
+    fn default() -> Self {
+        Self {
+            package: "app.taskies".to_owned(),
+            fingerprints: Vec::new(),
+        }
+    }
 }
 
 /// Server backups (`docs/env.md`, "Backups"): off until the operator sets `BACKUP_KEY`.
@@ -125,6 +147,7 @@ impl AppConfig {
         let grace_hours = parser.parse_or::<u64>("ATTACHMENTS_GRACE_HOURS", 24);
         dev_mail(&mut parser, environment);
         let backups = backups(&mut parser);
+        let android = android(&mut parser);
 
         if port == 0 {
             parser.reject("PORT");
@@ -156,6 +179,7 @@ impl AppConfig {
                 grace: Duration::from_secs(grace_hours.saturating_mul(60 * 60)),
             },
             backups,
+            android,
         })
     }
 }
@@ -275,6 +299,45 @@ fn dev_mail(parser: &mut EnvParser<'_>, environment: Environment) {
     }
 }
 
+/// `ANDROID_PACKAGE` and `ANDROID_CERT_FINGERPRINTS`: a Java package name, and SHA-256
+/// fingerprints as `keytool -list` prints them (32 hex pairs joined by colons, either case).
+fn android(parser: &mut EnvParser<'_>) -> AndroidConfig {
+    let defaults = AndroidConfig::default();
+    let package = parser
+        .optional("ANDROID_PACKAGE")
+        .unwrap_or(defaults.package);
+    let valid = package.split('.').count() > 1
+        && package.split('.').all(|part| {
+            part.starts_with(|first: char| first.is_ascii_alphabetic())
+                && part
+                    .chars()
+                    .all(|char| char.is_ascii_alphanumeric() || char == '_')
+        });
+    if !valid {
+        parser.reject("ANDROID_PACKAGE");
+    }
+    let fingerprints: Vec<String> = parser
+        .optional("ANDROID_CERT_FINGERPRINTS")
+        .map(|value| comma_list(&value))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| entry.to_ascii_uppercase())
+        .collect();
+    let fingerprint = |entry: &String| {
+        entry.split(':').count() == 32
+            && entry
+                .split(':')
+                .all(|pair| pair.len() == 2 && pair.chars().all(|char| char.is_ascii_hexdigit()))
+    };
+    if !fingerprints.iter().all(fingerprint) {
+        parser.reject("ANDROID_CERT_FINGERPRINTS");
+    }
+    AndroidConfig {
+        package,
+        fingerprints,
+    }
+}
+
 fn comma_list(value: &str) -> Vec<String> {
     value
         .split(',')
@@ -312,6 +375,37 @@ mod tests {
         assert!(config.cors_allowed_origins.is_empty());
         assert_eq!(config.attachments, AttachmentConfig::default());
         assert_eq!(config.backups, BackupConfig::default());
+        assert_eq!(config.android, AndroidConfig::default());
+    }
+
+    #[test]
+    fn reads_android_settings() {
+        let one = "14:6d:e9:83:c5:73:06:50:d8:ee:b9:95:2f:34:fc:64:16:a0:83:42:e6:1d:be:a8:8a:04:96:b2:3f:cf:44:e5";
+        let two = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99";
+        let config = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("ANDROID_PACKAGE", "org.example.tasks"),
+            ("ANDROID_CERT_FINGERPRINTS", &format!("{one}, {two}")),
+        ]))
+        .expect("valid");
+        assert_eq!(config.android.package, "org.example.tasks");
+        assert_eq!(
+            config.android.fingerprints,
+            [one.to_ascii_uppercase(), two.to_owned()]
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_android_settings() {
+        let error = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("ANDROID_PACKAGE", "taskies"),
+            ("ANDROID_CERT_FINGERPRINTS", "14:6D:E9"),
+        ]))
+        .expect_err("invalid");
+        let message = error.to_string();
+        assert!(message.contains("ANDROID_PACKAGE"), "{message}");
+        assert!(message.contains("ANDROID_CERT_FINGERPRINTS"), "{message}");
     }
 
     #[test]

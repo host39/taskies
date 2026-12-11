@@ -11,7 +11,7 @@ import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Sett
 import { useUi } from "@web/components/Shell/ui";
 import type { Prepared } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
-import { keySupport, knownSupport, rpId } from "@web/sync/webauthn";
+import { keyPath, keySupport, knownSupport, rpId } from "@web/sync/webauthn";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import {
   LuFingerprint,
@@ -64,9 +64,13 @@ function SlotIcon({ kind }: { kind: VaultSlotKind }) {
 }
 
 /** Names the site a security key is bound to when it is not this one, as it cannot unlock here. */
-function hostHint(slot: VaultSlot): string {
-  return slot.rpId && slot.rpId !== rpId() ? ` for ${slot.rpId}` : "";
+function hostHint(slot: VaultSlot, account: Account): string {
+  return slot.rpId && slot.rpId !== rpId(account.url) ? ` for ${slot.rpId}` : "";
 }
+
+/** Why this app offers no security keys (`docs/e2ee.md`, "Where Keys Work"). */
+const NO_KEYS =
+  "This app can't use security keys or passkeys yet. Add and use them in a browser; here, unlock with the passphrase or a recovery key.";
 
 /** Whether the vault has a passphrase slot; an account without a vault always has one. */
 function hasPassphrase(header: VaultHeader | undefined): boolean {
@@ -355,7 +359,7 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
             key={slot.id}
             icon={<SlotIcon kind={slot.kind} />}
             title={<span className="block truncate">{name}</span>}
-            summary={`${KIND[slot.kind]}${hostHint(slot)} · ${lastUse(slot)}`}
+            summary={`${KIND[slot.kind]}${hostHint(slot, account)} · ${lastUse(slot)}`}
             end={
               !last && (
                 <button
@@ -392,6 +396,13 @@ function Slots({ account, header }: { account: Account; header: VaultHeader }) {
           tone="accent"
           title="Add security key"
           onClick={() => setAdding(true)}
+        />
+      )}
+      {keyPath() === "none" && (
+        <PrefItem
+          icon={<LuFingerprint aria-hidden size={24} />}
+          title="Security keys"
+          summary={NO_KEYS}
         />
       )}
       <KeyDialog open={adding} account={account} onClose={() => setAdding(false)} />
@@ -454,7 +465,7 @@ function KeyDialog({
     <Frame open={open} label="Add security key" onClose={busy ? () => undefined : reset}>
       <form onSubmit={add} className="space-y-3">
         <p className="text-sm text-muted">
-          A security key or passkey with PIN or fingerprint unlocks this account in this browser.
+          A security key or passkey with PIN or fingerprint unlocks this account on this device.
           Touch it twice when asked.
         </p>
         <div>
@@ -841,7 +852,11 @@ export function UnlockDialog({
   const sync = useSync();
   const supported = useKeySupport();
   const header = sync?.vault(account.id);
-  const keys = supported && header !== undefined && usableKeys(header, rpId()).length > 0;
+  const keys =
+    supported && header !== undefined && usableKeys(header, rpId(account.url)).length > 0;
+  // The vault has keys that this app cannot reach: say so instead of a button that fails.
+  const elsewhere =
+    keyPath() === "none" && (header?.slots.some((slot) => slot.kind === "security_key") ?? false);
   const [chosen, setChosen] = useState(false);
   // Without a passphrase slot, a security key or the recovery key (which sets a new passphrase).
   const phrase = hasPassphrase(header);
@@ -910,9 +925,12 @@ export function UnlockDialog({
           {recovering
             ? phrase
               ? "Enter the recovery key you saved when you turned encryption on, then choose a new passphrase."
-              : "Touch a security key, or enter the recovery key and choose a passphrase."
+              : keys
+                ? "Touch a security key, or enter the recovery key and choose a passphrase."
+                : "Enter the recovery key and choose a passphrase."
             : "This account is end-to-end encrypted. Enter its encryption passphrase (not your sign-in password) to sync on this device."}
         </p>
+        {elsewhere && <p className="text-sm text-muted">{NO_KEYS}</p>}
         <div>
           <label htmlFor={id} className="field-label">
             {recovering ? "Recovery key" : "Encryption passphrase"}

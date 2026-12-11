@@ -1,6 +1,7 @@
-// Security keys and passkeys as ways to unlock end-to-end encryption, through the browser's
-// WebAuthn PRF extension (`docs/e2ee.md`, "Security Keys"). `@taskies/wasm/crypto` builds every
-// option and reads every credential; this module only calls `navigator.credentials`. The PRF
+// Security keys and passkeys as ways to unlock end-to-end encryption, through the WebAuthn PRF
+// extension (`docs/e2ee.md`, "Security Keys"). `@taskies/wasm/crypto` builds every option and
+// reads every credential; this module only calls `navigator.credentials`, or the Android app's
+// Credential Manager (`@web/sync/credentials`), whichever this device has (`keyPath`). The PRF
 // output in a credential is the vault slot's secret: it stays on this device, and nothing here
 // sends or logs a credential. Keys are also a second sign-in factor (`signInKey`, registered with
 // `registerKey`): the server builds those options and verifies the credential, which carries no
@@ -15,8 +16,9 @@ import {
   loadCrypto,
   type RequestOptionsJson,
 } from "@taskies/wasm/crypto";
-import { isNative } from "@web/native";
+import { isAndroid, isNative, isWindows } from "@web/native";
 import type { Assertion, CreationOptions, KeyOptions, Registration } from "@web/sync/auth";
+import { androidCreate, androidGet, androidKeys } from "@web/sync/credentials";
 
 /** `PublicKeyCredential` with the WebAuthn Level 3 helpers some browsers lack. */
 type Credentials = {
@@ -31,12 +33,35 @@ function api(): Credentials | undefined {
 }
 
 /**
- * The relying party id of keys made and used on this page: its hostname, which is the only one
- * a browser lets the page use. Vault keys are never verified by a server, so it need not match
- * the server's sign-in settings.
+ * Where this device makes and asks vault keys (`docs/e2ee.md`, "Where Keys Work"): `browser` is
+ * the page's own WebAuthn (browsers, and WebView2 in the Windows app), `android` the Android app's
+ * Credential Manager, and `none` the apps whose web views lack WebAuthn with no native path yet
+ * (WebKitGTK on Linux; macOS and iOS, where WebAuthn needs an associated domain fixed at build).
  */
-export function rpId(): string {
-  return globalThis.location?.hostname ?? "";
+export type KeyPath = "browser" | "android" | "none";
+
+/** Which way this device reaches security keys, or `none`. */
+export function keyPath(): KeyPath {
+  if (!isNative()) return "browser";
+  if (isAndroid()) return "android";
+  if (isWindows()) return "browser";
+  return "none";
+}
+
+/**
+ * The relying party id of vault keys made and used here for an account on `server` (its base
+ * URL). Where the page's WebAuthn runs, the page's hostname, the only one it may use. In the
+ * Android app, the server's hostname, which Credential Manager checks against the server's
+ * Digital Asset Links (`docs/e2ee.md`), so the app shares slots with the browser on that host.
+ * Vault keys are never verified by a server, so it need not match the server's sign-in settings.
+ */
+export function rpId(server: string): string {
+  if (keyPath() !== "android") return globalThis.location?.hostname ?? "";
+  try {
+    return new URL(server).hostname;
+  } catch {
+    return "";
+  }
 }
 
 /** The answer of the last `keySupport` check, so screens opened later show it at once. */
@@ -48,20 +73,23 @@ export function knownSupport(): boolean {
 }
 
 async function check(): Promise<boolean> {
-  if (isNative()) return false;
+  const path = keyPath();
+  if (path === "none") return false;
+  if (path === "android") return androidKeys();
   const credentials = api();
   if (!credentials || !globalThis.navigator?.credentials) return false;
   const capabilities = await credentials.getClientCapabilities?.().catch(() => undefined);
   if (capabilities?.["extension:prf"] === false) return false;
   await loadCrypto();
-  return isRpId(rpId());
+  return isRpId(globalThis.location?.hostname ?? "");
 }
 
 /**
- * Whether this device can add and use security keys for encryption: a browser (the Tauri web
- * views lack WebAuthn), with WebAuthn, PRF unless the browser says it has none, and a hostname
- * that can be a relying party id (not an IP address). A browser that cannot tell is tried, and a
- * key without PRF is refused then (`NoPrf`).
+ * Whether this device can add and use security keys for encryption. A browser or the Windows app
+ * needs WebAuthn, PRF unless it says it has none, and a hostname that can be a relying party id
+ * (not an IP address); one that cannot tell is tried, and a key without PRF is refused then
+ * (`NoPrf`). The Android app needs Credential Manager (Android 9 and later); the other apps
+ * cannot (`keyPath`).
  */
 export async function keySupport(): Promise<boolean> {
   known = await check();
@@ -70,8 +98,8 @@ export async function keySupport(): Promise<boolean> {
 
 /**
  * Whether this device can answer a server's security key request at sign-in: a browser with
- * WebAuthn (the Tauri web views lack it). No PRF is needed, and the browser checks the server's
- * relying party id against the page.
+ * WebAuthn. No PRF is needed, and the browser checks the server's relying party id against the
+ * page, which no Tauri app's page can match (most of their web views also lack WebAuthn).
  */
 export function signInKeys(): boolean {
   return !isNative() && Boolean(api() && globalThis.navigator?.credentials);
@@ -192,7 +220,7 @@ function refused(error: unknown): Error {
   if (name === "InvalidStateError") {
     return new Error("This key is already set up for this account.");
   }
-  return new Error("The browser could not use the key. Try again or use another key.");
+  return new Error("The key could not be used. Try again or use another key.");
 }
 
 /** The credential the browser returned, as JSON; `null` means no key answered. */
@@ -201,8 +229,14 @@ function read(credential: Credential | null): CredentialJson {
   return credentialJson(credential as unknown as CredentialObject);
 }
 
-/** Makes a new vault key (`navigator.credentials.create`). */
+/** A failed Credential Manager ceremony with the browser's message. */
+function rethrow(error: unknown): never {
+  throw refused(error);
+}
+
+/** Makes a new vault key (`navigator.credentials.create`, or Credential Manager on Android). */
 export async function createKey(options: CreationOptionsJson): Promise<CredentialJson> {
+  if (keyPath() === "android") return androidCreate(options).catch(rethrow);
   const publicKey = api()?.parseCreationOptionsFromJSON?.(options) ?? creation(options);
   try {
     return read(await navigator.credentials.create({ publicKey }));
@@ -211,8 +245,9 @@ export async function createKey(options: CreationOptionsJson): Promise<Credentia
   }
 }
 
-/** Asks a vault key for its PRF output (`navigator.credentials.get`). */
+/** Asks a vault key for its PRF output (`navigator.credentials.get`, or Credential Manager). */
 export async function getKey(options: RequestOptionsJson): Promise<CredentialJson> {
+  if (keyPath() === "android") return androidGet(options).catch(rethrow);
   const publicKey = api()?.parseRequestOptionsFromJSON?.(options) ?? request(options);
   try {
     return read(await navigator.credentials.get({ publicKey }));

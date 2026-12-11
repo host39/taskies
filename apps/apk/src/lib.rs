@@ -1,12 +1,14 @@
 //! Taskies for Android (`apps/apk/README.md`): the web app in a Tauri 2 web view, with the shared
-//! store (`packages/native`), scheduled reminder notifications, alarms, home screen widgets, and
-//! scheduled backups while the app is closed.
+//! store (`packages/native`), scheduled reminder notifications, alarms, home screen widgets,
+//! scheduled backups while the app is closed, and security keys through Credential Manager.
 //! The Android Studio project is `gen/android`.
 
 #[cfg(target_os = "android")]
 mod alarms;
 #[cfg(target_os = "android")]
 mod background;
+#[cfg(target_os = "android")]
+mod credentials;
 #[cfg(target_os = "android")]
 mod widgets;
 
@@ -21,8 +23,12 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
     // Home screen widgets (`docs/widgets.md`) and reminders that ring like an alarm
     // (`docs/reminders.md`).
+    // Security keys and passkeys that unlock end-to-end encryption (`docs/e2ee.md`).
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(widgets::init()).plugin(alarms::init());
+    let builder = builder
+        .plugin(widgets::init())
+        .plugin(alarms::init())
+        .plugin(credentials::init());
 
     let result = builder
         .plugin(tauri_plugin_http::init())

@@ -12,7 +12,7 @@ import { Sync } from "@web/sync/engine";
 import { SyncContext } from "@web/sync/hooks";
 import { type RunInput, SyncError } from "@web/sync/types";
 import { keySupport } from "@web/sync/webauthn";
-import { FakeKey, fakeBrowser } from "@web/testing/authenticator";
+import { FakeKey, fakeApp, fakeBrowser } from "@web/testing/authenticator";
 import { loadTestCrypto, loadTestDomain } from "@web/testing/domain";
 import { WorkspaceContext } from "@web/workspace/hooks";
 import { Workspace } from "@web/workspace/workspace";
@@ -251,6 +251,34 @@ describe("accounts", () => {
     } finally {
       browser.restore();
       await keySupport();
+    }
+
+    // The Android app reaches keys through Credential Manager, for the server's hostname.
+    let app = fakeApp("android");
+    try {
+      await keySupport();
+      html = render("/settings/accounts", true, engine, space);
+      expect(html).toContain(">Add security key<");
+      expect(html).toContain("Security key · Never used");
+      expect(unlock()).toContain("Use security key");
+    } finally {
+      app.restore();
+    }
+
+    // The other apps say why there are no keys instead of offering a button that fails.
+    for (const platform of ["linux", "macos", "ios"] as const) {
+      app = fakeApp(platform);
+      try {
+        await keySupport();
+        html = render("/settings/accounts", true, engine, space);
+        expect(html).not.toContain(">Add security key<");
+        expect(html).toContain("use security keys or passkeys yet");
+        expect(unlock()).not.toContain("Use security key");
+        expect(unlock()).toContain("use security keys or passkeys yet");
+      } finally {
+        app.restore();
+        await keySupport();
+      }
     }
   });
 

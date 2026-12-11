@@ -64,12 +64,59 @@ The keys live in the account's key vault in rsauth (`/api/auth/vault`, [rsauth A
 
 A hardware security key or a passkey unlocks the vault through the WebAuthn PRF extension (CTAP2 `hmac-secret` underneath; [rsauth ADR-012](https://github.com/host39/rsauth/blob/main/docs/adr/012-vault-security-keys.md)). The key returns a 32-byte secret for the slot's salt, and the slot wraps the DEK under a key derived from it. `rsauth::vault::prf` builds every option and reads every credential (`securityKeyOptions`, `evaluationOptions`, `unlockOptions`, `readCreated`, `unlockSecurityKey` in `@taskies/wasm/crypto`); `apps/web/src/sync/webauthn.ts` only calls `navigator.credentials`.
 
-- **Relying party id: the page's hostname** (`location.hostname`). A browser lets a page use only credentials of its own site, and vault keys are never verified by a server, so they need neither the server's `AUTH_WEBAUTHN_RP_ID` nor its sign-in settings. Each slot stores its `rpId`, sealed with the vault: a page offers only slots bound to its hostname, and a server cannot move a slot to another one unnoticed. The same key used from two hostnames of a server is two credentials and two slots. A page on an IP address cannot use keys (WebAuthn needs a domain name or `localhost`).
+- **Relying party id: the page's hostname** (`location.hostname`) where the page's own WebAuthn runs (browsers, the Windows app). A browser lets a page use only credentials of its own site, and vault keys are never verified by a server, so they need neither the server's `AUTH_WEBAUTHN_RP_ID` nor its sign-in settings. In the Android app it is **the server's hostname** (the account's URL), which Credential Manager checks against the server's [Digital Asset Links](#android-app). Each slot stores its `rpId`, sealed with the vault: a device offers only slots bound to its relying party id, and a server cannot move a slot to another one unnoticed. The same key used from two hostnames is two credentials and two slots. A page on an IP address cannot use keys (WebAuthn needs a domain name or `localhost`).
 - **Adding** (unlocked, in Settings): a name, then two touches. The first makes a vault-only credential (user verification required, so a lost key needs its PIN or fingerprint too; the user handle is a hash of the vault's `kid`, never a sign-in passkey's), asking for PRF on a new random salt; a key without PRF is refused at once (`NoPrf`: "This key can't unlock encryption. Try another key or a passkey."). The second evaluates the salt again, and the slot is sent (`changeVault`, `PATCH /api/auth/vault`) only after that output opens it, since some authenticators give another output after creation. A platform that gives no output at creation wraps with the second touch's output.
 - **Unlocking**: "Use security key" on the unlock screen, shown when the vault has a slot for this hostname. One touch of any such key opens its slot (`unlockOptions` names every credential with its own salt), with the same seal and rollback checks as a passphrase; the slot's last use is recorded.
 - **Removing**: like a recovery key, from the slot list; the last slot stays.
 - **The output never leaves the device.** The vault's routes take only the wrapped slot; no credential is sent anywhere (`withoutPrf` strips one if a later flow must post it), nothing logs one, and the DEK it opens is cached as after a passphrase unlock.
-- **Where it is offered**: browsers with WebAuthn, unless `PublicKeyCredential.getClientCapabilities()` reports no `extension:prf`; a browser that cannot tell is tried, and a key without PRF is refused then. The Tauri apps (WebKitGTK on Linux, the Android web view) hide it: their web views lack WebAuthn. Native PRF (CTAP2 over HID on the desktop, Android Credential Manager) is a later step. `taskies-mcp` does not use security key slots.
+- **Where it is offered**: see [Where Keys Work](#where-keys-work). `taskies-mcp` does not use security key slots.
+
+### Where Keys Work
+
+`apps/web/src/sync/webauthn.ts` picks one way per device (`keyPath`): the page's own WebAuthn (`navigator.credentials`), the Android app's Credential Manager (`apps/web/src/sync/credentials.ts` and the app's `credentials` plugin), or none. Where there is none, Settings and the unlock screen say that this app cannot use security keys and point to a browser, the passphrase, or a recovery key, instead of showing a button that fails.
+
+| Where | Web view | Keys | Why |
+| --- | --- | --- | --- |
+| Browsers | (the browser) | Yes, where WebAuthn and PRF are | Unless `PublicKeyCredential.getClientCapabilities()` reports no `extension:prf`; a browser that cannot tell is tried, and a key without PRF is refused then |
+| Windows app | WebView2 | Yes, through the page's WebAuthn (needs a device test) | WebView2 has WebAuthn and Microsoft names it the way to FIDO2 in an embedded browser ([Microsoft Entra docs][ms-fido2]). Security keys carry PRF through Windows' WebAuthn API (`hmac-secret`); Windows Hello passkeys gained PRF with WebAuthn API version 8 ([webauthn.h][ms-webauthn-h]) on current Windows 11 builds. The relying party id is the app's own hostname, `tauri.localhost`, so these are slots of their own, apart from the browser's |
+| Linux app | WebKitGTK | No | WebKitGTK ships no WebAuthn ([WebKit bug 205350][webkit-gtk]); work on it started upstream in 2026 and needs a desktop portal for Flatpak |
+| macOS app | WKWebView | No | WKWebView, and Apple's native `ASAuthorization` passkey APIs (which have PRF since macOS 15 and iOS 18), work only for relying parties listed as the app's associated domains (`webcredentials`), fixed in the signed app at build time ([Apple: Supporting passkeys][apple-passkeys]). A self-hosted server cannot be listed there |
+| iOS app | WKWebView | No | As on macOS |
+| Android app | Android System WebView | Yes, through Credential Manager (needs a device test) | The web view has WebAuthn only through `WebSettingsCompat.setWebAuthenticationSupport` ([Android docs][android-webview]), which checks the page's own origin (`http://tauri.localhost`), which no server can vouch for. The app's `credentials` plugin runs the ceremony with `androidx.credentials` instead, for the server's hostname; Credential Manager passes the PRF extension to the passkey provider and returns its results ([androidx.credentials releases][android-credentials]) |
+
+A native CTAP2 stack for the Linux and macOS apps (USB security keys without the web view) was not added. The Tauri WebAuthn plugin on crates.io ([tauri-plugin-webauthn][tauri-webauthn]) is at 0.1, little used, and documents no PRF; Mozilla's `authenticator` crate (the USB stack of Firefox on Linux) speaks CTAP2 with `hmac-secret`, but brings its own HID access, PIN prompts, and device permissions (udev rules, Flatpak) to build and maintain for one feature, and covers security keys only, not passkeys. The browser, the passphrase, and recovery keys cover those apps.
+
+[ms-fido2]: https://learn.microsoft.com/en-us/entra/identity-platform/support-fido2-authentication
+[ms-webauthn-h]: https://learn.microsoft.com/windows/win32/api/webauthn
+[webkit-gtk]: https://bugs.webkit.org/show_bug.cgi?id=205350
+[apple-passkeys]: https://developer.apple.com/documentation/authenticationservices/supporting-passkeys
+[android-webview]: https://developer.android.com/identity/sign-in/credential-manager-webview
+[android-credentials]: https://developer.android.com/jetpack/androidx/releases/credentials
+[tauri-webauthn]: https://lib.rs/crates/tauri-plugin-webauthn
+
+#### Android App
+
+Credential Manager uses a relying party id only for apps that its site lists in its Digital Asset Links. The operator serves them from the account's host, the one people type into the app:
+
+- `https://<host>/.well-known/assetlinks.json`, over HTTPS, without a redirect, as `application/json`. The API serves it once `ANDROID_CERT_FINGERPRINTS` is set ([env.md](./env.md#android-app)); when the API sits behind a path prefix, route `/.well-known/assetlinks.json` of the host to the API.
+- It names the package (`app.taskies`, or `ANDROID_PACKAGE` for a rebuilt app) and the SHA-256 fingerprints of the certificates the APK is signed with (`keytool -list -v -keystore <keystore>`, or the Play Console's app signing key when the store signs it):
+
+```json
+[
+  {
+    "relation": ["delegate_permission/common.get_login_creds"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.taskies",
+      "sha256_cert_fingerprints": ["14:6D:E9:...:44:E5"]
+    }
+  }
+]
+```
+
+- The check is Android's: Google Play services reads the file, so a server reachable only on a private network may fail it (to be confirmed on a device).
+- The slots are those of the server's hostname, so when the web app is served from the same host as the API, a passkey added in the browser there also unlocks the Android app; with the web app on another host, the app adds keys of its own.
+- Android 9 or later. On Android 13 and earlier Credential Manager runs through Google Play services (`credentials-play-services-auth`); the passkey provider the person picked (Google Password Manager or another) or a security key over USB or NFC answers. The app asks only when the person taps, and the credential, with its PRF output, goes back to the web view only.
 
 ## Formats
 
@@ -197,5 +244,7 @@ Server backups ([backup.md](./backup.md#server-backups)) copy an encrypted accou
 | `apps/web/src/sync/vault.ts` | The vault routes (`GET`, `POST`, `PATCH /api/auth/vault`, `GET /api/auth/vault/next`, `POST /api/auth/vault/disable`, a slot's last use) and their error codes |
 | `apps/web/src/sync/taskies.ts` | Each run: read and check the vault, the trust-after-vault rule, encrypt on push, decrypt on pull, lock, rewrite, push the "off" keyring |
 | `apps/web/src/sync/engine.ts` | Enable (`createVault`), disable (`disableVault`, `keyringOff`), change passphrase, new recovery key, remove a slot (`changeVault`), unlock and recover (`unlockPassphrase`, `unlockRecovery`), add and unlock with a security key (`addKey`, `unlockKey`) |
-| `apps/web/src/sync/webauthn.ts` | The browser's WebAuthn calls for security keys, the relying party id, and whether this device offers keys |
+| `apps/web/src/sync/webauthn.ts` | The WebAuthn calls for security keys, the way this device reaches them (`keyPath`), the relying party id, and whether this device offers keys |
+| `apps/web/src/sync/credentials.ts` | The Android app's bridge to its `credentials` plugin (`apps/apk`, `CredentialPlugin.kt`: Credential Manager) |
+| `apps/api/src/routes/assetlinks.rs` | `/.well-known/assetlinks.json` for the Android app |
 | `apps/web/src/components/Accounts` | The "End-to-end encryption" section, its slot list and its dialogs |
