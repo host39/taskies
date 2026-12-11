@@ -167,6 +167,34 @@ Today the whole archive is built and read in memory, attachment files included (
 - Import: read through `std::io::Read + Seek` from a `Blob` with ranged reads instead of one array, check each attachment's checksum while streaming it into the store, and keep only `data.json` in memory.
 - Run export and import in a Web Worker so encryption and compression do not block the page; the import transaction then writes attachments in batches before the one data write.
 
+## Server Backups
+
+A Taskies server can keep backups of each account (issue #54), on a schedule and by hand. The code is `BackupService` in `taskies-core` (`packages/core/src/domains/backups`), the tables `backup_settings` and `backups`, the routes under `/api/v1/backups`, and the "Server backups" group of a Taskies account in the app's settings. The operator turns them on with a key ([env.md](./env.md#backups)).
+
+| Setting | Values |
+| --- | --- |
+| Schedule | Off, daily, or weekly (a weekday), at a time of day in the account's time zone (the device's, when the schedule is set) |
+| Backups to keep | 1 to `BACKUP_KEEP_MAX`; the oldest are deleted first, past the count or past `BACKUP_STORAGE_MB`, and the newest never |
+| Back up now | `POST /api/v1/backups`, at most once per `BACKUP_NOW_MINUTES` |
+
+A backup is a backup file in the format above, so the same code (`taskies_backup::open`) reads app and server backups:
+
+- The server reads all of the account's live records in one statement (sync is never blocked), puts readable records into their collections of `data.json`, adds the attachment files, and writes the ZIP with `export`.
+- The whole ZIP is then encrypted to the operator's age post-quantum key (`taskies_backup::seal`, ML-KEM-768 with X25519); `age -d -i <key file>` opens it.
+- End-to-end encrypted records ([e2ee.md](./e2ee.md#server-backups)) cannot go into their collections: they go as they are into a collection `sealed`, one row per record (`{ "id": "<kind>:<id>", "kind", "record", "updatedAt", "data": <envelope> }`), and their encrypted files are named by their storage name (`attachments/<sha256 of the id>.bin`). The keyring stays in the vault.
+- `backups` lists each one with its time, size, the number of live records per kind, the account's encryption key id (`kid`), and why it was taken (`manual`, `scheduled`, `restore`).
+
+Scheduled runs: the `server` binary checks every minute for accounts whose `next_at` has passed, takes their backups (at most 20 a minute), and plans the next slot after now, so a server that was down runs each account once, not once per missed slot. A failure keeps its time and reason for the settings page ("Last backup failed at ..."), is logged as `api.backups.scheduled-failed`, and is retried at the next slot.
+
+Restore (`GET /api/v1/backups/{id}/preview`, then `POST /api/v1/backups/{id}/restore` with `{ "confirm": true }`):
+
+1. The server opens the file first, so a damaged backup fails before anything changes.
+2. It backs up the current state (`restore`), so a restore can be undone by restoring that backup.
+3. It writes the missing attachment files, then, in one sync transaction, every record that differs from the backup (with a new `seq` and the restore time as `updatedAt`) and a deletion for every live record the backup lacks. Devices sync to that state without a reset; a device that was offline loses its older changes to the restore by the usual conflict rule.
+4. The preview compares counts then and now and warns when the account's encryption key changed since (`keyChanged`).
+
+The keyring record is never restored or deleted: keys live in the vault. Attachment files that still exist are kept as they are (a file never changes under one attachment id). Server backups cover the Taskies server's data only: CalDAV accounts keep their data on the CalDAV server and rely on app backups and that server's own backups; operator database backups (`pg_dump`) stay the operator's job.
+
 ## API
 
 | Rust (`taskies_backup`) | WebAssembly (`@taskies/wasm/backup`) | Does |

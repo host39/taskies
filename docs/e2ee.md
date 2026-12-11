@@ -209,6 +209,10 @@ A rewrite takes as many sync requests as there are records divided by 500, plus 
 - **Security keys and the served code.** The web app comes from the server, so a server that turns hostile could ship code that reads a key's PRF output. The rules above protect against a curious or compromised API and its logs, not against the origin that serves the app (rsauth ADR-012).
 - **No key rotation without a rewrite.** Turning E2EE off and on again is the way to get a new DEK.
 
+## Server Backups
+
+Server backups ([backup.md](./backup.md#server-backups)) copy an encrypted account's records and files as the server has them: envelopes and encrypted files, which the server cannot read, in a `sealed` collection of the backup file. The operator's backup key encrypts the file around them, so the operator can open the file but still sees only ciphertext. A restore needs no key of the user's: the server writes the envelopes back as they were. Each backup records the account's key id (`kid`) when it was taken; when the passphrase or key changed since, the restore preview warns that the records may not open with the current key. The preview shows only counts per record kind and sizes, which the server sees anyway ([What the Server Sees](#what-the-server-sees)).
+
 ## Code Map
 
 | Path | Role |
