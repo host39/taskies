@@ -214,7 +214,7 @@ Restore (`GET /api/v1/backups/{id}/preview`, then `POST /api/v1/backups/{id}/res
 3. It writes the missing attachment files, then, in one sync transaction, every record that differs from the backup (with a new `seq` and the restore time as `updatedAt`) and a deletion for every live record the backup lacks. Devices sync to that state without a reset; a device that was offline loses its older changes to the restore by the usual conflict rule.
 4. The preview compares counts then and now and warns when the account's encryption key changed since (`keyChanged`).
 
-The keyring record is never restored or deleted: keys live in the vault. Attachment files that still exist are kept as they are (a file never changes under one attachment id). Server backups cover the Taskies server's data only: CalDAV accounts keep their data on the CalDAV server and rely on app backups and that server's own backups; operator database backups (`pg_dump`) stay the operator's job.
+The keyring record (the sealed "off" of [e2ee.md](./e2ee.md#keyring)) is never restored or deleted: keys live in the vault. Attachment files that still exist are kept as they are (a file never changes under one attachment id). Server backups cover the Taskies server's data only: CalDAV accounts keep their data on the CalDAV server and rely on app backups and that server's own backups; operator database backups (`pg_dump`) stay the operator's job.
 
 ## API
 
