@@ -1,6 +1,9 @@
 import { loadDomain } from "@taskies/wasm";
 import { AssistantContext, type AssistantValue } from "@web/assistant/hooks";
 import { Providers } from "@web/assistant/providers";
+import { AppBackups } from "@web/backups/app";
+import { AppBackupsContext } from "@web/backups/hooks";
+import { deviceShelf } from "@web/backups/shelf";
 import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import type { Notices } from "@web/components/Shell/Shell";
 import { log } from "@web/logging";
@@ -125,6 +128,10 @@ async function start(root: HTMLElement): Promise<void> {
   // The AI helper (#14): providers and their keys stay on this device.
   const assistant: AssistantValue = { providers: new Providers(store) };
 
+  // Scheduled app backups (#54): kept on this device, made while the app runs.
+  const backups = new AppBackups(workspace, store, deviceShelf());
+  backups.start();
+
   ReactDOM.createRoot(root).render(
     <React.StrictMode>
       <BrowserRouter>
@@ -133,7 +140,9 @@ async function start(root: HTMLElement): Promise<void> {
             <SyncContext.Provider value={sync}>
               <RemindersContext.Provider value={reminders}>
                 <AssistantContext.Provider value={assistant}>
-                  <AppRouter notices={notices} />
+                  <AppBackupsContext.Provider value={backups}>
+                    <AppRouter notices={notices} />
+                  </AppBackupsContext.Provider>
                 </AssistantContext.Provider>
               </RemindersContext.Provider>
             </SyncContext.Provider>

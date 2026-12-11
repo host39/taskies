@@ -1,0 +1,209 @@
+import { type AppBackupSettings, MAX_KEEP, type Schedule } from "@web/backups/app";
+import { useAppBackupState, useAppBackups } from "@web/backups/hooks";
+import type { StoredBackup } from "@web/backups/shelf";
+import { download, formatSize } from "@web/components/Backup/backup";
+import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
+import {
+  PrefButton,
+  PrefChoice,
+  PrefGroup,
+  PrefItem,
+  PrefSwitch,
+  PrefTime,
+} from "@web/components/Settings/Pref";
+import { useUi } from "@web/components/Shell/ui";
+import { toClock, toMinute } from "@web/sync/backups";
+import { useCallback, useEffect, useState } from "react";
+import {
+  LuArchive,
+  LuArchiveRestore,
+  LuCalendarClock,
+  LuDownload,
+  LuKeyRound,
+  LuLock,
+  LuPaperclip,
+} from "react-icons/lu";
+
+const SCHEDULES: { value: Schedule; label: string }[] = [
+  { value: "off", label: "Off" },
+  { value: "daily", label: "Every day" },
+  { value: "weekly", label: "Every week" },
+];
+
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+function when(at: number): string {
+  return new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/**
+ * "Automatic backups": backup files of this device's data on a schedule, kept on the device
+ * while the app runs, with "Back up now", a list, download, and restore (`docs/backup.md`,
+ * "App Backups").
+ */
+export function AppBackups() {
+  const backups = useAppBackups();
+  const state = useAppBackupState();
+  const { run } = useUi();
+  const [list, setList] = useState<StoredBackup[]>([]);
+  const [shown, setShown] = useState<string>();
+  const [picked, setPicked] = useState<StoredBackup>();
+
+  const refresh = useCallback(async () => {
+    if (backups) setList(await backups.shelf.list());
+  }, [backups]);
+
+  // The list changes with every backup, scheduled or not.
+  useEffect(() => {
+    void refresh();
+    return backups?.subscribe(() => void refresh());
+  }, [backups, refresh]);
+
+  if (!backups || !state) return null;
+  const { settings, status } = state;
+  const save = (change: Partial<AppBackupSettings>) =>
+    run(async () => {
+      const password = await backups.configure({ ...settings, ...change });
+      if (password) setShown(password);
+    });
+  const keeps = [1, 3, 7, 14, 30, MAX_KEEP];
+  const line = status.failedAt
+    ? `Last backup failed at ${when(status.failedAt)}: ${status.error ?? "unknown error"}`
+    : [
+        status.lastAt ? `Last ${when(status.lastAt)}` : "No backup yet",
+        settings.schedule !== "off" && status.nextAt ? `next ${when(status.nextAt)}` : undefined,
+      ]
+        .filter(Boolean)
+        .join(", ");
+
+  return (
+    <PrefGroup
+      title="Automatic backups"
+      note="Backups of this device's data, for every account, made while the app is open and kept in its storage on this device. Download one to keep it elsewhere."
+    >
+      <PrefChoice
+        icon={<LuCalendarClock aria-hidden size={24} />}
+        title="Schedule"
+        value={settings.schedule}
+        choices={SCHEDULES}
+        summary={`${SCHEDULES.find((choice) => choice.value === settings.schedule)?.label} · ${line}`}
+        onChange={(schedule) => save({ schedule })}
+      />
+      {settings.schedule !== "off" && (
+        <PrefTime
+          title="Time"
+          value={toClock(settings.minute)}
+          onChange={(time) => save({ minute: toMinute(time) })}
+        />
+      )}
+      {settings.schedule === "weekly" && (
+        <PrefChoice
+          title="Day"
+          value={settings.weekday}
+          choices={WEEKDAYS.map((label, value) => ({ value, label }))}
+          onChange={(weekday) => save({ weekday })}
+        />
+      )}
+      <PrefChoice
+        title="Backups to keep"
+        value={settings.keep}
+        choices={keeps.map((count) => ({ value: count, label: String(count) }))}
+        onChange={(keep) => save({ keep })}
+      />
+      <PrefSwitch
+        icon={<LuPaperclip aria-hidden size={24} />}
+        title="Include attachment files"
+        checked={settings.attachments}
+        onChange={(attachments) => save({ attachments })}
+      />
+      <PrefSwitch
+        icon={<LuLock aria-hidden size={24} />}
+        title="Encrypt"
+        summary={
+          settings.encrypt
+            ? "With a password kept on this device"
+            : "Anyone with a backup file can read it"
+        }
+        checked={settings.encrypt}
+        onChange={(encrypt) => save({ encrypt })}
+      />
+      {settings.encrypt && (
+        <PrefButton
+          icon={<LuKeyRound aria-hidden size={24} />}
+          title="Show the backup password"
+          summary="Write it down: a downloaded backup opens only with it"
+          onClick={() => run(async () => setShown(await backups.password()))}
+        />
+      )}
+      {shown && (
+        <PrefItem
+          icon={<LuKeyRound aria-hidden size={24} />}
+          title={<code className="select-all">{shown}</code>}
+          summary="The backup password. Save it somewhere safe; it is not shown again unless you ask."
+          end={
+            <button type="button" className="pref-text-button" onClick={() => setShown(undefined)}>
+              Hide
+            </button>
+          }
+        />
+      )}
+      <PrefButton
+        icon={<LuArchive aria-hidden size={24} />}
+        tone="accent"
+        title="Back up now"
+        onClick={() =>
+          run(async () => {
+            await backups.backUp();
+            await refresh();
+          })
+        }
+      />
+      {list.map((backup) => (
+        <PrefButton
+          key={backup.name}
+          icon={<LuArchiveRestore aria-hidden size={24} />}
+          title={when(backup.createdAt)}
+          summary={`${formatSize(backup.size)}${backup.encrypted ? " · encrypted" : ""}`}
+          aria-label={`Restore the backup of ${when(backup.createdAt)}`}
+          onClick={() => setPicked(backup)}
+          action={
+            <button
+              type="button"
+              className="pref-icon-button"
+              aria-label={`Download the backup of ${when(backup.createdAt)}`}
+              onClick={() =>
+                run(async () =>
+                  download(
+                    await backups.shelf.read(backup.name),
+                    backup.name,
+                    backup.encrypted ? "application/octet-stream" : "application/zip"
+                  )
+                )
+              }
+            >
+              <LuDownload aria-hidden size={20} />
+            </button>
+          }
+        />
+      ))}
+      <ConfirmDialog
+        open={picked !== undefined}
+        title="Restore this backup?"
+        confirm="Restore"
+        onCancel={() => setPicked(undefined)}
+        onConfirm={() => {
+          const chosen = picked;
+          setPicked(undefined);
+          if (chosen) run(async () => backups.restore(chosen.name));
+        }}
+      >
+        {picked && (
+          <p>
+            This device's data goes back to {when(picked.createdAt)}, replacing everything since;
+            synced accounts then sync the change. You can undo it right after.
+          </p>
+        )}
+      </ConfirmDialog>
+    </PrefGroup>
+  );
+}
