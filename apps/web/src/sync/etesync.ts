@@ -352,10 +352,10 @@ export class EtesyncAdapter implements Adapter {
       const added = context.remote.projects?.put?.some((row) => row.id === list.projectId);
       // A project moved out of the account leaves its list on the server as it is.
       if (project?.account !== account.id && !added) continue;
-      const pendingNow = pending.filter(({ entry }) => !done.has(entry.id));
       synced.push(
         await this.syncList(context, list, project, {
-          pending: pendingNow,
+          pending,
+          done,
           pendingIds: pending.map(({ entry }) => entry.record),
           tasks: snapshot.tasks,
           uploading,
@@ -426,7 +426,13 @@ export class EtesyncAdapter implements Adapter {
     context: Run,
     start: EteList,
     project: Project | undefined,
-    input: { pending: Outgoing[]; pendingIds: string[]; tasks: Task[]; uploading: Set<string> }
+    input: {
+      pending: Outgoing[];
+      done: Set<string>;
+      pendingIds: string[];
+      tasks: Task[];
+      uploading: Set<string>;
+    }
   ): Promise<EteList> {
     const list = project ? await this.patch(context, start, project) : start;
     const mapping = (): Mapping => ({
@@ -440,7 +446,9 @@ export class EtesyncAdapter implements Adapter {
       local: input.tasks.filter((task) => task.projectId === list.projectId),
       pending: input.pendingIds,
     });
-    const outgoing = uploads(input.pending, state, list.projectId);
+    // A change the pull settled (the server copy was newer) is done: it is not uploaded.
+    const open = input.pending.filter(({ entry }) => !input.done.has(entry.id));
+    const outgoing = uploads(open, state, list.projectId);
     if (outgoing.length && list.readOnly) {
       // Nothing can be written to it: the changes stay on this device only.
       for (const { change } of outgoing) context.done(change.taskId);
