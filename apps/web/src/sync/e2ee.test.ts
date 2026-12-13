@@ -433,6 +433,8 @@ describe("end-to-end encryption", () => {
     await expect(phone.sync.download(attachment.id)).rejects.toThrow("does not match");
   });
 
+  // Five passphrase stretches (Argon2id, about a second each on a CI runner): more than the
+  // default 5 s.
   test("changing the passphrase rewraps the key; the recovery key sets a new one", async () => {
     const server = new Server();
     const laptop = await device(server);
@@ -454,7 +456,7 @@ describe("end-to-end encryption", () => {
     // The laptop keeps its key: same key id, the changed vault verifies.
     await laptop.sync.run(laptop.id);
     expect(laptop.sync.getState().status[laptop.id]?.status).toBe("synced");
-  });
+  }, 20_000);
 
   test("attachment files are encrypted before upload and decrypted after download", async () => {
     const server = new Server();
