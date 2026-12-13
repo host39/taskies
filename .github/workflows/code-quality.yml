@@ -168,6 +168,9 @@ jobs:
       - name: Check Rust import paths
         run: bash scripts/lint-rust-imports.sh
 
+      - name: Authelia-only build has no other sign-in method
+        run: bash scripts/check-authelia.sh
+
       - name: Enforce dependency boundaries
         run: make boundaries
 

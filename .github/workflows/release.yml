@@ -1,7 +1,8 @@
 name: Release
 
-# A published release gets the API server (with the `migrate` binary) for Linux and the web app as
-# static files attached. The desktop and Android packages come from `native.yml`.
+# A published release gets the API server (with the `migrate` binary) for Linux, its Authelia-only
+# build (OpenID Connect the only sign-in method, docs/env.md "Authelia-Only Build"), and the web app
+# as static files attached. The desktop and Android packages come from `native.yml`.
 on:
   release:
     types: [published]
@@ -65,7 +66,19 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build the server
-        run: cargo build --release --locked -p taskies-api --bin server -p taskies-database --bin migrate
+        run: |
+          cargo build --release --locked -p taskies-api --bin server -p taskies-database --bin migrate
+          mkdir -p out/regular out/authelia
+          cp target/release/server target/release/migrate out/regular/
+
+      - name: Check the Authelia-only build
+        run: bash scripts/check-authelia.sh
+
+      - name: Build the Authelia-only server
+        run: |
+          cargo build --release --locked -p taskies-api --no-default-features --features oidc,smtp \
+            --bin server -p taskies-database --bin migrate
+          cp target/release/server target/release/migrate out/authelia/
 
       - name: Build the web app
         run: |
@@ -76,15 +89,22 @@ jobs:
         run: |
           version="${TAG#v}"
           server="taskies-server-$version-x86_64-linux-gnu"
+          authelia="taskies-server-authelia-$version-x86_64-linux-gnu"
           web="taskies-web-$version"
-          mkdir -p "$server"
-          cp target/release/server target/release/migrate "$server/"
+          mkdir -p "$server" "$authelia"
+          cp out/regular/server out/regular/migrate "$server/"
           cp apps/api/.env.sample "$server/env.sample"
+          cp out/authelia/server out/authelia/migrate "$authelia/"
+          # OpenID Connect is the only method this build has, and it has no password sign-in.
+          sed -e 's/^AUTH_METHODS=.*/AUTH_METHODS=oidc/' -e 's/^AUTH_OPAQUE_SETUP=/# AUTH_OPAQUE_SETUP=/' \
+            apps/api/.env.sample > "$authelia/env.sample"
           cp LICENSE.md "$server/"
+          cp LICENSE.md "$authelia/"
           tar -czf "$server.tar.gz" "$server"
+          tar -czf "$authelia.tar.gz" "$authelia"
           cp -r apps/web/dist "$web"
           zip -qr "$web.zip" "$web"
-          sha256sum "$server.tar.gz" "$web.zip" > "SHA256SUMS-server-web.txt"
+          sha256sum "$server.tar.gz" "$authelia.tar.gz" "$web.zip" > "SHA256SUMS-server-web.txt"
 
       - name: Attach to the release
         env:
@@ -93,5 +113,6 @@ jobs:
           version="${TAG#v}"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             "taskies-server-$version-x86_64-linux-gnu.tar.gz" \
+            "taskies-server-authelia-$version-x86_64-linux-gnu.tar.gz" \
             "taskies-web-$version.zip" \
             "SHA256SUMS-server-web.txt"

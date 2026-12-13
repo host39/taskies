@@ -212,6 +212,14 @@ With `AUTH_OIDC_ISSUER=https://auth.example.com`, `AUTH_OIDC_CLIENT_ID=taskies`,
 
 The apps' redirect URIs: list `http://127.0.0.1/callback` without a port, since the desktop app listens on whichever port is free and providers match loopback addresses on any port (RFC 8252 section 7.3; Authelia's OAuth library does for public clients). Use the API's own address for `/api/oidc/app`, the one people type into the apps. Leave either out to keep OpenID Connect off for those apps; they still offer password and email sign-in where the server does.
 
+#### Authelia-Only Build
+
+Every release also carries `taskies-server-authelia-<version>-x86_64-linux-gnu.tar.gz`: the same `server` and `migrate`, built with OpenID Connect as the only sign-in method. Password, email, and passkey sign-in and security keys are compiled out (no code, routes, or crates of theirs), which suits a server where Authelia decides who signs in and runs the second factor. The SMTP mailer stays, for signup approval mail.
+
+- Set `AUTH_METHODS=oidc` and the `AUTH_OIDC_*` settings above; the bundled `env.sample` already says `oidc`. Any other method in `AUTH_METHODS` stops the API at startup (`rsauth.config.invalid AUTH_METHODS`), and so does `AUTH_MFA_WEBAUTHN=true`. `AUTH_OPAQUE_SETUP` and the `AUTH_EMAIL_*` settings are not read.
+- The first administrator signs in with Authelia on the first run and gives the setup token (`AUTH_SETUP_TOKEN`, or the one logged as `rsauth.setup.token-issued`), as with the regular build.
+- Build it yourself with `cargo build --release -p taskies-api --no-default-features --features oidc,smtp --bin server`. `scripts/check-authelia.sh` lints that build without warnings and fails when its dependency graph holds a crate of another method (OPAQUE, WebAuthn, Microsoft); CI and the release job run it.
+
 ### Email
 
 Add `email` to `AUTH_METHODS` and configure a mailer ([Mail](#mail)); without one the API refuses to start. The server mails one challenge: a code (`ABCD-EFGH`) typed into the tab that asked, and a link that opens the web app's `/auth/email` page, which signs in only after "Continue signing in" is pressed (mail scanners open links first). The link page works in the browser that asked for the mail; elsewhere, type the code.

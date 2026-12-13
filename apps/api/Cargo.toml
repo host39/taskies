@@ -9,6 +9,21 @@ license.workspace = true
 default-run = "server"
 
 [features]
+# The regular build: every sign-in method Taskies offers, security keys, and the SMTP mailer.
+# `--no-default-features --features oidc,smtp` is the Authelia-only build (docs/env.md,
+# "Authelia-Only Build"): the other methods' code, routes, and crates are not in it, and
+# `AUTH_METHODS` can name only `oidc`.
+default = ["email", "oidc", "passkey", "password", "smtp", "webauthn"]
+# Sign-in methods, one each (rsauth's features of the same names).
+email = ["rsauth/email"]
+oidc = ["rsauth/oidc"]
+passkey = ["rsauth/passkey", "webauthn"]
+password = ["rsauth/password"]
+# rsauth's built-in mailer for email sign-in, signup approval, and password recovery (rsauth
+# ADR-013), configured by the `AUTH_SMTP_*` variables.
+smtp = ["rsauth/smtp"]
+# Security keys as a second factor (`AUTH_MFA_WEBAUTHN`).
+webauthn = ["rsauth/webauthn"]
 # Builds the optional AWS Lambda entrypoint (`src/bin/lambda.rs`). See docs/deployment-lambda.md.
 lambda = ["dep:lambda_http"]
 
@@ -29,9 +44,8 @@ lambda_http = { workspace = true, optional = true }
 # The process default TLS provider (`ApiContext::create`), which rsauth's SMTP mailer also takes:
 # aws-lc-rs with the hybrid post-quantum key exchange (X25519MLKEM768) first.
 rustls = { workspace = true, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
-# `smtp`: rsauth's built-in mailer for email sign-in, signup approval, and password recovery
-# (rsauth ADR-013), configured by the `AUTH_SMTP_*` variables.
-rsauth = { workspace = true, features = ["axum", "oidc", "opaque", "postgres", "smtp", "webauthn"] }
+# Sign-in methods and the mailer come from this crate's features.
+rsauth = { workspace = true, features = ["axum", "postgres"] }
 taskies-backup = { workspace = true }
 taskies-contracts = { workspace = true }
 taskies-core = { workspace = true }
@@ -50,7 +64,18 @@ uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 age = { workspace = true }
-rsauth = { workspace = true, features = ["axum", "oidc", "opaque", "postgres", "smtp", "testing", "vault", "webauthn"] }
+rsauth = { workspace = true, features = [
+  "axum",
+  "email",
+  "oidc",
+  "passkey",
+  "password",
+  "postgres",
+  "smtp",
+  "testing",
+  "vault",
+  "webauthn",
+] }
 taskies-core = { workspace = true, features = ["testing"] }
 taskies-mcp = { workspace = true }
 tower = { workspace = true, features = ["util"] }
