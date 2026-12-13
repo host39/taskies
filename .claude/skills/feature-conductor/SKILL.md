@@ -51,7 +51,7 @@ Pass `model` and `effort` on every Agent call (this skill asks for those effort 
 
 ### 2. Plan
 
-Write the plan into the roadmap file (`/agent-workflows`, Resumable Work) as a task table:
+Write the plan into the issue's plan (`/agent-workflows`, Resumable Work) as a task table:
 
 | Id | Task | Tier | Why | Depends on | Gate | Files |
 | --- | --- | --- | --- | --- | --- | --- |

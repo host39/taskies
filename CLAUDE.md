@@ -79,6 +79,11 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 - `apps/web` imports `@taskies/contracts` (API) and `@taskies/wasm` (domain), and talks to the API over HTTP. After changing a domain type, run `make contracts`; after changing domain code, `make wasm`.
 - The apps talk only to the servers a person connects: no web fonts, CDNs, analytics, tracking, crash reporting, or update checks ([privacy.md](./docs/privacy.md), rule `no-third-party-requests`; `pnpm egress` in `make lint`).
 - Recurring tasks: completing one moves the same task to its next date; it is never deleted, copied, or shown crossed out.
+- Server backups write only to the folder the operator gives (`BACKUP_DIR`), encrypted to the operator's age key ([env.md](./docs/env.md), [backup.md](./docs/backup.md)); never add S3 or another remote target for them.
+- Sign-in, sessions, the key vault, and second factors come from [RSAuth](https://github.com/host39/rsauth), pinned to one commit (`/repin-rsauth`). Password sign-in is OPAQUE only; a method RSAuth lacks belongs in RSAuth, not here.
+- Desktop is one app folder, `apps/dap`, for every desktop OS; an OS that needs different settings gets a `tauri.<os>.conf.json` override beside `tauri.conf.json` (Tauri's convention), never a folder of its own.
+- No backward compatibility until after the first release past `1.0.0`: no shims, aliases, old-format readers, or migrations kept for old data (`owner-workflow` rule).
+- The app is "a self-hosted todo list application"; never name competing products in the app, README, or docs.
 - Log with `tracing` macros and dotted keys; no `println!` / `eprintln!` / `dbg!` (Clippy denies them) and no `console.*` outside `apps/web/src/logging.ts` (Biome denies it).
 - TypeScript uses alias imports only (no `./` or `../`); Rust uses `crate::` paths (no `super::` outside test modules).
 - Committed migrations are immutable and only the developer applies migrations (see `no-migration-edits`).
@@ -102,16 +107,17 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 | Kind | Location |
 | --- | --- |
 | Rules | `.claude/rules/*.md`, loaded by path |
-| Skills | `.claude/skills/`: `/add-domain`, `/architecture`, `/api-response-patterns`, `/bruno-tests`, `/dotted-error-messages`, `/undraw-illustrations`, `/agent-workflows`, `/feature-conductor` |
+| Skills | `.claude/skills/`: `/solve-issue`, `/sandbox-setup`, `/repin-rsauth`, `/add-domain`, `/architecture`, `/api-response-patterns`, `/bruno-tests`, `/dotted-error-messages`, `/undraw-illustrations`, `/agent-workflows`, `/feature-conductor`, `/version-bump` |
 | Hooks | `.claude/hooks/deny-migration-edits.py`, wired in `.claude/settings.json` |
 | Permissions | `.claude/settings.json`: checks pre-allowed; infrastructure and database commands ask first |
 
-Use skills when adding domains, API routes, Bruno tests, or reviewing layer boundaries. Use `/agent-workflows` whenever you plan or run multiple agents, reviews, or CI jobs: it holds the owner's standing limits (2 agents at a time, risk-based reviews, model tiers, smallest CI runners). Use `/feature-conductor` whenever you plan or build a feature that spans several files or steps: the main session conducts, keeps the plan, interfaces, and high-risk code, and routes every other task to the cheapest model tier that holds the quality bar (Rust compile and lint fix loops go to Haiku). Dotted keys are for logs and infrastructure errors only; client-facing `DomainError` messages stay human-readable.
+Agents other than Claude Code start at [AGENTS.md](./AGENTS.md), which points here. Read the `owner-workflow` rule first: it holds the owner's standing rules for issues, pull requests, merging, compatibility, and writing. Use `/solve-issue` for every issue, `/sandbox-setup` on a fresh machine, and `/repin-rsauth` to move the RSAuth pin. Use skills when adding domains, API routes, Bruno tests, or reviewing layer boundaries. Use `/agent-workflows` whenever you plan or run multiple agents, reviews, or CI jobs: it holds the owner's standing limits (2 agents at a time, risk-based reviews, model tiers, smallest CI runners). Use `/feature-conductor` whenever you plan or build a feature that spans several files or steps: the main session conducts, keeps the plan, interfaces, and high-risk code, and routes every other task to the cheapest model tier that holds the quality bar (Rust compile and lint fix loops go to Haiku). Dotted keys are for logs and infrastructure errors only; client-facing `DomainError` messages stay human-readable.
 
 ## Project Rules
 
 | Rule | Topic |
 | --- | --- |
+| `owner-workflow` | Always loaded: issues as the tracker, one issue per pull request, merge when green, no backward compatibility before 1.0, no em-dashes, public repository |
 | `import-paths` | TypeScript alias imports; no `./` or `../` |
 | `rust-imports` | `crate::` paths; no `super::` outside test modules |
 | `naming` | Short names; no `From` / `Of` connectors in function names |
