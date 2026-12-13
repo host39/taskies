@@ -2,7 +2,8 @@
 // sync plans, conflict rules, the VTODO mapping) is in `@taskies/wasm/caldav`; this module does
 // the HTTP with `fetch` and Basic auth, and keeps one `SyncState` per calendar in the account.
 // A project that joins the account without a calendar (new, or moved in) gets one made with
-// MKCALENDAR in the next run, which then pushes its tasks.
+// MKCALENDAR in the next run, which then pushes its tasks. Renaming or recolouring a project
+// changes its calendar with PROPPATCH.
 
 import { createProject, type Label, type Project, type Task } from "@taskies/wasm";
 import {
@@ -35,6 +36,8 @@ import {
   planSync,
   principalBody,
   principalHref,
+  proppatchBody,
+  refusedProperties,
   resolveConflict,
   type SyncState,
   syncBody,
@@ -57,8 +60,13 @@ import { colorHex } from "@web/views/colors";
 /** Where the settings page sends users whose CalDAV server does not allow this site. */
 export const CORS_HELP = "https://github.com/host39/taskies/blob/main/docs/sync.md#caldav";
 
-/** One synced task calendar and the project it maps to. */
-export type Calendar = { projectId: string; name: string; state: SyncState };
+/**
+ * One synced task calendar and the project it maps to. `name` and `color` are the project's
+ * name and colour last written to the calendar (or read from it); a project that differs gets a
+ * PROPPATCH. Without `color` (a calendar picked from the server), the project's colour is taken
+ * as the start, so picking a calendar never recolours it.
+ */
+export type Calendar = { projectId: string; name: string; color?: string; state: SyncState };
 
 /**
  * What a CalDAV account keeps in `state`: the synced calendars and the calendar home set (a
@@ -296,9 +304,10 @@ export class CaldavAdapter implements Adapter {
       warnings
     );
 
-    for (const calendar of [...start.calendars, ...created]) {
-      const project = snapshot.projects.find((row) => row.id === calendar.projectId);
+    for (const mapped of [...start.calendars, ...created]) {
+      const project = snapshot.projects.find((row) => row.id === mapped.projectId);
       const member = project?.account === account.id;
+      const calendar = member ? await this.patch(client, mapped, project, warnings) : mapped;
       const mapping = (): Mapping => ({
         projectId: calendar.projectId,
         zone: zone(),
@@ -340,10 +349,10 @@ export class CaldavAdapter implements Adapter {
       // A project moved out of the account takes its calendar mapping with it.
       if (member) calendars.push({ ...calendar, state });
     }
-    // Sections, time entries, project fields and records of other kinds have no CalDAV form:
-    // they stay on the device. Tasks outside any synced calendar have nothing to upload.
-    // A failed upload keeps its entry for the next run, and so do the tasks of a project whose
-    // calendar could not be made.
+    // Sections, time entries, project fields other than the name and colour (sent with
+    // PROPPATCH above) and records of other kinds have no CalDAV form: they stay on the device.
+    // Tasks outside any synced calendar have nothing to upload. A failed upload keeps its entry
+    // for the next run, and so do the tasks of a project whose calendar could not be made.
     for (const { entry, data } of changes) {
       if (!uploading.has(entry.id) && !held(entry.kind, data, waiting)) done.add(entry.id);
     }
@@ -401,6 +410,7 @@ export class CaldavAdapter implements Adapter {
     const calendar = (): Calendar => ({
       projectId: project.id,
       name: project.name,
+      color: project.color,
       state: newSyncState(href),
     });
     if (response.ok) return calendar();
@@ -414,6 +424,41 @@ export class CaldavAdapter implements Adapter {
     const condition = errorCondition(text);
     log("warn", "web.sync.caldav.mkcalendar.failed", { status: response.status, condition });
     return `The task list for ${project.name} could not be made on the server (${response.status}${condition ? `, ${condition}` : ""}). Its tasks stay on this device until it can.`;
+  }
+
+  /**
+   * Renames or recolours the calendar of a project (PROPPATCH) when the project's name or
+   * colour changed since they were last written. A property the server refuses (a read-only or
+   * protected calendar) stays changed on this device only, with a warning; a server error keeps
+   * the change for the next run.
+   */
+  private async patch(
+    client: Client,
+    calendar: Calendar,
+    project: Project,
+    warnings: string[]
+  ): Promise<Calendar> {
+    const synced: Calendar = { ...calendar, name: project.name, color: project.color };
+    const rename = project.name !== calendar.name;
+    const recolor = calendar.color !== undefined && project.color !== calendar.color;
+    if (!rename && !recolor) return synced;
+    const response = await client.send("PROPPATCH", calendar.state.href, {
+      body: proppatchBody(rename ? project.name : null, recolor ? colorHex(project.color) : null),
+    });
+    const text = await response.text();
+    const refused = response.status === 207 ? refusedProperties(text) : [];
+    if (response.ok && !refused.length) return synced;
+    log("warn", "web.sync.caldav.proppatch.failed", { status: response.status, refused });
+    if (response.status >= 500) {
+      warnings.push(
+        `The task list for ${project.name} could not be renamed or recoloured on the server (${response.status}). It is tried again at the next sync.`
+      );
+      return calendar;
+    }
+    warnings.push(
+      `The server kept the old name or colour of the task list for ${project.name} (${refused.length ? refused.join(", ") : response.status}). The change stays on this device.`
+    );
+    return synced;
   }
 
   private async pull(

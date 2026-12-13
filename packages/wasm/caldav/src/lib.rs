@@ -86,6 +86,18 @@ pub fn mkcalendar_body(name: &str, color: Option<String>) -> String {
     dav::mkcalendar(name, color.as_deref())
 }
 
+/// `PROPPATCH` body that renames or recolors a calendar.
+#[wasm_bindgen(js_name = proppatchBody)]
+pub fn proppatch_body(name: Option<String>, color: Option<String>) -> String {
+    dav::proppatch(name.as_deref(), color.as_deref())
+}
+
+/// The properties a `PROPPATCH` answer did not set.
+#[wasm_bindgen(js_name = refusedProperties)]
+pub fn refused_properties(body: &str) -> Vec<String> {
+    dav::refused(body)
+}
+
 /// The href of a new calendar for a project, in the calendar home set.
 #[wasm_bindgen(js_name = calendarHref)]
 pub fn calendar_href(home: &str, id: &str) -> String {

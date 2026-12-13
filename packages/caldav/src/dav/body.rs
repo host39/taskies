@@ -57,23 +57,38 @@ pub fn multiget(hrefs: &[String]) -> String {
 /// that holds only `VTODO`s. The server answers `201 Created`.
 pub fn mkcalendar(name: &str, color: Option<&str>) -> String {
     let name = escape(name.trim());
-    let color = color
-        .map(str::trim)
-        .filter(|color| {
-            color.len() == 7
-                && color.starts_with('#')
-                && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-        .map(|color| {
-            format!(
-                "<a:calendar-color>{}FF</a:calendar-color>",
-                color.to_ascii_uppercase()
-            )
-        })
-        .unwrap_or_default();
+    let color = color.and_then(apple_color).unwrap_or_default();
     format!(
         r#"{HEAD}<c:mkcalendar xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/"><d:set><d:prop><d:displayname>{name}</d:displayname>{color}<c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set></d:prop></d:set></c:mkcalendar>"#
     )
+}
+
+/// `PROPPATCH` (RFC 4918) on a calendar: sets its `displayname` to `name` and its
+/// `calendar-color` to `color` (`#RRGGBB`, written with Apple's alpha), each only when given;
+/// a color that is not one is left out. The server answers `207 Multi-Status` with a status per
+/// property ([`crate::dav::refused`]).
+pub fn proppatch(name: Option<&str>, color: Option<&str>) -> String {
+    let name = name
+        .map(|name| format!("<d:displayname>{}</d:displayname>", escape(name.trim())))
+        .unwrap_or_default();
+    let color = color.and_then(apple_color).unwrap_or_default();
+    format!(
+        r#"{HEAD}<d:propertyupdate xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/"><d:set><d:prop>{name}{color}</d:prop></d:set></d:propertyupdate>"#
+    )
+}
+
+/// `<a:calendar-color>` for a `#RRGGBB` color, none for anything else.
+fn apple_color(color: &str) -> Option<String> {
+    let color = color.trim();
+    let valid = color.len() == 7
+        && color.starts_with('#')
+        && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit());
+    valid.then(|| {
+        format!(
+            "<a:calendar-color>{}FF</a:calendar-color>",
+            color.to_ascii_uppercase()
+        )
+    })
 }
 
 fn escape(text: &str) -> String {
