@@ -10,8 +10,8 @@ The mark is a short list whose first item is done: a rose rounded-square bullet 
 
 | File | Use |
 | --- | --- |
-| [logo/icon.svg](./logo/icon.svg) | The app icon: rose mark on a white squircle. Default for app icons and store listings. |
-| [logo/icon-rose.svg](./logo/icon-rose.svg) | White mark on rose, for small sizes, favicons, lockups, and the project README (a white tile would vanish on GitHub's light theme). |
+| [logo/icon-rose.svg](./logo/icon-rose.svg) | The app icon: white mark on a rose squircle. Used for every app icon, store listings, favicons, lockups, and the project README. |
+| [logo/icon.svg](./logo/icon.svg) | Rose mark on a white squircle, for places where the rose tile would clash, such as a rose background. |
 | [logo/icon-dark.svg](./logo/icon-dark.svg) | Rose mark on near-black, for dark surfaces. |
 | [logo/mark.svg](./logo/mark.svg) | The mark alone in rose, on light backgrounds. |
 | [logo/mark-white.svg](./logo/mark-white.svg) | The mark alone in white, on rose backgrounds. |
@@ -34,10 +34,10 @@ The mark is a short list whose first item is done: a rose rounded-square bullet 
 
 | Platform | Files | Shape |
 | --- | --- | --- |
-| Web | `apps/web/src/assets/icons/`: `favicon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` (wired in `rsbuild.config.ts`, with a web manifest) | Rose tile, edge to edge, for the favicon; white square for home screens |
-| Linux, Windows, macOS | `apps/dap/icon.svg`, `apps/dap/icons/` (`*.png`, `icon.ico`, `icon.icns`, Windows `Square*Logo.png`) | White squircle with a hairline edge, transparent corners |
-| Android | `mipmap-*` in `apps/apk/icons/android` and `apps/apk/gen/android/.../res` | Adaptive icon: rose mark (foreground and themed monochrome) on white, inside the 66 dp safe zone; round and square legacy icons for Android 7 |
-| iOS | `apps/ios/icons/ios/` | Full-bleed white square (iOS rounds the corners) |
+| Web | `apps/web/src/assets/icons/`: `favicon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` (wired in `rsbuild.config.ts`, with a web manifest) | Rose tile, edge to edge, for the favicon; rose square for home screens |
+| Linux, Windows, macOS | `apps/dap/icon.svg`, `apps/dap/icons/` (`*.png`, `icon.ico`, `icon.icns`, Windows `Square*Logo.png`) | Rose squircle with a white mark, transparent corners |
+| Android | `mipmap-*` in `apps/apk/icons/android` and `apps/apk/gen/android/.../res` | Adaptive icon: white mark (foreground and themed monochrome) on rose (`ic_launcher_background`), inside the 66 dp safe zone; round and square legacy icons for Android 7 |
+| iOS | `apps/ios/icons/ios/` | Full-bleed rose square (iOS rounds the corners) |
 
 ## Colour
 
