@@ -1,10 +1,11 @@
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { blockers, describeRecurrence, type Task } from "@taskies/wasm";
+import { describeRecurrence, type Task } from "@taskies/wasm";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
+import { completeAllItems, useCompletion } from "@web/components/TaskRow/completion";
 import { useCompact } from "@web/components/TaskRow/density";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
 import { SpentMark, useSpentShown } from "@web/components/Time/SpentMark";
@@ -160,20 +161,22 @@ function Row({
   const later = startsLater(task, today);
   const canIndent = sortable && indent(tasks, task.id) !== null;
   const canOutdent = sortable && task.parentId !== null;
+  const completion = useCompletion(task);
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const toggle = () => {
     if (ticking) return;
-    // A parent with open subtasks cannot be completed: skip the tick so the message shows at once.
-    if (done || reducedMotion() || blockers(tasks, task.id).length > 0) {
-      run(() => workspace.toggleTask(task.id));
+    // A parent that open subtasks hold back cannot be completed: skip the tick so the reason and
+    // "Complete all" show at once.
+    if (done || reducedMotion() || completion.blocked > 0) {
+      completion.toggle();
       return;
     }
     setTicking(true);
     timer.current = setTimeout(() => {
       setTicking(false);
-      run(() => workspace.toggleTask(task.id));
+      completion.toggle();
     }, TICK_MS);
   };
 
@@ -210,6 +213,7 @@ function Row({
     );
   }
   items.push(
+    ...completeAllItems(completion.blocked, completion.completeAll),
     ...repeatItems(task, {
       forever: () => run(() => workspace.completeForever(task.id)),
       remove: () => run(() => workspace.setRecurrence(task.id, null)),
@@ -271,6 +275,7 @@ function Row({
           checked={done}
           ticking={ticking}
           priority={task.priority}
+          blocked={completion.blocked}
           onToggle={toggle}
           className="mt-[3px] pointer-coarse:mt-px"
         />

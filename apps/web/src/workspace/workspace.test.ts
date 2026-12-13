@@ -119,6 +119,18 @@ describe("Workspace with sections, labels and subtasks", () => {
     expect(workspace.task(child.id)?.completedAt).toBeNull();
   });
 
+  test("complete all finishes a blocked parent with its subtasks in one undo step", async () => {
+    const parent = await workspace.addTask({ title: "Trip" });
+    const child = await workspace.addTask({ title: "Pack", parentId: parent.id });
+    await workspace.completeAll(parent.id);
+    expect(workspace.task(parent.id)?.completedAt).not.toBeNull();
+    expect(workspace.task(child.id)?.completedAt).not.toBeNull();
+    expect(workspace.getState().undo?.label).toBe("2 tasks completed");
+    await workspace.undo();
+    expect(workspace.task(parent.id)?.completedAt).toBeNull();
+    expect(workspace.task(child.id)?.completedAt).toBeNull();
+  });
+
   test("moving a parent to another project takes its subtasks along", async () => {
     const project = await workspace.addProject("Home");
     const parent = await workspace.addTask({ title: "Clean" });

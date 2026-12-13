@@ -370,6 +370,7 @@ describe("accounts", () => {
       quickAdd: () => undefined,
       editFilter: () => undefined,
       showHelp: () => undefined,
+      notify: () => undefined,
       run: async (action) => {
         await action();
         return true;
@@ -406,6 +407,7 @@ describe("accounts", () => {
       quickAdd: () => undefined,
       editFilter: () => undefined,
       showHelp: () => undefined,
+      notify: () => undefined,
       run: async (action) => {
         await action();
         return true;

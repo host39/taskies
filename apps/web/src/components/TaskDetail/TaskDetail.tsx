@@ -8,7 +8,8 @@ import { RemindersEditor } from "@web/components/Reminders/RemindersEditor";
 import { RepeatPicker } from "@web/components/Repeat/RepeatPicker";
 import { useUi } from "@web/components/Shell/ui";
 import { useEdits, useSubtasks } from "@web/components/TaskDetail/edits";
-import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
+import { useCompletion } from "@web/components/TaskRow/completion";
+import { TaskToggle } from "@web/components/TaskRow/TaskToggle";
 import { TimeSection } from "@web/components/Time/TimeSection";
 import { shortDate, shortTime } from "@web/views/dates";
 import { projectOptions } from "@web/views/projects";
@@ -18,6 +19,7 @@ import { type FormEvent, useId, useRef, useState } from "react";
 import {
   LuCalendarCheck2,
   LuCornerLeftUp,
+  LuListChecks,
   LuPlus,
   LuSparkles,
   LuTrash2,
@@ -120,13 +122,7 @@ function Editor({
           </button>
         )}
         <div className="flex items-start gap-3">
-          <TaskCheck
-            title={task.title}
-            checked={done}
-            priority={task.priority}
-            onToggle={edits.toggle}
-            className="mt-2.5"
-          />
+          <TaskToggle task={task} className="mt-2.5" />
           <textarea
             aria-label="Task name"
             rows={1}
@@ -280,7 +276,8 @@ function Subtasks({ task }: { task: Task }) {
   const [title, setTitle] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const headingId = useId();
-  const { listed, done, total, toggle, add: addSubtask } = useSubtasks(task);
+  const { listed, done, total, add: addSubtask } = useSubtasks(task);
+  const { blocked, completeAll } = useCompletion(task);
 
   const add = async (event: FormEvent) => {
     event.preventDefault();
@@ -299,6 +296,12 @@ function Subtasks({ task }: { task: Task }) {
             {done}/{total}
           </span>
         )}
+        {blocked > 0 && (
+          <button type="button" className="chip ml-auto font-normal" onClick={completeAll}>
+            <LuListChecks aria-hidden size={13} />
+            Complete all
+          </button>
+        )}
       </h3>
       {listed.length > 0 && (
         <ul aria-labelledby={headingId} className="mb-2">
@@ -306,13 +309,7 @@ function Subtasks({ task }: { task: Task }) {
             const closed = child.completedAt !== null;
             return (
               <li key={child.id} className="flex items-start gap-3 border-b border-line py-2">
-                <TaskCheck
-                  title={child.title}
-                  checked={closed}
-                  priority={child.priority}
-                  onToggle={() => toggle(child.id)}
-                  className="mt-[3px]"
-                />
+                <TaskToggle task={child} className="mt-[3px]" />
                 <button
                   type="button"
                   className={`min-w-0 flex-1 rounded-sm text-left text-sm leading-6 break-words ${closed ? "text-muted line-through" : "text-fg"}`}

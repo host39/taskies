@@ -6,7 +6,8 @@ import { type Defaults, useUi } from "@web/components/Shell/ui";
 import { useEdits, useSubtasks } from "@web/components/TaskDetail/edits";
 import { saveDraft, useDraft } from "@web/components/TaskEditor/draft";
 import { TitleField } from "@web/components/TaskEditor/TitleField";
-import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
+import { useCompletion } from "@web/components/TaskRow/completion";
+import { TaskToggle } from "@web/components/TaskRow/TaskToggle";
 import { Row, RowButton } from "@web/components/TaskSheet/Row";
 import {
   DueRow,
@@ -28,6 +29,7 @@ import {
   LuCircleCheck,
   LuCornerDownRight,
   LuCornerLeftUp,
+  LuListChecks,
   LuPaperclip,
   LuRotateCcw,
   LuSave,
@@ -208,6 +210,7 @@ function Editor({
   const { tasks } = useWorkspaceState();
   const { today, openTask } = useUi();
   const edits = useEdits(task);
+  const completion = useCompletion(task);
   const { save } = edits;
   const attach = useAttach(task.id);
   const drop = useFileDrop(attach);
@@ -239,16 +242,7 @@ function Editor({
           <span className="truncate">{parent.title}</span>
         </button>
       )}
-      <Row
-        icon={
-          <TaskCheck
-            title={task.title}
-            checked={done}
-            priority={task.priority}
-            onToggle={edits.toggle}
-          />
-        }
-      >
+      <Row icon={<TaskToggle task={task} />}>
         <textarea
           aria-label="Task name"
           placeholder="Task name"
@@ -293,10 +287,21 @@ function Editor({
         <TimeSection task={task} />
       </Row>
       <div className="flex flex-wrap items-center gap-2 px-4 py-4">
-        <button type="button" className="secondary-button gap-1.5" onClick={edits.toggle}>
-          {done ? <LuRotateCcw aria-hidden size={15} /> : <LuCircleCheck aria-hidden size={15} />}
-          {done ? "Reopen" : "Complete"}
-        </button>
+        {completion.blocked > 0 ? (
+          <button
+            type="button"
+            className="secondary-button gap-1.5"
+            onClick={completion.completeAll}
+          >
+            <LuListChecks aria-hidden size={15} />
+            Complete all
+          </button>
+        ) : (
+          <button type="button" className="secondary-button gap-1.5" onClick={completion.toggle}>
+            {done ? <LuRotateCcw aria-hidden size={15} /> : <LuCircleCheck aria-hidden size={15} />}
+            {done ? "Reopen" : "Complete"}
+          </button>
+        )}
         {task.recurrence && !done && (
           <button
             type="button"
@@ -423,7 +428,7 @@ function DraftSubtasks({
 /** An open task's subtasks with their checkboxes (a tap opens one), and the add field. */
 function Subtasks({ task }: { task: Task }) {
   const { openTask } = useUi();
-  const { listed, done, total, toggle, add } = useSubtasks(task);
+  const { listed, done, total, add } = useSubtasks(task);
   return (
     <Row icon={<LuCornerDownRight aria-hidden size={ICON} />}>
       {listed.length > 0 && (
@@ -432,12 +437,7 @@ function Subtasks({ task }: { task: Task }) {
             const closed = child.completedAt !== null;
             return (
               <li key={child.id} className="flex min-h-10 items-center gap-3">
-                <TaskCheck
-                  title={child.title}
-                  checked={closed}
-                  priority={child.priority}
-                  onToggle={() => toggle(child.id)}
-                />
+                <TaskToggle task={child} />
                 <button
                   type="button"
                   className={`min-w-0 flex-1 text-left break-words ${closed ? "text-muted line-through" : "text-fg"}`}

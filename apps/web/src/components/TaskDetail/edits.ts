@@ -36,7 +36,6 @@ export function useEdits(task: Task) {
     saveNotes: () => {
       if (notes !== task.notes) save({ notes });
     },
-    toggle: () => run(() => workspace.toggleTask(task.id)),
     move: (projectId: string, sectionId?: string) =>
       run(() => workspace.moveTask(task.id, { projectId, sectionId })),
     repeat: (recurrence: Recurrence | null) =>
@@ -58,7 +57,6 @@ export function useSubtasks(task: Task) {
       ...children.filter((item) => item.completedAt !== null),
     ],
     ...progress(tasks, task.id),
-    toggle: (id: string) => run(() => workspace.toggleTask(id)),
     /** Adds a subtask; resolves to `false` when nothing was added. */
     add: (title: string) =>
       title.trim()

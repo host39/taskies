@@ -343,6 +343,7 @@ describe("task defaults", () => {
       quickAdd: () => undefined,
       editFilter: () => undefined,
       showHelp: () => undefined,
+      notify: () => undefined,
       run: async () => true,
     };
     const html = renderToString(
@@ -375,6 +376,7 @@ describe("attachments", () => {
       quickAdd: () => undefined,
       editFilter: () => undefined,
       showHelp: () => undefined,
+      notify: () => undefined,
       run: async () => true,
     };
     const html = renderToString(

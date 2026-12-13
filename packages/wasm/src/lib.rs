@@ -211,6 +211,15 @@ pub fn complete_tree(tasks: JsValue, id: &str, now: f64, local: &str) -> Result<
     write(&tree::complete(&tasks, id, millis(now), local).map_err(reject)?)
 }
 
+/// Completes a task with its open subtasks ("Complete all"), or moves a recurring task to its
+/// next date with its subtasks open again. Returns `{ changed, rescheduled }`.
+#[wasm_bindgen(js_name = completeAll)]
+pub fn complete_all(tasks: JsValue, id: &str, now: f64, local: &str) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let local = parse_local(local)?;
+    write(&tree::complete_all(&tasks, id, millis(now), local).map_err(reject)?)
+}
+
 /// Removes a task's recurrence and completes it; open subtasks that do not repeat block it.
 #[wasm_bindgen(js_name = completeForever)]
 pub fn complete_forever(

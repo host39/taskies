@@ -257,6 +257,14 @@ export function completeTree(tasks: Task[], id: string, now: number, local: stri
   return wasm.completeTree(tasks, id, now, local);
 }
 
+/**
+ * "Complete all": completes a task with its open subtasks, never blocked by them. A recurring task
+ * moves to its next date instead, its subtasks open again, and `rescheduled` holds that date.
+ */
+export function completeAll(tasks: Task[], id: string, now: number, local: string): Completion {
+  return wasm.completeAll(tasks, id, now, local);
+}
+
 /** Removes a recurring task's recurrence and completes it; open subtasks block it, as above. */
 export function completeForever(tasks: Task[], id: string, now: number, local: string): Completion {
   return wasm.completeForever(tasks, id, now, local);
