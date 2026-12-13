@@ -40,6 +40,8 @@ The DEK is wrapped (encrypted) with XChaCha20-Poly1305 under the passphrase key 
 
 Passphrase slots use rsauth's Argon2id defaults: **m = 64 MiB (65536 KiB), t = 10, p = 1**, 32-byte output. That is well above OWASP's minimum configurations for Argon2id (19 MiB with t = 2, or 46 MiB with t = 1) and uses the memory of RFC 9106's second recommended option; p is 1 because WebAssembly in the browser has one thread. The release WebAssembly build takes about 0.6 s per unlock in V8 on a current x86 machine, so roughly 1 s in a laptop browser and 2 to 3 s on a phone; t is what was raised to get there, as 64 MiB is as much memory as phones handle well. The parameters are stored with the slot, so they can grow later; rsauth's client refuses parameters outside its bounds, so a server cannot make a device hang or run out of memory with huge values.
 
+The stretch runs in a Web Worker of its own (`apps/web/src/sync/passphrase`), never on the page's thread: unlocking with the passphrase (`unlockPassphrase`), turning encryption on (`createVault`), and a change that sets a new passphrase (`changeVault` with `passphrase`, also after a recovery). The page stays responsive and shows a spinner on the button while it runs, in the browser and in every Tauri web view. Each call starts a worker, sends it the passphrase (and for a change, the DEK), and terminates it with the answer, so the passphrase, the DEK, and the 64 MiB of Argon2 memory leave with the worker's heap, and the page's WebAssembly memory, which never shrinks, does not grow by that much. The DEK reaches the page as the base64url string it is kept as anyway; it is never logged or stored outside the device's key store. Changes without a passphrase (recovery keys, security keys, removals) take no stretching and run on the page.
+
 The passphrase must have at least 12 characters. It protects the DEK against offline guessing by anyone who has the server's data, so the settings page asks for a long one and suggests a password manager.
 
 ### Recovery Key
@@ -260,6 +262,7 @@ Server backups ([backup.md](./backup.md#server-backups)) copy an encrypted accou
 | `apps/web/src/sync/taskies.ts` | Each run: read and check the vault, the trust-after-vault rule, encrypt on push, decrypt on pull, lock, rewrite, push the "off" keyring |
 | `apps/web/src/sync/engine.ts` | Enable (`createVault`), disable (`disableVault`, `keyringOff`), change passphrase, new recovery key, remove a slot (`changeVault`), unlock and recover (`unlockPassphrase`, `unlockRecovery`), add and unlock with a security key (`addKey`, `unlockKey`), the password slot (`unlockPassword`, `addPassword`, `rewrapPassword`, `passwordStale`) |
 | `apps/web/src/sync/opaque` | The OPAQUE worker, which returns the export key with each finish |
+| `apps/web/src/sync/passphrase` | The passphrase worker: every Argon2id stretch (`unlockPassphrase`, `createVault`, `changeVault` with a passphrase), one worker per call |
 | `apps/web/src/components/Accounts/Password.tsx` | "Change password" and the rewrap after it |
 | `apps/web/src/sync/webauthn.ts` | The WebAuthn calls for security keys, the way this device reaches them (`keyPath`), the relying party id, and whether this device offers keys |
 | `apps/web/src/sync/credentials.ts` | The Android app's bridge to its `credentials` plugin (`apps/apk`, `CredentialPlugin.kt`: Credential Manager) |
