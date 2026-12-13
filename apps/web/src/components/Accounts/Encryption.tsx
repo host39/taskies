@@ -19,6 +19,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useState } from "reac
 import {
   LuFingerprint,
   LuKeyRound,
+  LuLoaderCircle,
   LuLock,
   LuLockOpen,
   LuLogIn,
@@ -78,6 +79,19 @@ function useKeySupport(): boolean {
 }
 
 /** The icon of a slot's kind. */
+/**
+ * A busy button's label with a spinner: stretching a passphrase takes a second or more (2 to 3 on
+ * a phone), and runs in a worker, so the page keeps drawing it.
+ */
+function Working({ label }: { label: string }) {
+  return (
+    <span className="inline-flex items-center gap-2" role="status">
+      <LuLoaderCircle aria-hidden size={16} className="animate-spin" />
+      {label}
+    </span>
+  );
+}
+
 function SlotIcon({ kind }: { kind: VaultSlotKind }) {
   if (kind === "passphrase") return <LuKeyRound aria-hidden size={24} />;
   if (kind === "security_key") return <LuFingerprint aria-hidden size={24} />;
@@ -854,7 +868,7 @@ function EnableDialog({
               Cancel
             </button>
             <button type="submit" className="primary-button" disabled={busy}>
-              {busy ? "Making keys..." : "Continue"}
+              {busy ? <Working label="Making keys..." /> : "Continue"}
             </button>
           </div>
         </form>
@@ -1008,7 +1022,7 @@ function ChangeDialog({
             Cancel
           </button>
           <button type="submit" className="primary-button" disabled={busy}>
-            {busy ? "Saving..." : adding ? "Add passphrase" : "Change passphrase"}
+            {busy ? <Working label="Saving..." /> : adding ? "Add passphrase" : "Change passphrase"}
           </button>
         </div>
       </form>
@@ -1204,7 +1218,7 @@ export function UnlockDialog({
               Cancel
             </button>
             <button type="submit" className="primary-button" disabled={busy}>
-              {busy ? "Unlocking..." : "Unlock"}
+              {busy ? <Working label="Unlocking..." /> : "Unlock"}
             </button>
           </div>
         </div>

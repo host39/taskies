@@ -13,9 +13,7 @@ import {
 } from "@taskies/wasm";
 import { type Collection, loadCaldav } from "@taskies/wasm/caldav";
 import {
-  changeVault,
   checkVault,
-  createVault,
   disableVault,
   evaluationOptions,
   isRpId,
@@ -28,7 +26,6 @@ import {
   securityKeyOptions,
   type Unlocked,
   unlockOptions,
-  unlockPassphrase,
   unlockPassword,
   unlockRecovery,
   unlockSecurityKey,
@@ -64,6 +61,7 @@ import {
   unsynced,
 } from "@web/sync/caldav";
 import { accountsFor, outboxEntries } from "@web/sync/outbox";
+import { changeVault, createVault, unlockPassphrase } from "@web/sync/passphrase/stretch";
 import { encrypted, readState, type TaskiesState, usableKey } from "@web/sync/taskies";
 import {
   type AccountStatus,
@@ -908,7 +906,11 @@ export class Sync {
     keys: DataKey,
     edit: VaultEdit
   ): Promise<{ header: VaultHeader; recovery?: string }> {
-    return this.sendChange(account, keys, changeVault(header, keys, edit, seenEpoch(account)));
+    return this.sendChange(
+      account,
+      keys,
+      await changeVault(header, keys, edit, seenEpoch(account))
+    );
   }
 
   /** Sends a change made with `keys`, as `changeKeys` does. */
@@ -1090,7 +1092,7 @@ export class Sync {
     const header = await this.ownVault(account);
     let opened: Unlocked;
     try {
-      opened = unlockPassphrase(header, passphrase, seenEpoch(account));
+      opened = await unlockPassphrase(header, passphrase, seenEpoch(account));
     } catch (error) {
       if (isVaultError(error, "WrongSecret")) {
         throw new Error("The encryption passphrase is wrong.");
