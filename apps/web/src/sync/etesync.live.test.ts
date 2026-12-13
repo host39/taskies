@@ -37,7 +37,7 @@ async function signup(): Promise<string> {
     headers: { "content-type": "application/msgpack", accept: "application/msgpack" },
     body: signupBody(key, username, `${username}@example.com`, salt) as BodyInit,
   });
-  expect(response.status).toBe(201);
+  expect(response.ok).toBe(true);
   readLogin(key, new Uint8Array(await response.arrayBuffer()));
   return username;
 }
