@@ -1,0 +1,34 @@
+/* Taskies colour tokens (docs/brand/README.md). Light first, then dark. */
+:root {
+  --taskies-rose: #e8344e;
+  --taskies-rose-pressed: #d01e3a;
+  --taskies-rose-text: #c41d3a;
+  --taskies-ink: #202020;
+  --taskies-muted: #666666;
+  --taskies-canvas: #ffffff;
+  --taskies-sidebar: #fcfaf8;
+  --taskies-card: #f6f4f1;
+  --taskies-line: #e6e6e6;
+  --taskies-p1: #d92d4a;
+  --taskies-p2: #e67700;
+  --taskies-p3: #1c7ed6;
+  --taskies-today: #058527;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --taskies-rose: #f25c72;
+    --taskies-rose-pressed: #f67a8c;
+    --taskies-rose-text: #ff8fa0;
+    --taskies-ink: #ececec;
+    --taskies-muted: #b3b3b3;
+    --taskies-canvas: #1e1e1e;
+    --taskies-sidebar: #262626;
+    --taskies-card: #2a2a2a;
+    --taskies-line: #3a3a3a;
+    --taskies-p1: #ff6b81;
+    --taskies-p2: #ffa94d;
+    --taskies-p3: #4dabf7;
+    --taskies-today: #4cc86a;
+  }
+}

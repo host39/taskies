@@ -1,13 +1,14 @@
 // Builds the Taskies logo, app icons, and favicons from one geometry (docs/brand/README.md).
 //
-//   node scripts/brand/build.mjs          writes the SVG sources
+//   node scripts/brand/build.mjs          writes the SVG sources and colour tokens
 //   node scripts/brand/build.mjs --png    also renders every PNG, ICO, and ICNS
-//   node scripts/brand/build.mjs --kit    also writes docs/brand/taskies-brand-kit.zip (needs `zip`); the published kit lives in host39/.github docs/brand, so copy it there instead of committing it here
+//   node scripts/brand/build.mjs --kit    also zips docs/brand into taskies-brand-kit.zip in the temp folder (needs `zip`) and prints its path; the published kit lives in host39/.github docs/brand, so copy it there and never commit it here
 //
-// `--png` needs Playwright with its Chromium (`require("playwright")`); the SVGs need nothing.
+// `--png` needs Playwright (`require("playwright")`) with its Chromium, or another Chromium in
+// `CHROME_PATH`; the SVGs need nothing.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -100,6 +101,31 @@ function lockup(text, background = COLORS.rose, color = COLORS.white) {
   return svg(Math.ceil(width), icon, body);
 }
 
+/** The full-bleed rose tile of the favicon: browser tabs are small and often white. */
+const favicon = () => tile(COLORS.rose, COLORS.white, 0, 1.25);
+
+/** A full-bleed rose square with the mark inside the centre 80% circle, for maskable icons. */
+const maskable = () =>
+  `<rect width="1024" height="1024" fill="${COLORS.rose}"/>${mark(COLORS.white, 1, 512, 512, COLORS.rose)}`;
+
+/** The repo social preview: the lockup centred on the sidebar tone, over a faint dot grid. */
+function banner() {
+  const dots = [];
+  for (let x = 16; x < 1280; x += 24) {
+    for (let y = 16; y < 640; y += 24)
+      dots.push(`<circle cx="${x}" cy="${y}" r="1.4" fill="#e6e6e6"/>`);
+  }
+  const lockupSvg = lockup(COLORS.ink);
+  const [, width, height] = lockupSvg.match(/viewBox="0 0 (\d+) (\d+)"/).map(Number);
+  const scale = 760 / width;
+  const inner = lockupSvg.replace(/^<svg[^>]*><title>[^<]*<\/title>/, "").replace(/<\/svg>\n$/, "");
+  const body = `<rect width="1280" height="640" fill="#fcfaf8"/>${dots.join("")}<g transform="translate(${round((1280 - width * scale) / 2)} ${round((640 - height * scale) / 2)}) scale(${scale.toFixed(4)})">${inner}</g>`;
+  return svg(1280, 640, body);
+}
+
+/** Where the brand kit keeps its logo SVGs (docs/brand/README.md). */
+const LOGO = "docs/brand/logo/svg/taskies";
+
 export function sources() {
   const markOnly = (color, check) => svg(1024, 1024, mark(color, 1.5, 512, 512, check));
   const words = (color) => {
@@ -108,25 +134,27 @@ export function sources() {
     return svg(width + 20, 240, wordmark(color, height, 10, 220));
   };
   const icon = svg(1024, 1024, tile(COLORS.rose, COLORS.white));
+  const tab = svg(1024, 1024, favicon());
   return {
-    "docs/brand/logo/mark.svg": markOnly(COLORS.rose, COLORS.white),
-    "docs/brand/logo/mark-white.svg": markOnly(COLORS.white, COLORS.rose),
-    "docs/brand/logo/mark-ink.svg": markOnly(COLORS.ink, COLORS.white),
-    "docs/brand/logo/icon.svg": svg(1024, 1024, tile()),
-    "docs/brand/logo/icon-rose.svg": icon,
-    "docs/brand/logo/icon-dark.svg": svg(1024, 1024, tile(COLORS.night, COLORS.rose)),
-    "docs/brand/logo/wordmark.svg": words(COLORS.ink),
-    "docs/brand/logo/wordmark-white.svg": words(COLORS.white),
-    "docs/brand/logo/lockup.svg": lockup(COLORS.ink),
-    "docs/brand/logo/lockup-dark.svg": lockup(COLORS.white),
-    "docs/brand/logo/lockup-rose.svg": lockup(COLORS.white, COLORS.white, COLORS.rose),
+    [`${LOGO}-icon.svg`]: icon,
+    [`${LOGO}-icon-light.svg`]: svg(1024, 1024, tile()),
+    [`${LOGO}-icon-dark.svg`]: svg(1024, 1024, tile(COLORS.night, COLORS.rose)),
+    [`${LOGO}-mark.svg`]: markOnly(COLORS.rose, COLORS.white),
+    [`${LOGO}-mark-white.svg`]: markOnly(COLORS.white, COLORS.rose),
+    [`${LOGO}-mark-ink.svg`]: markOnly(COLORS.ink, COLORS.white),
+    [`${LOGO}-wordmark.svg`]: words(COLORS.ink),
+    [`${LOGO}-wordmark-white.svg`]: words(COLORS.white),
+    [`${LOGO}-lockup.svg`]: lockup(COLORS.ink),
+    [`${LOGO}-lockup-white.svg`]: lockup(COLORS.white),
+    [`${LOGO}-lockup-rose.svg`]: lockup(COLORS.white, COLORS.white, COLORS.rose),
+    [`${LOGO}-favicon.svg`]: tab,
+    [`${LOGO}-maskable.svg`]: svg(1024, 1024, maskable()),
+    "docs/brand/icons/favicon.svg": tab,
+    "docs/brand/social/banner-1280x640.svg": banner(),
+    "docs/brand/colors/taskies-tokens.css": TOKENS,
+    "docs/brand/colors/tokens.json": `${JSON.stringify(TOKENS_JSON, null, 2)}\n`,
     "apps/dap/icon.svg": icon,
-    // Browser tabs are small and often white: the rose tile, edge to edge, reads best there.
-    "apps/web/src/assets/icons/favicon.svg": svg(
-      1024,
-      1024,
-      tile(COLORS.rose, COLORS.white, 0, 1.25)
-    ),
+    "apps/web/src/assets/icons/favicon.svg": tab,
   };
 }
 
@@ -237,7 +265,7 @@ function write(file, data) {
 /** A Chromium page that turns SVG into PNG; `close` ends it. */
 async function painter() {
   const { chromium } = createRequire(import.meta.url)("playwright");
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
   const page = await browser.newPage();
   /** Renders `body` (on a 1024 canvas, or a whole `<svg>` document) at `width` by `height`. */
   const png = async (width, body, height = width) => {
@@ -313,60 +341,85 @@ const TOKENS = `/* Taskies colour tokens (docs/brand/README.md). Light first, th
 }
 `;
 
-/** Packs the logo, PNG exports, app icons, tokens, and guide into docs/brand/taskies-brand-kit.zip. */
-async function kit() {
-  const work = mkdtempSync(path.join(tmpdir(), "taskies-kit-"));
-  const dir = path.join(work, "taskies-brand-kit");
-  const put = (file, data) => {
-    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-    writeFileSync(path.join(dir, file), data);
-  };
-  const copy = (from, to) => cpSync(path.join(ROOT, from), path.join(dir, to), { recursive: true });
-  copy("docs/brand/README.md", "README.md");
-  copy("docs/brand/guide.html", "guide.html");
-  copy("docs/brand/logo", "logo");
-  put("colors/tokens.css", TOKENS);
-  put(
-    "colors/palette.json",
-    `${JSON.stringify({ rose: COLORS.rose, ink: COLORS.ink, night: COLORS.night, white: COLORS.white }, null, 2)}\n`
-  );
+/** The same colours as design tokens, with what each is for. */
+const TOKENS_JSON = {
+  color: {
+    rose: {
+      value: "#E8344E",
+      dark: "#F25C72",
+      usage: "The logo, primary buttons, the FAB, selection",
+    },
+    "rose-pressed": { value: "#D01E3A", dark: "#F67A8C", usage: "Hover and pressed states" },
+    "rose-text": {
+      value: "#C41D3A",
+      dark: "#FF8FA0",
+      usage: "Rose text and links on the page background",
+    },
+    ink: { value: "#202020", dark: "#ECECEC", usage: "Body text, the wordmark" },
+    muted: { value: "#666666", dark: "#B3B3B3", usage: "Secondary text" },
+    canvas: { value: "#FFFFFF", dark: "#1E1E1E", usage: "Page background" },
+    sidebar: { value: "#FCFAF8", dark: "#262626", usage: "Sidebar and drawer, the social banner" },
+    card: { value: "#F6F4F1", dark: "#2A2A2A", usage: "Grouped cards" },
+    line: { value: "#E6E6E6", dark: "#3A3A3A", usage: "Borders and dividers" },
+    p1: { value: "#D92D4A", dark: "#FF6B81", usage: "Priority 1" },
+    p2: { value: "#E67700", dark: "#FFA94D", usage: "Priority 2" },
+    p3: { value: "#1C7ED6", dark: "#4DABF7", usage: "Priority 3" },
+    today: { value: "#058527", dark: "#4CC86A", usage: "Today" },
+    night: { value: "#1E1E1E", usage: "Dark tile of icon-dark" },
+  },
+  font: { body: "Inter", fallback: "system UI font" },
+};
+
+/** The kit's own rasters: logo PNGs, web icons, and social images in docs/brand. */
+async function brand() {
   const { png, close } = await painter();
-  const logo = (name) => readFileSync(path.join(ROOT, "docs/brand/logo", name), "utf8");
-  for (const name of ["icon", "icon-rose", "icon-dark"]) {
-    for (const size of [16, 32, 48, 64, 128, 256, 512, 1024]) {
-      put(`png/${name}/${name}-${size}.png`, await png(size, logo(`${name}.svg`)));
-    }
-  }
-  for (const name of ["mark", "mark-white", "mark-ink"]) {
-    put(`png/${name}-1024.png`, await png(1024, logo(`${name}.svg`)));
-  }
-  for (const name of ["lockup", "lockup-dark", "lockup-rose", "wordmark", "wordmark-white"]) {
-    const source = logo(`${name}.svg`);
+  const files = sources();
+  for (const [file, source] of Object.entries(files)) {
+    if (!file.startsWith(LOGO)) continue;
     const [, width, height] = source.match(/viewBox="0 0 (\d+) (\d+)"/).map(Number);
-    put(`png/${name}@2x.png`, await png(width * 2, source, height * 2));
+    // Square logos render at 1024; the wide ones at twice their size.
+    const scale = width === height ? 1 : 2;
+    const target = file.replace("/svg/", "/png/").replace(/\.svg$/, ".png");
+    write(target, await png(width * scale, source, height * scale));
   }
+  const { rose, white } = COLORS;
+  const desktop = tile(rose, white);
+  const square = `<rect width="1024" height="1024" fill="${rose}"/>${mark(white, 1.1, 512, 512, rose)}`;
+  const icons = "docs/brand/icons";
+  // Below 64 px the edge-to-edge favicon tile reads better than the inset one.
+  for (const size of [16, 32, 48]) write(`${icons}/icon-${size}.png`, await png(size, favicon()));
+  for (const size of [64, 128, 256, 512, 1024])
+    write(`${icons}/icon-${size}.png`, await png(size, desktop));
+  write(`${icons}/apple-touch-icon-180.png`, await png(180, square));
+  write(`${icons}/android-chrome-192.png`, await png(192, desktop));
+  write(`${icons}/android-chrome-512.png`, await png(512, desktop));
+  write(`${icons}/maskable-512.png`, await png(512, maskable()));
+  const tabs = [];
+  for (const size of [16, 32, 48]) tabs.push([size, await png(size, favicon())]);
+  write(`${icons}/favicon.ico`, ico(tabs));
+  write("docs/brand/social/github-avatar-500.png", await png(500, square));
+  write(
+    "docs/brand/social/banner-1280x640.png",
+    await png(1280, files["docs/brand/social/banner-1280x640.svg"], 640)
+  );
   await close();
-  copy("apps/apk/icons/android", "app-icons/android");
-  copy("apps/ios/icons/ios", "app-icons/ios");
-  for (const file of [
-    "icon.ico",
-    "icon.icns",
-    "icon.png",
-    "32x32.png",
-    "128x128.png",
-    "128x128@2x.png",
-  ]) {
-    copy(`apps/dap/icons/${file}`, `app-icons/desktop/${file}`);
-  }
-  copy("apps/web/src/assets/icons", "app-icons/web");
-  const zip = path.join(ROOT, "docs/brand/taskies-brand-kit.zip");
-  rmSync(zip, { force: true });
+}
+
+/** Zips docs/brand into the published kit, in the system temp folder; it goes to host39/.github docs/brand. */
+function kit() {
+  const work = mkdtempSync(path.join(tmpdir(), "taskies-kit-"));
+  cpSync(path.join(ROOT, "docs/brand"), path.join(work, "taskies-brand-kit"), { recursive: true });
+  const zip = path.join(work, "taskies-brand-kit.zip");
   execFileSync("zip", ["-qrX", zip, "taskies-brand-kit"], { cwd: work });
-  rmSync(work, { recursive: true, force: true });
+  rmSync(path.join(work, "taskies-brand-kit"), { recursive: true, force: true });
+  process.stdout.write(`${zip}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   for (const [file, content] of Object.entries(sources())) write(file, content);
-  if (process.argv.includes("--png")) await render();
-  if (process.argv.includes("--kit")) await kit();
+  if (process.argv.includes("--png")) {
+    await render();
+    await brand();
+  }
+  if (process.argv.includes("--kit")) kit();
 }
