@@ -351,7 +351,7 @@ mod tests {
                     .sync(
                         user,
                         0,
-                        vec![label("l1", &format!("Device {device}"), 10, None)],
+                        vec![label("l1", &format!("Device-{device}"), 10, None)],
                     )
                     .await
                     .expect("synced")
@@ -437,13 +437,14 @@ mod tests {
                 .iter()
                 .all(|rejected| rejected.reason == Reason::Invalid)
         );
-        // Other escapes round-trip through jsonb unchanged.
+        // Other escapes round-trip through jsonb unchanged (a setting: label names are one word).
         let tricky = "Tab\t \"quote\" \\ \u{1} \u{2028} 🎉";
-        let mut odd = label("l4", tricky, 10, None);
-        odd.data = Some(json!({ "id": "l4", "name": tricky, "createdAt": 1, "updatedAt": 10 }));
+        let mut odd = label("s4", tricky, 10, None);
+        odd.kind = "settings".to_owned();
+        odd.data = Some(json!({ "id": "s4", "name": tricky }));
         service.sync(user, 0, vec![odd]).await.expect("synced");
         let found = SqlxRecordRepository::new(pool)
-            .find(user, Kind::Labels, "l4")
+            .find(user, Kind::Settings, "s4")
             .await
             .expect("found")
             .expect("stored");

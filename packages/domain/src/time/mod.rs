@@ -151,6 +151,41 @@ pub struct EntryPatch {
 }
 
 impl TimeEntry {
+    /// Checks a whole entry, as it arrives in a sync push: a task, a note, an end and a pause
+    /// no earlier than the start, a pause only while the timer runs, and no negative paused
+    /// time. Entries made by timers have no length limit, so `check_span` does not apply.
+    pub fn check(&self) -> Result<(), DomainError> {
+        if self.task_id.trim().is_empty() {
+            return Err(DomainError::invalid("taskId", "must not be empty"));
+        }
+        clean_note(&self.note)?;
+        if self.ended_at.is_some_and(|end| end < self.started_at) {
+            return Err(DomainError::invalid(
+                "endedAt",
+                "must not be before the start",
+            ));
+        }
+        match self.paused_at {
+            Some(_) if self.ended_at.is_some() => {
+                return Err(DomainError::invalid(
+                    "pausedAt",
+                    "a stopped timer cannot be paused",
+                ));
+            }
+            Some(paused) if paused < self.started_at => {
+                return Err(DomainError::invalid(
+                    "pausedAt",
+                    "must not be before the start",
+                ));
+            }
+            _ => {}
+        }
+        if self.paused_ms < 0 {
+            return Err(DomainError::invalid("pausedMs", "must not be negative"));
+        }
+        Ok(())
+    }
+
     /// Applies a patch, all or nothing. Editing the start or end of an entry clears its paused
     /// time: the edited span is the time worked. A running entry keeps running unless the patch
     /// gives it an end; its start must not be after now (or after the moment it was paused).

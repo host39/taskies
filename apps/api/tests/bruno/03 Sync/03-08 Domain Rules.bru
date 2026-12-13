@@ -1,0 +1,60 @@
+meta {
+  name: 03-08 Domain Rules
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/api/v1/sync
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+body:json {
+  {
+    "cursor": 0,
+    "push": [
+      {
+        "kind": "tasks",
+        "id": "t-blank",
+        "data": { "id": "t-blank", "projectId": "inbox", "title": "  ", "createdAt": 1796376600000, "updatedAt": 1796376600000 },
+        "updatedAt": 1796376600000,
+        "base": null
+      },
+      {
+        "kind": "tasks",
+        "id": "t-repeat",
+        "data": { "id": "t-repeat", "projectId": "inbox", "title": "Water plants", "recurrence": { "rule": "FREQ=WEEKLY" }, "createdAt": 1796376600000, "updatedAt": 1796376600000 },
+        "updatedAt": 1796376600000,
+        "base": null
+      },
+      {
+        "kind": "labels",
+        "id": "l-rules",
+        "data": { "id": "l-rules", "name": "errands", "createdAt": 1796376600000, "updatedAt": 1796376600000 },
+        "updatedAt": 1796376600000,
+        "base": null
+      }
+    ]
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.body.accepted.length: eq 1
+  res.body.accepted[0].id: eq l-rules
+  res.body.rejected.length: eq 2
+  res.body.rejected[0].reason: eq invalid
+  res.body.rejected[0].message: eq "The tasks record is invalid: title: must not be empty."
+  res.body.rejected[1].message: eq "The tasks record is invalid: recurrence: a recurring task needs a due date."
+}
+
+docs {
+  **Endpoint:** `POST /api/v1/sync`
+
+  **This test verifies:** plaintext records pass the domain rules of `taskies-domain`, not only its shape: a blank title and a recurring task without a due date are rejected as `invalid` with a message naming the field, while the valid label still applies.
+}

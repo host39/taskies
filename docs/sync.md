@@ -107,7 +107,7 @@ Request:
 
 Rules, applied in one transaction per request:
 
-- `kind` must be one of `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`, `timeEntries`, `attachments`, `keyring`. `id` is 1 to 200 characters without control characters and equals `data.id`. `updatedAt` is a Unix time in milliseconds from 0 to the end of the year 9999, and `base`, when sent, is not negative. `data` is at most 256 KiB and holds no NUL character (U+0000) in any key or string, which Postgres `jsonb` cannot store. Kinds with a domain type (`Project`, `Section`, `Label`, `Task`, `SavedFilter`, `TimeEntry`, `Attachment`) must deserialize into it, and attachments must pass `attachment::check` (see [Attachments](#attachments)); `views` and `settings` must be JSON objects. A change that fails is rejected with a reason; the others still apply.
+- `kind` must be one of `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`, `timeEntries`, `attachments`, `keyring`. `id` is 1 to 200 characters without control characters and equals `data.id`. `updatedAt` is a Unix time in milliseconds from 0 to the end of the year 9999, and `base`, when sent, is not negative. `data` is at most 256 KiB and holds no NUL character (U+0000) in any key or string, which Postgres `jsonb` cannot store. Kinds with a domain type (`Project`, `Section`, `Label`, `Task`, `SavedFilter`, `TimeEntry`, `Attachment`) must deserialize into it and pass its rules in `taskies-domain` (`Task::check`, `Project::check`, `Label::check`, `Section::check`, `SavedFilter::check`, `TimeEntry::check`, `attachment::check`; see [Domain Rules](#domain-rules) and [Attachments](#attachments)); `views` and `settings` must be JSON objects. A change that fails is rejected with a reason that names the field (`The tasks record is invalid: title: must not be empty.`); the others still apply.
 - **End-to-end encryption** ([e2ee.md](./e2ee.md)). The account's key vault (rsauth, `/api/auth/vault`) decides: while it exists, plaintext content is rejected as `invalid`, and so is an envelope of another key id; without it, envelopes are. Content whose `data` is an envelope (`{ "e2ee": 1, ... }`) skips the domain checks and the `data.id` rule. `keyring` (id `keyring`) is the sealed "off" of the account's last key, gets structural checks only, decides nothing on the server, and cannot be deleted.
 - **Conflicts.** When `base` equals the stored `seq`, or the record does not exist, the change is accepted. Otherwise someone else wrote the record since this device saw it: the change with the later `updatedAt` wins, and on a tie the server's copy wins. A losing push is answered in `rejected` with the server's copy, which the device then stores.
 - An accepted change gets a new `seq`.
@@ -128,6 +128,17 @@ Response:
 - `cursor`: the highest `seq` covered by `pull` and `accepted`.
 
 Errors use the API's error envelope: `400` for a malformed body, `401` without a valid token, `413` for too many changes.
+
+### Domain Rules
+
+A plaintext record must hold every rule its commands enforce on the device, so a buggy or hostile client cannot store a record the apps would never make. Each check reads one record:
+
+- **Tasks:** a project, a title (not blank, at most 500 characters), notes up to 100,000 characters, priority 1 to 4, an estimate up to 1,000 hours, "before due" reminders of 1 minute to 30 days, no parent equal to the task itself, and a recurrence whose rule parses, with a due date, and a due time for minute and hour repeats.
+- **Projects:** a name, a palette colour, a parent other than itself (the Inbox has none), and clean task defaults.
+- **Labels, sections, saved filters:** a name (one word for labels), a palette colour, a project for sections, and a query that parses for filters.
+- **Time entries:** a task, a note up to 1,000 characters, an end and a pause no earlier than the start, a pause only while the timer runs, and no negative paused time. Entries made by timers have no length limit.
+
+Rules across records stay on the device: a parent with open subtasks cannot be completed (`tree::blockers`), subtasks share their parent's project and section, and projects form no cycles (`tree::check_project`). Devices push in any order and edit concurrently with last-writer-wins, so checking these against the stored records would refuse changes that are valid once the rest of the push or another device's changes arrive. A refused change stays on the device, which shows the reason, until it is fixed. Envelopes (end-to-end encrypted records) keep their structural checks only: the server cannot read them.
 
 ### Other Routes
 
