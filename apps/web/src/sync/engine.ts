@@ -164,6 +164,9 @@ function vaultless(state: TaskiesState): TaskiesState {
   return next;
 }
 
+/** Account kinds whose servers hold the data in plain text: never with end-to-end encryption. */
+const PLAIN = new Set<AccountKind>(["caldav", "webdav"]);
+
 function byOrder(accounts: Account[]): Account[] {
   return [...accounts].sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
 }
@@ -589,7 +592,7 @@ export class Sync {
     state: unknown = null,
     projects: Change = {}
   ): Promise<Account> {
-    const blocked = input.kind === "caldav" ? this.caldavBlocked() : undefined;
+    const blocked = PLAIN.has(input.kind) ? this.plainBlocked(input.kind) : undefined;
     if (blocked) throw new Error(blocked);
     const order = this.state.accounts.reduce((max, other) => Math.max(max, other.order + 1), 0);
     const account = { ...createAccount({ ...input, order }, this.id(), this.now()), state };
@@ -638,7 +641,7 @@ export class Sync {
    * project of the account. Calendars it already syncs are skipped.
    */
   async addCalendars(id: string, calendars: Collection[]): Promise<void> {
-    const blocked = this.caldavBlocked();
+    const blocked = this.plainBlocked("caldav");
     if (blocked) throw new Error(blocked);
     await loadCaldav();
     await this.idle(id);
@@ -713,13 +716,26 @@ export class Sync {
   }
 
   /**
-   * The accounts a project may go to: Taskies accounts, and CalDAV accounts unless a Taskies
-   * account encrypts (`docs/e2ee.md`, "Switching Rules": E2EE and CalDAV are either-or).
+   * The accounts a project may go to: Taskies accounts, and CalDAV and WebDAV accounts unless a
+   * Taskies account encrypts (`docs/e2ee.md`, "Switching Rules": E2EE and plaintext backends are
+   * either-or).
    */
   projectAccounts(): Account[] {
-    const blocked = this.caldavBlocked() !== undefined;
+    const blocked = this.encrypting() !== undefined;
     return this.state.accounts.filter(
-      (account) => account.kind === "taskies" || (account.kind === "caldav" && !blocked)
+      (account) => account.kind === "taskies" || (PLAIN.has(account.kind) && !blocked)
+    );
+  }
+
+  /**
+   * The accounts labels, saved filters, view options and settings may follow (the home account):
+   * Taskies accounts, and WebDAV accounts unless a Taskies account encrypts. CalDAV has no place
+   * for them.
+   */
+  homeAccounts(): Account[] {
+    const blocked = this.encrypting() !== undefined;
+    return this.state.accounts.filter(
+      (account) => account.kind === "taskies" || (account.kind === "webdav" && !blocked)
     );
   }
 
@@ -794,17 +810,25 @@ export class Sync {
     return usableKey(account.state, this.key(account.id)) ?? null;
   }
 
-  /**
-   * Why a CalDAV account cannot be added now (a Taskies account has encryption on, and CalDAV
-   * apps cannot read encrypted data), or `undefined`.
-   */
-  caldavBlocked(): string | undefined {
-    const encrypting = this.state.accounts.find(
+  /** A Taskies account with end-to-end encryption on, if any. */
+  private encrypting(): Account | undefined {
+    return this.state.accounts.find(
       (account) => account.kind === "taskies" && encrypted(account.state)
     );
-    return encrypting
-      ? `End-to-end encryption is on for ${encrypting.name}. CalDAV apps cannot read encrypted data: turn encryption off for that account first (Settings, Accounts).`
-      : undefined;
+  }
+
+  /**
+   * Why a CalDAV or WebDAV account cannot be added now (a Taskies account has encryption on, and
+   * those servers would hold the data in plain text), or `undefined`.
+   */
+  plainBlocked(kind: AccountKind): string | undefined {
+    const encrypting = this.encrypting();
+    if (!encrypting) return undefined;
+    const why =
+      kind === "caldav"
+        ? "CalDAV apps cannot read encrypted data"
+        : "a WebDAV folder would hold your data unencrypted";
+    return `End-to-end encryption is on for ${encrypting.name}. ${why[0].toUpperCase()}${why.slice(1)}: turn encryption off for that account first (Settings, Accounts).`;
   }
 
   /** Whether encryption is on for an account, and whether this device can read it. */
@@ -1000,10 +1024,14 @@ export class Sync {
     if (this.state.status[id]?.status !== "synced") {
       throw new Error("Sync this account first: encryption can only be turned on while it syncs.");
     }
-    const caldav = this.state.accounts.find((other) => other.kind === "caldav");
-    if (caldav) {
+    const plain = this.state.accounts.find((other) => PLAIN.has(other.kind));
+    if (plain) {
+      const why =
+        plain.kind === "caldav"
+          ? "CalDAV apps cannot read encrypted data"
+          : "a WebDAV folder keeps its data unencrypted";
       throw new Error(
-        `Remove the CalDAV account ${caldav.name} first: CalDAV apps cannot read encrypted data. Its projects can stay on this device as local projects.`
+        `Remove the ${plain.kind === "caldav" ? "CalDAV" : "WebDAV"} account ${plain.name} first: ${why}. Its projects can stay on this device as local projects.`
       );
     }
     await loadCrypto();

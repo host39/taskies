@@ -100,6 +100,14 @@ jobs:
       - name: Run TypeScript tests
         run: pnpm test
 
+      # The WebDAV adapter against a real server (WsgiDAV on localhost, throwaway storage).
+      - name: Run live WebDAV tests
+        run: |
+          python3 -m venv /tmp/dav
+          /tmp/dav/bin/pip install --quiet wsgidav==4.4.1 cheroot==11.1.2
+          export $(bash scripts/webdav-server.sh --background | tail -n 1)
+          pnpm --filter @taskies/web exec rstest run src/sync/webdav.live.test.ts
+
       - name: Build web
         run: pnpm --filter @taskies/web build
 

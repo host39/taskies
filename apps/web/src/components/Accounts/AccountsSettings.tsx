@@ -35,11 +35,15 @@ import {
   LuTrash2,
 } from "react-icons/lu";
 
-const KIND_LABEL: Record<AccountKind, string> = { taskies: "Taskies", caldav: "CalDAV" };
+const KIND_LABEL: Record<AccountKind, string> = {
+  taskies: "Taskies",
+  caldav: "CalDAV",
+  webdav: "WebDAV",
+};
 
 /**
  * Settings, "Accounts" (`docs/sync.md`): the sync accounts with their status, "Sync now",
- * sign-in, sign-out and removal, two-step sign-in of Taskies accounts; adding Taskies and CalDAV accounts; and which account new
+ * sign-in, sign-out and removal, two-step sign-in of Taskies accounts; adding Taskies, CalDAV and WebDAV accounts; and which account new
  * projects and the shared data (labels, filters, settings) go to.
  */
 export function AccountsSettings() {
@@ -50,9 +54,10 @@ export function AccountsSettings() {
   const { run } = useUi();
   const [adding, setAdding] = useState<AccountKind | null>(null);
   const row = settings.find((item) => item.id === "settings");
-  const taskies = accounts.filter((account) => account.kind === "taskies");
-  // New projects may go to CalDAV accounts too (a new task list); shared data only to Taskies.
+  // New projects may go to CalDAV accounts too (a new task list); shared data only to Taskies
+  // and WebDAV accounts.
   const targets = useProjectAccounts();
+  const homes = sync?.homeAccounts() ?? [];
   const local = { value: "", label: "This device only" };
   const name = (list: Account[], id: string | undefined) =>
     list.find((account) => account.id === id)?.name ?? local.label;
@@ -103,6 +108,13 @@ export function AccountsSettings() {
                 summary="Nextcloud, Radicale, Fastmail and more"
                 onClick={() => setAdding("caldav")}
               />
+              <PrefButton
+                icon={<LuPlus aria-hidden size={24} />}
+                tone="accent"
+                title="Add WebDAV folder"
+                summary="Nextcloud Files, ownCloud, any WebDAV server"
+                onClick={() => setAdding("webdav")}
+              />
             </>
           )}
         </PrefGroup>
@@ -120,25 +132,25 @@ export function AccountsSettings() {
             summary={name(targets, row?.defaultAccount)}
             onChange={(next) => run(() => workspace.setDefaultAccount(next || undefined))}
           />
-          {taskies.length > 0 && (
+          {homes.length > 0 && (
             <PrefChoice
               icon={<LuTags aria-hidden size={24} />}
               title="Labels, filters and settings sync with"
               value={row?.homeAccount ?? ""}
               choices={[
                 local,
-                ...taskies.map((account) => ({ value: account.id, label: account.name })),
+                ...homes.map((account) => ({ value: account.id, label: account.name })),
               ]}
-              summary={name(taskies, row?.homeAccount)}
+              summary={name(homes, row?.homeAccount)}
               onChange={(next) => run(() => workspace.setHomeAccount(next || undefined))}
             />
           )}
         </PrefGroup>
       )}
       <p className="pref-note -mt-4">
-        Sync projects with a Taskies server or a CalDAV server. The Inbox and projects without an
-        account stay on this device. This browser has no keychain: sign-in tokens and app passwords
-        are kept in its storage for this site.
+        Sync projects with a Taskies server, a CalDAV server or a WebDAV folder. The Inbox and
+        projects without an account stay on this device. This browser has no keychain: sign-in
+        tokens and app passwords are kept in its storage for this site.
       </p>
     </Prefs>
   );

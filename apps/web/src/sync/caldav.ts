@@ -45,6 +45,7 @@ import {
 } from "@taskies/wasm/caldav";
 import { log } from "@web/logging";
 import { type Change, syncKey } from "@web/store/types";
+import { basic, DavClient } from "@web/sync/dav";
 import {
   type Adapter,
   chunks,
@@ -128,11 +129,6 @@ export function unsynced(found: Collection[], state: unknown): Collection[] {
   return found.filter((calendar) => !synced.has(canonicalHref(calendar.href)));
 }
 
-function basic(username: string, password: string): string {
-  const bytes = new TextEncoder().encode(`${username}:${password}`);
-  return `Basic ${btoa(String.fromCharCode(...bytes))}`;
-}
-
 function zone(): string | undefined {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -141,56 +137,15 @@ function zone(): string | undefined {
   }
 }
 
-type Options = { depth?: 0 | 1; body?: string; type?: string; headers?: Record<string, string> };
+type Client = DavClient<Multistatus>;
 
-/** HTTP for one account: Basic auth, URLs resolved against the account URL. */
-class Client {
-  constructor(
-    private readonly fetcher: Fetch,
-    private readonly url: string,
-    private readonly auth: string
-  ) {}
-
-  async send(method: string, href: string, options: Options = {}): Promise<Response> {
-    const headers: Record<string, string> = { authorization: this.auth, ...options.headers };
-    if (options.depth !== undefined) headers.depth = String(options.depth);
-    if (options.body !== undefined) {
-      headers["content-type"] = options.type ?? "application/xml; charset=utf-8";
-    }
-    let response: Response;
-    try {
-      response = await this.fetcher(joinHref(this.url, href), {
-        method,
-        headers,
-        body: options.body,
-      });
-    } catch {
-      throw new SyncError(
-        "The CalDAV server cannot be reached from this browser. It may be offline, or it does not allow this site (CORS).",
-        typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "error",
-        undefined,
-        CORS_HELP
-      );
-    }
-    if (response.status === 401) {
-      throw new SyncError("The server refused the user name or app password.", "signedOut");
-    }
-    return response;
-  }
-
-  /** A request that must answer `207 Multi-Status`. */
-  async multistatus(method: string, href: string, options: Options): Promise<Multistatus> {
-    const response = await this.send(method, href, options);
-    const text = await response.text();
-    if (response.status !== 207) {
-      throw new SyncError(`The CalDAV server answered ${response.status} to ${method}.`, "error");
-    }
-    try {
-      return parseMultistatus(text);
-    } catch (error) {
-      throw new SyncError(`The CalDAV server sent an unreadable answer: ${error}`, "error");
-    }
-  }
+function createClient(fetcher: Fetch, url: string, username: string, password: string): Client {
+  return new DavClient(fetcher, url, basic(username, password), {
+    name: "CalDAV",
+    help: CORS_HELP,
+    join: joinHref,
+    parse: parseMultistatus,
+  });
 }
 
 /**
@@ -220,9 +175,9 @@ export async function discover(
   fetcher: Fetch = (input, init) => fetch(input, init)
 ): Promise<Discovery> {
   await loadCaldav();
-  const client = new Client(fetcher, url, basic(username, password));
-  const home = await findHome(client, url);
-  const listing = await client.multistatus("PROPFIND", home, {
+  const dav = createClient(fetcher, url, username, password);
+  const home = await findHome(dav, url);
+  const listing = await dav.multistatus("PROPFIND", home, {
     depth: 1,
     body: calendarsBody(),
   });
@@ -286,7 +241,7 @@ export class CaldavAdapter implements Adapter {
   async run({ account, secret, changes, snapshot, now }: RunInput): Promise<RunOutput> {
     if (!secret) throw new SyncError("Enter the app password to sync.", "signedOut");
     await loadCaldav();
-    const client = new Client(this.fetcher, account.url, basic(account.username, secret));
+    const client = createClient(this.fetcher, account.url, account.username, secret);
     const remote: Change = {};
     const done = new Set<string>();
     const warnings: string[] = [];

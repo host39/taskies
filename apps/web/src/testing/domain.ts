@@ -7,6 +7,7 @@ import { loadBackup } from "@taskies/wasm/backup";
 import { loadCaldav } from "@taskies/wasm/caldav";
 import { loadCrypto } from "@taskies/wasm/crypto";
 import { loadTools } from "@taskies/wasm/tools";
+import { loadWebdav } from "@taskies/wasm/webdav";
 
 async function bytes(file: string): Promise<Buffer> {
   return readFile(createRequire(import.meta.url).resolve(`@taskies/wasm/pkg/${file}`));
@@ -24,6 +25,11 @@ export async function loadTestBackup(): Promise<void> {
 /** The CalDAV module, which the app loads on demand for CalDAV accounts. */
 export async function loadTestCaldav(): Promise<void> {
   await loadCaldav({ module_or_path: await bytes("taskies_caldav_wasm_bg.wasm") });
+}
+
+/** The WebDAV module, which the app loads on demand for WebDAV accounts. */
+export async function loadTestWebdav(): Promise<void> {
+  await loadWebdav({ module_or_path: await bytes("taskies_webdav_wasm_bg.wasm") });
 }
 
 /** The encryption module, which the app loads on demand for accounts with E2EE. */

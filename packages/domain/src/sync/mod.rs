@@ -9,12 +9,15 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::attachment;
 use crate::commands::clean_title;
 use crate::error::DomainError;
-use crate::model::{Account, AccountKind, Project, Timestamp};
+use crate::model::{
+    Account, AccountKind, Label, Project, SavedFilter, Section, Task, TimeEntry, Timestamp,
+};
 
 /// The store kinds that sync, as the web store and the Taskies API name them.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "RecordKind"))]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
@@ -27,6 +30,71 @@ pub enum Kind {
     Settings,
     TimeEntries,
     Attachments,
+}
+
+impl Kind {
+    pub const ALL: [Self; 9] = [
+        Self::Projects,
+        Self::Sections,
+        Self::Labels,
+        Self::Tasks,
+        Self::Filters,
+        Self::Views,
+        Self::Settings,
+        Self::TimeEntries,
+        Self::Attachments,
+    ];
+
+    /// The store and wire name (`timeEntries`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Projects => "projects",
+            Self::Sections => "sections",
+            Self::Labels => "labels",
+            Self::Tasks => "tasks",
+            Self::Filters => "filters",
+            Self::Views => "views",
+            Self::Settings => "settings",
+            Self::TimeEntries => "timeEntries",
+            Self::Attachments => "attachments",
+        }
+    }
+
+    /// The kind of a store name.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// Checks a plaintext record of this kind (`docs/sync.md`, "Domain Rules"): kinds with a
+    /// domain type must deserialize into it and pass its rules (`Task::check` and the like),
+    /// `views` and `settings` must be JSON objects. Every backend that stores records the
+    /// device did not make runs it, so a record the apps would never make is refused.
+    pub fn check(self, data: &serde_json::Value) -> Result<(), String> {
+        match self {
+            Self::Projects => rules(data, Project::check),
+            Self::Sections => rules(data, Section::check),
+            Self::Labels => rules(data, Label::check),
+            Self::Tasks => rules(data, Task::check),
+            Self::Filters => rules(data, SavedFilter::check),
+            Self::TimeEntries => rules(data, TimeEntry::check),
+            Self::Attachments => rules(data, attachment::check),
+            Self::Views | Self::Settings => {
+                if data.is_object() {
+                    Ok(())
+                } else {
+                    Err("must be a JSON object".to_owned())
+                }
+            }
+        }
+    }
+}
+
+fn rules<T: serde::de::DeserializeOwned>(
+    data: &serde_json::Value,
+    check: fn(&T) -> Result<(), DomainError>,
+) -> Result<(), String> {
+    let parsed = T::deserialize(data).map_err(|error| error.to_string())?;
+    check(&parsed).map_err(|error| error.to_string())
 }
 
 /// A stored record, reduced to the links that decide its account. Other fields of the row
@@ -216,7 +284,8 @@ impl NewAccount {
     pub fn create(self, id: String, now: Timestamp) -> Result<Account, DomainError> {
         let url = clean_url(&self.url)?;
         let username = self.username.unwrap_or_default().trim().to_owned();
-        if self.kind == AccountKind::Caldav && username.is_empty() {
+        let basic = matches!(self.kind, AccountKind::Caldav | AccountKind::Webdav);
+        if basic && username.is_empty() {
             return Err(DomainError::invalid("username", "must not be empty"));
         }
         Ok(Account {

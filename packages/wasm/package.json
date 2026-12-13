@@ -10,6 +10,7 @@
     "./caldav": "./ts/caldav.ts",
     "./crypto": "./ts/crypto.ts",
     "./tools": "./ts/tools.ts",
+    "./webdav": "./ts/webdav.ts",
     "./pkg/*": "./pkg/*"
   },
   "imports": {

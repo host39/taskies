@@ -1,0 +1,85 @@
+// HTTP for the WebDAV-based adapters (CalDAV, WebDAV): Basic auth, URLs resolved against the
+// account URL, and the errors every such server shares. The protocol pieces (bodies, hrefs,
+// multistatus parsing) come from the adapter's WebAssembly module.
+
+import { type Fetch, SyncError } from "@web/sync/types";
+
+/** The `Authorization` header for a user name and password. */
+export function basic(username: string, password: string): string {
+  const bytes = new TextEncoder().encode(`${username}:${password}`);
+  return `Basic ${btoa(String.fromCharCode(...bytes))}`;
+}
+
+export type DavOptions = {
+  depth?: 0 | 1;
+  body?: string | ArrayBuffer;
+  type?: string;
+  headers?: Record<string, string>;
+};
+
+/** What a client needs from its adapter: a name for messages and the module's href helpers. */
+export type DavProtocol<Multistatus> = {
+  /** "CalDAV" or "WebDAV". */
+  name: string;
+  /** The page that explains how to allow this site (CORS). */
+  help: string;
+  join: (base: string, href: string) => string;
+  parse: (xml: string) => Multistatus;
+};
+
+/** HTTP for one account. */
+export class DavClient<Multistatus> {
+  constructor(
+    private readonly fetcher: Fetch,
+    private readonly url: string,
+    private readonly auth: string,
+    private readonly protocol: DavProtocol<Multistatus>
+  ) {}
+
+  async send(method: string, href: string, options: DavOptions = {}): Promise<Response> {
+    const headers: Record<string, string> = { authorization: this.auth, ...options.headers };
+    if (options.depth !== undefined) headers.depth = String(options.depth);
+    if (options.body !== undefined) {
+      headers["content-type"] = options.type ?? "application/xml; charset=utf-8";
+    }
+    let response: Response;
+    try {
+      response = await this.fetcher(this.protocol.join(this.url, href), {
+        method,
+        headers,
+        body: options.body,
+      });
+    } catch {
+      throw new SyncError(
+        `The ${this.protocol.name} server cannot be reached from this browser. It may be offline, or it does not allow this site (CORS).`,
+        typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "error",
+        undefined,
+        this.protocol.help
+      );
+    }
+    if (response.status === 401) {
+      throw new SyncError("The server refused the user name or app password.", "signedOut");
+    }
+    return response;
+  }
+
+  /** A request that must answer `207 Multi-Status`. */
+  async multistatus(method: string, href: string, options: DavOptions): Promise<Multistatus> {
+    const response = await this.send(method, href, options);
+    const text = await response.text();
+    if (response.status !== 207) {
+      throw new SyncError(
+        `The ${this.protocol.name} server answered ${response.status} to ${method}.`,
+        "error"
+      );
+    }
+    try {
+      return this.protocol.parse(text);
+    } catch (error) {
+      throw new SyncError(
+        `The ${this.protocol.name} server sent an unreadable answer: ${error}`,
+        "error"
+      );
+    }
+  }
+}

@@ -145,7 +145,8 @@ export function Encryption({ account }: { account: Account }) {
   if (!sync) return null;
   const { enabled, unlocked } = sync.encryption(account.id);
   const locked = enabled && (!unlocked || status[account.id]?.status === "locked");
-  const caldav = accounts.find((other) => other.kind === "caldav");
+  // CalDAV and WebDAV servers hold data in plain text: encryption waits until they are removed.
+  const plain = accounts.find((other) => other.kind === "caldav" || other.kind === "webdav");
   const header = sync.vault(account.id);
   const close = () => setMode(null);
 
@@ -196,10 +197,12 @@ export function Encryption({ account }: { account: Account }) {
           />
         </>
       )}
-      {mode === "enable" && caldav && (
+      {mode === "enable" && plain && (
         <PrefBlock>
           <p className="text-sm" role="alert">
-            Remove the CalDAV account {caldav.name} first: CalDAV apps cannot read encrypted data.
+            {plain.kind === "caldav"
+              ? `Remove the CalDAV account ${plain.name} first: CalDAV apps cannot read encrypted data.`
+              : `Remove the WebDAV folder ${plain.name} first: it keeps its data unencrypted.`}{" "}
             Its projects stay on this device as local projects.
           </p>
           <div className="pref-actions">
@@ -209,14 +212,14 @@ export function Encryption({ account }: { account: Account }) {
             <button
               type="button"
               className="danger-button"
-              onClick={() => run(() => sync.removeAccount(caldav.id, true))}
+              onClick={() => run(() => sync.removeAccount(plain.id, true))}
             >
-              Remove {caldav.name} and keep its projects
+              Remove {plain.name} and keep its projects
             </button>
           </div>
         </PrefBlock>
       )}
-      <EnableDialog open={mode === "enable" && !caldav} account={account} onClose={close} />
+      <EnableDialog open={mode === "enable" && !plain} account={account} onClose={close} />
       <DisableDialog open={mode === "disable"} account={account} onClose={close} />
       <ChangeDialog
         open={mode === "passphrase"}
