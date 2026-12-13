@@ -1,22 +1,18 @@
 <!-- markdownlint-disable MD033 MD041 -->
 
-<p align="center"><img src="docs/brand/logo/icon-rose.svg" width="88" height="88" alt=""></p>
+<div align="center">
 
-<h1 align="center">Taskies</h1>
+<img src="docs/brand/logo/svg/taskies-icon.svg" width="88" height="88" alt="" />
 
-<p align="center">
-  <strong>A self-hosted todo list application.</strong>
-</p>
+# Taskies
 
-<p align="center">
-  Plan your day on the web, on Linux and on Android, fully offline, and sync through your own server when you want to.
-</p>
+[![CI](https://github.com/host39/taskies/actions/workflows/code-quality.yml/badge.svg)](https://github.com/host39/taskies/actions/workflows/code-quality.yml)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-E8344E)](LICENSE.md)
+![Platforms: Web, Linux, Android](https://img.shields.io/badge/platforms-Web%20%7C%20Linux%20%7C%20Android-E8344E)
 
-<p align="center">
-  <a href="https://github.com/host39/taskies/actions/workflows/code-quality.yml"><img src="https://github.com/host39/taskies/actions/workflows/code-quality.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-E8344E" alt="License: PolyForm Noncommercial"></a>
-  <img src="https://img.shields.io/badge/platforms-Web%20%7C%20Linux%20%7C%20Android-E8344E" alt="Platforms: Web, Linux, Android">
-</p>
+</div>
+
+**A self-hosted todo list application.** Plan your day on the web, on Linux and on Android, fully offline, and sync through your own server when you want to.
 
 <p align="center">
   <img src="docs/images/hero.webp" alt="Taskies on desktop and phone: the upcoming week and today's tasks" width="900">
@@ -67,7 +63,7 @@ The first account signs up with the setup token from `AUTH_SETUP_TOKEN` and beco
   <tr><td>MCP server and the AI helper</td><td><a href="docs/mcp.md">docs/mcp.md</a>, <a href="docs/assistant.md">docs/assistant.md</a></td></tr>
   <tr><td>HTTP API</td><td><a href="docs/openapi.md">docs/openapi.md</a></td></tr>
   <tr><td>Who the apps talk to</td><td><a href="docs/privacy.md">docs/privacy.md</a></td></tr>
-  <tr><td>Brand and logo</td><td><a href="docs/brand/README.md">docs/brand/README.md</a></td></tr>
+  <tr><td>Brand, logo and app design</td><td><a href="docs/brand/README.md">docs/brand/README.md</a>, <a href="docs/design.md">docs/design.md</a></td></tr>
   <tr><td>Architecture decisions</td><td><a href="docs/adr">docs/adr</a></td></tr>
   <tr><td>Roadmap</td><td><a href="https://github.com/host39/taskies/issues">GitHub issues</a></td></tr>
 </table>

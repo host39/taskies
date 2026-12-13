@@ -1,36 +1,62 @@
-# Taskies Brand Guide
+# Taskies Brand Kit
 
-How Taskies looks, in one place: the logo, colours, type, spacing, and the few components everything else is built from. The visual version of this page is [guide.html](./guide.html) (open it from a checkout; it loads nothing from the network).
+The brand for **Taskies**, a self-hosted todo list application for the web, Linux and Android: the logo, app icons, social images and colour tokens. How the app itself is laid out (spacing, components, motion, voice) is in [docs/design.md](../design.md).
 
-The goal is simple and calm: one cool rose, plenty of white space, clear lists, and a list that is already getting done.
+The mark is a short list whose first item is done: a rose rounded-square bullet with a white tick and a bold line, then two lighter rows that fade out. It shows what Taskies is at a glance, the square bullets set it apart from the round checkboxes of most task apps, and it holds up from a store icon down to a favicon.
 
-## Logo
+## What's Inside
 
-The mark is a short list whose first item is done: a rose rounded-square bullet with a white tick and a bold line, then two lighter rows that fade out. It shows what Taskies is at a glance, the square bullets set it apart from the round checkboxes of most task apps, and it holds up from a store icon down to a favicon. Everything is in [taskies-brand-kit.zip](https://github.com/host39/.github/blob/main/docs/brand/taskies-brand-kit.zip) in host39/.github: SVGs, PNG exports at common sizes, app icons, colour tokens, and this guide.
+- `logo/svg` and `logo/png` (square logos at 1024 px, the others at 2x):
+  - `taskies-icon`: white mark on a rose squircle. The main logo, used for every app icon, store listings, favicons, lockups and the project README.
+  - `taskies-icon-light`: rose mark on a white squircle, for places where the rose tile would clash, such as a rose background.
+  - `taskies-icon-dark`: rose mark on near-black, for dark surfaces.
+  - `taskies-lockup`: icon plus wordmark, for headers and stores. `-white` is for dark backgrounds; `-rose` is a white icon and wordmark for rose backgrounds.
+  - `taskies-wordmark`: "taskies" in Inter Bold, as outlines (no font needed). `-white` for dark backgrounds.
+  - `taskies-mark`: the mark alone in rose, on light backgrounds. `-white` for rose backgrounds; `-ink` in one colour for print and monochrome places.
+  - `taskies-favicon`: the rose tile edge to edge, for browser tabs.
+  - `taskies-maskable`: full-bleed rose square with the mark inside the safe zone.
+- `icons`: `favicon.ico` (16, 32, 48), `favicon.svg`, `icon-16` to `icon-1024` PNGs, `apple-touch-icon-180.png`, `android-chrome-192.png`, `android-chrome-512.png`, `maskable-512.png`.
+- `social`: `github-avatar-500.png` and `banner-1280x640` (repo social preview).
+- `colors`: `taskies-tokens.css` (CSS variables, light then dark) and `tokens.json`.
 
-| File | Use |
-| --- | --- |
-| [logo/icon-rose.svg](./logo/icon-rose.svg) | The app icon: white mark on a rose squircle. Used for every app icon, store listings, favicons, lockups, and the project README. |
-| [logo/icon.svg](./logo/icon.svg) | Rose mark on a white squircle, for places where the rose tile would clash, such as a rose background. |
-| [logo/icon-dark.svg](./logo/icon-dark.svg) | Rose mark on near-black, for dark surfaces. |
-| [logo/mark.svg](./logo/mark.svg) | The mark alone in rose, on light backgrounds. |
-| [logo/mark-white.svg](./logo/mark-white.svg) | The mark alone in white, on rose backgrounds. |
-| [logo/mark-ink.svg](./logo/mark-ink.svg) | One-colour ink, for print and monochrome places. |
-| [logo/wordmark.svg](./logo/wordmark.svg) / [wordmark-white.svg](./logo/wordmark-white.svg) | "taskies" in Inter Bold, as outlines (no font needed). |
-| [logo/lockup.svg](./logo/lockup.svg) / [lockup-dark.svg](./logo/lockup-dark.svg) | Rose icon and wordmark side by side, for headers, the README, and stores. |
-| [logo/lockup-rose.svg](./logo/lockup-rose.svg) | White icon and wordmark, for rose backgrounds. |
+`node scripts/brand/build.mjs` writes every SVG and the colour tokens from one geometry; `--png` also renders the PNGs and ICOs with Playwright's Chromium. Never edit the generated files by hand.
 
-### Rules
+## Quick Use
 
-- Clear space around the icon is at least a quarter of its width. Nothing else sits inside it.
-- Smallest sizes: icon 16 px, lockup 96 px wide.
-- The wordmark is lowercase ("taskies"). In running text the name is "Taskies".
-- Use the files as they are. Don't stretch, rotate, outline, add shadows or gradients, recolour outside the palette, or put the rose icon on a rose background (use `icon.svg` or `lockup-rose.svg`).
-- Inside the app the mark takes the accent colour the user picked (`apps/web/src/components/Logo/Logo.tsx`). App icons, store listings, and the favicon are always rose.
+Website `<head>`:
 
-### App Icons
+```html
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon-180.png">
+<link rel="manifest" href="/site.webmanifest">
+```
 
-`node scripts/brand/build.mjs` writes every SVG above from one geometry; `--png` also renders the raster icons with Playwright's Chromium. Never edit the PNGs by hand.
+Web manifest icons:
+
+```json
+"icons": [
+  { "src": "/android-chrome-192.png", "sizes": "192x192", "type": "image/png" },
+  { "src": "/android-chrome-512.png", "sizes": "512x512", "type": "image/png" },
+  { "src": "/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+]
+```
+
+Repo social preview: Settings, General, Social preview, upload `social/banner-1280x640.png`.
+
+## Icon Sizes
+
+| Size | File | Notes |
+| --- | --- | --- |
+| 16, 32, 48 | `icon-16/32/48.png`, `favicon.ico` | The rose tile edge to edge |
+| 64 to 1024 | `icon-64` … `icon-1024.png` | The rose squircle with transparent corners |
+| 180 | `apple-touch-icon-180.png` | Square, iOS rounds the corners |
+| 192, 512 | `android-chrome-*.png` | Rose squircle |
+| 512 | `maskable-512.png` | Square; the mark stays inside the centre 80% circle |
+
+### Icons in the Apps
+
+The same script writes the icons the apps ship:
 
 | Platform | Files | Shape |
 | --- | --- | --- |
@@ -39,7 +65,7 @@ The mark is a short list whose first item is done: a rose rounded-square bullet 
 | Android | `mipmap-*` in `apps/apk/icons/android` and `apps/apk/gen/android/.../res` | Adaptive icon: white mark (foreground and themed monochrome) on rose (`ic_launcher_background`), inside the 66 dp safe zone; round and square legacy icons for Android 7 |
 | iOS | `apps/ios/icons/ios/` | Full-bleed rose square (iOS rounds the corners) |
 
-## Colour
+## Colors
 
 Tokens live in `apps/web/src/assets/styles/main.css` as CSS variables and Tailwind colours (`bg-canvas`, `text-muted`, `bg-accent`, ...). Use the tokens, never raw hex values in components.
 
@@ -106,44 +132,10 @@ That gives SF Pro on Apple devices, Segoe UI on Windows, Roboto on Android, and 
 
 Three weights only: 400, 600, 700. Respect the system font size; never set text in fixed pixels where `rem` works.
 
-## Spacing and Shape
+## Usage Rules
 
-- Spacing follows the 4 px grid of Tailwind: 4, 8, 12, 16, 24, 32, 48. Rows use 8 to 12 px vertical padding, sections 24 px apart.
-- Touch targets are at least 44 px on touch screens (the checkbox keeps a 44 px target around its 22 px box).
-
-| Radius | Size | Use |
-| --- | --- | --- |
-| `rounded-sm` / `rounded` | 2 to 4 px | Keyboard keys, tiny badges |
-| `rounded-md` | 6 px | Buttons, fields, icon buttons |
-| `rounded-lg` | 8 px | Task rows, toasts, menus |
-| `rounded-xl` | 12 px | Dialogs, cards |
-| `rounded-3xl` | 24 px | Phone bottom sheets (top corners) |
-| `rounded-full` | Pill | Chips, the FAB, avatars |
-
-Elevation is quiet: borders first, then `shadow-lg` for toasts and menus and `shadow-xl` for dialogs. No coloured shadows.
-
-## Icons and Motion
-
-- Icons come from Lucide (`react-icons/lu`): 2 px strokes, rounded ends, which match the mark. 18 px in navigation and rows, 16 px inline, 20 to 24 px on phones.
-- Colour icons only when it means something (Inbox blue, Today green, priority flags); otherwise use `--muted`.
-- Motion is short and soft: 150 to 300 ms, `ease-out`. Things rise into view, checkboxes fill when ticked. Everything respects `prefers-reduced-motion`.
-
-## Components
-
-The shared classes in `main.css` are the component kit; reuse them before adding new styles.
-
-| Component | Class | Notes |
-| --- | --- | --- |
-| Task checkbox | `.task-check` | Rounded square like the logo's bullet, 18 px with a 5 px radius (22 px and 7 px on touch); border tinted by priority, fills with the accent when ticked. The same shape on the Android widgets |
-| Task row | `.task-row` | 8 px radius, hover tint on pointer devices only |
-| Chip | `.task-chip` | Pill, 12 px text, for dates, labels, projects |
-| Primary button | `.primary-button` | Accent fill, 600 weight |
-| Secondary button | `.secondary-button` | `--hover` fill |
-| Danger button | `.danger-button` | Overdue red text, no fill |
-| Text field | `.text-field` | 1 px `--line` border, 6 px radius |
-| Dialog | `.sheet` | 12 px radius; a bottom sheet with 24 px top corners on phones |
-| Toast | `.toast` | Inverted colours, bottom of the screen, with Undo |
-
-## Voice
-
-Short, plain, friendly. Say what happened and what to do next ("Task completed. Undo"), not how the system feels about it. Sentence case for buttons and headings in the app, no exclamation marks, no jargon.
+- Clear space around the icon is at least a quarter of its width. Nothing else sits inside it.
+- Smallest sizes: icon 16 px, lockup 96 px wide.
+- The wordmark is lowercase ("taskies"). In running text the name is "Taskies".
+- Use the files as they are. Don't stretch, rotate, outline, add shadows or gradients, recolour outside the palette, or put the rose icon on a rose background (use `taskies-icon-light` or `taskies-lockup-rose`).
+- Inside the app the mark takes the accent colour the user picked (`apps/web/src/components/Logo/Logo.tsx`). App icons, store listings, and the favicon are always rose.
