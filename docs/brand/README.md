@@ -6,7 +6,7 @@ The goal is simple and calm: one cool rose, plenty of white space, clear lists, 
 
 ## Logo
 
-The mark is a short list whose first item is done: a rose rounded-square bullet with a white tick and a bold line, then two lighter rows that fade out. It shows what Taskies is at a glance, the square bullets set it apart from the round checkboxes of most task apps, and it holds up from a store icon down to a favicon. Everything is in [taskies-brand-kit.zip](./taskies-brand-kit.zip): SVGs, PNG exports at common sizes, app icons, colour tokens, and this guide.
+The mark is a short list whose first item is done: a rose rounded-square bullet with a white tick and a bold line, then two lighter rows that fade out. It shows what Taskies is at a glance, the square bullets set it apart from the round checkboxes of most task apps, and it holds up from a store icon down to a favicon. Everything is in [taskies-brand-kit.zip](https://github.com/host39/.github/blob/main/docs/brand/taskies-brand-kit.zip) in host39/.github: SVGs, PNG exports at common sizes, app icons, colour tokens, and this guide.
 
 | File | Use |
 | --- | --- |
