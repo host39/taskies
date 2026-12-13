@@ -334,6 +334,107 @@ describe("CalDAV adapter", () => {
     });
   });
 
+  describe("renaming and recolouring task lists", () => {
+    const fresh = () => ({ ...newSyncState("/cal/tasks/"), syncToken: "t2", ctag: "c2" });
+
+    /** The "work" project as `project` has it, mapped to a calendar last synced as `synced`. */
+    function edited(
+      synced: { name: string; color?: string },
+      project: { name: string; color: string }
+    ) {
+      const work = {
+        ...createProject({ ...project, order: 1 }, "work", 1),
+        account: "c1",
+      };
+      return {
+        ...input([]),
+        account: {
+          ...account(),
+          state: { calendars: [{ projectId: "work", ...synced, state: fresh() }] },
+        },
+        snapshot: { ...emptySnapshot(), projects: [createInbox("inbox", 1), work] },
+      };
+    }
+
+    const check = () => on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS));
+    const applied = `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/cal/tasks/</d:href>
+      <d:propstat><d:prop><d:displayname/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+      </d:response></d:multistatus>`;
+
+    test("a renamed and recoloured project changes its calendar", async () => {
+      const { calls, fetcher } = davServer([
+        on("PROPPATCH", "/cal/tasks/", () => multistatus(applied)),
+        check(),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(
+        edited({ name: "Chores", color: "grey" }, { name: "Home & Garden", color: "blue" })
+      );
+      const patch = calls.find((call) => call.method === "PROPPATCH");
+      expect(patch?.body).toContain("<d:displayname>Home &amp; Garden</d:displayname>");
+      expect(patch?.body).toContain("#4073FFFF");
+      const [calendar] = readState(output.state).calendars;
+      expect([calendar?.name, calendar?.color]).toEqual(["Home & Garden", "blue"]);
+      expect(output.warnings).toEqual([]);
+    });
+
+    test("only what changed is sent, and nothing when nothing did", async () => {
+      const { calls, fetcher } = davServer([
+        on("PROPPATCH", "/cal/tasks/", () => multistatus(applied)),
+        check(),
+      ]);
+      await new CaldavAdapter(fetcher).run(
+        edited({ name: "Chores", color: "grey" }, { name: "Chores", color: "red" })
+      );
+      const patch = calls.find((call) => call.method === "PROPPATCH");
+      expect(patch?.body).not.toContain("displayname");
+      expect(patch?.body).toContain("#DB4035FF");
+
+      const quiet = davServer([check()]);
+      await new CaldavAdapter(quiet.fetcher).run(
+        edited({ name: "Chores", color: "red" }, { name: "Chores", color: "red" })
+      );
+      expect(quiet.calls.some((call) => call.method === "PROPPATCH")).toBe(false);
+    });
+
+    test("a picked calendar keeps its colour; the project's colour becomes the start", async () => {
+      const { calls, fetcher } = davServer([check()]);
+      const output = await new CaldavAdapter(fetcher).run(
+        edited({ name: "Chores" }, { name: "Chores", color: "teal" })
+      );
+      expect(calls.some((call) => call.method === "PROPPATCH")).toBe(false);
+      expect(readState(output.state).calendars[0]?.color).toBe("teal");
+    });
+
+    test("a refused property stays changed on the device and says so once", async () => {
+      const refused = `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/cal/tasks/</d:href>
+        <d:propstat><d:prop><d:displayname/></d:prop><d:status>HTTP/1.1 403 Forbidden</d:status></d:propstat>
+        </d:response></d:multistatus>`;
+      const { fetcher } = davServer([
+        on("PROPPATCH", "/cal/tasks/", () => multistatus(refused)),
+        check(),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(
+        edited({ name: "Chores", color: "grey" }, { name: "Errands", color: "grey" })
+      );
+      expect(output.warnings.join(" ")).toContain(
+        "The server kept the old name or colour of the task list for Errands (displayname)"
+      );
+      expect(readState(output.state).calendars[0]?.name).toBe("Errands");
+    });
+
+    test("a server error keeps the change for the next run", async () => {
+      const { fetcher } = davServer([
+        on("PROPPATCH", "/cal/tasks/", () => new Response("down", { status: 503 })),
+        check(),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(
+        edited({ name: "Chores", color: "grey" }, { name: "Errands", color: "grey" })
+      );
+      expect(output.warnings.join(" ")).toContain("It is tried again at the next sync.");
+      expect(readState(output.state).calendars[0]?.name).toBe("Chores");
+    });
+  });
+
   describe("making task lists", () => {
     const EMPTY = `<d:multistatus xmlns:d="DAV:"><d:sync-token>t1</d:sync-token></d:multistatus>`;
     const NEW_PROPS = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">

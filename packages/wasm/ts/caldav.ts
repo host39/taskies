@@ -112,6 +112,22 @@ export function mkcalendarBody(name: string, color?: string | null): string {
   return wasm.mkcalendarBody(name, color ?? undefined);
 }
 
+/**
+ * `PROPPATCH` on a calendar: sets its name and colour (`#RRGGBB`; anything else is left out),
+ * each only when given.
+ */
+export function proppatchBody(name?: string | null, color?: string | null): string {
+  return wasm.proppatchBody(name ?? undefined, color ?? undefined);
+}
+
+/**
+ * The properties (`displayname`, `calendar-color`) a `PROPPATCH` answer did not set; empty when
+ * all were set.
+ */
+export function refusedProperties(body: string): string[] {
+  return wasm.refusedProperties(body);
+}
+
 /** The href of a new calendar for a project: one segment under the calendar home set. */
 export function calendarHref(home: string, projectId: string): string {
   return wasm.calendarHref(home, projectId);

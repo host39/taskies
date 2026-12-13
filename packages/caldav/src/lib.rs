@@ -20,7 +20,9 @@
 //!    gets a [`SyncState::new`].
 //!
 //! A project without a calendar gets one: `MKCALENDAR` at [`dav::collection`] in the home set
-//! with [`dav::mkcalendar`]; [`dav::condition`] names why a server refused it.
+//! with [`dav::mkcalendar`]; [`dav::condition`] names why a server refused it. A renamed or
+//! recolored project changes its calendar with `PROPPATCH` [`dav::proppatch`];
+//! [`dav::refused`] names the properties the server did not set.
 //!
 //! A sync run per calendar:
 //!

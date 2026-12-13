@@ -134,7 +134,7 @@ class Device {
   last: RunOutput | undefined;
 
   constructor(
-    private readonly project: Project,
+    public project: Project,
     private readonly fetcher: Fetch
   ) {}
 
@@ -293,6 +293,21 @@ function newTask(project: string, id: string, title: string, extra: Partial<Task
     } satisfies CaldavState;
     await second.sync();
     expect(second.find("push-1")).toMatchObject({ title: "Buy stamps", notes: "Books of ten" });
+  });
+
+  test("renaming and recolouring a project changes its calendar", async () => {
+    const here = place("rename");
+    const device = await here.open(here.device());
+    device.project = { ...device.project, name: "Live renamed & <ok>", color: "teal" };
+    await device.sync();
+    const found = await discover(URL_, USER, PASSWORD);
+    const calendar = found.calendars.find((row) => row.href === here.href);
+    expect(calendar?.name).toBe("Live renamed & <ok>");
+    expect(calendar?.color?.toLowerCase()).toBe("#158fad");
+    expect(readState(device.state).calendars[0]).toMatchObject({
+      name: "Live renamed & <ok>",
+      color: "teal",
+    });
   });
 
   test("a server side edit is pulled, and unknown properties survive a Taskies edit", async () => {

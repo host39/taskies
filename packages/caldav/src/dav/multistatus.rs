@@ -178,6 +178,36 @@ pub fn condition(body: &str) -> Option<String> {
         .map(|node| node.tag_name().name().to_owned())
 }
 
+/// The properties a `PROPPATCH` answer (`207 Multi-Status`) did not set, by local name
+/// (`displayname`, `calendar-color`): those in a `propstat` whose status is not 2xx, such as
+/// `403` for a protected property or `424` when the server applies all or nothing. Empty when
+/// every property was set; a body that is not XML names none.
+pub fn refused(body: &str) -> Vec<String> {
+    let Ok(document) = Document::parse(body) else {
+        return Vec::new();
+    };
+    document
+        .descendants()
+        .filter(|node| is(*node, DAV, "propstat"))
+        .filter(|propstat| {
+            propstat
+                .children()
+                .find(|part| is(*part, DAV, "status"))
+                .and_then(text)
+                .and_then(|line| status(&line))
+                .is_some_and(|code| !(200..300).contains(&code))
+        })
+        .flat_map(|propstat| {
+            propstat
+                .children()
+                .filter(|part| is(*part, DAV, "prop"))
+                .flat_map(|prop| prop.children().filter(Node::is_element))
+                .map(|property| property.tag_name().name().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 fn response(node: Node) -> Vec<DavResponse> {
     let mut base = DavResponse::default();
     let hrefs: Vec<String> = node

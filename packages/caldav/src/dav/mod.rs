@@ -12,11 +12,11 @@ mod multistatus;
 mod tests;
 
 pub use crate::dav::body::{
-    calendars, etags, home, mkcalendar, multiget, principal, sync_collection,
+    calendars, etags, home, mkcalendar, multiget, principal, proppatch, sync_collection,
 };
 pub use crate::dav::href::{canonical, collection, join, resource};
 pub use crate::dav::multistatus::{
-    Collection, DavResponse, Multistatus, condition, is_token_invalid, parse,
+    Collection, DavResponse, Multistatus, condition, is_token_invalid, parse, refused,
 };
 
 pub(crate) const DAV: &str = "DAV:";

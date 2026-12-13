@@ -40,6 +40,7 @@ Membership:
 - `settings.homeAccount`, `settings.defaultAccount` and `project.account` name accounts of this device, so they never leave it: the engine strips them from what it pushes and keeps the local values when it stores what it pulls.
 - A CalDAV account maps each project to one task calendar. Its first projects come from the calendars picked when it is added; "Add task lists" in settings picks more later (each becomes a new project), and "Stop syncing" drops one: the project and its sub-projects stay on the device as local ones, and the calendar and its tasks stay on the server as they are (no outbox entries are left for them).
 - A project made in a CalDAV account, or moved into one, gets a new calendar (`MKCALENDAR`) in the account's calendar home set at the next sync, named after the project, in its colour, for `VTODO`s only; then its tasks go up. Sub-projects get calendars of their own (CalDAV has no nesting). When the server refuses the calendar, the project's tasks wait in the outbox and the account shows why. Moving a project out of a CalDAV account deletes its tasks there and drops the calendar from the account (the empty calendar stays on the server; moving the project back uses it again).
+- Renaming or recolouring a project of a CalDAV account renames or recolours its calendar (`PROPPATCH` of `displayname` and `calendar-color`) at the next sync. A calendar picked from the server keeps its colour until the project's colour is changed. When the server refuses a property (a shared or read-only calendar), the change stays on the device and the account says so once; a server error tries again at the next sync.
 - New projects, "Move to account" and the default account offer Taskies and CalDAV accounts; the home account only Taskies accounts. While end-to-end encryption is on for a Taskies account, CalDAV accounts are not offered and no task lists can be added ([e2ee.md](./e2ee.md#switching-rules)), so encrypted data never moves to a CalDAV server.
 - Membership is decided in `taskies-domain` (`sync::accounts`, `sync::move_project`), reached through `recordAccounts` and `moveToAccount` in `@taskies/wasm`.
 
@@ -207,7 +208,7 @@ Properties Taskies does not know (alarms, attendees, `X-` properties) are kept a
 
 Sync uses the collection's `sync-token` (RFC 6578 `sync-collection` REPORT) when the server offers it, and otherwise compares `getctag` and each resource's `getetag`. Pushes use `If-Match` with the stored ETag (or `If-None-Match: *` for new tasks); a `412` means the server copy changed, so the adapter fetches it and the later `LAST-MODIFIED` wins, as on the Taskies API.
 
-Browsers only reach a CalDAV server that answers CORS for the Taskies origin, allowing the methods `PROPFIND`, `REPORT`, `MKCALENDAR`, `GET`, `PUT` and `DELETE` and the headers `Authorization`, `Depth`, `Content-Type`, `If-Match` and `If-None-Match` (Nextcloud and Radicale need a reverse proxy rule; the settings page links to the instructions). The Tauri apps make the same requests natively, without CORS.
+Browsers only reach a CalDAV server that answers CORS for the Taskies origin, allowing the methods `PROPFIND`, `PROPPATCH`, `REPORT`, `MKCALENDAR`, `GET`, `PUT` and `DELETE` and the headers `Authorization`, `Depth`, `Content-Type`, `If-Match` and `If-None-Match` (Nextcloud and Radicale need a reverse proxy rule; the settings page links to the instructions). The Tauri apps make the same requests natively, without CORS.
 
 ### Mapping Choices
 
@@ -228,6 +229,7 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 | --- | --- | --- |
 | Discover | `PROPFIND` `Depth: 0` account URL, then principal; `Depth: 1` home set | `principalBody`, `homeBody`, `calendarsBody`, `parseMultistatus`, `principalHref`, `homeHref`, `taskCalendars`, `newSyncState` |
 | Make | `MKCALENDAR` at `calendarHref(home, projectId)` for a project of the account without a calendar; on `405` (the href exists), `PROPFIND` `Depth: 0` and use it when `taskCalendars` lists it | `mkcalendarBody` (display name, `calendar-color`, `supported-calendar-component-set` `VTODO`), `calendarHref`, `errorCondition` for the warning |
+| Rename | `PROPPATCH` calendar when the project's name or colour differs from the `name` and `color` the calendar was last synced with; a `207` answer is checked for refused properties | `proppatchBody` (only the changed properties), `refusedProperties` |
 | Check | `PROPFIND` `Depth: 0` calendar | `calendarsBody`, `isStale` (skip the pull when false) |
 | List | `REPORT` `sync-collection`, or `PROPFIND` `Depth: 1` without sync support | `syncBody`, `planSync`; `etagsBody`, `planListing`; on a 403 or 409 that `isTokenInvalid`, drop `syncToken` and report again |
 | Fetch | `REPORT` `calendar-multiget` for `pull.fetch`, in batches of 100 | `multigetBody`, `parseMultistatus`, `mergePull`: store `tasks` and `labels`, delete `deleted`, clear the outbox entries in `dropped`, keep `state`; repeat the list step while `pull.more` |
@@ -238,7 +240,7 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 
 ### Testing Against a Server
 
-`apps/web/src/sync/caldav.live.test.ts` drives the real adapter with real `fetch` against a CalDAV server: discovery, `MKCALENDAR` from a project, push and pull, edits by another client (unknown `X-` properties and `VALARM` survive), recurring completion (the `DUE` moves, never `STATUS:COMPLETED`), a `412` between pull and push, deletes both ways, the `sync-token` and the `getctag` paths, all-day, timed and `TZID` dues, categories and `RELATED-TO`. It is skipped unless the three variables are set, and each test makes and removes its own calendar, so use a throwaway account.
+`apps/web/src/sync/caldav.live.test.ts` drives the real adapter with real `fetch` against a CalDAV server: discovery, `MKCALENDAR` from a project, `PROPPATCH` when it is renamed and recoloured, push and pull, edits by another client (unknown `X-` properties and `VALARM` survive), recurring completion (the `DUE` moves, never `STATUS:COMPLETED`), a `412` between pull and push, deletes both ways, the `sync-token` and the `getctag` paths, all-day, timed and `TZID` dues, categories and `RELATED-TO`. It is skipped unless the three variables are set, and each test makes and removes its own calendar, so use a throwaway account.
 
 ```sh
 CALDAV_TEST_URL=https://dav.example.com/dav/ CALDAV_TEST_USER=me CALDAV_TEST_PASSWORD=app-password make test-caldav
@@ -248,4 +250,4 @@ CALDAV_TEST_URL=https://dav.example.com/dav/ CALDAV_TEST_USER=me CALDAV_TEST_PAS
 
 ## Not Yet
 
-EteSync, DecSync, WebDAV, and DAVx⁵ are later steps. For CalDAV: renaming or recolouring a project does not change its calendar (`PROPPATCH`), and deleting a project leaves its emptied calendar on the server. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.
+EteSync, DecSync, WebDAV, and DAVx⁵ are later steps. For CalDAV: renaming or recolouring a calendar in another client does not change its project, and deleting a project leaves its emptied calendar on the server. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.

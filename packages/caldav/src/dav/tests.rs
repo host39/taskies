@@ -2,7 +2,7 @@ use roxmltree::Document;
 
 use crate::dav::{
     calendars, canonical, collection, condition, etags, home, is_token_invalid, join, mkcalendar,
-    multiget, parse, principal, resource, sync_collection,
+    multiget, parse, principal, proppatch, refused, resource, sync_collection,
 };
 
 const PRINCIPAL: &str = r#"<?xml version="1.0"?>
@@ -302,6 +302,70 @@ fn makes_task_calendars() {
             "{color:?}"
         );
     }
+}
+
+#[test]
+fn renames_and_recolors_calendars() {
+    let body = proppatch(Some("  Home & <Garden> "), Some("#4073ff"));
+    let document = Document::parse(&body).expect("xml");
+    let root = document.root_element();
+    assert_eq!(root.tag_name().name(), "propertyupdate");
+    assert_eq!(root.tag_name().namespace(), Some("DAV:"));
+    let text = |name: &str| {
+        document
+            .descendants()
+            .find(|node| node.tag_name().name() == name)
+            .and_then(|node| node.text())
+            .map(str::to_owned)
+    };
+    assert_eq!(text("displayname").as_deref(), Some("Home & <Garden>"));
+    assert_eq!(text("calendar-color").as_deref(), Some("#4073FFFF"));
+    assert_eq!(
+        document
+            .descendants()
+            .find(|node| node.tag_name().name() == "calendar-color")
+            .and_then(|node| node.tag_name().namespace()),
+        Some("http://apple.com/ns/ical/")
+    );
+    // Each property only when given, and a color only when it is `#RRGGBB`.
+    let renamed = proppatch(Some("Work"), None);
+    assert!(renamed.contains("<d:displayname>Work</d:displayname>"));
+    assert!(!renamed.contains("calendar-color"));
+    let recolored = proppatch(None, Some("#db4035"));
+    assert!(!recolored.contains("displayname"));
+    assert!(recolored.contains("#DB4035FF"));
+    assert!(!proppatch(None, Some("red")).contains("calendar-color"));
+}
+
+#[test]
+fn reads_refused_properties() {
+    let applied = r#"<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:" xmlns:x1="http://apple.com/ns/ical/">
+  <d:response>
+    <d:href>/cal/alex/p1/</d:href>
+    <d:propstat>
+      <d:prop><d:displayname/><x1:calendar-color/></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+</d:multistatus>"#;
+    assert!(refused(applied).is_empty());
+    let partial = r#"<?xml version="1.0"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/cal/alex/p1/</D:href>
+    <D:propstat>
+      <D:prop><D:displayname/></D:prop>
+      <D:status>HTTP/1.1 424 Failed Dependency</D:status>
+    </D:propstat>
+    <D:propstat>
+      <D:prop><calendar-color xmlns="http://apple.com/ns/ical/"/></D:prop>
+      <D:status>HTTP/1.1 403 Forbidden</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+    assert_eq!(refused(partial), vec!["displayname", "calendar-color"]);
+    assert!(refused("not xml").is_empty());
 }
 
 #[test]
