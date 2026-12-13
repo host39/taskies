@@ -8,6 +8,7 @@ members = [
   "packages/wasm/caldav",
   "packages/wasm/crypto",
   "packages/wasm/webdav",
+  "packages/wasm/etesync",
   "packages/wasm/tools",
 ]
 # The Tauri apps and `packages/native` are their own workspace (`packages/native/README.md`).

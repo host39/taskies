@@ -397,7 +397,9 @@ export class Sync {
         accounts: { put: [next] },
         outbox: { delete: done },
         meta: { put: output.meta },
+        ...(output.secret ? { secrets: { put: [{ id: account.id, secret: output.secret }] } } : {}),
       });
+      if (output.secret) this.secrets.set(account.id, output.secret);
       for (const id of done) this.outbox.delete(id);
       for (const row of output.meta) this.meta.set(row.id, row.seq);
       if (output.vault !== undefined) this.remember(account.id, output.vault);
@@ -716,14 +718,17 @@ export class Sync {
   }
 
   /**
-   * The accounts a project may go to: Taskies accounts, and CalDAV and WebDAV accounts unless a
+   * The accounts a project may go to: Taskies and EteSync accounts, and CalDAV and WebDAV accounts unless a
    * Taskies account encrypts (`docs/e2ee.md`, "Switching Rules": E2EE and plaintext backends are
    * either-or).
    */
   projectAccounts(): Account[] {
     const blocked = this.encrypting() !== undefined;
     return this.state.accounts.filter(
-      (account) => account.kind === "taskies" || (PLAIN.has(account.kind) && !blocked)
+      (account) =>
+        account.kind === "taskies" ||
+        account.kind === "etesync" ||
+        (PLAIN.has(account.kind) && !blocked)
     );
   }
 
@@ -822,6 +827,7 @@ export class Sync {
    * those servers would hold the data in plain text), or `undefined`.
    */
   plainBlocked(kind: AccountKind): string | undefined {
+    if (!PLAIN.has(kind)) return undefined;
     const encrypting = this.encrypting();
     if (!encrypting) return undefined;
     const why =

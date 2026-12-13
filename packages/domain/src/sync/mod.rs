@@ -284,7 +284,10 @@ impl NewAccount {
     pub fn create(self, id: String, now: Timestamp) -> Result<Account, DomainError> {
         let url = clean_url(&self.url)?;
         let username = self.username.unwrap_or_default().trim().to_owned();
-        let basic = matches!(self.kind, AccountKind::Caldav | AccountKind::Webdav);
+        let basic = matches!(
+            self.kind,
+            AccountKind::Caldav | AccountKind::Webdav | AccountKind::Etesync
+        );
         if basic && username.is_empty() {
             return Err(DomainError::invalid("username", "must not be empty"));
         }

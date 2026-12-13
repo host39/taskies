@@ -1,0 +1,204 @@
+// Opt-in tests of the EteSync adapter against a real Etebase server (`docs/sync.md`, "EteSync").
+// They run only when ETESYNC_TEST_URL is set (`make test-etesync`; CI runs the
+// `etesync/test-server` image). Each test signs up a user of its own, so a server can be reused.
+
+import { beforeAll, describe, expect, test } from "@rstest/core";
+import {
+  type Account,
+  createInbox,
+  createProject,
+  createTask,
+  type Project,
+  type Task,
+} from "@taskies/wasm";
+import { mainKey, newSalt, readLogin, signupBody } from "@taskies/wasm/etesync";
+import { emptySnapshot, type Kind, type Snapshot, syncKey } from "@web/store/types";
+import { connect, EtesyncAdapter, readState } from "@web/sync/etesync";
+import type { Outgoing, RunOutput } from "@web/sync/types";
+import { loadTestCaldav, loadTestDomain, loadTestEtesync } from "@web/testing/domain";
+
+const URL_ = (process.env.ETESYNC_TEST_URL ?? "").replace(/\/+$/, "");
+const live = Boolean(URL_);
+const PASSWORD = "a long test password";
+
+let clock = Date.UTC(2026, 11, 13, 9, 0);
+const tick = () => {
+  clock += 60_000;
+  return clock;
+};
+
+/** Signs up a new user the way EteSync's own apps do. */
+async function signup(): Promise<string> {
+  const username = `taskies${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+  const salt = newSalt();
+  const key = mainKey(salt, PASSWORD);
+  const response = await fetch(`${URL_}/api/v1/authentication/signup/`, {
+    method: "POST",
+    headers: { "content-type": "application/msgpack", accept: "application/msgpack" },
+    body: signupBody(key, username, `${username}@example.com`, salt) as BodyInit,
+  });
+  expect(response.status).toBe(201);
+  readLogin(key, new Uint8Array(await response.arrayBuffer()));
+  return username;
+}
+
+/** One device: an adapter, its account state and secret, and its records. */
+class Device {
+  state: unknown = null;
+  readonly adapter = new EtesyncAdapter();
+  snapshot: Snapshot = { ...emptySnapshot(), projects: [createInbox("inbox", 1)] };
+
+  constructor(
+    readonly username: string,
+    public secret: string
+  ) {}
+
+  account(): Account {
+    return {
+      id: "live",
+      kind: "etesync",
+      name: "Live",
+      url: URL_,
+      username: this.username,
+      state: this.state,
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+  }
+
+  async sync(changes: [Kind, string, unknown][] = []): Promise<RunOutput> {
+    const outgoing: Outgoing[] = changes.map(([kind, id, data]) => ({
+      entry: { id: syncKey("live", kind, id), account: "live", kind, record: id, version: 1 },
+      data: data as Outgoing["data"],
+    }));
+    for (const [kind, id, data] of changes) this.store(kind, id, data);
+    const output = await this.adapter.run({
+      account: this.account(),
+      secret: this.secret,
+      changes: outgoing,
+      meta: new Map(),
+      snapshot: this.snapshot,
+      now: tick(),
+    });
+    this.state = output.state;
+    if (output.secret) this.secret = output.secret;
+    for (const [kind, rows] of Object.entries(output.remote)) {
+      for (const id of rows?.delete ?? []) this.store(kind as Kind, id, null);
+      for (const row of (rows?.put ?? []) as { id: string }[]) {
+        const stored = kind === "projects" ? { ...row, account: "live" } : row;
+        this.store(kind as Kind, row.id, stored);
+      }
+    }
+    expect(output.warnings).toEqual([]);
+    expect(output.done.length).toBe(outgoing.length);
+    return output;
+  }
+
+  private store(kind: Kind, id: string, data: unknown): void {
+    const table = (this.snapshot[kind] as { id: string }[]).filter((row) => row.id !== id);
+    (this.snapshot[kind] as unknown[]) = data ? [...table, data] : table;
+  }
+
+  project(name: string): Project | undefined {
+    return this.snapshot.projects.find((row) => row.name === name);
+  }
+}
+
+const project = (name: string): Project => ({
+  ...createProject({ name, order: 1 }, crypto.randomUUID(), tick()),
+  account: "live",
+});
+
+const task = (projectId: string, id: string, title: string): Task =>
+  createTask({ projectId, title, notes: "", due: null, order: 1 }, id, tick());
+
+(live ? describe : describe.skip)("EteSync against a real server", () => {
+  beforeAll(async () => {
+    await loadTestDomain();
+    await loadTestCaldav();
+    await loadTestEtesync();
+  });
+
+  test("signs in with the password and opens the same account key", async () => {
+    const username = await signup();
+    const first = await connect(URL_, username, PASSWORD);
+    const second = await connect(URL_, username, PASSWORD);
+    expect(second.accountKey).toBe(first.accountKey);
+    expect(second.token).not.toBe("");
+    await expect(connect(URL_, username, "a wrong password")).rejects.toThrow();
+  });
+
+  test("two devices share task lists and tasks", async () => {
+    const username = await signup();
+    const one = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    const two = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    const garden = project("Garden");
+    await one.sync([
+      ["projects", garden.id, garden],
+      ["tasks", "t1", task(garden.id, "t1", "Prune roses")],
+    ]);
+    expect(readState(one.state).lists.map((list) => list.name)).toEqual(["Garden"]);
+
+    await two.sync();
+    const there = two.project("Garden");
+    expect(there).toBeDefined();
+    expect(two.snapshot.tasks.map((row) => [row.title, row.projectId])).toEqual([
+      ["Prune roses", there?.id],
+    ]);
+
+    const edited = { ...two.snapshot.tasks[0], title: "Prune all roses", updatedAt: tick() };
+    await two.sync([["tasks", "t1", edited]]);
+    await one.sync();
+    expect(one.snapshot.tasks.map((row) => row.title)).toEqual(["Prune all roses"]);
+
+    await one.sync([["tasks", "t1", null]]);
+    await two.sync();
+    expect(two.snapshot.tasks).toEqual([]);
+  });
+
+  test("renaming a project renames its list on the other device", async () => {
+    const username = await signup();
+    const one = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    const two = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    const errands = project("Errands");
+    await one.sync([["projects", errands.id, errands]]);
+    await two.sync();
+    expect(two.project("Errands")).toBeDefined();
+    const renamed = { ...errands, name: "Shopping", updatedAt: tick() };
+    await one.sync([["projects", errands.id, renamed]]);
+    await two.sync();
+    expect(two.project("Shopping")).toBeDefined();
+    expect(two.project("Errands")).toBeUndefined();
+  });
+
+  test("the later edit wins when both devices change a task", async () => {
+    const username = await signup();
+    const one = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    const two = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    const garden = project("Garden");
+    await one.sync([
+      ["projects", garden.id, garden],
+      ["tasks", "t1", task(garden.id, "t1", "Mow")],
+    ]);
+    await two.sync();
+    const late = { ...two.snapshot.tasks[0], title: "Mow late", updatedAt: tick() };
+    await two.sync([["tasks", "t1", late]]);
+    // One's edit is older: the upload meets the newer revision and takes it instead.
+    const early = { ...one.snapshot.tasks[0], title: "Mow early", updatedAt: late.updatedAt - 1 };
+    one.snapshot.tasks = [one.snapshot.tasks[0]];
+    const output = await one.sync([["tasks", "t1", early]]);
+    expect(output.remote.tasks?.put?.map((row) => row.title)).toEqual(["Mow late"]);
+    await two.sync();
+    expect(two.snapshot.tasks.map((row) => row.title)).toEqual(["Mow late"]);
+  });
+
+  test("an expired session signs in again with the stored main key", async () => {
+    const username = await signup();
+    const session = await connect(URL_, username, PASSWORD);
+    const one = new Device(username, JSON.stringify({ ...session, token: "expired" }));
+    const output = await one.sync();
+    expect(output.secret).toBeDefined();
+    expect(JSON.parse(output.secret ?? "{}").accountKey).toBe(session.accountKey);
+  });
+});

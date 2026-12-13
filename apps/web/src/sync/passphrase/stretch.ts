@@ -76,3 +76,8 @@ export async function changeVault(
   if (!edit.passphrase) return changeHere(header, keys, edit, seen);
   return ask({ type: "change", header, keys, edit, seen });
 }
+
+/** The main key of an EteSync account from its salt and password, worked out in a worker. */
+export function etesyncKey(salt: string, password: string): Promise<string> {
+  return ask({ type: "etesync", salt, password });
+}

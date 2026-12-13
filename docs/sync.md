@@ -1,6 +1,6 @@
 # Sync
 
-Taskies works offline first: the device's store (IndexedDB on the web, SQLite in the apps later) is the source of truth, and sync backends exchange changes with it (issue #4). This page is the contract between the web client, the Taskies API (issue #5) and the CalDAV and WebDAV adapters. Change it here first, then in code.
+Taskies works offline first: the device's store (IndexedDB on the web, SQLite in the apps later) is the source of truth, and sync backends exchange changes with it (issue #4). This page is the contract between the web client, the Taskies API (issue #5) and the CalDAV, WebDAV and EteSync adapters. Change it here first, then in code.
 
 ## The Client Holds the Data
 
@@ -20,15 +20,15 @@ A sync backend the user connects is an **account** (an "instance" in #4). Any nu
 | Field | Meaning |
 | --- | --- |
 | `id` | Random id, made on the device |
-| `kind` | `taskies` (Taskies API), `caldav` or `webdav`; more kinds later (EteSync, DecSync) |
+| `kind` | `taskies` (Taskies API), `caldav`, `webdav` or `etesync`; more kinds later (DecSync) |
 | `name` | What the sidebar shows, for example "Work Nextcloud"; renamed from Settings, Accounts or the menu of the account's sidebar heading, without changing anything on the server |
-| `url` | Server base URL (`https://tasks.example.com` for Taskies, the CalDAV principal or home set URL for CalDAV, the folder for WebDAV) |
-| `username` | CalDAV or WebDAV user name; empty for Taskies |
-| `state` | Sync state owned by the adapter: `{ cursor }` for Taskies, `{ calendars: [{ projectId, name, state }] }` for CalDAV, `{ ready, items }` for WebDAV |
+| `url` | Server base URL (`https://tasks.example.com` for Taskies, the CalDAV principal or home set URL for CalDAV, the folder for WebDAV, the Etebase server for EteSync) |
+| `username` | CalDAV, WebDAV or EteSync user name; empty for Taskies |
+| `state` | Sync state owned by the adapter: `{ cursor }` for Taskies, `{ calendars: [{ projectId, name, state }] }` for CalDAV, `{ ready, items }` for WebDAV, `{ stoken, lists: [{ projectId, uid, etag, key, name, color, state }] }` for EteSync |
 | `order` | Position in the sidebar and settings |
 | `createdAt`, `updatedAt` | Timestamps in milliseconds |
 
-Credentials (a Taskies session token, a CalDAV or WebDAV password or app password) are kept apart from the account, in the device's secret store: a `secrets` store kind keyed by account id in the web app (IndexedDB; the browser has no keychain, so the settings page says so), the same `secrets` kind in the Tauri apps' SQLite file, in a folder only the person's account can read (the system keychain is planned). Accounts and secrets never leave the device: they are not synced and backups leave them out.
+Credentials (a Taskies session token, a CalDAV or WebDAV password or app password, an EteSync session) are kept apart from the account, in the device's secret store: a `secrets` store kind keyed by account id in the web app (IndexedDB; the browser has no keychain, so the settings page says so), the same `secrets` kind in the Tauri apps' SQLite file, in a folder only the person's account can read (the system keychain is planned). Accounts and secrets never leave the device: they are not synced and backups leave them out.
 
 Membership:
 
@@ -41,7 +41,8 @@ Membership:
 - A CalDAV account maps each project to one task calendar. Its first projects come from the calendars picked when it is added; "Add task lists" in settings picks more later (each becomes a new project), and "Stop syncing" drops one: the project and its sub-projects stay on the device as local ones, and the calendar and its tasks stay on the server as they are (no outbox entries are left for them).
 - A project made in a CalDAV account, or moved into one, gets a new calendar (`MKCALENDAR`) in the account's calendar home set at the next sync, named after the project, in its colour, for `VTODO`s only; then its tasks go up. Sub-projects get calendars of their own (CalDAV has no nesting). When the server refuses the calendar, the project's tasks wait in the outbox and the account shows why. Moving a project out of a CalDAV account deletes its tasks there and drops the calendar from the account (the empty calendar stays on the server; moving the project back uses it again).
 - Renaming or recolouring a project of a CalDAV account renames or recolours its calendar (`PROPPATCH` of `displayname` and `calendar-color`) at the next sync. A calendar picked from the server keeps its colour until the project's colour is changed. When the server refuses a property (a shared or read-only calendar), the change stays on the device and the account says so once; a server error tries again at the next sync.
-- New projects, "Move to account" and the default account offer Taskies, CalDAV and WebDAV accounts; the home account Taskies and WebDAV accounts. While end-to-end encryption is on for a Taskies account, CalDAV and WebDAV accounts are not offered or added and no task lists can be added ([e2ee.md](./e2ee.md#switching-rules)), so encrypted data never moves to a server that keeps it in plain text.
+- An EteSync account syncs every task list of the user: each list is a project of the account, a new list on the server becomes a new project at the next sync, and a project made in or moved into the account gets a new list. Renames go both ways. A list deleted on the server, or one the user lost access to, leaves the device with its tasks.
+- New projects, "Move to account" and the default account offer Taskies, CalDAV, WebDAV and EteSync accounts; the home account Taskies and WebDAV accounts. While end-to-end encryption is on for a Taskies account, CalDAV and WebDAV accounts are not offered or added and no task lists can be added ([e2ee.md](./e2ee.md#switching-rules)), so encrypted data never moves to a server that keeps it in plain text. EteSync encrypts on its own and is always offered.
 - Membership is decided in `taskies-domain` (`sync::accounts`, `sync::move_project`), reached through `recordAccounts` and `moveToAccount` in `@taskies/wasm`.
 
 ## Client Engine
@@ -174,7 +175,7 @@ The rules (`taskies-domain`, `attachment`) clean names and types, cap the size a
 
 On the device the bytes live in a `blobs` store keyed by attachment id, outside the record kinds: they are not in snapshots, the outbox or undo. Deleting an attachment (or its task) keeps the bytes until the next start, so undo brings the file back; `Workspace.open` drops blobs without a record.
 
-With a Taskies account the engine uploads a file after its record synced (no outbox entry left) and marks it in the device `meta` store as `account|blobs|id`, so each file goes up once per account. A file not on the device (attached on another one) is downloaded when the task panel shows it or the user saves it. Refused uploads (too large, quota) show as a warning on the account; sign-outs and lost connections fail the run as usual. A WebDAV account keeps the files in its folder ([WebDAV](#webdav)). CalDAV has no attachments: a CalDAV account's attachment records and files stay on the device, and the task panel says so. With end-to-end encryption the bytes are encrypted on the device before the upload, and the server checks only their size ([e2ee.md](./e2ee.md#attachments)).
+With a Taskies account the engine uploads a file after its record synced (no outbox entry left) and marks it in the device `meta` store as `account|blobs|id`, so each file goes up once per account. A file not on the device (attached on another one) is downloaded when the task panel shows it or the user saves it. Refused uploads (too large, quota) show as a warning on the account; sign-outs and lost connections fail the run as usual. A WebDAV account keeps the files in its folder ([WebDAV](#webdav)). CalDAV and EteSync accounts do not sync attachments: a CalDAV account's attachment records and files stay on the device, and the task panel says so. With end-to-end encryption the bytes are encrypted on the device before the upload, and the server checks only their size ([e2ee.md](./e2ee.md#attachments)).
 
 Routes, behind the rsauth guard and scoped to the caller:
 
@@ -292,6 +293,35 @@ Rules:
 WEBDAV_TEST_URL=http://127.0.0.1:5234/tester/taskies-live WEBDAV_TEST_USER=tester WEBDAV_TEST_PASSWORD=tester-pass make test-webdav
 ```
 
+## EteSync
+
+An EteSync account signs in to an Etebase server (EteSync 2.0: the hosted service or a self-hosted [Etebase server](https://github.com/etesync/server)). Everything on it is end-to-end encrypted by the protocol itself: the server stores only ciphertext, so it works beside Taskies end-to-end encryption. Each task list (a collection of type `etebase.vtodo`, the kind EteSync's own apps and its DAV bridge use) is a project, and each task an item holding a `VTODO`, so tasks made in the EteSync apps show up in Taskies and back.
+
+The protocol is ported to pure Rust in `packages/etesync` (crate `taskies-etesync`) on RustCrypto, with no libsodium: Argon2id for the main key, BLAKE2b key derivation and MACs, XChaCha20-Poly1305, Ed25519 to sign the login challenge, MessagePack bodies. Its tests check the known answers of etebase-rs. The web app loads it as `@taskies/wasm/etesync`, a module of its own, and the adapter (`apps/web/src/sync/etesync.ts`) does the HTTP. The `VTODO` mapping, merge, push and conflict rules are CalDAV's (`@taskies/wasm/caldav`): an item's uid stands for the href and its revision for the ETag.
+
+| Step | Request | Functions |
+| --- | --- | --- |
+| Sign in | `POST authentication/login_challenge/`, then `login/` with the challenge signed by the key pair of the main key. A user the server knows but has not set up (`user_not_init`) is set up with `signup/`, as EteSync's apps do | `challengeBody`, `mainKey` (in the passphrase worker), `loginBody`, `readLogin`, `signupBody` |
+| Lists | `POST collection/list_multi/?stoken=` for `etebase.vtodo`, page by page | `listBody`, `readLists` |
+| New list | `POST collection/` for a project without one | `createList` |
+| Rename | `POST collection/<uid>/item/transaction/` with the list's own item | `updateList` |
+| Pull | `GET collection/<uid>/item/?stoken=`, page by page | `readItems`, then CalDAV's `mergePull` |
+| Push | `POST collection/<uid>/item/transaction/`, one item each, with the revision it replaces; a new task gets a random item uid | `itemBody`, CalDAV's `planPush` and `confirmPush` |
+| Conflict | On `409`, `GET collection/<uid>/item/<item>/` | `readItem`, CalDAV's `resolveConflict` |
+
+Rules:
+
+- **Secrets.** The password is stretched with Argon2id (256 MiB) in a worker and never stored. The secret store keeps the session: the token, the main key and the account key. When the token expires, the next run signs in again with the main key, without the password; a changed password asks for it again.
+- **Not synced.** Sections, time entries and attachments stay on the device, as with CalDAV; labels travel as `CATEGORIES`. A list another user shared read-only syncs down; changes to its tasks stay on the device with a warning.
+- **CORS.** Etebase servers answer CORS for any origin, so the browser reaches them directly.
+
+`apps/web/src/sync/etesync.live.test.ts` signs up users on a real server and syncs two devices through it: sign-in, lists, an edit, a deletion, a rename, a conflict and a renewed session. It is skipped unless `ETESYNC_TEST_URL` is set; CI runs it against the `etesync/test-server` image, which allows signup.
+
+```sh
+docker run -d -p 3735:3735 etesync/test-server:0.15.0
+ETESYNC_TEST_URL=http://localhost:3735 make test-etesync
+```
+
 ## Not Yet
 
-EteSync, DecSync, and DAVx⁵ are later steps. For WebDAV: end-to-end encryption of the folder, and fewer requests on servers whose folder ETags follow their contents (Nextcloud). For CalDAV: renaming or recolouring a calendar in another client does not change its project, and deleting a project leaves its emptied calendar on the server. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.
+DecSync and DAVx⁵ are later steps. For EteSync: sections, attachments and time entries (no form in a `VTODO`), and list colours read from the server. For WebDAV: end-to-end encryption of the folder, and fewer requests on servers whose folder ETags follow their contents (Nextcloud). For CalDAV: renaming or recolouring a calendar in another client does not change its project, and deleting a project leaves its emptied calendar on the server. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.

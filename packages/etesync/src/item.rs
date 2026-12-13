@@ -42,7 +42,11 @@ pub(crate) fn keys(parent: &Keys, item: &wire::Item) -> Result<Keys, EtesyncErro
 
 /// The MAC a revision's metadata is sealed with: the deleted flag, the item's uid, and the hash
 /// of the chunk uids.
-fn revision_hash(keys: &Keys, uid: &str, revision: &Revision) -> Result<[u8; 32], EtesyncError> {
+pub(crate) fn revision_hash(
+    keys: &Keys,
+    uid: &str,
+    revision: &Revision,
+) -> Result<[u8; 32], EtesyncError> {
     let mut hasher = keys.hasher();
     hasher.update(&[u8::from(revision.deleted)]);
     hasher.update_with_length(uid.as_bytes());

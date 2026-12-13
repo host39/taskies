@@ -49,7 +49,7 @@ pub fn kdf(key: &[u8; KEY_SIZE], id: u64, context: &[u8; 8]) -> [u8; KEY_SIZE] {
 pub fn hash(message: &[u8], key: Option<&[u8]>) -> Result<[u8; 32], EtesyncError> {
     match key {
         Some(key) => {
-            let mut mac = <Blake2bMac<U32> as Mac>::new_from_slice(key)
+            let mut mac = <Blake2bMac<U32> as KeyInit>::new_from_slice(key)
                 .map_err(|_| EtesyncError::crypto("a hash key must be 1 to 64 bytes"))?;
             Mac::update(&mut mac, message);
             Ok(mac.finalize().into_bytes().into())
@@ -61,23 +61,24 @@ pub fn hash(message: &[u8], key: Option<&[u8]>) -> Result<[u8; 32], EtesyncError
 /// A running keyed or unkeyed BLAKE2b hash (`CryptoMac`).
 pub enum Hasher {
     Keyed(Box<Blake2bMac<U32>>),
-    Plain(Blake2b<U32>),
+    Plain(Box<Blake2b<U32>>),
 }
 
 impl Hasher {
     pub fn new(key: Option<&[u8; KEY_SIZE]>) -> Self {
         match key {
             Some(key) => Self::Keyed(Box::new(
-                <Blake2bMac<U32> as Mac>::new_from_slice(key).expect("a 32-byte key fits BLAKE2b"),
+                <Blake2bMac<U32> as KeyInit>::new_from_slice(key)
+                    .expect("a 32-byte key fits BLAKE2b"),
             )),
-            None => Self::Plain(Blake2b::<U32>::new()),
+            None => Self::Plain(Box::new(Blake2b::<U32>::new())),
         }
     }
 
     pub fn update(&mut self, data: &[u8]) {
         match self {
             Self::Keyed(mac) => Mac::update(mac.as_mut(), data),
-            Self::Plain(hash) => Update::update(hash, data),
+            Self::Plain(hash) => Update::update(hash.as_mut(), data),
         }
     }
 

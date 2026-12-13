@@ -104,8 +104,6 @@ pub struct CollectionOut {
     pub collection_type: Option<ByteBuf>,
     pub collection_key: ByteBuf,
     pub access_level: u32,
-    #[serde(default)]
-    pub stoken: Option<String>,
     pub item: Item,
 }
 

@@ -18,6 +18,7 @@ import {
 } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import { signOut, wipe } from "@web/sync/auth";
+import { connect as connectEtesync } from "@web/sync/etesync";
 import { STATUS_LABEL, useProjectAccounts, useSync, useSyncState } from "@web/sync/hooks";
 import { autoUnlock } from "@web/sync/signin";
 import type { AccountStatus } from "@web/sync/types";
@@ -39,11 +40,12 @@ const KIND_LABEL: Record<AccountKind, string> = {
   taskies: "Taskies",
   caldav: "CalDAV",
   webdav: "WebDAV",
+  etesync: "EteSync",
 };
 
 /**
  * Settings, "Accounts" (`docs/sync.md`): the sync accounts with their status, "Sync now",
- * sign-in, sign-out and removal, two-step sign-in of Taskies accounts; adding Taskies, CalDAV and WebDAV accounts; and which account new
+ * sign-in, sign-out and removal, two-step sign-in of Taskies accounts; adding Taskies, CalDAV, WebDAV and EteSync accounts; and which account new
  * projects and the shared data (labels, filters, settings) go to.
  */
 export function AccountsSettings() {
@@ -114,6 +116,13 @@ export function AccountsSettings() {
                 title="Add WebDAV folder"
                 summary="Nextcloud Files, ownCloud, any WebDAV server"
                 onClick={() => setAdding("webdav")}
+              />
+              <PrefButton
+                icon={<LuPlus aria-hidden size={24} />}
+                tone="accent"
+                title="Add EteSync account"
+                summary="End-to-end encrypted task lists"
+                onClick={() => setAdding("etesync")}
               />
             </>
           )}
@@ -224,8 +233,15 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
               <PasswordForm
                 onCancel={() => setMode(null)}
                 onSave={async (password) => {
+                  // EteSync keeps a session made from the password, never the password.
+                  const secret =
+                    account.kind === "etesync"
+                      ? JSON.stringify(
+                          await connectEtesync(account.url, account.username, password)
+                        )
+                      : password;
                   setMode(null);
-                  await sync?.setSecret(account.id, password);
+                  await sync?.setSecret(account.id, secret);
                 }}
               />
             )}

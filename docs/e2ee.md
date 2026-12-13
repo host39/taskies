@@ -4,7 +4,7 @@ Optional end-to-end encryption (E2EE) for Taskies API accounts (issue #5, roadma
 
 ## Scope
 
-- E2EE is per **Taskies account** and only for Taskies accounts. CalDAV servers and their other clients (DAVx⁵, Thunderbird, Apple Reminders) cannot decrypt the data, and a WebDAV folder keeps records as plain JSON, so E2EE and CalDAV or WebDAV never run on the same device at the same time (see [Switching Rules](#switching-rules)).
+- E2EE is per **Taskies account** and only for Taskies accounts. CalDAV servers and their other clients (DAVx⁵, Thunderbird, Apple Reminders) cannot decrypt the data, and a WebDAV folder keeps records as plain JSON, so E2EE and CalDAV or WebDAV never run on the same device at the same time (see [Switching Rules](#switching-rules)). EteSync accounts encrypt on their own and are not affected.
 - Data on the device stays plaintext: search, filters, the calendar, boards and reminders work as before. Protecting the device (disk encryption, screen lock) is the operating system's job.
 - Backups are local exports and stay plaintext unless the user sets a backup password, which encrypts the whole archive with age ([backup.md](./backup.md)). E2EE does not change backups.
 - The server never needs to read a record to answer a request: the client holds all of an account's data and runs search, filters and paging on it ([sync.md](./sync.md#the-client-holds-the-data)), so an encrypted account uses the same endpoints and the same client code path as a plaintext one.

@@ -1,4 +1,4 @@
-.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-db test-bruno test-caldav test-webdav native native-check dev-native native-window android lint format type-check boundaries check ci build clean
+.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-db test-bruno test-caldav test-webdav test-etesync native native-check dev-native native-window android lint format type-check boundaries check ci build clean
 
 .DEFAULT_GOAL := help
 
@@ -29,6 +29,7 @@ help:
 	@echo "  test-bruno     Bruno API tests (starts the API if needed)"
 	@echo "  test-caldav    Live CalDAV tests against a server (CALDAV_TEST_URL, _USER, _PASSWORD)"
 	@echo "  test-webdav    Live WebDAV tests against a server (WEBDAV_TEST_URL, _USER, _PASSWORD)"
+	@echo "  test-etesync   Live EteSync tests against an Etebase server with open signup (ETESYNC_TEST_URL)"
 	@echo "  native         Build the Linux desktop app (.deb, AppImage) into packages/native/target"
 	@echo "  native-check   rustfmt, clippy, and tests of the Tauri apps (needs WebKitGTK, apps/dap/README.md)"
 	@echo "  android        Build the Android debug APK (needs the Android SDK and NDK, apps/apk/README.md)"
@@ -92,6 +93,7 @@ contracts:
 	TS_RS_EXPORT_DIR=$(CURDIR)/$(DOMAIN_TS) cargo test -q -p taskies-backup --features ts export_bindings
 	TS_RS_EXPORT_DIR=$(CURDIR)/$(DOMAIN_TS) cargo test -q -p taskies-caldav --features ts export_bindings
 	TS_RS_EXPORT_DIR=$(CURDIR)/$(DOMAIN_TS) cargo test -q -p taskies-webdav --features ts export_bindings
+	TS_RS_EXPORT_DIR=$(CURDIR)/$(DOMAIN_TS) cargo test -q -p taskies-etesync --features ts export_bindings
 	TS_RS_EXPORT_DIR=$(CURDIR)/$(DOMAIN_TS) cargo test -q -p taskies-crypto --features ts export_bindings
 
 wasm:
@@ -142,6 +144,10 @@ test-caldav: wasm
 test-webdav: wasm
 	@test -n "$$WEBDAV_TEST_URL" -a -n "$$WEBDAV_TEST_USER" -a -n "$$WEBDAV_TEST_PASSWORD" || { echo "Set WEBDAV_TEST_URL, WEBDAV_TEST_USER and WEBDAV_TEST_PASSWORD (see docs/sync.md, WebDAV)"; exit 1; }
 	pnpm --filter @taskies/web exec rstest run src/sync/webdav.live.test.ts
+
+test-etesync: wasm
+	@test -n "$$ETESYNC_TEST_URL" || { echo "Set ETESYNC_TEST_URL to an Etebase server with open signup, such as docker run -p 3735:3735 etesync/test-server (see docs/sync.md, EteSync)"; exit 1; }
+	pnpm --filter @taskies/web exec rstest run src/sync/etesync.live.test.ts
 
 lint:
 	cargo fmt --all --check

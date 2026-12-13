@@ -4,6 +4,7 @@ import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { message, useUi } from "@web/components/Shell/ui";
 import { wipe } from "@web/sync/auth";
 import { CORS_HELP, calendarProjects, discover, startState } from "@web/sync/caldav";
+import { connect as connectEtesync, ETESYNC_HELP } from "@web/sync/etesync";
 import { useSync } from "@web/sync/hooks";
 import { autoUnlock } from "@web/sync/signin";
 import { SyncError } from "@web/sync/types";
@@ -17,18 +18,51 @@ const TITLE: Record<AccountKind, string> = {
   taskies: "Add a Taskies server",
   caldav: "Add a CalDAV account",
   webdav: "Add a WebDAV folder",
+  etesync: "Add an EteSync account",
 };
 
 const ADDRESS: Record<AccountKind, string> = {
   taskies: "Server address",
   caldav: "CalDAV address",
   webdav: "Folder address",
+  etesync: "Server address",
 };
 
 const PLACEHOLDER: Record<AccountKind, string> = {
   taskies: "https://tasks.example.com",
   caldav: "https://cloud.example.com/remote.php/dav",
   webdav: "https://cloud.example.com/remote.php/dav/files/me/Taskies",
+  etesync: "https://etesync.example.com",
+};
+
+/** What the server will hold, shown above the setup help. */
+const NOTE: Record<AccountKind, string> = {
+  taskies: "",
+  caldav: "",
+  webdav: "Taskies keeps one file per task and project in this folder, unencrypted. ",
+  etesync:
+    "Every task list of the account becomes a project, end-to-end encrypted. The password never leaves this device. ",
+};
+
+const HELP: Record<AccountKind, string> = {
+  taskies: CORS_HELP,
+  caldav: CORS_HELP,
+  webdav: WEBDAV_HELP,
+  etesync: ETESYNC_HELP,
+};
+
+const SUBMIT: Record<AccountKind, string> = {
+  taskies: "Next",
+  caldav: "Find task lists",
+  webdav: "Connect folder",
+  etesync: "Sign in",
+};
+
+const BUSY: Record<AccountKind, string> = {
+  taskies: "Next",
+  caldav: "Looking for task lists",
+  webdav: "Connecting",
+  etesync: "Signing in",
 };
 
 /** The host of a URL, as a default account name. */
@@ -43,7 +77,9 @@ function host(url: string): string {
 /**
  * Adds an account. Taskies: the server URL, then sign in or create an account. CalDAV: the URL,
  * user name and app password, then the task calendars to sync. WebDAV: the folder URL, user name
- * and password; the folder is made (or found) before the account is added.
+ * and password; the folder is made (or found) before the account is added. EteSync: the server
+ * URL, user name and password; the app signs in (the password is stretched in a worker) and
+ * syncs every task list of the account.
  */
 export function AddAccount({ kind, onDone }: AddAccountProps) {
   const sync = useSync();
@@ -85,27 +121,17 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
       return;
     }
     setBusy(true);
-    if (kind === "webdav") {
-      try {
-        const state = await connect(url.trim(), username.trim(), password);
-        await sync?.addAccount(input(), password, state);
-        onDone();
-      } catch (caught) {
-        setError({
-          message: message(caught),
-          help: caught instanceof SyncError ? caught.help : undefined,
-        });
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
     try {
-      const { home, calendars: found } = await discover(url.trim(), username.trim(), password);
-      setHome(home);
-      setCalendars(found);
-      setPicked(new Set(found.filter((calendar) => !calendar.readOnly).map((c) => c.href)));
-      setStep("calendars");
+      if (kind === "caldav") {
+        const { home, calendars: found } = await discover(url.trim(), username.trim(), password);
+        setHome(home);
+        setCalendars(found);
+        setPicked(new Set(found.filter((calendar) => !calendar.readOnly).map((c) => c.href)));
+        setStep("calendars");
+      } else {
+        await connectDirect();
+        onDone();
+      }
     } catch (caught) {
       setError({
         message: message(caught),
@@ -114,6 +140,17 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
     } finally {
       setBusy(false);
     }
+  };
+
+  /** WebDAV makes or finds the folder; EteSync signs in and keeps the session, not the password. */
+  const connectDirect = async () => {
+    if (kind === "webdav") {
+      const state = await connect(url.trim(), username.trim(), password);
+      await sync?.addAccount(input(), password, state);
+      return;
+    }
+    const secret = await connectEtesync(url.trim(), username.trim(), password);
+    await sync?.addAccount(input(), JSON.stringify(secret));
   };
 
   const addCaldav = async (event: FormEvent) => {
@@ -278,7 +315,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           </div>
           <div>
             <label htmlFor={`${id}-password`} className="field-label">
-              App password
+              {kind === "etesync" ? "Password" : "App password"}
             </label>
             <input
               id={`${id}-password`}
@@ -304,15 +341,9 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
       )}
       {kind !== "taskies" && !error && (
         <p className="text-sm text-muted">
-          {kind === "webdav" &&
-            "Taskies keeps one file per task and project in this folder, unencrypted. "}
+          {NOTE[kind]}
           The browser reaches your server directly, so it must allow this site (CORS).{" "}
-          <a
-            href={kind === "webdav" ? WEBDAV_HELP : CORS_HELP}
-            target="_blank"
-            rel="noreferrer"
-            className="underline"
-          >
+          <a href={HELP[kind]} target="_blank" rel="noreferrer" className="underline">
             Setup help
           </a>
         </p>
@@ -322,15 +353,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           Cancel
         </button>
         <button type="submit" className="primary-button" disabled={busy}>
-          {kind === "taskies"
-            ? "Next"
-            : kind === "webdav"
-              ? busy
-                ? "Connecting"
-                : "Connect folder"
-              : busy
-                ? "Looking for task lists"
-                : "Find task lists"}
+          {(busy ? BUSY : SUBMIT)[kind]}
         </button>
       </div>
     </form>
