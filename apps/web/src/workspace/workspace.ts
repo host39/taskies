@@ -10,6 +10,7 @@ import {
   type Context,
   checkProjectParent,
   cleanDefaults,
+  completeAll,
   completeForever,
   completeTree,
   createAttachment,
@@ -356,6 +357,23 @@ export class Workspace {
     const clock = new Date(now);
     const { changed, rescheduled } = completeTree(this.state.tasks, id, now, localDateTime(clock));
     const label = rescheduled ? rescheduledLabel(rescheduled, localDate(clock)) : "Task completed";
+    await this.commit(label, { tasks: { put: changed } });
+  }
+
+  /**
+   * "Complete all": completes a task with its open subtasks in one undo step. A recurring task
+   * moves to its next date instead, its subtasks open again for the next occurrence.
+   */
+  async completeAll(id: string): Promise<void> {
+    this.require(id);
+    const now = this.now();
+    const clock = new Date(now);
+    const { changed, rescheduled } = completeAll(this.state.tasks, id, now, localDateTime(clock));
+    const label = rescheduled
+      ? rescheduledLabel(rescheduled, localDate(clock))
+      : changed.length > 1
+        ? `${changed.length} tasks completed`
+        : "Task completed";
     await this.commit(label, { tasks: { put: changed } });
   }
 

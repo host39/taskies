@@ -274,6 +274,18 @@ body {
     color: var(--check);
   }
 
+  /* A parent that open subtasks hold back: dashed and faded, so it reads as "not yet". */
+  .task-check[data-blocked="true"] {
+    border-style: dashed;
+    background-color: transparent;
+    opacity: 0.6;
+  }
+
+  .task-check[data-blocked="true"]:hover {
+    color: transparent;
+    opacity: 0.85;
+  }
+
   .task-check[data-done="true"] {
     background-color: var(--check);
     color: var(--canvas);

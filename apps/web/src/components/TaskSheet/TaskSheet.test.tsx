@@ -1,5 +1,5 @@
 // The phone task sheet: a new task saves with its name, priority and subtasks; nothing is written
-// before Save; an open task shows every field in its row.
+// before Save; an open task shows every field in its row; a blocked parent offers Complete all.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
@@ -21,6 +21,7 @@ const UI: Ui = {
   quickAdd: () => undefined,
   editFilter: () => undefined,
   showHelp: () => undefined,
+  notify: () => undefined,
   run: async (action) => {
     await action();
     return true;
@@ -153,5 +154,21 @@ describe("open task", () => {
     expect(html).toContain("No start date");
     expect(html).toContain("Complete forever");
     expect(html).toContain("Delete task");
+  });
+
+  test("a parent held back by open subtasks gets a softer checkbox and Complete all", async () => {
+    const workspace = await Workspace.open(new MemoryStore());
+    const task = await workspace.addTask({ title: "Trip" });
+    await workspace.addTask({ title: "Pack", parentId: task.id });
+
+    const html = render(workspace, <TaskSheet taskId={task.id} onClose={() => undefined} />);
+    expect(html).toContain('data-blocked="true"');
+    expect(html).toContain("1 open subtask: finish it first, or use Complete all");
+    expect(html).toContain("Complete all");
+
+    await workspace.completeAll(task.id);
+    const after = render(workspace, <TaskSheet taskId={task.id} onClose={() => undefined} />);
+    expect(after).not.toContain('data-blocked="true"');
+    expect(after).toContain("Reopen");
   });
 });

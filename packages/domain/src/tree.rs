@@ -223,11 +223,28 @@ pub fn complete(
     now: Timestamp,
     local: DateTime,
 ) -> Result<Completion, DomainError> {
+    let task = tasks
+        .iter()
+        .find(|task| task.id == id)
+        .ok_or_else(|| DomainError::invalid("id", "this task no longer exists"))?;
+    check_blockers(tasks, task)?;
+    complete_all(tasks, id, now, local)
+}
+
+/// Completes a task together with its open subtasks, the "Complete all" of a parent that
+/// [`blockers`] hold back. It changes what [`complete`] would once every subtask were done: a
+/// task that does not repeat completes with all its subtasks, and a recurring one moves to its
+/// next date with its subtasks open again for the next occurrence. One call, so one undo step.
+pub fn complete_all(
+    tasks: &[Task],
+    id: &str,
+    now: Timestamp,
+    local: DateTime,
+) -> Result<Completion, DomainError> {
     let by_id = index(tasks);
     let task = by_id
         .get(id)
         .ok_or_else(|| DomainError::invalid("id", "this task no longer exists"))?;
-    check_blockers(tasks, task)?;
     let rolled = if task.is_completed() {
         None
     } else {
@@ -521,6 +538,39 @@ mod tests {
         let ids: Vec<_> = changed.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["a", "b"]);
         assert!(changed.iter().all(|t| t.completed_at == Some(5)));
+    }
+
+    #[test]
+    fn complete_all_completes_the_open_subtasks_with_the_parent() {
+        let mut tasks = tree();
+        tasks[2].complete(2);
+        let changed = complete_all(&tasks, "a", 5, local())
+            .expect("valid")
+            .changed;
+        let ids: Vec<_> = changed.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert!(changed.iter().all(|t| t.completed_at == Some(5)));
+    }
+
+    #[test]
+    fn complete_all_rolls_a_recurring_parent_and_reopens_its_subtasks() {
+        let mut tasks = tree();
+        tasks[0].due = Some(Due::day(jiff::civil::date(2026, 12, 4)));
+        tasks[0].recurrence = daily();
+        tasks[2].complete(2);
+        let completion = complete_all(&tasks, "a", 5, local()).expect("valid");
+        assert_eq!(
+            completion.rescheduled,
+            Some(Due::day(jiff::civil::date(2026, 12, 5)))
+        );
+        let ids: Vec<_> = completion.changed.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["a", "c"]);
+        assert!(completion.changed.iter().all(|t| t.completed_at.is_none()));
+    }
+
+    #[test]
+    fn complete_all_needs_the_task() {
+        assert!(complete_all(&tree(), "missing", 5, local()).is_err());
     }
 
     #[test]

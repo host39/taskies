@@ -18,6 +18,12 @@ export type Defaults = {
 /** What the filter editor opens with: an existing filter's id, or a new filter's fields. */
 export type FilterDraft = { id?: string; name?: string; query?: string };
 
+/** A message for the error toast, with an optional action such as "Complete all". */
+export type Notice = {
+  text: string;
+  action?: { label: string; onSelect: () => void };
+};
+
 export type Ui = {
   /** The local date, `YYYY-MM-DD`; changes at midnight. */
   today: string;
@@ -29,6 +35,8 @@ export type Ui = {
   showHelp: () => void;
   /** Runs an action; a failure shows in the error toast instead of rejecting. */
   run: (action: () => Promise<unknown>) => Promise<boolean>;
+  /** Shows a message in the error toast, in place of the last one. */
+  notify: (notice: Notice) => void;
 };
 
 export const UiContext = createContext<Ui | null>(null);

@@ -1,12 +1,15 @@
-import { useUi } from "@web/components/Shell/ui";
+import { type Notice, useUi } from "@web/components/Shell/ui";
 import { TOAST_MS, toastLabel } from "@web/components/Toast/toast";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useEffect } from "react";
 import { LuX } from "react-icons/lu";
 
 type ToastsProps = {
-  /** An error the shell caught (a rule the domain rejected), shown with the store's errors. */
-  error: string | null;
+  /**
+   * An error the shell caught (a rule the domain rejected) or a notice with an action, shown with
+   * the store's errors.
+   */
+  error: Notice | null;
   onDismissError: () => void;
 };
 
@@ -16,7 +19,11 @@ export function Toasts({ error, onDismissError }: ToastsProps) {
   const { undo, error: saveError } = useWorkspaceState();
   const { run } = useUi();
   const label = toastLabel(undo);
-  const shown = saveError ?? error;
+  const shown: Notice | null = saveError ? { text: saveError } : error;
+  const dismiss = () => {
+    workspace.dismissError();
+    onDismissError();
+  };
 
   useEffect(() => {
     if (!label) return;
@@ -55,15 +62,24 @@ export function Toasts({ error, onDismissError }: ToastsProps) {
       </div>
       {shown && (
         <div role="alert" className="toast md:max-w-md">
-          <span className="flex-1 text-overdue">{shown}</span>
+          <span className="flex-1 text-overdue">{shown.text}</span>
+          {shown.action && (
+            <button
+              type="button"
+              className="shrink-0 font-semibold text-accent hover:underline pointer-coarse:-my-3 pointer-coarse:min-h-11 pointer-coarse:px-2"
+              onClick={() => {
+                dismiss();
+                shown.action?.onSelect();
+              }}
+            >
+              {shown.action.label}
+            </button>
+          )}
           <button
             type="button"
             aria-label="Dismiss error"
             className="-mr-1 inline-flex items-center justify-center rounded p-1 opacity-70 hover:opacity-100 pointer-coarse:-my-3 pointer-coarse:size-11"
-            onClick={() => {
-              workspace.dismissError();
-              onDismissError();
-            }}
+            onClick={dismiss}
           >
             <LuX aria-hidden size={14} />
           </button>

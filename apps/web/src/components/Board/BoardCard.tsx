@@ -3,6 +3,7 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Task } from "@taskies/wasm";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { useUi } from "@web/components/Shell/ui";
+import { completeAllItems, useCompletion } from "@web/components/TaskRow/completion";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
 import { TaskMeta } from "@web/components/TaskRow/TaskRow";
 import { timerItems } from "@web/components/Time/timerItems";
@@ -45,6 +46,7 @@ export const BoardCard = memo(function BoardCard({
     id: `card:${column}:${task.id}`,
     data: { type: "card", id: task.id, column, label: task.title },
   });
+  const completion = useCompletion(task);
   const done = task.completedAt !== null;
   const overdue = !done && dueTone(task, today) === "overdue";
   const project = mixed ? projects.find((item) => item.id === task.projectId) : undefined;
@@ -74,6 +76,7 @@ export const BoardCard = memo(function BoardCard({
       disabled: last,
       onSelect: () => onShift(task.id, column, 1),
     },
+    ...completeAllItems(completion.blocked, completion.completeAll),
     ...timerItems(workspace, run, task.id),
     {
       label: "Delete",
@@ -111,7 +114,8 @@ export const BoardCard = memo(function BoardCard({
         title={task.title}
         checked={done}
         priority={task.priority}
-        onToggle={() => run(() => workspace.toggleTask(task.id))}
+        blocked={completion.blocked}
+        onToggle={() => void completion.toggle()}
         className="mt-[3px] pointer-coarse:mt-px"
       />
       <button

@@ -10,6 +10,7 @@ import {
   type Defaults,
   type FilterDraft,
   message,
+  type Notice,
   type Ui,
   UiContext,
 } from "@web/components/Shell/ui";
@@ -77,7 +78,7 @@ export function Shell({ notices }: { notices: Notices }) {
   const [help, setHelp] = useState(false);
   const [filterDraft, setFilterDraft] = useState<FilterDraft | null>(null);
   const search = useRef<HTMLInputElement>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Notice | null>(null);
   const [memoryNotice, setMemoryNotice] = useState(notices.memory);
   const [persistNotice, setPersistNotice] = useState(
     !notices.memory && notices.persistence === "best-effort" && !seen()
@@ -101,7 +102,7 @@ export function Shell({ notices }: { notices: Notices }) {
       } catch (reason) {
         // A failed write already shows as the workspace's error; anything else is a rule the
         // domain rejected.
-        if (workspace.getState().error === null) setError(message(reason));
+        if (workspace.getState().error === null) setError({ text: message(reason) });
         log("warn", "web.action.failed", { error: message(reason) });
         return false;
       }
@@ -139,6 +140,7 @@ export function Shell({ notices }: { notices: Notices }) {
       openTask: setTaskId,
       quickAdd,
       run,
+      notify: setError,
       editFilter: (draft?: FilterDraft) => setFilterDraft(draft ?? {}),
       showHelp: () => setHelp(true),
     }),

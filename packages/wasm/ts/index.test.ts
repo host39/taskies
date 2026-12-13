@@ -10,6 +10,7 @@ import {
   calendarRange,
   checkFilter,
   cleanDefaults,
+  completeAll,
   completeForever,
   completeTask,
   completeTree,
@@ -249,6 +250,16 @@ describe("recurrence in WebAssembly", () => {
     const result = completeTree(done, "a", 20, local);
     expect(result.rescheduled).toBeNull();
     expect(result.changed.map((t) => [t.id, t.completedAt])).toEqual([["a", 20]]);
+  });
+
+  test("complete all completes a blocked parent with its open subtasks", () => {
+    const open = [task("a"), task("b", { parentId: "a" })];
+    const result = completeAll(open, "a", 20, local);
+    expect(result.rescheduled).toBeNull();
+    expect(result.changed.map((t) => [t.id, t.completedAt])).toEqual([
+      ["a", 20],
+      ["b", 20],
+    ]);
   });
 
   test("complete forever stops the repeats", () => {
