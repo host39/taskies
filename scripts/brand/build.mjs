@@ -86,7 +86,7 @@ const edge = (background, inset) =>
     ? `<path d="${squircle(1024, inset + 3)}" fill="none" stroke="#000" stroke-opacity="0.08" stroke-width="6"/>`
     : "";
 
-/** An app tile: the mark on a squircle. White with a rose mark is the app icon. */
+/** An app tile: the mark on a squircle. Rose with a white mark is the app icon. */
 const tile = (background = COLORS.white, color = COLORS.rose, inset = 40, scale = 1.1) =>
   `<path d="${squircle(1024, inset)}" fill="${background}"/>${edge(background, inset)}${mark(color, scale, 512, 512, background === COLORS.white || background === COLORS.night ? COLORS.white : background)}`;
 
@@ -107,13 +107,13 @@ export function sources() {
     const width = Math.ceil((WORDMARK_WIDTH * height) / -WORDMARK_TOP);
     return svg(width + 20, 240, wordmark(color, height, 10, 220));
   };
-  const icon = svg(1024, 1024, tile());
+  const icon = svg(1024, 1024, tile(COLORS.rose, COLORS.white));
   return {
     "docs/brand/logo/mark.svg": markOnly(COLORS.rose, COLORS.white),
     "docs/brand/logo/mark-white.svg": markOnly(COLORS.white, COLORS.rose),
     "docs/brand/logo/mark-ink.svg": markOnly(COLORS.ink, COLORS.white),
-    "docs/brand/logo/icon.svg": icon,
-    "docs/brand/logo/icon-rose.svg": svg(1024, 1024, tile(COLORS.rose, COLORS.white)),
+    "docs/brand/logo/icon.svg": svg(1024, 1024, tile()),
+    "docs/brand/logo/icon-rose.svg": icon,
     "docs/brand/logo/icon-dark.svg": svg(1024, 1024, tile(COLORS.night, COLORS.rose)),
     "docs/brand/logo/wordmark.svg": words(COLORS.ink),
     "docs/brand/logo/wordmark-white.svg": words(COLORS.white),
@@ -132,13 +132,16 @@ export function sources() {
 
 // Raster targets: [file, size, svg body on a 1024 canvas].
 function rasters() {
-  const desktop = tile();
+  // Every app icon is the rose tile with a white mark; the tick takes the rose behind it.
+  const { rose, white } = COLORS;
+  const desktop = tile(rose, white);
   // iOS masks its own corners and refuses transparency: a full-bleed square.
-  const square = `<rect width="1024" height="1024" fill="${COLORS.white}"/>${mark(COLORS.rose, 1.1)}`;
-  // Android adaptive icon: 108 dp canvas, everything inside the 66 dp safe circle, on white.
-  const foreground = mark(COLORS.rose, 0.8);
-  const round = `<circle cx="512" cy="512" r="510" fill="${COLORS.white}"/>${mark(COLORS.rose, 1)}`;
-  const legacy = tile(COLORS.white, COLORS.rose, 48, 1.05);
+  const square = `<rect width="1024" height="1024" fill="${rose}"/>${mark(white, 1.1, 512, 512, rose)}`;
+  // Android adaptive icon: 108 dp canvas, everything inside the 66 dp safe circle, on rose
+  // (`ic_launcher_background`).
+  const foreground = mark(white, 0.8, 512, 512, rose);
+  const round = `<circle cx="512" cy="512" r="510" fill="${rose}"/>${mark(white, 1, 512, 512, rose)}`;
+  const legacy = tile(rose, white, 48, 1.05);
   const icons = "apps/dap/icons";
   const list = [
     [`${icons}/32x32.png`, 32, desktop],
