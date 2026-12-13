@@ -1,0 +1,29 @@
+[package]
+name = "taskies-etesync"
+description = "EteSync (Etebase protocol) for Taskies without the network: the account, collection and item encryption, the MessagePack bodies, and the VTODO items. Pure Rust on RustCrypto, randomness passed in, no IO; builds for WebAssembly."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+# TypeScript bindings for the web app (`make contracts`).
+ts = ["dep:ts-rs"]
+
+[dependencies]
+argon2 = { workspace = true, features = ["alloc"] }
+blake2 = { workspace = true }
+chacha20poly1305 = { workspace = true, features = ["alloc"] }
+data-encoding = { workspace = true, features = ["alloc"] }
+ed25519-dalek = { workspace = true }
+rmp-serde = { workspace = true }
+serde = { workspace = true }
+serde_bytes = { workspace = true }
+thiserror = { workspace = true }
+ts-rs = { workspace = true, optional = true }
+x25519-dalek = { workspace = true, features = ["static_secrets"] }
+zeroize = { workspace = true }
+
+[lints]
+workspace = true

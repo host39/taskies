@@ -59,7 +59,7 @@ The first account signs up with the setup token from `AUTH_SETUP_TOKEN` and beco
   <tr><td>Development setup and code layout</td><td><a href="docs/dev.md">docs/dev.md</a></td></tr>
   <tr><td>Settings</td><td><a href="docs/env.md">docs/env.md</a></td></tr>
   <tr><td>Hosting in a container or on AWS Lambda</td><td><a href="docs/deployment-container.md">docs/deployment-container.md</a>, <a href="docs/deployment-lambda.md">docs/deployment-lambda.md</a></td></tr>
-  <tr><td>Sync with Taskies, CalDAV and WebDAV servers</td><td><a href="docs/sync.md">docs/sync.md</a></td></tr>
+  <tr><td>Sync with Taskies, CalDAV, WebDAV and EteSync servers</td><td><a href="docs/sync.md">docs/sync.md</a></td></tr>
   <tr><td>End-to-end encryption</td><td><a href="docs/e2ee.md">docs/e2ee.md</a></td></tr>
   <tr><td>Backup format</td><td><a href="docs/backup.md">docs/backup.md</a></td></tr>
   <tr><td>Recurring tasks, defaults and quick add, filters</td><td><a href="docs/recurrence.md">docs/recurrence.md</a>, <a href="docs/defaults.md">docs/defaults.md</a>, <a href="docs/filters.md">docs/filters.md</a></td></tr>

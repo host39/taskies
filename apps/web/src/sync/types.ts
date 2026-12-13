@@ -60,6 +60,8 @@ export type RunOutput = {
   locked?: boolean;
   /** The account's key vault as the run last read it, `null` for none (Taskies only). */
   vault?: VaultHeader | null;
+  /** A new secret to store, when the run signed in again (EteSync). */
+  secret?: string;
 };
 
 export interface Adapter {

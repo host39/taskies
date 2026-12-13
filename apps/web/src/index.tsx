@@ -25,6 +25,7 @@ import { type Persistence, requestPersistence } from "@web/store/persist";
 import type { Store } from "@web/store/types";
 import { CaldavAdapter } from "@web/sync/caldav";
 import { Sync } from "@web/sync/engine";
+import { EtesyncAdapter } from "@web/sync/etesync";
 import { SyncContext } from "@web/sync/hooks";
 import { TaskiesAdapter } from "@web/sync/taskies";
 import { WebdavAdapter } from "@web/sync/webdav";
@@ -73,7 +74,12 @@ async function start(root: HTMLElement): Promise<void> {
   const sync = await Sync.open(
     workspace,
     store,
-    { taskies: new TaskiesAdapter(), caldav: new CaldavAdapter(), webdav: new WebdavAdapter() },
+    {
+      taskies: new TaskiesAdapter(),
+      caldav: new CaldavAdapter(),
+      webdav: new WebdavAdapter(),
+      etesync: new EtesyncAdapter(),
+    },
     { schedule: true }
   );
   const notices: Notices = { memory, persistence: await persistence(memory) };

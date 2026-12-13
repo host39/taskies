@@ -28,13 +28,13 @@ export type Storage = "local" | "server" | "device";
 
 /**
  * `server` for a project in a Taskies or WebDAV account (files upload with the records), `device`
- * for a CalDAV account (CalDAV has no attachments, so they stay here), `local` for a local project.
+ * for a CalDAV or EteSync account (neither syncs attachments here, so they stay on this device), `local` for a local project.
  */
 export function storage(projectId: string, projects: Project[], accounts: Account[]): Storage {
   const account = projectAccounts(projects).get(projectId);
   const kind = accounts.find((row) => row.id === account)?.kind;
   if (kind === "taskies" || kind === "webdav") return "server";
-  if (kind === "caldav") return "device";
+  if (kind === "caldav" || kind === "etesync") return "device";
   return "local";
 }
 

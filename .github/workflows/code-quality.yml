@@ -53,6 +53,12 @@ jobs:
     timeout-minutes: 20
     env:
       CARGO_TERM_COLOR: always
+    # An Etebase server in debug mode (throwaway SQLite, open signup) for the live EteSync tests.
+    services:
+      etesync:
+        image: etesync/test-server:0.15.0
+        ports:
+          - 3735:3735
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,6 +113,12 @@ jobs:
           /tmp/dav/bin/pip install --quiet wsgidav==4.4.1 cheroot==11.1.2
           export $(bash scripts/webdav-server.sh --background | tail -n 1)
           pnpm --filter @taskies/web exec rstest run src/sync/webdav.live.test.ts
+
+      # The EteSync adapter against a real Etebase server (the service container above).
+      - name: Run live EteSync tests
+        env:
+          ETESYNC_TEST_URL: http://localhost:3735
+        run: pnpm --filter @taskies/web exec rstest run src/sync/etesync.live.test.ts
 
       - name: Build web
         run: pnpm --filter @taskies/web build
