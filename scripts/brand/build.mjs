@@ -2,7 +2,7 @@
 //
 //   node scripts/brand/build.mjs          writes the SVG sources
 //   node scripts/brand/build.mjs --png    also renders every PNG, ICO, and ICNS
-//   node scripts/brand/build.mjs --kit    also writes docs/brand/taskies-brand-kit.zip (needs `zip`)
+//   node scripts/brand/build.mjs --kit    also writes docs/brand/taskies-brand-kit.zip (needs `zip`); the published kit lives in host39/.github docs/brand, so copy it there instead of committing it here
 //
 // `--png` needs Playwright with its Chromium (`require("playwright")`); the SVGs need nothing.
 
