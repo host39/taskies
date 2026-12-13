@@ -229,6 +229,36 @@ impl NewTask {
 }
 
 impl Task {
+    /// Checks a whole task, as it arrives in a sync push, against the rules its commands
+    /// enforce: a project, a title, notes, priority, estimate, reminders, and a recurrence
+    /// that parses, has a due date, and has a due time when it repeats by the clock. Rules
+    /// across tasks (subtasks with their parent, `crate::tree::blockers`) stay with the apps.
+    pub fn check(&self) -> Result<(), DomainError> {
+        check_project(&self.project_id)?;
+        if self.parent_id.as_deref() == Some(self.id.as_str()) {
+            return Err(DomainError::invalid(
+                "parentId",
+                "a task cannot be its own subtask",
+            ));
+        }
+        clean_title("title", &self.title)?;
+        clean_notes(&self.notes)?;
+        check_priority(self.priority)?;
+        check_estimate(self.estimate_minutes)?;
+        clean_reminders(self.reminders.clone())?;
+        if let Some(recurrence) = &self.recurrence {
+            if self.due.is_none() {
+                return Err(DomainError::invalid(
+                    "recurrence",
+                    "a recurring task needs a due date",
+                ));
+            }
+            Recurrence::new(&recurrence.rule, recurrence.from_completion)?;
+            check_timed(recurrence, self.due)?;
+        }
+        Ok(())
+    }
+
     /// Applies a patch, all or nothing: on an error the task is unchanged.
     pub fn apply(&mut self, patch: TaskPatch, now: Timestamp) -> Result<(), DomainError> {
         let mut next = self.clone();
@@ -513,6 +543,83 @@ mod tests {
         let task: Task = serde_json::from_str(json).expect("parses");
         assert_eq!(task.notes, "");
         assert_eq!(task.due, None);
+    }
+
+    #[test]
+    fn check_accepts_what_commands_make() {
+        assert_eq!(task().check(), Ok(()));
+    }
+
+    #[test]
+    fn check_names_the_broken_field() {
+        let broken = |change: fn(&mut Task)| {
+            let mut task = task();
+            change(&mut task);
+            match task.check() {
+                Err(DomainError::Invalid { field, .. }) => field,
+                Ok(()) => "",
+            }
+        };
+        assert_eq!(broken(|task| task.title = "  ".to_owned()), "title");
+        assert_eq!(broken(|task| task.title = "x".repeat(501)), "title");
+        assert_eq!(broken(|task| task.project_id = String::new()), "projectId");
+        assert_eq!(
+            broken(|task| task.parent_id = Some("t1".to_owned())),
+            "parentId"
+        );
+        assert_eq!(
+            broken(|task| task.notes = "x".repeat(MAX_NOTES + 1)),
+            "notes"
+        );
+        assert_eq!(broken(|task| task.priority = 0), "priority");
+        assert_eq!(broken(|task| task.priority = 5), "priority");
+        assert_eq!(
+            broken(|task| task.estimate_minutes = Some(MAX_ESTIMATE + 1)),
+            "estimateMinutes"
+        );
+        assert_eq!(
+            broken(|task| task.reminders = vec![Reminder::BeforeDue { minutes: 0 }]),
+            "reminders"
+        );
+        assert_eq!(
+            broken(|task| {
+                task.recurrence = Some(Recurrence {
+                    rule: "FREQ=WEEKLY".to_owned(),
+                    from_completion: false,
+                });
+            }),
+            "recurrence"
+        );
+        assert_eq!(
+            broken(|task| {
+                task.due = Some(Due::day(date(2026, 12, 4)));
+                task.recurrence = Some(Recurrence {
+                    rule: "FREQ=SOMETIMES".to_owned(),
+                    from_completion: false,
+                });
+            }),
+            "recurrence"
+        );
+        assert_eq!(
+            broken(|task| {
+                task.due = Some(Due::day(date(2026, 12, 4)));
+                task.recurrence = Some(Recurrence {
+                    rule: "FREQ=HOURLY".to_owned(),
+                    from_completion: false,
+                });
+            }),
+            "recurrence"
+        );
+        assert_eq!(
+            broken(|task| {
+                task.due = Some(Due::day(date(2026, 12, 4)));
+                task.recurrence = Some(Recurrence {
+                    rule: "FREQ=WEEKLY".to_owned(),
+                    from_completion: true,
+                });
+            }),
+            ""
+        );
     }
 }
 

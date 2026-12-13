@@ -106,6 +106,32 @@ impl Project {
         )
     }
 
+    /// Checks a whole project, as it arrives in a sync push: a name, a palette colour, a parent
+    /// other than itself (the Inbox has none), and clean task defaults. Cycles across several
+    /// projects (`crate::tree::check_project`) stay with the apps.
+    pub fn check(&self) -> Result<(), DomainError> {
+        clean_title("name", &self.name)?;
+        clean_color(&self.color)?;
+        if let Some(parent_id) = &self.parent_id {
+            if self.inbox {
+                return Err(DomainError::invalid(
+                    "parentId",
+                    "the Inbox stays at the top level",
+                ));
+            }
+            if *parent_id == self.id {
+                return Err(DomainError::invalid(
+                    "parentId",
+                    "a project cannot contain itself",
+                ));
+            }
+        }
+        if let Some(defaults) = &self.defaults {
+            defaults.clone().clean()?;
+        }
+        Ok(())
+    }
+
     /// Applies a patch, all or nothing. The Inbox cannot become a sub-project. Cycles across
     /// several projects are checked by `crate::tree::check_project`.
     pub fn apply(&mut self, patch: ProjectPatch, now: Timestamp) -> Result<(), DomainError> {
@@ -187,5 +213,41 @@ mod tests {
             ..NewProject::default()
         };
         assert!(input.create("p1".to_owned(), 1).is_err());
+    }
+
+    #[test]
+    fn check_holds_the_project_rules() {
+        let inbox = Project::inbox("inbox".to_owned(), 1);
+        assert_eq!(inbox.check(), Ok(()));
+        let mut nested = inbox.clone();
+        nested.parent_id = Some("p1".to_owned());
+        assert_eq!(
+            nested.check(),
+            Err(DomainError::invalid(
+                "parentId",
+                "the Inbox stays at the top level"
+            ))
+        );
+        let mut project = NewProject {
+            name: "Work".to_owned(),
+            ..NewProject::default()
+        }
+        .create("p1".to_owned(), 1)
+        .expect("valid");
+        assert_eq!(project.check(), Ok(()));
+        project.parent_id = Some("p1".to_owned());
+        assert!(project.check().is_err());
+        project.parent_id = None;
+        project.color = "#ff0000".to_owned();
+        assert!(project.check().is_err());
+        project.color = "red".to_owned();
+        project.name = " ".to_owned();
+        assert!(project.check().is_err());
+        project.name = "Work".to_owned();
+        project.defaults = Some(TaskDefaults {
+            priority: Some(9),
+            ..TaskDefaults::default()
+        });
+        assert!(project.check().is_err());
     }
 }

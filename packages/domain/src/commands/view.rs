@@ -62,6 +62,15 @@ impl FilterInput {
 }
 
 impl SavedFilter {
+    /// Checks a whole saved filter, as it arrives in a sync push: a name, a query that parses,
+    /// and a palette colour.
+    pub fn check(&self) -> Result<(), DomainError> {
+        clean_title("name", &self.name)?;
+        clean_query(&self.query)?;
+        clean_color(&self.color)?;
+        Ok(())
+    }
+
     /// Replaces the user-editable fields, all or nothing.
     pub fn apply(&mut self, input: FilterInput, now: Timestamp) -> Result<(), DomainError> {
         let order = input.order.unwrap_or(self.order);
@@ -122,5 +131,23 @@ mod tests {
             ("B", 3.0, 1)
         );
         assert!(saved.options.show_completed);
+    }
+
+    #[test]
+    fn check_needs_a_query_that_parses() {
+        let mut saved = FilterInput {
+            name: "A".to_owned(),
+            query: "p1".to_owned(),
+            ..FilterInput::default()
+        }
+        .create("f1".to_owned(), 1)
+        .expect("valid");
+        assert_eq!(saved.check(), Ok(()));
+        saved.query = "today &".to_owned();
+        let error = saved.check().expect_err("invalid");
+        assert!(matches!(error, DomainError::Invalid { field: "query", .. }));
+        saved.query = "p1".to_owned();
+        saved.name = String::new();
+        assert!(saved.check().is_err());
     }
 }

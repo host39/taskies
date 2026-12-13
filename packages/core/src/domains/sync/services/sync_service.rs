@@ -819,7 +819,7 @@ mod tests {
                         );
                     }
                     _ => {
-                        let mut data = label(&id, &format!("name {clock}"));
+                        let mut data = label(&id, &format!("name-{clock}"));
                         data["updatedAt"] = json!(clock);
                         let seq = device.records.get(&id).and_then(|record| record.1);
                         device.records.insert(id.clone(), (Some(data), seq, clock));

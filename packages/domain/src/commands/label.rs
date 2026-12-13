@@ -46,6 +46,13 @@ impl Label {
         Ok(())
     }
 
+    /// Checks a whole label, as it arrives in a sync push: a one-word name and a palette colour.
+    pub fn check(&self) -> Result<(), DomainError> {
+        clean_label(&self.name)?;
+        clean_color(&self.color)?;
+        Ok(())
+    }
+
     pub fn recolor(&mut self, color: &str, now: Timestamp) -> Result<(), DomainError> {
         self.color = clean_color(color)?;
         self.updated_at = now;
@@ -81,6 +88,15 @@ impl NewSection {
 }
 
 impl Section {
+    /// Checks a whole section, as it arrives in a sync push: a project and a name.
+    pub fn check(&self) -> Result<(), DomainError> {
+        if self.project_id.trim().is_empty() {
+            return Err(DomainError::invalid("projectId", "must not be empty"));
+        }
+        clean_title("name", &self.name)?;
+        Ok(())
+    }
+
     pub fn rename(&mut self, name: &str, now: Timestamp) -> Result<(), DomainError> {
         self.name = clean_title("name", name)?;
         self.updated_at = now;
@@ -108,5 +124,35 @@ mod tests {
             ..NewLabel::default()
         };
         assert!(spaced.create("l2".to_owned(), 1).is_err());
+    }
+
+    #[test]
+    fn check_holds_label_and_section_rules() {
+        let mut label = NewLabel {
+            name: "errands".to_owned(),
+            ..NewLabel::default()
+        }
+        .create("l1".to_owned(), 1)
+        .expect("valid");
+        assert_eq!(label.check(), Ok(()));
+        label.name = "two words".to_owned();
+        assert!(label.check().is_err());
+        label.name = "errands".to_owned();
+        label.color = "pink".to_owned();
+        assert!(label.check().is_err());
+
+        let mut section = NewSection {
+            project_id: "p1".to_owned(),
+            name: "Doing".to_owned(),
+            ..NewSection::default()
+        }
+        .create("s1".to_owned(), 1)
+        .expect("valid");
+        assert_eq!(section.check(), Ok(()));
+        section.name = String::new();
+        assert!(section.check().is_err());
+        section.name = "Doing".to_owned();
+        section.project_id = " ".to_owned();
+        assert!(section.check().is_err());
     }
 }

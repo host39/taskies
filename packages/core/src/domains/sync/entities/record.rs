@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use taskies_crypto::{Envelope, Keyring, blob};
 use taskies_domain::{
-    Attachment, Label, Project, SavedFilter, Section, Task, TimeEntry, attachment,
+    DomainError, Label, Project, SavedFilter, Section, Task, TimeEntry, attachment,
 };
 
 /// Most changes one sync request may push.
@@ -75,24 +75,22 @@ impl Kind {
         self != Self::Keyring
     }
 
-    /// Checks that `data` has the shape of this kind: the domain type for kinds that have one,
-    /// a JSON object for `views` and `settings`. Attachments must also pass the domain's
-    /// `attachment::check` (size limit, clean name and MIME type, a SHA-256). The keyring and
-    /// envelopes (encrypted content, `docs/e2ee.md`) only get structural checks.
+    /// Checks `data` against this kind: kinds with a domain type must deserialize into it and
+    /// pass its rules (`Task::check`, `attachment::check` and the like), `views` and `settings`
+    /// must be JSON objects. The keyring and envelopes (encrypted content, `docs/e2ee.md`) only
+    /// get structural checks: the server cannot read an envelope.
     fn accepts(self, data: &Value) -> Result<(), String> {
         if self.content() && Envelope::claims(data) {
             return self.accepts_envelope(data);
         }
         let parsed = match self {
-            Self::Projects => parse::<Project>(data),
-            Self::Sections => parse::<Section>(data),
-            Self::Labels => parse::<Label>(data),
-            Self::Tasks => parse::<Task>(data),
-            Self::Filters => parse::<SavedFilter>(data),
-            Self::TimeEntries => parse::<TimeEntry>(data),
-            Self::Attachments => Attachment::deserialize(data)
-                .map_err(|error| error.to_string())
-                .and_then(|parsed| attachment::check(&parsed).map_err(|error| error.to_string())),
+            Self::Projects => check(data, Project::check),
+            Self::Sections => check(data, Section::check),
+            Self::Labels => check(data, Label::check),
+            Self::Tasks => check(data, Task::check),
+            Self::Filters => check(data, SavedFilter::check),
+            Self::TimeEntries => check(data, TimeEntry::check),
+            Self::Attachments => check(data, attachment::check),
             Self::Keyring => Keyring::deserialize(data)
                 .map_err(|error| error.to_string())
                 .and_then(|keyring| keyring.check().map_err(|error| error.to_string())),
@@ -154,10 +152,14 @@ fn has_nul(value: &Value) -> bool {
     }
 }
 
-fn parse<T: serde::de::DeserializeOwned>(data: &Value) -> Result<(), String> {
-    T::deserialize(data)
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+/// Reads `data` as the domain type and runs its rules (`taskies-domain`), so the server keeps
+/// only records the apps could have made.
+fn check<T: serde::de::DeserializeOwned>(
+    data: &Value,
+    rules: fn(&T) -> Result<(), DomainError>,
+) -> Result<(), String> {
+    let parsed = T::deserialize(data).map_err(|error| error.to_string())?;
+    rules(&parsed).map_err(|error| error.to_string())
 }
 
 impl fmt::Display for Kind {
@@ -410,6 +412,40 @@ mod tests {
                 .check()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn plaintext_records_pass_the_domain_rules() {
+        let refused = |kind: &str, id: &str, data: Value| {
+            change(kind, id, Some(data)).check().expect_err("refused")
+        };
+        let mut blank = task("t1");
+        blank["title"] = json!("  ");
+        assert_eq!(
+            refused("tasks", "t1", blank),
+            "The tasks record is invalid: title: must not be empty."
+        );
+        let mut loose = task("t1");
+        loose["recurrence"] = json!({ "rule": "FREQ=WEEKLY" });
+        assert_eq!(
+            refused("tasks", "t1", loose),
+            "The tasks record is invalid: recurrence: a recurring task needs a due date."
+        );
+        let mut own = task("t1");
+        own["parentId"] = json!("t1");
+        assert!(refused("tasks", "t1", own).contains("parentId"));
+        let project =
+            json!({ "id": "p1", "name": "Work", "color": "pink", "createdAt": 1, "updatedAt": 1 });
+        assert!(refused("projects", "p1", project).contains("color"));
+        let label = json!({ "id": "l1", "name": "two words", "createdAt": 1, "updatedAt": 1 });
+        assert!(refused("labels", "l1", label).contains("name"));
+        let section =
+            json!({ "id": "s1", "projectId": "", "name": "Doing", "createdAt": 1, "updatedAt": 1 });
+        assert!(refused("sections", "s1", section).contains("projectId"));
+        let filter = json!({ "id": "f1", "name": "Mine", "query": "today &", "createdAt": 1, "updatedAt": 1 });
+        assert!(refused("filters", "f1", filter).contains("query"));
+        let entry = json!({ "id": "e1", "taskId": "t1", "startedAt": 5, "endedAt": 4, "createdAt": 1, "updatedAt": 1 });
+        assert!(refused("timeEntries", "e1", entry).contains("endedAt"));
     }
 
     #[test]

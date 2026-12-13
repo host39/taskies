@@ -695,3 +695,42 @@ fn sorts_by_time_spent_and_estimate() {
         ["quick", "estimated", "idle", "kid", "parent"]
     );
 }
+
+// Checks on whole entries (sync pushes)
+
+#[test]
+fn check_accepts_timer_and_manual_entries() {
+    assert_eq!(entry("e1", "t1", DAY0, None).check(), Ok(()));
+    assert_eq!(entry("e1", "t1", DAY0, Some(DAY0)).check(), Ok(()));
+    // Timers have no length limit.
+    assert_eq!(
+        entry("e1", "t1", DAY0, Some(DAY0 + 48 * HOUR)).check(),
+        Ok(())
+    );
+    let mut paused = entry("e1", "t1", DAY0, None);
+    paused.paused_at = Some(DAY0 + MIN);
+    paused.paused_ms = MIN;
+    assert_eq!(paused.check(), Ok(()));
+}
+
+#[test]
+fn check_refuses_entries_no_command_makes() {
+    let field = |entry: TimeEntry| match entry.check() {
+        Err(DomainError::Invalid { field, .. }) => field,
+        Ok(()) => "",
+    };
+    assert_eq!(field(entry("e1", " ", DAY0, None)), "taskId");
+    assert_eq!(field(entry("e1", "t1", DAY0, Some(DAY0 - 1))), "endedAt");
+    let mut noted = entry("e1", "t1", DAY0, None);
+    noted.note = "x".repeat(MAX_NOTE + 1);
+    assert_eq!(field(noted), "note");
+    let mut early = entry("e1", "t1", DAY0, None);
+    early.paused_at = Some(DAY0 - 1);
+    assert_eq!(field(early), "pausedAt");
+    let mut stopped = entry("e1", "t1", DAY0, Some(DAY0 + MIN));
+    stopped.paused_at = Some(DAY0);
+    assert_eq!(field(stopped), "pausedAt");
+    let mut negative = entry("e1", "t1", DAY0, None);
+    negative.paused_ms = -1;
+    assert_eq!(field(negative), "pausedMs");
+}
