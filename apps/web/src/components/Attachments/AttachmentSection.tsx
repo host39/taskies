@@ -12,7 +12,7 @@ import { LuDownload, LuFile, LuPaperclip, LuTrash2 } from "react-icons/lu";
 
 const NOTE: Record<Storage, string> = {
   local: "Files stay on this device.",
-  server: "Files sync with this project's Taskies account.",
+  server: "Files sync with this project's account.",
   device: "CalDAV has no attachments, so files stay on this device.",
 };
 

@@ -172,18 +172,40 @@ fn account_urls_must_be_https_except_on_localhost() {
 }
 
 #[test]
-fn caldav_accounts_need_a_user_name() {
-    let input = NewAccount {
-        kind: AccountKind::Caldav,
-        name: "Nextcloud".to_owned(),
-        url: "https://cloud.example.com/remote.php/dav".to_owned(),
-        username: Some("  ".to_owned()),
-        order: 0.0,
-    };
-    assert_eq!(
-        input.create("a".to_owned(), 1),
-        Err(DomainError::invalid("username", "must not be empty"))
+fn caldav_and_webdav_accounts_need_a_user_name() {
+    for kind in [AccountKind::Caldav, AccountKind::Webdav] {
+        let input = NewAccount {
+            kind,
+            name: "Nextcloud".to_owned(),
+            url: "https://cloud.example.com/remote.php/dav".to_owned(),
+            username: Some("  ".to_owned()),
+            order: 0.0,
+        };
+        assert_eq!(
+            input.create("a".to_owned(), 1),
+            Err(DomainError::invalid("username", "must not be empty"))
+        );
+    }
+}
+
+#[test]
+fn kinds_check_plaintext_records() {
+    assert_eq!(Kind::parse("timeEntries"), Some(Kind::TimeEntries));
+    assert!(
+        Kind::ALL
+            .iter()
+            .all(|kind| Kind::parse(kind.as_str()) == Some(*kind))
     );
+    assert!(
+        Kind::Settings
+            .check(&serde_json::json!({ "id": "settings" }))
+            .is_ok()
+    );
+    assert!(Kind::Views.check(&serde_json::json!([])).is_err());
+    let label = serde_json::json!({
+        "id": "l1", "name": "two words", "color": "red", "order": 0.0, "createdAt": 1, "updatedAt": 1
+    });
+    assert!(Kind::Labels.check(&label).is_err());
 }
 
 #[test]

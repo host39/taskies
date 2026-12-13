@@ -7,10 +7,29 @@ import { CORS_HELP, calendarProjects, discover, startState } from "@web/sync/cal
 import { useSync } from "@web/sync/hooks";
 import { autoUnlock } from "@web/sync/signin";
 import { SyncError } from "@web/sync/types";
+import { connect, WEBDAV_HELP } from "@web/sync/webdav";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
 
 type AddAccountProps = { kind: AccountKind; onDone: () => void };
+
+const TITLE: Record<AccountKind, string> = {
+  taskies: "Add a Taskies server",
+  caldav: "Add a CalDAV account",
+  webdav: "Add a WebDAV folder",
+};
+
+const ADDRESS: Record<AccountKind, string> = {
+  taskies: "Server address",
+  caldav: "CalDAV address",
+  webdav: "Folder address",
+};
+
+const PLACEHOLDER: Record<AccountKind, string> = {
+  taskies: "https://tasks.example.com",
+  caldav: "https://cloud.example.com/remote.php/dav",
+  webdav: "https://cloud.example.com/remote.php/dav/files/me/Taskies",
+};
 
 /** The host of a URL, as a default account name. */
 function host(url: string): string {
@@ -23,7 +42,8 @@ function host(url: string): string {
 
 /**
  * Adds an account. Taskies: the server URL, then sign in or create an account. CalDAV: the URL,
- * user name and app password, then the task calendars to sync.
+ * user name and app password, then the task calendars to sync. WebDAV: the folder URL, user name
+ * and password; the folder is made (or found) before the account is added.
  */
 export function AddAccount({ kind, onDone }: AddAccountProps) {
   const sync = useSync();
@@ -45,7 +65,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
     kind,
     name: name.trim() || host(url.trim()),
     url: url.trim(),
-    username: kind === "caldav" ? username : undefined,
+    username: kind === "taskies" ? undefined : username,
     order: 0,
   });
 
@@ -65,6 +85,21 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
       return;
     }
     setBusy(true);
+    if (kind === "webdav") {
+      try {
+        const state = await connect(url.trim(), username.trim(), password);
+        await sync?.addAccount(input(), password, state);
+        onDone();
+      } catch (caught) {
+        setError({
+          message: message(caught),
+          help: caught instanceof SyncError ? caught.help : undefined,
+        });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     try {
       const { home, calendars: found } = await discover(url.trim(), username.trim(), password);
       setHome(home);
@@ -102,7 +137,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
     if (saved) onDone();
   };
 
-  const blocked = kind === "caldav" ? sync?.caldavBlocked() : undefined;
+  const blocked = kind === "taskies" ? undefined : sync?.plainBlocked(kind);
   if (blocked) {
     return (
       <div className="space-y-3 text-sm" role="alert">
@@ -195,11 +230,11 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
   return (
     <form onSubmit={next} className="space-y-3" aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`} className="text-base font-semibold">
-        {kind === "taskies" ? "Add a Taskies server" : "Add a CalDAV account"}
+        {TITLE[kind]}
       </h3>
       <div>
         <label htmlFor={`${id}-url`} className="field-label">
-          {kind === "taskies" ? "Server address" : "CalDAV address"}
+          {ADDRESS[kind]}
         </label>
         <input
           id={`${id}-url`}
@@ -208,11 +243,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           type="url"
           required
           className="text-field"
-          placeholder={
-            kind === "taskies"
-              ? "https://tasks.example.com"
-              : "https://cloud.example.com/remote.php/dav"
-          }
+          placeholder={PLACEHOLDER[kind]}
           value={url}
           onChange={(event) => setUrl(event.target.value)}
         />
@@ -230,7 +261,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           onChange={(event) => setName(event.target.value)}
         />
       </div>
-      {kind === "caldav" && (
+      {kind !== "taskies" && (
         <>
           <div>
             <label htmlFor={`${id}-user`} className="field-label">
@@ -271,10 +302,17 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           )}
         </p>
       )}
-      {kind === "caldav" && !error && (
+      {kind !== "taskies" && !error && (
         <p className="text-sm text-muted">
+          {kind === "webdav" &&
+            "Taskies keeps one file per task and project in this folder, unencrypted. "}
           The browser reaches your server directly, so it must allow this site (CORS).{" "}
-          <a href={CORS_HELP} target="_blank" rel="noreferrer" className="underline">
+          <a
+            href={kind === "webdav" ? WEBDAV_HELP : CORS_HELP}
+            target="_blank"
+            rel="noreferrer"
+            className="underline"
+          >
             Setup help
           </a>
         </p>
@@ -284,7 +322,15 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           Cancel
         </button>
         <button type="submit" className="primary-button" disabled={busy}>
-          {kind === "taskies" ? "Next" : busy ? "Looking for task lists" : "Find task lists"}
+          {kind === "taskies"
+            ? "Next"
+            : kind === "webdav"
+              ? busy
+                ? "Connecting"
+                : "Connect folder"
+              : busy
+                ? "Looking for task lists"
+                : "Find task lists"}
         </button>
       </div>
     </form>

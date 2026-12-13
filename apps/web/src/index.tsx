@@ -27,6 +27,7 @@ import { CaldavAdapter } from "@web/sync/caldav";
 import { Sync } from "@web/sync/engine";
 import { SyncContext } from "@web/sync/hooks";
 import { TaskiesAdapter } from "@web/sync/taskies";
+import { WebdavAdapter } from "@web/sync/webdav";
 import { applyTheme, readTheme } from "@web/theme";
 import { AndroidWidgets } from "@web/widgets/android";
 import { WorkspaceContext } from "@web/workspace/hooks";
@@ -72,7 +73,7 @@ async function start(root: HTMLElement): Promise<void> {
   const sync = await Sync.open(
     workspace,
     store,
-    { taskies: new TaskiesAdapter(), caldav: new CaldavAdapter() },
+    { taskies: new TaskiesAdapter(), caldav: new CaldavAdapter(), webdav: new WebdavAdapter() },
     { schedule: true }
   );
   const notices: Notices = { memory, persistence: await persistence(memory) };

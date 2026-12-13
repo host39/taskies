@@ -4,7 +4,7 @@ Optional end-to-end encryption (E2EE) for Taskies API accounts (issue #5, roadma
 
 ## Scope
 
-- E2EE is per **Taskies account** and only for Taskies accounts. CalDAV servers and their other clients (DAVx⁵, Thunderbird, Apple Reminders) cannot decrypt the data, so E2EE and CalDAV never run on the same device at the same time (see [Switching Rules](#switching-rules)).
+- E2EE is per **Taskies account** and only for Taskies accounts. CalDAV servers and their other clients (DAVx⁵, Thunderbird, Apple Reminders) cannot decrypt the data, and a WebDAV folder keeps records as plain JSON, so E2EE and CalDAV or WebDAV never run on the same device at the same time (see [Switching Rules](#switching-rules)).
 - Data on the device stays plaintext: search, filters, the calendar, boards and reminders work as before. Protecting the device (disk encryption, screen lock) is the operating system's job.
 - Backups are local exports and stay plaintext unless the user sets a backup password, which encrypts the whole archive with age ([backup.md](./backup.md)). E2EE does not change backups.
 - The server never needs to read a record to answer a request: the client holds all of an account's data and runs search, filters and paging on it ([sync.md](./sync.md#the-client-holds-the-data)), so an encrypted account uses the same endpoints and the same client code path as a plaintext one.
@@ -210,11 +210,11 @@ The file is encrypted before upload as `TKE1` (4 bytes), a random 24-byte nonce,
 
 From the issue #5 decision: E2EE and third-party sync are mutually exclusive.
 
-- **Turning E2EE on** is refused while any CalDAV account exists on the device: "Remove the CalDAV account first (its projects can stay on this device as local projects)." The settings page offers that removal. Then:
+- **Turning E2EE on** is refused while any CalDAV or WebDAV account exists on the device: "Remove the CalDAV account first (its projects can stay on this device as local projects)." The settings page offers that removal. Then:
   1. The user picks a passphrase (twice).
   2. The device makes the DEK, `kid`, a passphrase slot and a recovery key slot, and the vault's seal, and shows the recovery key once. The user must tick "I saved my recovery key" (and may copy or download it) before going on. Nothing is stored or sent before that.
   3. The device creates the vault, stores the DEK, and rewrites every record of the account: it reads every live record on the server from the start and pushes each one back encrypted (local changes still waiting go out encrypted as well), then re-uploads attachment files encrypted.
-- **Adding a CalDAV account** is refused while any Taskies account on the device has E2EE on: "End-to-end encryption is on for (account name). CalDAV apps cannot read encrypted data: turn encryption off for that account first (Settings, Accounts)." For the same reason, while it is on, "Add task lists" is refused and new projects and "Move to account" do not offer CalDAV accounts, so no project moves from an encrypted account to a CalDAV server.
+- **Adding a CalDAV or WebDAV account** is refused while any Taskies account on the device has E2EE on: "End-to-end encryption is on for (account name). CalDAV apps cannot read encrypted data: turn encryption off for that account first (Settings, Accounts)." For the same reason, while it is on, "Add task lists" is refused, new projects and "Move to account" do not offer CalDAV or WebDAV accounts, and the home account is not offered a WebDAV account, so no record moves from an encrypted account to a server that keeps it in plain text.
 - **Turning E2EE off** needs a typed confirmation (the account name) in a dialog that says every record will be stored readable on the server again. The device must be unlocked; it removes the vault, pushes the keyring that says off (sealed with the DEK), rewrites every record and file in plaintext, and keeps the DEK so it can still read stragglers.
 - **Changing the passphrase**: unlock state required; replace the passphrase slot with one under the new passphrase. The data is not re-encrypted. If the old passphrase may be known to someone who also has the server's data, turn E2EE off and on again to get a new DEK.
 - **Recovery**: in the unlock dialog, "Use recovery key" takes the recovery key and a new passphrase, opens a recovery slot, and sets a passphrase slot under the new passphrase.

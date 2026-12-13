@@ -286,7 +286,7 @@ describe("sync engine", () => {
     await sync.run(id);
     expect(sync.encryption(id)).toEqual({ enabled: true, unlocked: false });
     expect(sync.vault(id)).toEqual(header);
-    expect(sync.caldavBlocked()).toContain("End-to-end encryption is on for Server");
+    expect(sync.plainBlocked("caldav")).toContain("End-to-end encryption is on for Server");
     adapter.answer = () => ({
       state: { cursor: 2 },
       remote: {},

@@ -7,9 +7,7 @@ use std::str::FromStr;
 use serde::Deserialize;
 use serde_json::Value;
 use taskies_crypto::{Envelope, Keyring, blob};
-use taskies_domain::{
-    DomainError, Label, Project, SavedFilter, Section, Task, TimeEntry, attachment,
-};
+use taskies_domain::{attachment, sync};
 
 /// Most changes one sync request may push.
 pub const MAX_PUSH: usize = 500;
@@ -70,37 +68,27 @@ impl Kind {
         }
     }
 
+    /// The domain's kind, none for the keyring (which only the Taskies API keeps).
+    fn domain(self) -> Option<sync::Kind> {
+        sync::Kind::parse(self.as_str())
+    }
+
     /// True for the kinds whose records hold the user's data, which E2EE encrypts.
     pub fn content(self) -> bool {
         self != Self::Keyring
     }
 
-    /// Checks `data` against this kind: kinds with a domain type must deserialize into it and
-    /// pass its rules (`Task::check`, `attachment::check` and the like), `views` and `settings`
-    /// must be JSON objects. The keyring and envelopes (encrypted content, `docs/e2ee.md`) only
+    /// Checks `data` against this kind with the domain's rules (`sync::Kind::check`). The keyring and envelopes (encrypted content, `docs/e2ee.md`) only
     /// get structural checks: the server cannot read an envelope.
     fn accepts(self, data: &Value) -> Result<(), String> {
         if self.content() && Envelope::claims(data) {
             return self.accepts_envelope(data);
         }
-        let parsed = match self {
-            Self::Projects => check(data, Project::check),
-            Self::Sections => check(data, Section::check),
-            Self::Labels => check(data, Label::check),
-            Self::Tasks => check(data, Task::check),
-            Self::Filters => check(data, SavedFilter::check),
-            Self::TimeEntries => check(data, TimeEntry::check),
-            Self::Attachments => check(data, attachment::check),
-            Self::Keyring => Keyring::deserialize(data)
+        let parsed = match self.domain() {
+            Some(kind) => kind.check(data),
+            None => Keyring::deserialize(data)
                 .map_err(|error| error.to_string())
                 .and_then(|keyring| keyring.check().map_err(|error| error.to_string())),
-            Self::Views | Self::Settings => {
-                if data.is_object() {
-                    Ok(())
-                } else {
-                    Err("must be a JSON object".to_owned())
-                }
-            }
         };
         parsed.map_err(|reason| format!("The {} record is invalid: {reason}.", self.as_str()))
     }
@@ -150,16 +138,6 @@ fn has_nul(value: &Value) -> bool {
             .any(|(key, item)| key.contains('\0') || has_nul(item)),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
-}
-
-/// Reads `data` as the domain type and runs its rules (`taskies-domain`), so the server keeps
-/// only records the apps could have made.
-fn check<T: serde::de::DeserializeOwned>(
-    data: &Value,
-    rules: fn(&T) -> Result<(), DomainError>,
-) -> Result<(), String> {
-    let parsed = T::deserialize(data).map_err(|error| error.to_string())?;
-    rules(&parsed).map_err(|error| error.to_string())
 }
 
 impl fmt::Display for Kind {
