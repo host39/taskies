@@ -210,6 +210,9 @@ export function Shell({ notices }: { notices: Notices }) {
     <UiContext.Provider value={ui}>
       <DragProvider>
         <div className="flex h-dvh overflow-hidden bg-canvas text-fg">
+          <a href="#main" className="skip-link">
+            Skip to tasks
+          </a>
           {sidebar && (
             <button
               type="button"
@@ -246,7 +249,11 @@ export function Shell({ notices }: { notices: Notices }) {
                 Your tasks are stored in this browser. Clearing site data for Taskies deletes them.
               </Banner>
             )}
-            <main className="min-h-0 flex-1 overflow-y-auto pr-[var(--safe-right)] pb-[calc(4.5rem+var(--safe-bottom))] pl-[var(--safe-left)] md:p-0">
+            <main
+              id="main"
+              tabIndex={-1}
+              className="min-h-0 focus-visible:outline-none flex-1 overflow-y-auto pr-[var(--safe-right)] pb-[calc(4.5rem+var(--safe-bottom))] pl-[var(--safe-left)] md:p-0"
+            >
               <div
                 className={`page mx-auto w-full px-5 md:px-10 ${calendarMatch ? "max-w-[1200px]" : "max-w-[800px]"} ${assistantMatch ? "h-full" : "pb-32"}`}
               >

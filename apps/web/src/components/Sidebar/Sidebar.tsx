@@ -116,7 +116,7 @@ export function Sidebar() {
           <LuCalendarRange aria-hidden size={18} className="text-[#692fc2] dark:text-[#b28cf0]" />
         </NavItem>
         <NavItem to={path.calendar} label="Calendar" count={0}>
-          <LuCalendar aria-hidden size={18} className="text-[#e67700] dark:text-[#f5a83d]" />
+          <LuCalendar aria-hidden size={18} className="text-[#d56e00] dark:text-[#f5a83d]" />
         </NavItem>
         <NavItem to={path.assistant} label="AI helper" count={0}>
           <LuSparkles aria-hidden size={18} className="text-accent" />

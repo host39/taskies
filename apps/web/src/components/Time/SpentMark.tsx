@@ -17,7 +17,7 @@ export function SpentMark({ task }: { task: Task }) {
   const running = runningEntry(timeEntries, task.id);
   if (!shown) return null;
   const over = estimate !== undefined && spent > estimate * 60_000;
-  const tone = running && running.pausedAt === null ? "text-accent" : "text-muted";
+  const tone = running && running.pausedAt === null ? "text-accent-text" : "text-muted";
   return (
     <span className={`inline-flex items-center gap-1 ${over ? "text-overdue" : tone}`}>
       <LuTimer aria-hidden size={12} />

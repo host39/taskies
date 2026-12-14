@@ -73,12 +73,12 @@ Tokens live in `apps/web/src/assets/styles/main.css` as CSS variables and Tailwi
 
 | Name | Light | Dark | Use |
 | --- | --- | --- | --- |
-| Taskies Rose (`--accent`) | `#E8344E` | `#F25C72` | Primary buttons, the FAB, selection, the logo |
+| Taskies Rose (`--accent`) | `#DC3048` | `#F25C72` | Primary buttons, the FAB, selection |
 | Rose, pressed (`--accent-hover`) | `#D01E3A` | `#F67A8C` | Hover and pressed states |
 | Rose text (`--accent-text`) | `#C41D3A` | `#FF8FA0` | Rose text and links on the page background |
 | On rose (`--accent-fg`) | `#FFFFFF` | `#1E1E1E` | Text and icons on a rose fill |
 
-Taskies Rose is a cool pink-red that gives Taskies a colour of its own. The icons always use `#E8344E`. Rose is the default accent (its setting is still called "red"). People can switch it in Settings, Look and feel: orange, green, blue, indigo, purple, pink, or graphite (each has a light and dark value in `main.css`). Every accent drives the same tokens, so components never check which one is on.
+Taskies Rose is a cool pink-red that gives Taskies a colour of its own. The logo and icons always use `#E8344E`; the app's `--accent` is a shade deeper, `#DC3048`, so white labels on it reach 4.5:1. Rose is the default accent (its setting is still called "red"). People can switch it in Settings, Look and feel: orange, green, blue, indigo, purple, pink, or graphite (each has a light and dark value in `main.css`). Every accent drives the same tokens, so components never check which one is on.
 
 ### Neutrals
 
@@ -92,7 +92,7 @@ Taskies Rose is a cool pink-red that gives Taskies a colour of its own. The icon
 | `--line` | `#E6E6E6` | `#3A3A3A` | Borders and dividers |
 | `--fg` | `#202020` | `#ECECEC` | Body text |
 | `--muted` | `#666666` | `#B3B3B3` | Secondary text |
-| `--faint` | `#8A8A8A` | `#8F8F8F` | Placeholders, empty checkboxes |
+| `--faint` | `#6D6D6D` | `#9B9B9B` | Hints, placeholders, empty checkboxes |
 
 The light neutrals are slightly warm and the dark ones plain greys, so the rose stays the one colour that stands out. Priority colours are tuned to Taskies too, not borrowed from another app.
 
@@ -101,15 +101,15 @@ The light neutrals are slightly warm and the dark ones plain greys, so the rose 
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |
 | `--p1` | `#D92D4A` | `#FF6B81` | Priority 1 |
-| `--p2` | `#E67700` | `#FFA94D` | Priority 2 |
+| `--p2` | `#D56E00` | `#FFA94D` | Priority 2 |
 | `--p3` | `#1C7ED6` | `#4DABF7` | Priority 3 |
-| `--overdue` | `#D92D4A` | `#FF7A8E` | Overdue dates, destructive actions |
-| `--today` | `#058527` | `#4CC86A` | Today |
+| `--overdue` | `#CE2B46` | `#FF7A8E` | Overdue dates, destructive actions |
+| `--today` | `#057F25` | `#4CC86A` | Today |
 | `--focus` | `#2563EB` | `#7AA7FF` | Keyboard focus ring (always blue, whatever the accent) |
 
 ### Contrast
 
-Body text is 16:1 (light) and 14:1 (dark); muted text is 5.7:1 and 8:1. Faint text (3.5:1 in light) is only for placeholders and hints, never for content. White on Taskies Rose is 4.2:1: fine for icons and bold labels of 18 px and up, a little under 4.5:1 for small text. Primary buttons with 14 px labels should move to the pressed rose `#D01E3A` (5.4:1) as their resting fill when the button styles are next touched.
+Every token meets WCAG 2.2 AA on every surface (canvas, sidebar, card, raised, hover) in both themes and with every accent: body text 7:1 or more, muted, faint, due-date and accent text 4.5:1 or more, labels on an accent fill 4.5:1 or more, and the focus ring and priority rings 3:1 or more. `apps/web/src/contrast.test.ts` checks each pair, so a colour change that breaks one fails the tests. Toast actions ("Undo") use the toast's own colour, underlined, because no accent reaches 4.5:1 on both toast backgrounds.
 
 ## Typography
 

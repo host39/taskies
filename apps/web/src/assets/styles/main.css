@@ -3,8 +3,10 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* Colour tokens: warm neutrals plus one accent the user picks (Settings, Look and feel); red by
-   default. Both themes keep body text at 7:1 or more and muted text at 4.5:1 or more against
-   their backgrounds. `card` is the tinted surface of grouped cards (the drawer, settings). */
+   default. `card` is the tinted surface of grouped cards (the drawer, settings). Both themes meet
+   WCAG 2.2 AA on every surface (canvas, sidebar, card, raised, hover): body text 7:1, muted,
+   faint, due and accent text 4.5:1, text on the accent 4.5:1, and the focus ring and priority
+   rings 3:1. `contrast.test.ts` checks every pair, for every accent. */
 :root {
   color-scheme: light;
   --canvas: #ffffff;
@@ -15,17 +17,17 @@
   --active: color-mix(in srgb, var(--accent) 12%, var(--canvas));
   --fg: #202020;
   --muted: #666666;
-  --faint: #8a8a8a;
+  --faint: #6d6d6d;
   --line: #e6e6e6;
-  --accent: #e8344e;
+  --accent: #dc3048;
   --accent-hover: #d01e3a;
   --accent-fg: #ffffff;
   --accent-text: #c41d3a;
-  --overdue: #d92d4a;
-  --today: #058527;
+  --overdue: #ce2b46;
+  --today: #057f25;
   --focus: #2563eb;
   --p1: #d92d4a;
-  --p2: #e67700;
+  --p2: #d56e00;
   --p3: #1c7ed6;
   --toast: #282828;
   --toast-fg: #ffffff;
@@ -47,7 +49,7 @@
   --active: color-mix(in srgb, var(--accent) 18%, var(--canvas));
   --fg: #ececec;
   --muted: #b3b3b3;
-  --faint: #8f8f8f;
+  --faint: #9b9b9b;
   --line: #3a3a3a;
   --accent: #f25c72;
   --accent-hover: #f67a8c;
@@ -67,7 +69,7 @@
 /* Accent colours (`theme.ts` lists them), light first, then dark. Any element can carry
    `data-accent`, so the colour picker draws each swatch in its own colour. */
 [data-accent="red"] {
-  --accent: #e8344e;
+  --accent: #dc3048;
   --accent-hover: #d01e3a;
   --accent-text: #c41d3a;
 }
@@ -199,6 +201,11 @@ body {
 
 /* Shared classes sit in the components layer, so utilities on an element override them. */
 @layer components {
+  /* The first stop for the keyboard: jumps past the sidebar to the page. */
+  .skip-link {
+    @apply fixed top-2 left-2 z-[60] -translate-y-20 rounded-md bg-raised px-3 py-2 text-sm font-semibold text-fg shadow-lg focus-visible:translate-y-[var(--safe-top)];
+  }
+
   .icon-button {
     @apply inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg;
   }
@@ -340,6 +347,12 @@ body {
   .toast {
     @apply pointer-events-auto flex items-center gap-4 rounded-lg bg-toast px-4 py-3 text-sm text-toast-fg shadow-lg;
     animation: rise 0.18s ease-out both;
+  }
+
+  /* A toast's action ("Undo", "Complete all"): the toast's own colour, underlined, since no
+     accent keeps 4.5:1 on both toast backgrounds. */
+  .toast-action {
+    @apply font-semibold text-toast-fg underline underline-offset-2 hover:decoration-2 pointer-coarse:-my-3 pointer-coarse:min-h-11 pointer-coarse:px-2;
   }
 
   .nav-item {
@@ -934,7 +947,7 @@ body {
 
   /* A task on a calendar day, edged with its priority colour. */
   .calendar-item {
-    @apply flex min-w-0 items-center gap-1 rounded border-l-[3px] bg-hover px-1.5 py-0.5 text-xs text-fg transition-colors hover:brightness-95;
+    @apply flex min-h-6 min-w-0 items-center gap-1 rounded border-l-[3px] bg-hover px-1.5 py-0.5 text-xs text-fg transition-colors hover:brightness-95;
     border-left-color: var(--edge, var(--faint));
   }
 

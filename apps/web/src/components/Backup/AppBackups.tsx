@@ -101,7 +101,7 @@ export function AppBackups() {
           icon={<LuFolderOpen aria-hidden size={24} />}
           title="Backup folder"
           summary={folder?.path ?? "…"}
-          aria-label="Choose the backup folder"
+          aria-description="Choose the backup folder"
           onClick={() =>
             run(async () => {
               const chosen = await pickable.pick();
