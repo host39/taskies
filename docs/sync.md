@@ -255,7 +255,7 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 CALDAV_TEST_URL=https://dav.example.com/dav/ CALDAV_TEST_USER=me CALDAV_TEST_PASSWORD=app-password make test-caldav
 ```
 
-`scripts/caldav-servers.sh` starts Radicale and Xandikos on localhost with throwaway storage (no Docker; `python3 -m venv /tmp/rad && /tmp/rad/bin/pip install radicale xandikos`, or `RAD_BIN=<venv>/bin`) and prints the variables to use for each. Both pass the suite.
+`scripts/caldav-servers.sh` starts Radicale and Xandikos on localhost with throwaway storage (no Docker; `python3 -m venv /tmp/rad && /tmp/rad/bin/pip install radicale xandikos`, or `RAD_BIN=<venv>/bin`) and prints the variables to use for each (`--background` leaves them running, as CI does). Both pass the suite, and CI runs it against both.
 
 ## EteSync
 

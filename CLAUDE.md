@@ -19,6 +19,7 @@ Run these yourself from the repo root to verify work:
 | `make native` | Builds the Linux `.deb` and AppImage |
 | `make check` | format + lint + type-check + test + boundaries |
 | `make test-db` | Tests marked `#[ignore]` that need Postgres |
+| `make test-caldav` | Live CalDAV tests (`CALDAV_TEST_*`; `scripts/caldav-servers.sh` starts Radicale and Xandikos) |
 | `make test-etesync` | Live EteSync tests (`ETESYNC_TEST_URL`, an Etebase server with open signup such as `etesync/test-server`) |
 | `make test-bruno` | Bruno API tests (needs Postgres; starts the API when it is not running) |
 

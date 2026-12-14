@@ -2,7 +2,8 @@
 # Starts Radicale and Xandikos on localhost for the live CalDAV tests (`make test-caldav`), with
 # throwaway storage and a throwaway test user. No Docker. Both servers must be installed:
 #   python3 -m venv /tmp/rad && /tmp/rad/bin/pip install radicale xandikos
-# Set RAD_BIN to another virtualenv's bin directory. Stops both servers on Ctrl-C.
+# Set RAD_BIN to another virtualenv's bin directory. Stops both servers on Ctrl-C, or leaves them
+# running with --background (CI), once both answer.
 set -euo pipefail
 
 BIN="${RAD_BIN:-/tmp/rad/bin}"
@@ -47,5 +48,16 @@ else
   echo "Xandikos not found in $BIN (set RAD_BIN); skipped" >&2
 fi
 
+for port in "$RADICALE_PORT" "$XANDIKOS_PORT"; do
+  for _ in $(seq 1 50); do
+    if curl -s -o /dev/null "http://127.0.0.1:$port/"; then break; fi
+    sleep 0.2
+  done
+done
+
+if [[ "${1:-}" == "--background" ]]; then
+  trap - EXIT INT TERM
+  exit 0
+fi
 echo "Run: make test-caldav with one set of variables. Logs and data: $DIR. Ctrl-C stops the servers."
 wait
