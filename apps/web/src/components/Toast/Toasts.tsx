@@ -33,13 +33,13 @@ export function Toasts({ error, onDismissError }: ToastsProps) {
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-[calc(5.5rem+var(--safe-bottom))] z-50 flex flex-col items-center gap-2 px-4 md:bottom-4">
-      <div aria-live="polite" className="contents">
+      <div aria-live="polite" className="flex w-full flex-col items-center">
         {label && (
           <div className="toast">
             <span className="flex-1">{label}</span>
             <button
               type="button"
-              className="font-semibold text-accent hover:underline pointer-coarse:-my-3 pointer-coarse:min-h-11 pointer-coarse:px-2"
+              className="toast-action"
               onClick={() =>
                 run(async () => {
                   await workspace.undo();
@@ -62,11 +62,11 @@ export function Toasts({ error, onDismissError }: ToastsProps) {
       </div>
       {shown && (
         <div role="alert" className="toast md:max-w-md">
-          <span className="flex-1 text-overdue">{shown.text}</span>
+          <span className="flex-1">{shown.text}</span>
           {shown.action && (
             <button
               type="button"
-              className="shrink-0 font-semibold text-accent hover:underline pointer-coarse:-my-3 pointer-coarse:min-h-11 pointer-coarse:px-2"
+              className="toast-action shrink-0"
               onClick={() => {
                 dismiss();
                 shown.action?.onSelect();

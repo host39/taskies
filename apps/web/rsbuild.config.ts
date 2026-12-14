@@ -31,6 +31,8 @@ export default defineConfig({
   plugins: [pluginReact()],
   html: {
     title: "Taskies",
+    // `lang="en"`, so screen readers pick the voice and pronunciation of the page's language.
+    template: "./src/index.html",
     // The brand icons (docs/brand/README.md), built by `node scripts/brand/build.mjs --png`.
     favicon: "./src/assets/icons/favicon.svg",
     appIcon: {

@@ -120,7 +120,9 @@ export function Popover({
           }
           fit();
           panel.current
-            ?.querySelector<HTMLElement>("[data-autofocus], [role^=menuitem], input, button")
+            ?.querySelector<HTMLElement>(
+              "[data-autofocus], [role^=menuitem]:not(:disabled), input:not(:disabled), button:not(:disabled)"
+            )
             ?.focus();
         }}
       >
