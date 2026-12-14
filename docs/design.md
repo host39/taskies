@@ -46,7 +46,7 @@ Short, plain, friendly. Say what happened and what to do next ("Task completed. 
 
 - **Title Case** for names: page and section headings, settings rows, buttons, menu items, and field labels ("Accounts and Sync", "Start Timer", "User Name"). Articles, short conjunctions and short prepositions stay lower case inside a name ("Backup and Restore", "End-to-End Encryption").
 - **Sentence case** for everything that is a sentence or a value: summaries under a row, statuses, messages, questions in dialogs, and field values ("No date", "Restore this backup?").
-- **One short label each.** A list under a verb heading does not repeat the verb: under "Add" the rows are "Taskies Server", "CalDAV", "WebDAV", "EteSync".
+- **One short label each.** A list under a verb heading does not repeat the verb: under "Add" the rows are "Taskies Server", "CalDAV", "EteSync".
 - **No help paragraphs in screens.** At most one short line where it prevents a mistake or tells where data goes; the details live in `docs/` behind a "Learn More" link.
 
 ## Settings

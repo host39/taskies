@@ -1,4 +1,4 @@
-// HTTP for the WebDAV-based adapters (CalDAV, WebDAV): Basic auth, URLs resolved against the
+// HTTP for the CalDAV adapter: Basic auth, URLs resolved against the
 // account URL, and the errors every such server shares. The protocol pieces (bodies, hrefs,
 // multistatus parsing) come from the adapter's WebAssembly module.
 
@@ -19,7 +19,7 @@ export type DavOptions = {
 
 /** What a client needs from its adapter: a name for messages and the module's href helpers. */
 export type DavProtocol<Multistatus> = {
-  /** "CalDAV" or "WebDAV". */
+  /** "CalDAV". */
   name: string;
   /** The page that explains how to allow this site (CORS). */
   help: string;

@@ -47,7 +47,8 @@ Checked against the code and the issues on 2026-12-13. "Shipped" means the behav
 | Time tracking | Shipped | #17 |
 | Self-hosting without a single required backend; works fully offline | Shipped | #5, #10; README "Get Started" |
 | CalDAV backend | Shipped, reliability open | `packages/caldav`; #126 |
-| WebDAV and EteSync backends ("A2E sync" is EteSync) | Shipped | `packages/webdav`, `packages/etesync`; #4 lists the rest (DAVx⁵, DecSync CC) |
+| EteSync backend ("A2E sync" is EteSync) | Shipped | `packages/etesync`; #4 lists the rest (DAVx⁵, DecSync CC) |
+| WebDAV folder backend | Dropped | CalDAV covers WebDAV servers with tasks, and the Taskies API syncs every record; [sync.md](../sync.md#accounts) |
 | Backend adapter contract | Gap | #125 (part of #4); [sync.md](../sync.md) is the current contract |
 | Sync in the background, without opening the app | Partial: runs while the app is open (load, after writes, every five minutes, on focus, back online) | Gap: sync while the app is closed (Android WorkManager, desktop tray) belongs to #126 |
 | Tell captured work apart from work that reached other devices | Partial: per-account status (synced, syncing, offline, error) and a local outbox | Gap: per-task "not yet synced" state belongs to #126 |

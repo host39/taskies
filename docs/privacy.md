@@ -15,11 +15,10 @@ Servers a person adds in the app:
 
 - a Taskies API account (sync, attachments, sign-in),
 - a CalDAV server (their own calendar server),
-- a WebDAV server (a folder on their own file server),
 - an EteSync server (the hosted service or their own Etebase server),
 - an AI provider for the AI helper (Anthropic, OpenAI, or an OpenAI-compatible server such as Ollama), only once they set it up with their own key.
 
-Links to the source code and docs (Settings > About, the CalDAV and WebDAV help) open in the person's browser only when tapped.
+Links to the source code and docs (Settings > About, the CalDAV and EteSync help) open in the person's browser only when tapped.
 
 ## How It Is Enforced
 

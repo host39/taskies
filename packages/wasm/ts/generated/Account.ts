@@ -7,7 +7,7 @@ import type { AccountKind } from "./AccountKind";
  *
  * End-to-end encryption (`docs/e2ee.md`) lives in a Taskies account's `state` (its key vault's
  * key id and epoch), with the cached key in the secret store. It is mutually exclusive with CalDAV, whose other
- * clients could not decrypt the data, and with WebDAV, which stores records as plain JSON.
+ * clients could not decrypt the data.
  * EteSync encrypts on its own (`docs/sync.md`, "EteSync") and works beside it.
  */
 export type Account = { id: string, kind: AccountKind, 
@@ -16,12 +16,11 @@ export type Account = { id: string, kind: AccountKind,
  */
 name: string, 
 /**
- * Server base URL (Taskies, EteSync), the CalDAV principal or home set URL, or the WebDAV
- * folder.
+ * Server base URL (Taskies, EteSync) or the CalDAV principal or home set URL.
  */
 url: string, 
 /**
- * CalDAV, WebDAV or EteSync user name; empty for Taskies.
+ * CalDAV or EteSync user name; empty for Taskies.
  */
 username: string, 
 /**

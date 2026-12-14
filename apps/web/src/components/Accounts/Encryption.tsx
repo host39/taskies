@@ -145,8 +145,8 @@ export function Encryption({ account }: { account: Account }) {
   if (!sync) return null;
   const { enabled, unlocked } = sync.encryption(account.id);
   const locked = enabled && (!unlocked || status[account.id]?.status === "locked");
-  // CalDAV and WebDAV servers hold data in plain text: encryption waits until they are removed.
-  const plain = accounts.find((other) => other.kind === "caldav" || other.kind === "webdav");
+  // CalDAV servers hold data in plain text: encryption waits until they are removed.
+  const plain = accounts.find((other) => other.kind === "caldav");
   const header = sync.vault(account.id);
   const close = () => setMode(null);
 
@@ -200,9 +200,7 @@ export function Encryption({ account }: { account: Account }) {
       {mode === "enable" && plain && (
         <PrefBlock>
           <p className="text-sm" role="alert">
-            {plain.kind === "caldav"
-              ? `Remove the CalDAV account ${plain.name} first: CalDAV apps cannot read encrypted data.`
-              : `Remove the WebDAV folder ${plain.name} first: it keeps its data unencrypted.`}{" "}
+            Remove the CalDAV account {plain.name} first: CalDAV apps cannot read encrypted data.{" "}
             Its projects stay on this device as local projects.
           </p>
           <div className="pref-actions">

@@ -28,7 +28,6 @@ import { Sync } from "@web/sync/engine";
 import { EtesyncAdapter } from "@web/sync/etesync";
 import { SyncContext } from "@web/sync/hooks";
 import { TaskiesAdapter } from "@web/sync/taskies";
-import { WebdavAdapter } from "@web/sync/webdav";
 import { applyTheme, readTheme } from "@web/theme";
 import { AndroidWidgets } from "@web/widgets/android";
 import { WorkspaceContext } from "@web/workspace/hooks";
@@ -77,7 +76,6 @@ async function start(root: HTMLElement): Promise<void> {
     {
       taskies: new TaskiesAdapter(),
       caldav: new CaldavAdapter(),
-      webdav: new WebdavAdapter(),
       etesync: new EtesyncAdapter(),
     },
     { schedule: true }

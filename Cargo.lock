@@ -4378,30 +4378,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "taskies-webdav"
-version = "0.1.0-alpha.1"
-dependencies = [
- "serde",
- "serde_json",
- "taskies-caldav",
- "taskies-domain",
- "thiserror 2.0.21",
- "ts-rs",
-]
-
-[[package]]
-name = "taskies-webdav-wasm"
-version = "0.1.0-alpha.1"
-dependencies = [
- "serde",
- "serde-wasm-bindgen",
- "taskies-caldav",
- "taskies-domain",
- "taskies-webdav",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

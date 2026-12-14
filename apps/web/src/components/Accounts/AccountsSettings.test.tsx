@@ -103,7 +103,7 @@ describe("accounts", () => {
 
   test("adding is a step of its own: the kinds, then the form, each with Back one level up", () => {
     const kinds = render("/settings/accounts?add=new");
-    for (const kind of ["Taskies Server", "CalDAV", "WebDAV", "EteSync"]) {
+    for (const kind of ["Taskies Server", "CalDAV", "EteSync"]) {
       expect(kinds).toContain(`>${kind}<`);
     }
     expect(kinds).not.toContain("Default for New Projects");

@@ -106,13 +106,17 @@ jobs:
       - name: Run TypeScript tests
         run: pnpm test
 
-      # The WebDAV adapter against a real server (WsgiDAV on localhost, throwaway storage).
-      - name: Run live WebDAV tests
+      # The CalDAV adapter against real servers (Radicale and Xandikos on localhost, throwaway
+      # storage); every test makes and removes its own calendar.
+      - name: Run live CalDAV tests
         run: |
-          python3 -m venv /tmp/dav
-          /tmp/dav/bin/pip install --quiet wsgidav==4.4.1 cheroot==11.1.2
-          export $(bash scripts/webdav-server.sh --background | tail -n 1)
-          pnpm --filter @taskies/web exec rstest run src/sync/webdav.live.test.ts
+          python3 -m venv /tmp/rad
+          /tmp/rad/bin/pip install --quiet radicale==3.9.3 xandikos==0.4.11
+          bash scripts/caldav-servers.sh --background
+          for url in http://127.0.0.1:5232/tester/ http://127.0.0.1:5233/; do
+            CALDAV_TEST_URL="$url" CALDAV_TEST_USER=tester CALDAV_TEST_PASSWORD=tester-pass \
+              pnpm --filter @taskies/web exec rstest run src/sync/caldav.live.test.ts
+          done
 
       # The EteSync adapter against a real Etebase server (the service container above).
       - name: Run live EteSync tests

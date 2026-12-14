@@ -7,7 +7,6 @@ members = [
   "packages/wasm/backup",
   "packages/wasm/caldav",
   "packages/wasm/crypto",
-  "packages/wasm/webdav",
   "packages/wasm/etesync",
   "packages/wasm/tools",
 ]
@@ -25,7 +24,6 @@ license = "PolyForm-Noncommercial-1.0.0"
 # Internal crates
 taskies-backup = { path = "packages/backup" }
 taskies-caldav = { path = "packages/caldav" }
-taskies-webdav = { path = "packages/webdav" }
 taskies-contracts = { path = "packages/contracts" }
 taskies-core = { path = "packages/core" }
 taskies-crypto = { path = "packages/crypto" }
