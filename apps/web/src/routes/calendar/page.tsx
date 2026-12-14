@@ -173,7 +173,7 @@ export default function CalendarPage() {
             <LuChevronRight aria-hidden size={18} />
           </button>
         </div>
-        <fieldset className="flex rounded-md bg-hover p-0.5">
+        <fieldset className="flex flex-wrap rounded-md bg-hover p-0.5">
           <legend className="sr-only">Calendar view</legend>
           {VIEWS.map((item) => (
             <button

@@ -98,7 +98,7 @@ export function Sidebar() {
     >
       <div className="flex items-center gap-2 px-2 pt-1 pb-2 max-md:hidden">
         <Logo size={24} />
-        <span className="text-[15px] font-bold tracking-tight">Taskies</span>
+        <span className="text-[0.9375rem] font-bold tracking-tight">Taskies</span>
       </div>
       <ul className="drawer-card space-y-0.5">
         <NavItem

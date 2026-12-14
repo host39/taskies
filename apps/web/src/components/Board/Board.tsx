@@ -23,6 +23,7 @@ import { BoardColumn } from "@web/components/Board/BoardColumn";
 import { AddSection } from "@web/components/Section/AddSection";
 import { useUi } from "@web/components/Shell/ui";
 import type { ViewSettings } from "@web/components/View/useViewOptions";
+import { scrollBehavior } from "@web/motion";
 import { boardOptions, dropMove, nextColumn, toDefaults, toggleKey } from "@web/views/board";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -169,7 +170,7 @@ export function Board({ view, settings, tasks, label, projectId, mixed = false }
     setShown(key);
     strip.current
       ?.querySelector(`[data-column-key="${CSS.escape(key)}"]`)
-      ?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "start" });
+      ?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest", inline: "start" });
   };
 
   /** After a swipe, the switcher names the column at the start of the strip. */

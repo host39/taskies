@@ -117,7 +117,7 @@ export default function TimePage() {
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-2 max-md:w-full">
-          <fieldset className="flex rounded-md bg-hover p-0.5 max-md:w-full">
+          <fieldset className="flex flex-wrap rounded-md bg-hover p-0.5 max-md:w-full">
             <legend className="sr-only">Period</legend>
             {PERIODS.map((item) => (
               <button
@@ -131,7 +131,7 @@ export default function TimePage() {
               </button>
             ))}
           </fieldset>
-          <fieldset className="flex rounded-md bg-hover p-0.5 max-md:w-full">
+          <fieldset className="flex flex-wrap rounded-md bg-hover p-0.5 max-md:w-full">
             <legend className="sr-only">Group by</legend>
             {GROUPS.map((item) => (
               <button
