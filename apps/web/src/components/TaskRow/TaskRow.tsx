@@ -1,13 +1,15 @@
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { describeRecurrence, type Task } from "@taskies/wasm";
+import { type Due, describeRecurrence, type Task } from "@taskies/wasm";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
 import { completeAllItems, useCompletion } from "@web/components/TaskRow/completion";
 import { useCompact } from "@web/components/TaskRow/density";
+import { type Swipe, swipeAction, useSwipe } from "@web/components/TaskRow/swipe";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
+import { DateDialog } from "@web/components/TaskSheet/DateDialog";
 import { SpentMark, useSpentShown } from "@web/components/Time/SpentMark";
 import { timerItems } from "@web/components/Time/timerItems";
 import { colorHex } from "@web/views/colors";
@@ -19,6 +21,7 @@ import { dueTone, type Tone } from "@web/views/select";
 import { startsLater } from "@web/views/start";
 import { progress } from "@web/views/tree";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
+import type { Workspace } from "@web/workspace/workspace";
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -28,7 +31,9 @@ import {
   useState,
 } from "react";
 import {
+  LuCalendar,
   LuCalendarCheck2,
+  LuCheck,
   LuChevronDown,
   LuCornerDownRight,
   LuGripVertical,
@@ -136,6 +141,28 @@ function titleTone(done: boolean, later: boolean, repeats: boolean): string {
   return later ? "text-muted" : "text-fg";
 }
 
+/** A new due date: keeping the time moves the start date along, as a calendar drop does. */
+function moveDue(workspace: Workspace, task: Task, due: Due | null): Promise<unknown> {
+  if (due && due.time === (task.due?.time ?? null))
+    return workspace.rescheduleTask(task.id, due.date);
+  return workspace.updateTask(task.id, { due });
+}
+
+/** A subtask's indentation, in place of the row's negative left margin. */
+function indentation(depth: number): CSSProperties {
+  return depth ? { marginLeft: `calc(${depth * INDENT}px - 0.5rem)` } : {};
+}
+
+/** The row's position while swiped; it slides back unless reduced motion is on. */
+function slide(indent: CSSProperties, offset: number, moving: boolean): CSSProperties {
+  return {
+    ...indent,
+    transform: offset ? `translateX(${offset}px)` : undefined,
+    transition:
+      moving || reducedMotion() ? "none" : "transform 200ms ease-out, background-color 150ms",
+  };
+}
+
 /** Row padding by density: roomier on touch screens, tighter in compact lists. */
 function rowPadding(compact: boolean): string {
   return compact ? "py-1 pointer-coarse:py-2" : "py-2 pointer-coarse:py-3";
@@ -162,6 +189,11 @@ function Row({
   const canIndent = sortable && indent(tasks, task.id) !== null;
   const canOutdent = sortable && task.parentId !== null;
   const completion = useCompletion(task);
+  const [scheduling, setScheduling] = useState(false);
+  const swipe = useSwipe(
+    (action) => (action === "complete" ? toggle() : setScheduling(true)),
+    !drag?.dragging
+  );
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
@@ -178,6 +210,11 @@ function Row({
       setTicking(false);
       completion.toggle();
     }, TICK_MS);
+  };
+
+  const schedule = (due: Due | null) => {
+    setScheduling(false);
+    run(() => moveDue(workspace, task, due));
   };
 
   const nest = (inward: boolean) => {
@@ -219,24 +256,33 @@ function Row({
       remove: () => run(() => workspace.setRecurrence(task.id, null)),
     })
   );
-  items.push(...timerItems(workspace, run, task.id), {
-    label: "Delete",
-    icon: LuTrash2,
-    danger: true,
-    onSelect: () => run(() => workspace.deleteTask(task.id)),
-  });
+  items.push(
+    { label: "Schedule", icon: LuCalendar, onSelect: () => setScheduling(true) },
+    ...timerItems(workspace, run, task.id),
+    {
+      label: "Delete",
+      icon: LuTrash2,
+      danger: true,
+      onSelect: () => run(() => workspace.deleteTask(task.id)),
+    }
+  );
+  const indentStyle = indentation(depth);
 
   return (
     <li
       ref={drag?.ref}
       style={drag?.style}
-      className={`group/row relative ${drag?.dragging ? "opacity-40" : ""}`}
+      className={`group/row relative ${drag?.dragging ? "opacity-40" : ""} ${swipe.offset ? "overflow-x-clip" : ""}`}
       {...drag?.listeners}
       onKeyDown={onKeyDown}
     >
+      {swipe.offset !== 0 && (
+        <SwipeBack offset={swipe.offset} width={swipe.width} done={done} style={indentStyle} />
+      )}
       <div
-        className={`task-row relative flex items-start gap-3 ${rowPadding(compact)}`}
-        style={depth ? { marginLeft: `calc(${depth * INDENT}px - 0.5rem)` } : undefined}
+        className={`task-row relative flex touch-pan-y touch-pinch-zoom items-start gap-3 ${rowPadding(compact)} ${swipe.offset ? "bg-canvas" : ""}`}
+        style={slide(indentStyle, swipe.offset, swipe.moving)}
+        {...swipe.handlers}
       >
         {drag?.line && (
           <span
@@ -303,7 +349,56 @@ function Row({
           className="-my-0.5 pointer-coarse:text-faint pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 pointer-fine:focus-visible:opacity-100 pointer-fine:aria-expanded:opacity-100"
         />
       </div>
+      {scheduling && (
+        <DateDialog
+          open
+          label="Due date"
+          value={task.due}
+          onSave={schedule}
+          onClose={() => setScheduling(false)}
+        />
+      )}
     </li>
+  );
+}
+
+const SWIPE_LABEL: Record<Swipe, { icon: typeof LuCheck; className: string }> = {
+  complete: { icon: LuCheck, className: "justify-start bg-today text-canvas" },
+  schedule: { icon: LuCalendar, className: "justify-end bg-accent text-accent-fg" },
+};
+
+/**
+ * What shows behind a row while it is swiped: green with a tick to the right, the accent with a
+ * calendar to the left. The label grows stronger as the swipe nears the point where it acts.
+ */
+function SwipeBack({
+  offset,
+  width,
+  done,
+  style,
+}: {
+  offset: number;
+  width: number;
+  done: boolean;
+  style: CSSProperties;
+}) {
+  const action: Swipe = offset > 0 ? "complete" : "schedule";
+  const { icon: Icon, className } = SWIPE_LABEL[action];
+  const ready = swipeAction(offset, width) !== null;
+  const text = action === "schedule" ? "Schedule" : done ? "Reopen" : "Complete";
+  return (
+    <div
+      aria-hidden
+      className={`absolute inset-y-0 -left-2 -right-2 flex items-center gap-2 rounded-lg px-4 text-sm font-semibold ${className}`}
+      style={style}
+    >
+      <span
+        className={`inline-flex items-center gap-2 transition-opacity ${ready ? "opacity-100" : "opacity-60"}`}
+      >
+        <Icon size={18} />
+        {text}
+      </span>
+    </div>
   );
 }
 
