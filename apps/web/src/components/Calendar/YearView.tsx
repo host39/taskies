@@ -75,7 +75,7 @@ export function YearView({ from, counts, today, onDay, onMonth }: YearViewProps)
           </button>
           <div className="grid grid-cols-7 gap-0.5">
             {names.map((name) => (
-              <span key={name} aria-hidden className="text-center text-[10px] text-faint">
+              <span key={name} aria-hidden className="text-center text-[0.625rem] text-faint">
                 {name.slice(0, 1)}
               </span>
             ))}

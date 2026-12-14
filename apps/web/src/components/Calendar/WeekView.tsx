@@ -84,7 +84,7 @@ export function WeekView({ days, tasks, today, onAdd }: WeekViewProps) {
             </div>
           );
         })}
-        <div className="bg-canvas px-1 py-1 text-right text-[10px] text-faint">All day</div>
+        <div className="bg-canvas px-1 py-1 text-right text-[0.625rem] text-faint">All day</div>
         {days.map((day) => (
           <DayCell
             key={day.date}
@@ -106,7 +106,7 @@ export function WeekView({ days, tasks, today, onAdd }: WeekViewProps) {
           <div key={hour} className="contents">
             <div
               data-hour={hour}
-              className="bg-canvas px-1 pt-0.5 text-right text-[10px] tabular-nums text-faint"
+              className="bg-canvas px-1 pt-0.5 text-right text-[0.625rem] tabular-nums text-faint"
             >
               {hourLabel(hour)}
             </div>

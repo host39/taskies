@@ -159,7 +159,7 @@ function JoinToggle({ join, onJoin }: { join: Join; onJoin: (join: Join) => void
           key={value}
           type="button"
           aria-pressed={join === value}
-          className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide transition-colors pointer-coarse:min-h-10 pointer-coarse:px-3 pointer-coarse:text-xs ${join === value ? "bg-active text-accent-text" : "text-faint hover:bg-hover hover:text-fg"}`}
+          className={`rounded px-2 py-0.5 text-[0.6875rem] font-bold uppercase tracking-wide transition-colors pointer-coarse:min-h-10 pointer-coarse:px-3 pointer-coarse:text-xs ${join === value ? "bg-active text-accent-text" : "text-faint hover:bg-hover hover:text-fg"}`}
           onClick={() => onJoin(value)}
         >
           {value}
@@ -184,7 +184,7 @@ function NotToggle({
       aria-pressed={negate}
       aria-label={label}
       title={negate ? "Not: matches tasks this does not match" : "Turn into NOT"}
-      className={`h-8 shrink-0 rounded-md border px-2 text-[11px] font-bold uppercase tracking-wide transition-colors pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-xs ${negate ? "border-accent bg-active text-accent-text" : "border-line text-faint hover:bg-hover hover:text-fg"}`}
+      className={`h-8 shrink-0 rounded-md border px-2 text-[0.6875rem] font-bold uppercase tracking-wide transition-colors pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-xs ${negate ? "border-accent bg-active text-accent-text" : "border-line text-faint hover:bg-hover hover:text-fg"}`}
       onClick={() => onChange(!negate)}
     >
       Not

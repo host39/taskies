@@ -356,7 +356,7 @@ body {
   }
 
   .nav-item {
-    @apply flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-hover max-md:min-h-14 max-md:gap-5 max-md:rounded-none max-md:px-5 max-md:text-[17px] max-md:[&>svg]:size-[22px];
+    @apply flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-hover max-md:min-h-14 max-md:gap-5 max-md:rounded-none max-md:px-5 max-md:text-[1.0625rem] max-md:[&>svg]:size-[22px];
   }
 
   .menu {
@@ -708,7 +708,7 @@ body {
   }
 
   .pref-label {
-    @apply block leading-6 max-md:text-[17px];
+    @apply block leading-6 max-md:text-[1.0625rem];
   }
 
   .pref-summary {
@@ -924,7 +924,7 @@ body {
   }
 
   .drawer-heading .sidebar-heading {
-    @apply max-md:text-[17px] max-md:font-semibold max-md:tracking-normal max-md:text-fg max-md:normal-case;
+    @apply max-md:text-[1.0625rem] max-md:font-semibold max-md:tracking-normal max-md:text-fg max-md:normal-case;
   }
 
   .project-indent {
@@ -938,7 +938,7 @@ body {
   }
 
   .nav-count {
-    @apply text-xs text-muted max-md:text-[15px];
+    @apply text-xs text-muted max-md:text-[0.9375rem];
   }
 
   .sidebar-heading {
@@ -1005,7 +1005,7 @@ body {
 
   /* A day of the year view, shaded by how many tasks it has. */
   .heat-day {
-    @apply flex aspect-square items-center justify-center rounded-sm text-[10px] text-muted transition-colors hover:ring-1 hover:ring-faint;
+    @apply flex aspect-square items-center justify-center rounded-sm text-[0.625rem] text-muted transition-colors hover:ring-1 hover:ring-faint;
   }
 
   .heat-day[data-heat="1"] {
@@ -1096,6 +1096,7 @@ body {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

@@ -12,6 +12,7 @@ import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
 import { DateDialog } from "@web/components/TaskSheet/DateDialog";
 import { SpentMark, useSpentShown } from "@web/components/Time/SpentMark";
 import { timerItems } from "@web/components/Time/timerItems";
+import { reducedMotion } from "@web/motion";
 import { colorHex } from "@web/views/colors";
 import { dueLabel, shortDate } from "@web/views/dates";
 import { dragId } from "@web/views/drag";
@@ -85,10 +86,6 @@ type Drag = {
   /** Where a drop from another group would land: a line above or below the row. */
   line: "before" | "after" | null;
 };
-
-function reducedMotion(): boolean {
-  return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-}
 
 /** One task: a round checkbox tinted by priority, the title, and its details. */
 export function TaskRow(props: TaskRowProps) {
@@ -330,9 +327,9 @@ function Row({
           className="min-w-0 flex-1 rounded-sm text-left"
           onClick={() => openTask(task.id)}
         >
-          <span className="flex items-start gap-2">
+          <span className="flex flex-wrap items-start gap-x-2">
             <span
-              className={`min-w-0 flex-1 text-sm leading-6 break-words pointer-coarse:text-base ${titleTone(done, later, !!task.recurrence)}`}
+              className={`min-w-0 flex-1 basis-40 text-sm leading-6 break-words pointer-coarse:text-base ${titleTone(done, later, !!task.recurrence)}`}
             >
               {task.title}
             </span>
