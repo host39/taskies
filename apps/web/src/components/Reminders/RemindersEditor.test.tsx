@@ -2,7 +2,12 @@
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import type { Reminder } from "@taskies/wasm";
-import { addBefore, RemindersEditor, toggled } from "@web/components/Reminders/RemindersEditor";
+import {
+  addBefore,
+  RemindersEditor,
+  ringText,
+  toggled,
+} from "@web/components/Reminders/RemindersEditor";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
 import { TaskDetail } from "@web/components/TaskDetail/TaskDetail";
 import { MemoryStore } from "@web/store/memory";
@@ -37,18 +42,40 @@ describe("reminders editor", () => {
     expect(addBefore([], 99999)).toEqual([{ kind: "beforeDue", minutes: 43200 }]);
   });
 
-  test("shows the reminders and the ring mode", () => {
+  test("says when a reminder rings, or which date it still needs", () => {
+    const today = "2026-12-05";
+    expect(ringText({ kind: "atDue" }, "2026-12-05T17:00:00", today)).toBe("Today 17:00");
+    expect(ringText({ kind: "overdue" }, "2026-12-06T09:00:00", today)).toBe(
+      "Daily from Tomorrow 09:00"
+    );
+    expect(ringText({ kind: "atStart" }, null, today)).toBe("Needs a start date");
+    expect(ringText({ kind: "beforeDue", minutes: 60 }, null, today)).toBe("Needs a due date");
+  });
+
+  test("shows the reminders, when each rings, and the ring mode", async () => {
+    const workspace = await Workspace.open(new MemoryStore());
     const reminders: Reminder[] = [{ kind: "atDue" }, { kind: "beforeDue", minutes: 120 }];
     const html = renderToString(
-      <RemindersEditor reminders={reminders} mode="fiveTimes" onChange={() => undefined} />
+      <WorkspaceContext.Provider value={workspace}>
+        <UiContext.Provider value={UI}>
+          <RemindersEditor
+            reminders={reminders}
+            mode="fiveTimes"
+            dates={{ start: null, due: { date: "2026-12-05", time: "17:00:00" } }}
+            onChange={() => undefined}
+          />
+        </UiContext.Provider>
+      </WorkspaceContext.Provider>
     );
     expect(html).toContain("2 hours before due");
+    expect(html).toContain("Today 17:00");
+    expect(html).toContain("Today 15:00");
     expect(html).toContain('<option value="fiveTimes" selected="">Five times</option>');
   });
 });
 
 describe("task panel", () => {
-  test("hints when the reminders have no date to ring on", async () => {
+  test("says which date a reminder still needs to ring", async () => {
     const workspace = await Workspace.open(new MemoryStore());
     const none = await workspace.addTask({ title: "No reminders", reminders: [] });
     const loose = await workspace.addTask({ title: "No date", reminders: [{ kind: "atDue" }] });
@@ -65,7 +92,7 @@ describe("task panel", () => {
           </UiContext.Provider>
         </WorkspaceContext.Provider>
       );
-    const hint = "Add a date for these reminders to ring.";
+    const hint = "Needs a due date";
     expect(show(none.id)).toContain(">Reminders</h3>");
     expect(show(none.id)).not.toContain(hint);
     expect(show(loose.id)).toContain(hint);

@@ -5,12 +5,11 @@ import { TaskList } from "@web/components/TaskList/TaskList";
 import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
 import { FilterLists } from "@web/components/View/FilterLists";
-import { SortHint } from "@web/components/View/SortHint";
 import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
 import { addDays, dayHeading, shortDate } from "@web/views/dates";
-import { sortHint } from "@web/views/options";
+import { isManual } from "@web/views/options";
 import { inView, UPCOMING_DAYS, upcomingDays } from "@web/views/select";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo } from "react";
@@ -26,8 +25,9 @@ export default function UpcomingPage() {
   const { today } = useUi();
   const settings = useViewOptions(VIEW);
   const { options } = settings;
+  // A sorted or grouped list shows its groups; drag works only in manual order.
+  const sorted = !isManual(options);
   const completed = options.showCompleted;
-  const hint = sortHint(options);
   const layout = options.flat ? "flat" : "nested";
   const dates = useMemo(
     () => Array.from({ length: UPCOMING_DAYS + 1 }, (_, index) => addDays(today, index)),
@@ -49,7 +49,7 @@ export default function UpcomingPage() {
     </EmptyState>
   );
 
-  if (hint) {
+  if (sorted) {
     return (
       <DensityContext.Provider value={options.compact}>
         <PageTitle page="Upcoming" />
@@ -58,7 +58,6 @@ export default function UpcomingPage() {
           subtitle="The next 7 days"
           actions={<ViewOptionsMenu settings={settings} />}
         />
-        <SortHint text={hint} onManual={() => settings.change({ sort: [], group: "none" })} />
         <FilterLists
           filters={UPCOMING}
           options={options}

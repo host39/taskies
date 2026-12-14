@@ -42,4 +42,13 @@ The shared classes in `main.css` are the component kit; reuse them before adding
 
 ## Voice
 
-Short, plain, friendly. Say what happened and what to do next ("Task completed. Undo"), not how the system feels about it. Sentence case for buttons and headings in the app, no exclamation marks, no jargon.
+Short, plain, friendly. Say what happened and what to do next ("Task completed. Undo"), not how the system feels about it. No exclamation marks, no jargon.
+
+- **Title Case** for names: page and section headings, settings rows, buttons, menu items, and field labels ("Accounts and Sync", "Start Timer", "User Name"). Articles, short conjunctions and short prepositions stay lower case inside a name ("Backup and Restore", "End-to-End Encryption").
+- **Sentence case** for everything that is a sentence or a value: summaries under a row, statuses, messages, questions in dialogs, and field values ("No date", "Restore this backup?").
+- **One short label each.** A list under a verb heading does not repeat the verb: under "Add" the rows are "Taskies Server", "CalDAV", "WebDAV", "EteSync".
+- **No help paragraphs in screens.** At most one short line where it prevents a mistake or tells where data goes; the details live in `docs/` behind a "Learn More" link.
+
+## Settings
+
+The Settings list has one page per subject. **General** holds what shapes the app every day: the theme and colour, reminders (ring time, notifications, alarms), time tracking, and search history. Then Accounts and Sync with Backup and Restore (where data lives), Task Defaults, the AI Helper with AI Apps on desktop, and About. A form inside a page (adding an account) is its own step in history, so Back returns to the page, not to the list.

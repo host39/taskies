@@ -25,13 +25,10 @@ export function DefaultsSettings() {
         pickProject
         onChange={(next) => run(() => workspace.setDefaults(next))}
       />
-      <PrefGroup
-        label="Reset"
-        note="New tasks start with these values. A project's defaults, the view you add from, and quick add come first. Changing a default never changes existing tasks."
-      >
+      <PrefGroup label="Reset">
         <PrefButton
           icon={<LuRotateCcw aria-hidden size={24} />}
-          title="Reset to app defaults"
+          title="Reset to App Defaults"
           summary={changed ? "Forget every value set here" : "Every value is the app default"}
           disabled={!changed}
           onClick={() => run(() => workspace.resetDefaults())}

@@ -8,7 +8,6 @@ import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
 import { FilterLists } from "@web/components/View/FilterLists";
 import { setShowLater, useShowLater } from "@web/components/View/later";
-import { SortHint } from "@web/components/View/SortHint";
 import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
@@ -16,7 +15,7 @@ import path from "@web/routes/path";
 import { isBoard } from "@web/views/board";
 import { colorHex } from "@web/views/colors";
 import { withLabel } from "@web/views/labels";
-import { sortHint } from "@web/views/options";
+import { isManual } from "@web/views/options";
 import { hideLater } from "@web/views/start";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo } from "react";
@@ -36,9 +35,10 @@ function LabelView({ id }: { id: string }) {
   const view = `label:${id}`;
   const settings = useViewOptions(view);
   const { options } = settings;
+  // A sorted or grouped list shows its groups; drag works only in manual order.
+  const sorted = !isManual(options);
   const later = useShowLater(view);
   const label = labels.find((item) => item.id === id);
-  const hint = sortHint(options);
   const listed = useMemo(
     () => hideLater(withLabel(tasks, id, options.showCompleted), today, later),
     [tasks, id, options.showCompleted, today, later]
@@ -82,9 +82,8 @@ function LabelView({ id }: { id: string }) {
       />
       {board ? (
         <Board view={view} settings={settings} tasks={cards} label={label.name} mixed />
-      ) : hint ? (
+      ) : sorted ? (
         <>
-          <SortHint text={hint} onManual={() => settings.change({ sort: [], group: "none" })} />
           <FilterLists
             filters={ALL}
             options={options}

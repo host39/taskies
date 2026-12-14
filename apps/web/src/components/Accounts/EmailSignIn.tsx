@@ -104,8 +104,8 @@ export function EmailSignIn({
 
   if (!sent) {
     return (
-      <form onSubmit={start} className="space-y-3" aria-label="Sign in with an email code">
-        <Field id={`${id}-email`} label="Email address">
+      <form onSubmit={start} className="space-y-3" aria-label="Sign In with an Email Code">
+        <Field id={`${id}-email`} label="Email Address">
           <input
             id={`${id}-email`}
             type="email"
@@ -123,7 +123,7 @@ export function EmailSignIn({
             Cancel
           </button>
           <button type="submit" className="primary-button" disabled={busy || waitUntil > 0}>
-            Email me a code
+            Email Me a Code
           </button>
         </div>
       </form>
@@ -131,7 +131,7 @@ export function EmailSignIn({
   }
 
   return (
-    <form onSubmit={verify} className="space-y-3" aria-label="Enter the code from the mail">
+    <form onSubmit={verify} className="space-y-3" aria-label="Enter the Code from the Mail">
       <p className="text-sm text-muted" role="status">
         If {email.trim()} can sign in here, a code is on its way. Type it below, or open the link in
         the mail in this browser.
@@ -162,13 +162,13 @@ export function EmailSignIn({
             setError(null);
           }}
         >
-          Use another address
+          Use Another Address
         </button>
         <button type="button" className="secondary-button" onClick={onCancel}>
           Cancel
         </button>
         <button type="submit" className="primary-button" disabled={busy || waitUntil > 0}>
-          Sign in
+          Sign In
         </button>
       </div>
     </form>

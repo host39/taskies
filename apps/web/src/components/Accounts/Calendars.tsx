@@ -14,7 +14,7 @@ import { useSync } from "@web/sync/hooks";
 import { SyncError } from "@web/sync/types";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
-import { LuCloudOff, LuListChecks, LuListPlus, LuPlus } from "react-icons/lu";
+import { LuListChecks, LuListPlus, LuPlus, LuRefreshCw, LuRefreshCwOff } from "react-icons/lu";
 
 /**
  * The task lists of a CalDAV account (`docs/sync.md`, "CalDAV"): the ones it syncs, each with
@@ -65,15 +65,16 @@ export function Calendars({ account }: { account: Account }) {
   };
 
   return (
-    <PrefGroup title="Task lists">
+    <PrefGroup title="Task Lists">
       {calendars.map((calendar) => {
         const project = projects.find((row) => row.id === calendar.projectId);
         const name = project?.name ?? calendar.name;
         return (
           <PrefItem
             key={calendar.projectId}
-            icon={<LuListChecks aria-hidden size={24} />}
+            icon={<LuRefreshCw aria-hidden size={24} />}
             title={<span className="block truncate">{name}</span>}
+            summary="Syncing"
             end={
               project &&
               !project.parentId && (
@@ -81,10 +82,10 @@ export function Calendars({ account }: { account: Account }) {
                   type="button"
                   className="pref-icon-button -my-2 -mr-2"
                   aria-label={`Stop syncing ${name}`}
-                  title="Stop syncing"
+                  title="Stop Syncing"
                   onClick={() => setStopping({ calendar, name })}
                 >
-                  <LuCloudOff aria-hidden size={20} />
+                  <LuRefreshCwOff aria-hidden size={20} />
                 </button>
               )
             }
@@ -131,7 +132,7 @@ export function Calendars({ account }: { account: Account }) {
                 Cancel
               </button>
               <button type="submit" className="primary-button" disabled={!picked.size}>
-                Add task lists
+                Add Task Lists
               </button>
             </div>
           </PrefBlock>
@@ -140,7 +141,7 @@ export function Calendars({ account }: { account: Account }) {
         <PrefButton
           icon={<LuPlus aria-hidden size={24} />}
           tone="accent"
-          title={busy ? "Looking for task lists" : "Add task lists"}
+          title={busy ? "Looking for task lists" : "Add Task Lists"}
           summary="Sync more lists from the server"
           disabled={busy}
           onClick={() => void find()}
@@ -153,7 +154,7 @@ export function Calendars({ account }: { account: Account }) {
           summary={
             error.help && (
               <a href={error.help} target="_blank" rel="noreferrer" className="underline">
-                Setup help
+                Setup Help
               </a>
             )
           }
@@ -189,7 +190,7 @@ export function Calendars({ account }: { account: Account }) {
                 if (sync && projectId) run(() => sync.removeCalendar(account.id, projectId));
               }}
             >
-              Stop syncing
+              Stop Syncing
             </button>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import { searchPath } from "@web/routes/path";
-import { loadRecent, rememberSearch } from "@web/views/searches";
+import { clearRecent, loadRecent, rememberSearch } from "@web/views/searches";
 import { type FormEvent, type Ref, useEffect, useId, useState } from "react";
 import { LuHistory, LuSearch } from "react-icons/lu";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -81,8 +81,20 @@ export function SearchBox({ ref, large = false }: SearchBoxProps) {
             aria-label="Recent searches"
             className="absolute inset-x-0 top-full z-30 mt-1 rounded-lg border border-line bg-raised py-1 text-sm shadow-lg"
           >
-            <li className="px-3 pt-1 pb-0.5 text-xs font-semibold text-muted" aria-hidden>
-              Recent searches
+            <li className="flex items-center justify-between px-3 pt-1 pb-0.5 text-xs font-semibold text-muted">
+              <span aria-hidden>Recent Searches</span>
+              <button
+                type="button"
+                tabIndex={-1}
+                className="text-accent-text hover:underline"
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  clearRecent();
+                  setRecent([]);
+                }}
+              >
+                Clear
+              </button>
             </li>
             {shown.map((item) => (
               <li key={item}>

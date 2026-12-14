@@ -69,10 +69,10 @@ export function Password({ account }: { account: Account }) {
 
   if (!token || !offered) return null;
   return (
-    <PrefGroup title="Sign-in password">
+    <PrefGroup title="Sign-In Password">
       <PrefButton
         icon={<LuKeyRound aria-hidden size={24} />}
-        title="Change password"
+        title="Change Password"
         summary={done ?? "The password stays on this device; the server never sees it."}
         onClick={() => {
           setDone(null);
@@ -191,7 +191,7 @@ function ChangeDialog({
       <Dialog
         open={open}
         onClose={busy ? () => undefined : () => close()}
-        label="Change password"
+        label="Change Password"
         className="md:w-[min(32rem,calc(100vw-2rem))]"
       >
         <form onSubmit={submit} className="space-y-3 p-5">

@@ -55,11 +55,11 @@ describe("two-step sign-in", () => {
       status: { factors: [], recoveryCodes: 0, required: false },
       keys: [],
     });
-    expect(html).toContain("Two-step sign-in");
+    expect(html).toContain("Two-Step Sign-In");
     expect(html).toContain('role="switch"');
     expect(html).not.toMatch(/role="switch"[^>]*checked=""/);
     expect(html).toContain("Off. Add an app or a key to protect sign-in.");
-    expect(html).toContain(">Add security key<");
+    expect(html).toContain(">Add Security Key<");
     expect(html).not.toContain("New recovery codes");
   });
 
@@ -69,8 +69,8 @@ describe("two-step sign-in", () => {
       keys: [KEY],
     });
     expect(html).toMatch(/role="switch"[^>]*checked=""/);
-    expect(html).toContain("Authenticator app");
-    expect(html).toContain('aria-label="Remove authenticator app"');
+    expect(html).toContain("Authenticator App");
+    expect(html).toContain('aria-label="Remove Authenticator App"');
     expect(html).toContain("Blue key");
     expect(html).toContain('aria-label="Remove Blue key"');
     expect(html).toContain("Never used");
@@ -109,7 +109,7 @@ describe("two-step sign-in", () => {
     expect(html).toContain("On. Required for your account.");
     expect(html).toMatch(/role="switch"[^>]*disabled=""/);
     expect(html).toContain("None saved.");
-    expect(html).not.toContain(">Add security key<");
+    expect(html).not.toContain(">Add Security Key<");
   });
 
   test("without WebAuthn here (the Tauri apps) keys cannot be added but are listed", () => {
@@ -117,9 +117,9 @@ describe("two-step sign-in", () => {
       { status: { factors: ["webauthn"], recoveryCodes: 2, required: false }, keys: [KEY] },
       false
     );
-    expect(html).not.toContain(">Add security key<");
+    expect(html).not.toContain(">Add Security Key<");
     expect(html).toContain("Blue key");
-    expect(html).toContain("Add authenticator app");
+    expect(html).toContain("Add Authenticator App");
   });
 
   test("a server with two-step sign-in off shows nothing", () => {
@@ -145,7 +145,7 @@ describe("two-step sign-in", () => {
         onClose={() => undefined}
       />
     );
-    expect(html).toContain('aria-label="QR code for the authenticator app"');
+    expect(html).toContain('aria-label="QR Code for the Authenticator App"');
     expect(html).toMatch(/<path d="M\d/);
     expect(html).toContain("JBSW Y3DP EHPK 3PXP");
     expect(html).toContain('autoComplete="one-time-code"');
@@ -165,7 +165,7 @@ describe("two-step sign-in", () => {
     expect(html).toContain("KLMNP-QRSTV");
     expect(html).toContain("Shown only now.");
     expect(html).toContain("Copy");
-    expect(html).toContain("Download as a file");
+    expect(html).toContain("Download as a File");
   });
 
   test("a change asks for a code or a key, and once more after a step-up", () => {
@@ -181,8 +181,8 @@ describe("two-step sign-in", () => {
       />
     );
     expect(first).toContain("Confirm it&#x27;s you");
-    expect(first).toContain("Use a security key");
-    expect(first).toContain("Use a recovery code");
+    expect(first).toContain("Use a Security Key");
+    expect(first).toContain("Use a Recovery Code");
     const again = renderToString(
       <ProofDialog
         open
@@ -195,6 +195,6 @@ describe("two-step sign-in", () => {
     );
     expect(again).toContain("Confirm once more");
     expect(again).toContain("next code");
-    expect(again).not.toContain("Use a security key");
+    expect(again).not.toContain("Use a Security Key");
   });
 });

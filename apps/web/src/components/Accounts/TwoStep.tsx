@@ -207,10 +207,10 @@ export function TwoStep({
   const close = () => setMode(null);
 
   return (
-    <PrefGroup title="Two-step sign-in">
+    <PrefGroup title="Two-Step Sign-In">
       <PrefSwitch
         icon={<LuKeyRound aria-hidden size={24} />}
-        title="Two-step sign-in"
+        title="Two-Step Sign-In"
         summary={headline(on, status.required)}
         checked={on}
         disabled={busy || (on && status.required)}
@@ -388,13 +388,13 @@ function Rows({
       {totp ? (
         <PrefItem
           icon={<LuSmartphone aria-hidden size={24} />}
-          title="Authenticator app"
+          title="Authenticator App"
           summary="Set up"
           end={
             <button
               type="button"
               className="pref-icon-button -my-2 -mr-2"
-              aria-label="Remove authenticator app"
+              aria-label="Remove Authenticator App"
               title="Remove"
               disabled={busy}
               onClick={onRemoveApp}
@@ -408,7 +408,7 @@ function Rows({
           <PrefButton
             icon={<LuSmartphone aria-hidden size={24} />}
             tone="accent"
-            title="Add authenticator app"
+            title="Add Authenticator App"
             disabled={busy}
             onClick={onAddApp}
           />
@@ -444,7 +444,7 @@ function Rows({
         <PrefButton
           icon={<LuPlus aria-hidden size={24} />}
           tone="accent"
-          title="Add security key"
+          title="Add Security Key"
           summary="Or a passkey on this device"
           disabled={busy}
           onClick={onAddKey}
@@ -464,7 +464,7 @@ function Codes({ left, busy, onClick }: { left: number; busy: boolean; onClick: 
         none ? <LuTriangleAlert aria-hidden size={24} /> : <LuListOrdered aria-hidden size={24} />
       }
       tone={none ? "accent" : undefined}
-      title="New recovery codes"
+      title="New Recovery Codes"
       summary={none ? "None saved. Make them in case you lose your phone or key." : `${left} left`}
       disabled={busy}
       onClick={onClick}
@@ -556,7 +556,7 @@ export function ProofDialog({
           key={useRecovery ? "recovery" : "totp"}
           recovery={useRecovery}
           confirm
-          label="Confirm with a code"
+          label="Confirm with a Code"
           cancel="Cancel"
           error={error}
           blocked={busy}
@@ -578,7 +578,7 @@ export function ProofDialog({
           disabled={busy}
           onClick={() => void attempt(async () => onProof(await onKey()))}
         >
-          Use a security key
+          Use a Security Key
         </button>
       )}
       {recovery && !useRecovery && code && (
@@ -587,7 +587,7 @@ export function ProofDialog({
           className="pref-text-button justify-center"
           onClick={() => setUseRecovery(true)}
         >
-          Use a recovery code
+          Use a Recovery Code
         </button>
       )}
       {!code && (
@@ -618,14 +618,14 @@ export function AppDialog({
 }) {
   const { busy, error, attempt } = useAttempt();
   return (
-    <Frame open={open} label="Add authenticator app" onClose={busy ? () => undefined : onClose}>
+    <Frame open={open} label="Add Authenticator App" onClose={busy ? () => undefined : onClose}>
       <p className="text-sm text-muted">
         Scan the code with your authenticator app, or type the setup key. Then enter the code it
         shows.
       </p>
       {rows ? <QrSvg rows={rows} /> : <QrCode uri={setup.uri} />}
       <a href={setup.uri} className="secondary-button block w-full text-center">
-        Open in authenticator app
+        Open in Authenticator App
       </a>
       <div>
         <p className="field-label">Setup key</p>
@@ -636,7 +636,7 @@ export function AppDialog({
       <CodeForm
         recovery={false}
         confirm
-        label="Confirm the authenticator app"
+        label="Confirm the Authenticator App"
         cancel="Cancel"
         error={error}
         blocked={busy}
@@ -674,7 +674,7 @@ export function KeyDialog({
     void attempt(() => onAdd(label || (chosen ? "Passkey" : "Security key"), chosen));
   };
   return (
-    <Frame open={open} label="Add security key" onClose={busy ? () => undefined : onClose}>
+    <Frame open={open} label="Add Security Key" onClose={busy ? () => undefined : onClose}>
       <form onSubmit={submit} className="space-y-3">
         <p className="text-sm text-muted">
           A security key, or a passkey on this phone or computer, confirms sign-in after your
@@ -750,7 +750,7 @@ export function CodesDialog({
   };
   return (
     // Escape and a click outside do nothing: the codes are shown once, so only "I saved them" closes.
-    <Frame open={open} label="Recovery codes" onClose={() => undefined}>
+    <Frame open={open} label="Recovery Codes" onClose={() => undefined}>
       <p role="alert" className="flex items-start gap-2 text-sm">
         <LuTriangleAlert aria-hidden size={18} className="mt-0.5 shrink-0 text-overdue" />
         <span>
@@ -759,7 +759,7 @@ export function CodesDialog({
         </span>
       </p>
       <output
-        aria-label="Recovery codes"
+        aria-label="Recovery Codes"
         className="grid select-all grid-cols-2 gap-x-4 gap-y-1 rounded-lg bg-hover p-3 text-center font-mono text-sm"
       >
         {codes.map((code) => (
@@ -775,7 +775,7 @@ export function CodesDialog({
           Copy
         </button>
         <button type="button" className="secondary-button" onClick={download}>
-          Download as a file
+          Download as a File
         </button>
       </div>
       <div className="sheet-actions pt-1">

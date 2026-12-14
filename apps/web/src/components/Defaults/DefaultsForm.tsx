@@ -182,7 +182,7 @@ function Details({ kit, pickProject }: { kit: Kit; pickProject?: boolean }) {
         key={pick("notes") ?? ""}
         value={pick("notes") ?? ""}
         fallback={value.notes === undefined ? fallback : undefined}
-        action={reset("notes", "Notes template")}
+        action={reset("notes", "Notes Template")}
         onSave={(notes) => set("notes", notes)}
       />
     </PrefGroup>
@@ -201,7 +201,7 @@ function Dates({ kit }: { kit: Kit }) {
     <PrefGroup title="Dates">
       <PrefChoice
         icon={<LuCalendarDays aria-hidden size={ICON} />}
-        title="Due date"
+        title="Due Date"
         value={due.kind}
         choices={DUE_CHOICES}
         summary={say("due", describeDue(due))}
@@ -213,7 +213,7 @@ function Dates({ kit }: { kit: Kit }) {
       )}
       <TimeRows
         icon={<LuClock aria-hidden size={ICON} />}
-        title="Due time"
+        title="Due Time"
         value={pick("dueTime") ?? { kind: "none" }}
         summary={say("dueTime", timeText(pick("dueTime") ?? { kind: "none" }))}
         action={reset("dueTime", "Due time")}
@@ -221,7 +221,7 @@ function Dates({ kit }: { kit: Kit }) {
       />
       <PrefChoice
         icon={<LuCalendarClock aria-hidden size={ICON} />}
-        title="Start date"
+        title="Start Date"
         value={start.kind}
         choices={START_CHOICES}
         summary={say("start", describeStart(start))}
@@ -235,7 +235,7 @@ function Dates({ kit }: { kit: Kit }) {
       )}
       <TimeRows
         icon={<LuClock aria-hidden size={ICON} />}
-        title="Start time"
+        title="Start Time"
         value={pick("startTime") ?? { kind: "none" }}
         summary={say("startTime", timeText(pick("startTime") ?? { kind: "none" }))}
         action={reset("startTime", "Start time")}
@@ -277,7 +277,7 @@ function Ringing({ kit }: { kit: Kit }) {
       </Reminders>
       <PrefChoice
         icon={<LuBellRing aria-hidden size={ICON} />}
-        title="Ring mode"
+        title="Ring Mode"
         value={mode}
         choices={MODE_CHOICES}
         summary={say(
@@ -433,7 +433,7 @@ function Notes({
           <LuNotebookPen aria-hidden size={ICON} />
         </span>
         <label htmlFor={id} className="pref-label flex-1">
-          Notes template
+          Notes Template
           {fallback && !value && <span className="text-sm text-faint"> · {fallback}</span>}
         </label>
         {action && <span className="-my-2 -mr-2">{action}</span>}

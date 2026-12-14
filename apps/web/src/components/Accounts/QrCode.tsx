@@ -30,7 +30,7 @@ export function QrSvg({ rows }: { rows: boolean[][] }) {
   return (
     <svg
       role="img"
-      aria-label="QR code for the authenticator app"
+      aria-label="QR Code for the Authenticator App"
       viewBox={`0 0 ${side} ${side}`}
       shapeRendering="crispEdges"
       className="mx-auto block size-48 rounded-lg bg-white"

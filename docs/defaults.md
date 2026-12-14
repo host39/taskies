@@ -15,7 +15,7 @@ Issue #8. New tasks start from defaults the user chooses, and the title understa
 | Due date | `due`: none, today, tomorrow, day after tomorrow, next week (+7 days), in N days |
 | Due time | `dueTime`: none or a time, applied to any due date without a time |
 | Calendar | Not supported (no calendar integration) |
-| Reminders | `reminders`: at start, when due, N minutes before due, when overdue; app default is at start, when due and when overdue |
+| Reminders | `reminders`: at start, when due, N minutes before due, when overdue; app default is none |
 | Ring mode | `reminderMode`: `once`, `fiveTimes`, `nonstop` |
 | Recurrence | `recurrence`: none or a rule |
 | Repeats from | Part of the recurrence (`fromCompletion`) |
@@ -35,7 +35,7 @@ Highest first:
 | Context | The view the task is added from: Today and an Upcoming day set the due date, a label page adds the label, a project or section page puts the task there |
 | Project | The project's own defaults, then its parent projects' |
 | Global | Settings, Task defaults |
-| App | `TaskDefaults::app()`: Inbox, no labels, priority 4, no dates, no repeat, empty notes, reminders at start, when due and when overdue, ringing once |
+| App | `TaskDefaults::app()`: Inbox, no labels, priority 4, no dates, no repeat, empty notes, no reminders, ringing once |
 
 - Every field of `TaskDefaults` is optional; an absent field falls through to the next level, so "Reset to app defaults" stores an empty object. Dates and times have an explicit `none`, which a project uses to switch a global default off.
 - Labels add up across every level except typed, where the chips show the full list and replace it.

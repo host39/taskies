@@ -17,7 +17,7 @@ export function AboutSettings() {
         <PrefLink
           href={REPO}
           icon={<LuCode aria-hidden size={24} />}
-          title="Source code on GitHub"
+          title="Source Code on GitHub"
           summary="github.com/host39/taskies"
         />
       </PrefGroup>

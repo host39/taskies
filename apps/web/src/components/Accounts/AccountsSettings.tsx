@@ -18,6 +18,7 @@ import {
 } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import { signOut, wipe } from "@web/sync/auth";
+import { SYNC_HELP } from "@web/sync/caldav";
 import { connect as connectEtesync } from "@web/sync/etesync";
 import { STATUS_LABEL, useProjectAccounts, useSync, useSyncState } from "@web/sync/hooks";
 import { autoUnlock } from "@web/sync/signin";
@@ -35,6 +36,9 @@ import {
   LuTags,
   LuTrash2,
 } from "react-icons/lu";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+
+const KINDS: AccountKind[] = ["taskies", "caldav", "webdav", "etesync"];
 
 const KIND_LABEL: Record<AccountKind, string> = {
   taskies: "Taskies",
@@ -53,8 +57,21 @@ export function AccountsSettings() {
   const { accounts, status } = useSyncState();
   const workspace = useWorkspace();
   const { settings } = useWorkspaceState();
-  const { run } = useUi();
-  const [adding, setAdding] = useState<AccountKind | null>(null);
+  const { run, notify } = useUi();
+  // Adding is its own steps in history (`?add=new` lists the kinds, `?add=<kind>` is the form),
+  // so Back goes one step up, and finishing goes back past every step to the accounts.
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const depth: number = location.state?.depth ?? 0;
+  const adding = KINDS.find((kind) => kind === params.get("add")) ?? null;
+  const choosing = params.get("add") === "new" || (accounts.length === 0 && !adding);
+  const open = (next: Record<string, string>) => setParams(next, { state: { depth: depth + 1 } });
+  const done = (connected?: string) => {
+    if (depth > 0 && (window.history.state?.idx ?? 0) >= depth) navigate(-depth);
+    else setParams({}, { replace: true });
+    if (connected) notify({ text: `Connected to ${connected}` });
+  };
   const row = settings.find((item) => item.id === "settings");
   // New projects may go to CalDAV accounts too (a new task list); shared data only to Taskies
   // and WebDAV accounts.
@@ -63,6 +80,16 @@ export function AccountsSettings() {
   const local = { value: "", label: "This device only" };
   const name = (list: Account[], id: string | undefined) =>
     list.find((account) => account.id === id)?.name ?? local.label;
+
+  // One account on a page of its own (`?account=<id>`): its status, actions and task lists.
+  const viewing = accounts.find((account) => account.id === params.get("account"));
+  if (viewing) {
+    return (
+      <Prefs>
+        <AccountGroups account={viewing} status={status[viewing.id]} />
+      </Prefs>
+    );
+  }
 
   return (
     <Prefs>
@@ -75,64 +102,86 @@ export function AccountsSettings() {
           />
         </PrefGroup>
       )}
-      {accounts.length > 0 && sync && (
+      {accounts.length > 0 && sync && !adding && !choosing && (
         <PrefGroup label="Sync">
           <PrefButton
             icon={<LuRefreshCw aria-hidden size={24} />}
-            title="Sync now"
+            title="Sync Now"
             summary="Every account"
             onClick={() => sync.runAll(true)}
           />
         </PrefGroup>
       )}
-      {accounts.map((account) => (
-        <AccountGroups key={account.id} account={account} status={status[account.id]} />
-      ))}
-      {sync && (
-        <PrefGroup title="Add an account">
-          {adding ? (
-            <PrefBlock>
-              <AddAccount kind={adding} onDone={() => setAdding(null)} />
-            </PrefBlock>
-          ) : (
-            <>
+      {accounts.length > 0 && !adding && !choosing && (
+        <PrefGroup title="Accounts">
+          {accounts.map((account) => {
+            const current = status[account.id]?.status ?? "syncing";
+            return (
               <PrefButton
-                icon={<LuPlus aria-hidden size={24} />}
-                tone="accent"
-                title="Add Taskies server"
-                summary="Sync with your own Taskies server"
-                onClick={() => setAdding("taskies")}
+                key={account.id}
+                icon={<span className="sync-dot size-2.5" data-status={current} aria-hidden />}
+                title={account.name}
+                summary={`${STATUS_LABEL[current]} · ${KIND_LABEL[account.kind]}`}
+                onClick={() => open({ account: account.id })}
               />
-              <PrefButton
-                icon={<LuPlus aria-hidden size={24} />}
-                tone="accent"
-                title="Add CalDAV account"
-                summary="Nextcloud, Radicale, Fastmail and more"
-                onClick={() => setAdding("caldav")}
-              />
-              <PrefButton
-                icon={<LuPlus aria-hidden size={24} />}
-                tone="accent"
-                title="Add WebDAV folder"
-                summary="Nextcloud Files, ownCloud, any WebDAV server"
-                onClick={() => setAdding("webdav")}
-              />
-              <PrefButton
-                icon={<LuPlus aria-hidden size={24} />}
-                tone="accent"
-                title="Add EteSync account"
-                summary="End-to-end encrypted task lists"
-                onClick={() => setAdding("etesync")}
-              />
-            </>
-          )}
+            );
+          })}
         </PrefGroup>
       )}
-      {targets.length > 0 && (
-        <PrefGroup title="Where data goes">
+      {sync && adding && (
+        <PrefGroup label="Add">
+          <PrefBlock>
+            <AddAccount kind={adding} onDone={done} />
+          </PrefBlock>
+        </PrefGroup>
+      )}
+      {sync && !adding && !choosing && (
+        <PrefGroup label="Add">
+          <PrefButton
+            icon={<LuPlus aria-hidden size={24} />}
+            tone="accent"
+            title="Add Account"
+            onClick={() => open({ add: "new" })}
+          />
+        </PrefGroup>
+      )}
+      {sync && !adding && choosing && (
+        <PrefGroup title="Add">
+          <PrefButton
+            icon={<LuPlus aria-hidden size={24} />}
+            tone="accent"
+            title="Taskies Server"
+            summary="Your own Taskies server"
+            onClick={() => open({ add: "taskies" })}
+          />
+          <PrefButton
+            icon={<LuPlus aria-hidden size={24} />}
+            tone="accent"
+            title="CalDAV"
+            summary="Nextcloud, Radicale, Fastmail and more"
+            onClick={() => open({ add: "caldav" })}
+          />
+          <PrefButton
+            icon={<LuPlus aria-hidden size={24} />}
+            tone="accent"
+            title="WebDAV"
+            summary="Nextcloud Files, ownCloud, any WebDAV server"
+            onClick={() => open({ add: "webdav" })}
+          />
+          <PrefButton
+            icon={<LuPlus aria-hidden size={24} />}
+            tone="accent"
+            title="EteSync"
+            summary="End-to-end encrypted task lists"
+            onClick={() => open({ add: "etesync" })}
+          />
+        </PrefGroup>
+      )}
+      {targets.length > 0 && !adding && !choosing && (
+        <PrefGroup title="Defaults">
           <PrefChoice
             icon={<LuFolderPlus aria-hidden size={24} />}
-            title="New projects go to"
+            title="Default for New Projects"
             value={row?.defaultAccount ?? ""}
             choices={[
               local,
@@ -144,7 +193,7 @@ export function AccountsSettings() {
           {homes.length > 0 && (
             <PrefChoice
               icon={<LuTags aria-hidden size={24} />}
-              title="Labels, filters and settings sync with"
+              title="Default for Labels and Settings"
               value={row?.homeAccount ?? ""}
               choices={[
                 local,
@@ -157,9 +206,9 @@ export function AccountsSettings() {
         </PrefGroup>
       )}
       <p className="pref-note -mt-4">
-        Sync projects with a Taskies server, a CalDAV server or a WebDAV folder. The Inbox and
-        projects without an account stay on this device. This browser has no keychain: sign-in
-        tokens and app passwords are kept in its storage for this site.
+        <a href={SYNC_HELP} target="_blank" rel="noreferrer" className="underline">
+          Learn More About Sync
+        </a>
       </p>
     </Prefs>
   );
@@ -193,20 +242,20 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
         />
         <PrefButton
           icon={<LuRefreshCw aria-hidden size={24} />}
-          title="Sync now"
+          title="Sync Now"
           onClick={() => run(async () => sync?.run(account.id, true))}
         />
         {signedIn ? (
           <PrefButton
             icon={<LuLogOut aria-hidden size={24} />}
-            title={account.kind === "taskies" ? "Sign out" : "Forget password"}
+            title={account.kind === "taskies" ? "Sign Out" : "Forget Password"}
             onClick={() => run(leave)}
           />
         ) : (
           <PrefButton
             icon={<LuLogIn aria-hidden size={24} />}
             tone="accent"
-            title={account.kind === "taskies" ? "Sign in" : "Enter password"}
+            title={account.kind === "taskies" ? "Sign In" : "Enter Password"}
             aria-expanded={mode === "signIn"}
             onClick={() => setMode("signIn")}
           />
@@ -289,8 +338,11 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
 function AccountText({ account, status }: { account: Account; status?: AccountStatus }) {
   return (
     <>
-      {KIND_LABEL[account.kind]} · {account.username ? `${account.username} at ` : ""}
-      {account.url}
+      <span className="block">
+        {KIND_LABEL[account.kind]}
+        {account.username && ` · ${account.username}`}
+      </span>
+      <span className="block break-all">{account.url}</span>
       {status?.message && (
         <span
           className={`mt-1 block ${status.status === "synced" ? "text-muted" : "text-overdue"}`}
@@ -298,7 +350,7 @@ function AccountText({ account, status }: { account: Account; status?: AccountSt
           {status.message}{" "}
           {status.help && (
             <a href={status.help} target="_blank" rel="noreferrer" className="underline">
-              Setup help
+              Setup Help
             </a>
           )}
         </span>
@@ -340,7 +392,7 @@ function PasswordForm({
     <form onSubmit={submit} className="space-y-3">
       <div>
         <label htmlFor={id} className="field-label">
-          App password
+          App Password
         </label>
         <input
           id={id}
@@ -394,10 +446,10 @@ function RemoveDialog({
             Cancel
           </button>
           <button type="button" className="danger-button" onClick={() => onRemove(false)}>
-            Delete from this device
+            Delete from This Device
           </button>
           <button type="button" className="primary-button" onClick={() => onRemove(true)}>
-            Keep as local projects
+            Keep as Local Projects
           </button>
         </div>
       </div>

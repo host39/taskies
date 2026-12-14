@@ -369,7 +369,7 @@ function SetupField({
   onChange: (value: string) => void;
 }) {
   return (
-    <Field id={id} label="Setup token">
+    <Field id={id} label="Setup Token">
       <input
         id={id}
         className="text-field"
@@ -472,7 +472,7 @@ function PasswordSignIn({
 
   return (
     <form onSubmit={submit} className="space-y-3" aria-labelledby={labelledBy}>
-      <Field id={`${id}-user`} label="User name">
+      <Field id={`${id}-user`} label="User Name">
         <input
           id={`${id}-user`}
           className="text-field"
@@ -484,7 +484,7 @@ function PasswordSignIn({
         />
       </Field>
       {creating && (
-        <Field id={`${id}-display`} label="Display name">
+        <Field id={`${id}-display`} label="Display Name">
           <input
             id={`${id}-display`}
             className="text-field"

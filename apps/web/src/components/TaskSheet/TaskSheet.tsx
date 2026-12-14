@@ -26,12 +26,10 @@ import { type ChangeEvent, type ComponentProps, type FormEvent, useRef, useState
 import {
   LuAlignLeft,
   LuCalendarCheck2,
-  LuCircleCheck,
   LuCornerDownRight,
   LuCornerLeftUp,
   LuListChecks,
   LuPaperclip,
-  LuRotateCcw,
   LuSave,
   LuSparkles,
   LuTimer,
@@ -190,7 +188,8 @@ function NewTask({ defaults, onClose }: { defaults: Defaults; onClose: () => voi
       <RemindersRow
         reminders={fields.reminders ?? []}
         mode={fields.reminderMode ?? "once"}
-        dated={due !== null || start !== null}
+        start={start}
+        due={due}
         onChange={(reminders, reminderMode) => change({ reminders, reminderMode })}
       />
       <StartRow start={start} hidden={false} onChange={(next) => change({ start: next })} />
@@ -275,7 +274,8 @@ function Editor({
       <RemindersRow
         reminders={reminders}
         mode={task.reminderMode ?? "once"}
-        dated={task.due !== null || Boolean(task.start)}
+        start={task.start ?? null}
+        due={task.due}
         onChange={(next, reminderMode) => save({ reminders: next, reminderMode })}
       />
       <StartRow
@@ -286,44 +286,33 @@ function Editor({
       <Row icon={<LuTimer aria-hidden size={ICON} />}>
         <TimeSection task={task} />
       </Row>
-      <div className="flex flex-wrap items-center gap-2 px-4 py-4">
-        {completion.blocked > 0 ? (
-          <button
-            type="button"
-            className="secondary-button gap-1.5"
-            onClick={completion.completeAll}
-          >
-            <LuListChecks aria-hidden size={15} />
-            Complete all
-          </button>
-        ) : (
-          <button type="button" className="secondary-button gap-1.5" onClick={completion.toggle}>
-            {done ? <LuRotateCcw aria-hidden size={15} /> : <LuCircleCheck aria-hidden size={15} />}
-            {done ? "Reopen" : "Complete"}
-          </button>
-        )}
-        {task.recurrence && !done && (
-          <button
-            type="button"
-            className="secondary-button gap-1.5"
-            onClick={edits.completeForever}
-          >
-            <LuCalendarCheck2 aria-hidden size={15} />
-            Complete forever
-          </button>
-        )}
-        {onAsk && (
-          <button type="button" className="secondary-button gap-1.5" onClick={() => onAsk(task)}>
-            <LuSparkles aria-hidden size={15} />
-            Ask AI
-          </button>
-        )}
-        <button type="button" className="danger-button" onClick={remove}>
-          <LuTrash2 aria-hidden size={15} />
-          Delete task
-        </button>
-      </div>
-      <p className="px-4 pb-6 text-xs text-faint">
+      {/* Complete and Reopen are the checkbox at the top; these rows cover the rest. */}
+      {completion.blocked > 0 && (
+        <RowButton icon={<LuListChecks aria-hidden size={ICON} />} onClick={completion.completeAll}>
+          Complete All
+        </RowButton>
+      )}
+      {task.recurrence && !done && (
+        <RowButton
+          icon={<LuCalendarCheck2 aria-hidden size={ICON} />}
+          onClick={edits.completeForever}
+        >
+          Complete Forever
+        </RowButton>
+      )}
+      {onAsk && (
+        <RowButton icon={<LuSparkles aria-hidden size={ICON} />} onClick={() => onAsk(task)}>
+          Ask AI
+        </RowButton>
+      )}
+      <RowButton
+        icon={<LuTrash2 aria-hidden size={ICON} />}
+        className="text-overdue"
+        onClick={remove}
+      >
+        Delete Task
+      </RowButton>
+      <p className="px-4 pt-4 pb-6 text-xs text-faint">
         Created {new Date(task.createdAt).toLocaleDateString()}
       </p>
     </Frame>
@@ -370,8 +359,8 @@ function SubtaskField({ onAdd }: { onAdd: (title: string) => Promise<boolean> | 
     <form onSubmit={submit}>
       <input
         ref={field}
-        aria-label="Add subtask"
-        placeholder="Add subtask"
+        aria-label="Add Subtask"
+        placeholder="Add Subtask"
         enterKeyHint="done"
         className="sheet-input"
         value={title}
@@ -455,7 +444,7 @@ function Subtasks({ task }: { task: Task }) {
   );
 }
 
-/** An open task's files and "Add attachment" (a new task has none until it is saved). */
+/** An open task's files and "Add Attachment" (a new task has none until it is saved). */
 function Attachments({ task, attach }: { task: Task; attach: (files: File[]) => void }) {
   const { attachments } = useWorkspaceState();
   const input = useRef<HTMLInputElement>(null);
@@ -471,7 +460,7 @@ function Attachments({ task, attach }: { task: Task; attach: (files: File[]) => 
     return (
       <>
         <RowButton icon={<LuPaperclip aria-hidden size={ICON} />} onClick={add}>
-          <span className="text-muted">Add attachment</span>
+          <span className="text-muted">Add Attachment</span>
         </RowButton>
         {picker}
       </>
@@ -485,7 +474,7 @@ function Attachments({ task, attach }: { task: Task; attach: (files: File[]) => 
         ))}
       </ul>
       <button type="button" className="min-h-10 text-left text-muted" onClick={add}>
-        Add attachment
+        Add Attachment
       </button>
       {picker}
     </Row>

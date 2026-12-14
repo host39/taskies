@@ -1,6 +1,5 @@
 import { useAssistant } from "@web/assistant/hooks";
 import { PageTitle } from "@web/components/Layout/PageTitle";
-import { ACCENT_LABEL } from "@web/components/Settings/AccentChoice";
 import { clock } from "@web/components/Settings/Pref";
 import { GROUPS, SECTIONS, type SectionId } from "@web/components/Settings/sections";
 import { THEME_LABEL } from "@web/components/Settings/ThemeChoice";
@@ -9,7 +8,7 @@ import { useReminders } from "@web/reminders/hooks";
 import { settingsPath } from "@web/routes/path";
 import { SETTINGS } from "@web/store/types";
 import { useSyncState } from "@web/sync/hooks";
-import { readAccent, readTheme } from "@web/theme";
+import { readTheme } from "@web/theme";
 import { APP_VERSION } from "@web/version";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { LuChevronRight } from "react-icons/lu";
@@ -17,8 +16,8 @@ import { Link } from "react-router-dom";
 
 /**
  * Settings: cards of rows, each opening one section on its own page (`/settings/<section>`):
- * accounts (#4), look and feel, reminders (#7), task defaults (#8), time tracking (#17),
- * the AI helper (#14), AI apps on desktop, backup and restore (#11), and about.
+ * General (look and feel, reminders #7, time tracking #17), accounts (#4) with backup and
+ * restore (#11), task defaults (#8), the AI helper (#14) with AI apps on desktop, and about.
  */
 export default function SettingsPage() {
   const summary = useSummaries();
@@ -66,11 +65,9 @@ function useSummaries(): Partial<Record<SectionId, string>> {
   const time = (row?.reminderTime ?? "09:00:00").slice(0, 5);
 
   return {
-    accounts: count(accounts.length, "account", "No accounts, all on this device"),
-    look: `${ACCENT_LABEL[readAccent()]}, ${THEME_LABEL[readTheme()].toLowerCase()} theme`,
-    reminders: `All-day tasks at ${clock(time)}`,
+    general: `${THEME_LABEL[readTheme()]} theme, reminders at ${clock(time)}`,
+    accounts: count(accounts.length, "account", "Everything stays on this device"),
     defaults: custom ? count(custom, "custom value", "") : "App defaults",
-    time: row?.parallelTimers ? "Parallel timers" : "One timer at a time",
     assistant: count(providers, "provider", "Not set up"),
     "ai-apps": "Let AI apps on this computer use Taskies",
     backup: "Download or import a backup",

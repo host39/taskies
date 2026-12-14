@@ -12,13 +12,17 @@ import { connect, WEBDAV_HELP } from "@web/sync/webdav";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
 
-type AddAccountProps = { kind: AccountKind; onDone: () => void };
+type AddAccountProps = {
+  kind: AccountKind;
+  /** Called with the new account's name once it is connected, with nothing on Cancel. */
+  onDone: (connected?: string) => void;
+};
 
 const TITLE: Record<AccountKind, string> = {
-  taskies: "Add a Taskies server",
-  caldav: "Add a CalDAV account",
-  webdav: "Add a WebDAV folder",
-  etesync: "Add an EteSync account",
+  taskies: "Taskies Server",
+  caldav: "CalDAV",
+  webdav: "WebDAV",
+  etesync: "EteSync",
 };
 
 const ADDRESS: Record<AccountKind, string> = {
@@ -33,15 +37,6 @@ const PLACEHOLDER: Record<AccountKind, string> = {
   caldav: "https://cloud.example.com/remote.php/dav",
   webdav: "https://cloud.example.com/remote.php/dav/files/me/Taskies",
   etesync: "https://etesync.example.com",
-};
-
-/** What the server will hold, shown above the setup help. */
-const NOTE: Record<AccountKind, string> = {
-  taskies: "",
-  caldav: "",
-  webdav: "Taskies keeps one file per task and project in this folder, unencrypted. ",
-  etesync:
-    "Every task list of the account becomes a project, end-to-end encrypted. The password never leaves this device. ",
 };
 
 const HELP: Record<AccountKind, string> = {
@@ -130,7 +125,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
         setStep("calendars");
       } else {
         await connectDirect();
-        onDone();
+        onDone(input().name);
       }
     } catch (caught) {
       setError({
@@ -171,7 +166,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
         projects: { put: chosen.map(({ project }) => project) },
       })
     );
-    if (saved) onDone();
+    if (saved) onDone(input().name);
   };
 
   const blocked = kind === "taskies" ? undefined : sync?.plainBlocked(kind);
@@ -180,7 +175,12 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
       <div className="space-y-3 text-sm" role="alert">
         <p>{blocked}</p>
         <div className="pref-actions">
-          <button type="button" className="secondary-button" onClick={onDone} data-autofocus>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => onDone()}
+            data-autofocus
+          >
             Close
           </button>
         </div>
@@ -194,7 +194,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
         <TaskiesSignIn
           url={url}
           intent={{ kind: "add", name: name.trim() }}
-          onCancel={onDone}
+          onCancel={() => onDone()}
           onToken={async (token, keys) => {
             try {
               const account = await sync?.addAccount(input(), token);
@@ -202,7 +202,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
             } finally {
               if (keys) wipe(keys);
             }
-            onDone();
+            onDone(input().name);
           }}
         />
       </div>
@@ -253,11 +253,11 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           </p>
         )}
         <div className="pref-actions">
-          <button type="button" className="secondary-button" onClick={onDone}>
+          <button type="button" className="secondary-button" onClick={() => onDone()}>
             Cancel
           </button>
           <button type="submit" className="primary-button">
-            Add account
+            Add Account
           </button>
         </div>
       </form>
@@ -287,7 +287,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
       </div>
       <div>
         <label htmlFor={`${id}-name`} className="field-label">
-          Name in the sidebar
+          Name in the Sidebar
         </label>
         <input
           id={`${id}-name`}
@@ -302,7 +302,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
         <>
           <div>
             <label htmlFor={`${id}-user`} className="field-label">
-              User name
+              User Name
             </label>
             <input
               id={`${id}-user`}
@@ -334,22 +334,20 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           {error.message}{" "}
           {error.help && (
             <a href={error.help} target="_blank" rel="noreferrer" className="underline">
-              How to allow this site
+              How to Allow This Site
             </a>
           )}
         </p>
       )}
       {kind !== "taskies" && !error && (
         <p className="text-sm text-muted">
-          {NOTE[kind]}
-          The browser reaches your server directly, so it must allow this site (CORS).{" "}
           <a href={HELP[kind]} target="_blank" rel="noreferrer" className="underline">
-            Setup help
+            {`Learn More About ${TITLE[kind]}`}
           </a>
         </p>
       )}
       <div className="pref-actions">
-        <button type="button" className="secondary-button" onClick={onDone}>
+        <button type="button" className="secondary-button" onClick={() => onDone()}>
           Cancel
         </button>
         <button type="submit" className="primary-button" disabled={busy}>

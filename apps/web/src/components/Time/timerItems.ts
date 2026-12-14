@@ -13,21 +13,21 @@ export function timerItems(
   if (!entry) {
     return [
       {
-        label: "Start timer",
+        label: "Start Timer",
         icon: LuPlay,
         onSelect: () => run(() => workspace.startTimer(taskId)),
       },
     ];
   }
   const stop: MenuItem = {
-    label: "Stop timer",
+    label: "Stop Timer",
     icon: LuSquare,
     onSelect: () => run(() => workspace.stopTimer(entry.id)),
   };
   if (entry.pausedAt === null) {
     return [
       {
-        label: "Pause timer",
+        label: "Pause Timer",
         icon: LuPause,
         onSelect: () => run(() => workspace.pauseTimer(entry.id)),
       },
@@ -36,7 +36,7 @@ export function timerItems(
   }
   return [
     {
-      label: "Resume timer",
+      label: "Resume Timer",
       icon: LuPlay,
       onSelect: () => run(() => workspace.resumeTimer(entry.id)),
     },

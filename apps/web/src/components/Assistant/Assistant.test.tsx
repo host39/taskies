@@ -129,15 +129,15 @@ describe("screens", () => {
       baseUrl: "http://localhost:11434/v1",
     });
     const html = render("/settings/assistant", providers);
-    expect(html).toContain("AI helper");
+    expect(html).toContain("AI Helper");
     expect(html).toContain("Home Ollama");
     expect(html).toContain("Self-hosted (OpenAI-compatible), llama3.3");
     expect(html).toContain("Default");
-    expect(html).toContain("Test connection");
-    expect(html).toContain("never synced and never put in backups");
-    expect(html).toContain("Hide these projects from the helper");
+    expect(html).toContain("Test Connection");
+    expect(html).toContain("Keys stay on this device.");
+    expect(html).toContain("Hide These Projects from the Helper");
     expect(html).toContain("Private");
-    expect(html).toContain("Clear action log");
+    expect(html).toContain("Clear Action Log");
   });
 
   test("the chat asks for a provider first", () => {
@@ -145,7 +145,22 @@ describe("screens", () => {
     expect(html).toContain("Taskies | AI Helper");
     expect(html).toContain("Set up an AI provider first");
     expect(html).toContain('href="/settings/assistant"');
-    expect(render("/inbox", null)).toContain('href="/assistant"');
+  });
+
+  test("the helper and Ask AI show only once a provider is set up", async () => {
+    const providers = new Providers(new MemoryStore(), memory());
+    const none = render("/inbox", providers);
+    expect(none).not.toContain('href="/assistant"');
+    expect(none).not.toContain("AI helper</span>");
+    await providers.put({
+      id: "local",
+      kind: "compatible",
+      name: "Ollama",
+      model: "llama3.3",
+      baseUrl: "http://localhost:11434/v1",
+    });
+    expect(providers.ready()).toBe(true);
+    expect(render("/inbox", providers)).toContain('href="/assistant"');
   });
 
   test("the chat warns that hosted providers get the data, not self-hosted ones", async () => {

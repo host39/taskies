@@ -41,24 +41,18 @@ export function AiAppsSettings() {
 
   return (
     <Prefs>
-      <PrefGroup
-        label="AI apps"
-        note="Only apps running under your account can connect. Every change they make can be undone."
-      >
+      <PrefGroup label="AI Apps">
         <PrefSwitch
           icon={<LuBot aria-hidden size={24} />}
-          title="Let AI apps on this computer use Taskies (MCP)"
-          summary="They can read, add and change tasks on this device, also local, CalDAV and encrypted ones."
+          title="Allow AI Apps (MCP)"
+          summary="They can read and change the tasks on this device"
           checked={server !== null}
           onChange={toggle}
         />
         {error && <PrefItem tone="danger" title={error} />}
       </PrefGroup>
       {server && (
-        <PrefGroup
-          title="Connect an AI app"
-          note="Add this to your AI app's MCP settings (for example Claude Desktop). Taskies must be running."
-        >
+        <PrefGroup title="Connect an AI App" note="Paste this into your AI app's MCP settings.">
           <PrefBlock>
             <pre className="overflow-x-auto rounded-xl bg-canvas p-3 text-xs">
               {clientConfig(server)}

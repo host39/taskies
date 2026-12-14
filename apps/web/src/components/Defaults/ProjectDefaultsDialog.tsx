@@ -53,7 +53,7 @@ export function ProjectDefaultsDialog({ open, project, onClose }: ProjectDefault
             disabled={!project.defaults}
             onClick={() => run(() => workspace.setProjectDefaults(project.id, null))}
           >
-            Use global defaults
+            Use Global Defaults
           </button>
           <button type="button" data-autofocus className="primary-button" onClick={onClose}>
             Done

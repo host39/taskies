@@ -35,7 +35,6 @@ import {
   LuListFilter,
   LuListTodo,
   LuSettings,
-  LuSparkles,
   LuTag,
   LuTimer,
 } from "react-icons/lu";
@@ -117,9 +116,6 @@ export function Sidebar() {
         </NavItem>
         <NavItem to={path.calendar} label="Calendar" count={0}>
           <LuCalendar aria-hidden size={18} className="text-[#d56e00] dark:text-[#f5a83d]" />
-        </NavItem>
-        <NavItem to={path.assistant} label="AI helper" count={0}>
-          <LuSparkles aria-hidden size={18} className="text-accent" />
         </NavItem>
         <li>
           <button

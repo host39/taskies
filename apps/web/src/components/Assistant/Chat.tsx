@@ -159,7 +159,7 @@ export function Chat() {
             disabled={busy || chat.turns.length === 0}
             onClick={clear}
           >
-            Clear conversation
+            Clear Conversation
           </button>
         </div>
       </header>
@@ -313,11 +313,7 @@ function NoProvider() {
       <div className="settings-card mt-4 text-sm max-md:text-base">
         <LuSparkles aria-hidden size={22} className="mb-2 text-accent" />
         <p className="font-semibold">Set up an AI provider first</p>
-        <p className="mt-1 text-muted">
-          The helper answers questions about your tasks and can add, plan and change them. It uses
-          an AI provider you choose: Anthropic, OpenAI, or a self-hosted model. Add one with your
-          own API key in Settings.
-        </p>
+        <p className="mt-1 text-muted">Add a provider with your own API key in Settings.</p>
         <Link to={settingsPath("assistant")} className="primary-button mt-3">
           Open Settings
         </Link>

@@ -123,7 +123,7 @@ export function PasswordRecovery({ url, onBack, initial }: PasswordRecoveryProps
       <p className="text-sm text-muted">{RESET_NOTE}</p>
       <div className="pref-actions">
         <button type="button" className="primary-button" onClick={() => onBack(username)}>
-          Sign in
+          Sign In
         </button>
       </div>
     </div>
@@ -145,10 +145,10 @@ function EmailStep({
     onSend(email);
   };
   return (
-    <form onSubmit={submit} className="space-y-3" aria-label="Recover your password">
+    <form onSubmit={submit} className="space-y-3" aria-label="Recover Your Password">
       <h3 className="text-base font-semibold">Forgot password</h3>
       <p className="text-xs text-muted">Enter the email address of your account to get a code.</p>
-      <Field id={`${id}-email`} label="Email address">
+      <Field id={`${id}-email`} label="Email Address">
         <input
           id={`${id}-email`}
           type="email"
@@ -168,7 +168,7 @@ function EmailStep({
           Cancel
         </button>
         <button type="submit" className="primary-button" disabled={busy}>
-          Email me a code
+          Email Me a Code
         </button>
       </div>
     </form>
@@ -195,7 +195,7 @@ function CodeStep({
     onVerify(code);
   };
   return (
-    <form onSubmit={submit} className="space-y-3" aria-label="Enter the code from the mail">
+    <form onSubmit={submit} className="space-y-3" aria-label="Enter the Code from the Mail">
       <p className="text-sm text-muted" role="status">
         {`We sent a code to ${masked(email)} if it belongs to an account. Type it below, or open the link in the mail in this browser.`}
       </p>
@@ -221,7 +221,7 @@ function CodeStep({
           className="pref-text-button justify-center sm:mr-auto"
           onClick={onBackStep}
         >
-          Use another address
+          Use Another Address
         </button>
         <button type="button" className="secondary-button" onClick={onCancel}>
           Cancel
@@ -253,8 +253,8 @@ export function NewPassword({
     if (!differs) onSubmit(password);
   };
   return (
-    <form onSubmit={send} className="space-y-3" aria-label="Choose a new password">
-      <Field id={`${id}-password`} label="New password">
+    <form onSubmit={send} className="space-y-3" aria-label="Choose a New Password">
+      <Field id={`${id}-password`} label="New Password">
         <input
           id={`${id}-password`}
           type="password"
@@ -267,7 +267,7 @@ export function NewPassword({
           onChange={(event) => setPassword(event.target.value)}
         />
       </Field>
-      <Field id={`${id}-confirm`} label="Repeat the new password">
+      <Field id={`${id}-confirm`} label="Repeat the New Password">
         <input
           id={`${id}-confirm`}
           type="password"

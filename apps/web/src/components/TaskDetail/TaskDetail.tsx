@@ -162,7 +162,7 @@ function Editor({
 
         <div>
           <span className="field-label" id={`${ids.date}-label`}>
-            Due date
+            Due Date
           </span>
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor={ids.date} className="sr-only">
@@ -263,7 +263,7 @@ function Editor({
         </span>
         <button type="button" className="danger-button" onClick={remove}>
           <LuTrash2 aria-hidden size={15} />
-          Delete task
+          Delete Task
         </button>
       </div>
     </div>
@@ -299,7 +299,7 @@ function Subtasks({ task }: { task: Task }) {
         {blocked > 0 && (
           <button type="button" className="chip ml-auto font-normal" onClick={completeAll}>
             <LuListChecks aria-hidden size={13} />
-            Complete all
+            Complete All
           </button>
         )}
       </h3>
@@ -326,8 +326,8 @@ function Subtasks({ task }: { task: Task }) {
         <LuPlus aria-hidden size={16} className="shrink-0 text-accent" />
         <input
           ref={field}
-          aria-label="Add subtask"
-          placeholder="Add subtask"
+          aria-label="Add Subtask"
+          placeholder="Add Subtask"
           className="text-field border-transparent px-1 py-1.5 hover:border-line"
           value={title}
           maxLength={500}
@@ -355,13 +355,13 @@ function RepeatField({ task }: { task: Task }) {
         />
         {task.recurrence && (
           <button type="button" className="chip" onClick={() => repeat(null)}>
-            Remove repeat
+            Remove Repeat
           </button>
         )}
         {task.recurrence && !done && (
           <button type="button" className="chip" onClick={completeForever}>
             <LuCalendarCheck2 aria-hidden size={13} />
-            Complete forever
+            Complete Forever
           </button>
         )}
       </div>
@@ -379,7 +379,7 @@ function StartField({ task, onSave }: { task: Task; onSave: (patch: TaskPatch) =
   return (
     <div>
       <label htmlFor={id} className="field-label">
-        Start date
+        Start Date
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -411,7 +411,7 @@ function StartField({ task, onSave }: { task: Task; onSave: (patch: TaskPatch) =
   );
 }
 
-/** When the task rings: the reminders and the ring mode, with a hint while no date can fire them. */
+/** When the task rings: the reminders, each with its ring time, and the ring mode. */
 function RemindersField({ task, onSave }: { task: Task; onSave: (patch: TaskPatch) => void }) {
   const headingId = useId();
   const reminders = task.reminders ?? [];
@@ -423,11 +423,9 @@ function RemindersField({ task, onSave }: { task: Task; onSave: (patch: TaskPatc
       <RemindersEditor
         reminders={reminders}
         mode={task.reminderMode ?? "once"}
+        dates={{ start: task.start ?? null, due: task.due }}
         onChange={(reminders, reminderMode) => onSave({ reminders, reminderMode })}
       />
-      {reminders.length > 0 && !task.due && !task.start && (
-        <p className="mt-1 text-xs text-faint">Add a date for these reminders to ring.</p>
-      )}
     </section>
   );
 }

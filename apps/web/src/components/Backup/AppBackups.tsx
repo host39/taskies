@@ -88,18 +88,11 @@ export function AppBackups() {
         .join(", ");
 
   return (
-    <PrefGroup
-      title="Automatic backups"
-      note={
-        pickable
-          ? "Backups of this device's data, for every account, made while the app is open and kept in the folder below."
-          : "Backups of this device's data, for every account, made while the app is open and kept in its storage on this device. Download one to keep it elsewhere."
-      }
-    >
+    <PrefGroup title="Automatic Backups">
       {pickable && (
         <PrefButton
           icon={<LuFolderOpen aria-hidden size={24} />}
-          title="Backup folder"
+          title="Backup Folder"
           summary={folder?.path ?? "…"}
           aria-description="Choose the backup folder"
           onClick={() =>
@@ -121,7 +114,7 @@ export function AppBackups() {
                   })
                 }
               >
-                Use default
+                Use Default
               </button>
             ) : undefined
           }
@@ -151,14 +144,14 @@ export function AppBackups() {
         />
       )}
       <PrefChoice
-        title="Backups to keep"
+        title="Backups to Keep"
         value={settings.keep}
         choices={keeps.map((count) => ({ value: count, label: String(count) }))}
         onChange={(keep) => save({ keep })}
       />
       <PrefSwitch
         icon={<LuPaperclip aria-hidden size={24} />}
-        title="Include attachment files"
+        title="Include Attachment Files"
         checked={settings.attachments}
         onChange={(attachments) => save({ attachments })}
       />
@@ -176,7 +169,7 @@ export function AppBackups() {
       {settings.encrypt && (
         <PrefButton
           icon={<LuKeyRound aria-hidden size={24} />}
-          title="Show the backup password"
+          title="Show the Backup Password"
           summary="Write it down: a downloaded backup opens only with it"
           onClick={() => run(async () => setShown(await backups.password()))}
         />
@@ -196,7 +189,7 @@ export function AppBackups() {
       <PrefButton
         icon={<LuArchive aria-hidden size={24} />}
         tone="accent"
-        title="Back up now"
+        title="Back Up Now"
         onClick={() =>
           run(async () => {
             await backups.backUp();

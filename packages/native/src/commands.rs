@@ -1,5 +1,7 @@
 //! The store commands the web app's `NativeStore` (`apps/web/src/store/native.ts`) invokes.
 
+use std::borrow::Cow;
+
 use tauri::State;
 use tauri::ipc::{InvokeBody, Request, Response};
 
@@ -7,6 +9,17 @@ use crate::store::{Change, DEVICE_KINDS, KINDS, Records, Store, StoreError};
 
 /// The header that names the attachment of a `blob_put` body.
 const BLOB_ID: &str = "x-blob-id";
+
+/// The bytes of a command body. Desktop web views send a `Uint8Array` as a raw body; Android's
+/// web view cannot read request bodies, so Tauri posts it as a JSON array of numbers there.
+pub fn bytes<'a>(body: &'a InvokeBody, what: &str) -> Result<Cow<'a, [u8]>, String> {
+    match body {
+        InvokeBody::Raw(bytes) => Ok(Cow::Borrowed(bytes)),
+        InvokeBody::Json(value) => serde_json::from_value::<Vec<u8>>(value.clone())
+            .map(Cow::Owned)
+            .map_err(|_| format!("Send the {what} as bytes.")),
+    }
+}
 
 /// Logs a failure with its details and hands the web app the message.
 fn logged<T>(result: Result<T, StoreError>, key: &'static str) -> Result<T, StoreError> {
@@ -41,18 +54,16 @@ pub async fn blob_get(store: State<'_, Store>, id: String) -> Result<Response, S
     }))
 }
 
-/// The body is the raw bytes; the `x-blob-id` header names the attachment.
+/// The body is the bytes (`bytes`); the `x-blob-id` header names the attachment.
 #[tauri::command]
 pub async fn blob_put(store: State<'_, Store>, request: Request<'_>) -> Result<(), String> {
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Send the blob as raw bytes.".to_owned());
-    };
+    let bytes = bytes(request.body(), "attachment")?;
     let id = request
         .headers()
         .get(BLOB_ID)
         .and_then(|value| value.to_str().ok())
         .ok_or_else(|| format!("Name the blob in the `{BLOB_ID}` header."))?;
-    logged(store.put_blob(id, bytes), "native.store.blob-put.failed").map_err(|e| e.to_string())
+    logged(store.put_blob(id, &bytes), "native.store.blob-put.failed").map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -63,4 +74,33 @@ pub async fn blob_delete(store: State<'_, Store>, ids: Vec<String>) -> Result<()
 #[tauri::command]
 pub async fn blob_ids(store: State<'_, Store>) -> Result<Vec<String>, StoreError> {
     logged(store.blob_ids(), "native.store.blob-ids.failed")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use tauri::ipc::InvokeBody;
+
+    use crate::commands::bytes;
+
+    #[test]
+    fn reads_raw_bodies() {
+        let body = InvokeBody::Raw(vec![1, 2, 255]);
+        assert_eq!(bytes(&body, "attachment").unwrap().as_ref(), &[1, 2, 255]);
+    }
+
+    #[test]
+    fn reads_android_json_bodies() {
+        let body = InvokeBody::Json(json!([1, 2, 255]));
+        assert_eq!(bytes(&body, "attachment").unwrap().as_ref(), &[1, 2, 255]);
+    }
+
+    #[test]
+    fn refuses_other_json() {
+        let body = InvokeBody::Json(json!({ "id": "a" }));
+        assert_eq!(
+            bytes(&body, "attachment").unwrap_err(),
+            "Send the attachment as bytes."
+        );
+    }
 }

@@ -58,16 +58,16 @@ describe("sign-in screen", () => {
   test("offers every method the server reports", () => {
     const html = signIn(ALL);
     expect(html).toContain("Sign in with Authelia");
-    expect(html).toContain("User name");
+    expect(html).toContain("User Name");
     expect(html).toContain("Sign in with an email code instead");
-    expect(html).not.toContain("Setup token");
+    expect(html).not.toContain("Setup Token");
   });
 
   test("shows only the provider and email when passwords are off", () => {
     const html = signIn({ ...ALL, methods: ["oidc", "email"] });
     expect(html).toContain("Sign in with Authelia");
-    expect(html).toContain("Email me a code");
-    expect(html).not.toContain("User name");
+    expect(html).toContain("Email Me a Code");
+    expect(html).not.toContain("User Name");
     expect(html).not.toContain("Use a password instead");
   });
 
@@ -80,7 +80,7 @@ describe("sign-in screen", () => {
   test("asks for the setup token on a first run without passwords", () => {
     const html = signIn({ ...ALL, needsSetup: true, methods: ["oidc"] });
     expect(html).toContain("Set up this server");
-    expect(html).toContain("Setup token");
+    expect(html).toContain("Setup Token");
     expect(html).toContain("Sign in with Authelia");
   });
 
@@ -125,7 +125,7 @@ describe("sign-in screen", () => {
     );
     expect(html).toContain("jane@example.com");
     expect(html).toContain('autoComplete="one-time-code"');
-    expect(html).toContain("Use another address");
+    expect(html).toContain("Use Another Address");
   });
 });
 
@@ -158,13 +158,13 @@ describe("second sign-in step", () => {
     expect(html).toContain("authenticator app");
     expect(html).toContain('inputMode="numeric"');
     expect(html).toContain('autoComplete="one-time-code"');
-    expect(html).toContain("Use a security key");
-    expect(html).toContain("Use a recovery code");
-    expect(html).toContain("Start over");
+    expect(html).toContain("Use a Security Key");
+    expect(html).toContain("Use a Recovery Code");
+    expect(html).toContain("Start Over");
   });
 
   test("hides the security key where WebAuthn is missing, as in the desktop and phone apps", () => {
-    expect(second(STEP, false)).not.toContain("Use a security key");
+    expect(second(STEP, false)).not.toContain("Use a Security Key");
   });
 
   test("a key-only account signs in with the key; a recovery-only one asks for the code", () => {

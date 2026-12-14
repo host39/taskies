@@ -129,7 +129,7 @@ export function AssistantSettings() {
     <Prefs>
       <PrefGroup
         title="Providers"
-        note="Chat with an AI that reads and changes your tasks. The tasks you ask about are sent to the provider you choose and pay for, unless it is self-hosted. API keys stay on this device: they are never synced and never put in backups."
+        note="The tasks you ask about go to the provider you pick. Keys stay on this device."
       >
         {saved.providers.map((config) => (
           <PrefBlock key={config.id}>
@@ -161,7 +161,7 @@ export function AssistantSettings() {
                 disabled={tested?.id === config.id && tested.state === "testing"}
                 onClick={() => test(config)}
               >
-                Test connection
+                Test Connection
               </button>
               {config.id !== selected && (
                 <button
@@ -172,7 +172,7 @@ export function AssistantSettings() {
                     refresh();
                   }}
                 >
-                  Make default
+                  Make Default
                 </button>
               )}
               <button
@@ -219,17 +219,14 @@ export function AssistantSettings() {
           <PrefButton
             icon={<LuPlus aria-hidden size={24} />}
             tone="accent"
-            title="Add provider"
+            title="Add Provider"
             summary={saved.providers.length === 0 ? "No AI provider yet." : undefined}
             onClick={() => setEditing(toDraft())}
           />
         )}
       </PrefGroup>
 
-      <PrefGroup
-        title="Hide these projects from the helper"
-        note="The helper cannot read or change their tasks, sections or time."
-      >
+      <PrefGroup title="Hide These Projects from the Helper">
         {projectOptions(projects).map((option) => (
           <PrefSwitch
             key={option.id}
@@ -241,7 +238,7 @@ export function AssistantSettings() {
         ))}
       </PrefGroup>
 
-      <PrefGroup title="Changes made by the helper">
+      <PrefGroup title="Changes Made by the Helper">
         {actions.length === 0 ? (
           <PrefItem icon={<LuHistory aria-hidden size={24} />} title="No changes yet." />
         ) : (
@@ -249,7 +246,7 @@ export function AssistantSettings() {
         )}
         <PrefButton
           icon={<LuMessageSquareX aria-hidden size={24} />}
-          title="Clear conversation"
+          title="Clear Conversation"
           summary="Start the chat afresh"
           disabled={!assistant || turns === 0}
           onClick={() => {
@@ -259,7 +256,7 @@ export function AssistantSettings() {
         />
         <PrefButton
           icon={<LuListX aria-hidden size={24} />}
-          title="Clear action log"
+          title="Clear Action Log"
           summary="Forget the changes listed here"
           disabled={!assistant || actions.length === 0}
           onClick={() => {

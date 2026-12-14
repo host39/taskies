@@ -110,7 +110,7 @@ export function ProviderForm({ initial, onSave, onCancel }: ProviderFormProps) {
         : "Stays on this device.";
 
   return (
-    <form onSubmit={submit} className="space-y-3" aria-label="AI provider">
+    <form onSubmit={submit} className="space-y-3" aria-label="AI Provider">
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label htmlFor={`${id}-kind`} className="field-label">

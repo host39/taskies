@@ -9,12 +9,11 @@ import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
 import { FilterLists } from "@web/components/View/FilterLists";
 import { setShowLater, useShowLater } from "@web/components/View/later";
-import { SortHint } from "@web/components/View/SortHint";
 import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
 import { isBoard } from "@web/views/board";
-import { sortHint } from "@web/views/options";
+import { isManual } from "@web/views/options";
 import { inProject } from "@web/views/select";
 import { hideLater } from "@web/views/start";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
@@ -29,9 +28,10 @@ export default function InboxPage() {
   const { today } = useUi();
   const settings = useViewOptions(VIEW);
   const { options } = settings;
+  // A sorted or grouped list shows its groups; drag works only in manual order.
+  const sorted = !isManual(options);
   const later = useShowLater(VIEW);
   const inbox = workspace.inbox();
-  const hint = sortHint(options);
   const listed = useMemo(
     () => hideLater(inProject(tasks, inbox.id, options.showCompleted), today, later),
     [tasks, inbox.id, options.showCompleted, today, later]
@@ -60,9 +60,8 @@ export default function InboxPage() {
       />
       {board ? (
         <Board view={VIEW} settings={settings} tasks={cards} label="Inbox" projectId={inbox.id} />
-      ) : hint ? (
+      ) : sorted ? (
         <>
-          <SortHint text={hint} onManual={() => settings.change({ sort: [], group: "none" })} />
           <FilterLists
             filters={ALL}
             options={options}

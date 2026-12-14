@@ -62,26 +62,6 @@ export function isManual(options: ViewOptions): boolean {
   return options.sort.length === 0 && options.group === "none";
 }
 
-function sortLabel(key: SortKey): string {
-  return SORT_KEYS.find((item) => item.key === key)?.label.toLowerCase() ?? key;
-}
-
-/**
- * What a manual list says once it is sorted or grouped: "Sorted by due date, drag is off".
- * `null` while it is manual.
- */
-export function sortHint(options: ViewOptions): string | null {
-  if (isManual(options)) return null;
-  const parts: string[] = [];
-  const first = options.sort[0];
-  if (first) parts.push(`Sorted by ${sortLabel(first.key)}`);
-  if (options.group !== "none") {
-    const group = GROUPS.find((item) => item.value === options.group)?.label.toLowerCase();
-    parts.push(parts.length ? `grouped by ${group}` : `Grouped by ${group}`);
-  }
-  return `${parts.join(" and ")}, drag is off`;
-}
-
 /**
  * The filters with completed tasks included when `show` is set. A query that never names
  * `completed` leaves completed tasks out, so naming it with `open | completed` lets them in.

@@ -27,6 +27,8 @@ function secretId(provider: string): string {
 }
 
 export class Providers {
+  private readonly listeners = new Set<() => void>();
+
   constructor(
     private readonly store: Pick<Store, "loadDevice" | "write">,
     private readonly storage: Pick<Storage, "getItem" | "setItem"> = localStorage
@@ -39,6 +41,19 @@ export class Providers {
     } catch {
       return { providers: [] };
     }
+  }
+
+  /** Whether a provider is set up: without one the app shows no AI helper. */
+  ready(): boolean {
+    return this.list().providers.length > 0;
+  }
+
+  /** Calls `listener` after each change to the providers. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   /** The default provider, or the first one. */
@@ -94,6 +109,7 @@ export class Providers {
 
   private save(saved: Saved): void {
     this.storage.setItem(KEY, JSON.stringify(saved));
+    for (const listener of this.listeners) listener();
   }
 }
 

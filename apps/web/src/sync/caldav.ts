@@ -61,6 +61,9 @@ import { colorHex } from "@web/views/colors";
 /** Where the settings page sends users whose CalDAV server does not allow this site. */
 export const CORS_HELP = "https://github.com/host39/taskies/blob/main/docs/sync.md#caldav";
 
+/** What sync does and where sign-in secrets are kept, for "Learn More" in Settings. */
+export const SYNC_HELP = "https://github.com/host39/taskies/blob/main/docs/sync.md";
+
 /**
  * One synced task calendar and the project it maps to. `name` and `color` are the project's
  * name and colour last written to the calendar (or read from it); a project that differs gets a

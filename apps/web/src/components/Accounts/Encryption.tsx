@@ -151,7 +151,7 @@ export function Encryption({ account }: { account: Account }) {
   const close = () => setMode(null);
 
   return (
-    <PrefGroup title="End-to-end encryption">
+    <PrefGroup title="End-to-End Encryption">
       <PrefItem
         icon={enabled ? <LuLock aria-hidden size={24} /> : <LuLockOpen aria-hidden size={24} />}
         title={!enabled ? "Off" : locked ? "On, locked on this device" : "On"}
@@ -165,7 +165,7 @@ export function Encryption({ account }: { account: Account }) {
         <PrefButton
           icon={<LuShieldCheck aria-hidden size={24} />}
           tone="accent"
-          title="Turn on"
+          title="Turn On"
           aria-label={`Turn on encryption for ${account.name}`}
           onClick={() => setMode("enable")}
         />
@@ -184,14 +184,14 @@ export function Encryption({ account }: { account: Account }) {
         <>
           <PrefButton
             icon={<LuKeyRound aria-hidden size={24} />}
-            title={hasPassphrase(header) ? "Change passphrase" : "Add passphrase"}
+            title={hasPassphrase(header) ? "Change Passphrase" : "Add Passphrase"}
             onClick={() => setMode("passphrase")}
           />
           {header && <Slots account={account} header={header} offered={offered} />}
           <PrefButton
             icon={<LuLockOpen aria-hidden size={24} />}
             tone="danger"
-            title="Turn off"
+            title="Turn Off"
             aria-label={`Turn off encryption for ${account.name}`}
             onClick={() => setMode("disable")}
           />
@@ -318,7 +318,7 @@ function NewPassphrase({
       </div>
       <div>
         <label htmlFor={`${id}-two`} className="field-label">
-          Type it again
+          Type It Again
         </label>
         <input
           id={`${id}-two`}
@@ -356,7 +356,7 @@ function RecoveryKey({ account, recovery }: { account: Account; recovery: string
   return (
     <>
       <output
-        aria-label="Recovery key"
+        aria-label="Recovery Key"
         className="block select-all rounded-lg bg-hover p-3 text-center font-mono text-sm break-all"
       >
         {recovery}
@@ -370,7 +370,7 @@ function RecoveryKey({ account, recovery }: { account: Account; recovery: string
           Copy
         </button>
         <button type="button" className="secondary-button" onClick={download}>
-          Download as a file
+          Download as a File
         </button>
       </div>
     </>
@@ -470,7 +470,7 @@ export function Slots({
         <PrefButton
           icon={<LuLogIn aria-hidden size={24} />}
           tone="accent"
-          title={stale ? "Replace password unlock" : "Unlock with my password"}
+          title={stale ? "Replace Password Unlock" : "Unlock with My Password"}
           summary={
             stale
               ? "Your password changed or was reset: make your current password unlock again."
@@ -482,21 +482,21 @@ export function Slots({
       <PrefButton
         icon={<LuPlus aria-hidden size={24} />}
         tone="accent"
-        title="Make a new recovery key"
+        title="Make a New Recovery Key"
         onClick={() => setMaking(true)}
       />
       {keys && (
         <PrefButton
           icon={<LuFingerprint aria-hidden size={24} />}
           tone="accent"
-          title="Add security key"
+          title="Add Security Key"
           onClick={() => setAdding(true)}
         />
       )}
       {!keys && keyPath() !== "browser" && (
         <PrefItem
           icon={<LuFingerprint aria-hidden size={24} />}
-          title="Security keys"
+          title="Security Keys"
           summary={NO_KEYS}
         />
       )}
@@ -650,7 +650,7 @@ function KeyDialog({
   };
 
   return (
-    <Frame open={open} label="Add security key" onClose={busy ? () => undefined : reset}>
+    <Frame open={open} label="Add Security Key" onClose={busy ? () => undefined : reset}>
       <form onSubmit={add} className="space-y-3">
         <p className="text-sm text-muted">
           A security key or passkey with PIN or fingerprint unlocks this account on this device.
@@ -738,7 +738,7 @@ function RecoveryDialog({
   const close = recovery && !saved ? () => undefined : reset;
 
   return (
-    <Frame open={open} label="New recovery key" onClose={close}>
+    <Frame open={open} label="New Recovery Key" onClose={close}>
       {!recovery ? (
         <form onSubmit={make} className="space-y-3">
           <p className="text-sm text-muted">
@@ -746,7 +746,7 @@ function RecoveryDialog({
           </p>
           {old.length > 0 && (
             <label htmlFor={replaceId} className="switch-row cursor-pointer">
-              Remove the old recovery keys
+              Remove the Old Recovery Keys
               <input
                 id={replaceId}
                 type="checkbox"
@@ -1011,7 +1011,7 @@ function ChangeDialog({
           {adding ? "this" : "the new"} passphrase; your other ways to unlock keep working.
         </p>
         <NewPassphrase
-          label="New passphrase"
+          label="New Passphrase"
           value={value}
           again={again}
           onChange={(one, two) => {
@@ -1139,7 +1139,7 @@ export function UnlockDialog({
             onClick={() => void touch()}
           >
             <LuFingerprint aria-hidden size={24} />
-            Use security key
+            Use Security Key
           </button>
         )}
         {stale && <p className="text-sm text-overdue">{STALE_PASSWORD}</p>}
@@ -1177,7 +1177,7 @@ export function UnlockDialog({
         </div>
         {recovering && (
           <NewPassphrase
-            label="New passphrase"
+            label="New Passphrase"
             value={value}
             again={again}
             onChange={(one, two) => {

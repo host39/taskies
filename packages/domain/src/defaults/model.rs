@@ -140,8 +140,8 @@ fn check_days(field: &'static str, days: u16) -> Result<(), DomainError> {
 
 impl TaskDefaults {
     /// The app's own defaults, what every absent field means: no project (the Inbox), no labels,
-    /// no priority, no dates, no repeat, empty notes, and the default reminders (at start,
-    /// at due, when overdue) ringing once.
+    /// no priority, no dates, no repeat, empty notes, and no reminders (ringing once when
+    /// some are added).
     pub fn app() -> Self {
         Self {
             project_id: None,
@@ -154,7 +154,7 @@ impl TaskDefaults {
             due_time: Some(TimeDefault::None),
             recurrence: Some(RepeatDefault::None),
             notes: Some(String::new()),
-            reminders: Some(vec![Reminder::AtStart, Reminder::AtDue, Reminder::Overdue]),
+            reminders: Some(Vec::new()),
             reminder_mode: Some(ReminderMode::Once),
         }
     }

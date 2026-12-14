@@ -1,4 +1,5 @@
 import type { Task } from "@taskies/wasm";
+import { useHelperReady } from "@web/assistant/hooks";
 import { startBack } from "@web/back";
 import type { ChatState } from "@web/components/Assistant/Chat";
 import { askText } from "@web/components/Assistant/items";
@@ -23,6 +24,7 @@ import { TaskDetail } from "@web/components/TaskDetail/TaskDetail";
 import { NewTaskSheet, TaskSheet } from "@web/components/TaskSheet/TaskSheet";
 import { Toasts } from "@web/components/Toast/Toasts";
 import { BottomBar } from "@web/components/TopBar/BottomBar";
+import { PullToSync } from "@web/components/TopBar/PullToSync";
 import { TopBar } from "@web/components/TopBar/TopBar";
 import { log } from "@web/logging";
 import { useReminders } from "@web/reminders/hooks";
@@ -78,6 +80,7 @@ export function Shell({ notices }: { notices: Notices }) {
   const [help, setHelp] = useState(false);
   const [filterDraft, setFilterDraft] = useState<FilterDraft | null>(null);
   const search = useRef<HTMLInputElement>(null);
+  const main = useRef<HTMLElement>(null);
   const [error, setError] = useState<Notice | null>(null);
   const [memoryNotice, setMemoryNotice] = useState(notices.memory);
   const [persistNotice, setPersistNotice] = useState(
@@ -192,6 +195,7 @@ export function Shell({ notices }: { notices: Notices }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [sidebar]);
 
+  const helper = useHelperReady();
   const ask = (task: Task) => {
     setTaskId(null);
     navigate(path.assistant, { state: { draft: askText(task) } satisfies ChatState });
@@ -249,7 +253,9 @@ export function Shell({ notices }: { notices: Notices }) {
                 Your tasks are stored in this browser. Clearing site data for Taskies deletes them.
               </Banner>
             )}
+            <PullToSync target={main} />
             <main
+              ref={main}
               id="main"
               tabIndex={-1}
               className="min-h-0 focus-visible:outline-none flex-1 overflow-y-auto pr-[var(--safe-right)] pb-[calc(4.5rem+var(--safe-bottom))] pl-[var(--safe-left)] md:p-0"
@@ -271,12 +277,20 @@ export function Shell({ notices }: { notices: Notices }) {
       {/* Phones edit a task on a full screen sheet; wider screens in the panel. */}
       {phone ? (
         <>
-          <TaskSheet taskId={taskId} onClose={() => setTaskId(null)} onAsk={ask} />
+          <TaskSheet
+            taskId={taskId}
+            onClose={() => setTaskId(null)}
+            onAsk={helper ? ask : undefined}
+          />
           <NewTaskSheet defaults={adding} onClose={() => setAdding(null)} />
         </>
       ) : (
         <>
-          <TaskDetail taskId={taskId} onClose={() => setTaskId(null)} onAsk={ask} />
+          <TaskDetail
+            taskId={taskId}
+            onClose={() => setTaskId(null)}
+            onAsk={helper ? ask : undefined}
+          />
           <QuickAddDialog defaults={adding} onClose={() => setAdding(null)} />
         </>
       )}
