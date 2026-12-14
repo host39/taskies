@@ -39,7 +39,7 @@ export function AccountHeading({ account, status }: { account: Account; status?:
           items={[
             { label: "Rename", icon: LuPencil, onSelect: () => setRenaming(true) },
             {
-              label: "Sync now",
+              label: "Sync Now",
               icon: LuRefreshCw,
               onSelect: () => run(() => sync.run(account.id, true)),
             },

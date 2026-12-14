@@ -1,8 +1,11 @@
-import type { Reminder, ReminderMode } from "@taskies/wasm";
+import { type Due, firstRings, type Reminder, type ReminderMode } from "@taskies/wasm";
 import { RingNote, useRingAccess } from "@web/components/Reminders/RingAccess";
+import { useUi } from "@web/components/Shell/ui";
 import { useReminders } from "@web/reminders/hooks";
+import { dueLabel } from "@web/views/dates";
 import { MODE_CHOICES, sameReminder, splitMinutes, UNITS } from "@web/views/defaults";
-import { useId, useState } from "react";
+import { useWorkspace } from "@web/workspace/hooks";
+import { type ReactNode, useId, useState } from "react";
 import { LuPlus, LuX } from "react-icons/lu";
 
 const FIXED: readonly { kind: "atStart" | "atDue" | "overdue"; label: string }[] = [
@@ -24,6 +27,30 @@ export function reminderText(reminder: Reminder): string {
   return `${amount} ${amount === 1 ? name.one : name.many} before due`;
 }
 
+/**
+ * When a reminder rings, from its first ring `at` (`firstRings`): "Today 17:00", "Daily from
+ * Tomorrow 09:00", or the date it still needs.
+ */
+export function ringText(reminder: Reminder, at: string | null, today: string): string {
+  if (at === null) return reminder.kind === "atStart" ? "Needs a start date" : "Needs a due date";
+  const label = dueLabel({ date: at.slice(0, 10), time: at.slice(11) }, today);
+  return reminder.kind === "overdue" ? `Daily from ${label}` : label;
+}
+
+/** A task's dates, for the ring times beside its reminders. */
+export type Dates = { start: Due | null; due: Due | null };
+
+/** When each reminder rings for these dates, in words (`ringText`), with the reminder time set. */
+export function useRings(dates: Dates): (reminder: Reminder) => string {
+  const workspace = useWorkspace();
+  const { today } = useUi();
+  const time = workspace.settings().reminderTime;
+  return (reminder) => {
+    const [at] = firstRings([reminder], dates.start, dates.due, time ? { time } : {});
+    return ringText(reminder, at ?? null, today);
+  };
+}
+
 /** `reminders` with `reminder` added, or removed when it is already there. */
 export function toggled(reminders: Reminder[], reminder: Reminder): Reminder[] {
   return reminders.some((item) => sameReminder(item, reminder))
@@ -40,18 +67,24 @@ export function addBefore(reminders: Reminder[], minutes: number): Reminder[] {
 type EditorProps = {
   reminders: Reminder[];
   mode: ReminderMode;
+  dates: Dates;
   onChange: (reminders: Reminder[], mode: ReminderMode) => void;
 };
 
 /** The reminders of a task: when they ring, and how the ring repeats. */
-export function RemindersEditor({ reminders, mode, onChange }: EditorProps) {
+export function RemindersEditor({ reminders, mode, dates, onChange }: EditorProps) {
   const id = useId();
   return (
     <div className="flex flex-col gap-3 max-md:gap-4">
-      <ReminderList reminders={reminders} mode={mode} onChange={(next) => onChange(next, mode)} />
+      <ReminderList
+        reminders={reminders}
+        mode={mode}
+        dates={dates}
+        onChange={(next) => onChange(next, mode)}
+      />
       <div className="flex flex-wrap items-center gap-2 max-md:flex-col max-md:items-stretch">
         <label htmlFor={`${id}-mode`} className="text-sm text-muted max-md:text-base">
-          Ring mode
+          Ring Mode
         </label>
         <ModeSelect id={`${id}-mode`} value={mode} onChange={(next) => onChange(reminders, next)} />
       </div>
@@ -60,22 +93,29 @@ export function RemindersEditor({ reminders, mode, onChange }: EditorProps) {
 }
 
 /**
- * The ring times: fixed ones as switch rows, "before due" offsets as rows with a remove button.
+ * The ring times: fixed ones as switch rows, "before due" offsets as rows with a remove button;
+ * on a task, each switched on one says when it rings.
  * Adding one asks for notifications (and Android alarms) the first time, and while reminders
  * are set, a note says what still keeps them from ringing.
  */
 export function ReminderList({
   reminders,
   mode,
+  dates,
   onChange,
 }: {
   reminders: Reminder[];
+  /** The task's dates; the defaults form has none. */
+  dates?: Dates;
   /** The ring mode, when the ringing modes' lock screen access matters. */
   mode?: ReminderMode;
   onChange: (next: Reminder[]) => void;
 }) {
   const access = useRingAccess();
   const browser = useReminders()?.platform === "browser";
+  const rings = useRings(dates ?? { start: null, due: null });
+  const when = (reminder: Reminder) =>
+    dates && <span className="block text-xs text-muted max-md:text-sm">{rings(reminder)}</span>;
   const change = (next: Reminder[]) => {
     onChange(next);
     if (next.length > reminders.length) access.ask();
@@ -87,7 +127,10 @@ export function ReminderList({
           const on = reminders.some((reminder) => reminder.kind === item.kind);
           return (
             <label key={item.kind} className="switch-row cursor-pointer">
-              {item.label}
+              <span>
+                {item.label}
+                {on && when({ kind: item.kind })}
+              </span>
               <input
                 type="checkbox"
                 role="switch"
@@ -105,6 +148,7 @@ export function ReminderList({
             <BeforeDue
               key={reminder.minutes}
               minutes={reminder.minutes}
+              when={when(reminder)}
               onRemove={() => change(toggled(reminders, reminder))}
             />
           ))}
@@ -141,11 +185,22 @@ export function ModeSelect({
   );
 }
 
-function BeforeDue({ minutes, onRemove }: { minutes: number; onRemove: () => void }) {
+function BeforeDue({
+  minutes,
+  when,
+  onRemove,
+}: {
+  minutes: number;
+  when: ReactNode;
+  onRemove: () => void;
+}) {
   const text = reminderText({ kind: "beforeDue", minutes });
   return (
     <div className="switch-row">
-      {text}
+      <span>
+        {text}
+        {when}
+      </span>
       <button
         type="button"
         className="icon-button size-7 pointer-coarse:-mr-2 pointer-coarse:size-11"
@@ -190,7 +245,7 @@ function AddBefore({ onAdd }: { onAdd: (minutes: number) => void }) {
         onClick={() => onAdd(amount * unit)}
       >
         <LuPlus aria-hidden size={16} />
-        Add reminder
+        Add Reminder
       </button>
     </div>
   );

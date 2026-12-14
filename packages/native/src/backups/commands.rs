@@ -3,10 +3,11 @@
 
 use std::path::PathBuf;
 
-use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::ipc::{Request, Response};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::backups::files::{self, Entry, Folder};
+use crate::commands::bytes;
 
 /// The header that names the file of a `backup_write` body.
 const NAME: &str = "x-backup-name";
@@ -36,22 +37,20 @@ pub async fn backup_list<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Entry>, St
     )
 }
 
-/// The body is the file's bytes; the `x-backup-name` header names it.
+/// The body is the file's bytes (`bytes`); the `x-backup-name` header names it.
 #[tauri::command]
 pub async fn backup_write<R: Runtime>(
     app: AppHandle<R>,
     request: Request<'_>,
 ) -> Result<(), String> {
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Send the backup as raw bytes.".to_owned());
-    };
+    let bytes = bytes(request.body(), "backup")?;
     let name = request
         .headers()
         .get(NAME)
         .and_then(|value| value.to_str().ok())
         .ok_or_else(|| format!("Name the backup in the `{NAME}` header."))?;
     logged(
-        files::open(&data(&app)?).and_then(|folder| files::write(&folder, name, bytes)),
+        files::open(&data(&app)?).and_then(|folder| files::write(&folder, name, &bytes)),
         "native.backups.write.failed",
     )
 }

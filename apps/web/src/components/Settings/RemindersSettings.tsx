@@ -111,10 +111,10 @@ export function RemindersSettings() {
 
   return (
     <Prefs>
-      <PrefGroup label="Reminders">
+      <PrefGroup title="Reminders">
         <PrefTime
           icon={<LuClock aria-hidden size={24} />}
-          title="Reminder time for all-day tasks"
+          title="Reminder Time for All-Day Tasks"
           value={time}
           onChange={(next) => run(() => workspace.setReminderTime(`${next}:00`))}
         />
@@ -122,7 +122,7 @@ export function RemindersSettings() {
           <PrefButton
             icon={<LuBellRing aria-hidden size={24} />}
             tone="accent"
-            title="Allow notifications"
+            title="Allow Notifications"
             summary="Notifications are off until you allow them"
             onClick={allow}
           />
@@ -147,7 +147,7 @@ export function RemindersSettings() {
           <PrefButton
             icon={<LuSmartphone aria-hidden size={24} />}
             tone="accent"
-            title="Show alarms on the lock screen"
+            title="Show Alarms on the Lock Screen"
             summary="Reminders that ring until dismissed need this to fill the screen"
             onClick={() => run(() => openAlarmSettings("fullScreen"))}
           />
@@ -156,7 +156,7 @@ export function RemindersSettings() {
           <PrefButton
             icon={<LuAlarmClock aria-hidden size={24} />}
             tone="accent"
-            title="Allow alarms and reminders"
+            title="Allow Alarms and Reminders"
             summary="Without it, reminders may ring late"
             onClick={() => run(() => openAlarmSettings("exact"))}
           />
@@ -164,14 +164,14 @@ export function RemindersSettings() {
         {desktop && login !== null && (
           <PrefSwitch
             icon={<LuPower aria-hidden size={24} />}
-            title="Start Taskies when you log in"
+            title="Start Taskies When You Log In"
             checked={login}
             onChange={toggleLogin}
           />
         )}
         <PrefItem
           icon={<LuCalendarClock aria-hidden size={24} />}
-          title="Next reminder"
+          title="Next Reminder"
           summary={next ? nextLabel(next) : "No reminders this week"}
         />
       </PrefGroup>

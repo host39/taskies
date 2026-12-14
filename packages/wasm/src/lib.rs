@@ -19,8 +19,8 @@ use taskies_domain::sync::{self, Member, Members, NewAccount};
 use taskies_domain::time::{self, By, EntryPatch, NewEntry, Period};
 use taskies_domain::{
     Columns, DomainError, Due, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask,
-    Placement, Project, ProjectPatch, Recurrence, SavedFilter, Section, Task, TaskPatch, TimeEntry,
-    filter, recurrence, tree, views,
+    Placement, Project, ProjectPatch, Recurrence, Reminder, SavedFilter, Section, Task, TaskPatch,
+    TimeEntry, filter, recurrence, tree, views,
 };
 use wasm_bindgen::prelude::{JsError, JsValue, wasm_bindgen};
 
@@ -332,6 +332,29 @@ pub fn snooze_task(task_id: &str, now: &str, minutes: u32) -> Result<JsValue, Js
     let snooze = reminders::snooze(task_id, parse_local(now)?, minutes)
         .ok_or_else(|| JsError::new("minutes: the snooze ends past the supported range"))?;
     write(&snooze)
+}
+
+/// When each of `reminders` first rings (local `YYYY-MM-DDTHH:MM:SS`), `null` for one whose date
+/// is missing, for the task editor.
+#[wasm_bindgen(js_name = firstRings)]
+pub fn first_rings(
+    reminders: JsValue,
+    start: JsValue,
+    due: JsValue,
+    options: JsValue,
+) -> Result<JsValue, JsError> {
+    let reminders: Vec<Reminder> = read(reminders)?;
+    let start: Option<Due> = read(start)?;
+    let due: Option<Due> = read(due)?;
+    let options: ReminderOptions = read(options)?;
+    let rings: Vec<Option<String>> = reminders
+        .iter()
+        .map(|reminder| {
+            reminders::first(reminder, start.as_ref(), due.as_ref(), &options)
+                .map(|at| at.to_string())
+        })
+        .collect();
+    write(&rings)
 }
 
 #[wasm_bindgen(js_name = describeRecurrence)]

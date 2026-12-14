@@ -75,12 +75,12 @@ export function SignupRequest({ server, token, method, action, done = false }: S
   const invalid = (field: string) => (error?.field === field ? true : undefined);
 
   return (
-    <form onSubmit={submit} className="space-y-3" aria-label="Ask for approval">
+    <form onSubmit={submit} className="space-y-3" aria-label="Ask for Approval">
       <p className="text-sm">
         Your account waits for an administrator of this server to approve it. You can ask them now.
       </p>
       {method !== "email" && (
-        <Field id={`${id}-email`} label="Email for the answer">
+        <Field id={`${id}-email`} label="Email for the Answer">
           <input
             id={`${id}-email`}
             type="email"
@@ -92,7 +92,7 @@ export function SignupRequest({ server, token, method, action, done = false }: S
           />
         </Field>
       )}
-      <Field id={`${id}-note`} label="Who you are and why you want an account">
+      <Field id={`${id}-note`} label="Who You Are and Why You Want an Account">
         <textarea
           id={`${id}-note`}
           className="text-field"
@@ -109,7 +109,7 @@ export function SignupRequest({ server, token, method, action, done = false }: S
           Skip
         </button>
         <button type="submit" className="primary-button" disabled={busy}>
-          Ask for approval
+          Ask for Approval
         </button>
       </div>
     </form>

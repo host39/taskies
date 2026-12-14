@@ -60,7 +60,7 @@ export function AttachmentSection({
           onClick={() => input.current?.click()}
         >
           <LuPaperclip aria-hidden size={14} />
-          Attach files
+          Attach Files
         </button>
         <input ref={input} type="file" multiple hidden onChange={picked} />
         <span className="text-xs text-faint">

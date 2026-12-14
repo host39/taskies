@@ -142,10 +142,7 @@ export function ImportBackup() {
 
   return (
     <div className="flex flex-col gap-3">
-      <PrefGroup
-        title="Import backup"
-        note="It is checked completely before anything changes, and imported in one step that you can undo."
-      >
+      <PrefGroup title="Import Backup">
         <label className="pref-row" htmlFor={`${id}-file`}>
           <span className="pref-icon">
             <LuUpload aria-hidden size={24} />
@@ -265,10 +262,7 @@ function ImportPreview({
 
   return (
     <form className="flex flex-col gap-3" onSubmit={onApply}>
-      <PrefGroup
-        title="Preview"
-        note="Imported data goes to this device. Choosing a sync account to import into comes with sync."
-      >
+      <PrefGroup title="Preview">
         <PrefItem
           icon={<LuFileArchive aria-hidden size={24} />}
           title={`Backup from ${created.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`}
@@ -304,17 +298,17 @@ function ImportPreview({
         )}
       </PrefGroup>
 
-      <PrefGroup title="How to import">
+      <PrefGroup title="How to Import">
         <PrefOption
           name={`${id}-mode`}
           title="Merge"
-          summary="Keep your data and add the backup's. When something is in both, the more recently changed version wins."
+          summary="Keep your data and add the backup's; the newer copy wins"
           checked={mode === "merge"}
           onChange={() => onMode("merge")}
         />
         <PrefOption
           name={`${id}-mode`}
-          title="Replace everything"
+          title="Replace Everything"
           summary="Delete all data on this device and use the backup instead."
           checked={mode === "replace"}
           onChange={() => onMode("replace")}

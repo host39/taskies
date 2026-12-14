@@ -161,7 +161,7 @@ function Verify({
           disabled={blocked}
           onClick={() => void onKey()}
         >
-          Use a security key
+          Use a Security Key
         </button>
       )}
       <p className="flex flex-col gap-1 sm:flex-row sm:flex-wrap">
@@ -171,7 +171,7 @@ function Verify({
             className="pref-text-button justify-center"
             onClick={() => setUseRecovery(true)}
           >
-            Use a recovery code
+            Use a Recovery Code
           </button>
         )}
         {useRecovery && totp && (
@@ -180,14 +180,14 @@ function Verify({
             className="pref-text-button justify-center"
             onClick={() => setUseRecovery(false)}
           >
-            Use the authenticator app
+            Use the Authenticator App
           </button>
         )}
       </p>
       {!asks && (
         <div className="pref-actions">
           <button type="button" className="secondary-button" disabled={blocked} onClick={onCancel}>
-            Start over
+            Start Over
           </button>
         </div>
       )}
@@ -207,7 +207,7 @@ export function CodeForm({
   onCancel,
   confirm = false,
   label = "Second sign-in step",
-  cancel = "Start over",
+  cancel = "Start Over",
 }: Shared & {
   recovery: boolean;
   onCode: (code: string) => Promise<void>;
@@ -313,7 +313,7 @@ function Enrollment({
         <>
           <QrCode uri={setup.uri} />
           <a href={setup.uri} className="secondary-button block w-full text-center">
-            Open in authenticator app
+            Open in Authenticator App
           </a>
           <div>
             <p className="field-label">Setup key</p>
@@ -340,7 +340,7 @@ function Enrollment({
               disabled={blocked}
               onClick={onCancel}
             >
-              Start over
+              Start Over
             </button>
           </div>
         </>

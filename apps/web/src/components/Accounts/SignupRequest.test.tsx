@@ -39,24 +39,24 @@ function form(method: "password" | "oidc" | "email", done = false): string {
 describe("signup request form", () => {
   test("asks for an address and a note, with send and skip", () => {
     const html = form("password");
-    expect(html).toContain("Email for the answer");
-    expect(html).toContain("Who you are and why you want an account");
+    expect(html).toContain("Email for the Answer");
+    expect(html).toContain("Who You Are and Why You Want an Account");
     expect(html).toContain('maxLength="1000"');
-    expect(html).toContain("Ask for approval");
+    expect(html).toContain("Ask for Approval");
     expect(html).toContain("Skip");
   });
 
   test("hides the address when the sign-in was by email", () => {
     const html = form("email");
-    expect(html).not.toContain("Email for the answer");
-    expect(html).toContain("Who you are and why you want an account");
+    expect(html).not.toContain("Email for the Answer");
+    expect(html).toContain("Who You Are and Why You Want an Account");
   });
 
   test("after sending or skipping it shows the notice and the next action", () => {
     const html = form("password", true);
     expect(html).toContain("waits for an administrator");
     expect(html).toContain("Continue");
-    expect(html).not.toContain("Ask for approval");
+    expect(html).not.toContain("Ask for Approval");
   });
 
   test("ask sends the request with the pending token", async () => {
@@ -87,8 +87,8 @@ describe("password recovery steps", () => {
 
   test("starts with the address", () => {
     const html = steps();
-    expect(html).toContain("Email address");
-    expect(html).toContain("Email me a code");
+    expect(html).toContain("Email Address");
+    expect(html).toContain("Email Me a Code");
     expect(html).toContain("Cancel");
   });
 
@@ -102,8 +102,8 @@ describe("password recovery steps", () => {
 
   test("the password step asks twice with at least 12 characters", () => {
     const html = steps({ step: "password", enrollment: "e" });
-    expect(html).toContain("New password");
-    expect(html).toContain("Repeat the new password");
+    expect(html).toContain("New Password");
+    expect(html).toContain("Repeat the New Password");
     expect(html).toContain('autoComplete="new-password"');
     expect(html).toContain('minLength="12"');
     expect(html).toContain("Cancel");
@@ -112,6 +112,6 @@ describe("password recovery steps", () => {
   test("the last step sends the person back to sign in", () => {
     const html = steps({ step: "done", username: "jane" });
     expect(html).toContain("Password changed. Sign in with it.");
-    expect(html).toContain("Sign in");
+    expect(html).toContain("Sign In");
   });
 });

@@ -23,8 +23,9 @@ import { type FormEvent, useId, useMemo, useState } from "react";
 import { LuPause, LuPencil, LuPlay, LuPlus, LuSquare, LuTrash2 } from "react-icons/lu";
 
 /**
- * Time tracking in the task panel: the timer, time spent (with subtasks), the estimate, and
- * the task's own time entries with add, edit and delete.
+ * Time tracking in the task panel: the timer first (Start, or the running clock with Pause and
+ * Stop), then what is tracked against the estimate as words and a bar, the estimate field, and
+ * the task's own time entries with "Log time", edit and delete.
  */
 export function TimeSection({ task }: { task: Task }) {
   const workspace = useWorkspace();
@@ -50,17 +51,31 @@ export function TimeSection({ task }: { task: Task }) {
       </h3>
       <div className="flex flex-wrap items-center gap-2">
         <TimerButtons task={task} running={running} now={now} />
-        <span className="text-sm text-fg">
-          <span className="sr-only">Time spent: </span>
-          {spentLabel(total.total)}
-          {task.estimateMinutes !== undefined && (
-            <span className="text-muted"> of {estimateLabel(task.estimateMinutes)}</span>
-          )}
-        </span>
-        {subtasks > 0 && (
-          <span className="text-xs text-faint">incl. {spentLabel(subtasks)} on subtasks</span>
-        )}
       </div>
+      <p className="mt-3 text-sm text-fg">
+        {total.total === 0 ? (
+          <span className="text-muted">Nothing tracked yet</span>
+        ) : (
+          `${spentLabel(total.total)} tracked`
+        )}
+        {task.estimateMinutes !== undefined && (
+          <span className="text-muted"> of {estimateLabel(task.estimateMinutes)} estimated</span>
+        )}
+        {subtasks > 0 && (
+          <span className="block text-xs text-muted">
+            Includes {spentLabel(subtasks)} on subtasks
+          </span>
+        )}
+      </p>
+      {task.estimateMinutes !== undefined && task.estimateMinutes > 0 && (
+        <progress
+          className="time-bar"
+          aria-label="Tracked against the estimate"
+          max={task.estimateMinutes * 60_000}
+          value={Math.min(total.total, task.estimateMinutes * 60_000)}
+          data-over={total.total > task.estimateMinutes * 60_000 || undefined}
+        />
+      )}
       <EstimateField task={task} />
       {own.length > 0 && (
         <ul aria-label="Time entries" className="mt-3">
@@ -71,7 +86,7 @@ export function TimeSection({ task }: { task: Task }) {
       )}
       {adding ? (
         <EntryForm
-          label="Add time"
+          label="Log Time"
           initial={{
             start: inputTime(Date.now() - 30 * 60_000),
             end: "",
@@ -87,7 +102,7 @@ export function TimeSection({ task }: { task: Task }) {
       ) : (
         <button type="button" className="header-button mt-2 -ml-2" onClick={() => setAdding(true)}>
           <LuPlus aria-hidden size={14} />
-          Add time
+          Log Time
         </button>
       )}
     </section>
@@ -109,25 +124,25 @@ function TimerButtons({
     return (
       <button
         type="button"
-        className="chip"
+        className="primary-button gap-1.5"
         onClick={() => run(() => workspace.startTimer(task.id))}
       >
-        <LuPlay aria-hidden size={13} />
-        Start timer
+        <LuPlay aria-hidden size={15} />
+        Start Timer
       </button>
     );
   }
   const paused = running.pausedAt !== null;
   return (
     <>
-      <span className="font-mono text-sm tabular-nums text-accent-text">
-        <span className="sr-only">Elapsed </span>
+      <span className="mr-1 font-mono text-2xl tabular-nums text-accent-text">
+        <span className="sr-only">{paused ? "Paused at " : "Running for "}</span>
         {clockLabel(entryDuration(running, now))}
       </span>
       {paused ? (
         <button
           type="button"
-          className="chip"
+          className="secondary-button gap-1.5"
           onClick={() => run(() => workspace.resumeTimer(running.id))}
         >
           <LuPlay aria-hidden size={13} />
@@ -136,7 +151,7 @@ function TimerButtons({
       ) : (
         <button
           type="button"
-          className="chip"
+          className="secondary-button gap-1.5"
           onClick={() => run(() => workspace.pauseTimer(running.id))}
         >
           <LuPause aria-hidden size={13} />
@@ -145,7 +160,7 @@ function TimerButtons({
       )}
       <button
         type="button"
-        className="chip"
+        className="secondary-button gap-1.5"
         onClick={() => run(() => workspace.stopTimer(running.id))}
       >
         <LuSquare aria-hidden size={12} />
@@ -194,14 +209,14 @@ function EstimateField({ task }: { task: Task }) {
   };
 
   return (
-    <div className="mt-2 flex items-center gap-2">
-      <label htmlFor={id} className="text-xs text-muted">
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <label htmlFor={id} className="text-sm text-muted">
         Estimate
       </label>
       <input
         id={id}
         className="text-field w-28 py-1"
-        placeholder="e.g. 1h 30m"
+        placeholder="1h 30m"
         value={text}
         aria-invalid={error !== null}
         aria-describedby={error ? `${id}-error` : undefined}
@@ -375,7 +390,7 @@ function EntryForm({
         </div>
         <div>
           <label htmlFor={`${id}-duration`} className="field-label">
-            Or duration
+            Or Duration
           </label>
           <input
             id={`${id}-duration`}

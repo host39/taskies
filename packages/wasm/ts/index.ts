@@ -325,6 +325,16 @@ export function upcomingAlarms(
   return wasm.upcomingAlarms(tasks, snoozes, after, until, options, limit);
 }
 
+/** When each reminder first rings, local `YYYY-MM-DDTHH:MM:SS`, or `null` while its date is missing. */
+export function firstRings(
+  reminders: Reminder[],
+  start: Due | null,
+  due: Due | null,
+  options: ReminderOptions = {}
+): (string | null)[] {
+  return wasm.firstRings(reminders, start, due, options);
+}
+
 /** A snooze of `minutes` from the local time `now`. */
 export function snoozeTask(taskId: string, now: string, minutes: number): Snooze {
   return wasm.snoozeTask(taskId, now, minutes);

@@ -302,3 +302,29 @@ fn upcoming_respects_snoozes_and_the_limit() {
         3
     );
 }
+
+#[test]
+fn first_rings_show_in_the_editor() {
+    let options = Options::default();
+    let due = Due {
+        date: date(2026, 12, 4),
+        time: Some(time(17, 0, 0, 0)),
+    };
+    let start = Due::day(date(2026, 12, 3));
+    let first = |reminder: Reminder| super::first(&reminder, Some(&start), Some(&due), &options);
+    assert_eq!(first(Reminder::AtStart), Some(at(3, 9, 0)));
+    assert_eq!(first(Reminder::AtDue), Some(at(4, 17, 0)));
+    assert_eq!(
+        first(Reminder::BeforeDue { minutes: 90 }),
+        Some(at(4, 15, 30))
+    );
+    assert_eq!(first(Reminder::Overdue), Some(at(5, 9, 0)));
+    assert_eq!(
+        super::first(&Reminder::AtDue, Some(&start), None, &options),
+        None
+    );
+    assert_eq!(
+        super::first(&Reminder::AtStart, None, Some(&due), &options),
+        None
+    );
+}

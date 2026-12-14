@@ -90,14 +90,14 @@ describe("new task", () => {
     expect(html).toContain("No date");
     expect(html).toContain('placeholder="Description"');
     expect(html).toContain("Does not repeat");
-    expect(html).toContain('placeholder="Add subtask"');
+    expect(html).toContain('placeholder="Add Subtask"');
     expect(html).toContain("Inbox");
-    expect(html).toContain("Add tags");
+    expect(html).toContain("Add Tags");
     expect(html).toMatch(/aria-label="No priority" name="[^"]*" checked=""/);
-    expect(html).toContain("Add reminder");
+    expect(html).toContain("No reminders");
     expect(html).toContain("No start date");
     // Files need a saved task.
-    expect(html).not.toContain("Add attachment");
+    expect(html).not.toContain("Add Attachment");
     expect(workspace.getState().tasks.length).toBe(before);
   });
 
@@ -152,8 +152,13 @@ describe("open task", () => {
     expect(html).toMatch(/aria-label="High priority" name="[^"]*" checked=""/);
     expect(html).toContain("When due");
     expect(html).toContain("No start date");
-    expect(html).toContain("Complete forever");
-    expect(html).toContain("Delete task");
+    expect(html).toContain("Start Timer");
+    expect(html).toContain("Nothing tracked yet");
+    expect(html).toContain("Complete Forever");
+    expect(html).toContain("Delete Task");
+    // The checkbox at the top completes the task; Ask AI shows only with a helper set up.
+    expect(html).not.toContain(">Complete<");
+    expect(html).not.toContain("Ask AI");
   });
 
   test("a parent held back by open subtasks gets a softer checkbox and Complete all", async () => {
@@ -163,12 +168,12 @@ describe("open task", () => {
 
     const html = render(workspace, <TaskSheet taskId={task.id} onClose={() => undefined} />);
     expect(html).toContain('data-blocked="true"');
-    expect(html).toContain("1 open subtask: finish it first, or use Complete all");
-    expect(html).toContain("Complete all");
+    expect(html).toContain("1 open subtask: finish it first, or use Complete All");
+    expect(html).toContain("Complete All");
 
     await workspace.completeAll(task.id);
     const after = render(workspace, <TaskSheet taskId={task.id} onClose={() => undefined} />);
     expect(after).not.toContain('data-blocked="true"');
-    expect(after).toContain("Reopen");
+    expect(after).not.toContain("Complete All");
   });
 });

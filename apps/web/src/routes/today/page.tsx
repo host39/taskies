@@ -5,12 +5,11 @@ import { TaskList } from "@web/components/TaskList/TaskList";
 import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
 import { FilterLists } from "@web/components/View/FilterLists";
-import { SortHint } from "@web/components/View/SortHint";
 import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
 import { shortDate } from "@web/views/dates";
-import { sortHint } from "@web/views/options";
+import { isManual } from "@web/views/options";
 import { todaySections } from "@web/views/select";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo } from "react";
@@ -24,7 +23,8 @@ export default function TodayPage() {
   const { today } = useUi();
   const settings = useViewOptions(VIEW);
   const { options } = settings;
-  const hint = sortHint(options);
+  // A sorted or grouped list shows its groups; drag works only in manual order.
+  const sorted = !isManual(options);
   const sections = useMemo(
     () => todaySections(tasks, today, options.showCompleted),
     [tasks, today, options.showCompleted]
@@ -43,9 +43,8 @@ export default function TodayPage() {
         subtitle={shortDate(today, today)}
         actions={<ViewOptionsMenu settings={settings} />}
       />
-      {hint ? (
+      {sorted ? (
         <>
-          <SortHint text={hint} onManual={() => settings.change({ sort: [], group: "none" })} />
           <FilterLists filters={TODAY} options={options} list={VIEW} label="Today" empty={clear} />
         </>
       ) : (

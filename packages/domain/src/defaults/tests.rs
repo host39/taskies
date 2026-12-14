@@ -79,10 +79,7 @@ fn app_defaults_give_a_plain_inbox_task() {
     assert!(task.labels.is_empty());
     assert_eq!(task.recurrence, None);
     assert_eq!(task.notes, "");
-    assert_eq!(
-        task.reminders,
-        vec![Reminder::AtStart, Reminder::AtDue, Reminder::Overdue]
-    );
+    assert!(task.reminders.is_empty());
     assert_eq!(task.reminder_mode, ReminderMode::Once);
 }
 
@@ -374,7 +371,7 @@ fn resolved_tasks_are_created_with_every_field() {
     assert_eq!(task.due, Some(Due::day(date(2027, 1, 1))));
     assert_eq!(task.start, Some(Due::day(date(2026, 12, 31))));
     assert!(task.is_recurring());
-    assert_eq!(task.reminders.len(), 3);
+    assert!(task.reminders.is_empty());
 }
 
 #[test]

@@ -1,5 +1,6 @@
 import { SearchBox } from "@web/components/Search/SearchBox";
 import { TimerPill } from "@web/components/Time/TimerPill";
+import { HelperLink } from "@web/components/TopBar/HelperLink";
 import { SyncIndicator } from "@web/components/TopBar/SyncIndicator";
 import type { Ref } from "react";
 import { LuPanelLeft, LuPlus } from "react-icons/lu";
@@ -31,6 +32,7 @@ export function TopBar({ sidebarOpen, onToggleSidebar, onQuickAdd, search }: Top
       </div>
       <TimerPill />
       <SyncIndicator />
+      <HelperLink className="icon-button" size={18} />
       <button
         type="button"
         className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-full bg-accent pr-3.5 pl-2.5 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover"

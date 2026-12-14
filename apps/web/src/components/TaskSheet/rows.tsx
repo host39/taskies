@@ -4,7 +4,7 @@
 import type { Due, Recurrence, Reminder, ReminderMode } from "@taskies/wasm";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { LabelPicker } from "@web/components/Pickers/LabelPicker";
-import { RemindersEditor, reminderText, toggled } from "@web/components/Reminders/RemindersEditor";
+import { RemindersEditor, reminderText, useRings } from "@web/components/Reminders/RemindersEditor";
 import { RepeatPicker } from "@web/components/Repeat/RepeatPicker";
 import { useUi } from "@web/components/Shell/ui";
 import { DateDialog } from "@web/components/TaskSheet/DateDialog";
@@ -23,12 +23,9 @@ import {
   LuCalendarClock,
   LuClock,
   LuFlag,
-  LuInfo,
   LuList,
-  LuPlus,
   LuRepeat,
   LuTag,
-  LuX,
 } from "react-icons/lu";
 
 const ICON = 24;
@@ -149,7 +146,7 @@ export function ProjectRow({
   );
 }
 
-/** The labels as chips ("Add tags" without any); a tap opens the label picker. */
+/** The labels as chips ("Add Tags" without any); a tap opens the label picker. */
 export function LabelsRow({
   selected,
   created = [],
@@ -170,11 +167,11 @@ export function LabelsRow({
       trigger={(props) => (
         <RowButton
           icon={<LuTag aria-hidden size={ICON} />}
-          aria-label={names.length ? `Tags: ${names.join(", ")}` : "Add tags"}
+          aria-label={names.length ? `Tags: ${names.join(", ")}` : "Add Tags"}
           {...props}
         >
           {names.length === 0 ? (
-            <span className="text-muted">Add tags</span>
+            <span className="text-muted">Add Tags</span>
           ) : (
             <span className="flex flex-wrap gap-2">
               {chosen.map((label) => (
@@ -243,72 +240,48 @@ export function PriorityRow({
   );
 }
 
-/** The reminders as chips that each remove with an x, then "Add"; a tap opens the reminders sheet. */
+/**
+ * The reminders, one line each with when it rings ("When due", "Today 17:00"), or "No reminders".
+ * A tap opens the reminders dialog, where they are switched on and off.
+ */
 export function RemindersRow({
   reminders,
   mode,
-  dated,
+  start,
+  due,
   onChange,
 }: {
   reminders: Reminder[];
   mode: ReminderMode;
-  /** False while the task has no date to ring on: a hint says so. */
-  dated: boolean;
+  start: Due | null;
+  due: Due | null;
   onChange: (reminders: Reminder[], mode: ReminderMode) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const rings = useRings({ start, due });
   return (
     <>
-      <Row icon={<LuBell aria-hidden size={ICON} />}>
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {reminders.map((reminder) => {
-              const text = reminderText(reminder);
-              return (
-                <span key={text} className="sheet-chip bg-hover pr-1">
-                  <button
-                    type="button"
-                    className="truncate"
-                    aria-label={`Edit reminders: ${text}`}
-                    onClick={() => setOpen(true)}
-                  >
-                    {text}
-                  </button>
-                  <button
-                    type="button"
-                    className="-my-2 inline-flex size-9 items-center justify-center rounded-full text-muted hover:bg-active hover:text-fg"
-                    aria-label={`Remove reminder ${text}`}
-                    onClick={() => onChange(toggled(reminders, reminder), mode)}
-                  >
-                    <LuX aria-hidden size={16} />
-                  </button>
-                </span>
-              );
-            })}
-            <button
-              type="button"
-              className="sheet-chip border border-line text-accent-text hover:bg-hover"
-              aria-label="Add reminder"
-              onClick={() => setOpen(true)}
-            >
-              <LuPlus aria-hidden size={16} />
-              {reminders.length ? "Add" : "Add reminder"}
-            </button>
-          </div>
-          {reminders.length > 0 && mode !== "once" && (
-            <span className="flex items-center gap-1.5 text-sm text-muted">
-              <LuBellRing aria-hidden size={14} />
-              {describeMode(mode)}
-            </span>
-          )}
-          {reminders.length > 0 && !dated && (
-            <span className="flex items-center gap-1.5 text-sm text-faint">
-              <LuInfo aria-hidden size={14} />
-              Add a date for these to ring
-            </span>
-          )}
-        </div>
-      </Row>
+      <RowButton icon={<LuBell aria-hidden size={ICON} />} onClick={() => setOpen(true)}>
+        <span className="sr-only">Reminders: </span>
+        {reminders.length === 0 ? (
+          <span className="text-muted">No reminders</span>
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {reminders.map((reminder) => (
+              <li key={reminderText(reminder)} className="flex flex-wrap justify-between gap-x-3">
+                <span>{reminderText(reminder)}</span>
+                <span className="text-muted">{rings(reminder)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {reminders.length > 0 && mode !== "once" && (
+          <span className="flex items-center gap-1.5 text-sm text-muted">
+            <LuBellRing aria-hidden size={14} />
+            {describeMode(mode)}
+          </span>
+        )}
+      </RowButton>
       <Dialog
         open={open}
         onClose={() => setOpen(false)}
@@ -317,7 +290,12 @@ export function RemindersRow({
       >
         <div className="flex flex-col gap-4 px-5 pt-4 pb-3">
           <h2 className="text-lg font-semibold text-fg">Reminders</h2>
-          <RemindersEditor reminders={reminders} mode={mode} onChange={onChange} />
+          <RemindersEditor
+            reminders={reminders}
+            mode={mode}
+            dates={{ start, due }}
+            onChange={onChange}
+          />
           <div className="sheet-actions">
             <button
               type="button"

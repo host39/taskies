@@ -39,7 +39,7 @@ function NameForm({ account, onClose }: { account: Account; onClose: () => void 
       <h2 className="text-base font-bold">Rename {account.name}</h2>
       <div>
         <label htmlFor={id} className="field-label">
-          Name in the sidebar
+          Name in the Sidebar
         </label>
         <input
           id={id}

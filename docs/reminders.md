@@ -1,6 +1,6 @@
 # Reminders
 
-Issue #7. Tasks ring from the reminder list on each task, set in the task's detail panel. New tasks get the defaults from Settings (at start, when due, when overdue).
+Issue #7. Tasks ring from the reminder list on each task, set in the task's detail panel. New tasks get the reminders set as defaults in Settings; out of the box there are none.
 
 ## When a Task Rings
 

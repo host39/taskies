@@ -408,11 +408,7 @@ describe("recurrence in WebAssembly", () => {
       priority: 1,
       due: { date: "2026-12-10", time: "09:00:00" },
     });
-    expect(appDefaults().reminders).toEqual([
-      { kind: "atStart" },
-      { kind: "atDue" },
-      { kind: "overdue" },
-    ]);
+    expect(appDefaults().reminders).toEqual([]);
     expect(() => cleanDefaults({ priority: 7 })).toThrow("priority");
   });
 });

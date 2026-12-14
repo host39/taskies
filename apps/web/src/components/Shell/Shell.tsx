@@ -1,4 +1,5 @@
 import type { Task } from "@taskies/wasm";
+import { useHelperReady } from "@web/assistant/hooks";
 import { startBack } from "@web/back";
 import type { ChatState } from "@web/components/Assistant/Chat";
 import { askText } from "@web/components/Assistant/items";
@@ -192,6 +193,7 @@ export function Shell({ notices }: { notices: Notices }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [sidebar]);
 
+  const helper = useHelperReady();
   const ask = (task: Task) => {
     setTaskId(null);
     navigate(path.assistant, { state: { draft: askText(task) } satisfies ChatState });
@@ -271,12 +273,20 @@ export function Shell({ notices }: { notices: Notices }) {
       {/* Phones edit a task on a full screen sheet; wider screens in the panel. */}
       {phone ? (
         <>
-          <TaskSheet taskId={taskId} onClose={() => setTaskId(null)} onAsk={ask} />
+          <TaskSheet
+            taskId={taskId}
+            onClose={() => setTaskId(null)}
+            onAsk={helper ? ask : undefined}
+          />
           <NewTaskSheet defaults={adding} onClose={() => setAdding(null)} />
         </>
       ) : (
         <>
-          <TaskDetail taskId={taskId} onClose={() => setTaskId(null)} onAsk={ask} />
+          <TaskDetail
+            taskId={taskId}
+            onClose={() => setTaskId(null)}
+            onAsk={helper ? ask : undefined}
+          />
           <QuickAddDialog defaults={adding} onClose={() => setAdding(null)} />
         </>
       )}

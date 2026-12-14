@@ -33,7 +33,7 @@ export function useCompletion(task: Task) {
     } catch (reason) {
       notify({
         text: message(reason),
-        action: { label: "Complete all", onSelect: () => void completeAll() },
+        action: { label: "Complete All", onSelect: () => void completeAll() },
       });
       return false;
     }
@@ -45,11 +45,11 @@ export function useCompletion(task: Task) {
 /** "Complete all" for a task menu, while open subtasks hold the task back. */
 export function completeAllItems(blocked: number, completeAll: () => void): MenuItem[] {
   if (!blocked) return [];
-  return [{ label: "Complete all", icon: LuListChecks, onSelect: completeAll }];
+  return [{ label: "Complete All", icon: LuListChecks, onSelect: completeAll }];
 }
 
 /** The checkbox's hint for a held back parent. */
 export function blockedHint(blocked: number): string {
   const count = blocked === 1 ? "1 open subtask" : `${blocked} open subtasks`;
-  return `${count}: finish ${blocked === 1 ? "it" : "them"} first, or use Complete all`;
+  return `${count}: finish ${blocked === 1 ? "it" : "them"} first, or use Complete All`;
 }

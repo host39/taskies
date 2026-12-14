@@ -15,7 +15,6 @@ import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
 import { FilterLists } from "@web/components/View/FilterLists";
 import { setShowLater, useShowLater } from "@web/components/View/later";
-import { SortHint } from "@web/components/View/SortHint";
 import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
@@ -23,7 +22,7 @@ import path from "@web/routes/path";
 import { isBoard } from "@web/views/board";
 import { colorHex } from "@web/views/colors";
 import { dragId } from "@web/views/drag";
-import { sortHint } from "@web/views/options";
+import { isManual } from "@web/views/options";
 import { groupBySection } from "@web/views/sections";
 import { inProject } from "@web/views/select";
 import { hideLater } from "@web/views/start";
@@ -48,9 +47,10 @@ function ProjectView({ id }: { id: string }) {
   const view = `project:${id}`;
   const settings = useViewOptions(view);
   const { options } = settings;
+  // A sorted or grouped list shows its groups; drag works only in manual order.
+  const sorted = !isManual(options);
   const later = useShowLater(view);
   const project = projects.find((item) => item.id === id);
-  const hint = sortHint(options);
   const listed = useMemo(
     () => hideLater(inProject(tasks, id, options.showCompleted), today, later),
     [tasks, id, options.showCompleted, today, later]
@@ -96,9 +96,8 @@ function ProjectView({ id }: { id: string }) {
           label={project.name}
           projectId={project.id}
         />
-      ) : hint ? (
+      ) : sorted ? (
         <>
-          <SortHint text={hint} onManual={() => settings.change({ sort: [], group: "none" })} />
           <FilterLists
             filters={ALL}
             options={options}

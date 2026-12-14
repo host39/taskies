@@ -1,4 +1,5 @@
 import { TimerPill } from "@web/components/Time/TimerPill";
+import { HelperLink } from "@web/components/TopBar/HelperLink";
 import { SyncIndicator } from "@web/components/TopBar/SyncIndicator";
 import path from "@web/routes/path";
 import { LuMenu, LuPlus, LuSearch } from "react-icons/lu";
@@ -12,8 +13,8 @@ type BottomBarProps = {
 };
 
 /**
- * The bar at the bottom of a phone screen, in reach of a thumb: the drawer, search, the running
- * timer and sync, and the big add button.
+ * The bar at the bottom of a phone screen, in reach of a thumb: the drawer, search, the AI helper
+ * once it is set up, the running timer and sync, and the big add button.
  */
 export function BottomBar({ sidebarOpen, onToggleSidebar, onQuickAdd }: BottomBarProps) {
   return (
@@ -34,6 +35,7 @@ export function BottomBar({ sidebarOpen, onToggleSidebar, onQuickAdd }: BottomBa
       <Link to={path.search} className="bar-button" aria-label="Search">
         <LuSearch aria-hidden size={22} />
       </Link>
+      <HelperLink className="bar-button" size={22} />
       <div className="flex min-w-0 flex-1 items-center gap-2 px-1">
         <TimerPill />
         <SyncIndicator />

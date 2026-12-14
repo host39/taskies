@@ -124,8 +124,8 @@ function SortableRow(props: TaskRowProps) {
 function repeatItems(task: Task, act: { forever: () => void; remove: () => void }): MenuItem[] {
   if (!task.recurrence || task.completedAt !== null) return [];
   return [
-    { label: "Complete forever", icon: LuCalendarCheck2, onSelect: act.forever },
-    { label: "Remove repeat", icon: LuRepeat, onSelect: act.remove },
+    { label: "Complete Forever", icon: LuCalendarCheck2, onSelect: act.forever },
+    { label: "Remove Repeat", icon: LuRepeat, onSelect: act.remove },
   ];
 }
 
@@ -233,13 +233,13 @@ function Row({
   if (sortable) {
     items.push(
       {
-        label: "Make subtask",
+        label: "Make Subtask",
         icon: LuIndentIncrease,
         disabled: !canIndent,
         onSelect: () => nest(true),
       },
       {
-        label: "Move out",
+        label: "Move Out",
         icon: LuIndentDecrease,
         disabled: !canOutdent,
         onSelect: () => nest(false),

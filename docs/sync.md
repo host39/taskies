@@ -15,7 +15,7 @@ The only batching is transport: a pull returns at most 1,000 records with `more:
 
 ## Accounts
 
-A sync backend the user connects is an **account** (an "instance" in #4). Any number of accounts of any kind can be connected at once.
+A sync backend the user connects is an **account** (an "instance" in #4). Any number of accounts of any kind can be connected at once: a Taskies server, a CalDAV server, a WebDAV folder, or EteSync. The Inbox and projects without an account stay on the device. CalDAV, WebDAV and EteSync servers are reached straight from the app, so in a browser the server must allow the site (CORS, see each section below). A WebDAV folder holds one unencrypted file per task and project; EteSync turns every task list into an end-to-end encrypted project and the password never leaves the device.
 
 | Field | Meaning |
 | --- | --- |
@@ -28,7 +28,7 @@ A sync backend the user connects is an **account** (an "instance" in #4). Any nu
 | `order` | Position in the sidebar and settings |
 | `createdAt`, `updatedAt` | Timestamps in milliseconds |
 
-Credentials (a Taskies session token, a CalDAV or WebDAV password or app password, an EteSync session) are kept apart from the account, in the device's secret store: a `secrets` store kind keyed by account id in the web app (IndexedDB; the browser has no keychain, so the settings page says so), the same `secrets` kind in the Tauri apps' SQLite file, in a folder only the person's account can read (the system keychain is planned). Accounts and secrets never leave the device: they are not synced and backups leave them out.
+Credentials (a Taskies session token, a CalDAV or WebDAV password or app password, an EteSync session) are kept apart from the account, in the device's secret store: a `secrets` store kind keyed by account id in the web app (IndexedDB; a browser has no keychain, so sign-in tokens and app passwords stay in its storage for the site), the same `secrets` kind in the Tauri apps' SQLite file, in a folder only the person's account can read (the system keychain is planned). Accounts and secrets never leave the device: they are not synced and backups leave them out.
 
 Membership:
 

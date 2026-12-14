@@ -4,7 +4,7 @@ import { SETTINGS } from "@web/store/types";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { LuTimer } from "react-icons/lu";
 
-/** Settings, "Time tracking" (#17): whether several timers may run at once. */
+/** Settings, "General", the time tracking group (#17): whether several timers may run at once. */
 export function TimeSettings() {
   const workspace = useWorkspace();
   const { settings } = useWorkspaceState();
@@ -13,10 +13,10 @@ export function TimeSettings() {
 
   return (
     <Prefs>
-      <PrefGroup label="Timers">
+      <PrefGroup title="Time Tracking">
         <PrefSwitch
           icon={<LuTimer aria-hidden size={24} />}
-          title="Allow parallel timers"
+          title="Allow Parallel Timers"
           summary={
             parallel ? "Several timers can run at once" : "Starting a timer stops the running one"
           }

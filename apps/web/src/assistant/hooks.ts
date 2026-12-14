@@ -4,7 +4,7 @@ import { Assistant, hiddenProjects } from "@web/assistant/assistant";
 import type { Providers } from "@web/assistant/providers";
 import { Toolbox } from "@web/assistant/tools";
 import type { Workspace } from "@web/workspace/workspace";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
 export type AssistantValue = { providers: Providers };
 
@@ -13,6 +13,19 @@ export const AssistantContext = createContext<AssistantValue | null>(null);
 /** The providers; `null` where none are set up (tests of other screens). */
 export function useAssistant(): AssistantValue | null {
   return useContext(AssistantContext);
+}
+
+const never = () => () => undefined;
+
+/** Whether the AI helper is set up (a provider is saved); the app hides it until then. */
+export function useHelperReady(): boolean {
+  const providers = useAssistant()?.providers;
+  const ready = () => providers?.ready() ?? false;
+  return useSyncExternalStore(
+    providers ? (listener) => providers.subscribe(listener) : never,
+    ready,
+    ready
+  );
 }
 
 /**

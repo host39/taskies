@@ -64,6 +64,12 @@ beforeAll(async () => {
   );
 });
 
+/** The first account's own page, where its status, actions and task lists are. */
+function detail(engine = sync, space = workspace): string {
+  const first = engine?.getState().accounts[0];
+  return render(`/settings/accounts?account=${first?.id ?? ""}`, true, engine, space);
+}
+
 function render(path: string, withSync = true, engine = sync, space = workspace): string {
   return renderToString(
     <MemoryRouter initialEntries={[path]}>
@@ -77,18 +83,36 @@ function render(path: string, withSync = true, engine = sync, space = workspace)
 }
 
 describe("accounts", () => {
-  test("settings list accounts with their status and actions", () => {
+  test("settings list accounts by name and status; each opens its own page", () => {
     const html = render("/settings/accounts");
-    expect(html).toContain(">Accounts and sync</h1>");
+    expect(html).toContain(">Accounts and Sync</h1>");
     expect(html).toContain("Work server");
-    expect(html).toContain("Offline");
-    expect(html).toContain("The server cannot be reached.");
-    expect(html).toContain("Sync now");
-    expect(html).toContain("Sign out");
-    expect(html).toContain("Add Taskies server");
-    expect(html).toContain("Add CalDAV account");
-    expect(html).toContain("New projects go to");
-    expect(html).toContain("Labels, filters and settings sync with");
+    expect(html).toContain("Offline · Taskies");
+    expect(html).not.toContain("Sign Out");
+    const page = detail();
+    expect(page).toContain("The server cannot be reached.");
+    expect(page).toContain("Sign Out");
+    expect(page).not.toContain("Add Account");
+    expect(page).toMatch(/aria-label="Back"[^>]*href="\/settings\/accounts"/);
+    // With an account, the kinds wait behind Add Account.
+    expect(html).toContain("Add Account");
+    expect(html).not.toContain("Taskies Server");
+    expect(html).toContain("Default for New Projects");
+    expect(html).toContain("Default for Labels and Settings");
+  });
+
+  test("adding is a step of its own: the kinds, then the form, each with Back one level up", () => {
+    const kinds = render("/settings/accounts?add=new");
+    for (const kind of ["Taskies Server", "CalDAV", "WebDAV", "EteSync"]) {
+      expect(kinds).toContain(`>${kind}<`);
+    }
+    expect(kinds).not.toContain("Default for New Projects");
+    expect(kinds).toMatch(/aria-label="Back"[^>]*href="\/settings\/accounts"/);
+    const form = render("/settings/accounts?add=etesync");
+    expect(form).toContain("Learn More About EteSync");
+    expect(form).not.toContain("Add Account");
+    expect(form).toMatch(/aria-label="Back"[^>]*href="\/settings\/accounts"/);
+    expect(render("/settings/accounts")).toMatch(/aria-label="Back"[^>]*href="\/settings"/);
   });
 
   test("the sidebar groups projects by account with a status dot", () => {
@@ -104,20 +128,20 @@ describe("accounts", () => {
   });
 
   test("each Taskies account has an encryption section", () => {
-    const html = render("/settings/accounts");
-    expect(html).toContain("End-to-end encryption");
-    expect(html).toContain(">Turn on<");
-    expect(html).not.toContain("Change passphrase");
+    const html = detail();
+    expect(html).toContain("End-to-End Encryption");
+    expect(html).toContain(">Turn On<");
+    expect(html).not.toContain("Change Passphrase");
   });
 
   test("a locked account offers to unlock and shows nothing secret", () => {
-    const html = render("/settings/accounts", true, locked, lockedSpace);
+    const html = detail(locked, lockedSpace);
     expect(html).toContain("Private server");
     expect(html).toContain("On, locked on this device");
     expect(html).toContain("Locked: enter your encryption passphrase.");
     expect(html).toContain("Unlock");
     expect(html).not.toContain(">Turn off<");
-    expect(html).not.toContain(">Turn on<");
+    expect(html).not.toContain(">Turn On<");
   });
 
   test("an unlocked account lists its key vault's slots", async () => {
@@ -157,17 +181,17 @@ describe("accounts", () => {
       { kind: "taskies", name: "Vault server", url: "https://tasks.example.com", order: 0 },
       "token"
     );
-    let html = render("/settings/accounts", true, engine, space);
-    expect(html).toContain("Change passphrase");
+    let html = detail(engine, space);
+    expect(html).toContain("Change Passphrase");
     expect(html).toContain("Spare");
     expect(html).toContain("Last used");
-    expect(html).toContain("Make a new recovery key");
+    expect(html).toContain("Make a New Recovery Key");
     expect(html).toContain('aria-label="Remove Spare"');
     expect(html).not.toContain("Only one way to unlock");
 
     slots = [passphrase];
     await engine.run("acc-1");
-    html = render("/settings/accounts", true, engine, space);
+    html = detail(engine, space);
     expect(html).toContain("Only one way to unlock");
     expect(html).not.toContain("Spare");
     expect(html).not.toContain('aria-label="Remove Passphrase"');
@@ -232,28 +256,28 @@ describe("accounts", () => {
 
     // Without WebAuthn: listed and removable, but nothing to add or touch.
     await keySupport();
-    let html = render("/settings/accounts", true, engine, space);
+    let html = detail(engine, space);
     expect(html).toContain("Blue key");
     expect(html).toMatch(/Security key( for tasks\.example\.com)? · Never used/);
     expect(html).toContain('aria-label="Remove Blue key"');
     // Any slot can go while another remains, the passphrase too.
     expect(html).toContain('aria-label="Remove Passphrase"');
-    expect(html).not.toContain(">Add security key<");
-    expect(unlock()).not.toContain("Use security key");
+    expect(html).not.toContain(">Add Security Key<");
+    expect(unlock()).not.toContain("Use Security Key");
 
     let browser = fakeBrowser(new FakeKey("blue"));
     try {
       await keySupport();
-      html = render("/settings/accounts", true, engine, space);
-      expect(html).toContain(">Add security key<");
+      html = detail(engine, space);
+      expect(html).toContain(">Add Security Key<");
       expect(html).toContain("Security key · Never used");
-      expect(unlock()).toContain("Use security key");
+      expect(unlock()).toContain("Use Security Key");
       // A slot bound to another relying party is not offered here.
       browser.restore();
       browser = fakeBrowser(new FakeKey("blue"), { hostname: "other.example.com" });
       await keySupport();
-      expect(unlock()).not.toContain("Use security key");
-      html = render("/settings/accounts", true, engine, space);
+      expect(unlock()).not.toContain("Use Security Key");
+      html = detail(engine, space);
       expect(html).toContain("Security key for tasks.example.com · Never used");
     } finally {
       browser.restore();
@@ -264,10 +288,10 @@ describe("accounts", () => {
     let app = fakeApp("android");
     try {
       await keySupport();
-      html = render("/settings/accounts", true, engine, space);
-      expect(html).toContain(">Add security key<");
+      html = detail(engine, space);
+      expect(html).toContain(">Add Security Key<");
       expect(html).toContain("Security key · Never used");
-      expect(unlock()).toContain("Use security key");
+      expect(unlock()).toContain("Use Security Key");
     } finally {
       app.restore();
     }
@@ -277,10 +301,10 @@ describe("accounts", () => {
     app.unavailable = true;
     try {
       await keySupport();
-      html = render("/settings/accounts", true, engine, space);
-      expect(html).not.toContain(">Add security key<");
+      html = detail(engine, space);
+      expect(html).not.toContain(">Add Security Key<");
       expect(html).toContain("use security keys or passkeys yet");
-      expect(unlock()).not.toContain("Use security key");
+      expect(unlock()).not.toContain("Use Security Key");
       expect(unlock()).toContain("use security keys or passkeys yet");
     } finally {
       app.restore();
@@ -292,10 +316,10 @@ describe("accounts", () => {
       app = fakeApp(platform);
       try {
         await keySupport();
-        html = render("/settings/accounts", true, engine, space);
-        expect(html).not.toContain(">Add security key<");
+        html = detail(engine, space);
+        expect(html).not.toContain(">Add Security Key<");
         expect(html).toContain("use security keys or passkeys yet");
-        expect(unlock()).not.toContain("Use security key");
+        expect(unlock()).not.toContain("Use Security Key");
         expect(unlock()).toContain("use security keys or passkeys yet");
       } finally {
         app.restore();
@@ -307,7 +331,7 @@ describe("accounts", () => {
   test("without a sync engine the section offers nothing to add", () => {
     const html = render("/settings/accounts", false);
     expect(html).toContain("No accounts yet");
-    expect(html).not.toContain("Add CalDAV account");
+    expect(html).not.toContain(">CalDAV<");
   });
 
   test("a CalDAV account lists its task lists with stop and add actions", async () => {
@@ -340,15 +364,16 @@ describe("accounts", () => {
       { projects: { put: [chores] } }
     );
     await space.addProject({ name: "Sub", parentId: "chores" });
-    let html = render("/settings/accounts", true, engine, space);
-    expect(html).toContain("Task lists");
+    let html = detail(engine, space);
+    expect(html).toContain("Task Lists");
     expect(html).toContain('aria-label="Stop syncing Chores"');
-    expect(html).toContain("Add task lists");
+    expect(html).toContain("Add Task Lists");
     // New projects may go to the CalDAV account; shared data only to Taskies accounts.
-    expect(html).toContain("New projects go to");
-    expect(html).not.toContain("Labels, filters and settings sync with");
+    html = render("/settings/accounts", true, engine, space);
+    expect(html).toContain("Default for New Projects");
+    expect(html).not.toContain("Default for Labels and Settings");
     // The choice row reads the chosen account: here the CalDAV one is a target new projects take.
-    const target = /New projects go to<\/span><span class="pref-summary">([^<]*)</;
+    const target = /Default for New Projects<\/span><span class="pref-summary">([^<]*)</;
     expect(html.match(target)?.[1]).toBe("This device only");
     await space.setDefaultAccount(account.id);
     html = render("/settings/accounts", true, engine, space);
@@ -356,7 +381,7 @@ describe("accounts", () => {
   });
 
   test("accounts can be renamed from settings and from the sidebar heading", async () => {
-    expect(render("/settings/accounts")).toContain('aria-label="Rename Work server"');
+    expect(detail()).toContain('aria-label="Rename Work server"');
     const sidebar = render("/inbox");
     expect(sidebar).toContain('aria-label="Options for Work server"');
     // The local group has no menu.
@@ -385,7 +410,7 @@ describe("accounts", () => {
     );
     expect(dialog).toContain("Rename Work server");
     expect(dialog).toContain('value="Work server"');
-    expect(dialog).toContain("Name in the sidebar");
+    expect(dialog).toContain("Name in the Sidebar");
 
     await sync.renameAccount(account.id, "  Office  ");
     expect(render("/inbox")).toContain("Options for Office");

@@ -88,7 +88,7 @@ export function ServerBackups({ account }: { account: Account }) {
   if (!client) return null;
   if (!overview) {
     return error ? (
-      <PrefGroup title="Server backups">
+      <PrefGroup title="Server Backups">
         <PrefItem
           icon={<LuTriangleAlert aria-hidden size={24} />}
           title="Backups unavailable"
@@ -99,7 +99,7 @@ export function ServerBackups({ account }: { account: Account }) {
   }
   if (!overview.enabled) {
     return (
-      <PrefGroup title="Server backups">
+      <PrefGroup title="Server Backups">
         <PrefItem
           icon={<LuArchive aria-hidden size={24} />}
           title="Not set up on this server"
@@ -127,10 +127,7 @@ export function ServerBackups({ account }: { account: Account }) {
       : "No backup scheduled";
 
   return (
-    <PrefGroup
-      title="Server backups"
-      note="The server keeps encrypted backups of this account. A restore replaces the account's data on every device; the state before it is backed up first, so a restore can be undone."
-    >
+    <PrefGroup title="Server Backups">
       <PrefChoice
         icon={<LuCalendarClock aria-hidden size={24} />}
         title="Schedule"
@@ -155,7 +152,7 @@ export function ServerBackups({ account }: { account: Account }) {
         />
       )}
       <PrefChoice
-        title="Backups to keep"
+        title="Backups to Keep"
         value={settings.keep}
         choices={keeps.map((count) => ({ value: count, label: String(count) }))}
         onChange={(keep) => save({ keep })}
@@ -163,7 +160,7 @@ export function ServerBackups({ account }: { account: Account }) {
       <PrefButton
         icon={<LuArchive aria-hidden size={24} />}
         tone="accent"
-        title="Back up now"
+        title="Back Up Now"
         onClick={() =>
           run(async () => {
             await client.backUp();

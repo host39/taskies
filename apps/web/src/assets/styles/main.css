@@ -548,6 +548,26 @@ body {
     @apply inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-canvas px-2 text-xs text-fg transition-colors hover:bg-hover pointer-coarse:h-10 pointer-coarse:px-3 pointer-coarse:text-sm;
   }
 
+  /* Time tracked against the estimate: an accent bar, red once past it. */
+  .time-bar {
+    @apply mt-2 block h-1.5 w-full max-w-xs appearance-none overflow-hidden rounded-full bg-hover;
+  }
+  .time-bar::-webkit-progress-bar {
+    @apply bg-hover;
+  }
+  .time-bar::-webkit-progress-value {
+    @apply rounded-full bg-accent;
+  }
+  .time-bar::-moz-progress-bar {
+    @apply rounded-full bg-accent;
+  }
+  .time-bar[data-over]::-webkit-progress-value {
+    @apply bg-overdue;
+  }
+  .time-bar[data-over]::-moz-progress-bar {
+    @apply bg-overdue;
+  }
+
   /* A recognised quick-add token in the task name; a click keeps it as text. */
   .quick-token {
     @apply pointer-events-auto cursor-pointer rounded-sm bg-accent/15 text-accent-text hover:bg-accent/25;

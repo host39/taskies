@@ -107,23 +107,44 @@ fn overdue(due: &Due, until: DateTime, options: &Options) -> Option<DateTime> {
     (day > due.date).then_some(at)
 }
 
+/// When `reminder` first rings on a task with these dates, for the editor to show; `None` while
+/// the date it needs is missing. "When overdue" first rings on the day after the due date.
+pub fn first(
+    reminder: &Reminder,
+    start: Option<&Due>,
+    due: Option<&Due>,
+    options: &Options,
+) -> Option<DateTime> {
+    match (reminder, start, due) {
+        (Reminder::AtStart, Some(start), _) => Some(ring(start, options)),
+        (Reminder::AtDue, _, Some(due)) => Some(ring(due, options)),
+        (Reminder::BeforeDue { minutes }, _, Some(due)) => ring(due, options)
+            .checked_sub(i64::from(*minutes).minutes())
+            .ok(),
+        (Reminder::Overdue, _, Some(due)) => due
+            .date
+            .checked_add(1.day())
+            .ok()
+            .map(|day| day.to_datetime(options.time)),
+        _ => None,
+    }
+}
+
 /// Every alarm of one task, latest last, ignoring snoozes.
 fn candidates(task: &Task, until: DateTime, options: &Options) -> Vec<(DateTime, Reason)> {
     let mut found = Vec::new();
     for reminder in &task.reminders {
-        let alarm = match (reminder, &task.start, &task.due) {
-            (Reminder::AtStart, Some(start), _) => Some((ring(start, options), Reason::Start)),
-            (Reminder::AtDue, _, Some(due)) => Some((ring(due, options), Reason::Due)),
-            (Reminder::BeforeDue { minutes }, _, Some(due)) => ring(due, options)
-                .checked_sub(i64::from(*minutes).minutes())
-                .ok()
-                .map(|at| (at, Reason::BeforeDue { minutes: *minutes })),
-            (Reminder::Overdue, _, Some(due)) => {
-                overdue(due, until, options).map(|at| (at, Reason::Overdue))
-            }
-            _ => None,
+        let reason = match reminder {
+            Reminder::AtStart => Reason::Start,
+            Reminder::AtDue => Reason::Due,
+            Reminder::BeforeDue { minutes } => Reason::BeforeDue { minutes: *minutes },
+            Reminder::Overdue => Reason::Overdue,
         };
-        found.extend(alarm);
+        let at = match (reminder, &task.due) {
+            (Reminder::Overdue, Some(due)) => overdue(due, until, options),
+            _ => first(reminder, task.start.as_ref(), task.due.as_ref(), options),
+        };
+        found.extend(at.map(|at| (at, reason)));
     }
     found
 }

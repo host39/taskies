@@ -115,21 +115,18 @@ export function ExportBackup() {
 
   return (
     <form className="flex flex-col gap-3" onSubmit={save}>
-      <PrefGroup
-        title="Download backup"
-        note={`A ZIP file with your data as readable JSON, made on this device; nothing is uploaded. You have ${counts.join(", ")}.`}
-      >
+      <PrefGroup title="Download Backup" note={`You have ${counts.join(", ")}.`}>
         <ScopePicker scope={scope} chosen={chosen} onScope={setScope} onChosen={setChosen} />
         <PrefSwitch
           icon={<LuPaperclip aria-hidden size={24} />}
-          title="Include attachment files"
+          title="Include Attachment Files"
           summary={count(state.attachments.length, "file")}
           checked={attachments}
           onChange={setAttachments}
         />
         <PrefSwitch
           icon={<LuLock aria-hidden size={24} />}
-          title="Encrypt with a password"
+          title="Encrypt with a Password"
           summary={
             encrypt ? "The backup opens only with the password" : "Anyone with the file can read it"
           }
@@ -191,7 +188,7 @@ function PasswordFields({ password, repeat, onPassword, onRepeat }: PasswordFiel
       </div>
       <div>
         <label className="field-label" htmlFor={`${id}-repeat`}>
-          Repeat password
+          Repeat Password
         </label>
         <input
           id={`${id}-repeat`}
@@ -236,7 +233,7 @@ function ScopePicker({ scope, chosen, onScope, onChosen }: ScopePickerProps) {
     <>
       <PrefChoice
         icon={<LuListChecks aria-hidden size={24} />}
-        title="What to include"
+        title="What to Include"
         value={scope}
         choices={SCOPES}
         summary={

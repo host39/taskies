@@ -174,7 +174,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
                   },
                 },
                 {
-                  label: "Add sub-project",
+                  label: "Add Sub-Project",
                   icon: LuFolderPlus,
                   onSelect: () => {
                     toggleCollapsed(`project:${project.id}`, false);
@@ -182,11 +182,11 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
                   },
                 },
                 { label: "Colour", icon: LuPalette, onSelect: () => setDialog("color") },
-                { label: "Move to", icon: LuFolderInput, onSelect: () => setDialog("move") },
+                { label: "Move To", icon: LuFolderInput, onSelect: () => setDialog("move") },
                 ...(accounts.length > 0 && !project.parentId
                   ? [
                       {
-                        label: "Move to account",
+                        label: "Move to Account",
                         icon: LuCloud,
                         onSelect: () => setDialog("account"),
                       },

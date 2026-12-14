@@ -139,9 +139,13 @@ describe("pages", () => {
     expect(html).toContain("2h");
   });
 
-  test("settings offer parallel timers", () => {
-    const html = render("/settings/time");
-    expect(html).toContain("Allow parallel timers");
+  test("General holds the look, reminders and time tracking", () => {
+    const html = render("/settings/general");
+    expect(html).toContain(">General</h1>");
+    expect(html).toContain(">Theme</h2>");
+    expect(html).toContain(">Reminders</h2>");
+    expect(html).toContain(">Time Tracking</h2>");
+    expect(html).toContain("Allow Parallel Timers");
     expect(html).toContain('role="switch"');
     expect(html).toContain("Starting a timer stops the running one");
   });
@@ -250,10 +254,10 @@ describe("pages", () => {
     expect(render("/all")).toContain("Plan holidays");
   });
 
-  test("a sorted project shows groups and says drag is off", () => {
+  test("a sorted project shows groups without a banner, and no drag", () => {
     const html = render(`/projects/${sortedId}`);
-    expect(html).toContain("Sorted by priority and grouped by priority, drag is off");
-    expect(html).toContain("Back to manual order");
+    expect(html).not.toContain("drag is off");
+    expect(html).not.toContain("Back to manual order");
     expect(html).toContain("Priority 2");
     expect(html).not.toContain('aria-label="Move Sorted task"');
   });
@@ -267,22 +271,24 @@ describe("pages", () => {
   test("Settings lists its sections as rows that open them", () => {
     const html = render("/settings");
     expect(html).toContain("Taskies | Settings");
-    for (const section of ["accounts", "look", "reminders", "defaults", "time", "backup"]) {
+    for (const section of ["general", "accounts", "defaults", "backup", "assistant", "about"]) {
       expect(html).toContain(`href="/settings/${section}"`);
     }
-    expect(html).toContain("Look and feel");
-    expect(html).toContain("Rose, system theme");
-    expect(html).toContain("No accounts, all on this device");
-    expect(html).toContain("One timer at a time");
+    for (const gone of ["look", "reminders", "time"]) {
+      expect(html).not.toContain(`href="/settings/${gone}"`);
+    }
+    expect(html).toContain("General");
+    expect(html).toContain("System theme, reminders at");
+    expect(html).toContain("Everything stays on this device");
     // AI apps (MCP) are only in the desktop app.
     expect(html).not.toContain('href="/settings/ai-apps"');
-    expect(html).not.toContain("Allow parallel timers");
+    expect(html).not.toContain("Allow Parallel Timers");
   });
 
   test("a settings section has a way back and its own title", () => {
-    const html = render("/settings/look");
-    expect(html).toContain("Taskies | Look and Feel");
-    expect(html).toContain('aria-label="Back to settings"');
+    const html = render("/settings/general");
+    expect(html).toContain("Taskies | General");
+    expect(html).toContain('aria-label="Back"');
     expect(html).toContain('href="/settings"');
     for (const theme of ["System", "Light", "Dark"]) {
       expect(html).toContain(`value="${theme.toLowerCase()}"`);
@@ -300,15 +306,15 @@ describe("pages", () => {
   test("an unknown settings section goes back to the list", () => {
     const html = render("/settings/nothing");
     expect(html).not.toContain("Taskies | Settings");
-    expect(html).not.toContain('aria-label="Back to settings"');
+    expect(html).not.toContain('aria-label="Back"');
   });
 
   test("Settings offers backup download and import", () => {
     const html = render("/settings/backup");
     expect(html).toContain("Taskies | Backup and Restore");
-    expect(html).toContain("Download backup");
-    expect(html).toContain("Import backup");
-    expect(html).toContain("Encrypt with a password");
+    expect(html).toContain("Download Backup");
+    expect(html).toContain("Import Backup");
+    expect(html).toContain("Encrypt with a Password");
     expect(html).toContain('href="/settings"');
   });
 });
@@ -317,19 +323,19 @@ describe("task defaults", () => {
   test("Settings lists every task default with a reset button", () => {
     const html = render("/settings/defaults");
     expect(html).toContain("Taskies | Task Defaults");
-    expect(html).toContain("Task defaults");
-    expect(html).toContain("Reset to app defaults");
+    expect(html).toContain("Task Defaults");
+    expect(html).toContain("Reset to App Defaults");
     for (const field of [
       "Project",
       "Labels",
-      "Due date",
-      "Due time",
-      "Start date",
-      "Start time",
+      "Due Date",
+      "Due Time",
+      "Start Date",
+      "Start Time",
       "Repeat",
-      "Notes template",
+      "Notes Template",
       "Reminders",
-      "Ring mode",
+      "Ring Mode",
     ]) {
       expect(html).toContain(field);
     }
@@ -390,7 +396,7 @@ describe("attachments", () => {
     expect(html).toContain("4 B");
     expect(html).toContain('aria-label="Download Spec.pdf"');
     expect(html).toContain('aria-label="Delete Spec.pdf"');
-    expect(html).toContain("Attach files");
+    expect(html).toContain("Attach Files");
     expect(html).toContain("Files stay on this device.");
   });
 });

@@ -2,7 +2,7 @@ import { AccentChoice } from "@web/components/Settings/AccentChoice";
 import { ThemeChoice } from "@web/components/Settings/ThemeChoice";
 import { useId } from "react";
 
-/** Settings, "Look and feel": the theme and the accent colour. */
+/** Settings, "General": the theme and the accent colour. */
 export function LookSettings() {
   const id = useId();
   return (
@@ -12,7 +12,6 @@ export function LookSettings() {
           Theme
         </h2>
         <ThemeChoice />
-        <p className="pref-note">System follows your device's light or dark mode.</p>
       </section>
       <section aria-labelledby={`${id}-colour`} className="pref-group">
         <h2 id={`${id}-colour`} className="pref-title">
