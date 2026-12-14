@@ -173,11 +173,7 @@ fn account_urls_must_be_https_except_on_localhost() {
 
 #[test]
 fn server_accounts_need_a_user_name() {
-    for kind in [
-        AccountKind::Caldav,
-        AccountKind::Webdav,
-        AccountKind::Etesync,
-    ] {
+    for kind in [AccountKind::Caldav, AccountKind::Etesync] {
         let input = NewAccount {
             kind,
             name: "Nextcloud".to_owned(),

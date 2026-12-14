@@ -38,18 +38,17 @@ import {
 } from "react-icons/lu";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
-const KINDS: AccountKind[] = ["taskies", "caldav", "webdav", "etesync"];
+const KINDS: AccountKind[] = ["taskies", "caldav", "etesync"];
 
 const KIND_LABEL: Record<AccountKind, string> = {
   taskies: "Taskies",
   caldav: "CalDAV",
-  webdav: "WebDAV",
   etesync: "EteSync",
 };
 
 /**
  * Settings, "Accounts" (`docs/sync.md`): the sync accounts with their status, "Sync now",
- * sign-in, sign-out and removal, two-step sign-in of Taskies accounts; adding Taskies, CalDAV, WebDAV and EteSync accounts; and which account new
+ * sign-in, sign-out and removal, two-step sign-in of Taskies accounts; adding Taskies, CalDAV and EteSync accounts; and which account new
  * projects and the shared data (labels, filters, settings) go to.
  */
 export function AccountsSettings() {
@@ -74,7 +73,7 @@ export function AccountsSettings() {
   };
   const row = settings.find((item) => item.id === "settings");
   // New projects may go to CalDAV accounts too (a new task list); shared data only to Taskies
-  // and WebDAV accounts.
+  // accounts.
   const targets = useProjectAccounts();
   const homes = sync?.homeAccounts() ?? [];
   const local = { value: "", label: "This device only" };
@@ -160,13 +159,6 @@ export function AccountsSettings() {
             title="CalDAV"
             summary="Nextcloud, Radicale, Fastmail and more"
             onClick={() => open({ add: "caldav" })}
-          />
-          <PrefButton
-            icon={<LuPlus aria-hidden size={24} />}
-            tone="accent"
-            title="WebDAV"
-            summary="Nextcloud Files, ownCloud, any WebDAV server"
-            onClick={() => open({ add: "webdav" })}
           />
           <PrefButton
             icon={<LuPlus aria-hidden size={24} />}

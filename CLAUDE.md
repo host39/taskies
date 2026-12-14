@@ -19,7 +19,6 @@ Run these yourself from the repo root to verify work:
 | `make native` | Builds the Linux `.deb` and AppImage |
 | `make check` | format + lint + type-check + test + boundaries |
 | `make test-db` | Tests marked `#[ignore]` that need Postgres |
-| `make test-webdav` | Live WebDAV tests (`WEBDAV_TEST_*`; `scripts/webdav-server.sh` starts WsgiDAV) |
 | `make test-etesync` | Live EteSync tests (`ETESYNC_TEST_URL`, an Etebase server with open signup such as `etesync/test-server`) |
 | `make test-bruno` | Bruno API tests (needs Postgres; starts the API when it is not running) |
 
@@ -52,10 +51,8 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 | `packages/wasm` | wasm-bindgen bindings to the domain + `@taskies/wasm` (typed wrapper in `ts/index.ts`, generated types in `ts/generated/`) |
 | `packages/backup` | Backup format (`docs/backup.md`): ZIP + readable JSON, age encryption, import planning; bytes in, bytes out, builds for wasm32 |
 | `packages/caldav` | CalDAV sync without the network (`docs/sync.md`): iCalendar parse and print, `Task` to `VTODO` mapping, WebDAV bodies and multistatus parsing, sync plans; builds for wasm32 |
-| `packages/webdav` | WebDAV folder sync without the network (`docs/sync.md`): one JSON file per record, folder layout, record checks, sync plans; uses the WebDAV pieces of `packages/caldav`; builds for wasm32 |
 | `packages/etesync` | EteSync without the network (`docs/sync.md`, "EteSync"): the Etebase protocol on RustCrypto (keys, encryption, MessagePack bodies), randomness passed in; builds for wasm32 |
 | `packages/wasm/etesync` | Bindings to EteSync, a separate module loaded on demand: `@taskies/wasm/etesync` (`ts/etesync.ts`) |
-| `packages/wasm/webdav` | Bindings to WebDAV folder sync, a separate module loaded on demand: `@taskies/wasm/webdav` (`ts/webdav.ts`) |
 | `packages/wasm/caldav` | Bindings to CalDAV sync, a separate module loaded on demand: `@taskies/wasm/caldav` (`ts/caldav.ts`) |
 | `packages/wasm/backup` | Bindings to the backup format, a separate module loaded on demand: `@taskies/wasm/backup` (`ts/backup.ts`) |
 | `packages/crypto` | End-to-end encryption (`docs/e2ee.md`): record envelopes, encrypted files, the sealed "off" keyring on RustCrypto (keys live in the rsauth vault); randomness passed in, no IO, builds for wasm32 |

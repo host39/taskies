@@ -11,7 +11,6 @@
     "./crypto": "./ts/crypto.ts",
     "./etesync": "./ts/etesync.ts",
     "./tools": "./ts/tools.ts",
-    "./webdav": "./ts/webdav.ts",
     "./pkg/*": "./pkg/*"
   },
   "imports": {

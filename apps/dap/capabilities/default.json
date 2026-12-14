@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Desktop: the store and reminder commands, start on login, and HTTP to the sync servers a person adds (the Taskies API, CalDAV, WebDAV, EteSync), which may send no CORS headers, and OpenID Connect sign-in in the system browser with a loopback redirect back.",
+  "description": "Desktop: the store and reminder commands, start on login, and HTTP to the sync servers a person adds (the Taskies API, CalDAV, EteSync), which may send no CORS headers, and OpenID Connect sign-in in the system browser with a loopback redirect back.",
   "windows": ["main"],
   "permissions": [
     "core:default",

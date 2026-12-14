@@ -8,7 +8,6 @@ import { connect as connectEtesync, ETESYNC_HELP } from "@web/sync/etesync";
 import { useSync } from "@web/sync/hooks";
 import { autoUnlock } from "@web/sync/signin";
 import { SyncError } from "@web/sync/types";
-import { connect, WEBDAV_HELP } from "@web/sync/webdav";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
 
@@ -21,42 +20,36 @@ type AddAccountProps = {
 const TITLE: Record<AccountKind, string> = {
   taskies: "Taskies Server",
   caldav: "CalDAV",
-  webdav: "WebDAV",
   etesync: "EteSync",
 };
 
 const ADDRESS: Record<AccountKind, string> = {
   taskies: "Server address",
   caldav: "CalDAV address",
-  webdav: "Folder address",
   etesync: "Server address",
 };
 
 const PLACEHOLDER: Record<AccountKind, string> = {
   taskies: "https://tasks.example.com",
   caldav: "https://cloud.example.com/remote.php/dav",
-  webdav: "https://cloud.example.com/remote.php/dav/files/me/Taskies",
   etesync: "https://etesync.example.com",
 };
 
 const HELP: Record<AccountKind, string> = {
   taskies: CORS_HELP,
   caldav: CORS_HELP,
-  webdav: WEBDAV_HELP,
   etesync: ETESYNC_HELP,
 };
 
 const SUBMIT: Record<AccountKind, string> = {
   taskies: "Next",
   caldav: "Find task lists",
-  webdav: "Connect folder",
   etesync: "Sign in",
 };
 
 const BUSY: Record<AccountKind, string> = {
   taskies: "Next",
   caldav: "Looking for task lists",
-  webdav: "Connecting",
   etesync: "Signing in",
 };
 
@@ -71,8 +64,7 @@ function host(url: string): string {
 
 /**
  * Adds an account. Taskies: the server URL, then sign in or create an account. CalDAV: the URL,
- * user name and app password, then the task calendars to sync. WebDAV: the folder URL, user name
- * and password; the folder is made (or found) before the account is added. EteSync: the server
+ * user name and app password, then the task calendars to sync. EteSync: the server
  * URL, user name and password; the app signs in (the password is stretched in a worker) and
  * syncs every task list of the account.
  */
@@ -137,13 +129,8 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
     }
   };
 
-  /** WebDAV makes or finds the folder; EteSync signs in and keeps the session, not the password. */
+  /** EteSync signs in and keeps the session, not the password. */
   const connectDirect = async () => {
-    if (kind === "webdav") {
-      const state = await connect(url.trim(), username.trim(), password);
-      await sync?.addAccount(input(), password, state);
-      return;
-    }
     const secret = await connectEtesync(url.trim(), username.trim(), password);
     await sync?.addAccount(input(), JSON.stringify(secret));
   };
