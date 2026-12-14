@@ -15,7 +15,7 @@ The only batching is transport: a pull returns at most 1,000 records with `more:
 
 ## Accounts
 
-A sync backend the user connects is an **account** (an "instance" in #4). Any number of accounts of any kind can be connected at once: a Taskies server, a CalDAV server, a WebDAV folder, or EteSync. The Inbox and projects without an account stay on the device. CalDAV, WebDAV and EteSync servers are reached straight from the app, so in a browser the server must allow the site (CORS, see each section below). A WebDAV folder holds one unencrypted file per task and project; EteSync turns every task list into an end-to-end encrypted project and the password never leaves the device.
+A sync backend the user connects is an **account** (an "instance" in #4). Any number of accounts of any kind can be connected at once: a Taskies server, a CalDAV server, or EteSync. The Inbox and projects without an account stay on the device. CalDAV and EteSync servers are reached straight from the app, so in a browser the server must allow the site (CORS, see each section below). EteSync turns every task list into an end-to-end encrypted project and the password never leaves the device.
 
 | Kind | Why it is offered |
 | --- | --- |
