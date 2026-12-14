@@ -14,7 +14,8 @@ type BottomBarProps = {
 
 /**
  * The bar at the bottom of a phone screen, in reach of a thumb: the drawer, search, the AI helper
- * once it is set up, the running timer and sync, and the big add button.
+ * once it is set up, the running timer, a sync problem when there is one (a pull down syncs),
+ * and the big add button.
  */
 export function BottomBar({ sidebarOpen, onToggleSidebar, onQuickAdd }: BottomBarProps) {
   return (
@@ -38,7 +39,7 @@ export function BottomBar({ sidebarOpen, onToggleSidebar, onQuickAdd }: BottomBa
       <HelperLink className="bar-button" size={22} />
       <div className="flex min-w-0 flex-1 items-center gap-2 px-1">
         <TimerPill />
-        <SyncIndicator />
+        <SyncIndicator quiet />
       </div>
       {onQuickAdd && (
         <button type="button" className="fab" aria-label="Add task" onClick={onQuickAdd}>

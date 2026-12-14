@@ -82,7 +82,7 @@ export default function SearchPage() {
       ) : recent.length ? (
         <section aria-labelledby="recent-heading">
           <h2 id="recent-heading" className="section-heading justify-between">
-            Recent searches
+            Recent Searches
             <button
               type="button"
               className="text-xs font-semibold text-muted hover:text-fg"
