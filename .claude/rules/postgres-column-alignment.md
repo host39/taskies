@@ -5,7 +5,7 @@ paths:
 
 # PostgreSQL Column Alignment
 
-PostgreSQL pads fixed-width columns to their alignment boundary, so mixing widths wastes space in every row. Order columns in each `CREATE TABLE` in a new migration (see the `no-migration-edits` rule for which files you may write).
+PostgreSQL pads fixed-width columns to their alignment boundary, so mixing widths wastes space in every row. Order columns in each `CREATE TABLE` in a new migration (see the `migrations` rule).
 
 ## Rule
 

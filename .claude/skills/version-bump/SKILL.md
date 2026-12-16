@@ -24,6 +24,8 @@ One version covers the whole repository. Change all of these together, in one co
 
 Projects created from this template add their own rows (desktop or mobile app manifests, crates outside the workspace, release scripts) when they add those files. Do not change versions inside released changelog entries, migrations, or examples that only illustrate a procedure.
 
+When the target is `1.0.0`, turn the migration hook back on in the same commit: add a `PreToolUse` entry for `.claude/hooks/deny-migration-edits.py` to `.claude/settings.json` (matcher `Write|Edit|MultiEdit|NotebookEdit|Bash`, command `python3 "$CLAUDE_PROJECT_DIR"/.claude/hooks/deny-migration-edits.py`), drop the "Before 1.0" section of the `migrations` rule, and delete the `no-backward-compat` rule with its rows in `CLAUDE.md`. From then on committed migrations are immutable.
+
 ## Steps
 
 1. Confirm the target version is the one the owner named, and that the repository is on the branch the owner wants released.

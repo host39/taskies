@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Claude Code PreToolUse hook: keep committed migrations immutable.
 
-Policy (see .claude/rules/no-migration-edits.md):
+Policy from 1.0.0 on (see .claude/rules/migrations.md); paused and unwired before 1.0.0:
 
 - Files under packages/database/migrations/ that exist in the last commit are read-only for AI
   assistants: no edits, renames, or deletes. sqlx checksums applied migrations, so changing one

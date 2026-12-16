@@ -63,7 +63,7 @@ Order it so interfaces come first, and pair independent tasks to run together.
 
 ### 3. Fix the Interfaces First
 
-The conductor writes the types, traits, signatures, contract structs, and any migration itself (then stops for the developer to review and apply it, per `no-migration-edits`), plus a test that states each rule, and leaves the bodies to workers. A worker that fills a body against fixed signatures cannot take a design decision by accident, which is what makes a cheap tier safe.
+The conductor writes the types, traits, signatures, contract structs, and any migration itself (then stops for the developer to review and apply it, per the `migrations` rule), plus a test that states each rule, and leaves the bodies to workers. A worker that fills a body against fixed signatures cannot take a design decision by accident, which is what makes a cheap tier safe.
 
 ### 4. Dispatch
 

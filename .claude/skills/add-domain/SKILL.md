@@ -47,7 +47,7 @@ pub trait WidgetRepository: Send + Sync {
 
 The server never pages, searches, filters, or sorts for the apps ([#64](https://github.com/host39/taskies/issues/64)): the client pulls all of a user's data and does that on the device through `taskies-domain`, so a `list` returns everything the caller owns.
 
-Method names follow the `naming` rule: the trait already says `Widget`, so `get`, `list`, `save`, `delete`, not `get_widget`. Add `uuid` / `chrono` to core's `Cargo.toml` as workspace dependencies when the entity needs them.
+Method names follow the `code-quality` rule: the trait already says `Widget`, so `get`, `list`, `save`, `delete`, not `get_widget`. Add `uuid` / `chrono` to core's `Cargo.toml` as workspace dependencies when the entity needs them.
 
 ### 3. Service
 
@@ -62,7 +62,7 @@ Method names follow the `naming` rule: the trait already says `Widget`, so `get`
 
 ### 5. Migration
 
-Run `make migrations name=create_<name>s`, then write the SQL in the new **uncommitted** `.up.sql` / `.down.sql` files. Follow the `postgres-column-alignment` and `no-migration-edits` rules. Register the table in `packages/database/src/operations/describe/mod.rs` (`SCHEMA_TABLES`) so readonly grants include it.
+Run `make migrations name=create_<name>s`, then write the SQL in the new `.up.sql` / `.down.sql` files (before `1.0.0`, editing the existing migrations is fine too). Follow the `postgres-column-alignment` and `migrations` rules. Register the table in `packages/database/src/operations/describe/mod.rs` (`SCHEMA_TABLES`) so readonly grants include it.
 
 **Stop here** and ask the developer to review the SQL and run `make migrate`. Never apply migrations yourself.
 
@@ -131,4 +131,4 @@ The web app only talks to the API over HTTP and only imports `@taskies/contracts
 - Layer boundaries: `/architecture`, [boundaries.config.mjs](../../../boundaries.config.mjs)
 - Response envelopes: `/api-response-patterns`
 - Error messages and log keys: `/dotted-error-messages`
-- Rules: `import-paths`, `rust-imports`, `naming`, `no-migration-edits`, `postgres-column-alignment`, `document-titles`
+- Rules: `import-paths`, `rust-imports`, `code-quality`, `no-backward-compat`, `migrations`, `postgres-column-alignment`, `document-titles`
