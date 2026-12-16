@@ -79,7 +79,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 - Recurring tasks: completing one moves the same task to its next date; it is never deleted, copied, or shown crossed out.
 - Log with `tracing` macros and dotted keys; no `println!` / `eprintln!` / `dbg!` (Clippy denies them) and no `console.*` outside `apps/web/src/logging.ts` (Biome denies it).
 - TypeScript uses alias imports only (no `./` or `../`); Rust uses `crate::` paths (no `super::` outside test modules).
-- Committed migrations are immutable and only the developer applies migrations (see `no-migration-edits`).
+- No backward compatibility before `1.0.0` (`no-backward-compat`): migrations may be edited or reset until then, and only the developer applies migrations (`migrations`).
 - Dev uses `apps/api/.env.local` (API port **3000**); the web dev server runs on **4000**.
 
 ## Where to Look
@@ -100,8 +100,8 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 | Kind | Location |
 | --- | --- |
 | Rules | `.claude/rules/*.md`, loaded by path |
-| Skills | `.claude/skills/`: `/add-domain`, `/architecture`, `/api-response-patterns`, `/bruno-tests`, `/dotted-error-messages`, `/undraw-illustrations`, `/agent-workflows`, `/feature-conductor` |
-| Hooks | `.claude/hooks/deny-migration-edits.py`, wired in `.claude/settings.json` |
+| Skills | `.claude/skills/`: `/add-domain`, `/architecture`, `/api-response-patterns`, `/bruno-tests`, `/dotted-error-messages`, `/undraw-illustrations`, `/code-quality`, `/security-check`, `/agent-workflows`, `/feature-conductor` |
+| Hooks | `.claude/hooks/deny-migration-edits.py`: paused until `1.0.0` (not wired in `.claude/settings.json`); the `version-bump` skill turns it back on |
 | Permissions | `.claude/settings.json`: checks pre-allowed; infrastructure and database commands ask first |
 
 Use skills when adding domains, API routes, Bruno tests, or reviewing layer boundaries. Use `/agent-workflows` whenever you plan or run multiple agents, reviews, or CI jobs: it holds the owner's standing limits (2 agents at a time, risk-based reviews, model tiers, smallest CI runners). Use `/feature-conductor` whenever you plan or build a feature that spans several files or steps: the main session conducts, keeps the plan, interfaces, and high-risk code, and routes every other task to the cheapest model tier that holds the quality bar (Rust compile and lint fix loops go to Haiku). Dotted keys are for logs and infrastructure errors only; client-facing `DomainError` messages stay human-readable.
@@ -112,8 +112,9 @@ Use skills when adding domains, API routes, Bruno tests, or reviewing layer boun
 | --- | --- |
 | `import-paths` | TypeScript alias imports; no `./` or `../` |
 | `rust-imports` | `crate::` paths; no `super::` outside test modules |
-| `naming` | Short names; no `From` / `Of` connectors in function names |
-| `no-migration-edits` | Committed migrations are read-only; developer applies migrations |
+| `no-backward-compat` | Always loaded: no backward compatibility, shims, or fallbacks before `1.0.0` |
+| `code-quality` | Always loaded: the quality bar and core naming; detail in `.claude/skills/code-quality/` |
+| `migrations` | Edit or reset migrations until `1.0.0`, immutable after; developer applies migrations |
 | `postgres-column-alignment` | Column order in `CREATE TABLE` for row alignment |
 | `structured-logging` | Dotted keys for tracing logs and infrastructure errors |
 | `markdown-title-case` | Title case for Markdown headings |
