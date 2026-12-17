@@ -501,6 +501,7 @@ class Run {
       meta,
       done,
       warnings: this.warnings,
+      ...(this.formChanged ? { formChanged: true } : {}),
       ...(this.locked ? { locked: true } : {}),
       ...(this.header !== undefined ? { vault: this.header } : {}),
     };

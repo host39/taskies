@@ -2,6 +2,7 @@ import type { Account, AccountKind } from "@taskies/wasm";
 import { AddAccount } from "@web/components/Accounts/AddAccount";
 import { Calendars } from "@web/components/Accounts/Calendars";
 import { Encryption } from "@web/components/Accounts/Encryption";
+import { LinkedApps } from "@web/components/Accounts/LinkedApps";
 import { Password } from "@web/components/Accounts/Password";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { ServerBackups } from "@web/components/Accounts/ServerBackups";
@@ -64,7 +65,7 @@ export function AccountsSettings() {
   const location = useLocation();
   const depth: number = location.state?.depth ?? 0;
   const adding = KINDS.find((kind) => kind === params.get("add")) ?? null;
-  const choosing = params.get("add") === "new" || (accounts.length === 0 && !adding);
+  const choosing = params.get("add") === "new" || accounts.length === 0;
   const open = (next: Record<string, string>) => setParams(next, { state: { depth: depth + 1 } });
   const done = (connected?: string) => {
     if (depth > 0 && (window.history.state?.idx ?? 0) >= depth) navigate(-depth);
@@ -85,7 +86,7 @@ export function AccountsSettings() {
   if (viewing) {
     return (
       <Prefs>
-        <AccountGroups account={viewing} status={status[viewing.id]} />
+        <AccountGroups key={viewing.id} account={viewing} status={status[viewing.id]} />
       </Prefs>
     );
   }
@@ -101,7 +102,7 @@ export function AccountsSettings() {
           />
         </PrefGroup>
       )}
-      {accounts.length > 0 && sync && !adding && !choosing && (
+      {sync && !adding && !choosing && (
         <PrefGroup label="Sync">
           <PrefButton
             icon={<LuRefreshCw aria-hidden size={24} />}
@@ -111,7 +112,7 @@ export function AccountsSettings() {
           />
         </PrefGroup>
       )}
-      {accounts.length > 0 && !adding && !choosing && (
+      {!adding && !choosing && (
         <PrefGroup title="Accounts">
           {accounts.map((account) => {
             const current = status[account.id]?.status ?? "syncing";
@@ -219,6 +220,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
     if (!sync) return;
     if (account.kind === "taskies") {
       const token = sync.secret(account.id);
+      sync.links.confirm(account.id, false);
       if (token) await signOut(account.url, token);
     }
     await sync.setSecret(account.id, undefined);
@@ -235,7 +237,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
         <PrefButton
           icon={<LuRefreshCw aria-hidden size={24} />}
           title="Sync Now"
-          onClick={() => run(async () => sync?.run(account.id, true))}
+          onClick={() => run(async () => sync?.runAccount(account.id, true))}
         />
         {signedIn ? (
           <PrefButton
@@ -317,10 +319,15 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
           }}
         />
       </PrefGroup>
-      {account.kind === "taskies" && signedIn && <Password account={account} />}
-      {account.kind === "taskies" && signedIn && <TwoStep account={account} />}
-      {account.kind === "taskies" && <Encryption account={account} />}
-      {account.kind === "taskies" && signedIn && <ServerBackups account={account} />}
+      {account.kind === "taskies" && (
+        <>
+          {signedIn && <Password account={account} />}
+          {signedIn && <TwoStep account={account} />}
+          <Encryption account={account} />
+          <LinkedApps account={account} signedIn={signedIn} />
+          {signedIn && <ServerBackups account={account} />}
+        </>
+      )}
       {account.kind === "caldav" && <Calendars account={account} />}
     </div>
   );

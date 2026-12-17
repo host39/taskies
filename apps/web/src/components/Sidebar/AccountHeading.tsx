@@ -1,4 +1,5 @@
 import type { Account } from "@taskies/wasm";
+import { LinkStatus } from "@web/components/Accounts/LinkedApps";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { Menu } from "@web/components/Menu/Menu";
 import { useUi } from "@web/components/Shell/ui";
@@ -20,11 +21,12 @@ export function AccountHeading({ account, status }: { account: Account; status?:
   const navigate = useNavigate();
   const [renaming, setRenaming] = useState(false);
   const current = status?.status ?? "syncing";
+  const link = account.kind === "taskies" ? sync?.links.view(account.id) : undefined;
 
   return (
     <li
       title={status?.message}
-      className="group flex items-center gap-2 px-2 pt-3 pb-1 text-xs font-semibold text-muted"
+      className="group flex flex-wrap items-center gap-x-2 gap-y-1 px-2 pt-3 pb-1 text-xs font-semibold text-muted"
     >
       <span className="sync-dot" data-status={current} aria-hidden />
       <span className="flex-1 truncate">{account.name}</span>
@@ -41,7 +43,7 @@ export function AccountHeading({ account, status }: { account: Account; status?:
             {
               label: "Sync Now",
               icon: LuRefreshCw,
-              onSelect: () => run(() => sync.run(account.id, true)),
+              onSelect: () => run(() => sync.runAccount(account.id, true)),
             },
             {
               label: "Settings",
@@ -50,6 +52,12 @@ export function AccountHeading({ account, status }: { account: Account; status?:
             },
           ]}
         />
+      )}
+      {link && (
+        <span className="min-w-0 basis-full pl-4 font-normal" title={link.message}>
+          <LinkStatus status={link.status} />
+          {link.message && <span className="block truncate text-overdue">{link.message}</span>}
+        </span>
       )}
       <RenameDialog open={renaming} account={account} onClose={() => setRenaming(false)} />
     </li>

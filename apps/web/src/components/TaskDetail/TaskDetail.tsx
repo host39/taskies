@@ -11,6 +11,9 @@ import { useEdits, useSubtasks } from "@web/components/TaskDetail/edits";
 import { useCompletion } from "@web/components/TaskRow/completion";
 import { TaskToggle } from "@web/components/TaskRow/TaskToggle";
 import { TimeSection } from "@web/components/Time/TimeSection";
+import { isNative } from "@web/native";
+import { useSync, useSyncState } from "@web/sync/hooks";
+import { openExternal } from "@web/sync/return";
 import { shortDate, shortTime } from "@web/views/dates";
 import { projectOptions } from "@web/views/projects";
 import { startsLater } from "@web/views/start";
@@ -19,6 +22,7 @@ import { type FormEvent, useId, useRef, useState } from "react";
 import {
   LuCalendarCheck2,
   LuCornerLeftUp,
+  LuExternalLink,
   LuListChecks,
   LuPlus,
   LuSparkles,
@@ -143,6 +147,7 @@ function Editor({
         <div className="flex flex-wrap items-center gap-2 pl-[30px]">
           <PriorityPicker value={task.priority} onChange={(priority) => save({ priority })} />
           <LabelPicker selected={task.labels} onChange={(labels) => save({ labels })} />
+          <HabitLink task={task} />
         </div>
 
         <div>
@@ -267,6 +272,31 @@ function Editor({
         </button>
       </div>
     </div>
+  );
+}
+
+function HabitLink({ task }: { task: Task }) {
+  const sync = useSync();
+  useSyncState();
+  const { run } = useUi();
+  const url = sync?.links.url(task);
+  if (!url) return null;
+
+  return (
+    <a
+      className="chip"
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      onClick={(event) => {
+        if (!isNative()) return;
+        event.preventDefault();
+        void run(() => openExternal(url));
+      }}
+    >
+      <LuExternalLink aria-hidden size={13} />
+      Open in Habits
+    </a>
   );
 }
 

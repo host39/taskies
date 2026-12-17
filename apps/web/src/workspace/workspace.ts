@@ -128,6 +128,7 @@ type Row = { id: string; order: number };
  * entries to store in the same transaction as the change, `written` hears that it committed.
  */
 export interface Recorder {
+  complete?(id: string, now: number, all: boolean): Promise<boolean> | undefined;
   record(before: Snapshot, after: Snapshot, change: Change): DeviceChange | undefined;
   written(device: DeviceChange | undefined): void;
 }
@@ -147,7 +148,7 @@ function nextOrder(items: { order: number }[]): number {
 export class Workspace {
   private state: State;
   private readonly listeners = new Set<() => void>();
-  private readonly history: Undo[] = [];
+  private history: Undo[] = [];
   private recorder: Recorder | undefined;
 
   private constructor(
@@ -354,6 +355,8 @@ export class Workspace {
       return;
     }
     const now = this.now();
+    const linked = this.recorder?.complete?.(id, now, false);
+    if (linked && (await linked)) return;
     const clock = new Date(now);
     const { changed, rescheduled } = completeTree(this.state.tasks, id, now, localDateTime(clock));
     const label = rescheduled ? rescheduledLabel(rescheduled, localDate(clock)) : "Task completed";
@@ -367,6 +370,8 @@ export class Workspace {
   async completeAll(id: string): Promise<void> {
     this.require(id);
     const now = this.now();
+    const linked = this.recorder?.complete?.(id, now, true);
+    if (linked && (await linked)) return;
     const clock = new Date(now);
     const { changed, rescheduled } = completeAll(this.state.tasks, id, now, localDateTime(clock));
     const label = rescheduled
@@ -988,10 +993,28 @@ export class Workspace {
   }
 
   /** Applies a change to memory, then to the store; reverts memory if the store fails. */
-  private async write(change: Change): Promise<void> {
+  async deviceSecrets() {
+    return (await this.store.loadDevice()).secrets;
+  }
+
+  /** Persist projected tasks, their normal account outbox and the device-only link atomically. */
+  async applyLinked(tasks: Task[], secrets: DeviceChange["secrets"]): Promise<void> {
+    if (!tasks.length) return this.applyRemote({}, { secrets });
+    await this.write({ tasks: { put: tasks } }, secrets);
+    const ids = new Set(tasks.map((task) => task.id));
+    this.history = this.history.filter(
+      ({ change }) =>
+        !change.tasks?.put?.some((task) => ids.has(task.id)) &&
+        !change.tasks?.delete?.some((id) => ids.has(id))
+    );
+    if (this.state.undo && !this.history.includes(this.state.undo)) this.dismissUndo();
+  }
+
+  private async write(change: Change, secrets?: DeviceChange["secrets"]): Promise<void> {
     const before = this.state;
     this.set({ ...apply(before, change), error: null });
-    const device = this.recorder?.record(pick(before), pick(this.state), change);
+    const recorded = this.recorder?.record(pick(before), pick(this.state), change);
+    const device = secrets ? { ...recorded, secrets } : recorded;
     try {
       await this.store.write(change, device);
       this.recorder?.written(device);

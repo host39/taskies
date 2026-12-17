@@ -1,5 +1,5 @@
 use jiff::civil::{date, time};
-use taskies_domain::{Due, Label, NewLabel, NewTask, Recurrence, Task, tree};
+use taskies_domain::{Due, Label, Link, LinkApp, NewLabel, NewTask, Recurrence, Task, tree};
 
 use crate::fixtures::{FIXTURES, ICLOUD, NEXTCLOUD, RADICALE, TASKS_ORG, UNSUPPORTED};
 use crate::ical::{parse, print};
@@ -73,12 +73,18 @@ fn reads_a_nextcloud_task() {
 #[test]
 fn keeps_device_fields_of_the_local_copy() {
     let mut local = read(NEXTCLOUD, &mapping(None), None).expect("reads").task;
+    local.links.push(Link {
+        app: LinkApp::Habits,
+        server: "https://habits.example".into(),
+        id: "walk".into(),
+    });
     local.section_id = Some("s1".to_owned());
     local.estimate_minutes = Some(30);
     local.order = 7.5;
     let task = read(NEXTCLOUD, &mapping(None), Some(&local))
         .expect("reads")
         .task;
+    assert_eq!(task.links, local.links);
     assert_eq!(task.section_id.as_deref(), Some("s1"));
     assert_eq!(task.estimate_minutes, Some(30));
     assert_eq!(task.order, 7.5);

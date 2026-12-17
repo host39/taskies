@@ -20,6 +20,7 @@ pub fn friday() -> Clock {
 
 pub fn project(id: &str, name: &str, parent: Option<&str>, order: f64) -> Project {
     Project {
+        links: Vec::new(),
         id: id.to_owned(),
         name: name.to_owned(),
         parent_id: parent.map(str::to_owned),
@@ -57,6 +58,7 @@ pub fn label(id: &str, name: &str, order: f64) -> Label {
 
 pub fn task(id: &str, project_id: &str) -> Task {
     Task {
+        links: Vec::new(),
         id: id.to_owned(),
         project_id: project_id.to_owned(),
         section_id: None,

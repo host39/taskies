@@ -15,6 +15,7 @@ import {
   completeTask,
   completeTree,
   createEntry,
+  createProject,
   createTask,
   describeRecurrence,
   entryDuration,
@@ -29,6 +30,7 @@ import {
   parseQuickAdd,
   parseRrule,
   pauseTimer,
+  planHabit,
   printFilter,
   recurrencePresets,
   reopenTask,
@@ -46,6 +48,7 @@ import {
   timeSummary,
   timeTotals,
   toRrule,
+  updateProject,
   updateTask,
 } from "#ts/index";
 
@@ -69,6 +72,51 @@ describe("domain in WebAssembly", () => {
     const done = completeTask(dated, 300);
     expect(done.completedAt).toBe(300);
     expect(reopenTask(done, 400).completedAt).toBeNull();
+  });
+
+  test("weekly habits count completed days and daily slots before advancing", () => {
+    const monday = "2024-02-26";
+    const schedules = [
+      {
+        starts: monday,
+        cadence: "weekly" as const,
+        days: [],
+        target: 1,
+        perDay: 2,
+        rule: "FREQ=WEEKLY",
+      },
+    ];
+    expect(planHabit(schedules, [monday], monday)).toEqual({
+      date: monday,
+      rule: "FREQ=WEEKLY",
+      remaining: 1,
+    });
+    expect(planHabit(schedules, [monday, monday], monday)?.date).toBe("2024-03-04");
+  });
+
+  test("preserves links when editing a task or project", () => {
+    const links = [
+      { app: "habits" as const, server: "https://habits.example", id: "h1" },
+      { app: "milestones" as const, server: "http://localhost:3000", id: "m1" },
+    ];
+    const project = createProject({ name: "Work", order: 0 }, "p1", 100);
+    const task = createTask(
+      { projectId: project.id, title: "Buy milk", notes: "", due: null, order: 0 },
+      "t1",
+      100
+    );
+
+    const duplicate = [...links, links[0]];
+    expect(() => updateTask({ ...task, links: duplicate }, { title: "Phone" }, 200)).toThrow();
+    expect(() => updateProject({ ...project, links: duplicate }, { name: "Home" }, 200)).toThrow();
+    expect(updateTask({ ...task, links }, { title: "Buy bread" }, 200)).toMatchObject({
+      title: "Buy bread",
+      links,
+    });
+    expect(updateProject({ ...project, links }, { name: "Personal" }, 200)).toMatchObject({
+      name: "Personal",
+      links,
+    });
   });
 
   test("throws the domain's message for invalid input", () => {

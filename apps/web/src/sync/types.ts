@@ -60,6 +60,8 @@ export type RunOutput = {
   locked?: boolean;
   /** The account's key vault as the run last read it, `null` for none (Taskies only). */
   vault?: VaultHeader | null;
+  /** The server refused the encryption form read at the start of this run. */
+  formChanged?: boolean;
   /** A new secret to store, when the run signed in again (EteSync). */
   secret?: string;
 };

@@ -1,0 +1,313 @@
+import { afterEach, beforeAll, expect, rstest, test } from "@rstest/core";
+import {
+  apiRoutes,
+  type PushChange,
+  type SyncResponse,
+  syncRequestSchema,
+} from "@taskies/contracts";
+import { MemoryStore } from "@web/store/memory";
+import { Sync } from "@web/sync/engine";
+import { Peer } from "@web/sync/peer";
+import type { Adapter } from "@web/sync/types";
+import { loadTestDomain } from "@web/testing/domain";
+import { Workspace } from "@web/workspace/workspace";
+
+const TASKIES = "https://tasks.example.org";
+const HABITS = "https://habits.example.org";
+const now = () => new Date(2026, 1, 6, 12).getTime();
+const today = "2026-02-06";
+const tomorrow = "2026-02-07";
+
+beforeAll(loadTestDomain);
+afterEach(() => {
+  rstest.unstubAllGlobals();
+  rstest.restoreAllMocks();
+});
+
+function page(cursor: number, push: PushChange[]): SyncResponse {
+  const pull =
+    cursor === 0
+      ? ["walk", "run"].map((id) => ({
+          kind: "habits",
+          id,
+          seq: ++cursor,
+          updatedAt: now(),
+          data: {
+            id,
+            name: id,
+            archived: false,
+            schedules: [
+              {
+                starts: today,
+                cadence: "daily",
+                days: [],
+                target: 1,
+                perDay: 1,
+                rule: "FREQ=DAILY",
+              },
+            ],
+          },
+        }))
+      : [];
+  const accepted = push.map(({ id, kind }) => ({ id, kind, seq: ++cursor }));
+  return { cursor, accepted, pull, rejected: [], more: false };
+}
+
+async function linked() {
+  const store = new MemoryStore();
+  const calls: string[] = [];
+  const batches: PushChange[][] = [];
+  const server = {
+    owner: "planner",
+    user: "walker",
+    status: 200,
+    page,
+    encrypted: false,
+    formChanged: false,
+  };
+  const adapter: Adapter = {
+    async run({ changes }) {
+      return {
+        state: server.encrypted ? { vault: "key" } : {},
+        locked: server.encrypted,
+        formChanged: server.formChanged,
+        vault: null,
+        remote: {},
+        meta: [],
+        warnings: [],
+        done: changes.map(({ entry }) => entry.id),
+      };
+    },
+  };
+  async function open() {
+    const workspace = await Workspace.open(store, now);
+    const sync = await Sync.open(workspace, store, { taskies: adapter }, { now });
+    return { workspace, sync };
+  }
+  rstest.spyOn(Peer.prototype, "pair").mockResolvedValue({ token: "peer", userId: server.user });
+  rstest.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    calls.push(url);
+    if (url === TASKIES + apiRoutes.me)
+      return Response.json({ data: { id: server.owner, pending: false } });
+    if (url === `${HABITS}/api/v1/links/taskies`)
+      return Response.json({ app: "habits", enabled: true });
+    if (url === HABITS + apiRoutes.me)
+      return Response.json({ data: { id: server.user, pending: false } });
+    if (url === HABITS + apiRoutes.sync) {
+      const { cursor = 0, push = [] } = syncRequestSchema.parse(JSON.parse(String(init.body)));
+      batches.push(push);
+      if (server.status !== 200) return new Response(null, { status: server.status });
+      return Response.json(server.page(cursor, push));
+    }
+    throw new Error("Unexpected request");
+  });
+  const { workspace, sync } = await open();
+  const { id } = await sync.addAccount(
+    { kind: "taskies", name: "Tasks", url: TASKIES, order: 0 },
+    "token"
+  );
+  const project = await workspace.addProject({ account: id, name: "Exercise" });
+  await sync.links.pair(id, HABITS, "walker", "password");
+  await sync.links.select(id, "walk", project.id);
+  const [task] = workspace.snapshot().tasks;
+  calls.length = 0;
+  batches.length = 0;
+  return { workspace, sync, id, task, open, calls, batches, server, store };
+}
+
+test("an offline mark advances one recurring task and uploads once after reload", async () => {
+  const { workspace, sync, task, open, calls, batches } = await linked();
+  rstest.stubGlobal("navigator", { onLine: false });
+  await workspace.toggleTask(task.id);
+  await sync.runAll(true);
+  expect(calls).toEqual([]);
+  sync.stop();
+  rstest.stubGlobal("navigator", { onLine: true });
+  const next = await open();
+  expect(next.workspace.task(task.id)).toMatchObject({
+    due: { date: tomorrow },
+    completedAt: null,
+  });
+  await next.sync.runAll(true);
+  await next.sync.runAll(true);
+  expect(batches).toMatchObject([
+    [{ kind: "completions", data: { habitId: "walk", day: today } }],
+    [],
+  ]);
+  expect(next.workspace.snapshot().tasks).toMatchObject([{ id: task.id, due: { date: tomorrow } }]);
+});
+
+test("a deleted habit detaches without losing local edits or retrying unrelated marks", async () => {
+  const { workspace, sync, task, id, server, batches } = await linked();
+  await sync.links.select(id, "run", task.projectId);
+  const run = workspace.snapshot().tasks.find((item) => item.title === "run");
+  if (!run) throw new Error("Missing task");
+  await workspace.updateTask(task.id, { notes: "Take water" });
+  await workspace.toggleTask(task.id);
+  await workspace.toggleTask(run.id);
+  batches.length = 0;
+  server.page = (cursor, [walk, other]) => ({
+    cursor: cursor + 2,
+    more: false,
+    pull: [{ id: "walk", kind: "habits", data: null, seq: cursor + 1, updatedAt: now() }],
+    accepted: [{ id: other.id, kind: other.kind, seq: cursor + 2 }],
+    rejected: [{ id: walk.id, kind: walk.kind, reason: "invalid" }],
+  });
+  await sync.runAll(true);
+  expect(workspace.task(task.id)).toMatchObject({
+    notes: "Take water",
+    due: null,
+    recurrence: null,
+  });
+  expect(workspace.task(task.id)?.links ?? []).toEqual([]);
+  expect(workspace.task(run.id)).toMatchObject({ due: { date: tomorrow }, links: [{ id: "run" }] });
+  server.page = page;
+  await sync.runAll(true);
+  expect(batches).toMatchObject([
+    [{ data: { habitId: "walk" } }, { data: { habitId: "run" } }],
+    [],
+  ]);
+});
+
+test("pause stops requests across reload until explicit resume", async () => {
+  const { sync, id, calls, open, batches } = await linked();
+  await sync.links.pause(id, true);
+  sync.stop();
+  const next = await open();
+  await next.sync.runAll(true);
+  expect(calls).toEqual([]);
+  await next.sync.links.pause(id, false);
+  expect(batches).toEqual([[]]);
+});
+
+for (const [code, status] of [
+  [401, "signedOut"],
+  [403, "paused"],
+] as const) {
+  test(`Habits HTTP ${code} stops scheduled requests even after reload`, async () => {
+    const { sync, id, calls, open, server } = await linked();
+    server.status = code;
+    await sync.runAll(true);
+    expect(sync.links.view(id)?.status).toBe(status);
+    expect(sync.getState().status[id].status).toBe("synced");
+    calls.length = 0;
+    sync.stop();
+    const next = await open();
+    await next.sync.runAll(true);
+    expect(next.sync.links.view(id)?.status).toBe(status);
+    expect(calls).toEqual([]);
+  });
+}
+
+test("an outage leaves Taskies syncing independently and retries the same mark", async () => {
+  const { sync, id, workspace, task, server, batches, store } = await linked();
+  await workspace.toggleTask(task.id);
+  server.status = 503;
+  await sync.runAll(true);
+  expect(sync.links.view(id)?.status).toBe("error");
+  expect(sync.getState().status[id].status).toBe("synced");
+  expect((await store.loadDevice()).outbox).toEqual([]);
+  server.status = 200;
+  await sync.runAll(true);
+  expect(batches[0]).toHaveLength(1);
+  expect(batches[1]).toEqual(batches[0]);
+  expect(sync.links.view(id)?.status).toBe("synced");
+});
+
+test("encryption and linking exclude each other", async () => {
+  const { sync, id, server, calls } = await linked();
+  await expect(sync.prepareEncryption(id, "passphrase")).rejects.toThrow("Disconnect");
+  server.encrypted = true;
+  await sync.runAll(true);
+  await expect(sync.links.refresh(id)).rejects.toThrow();
+  expect(calls).toEqual([]);
+});
+
+test("a replacement Taskies identity cannot send queued marks to Habits", async () => {
+  const { sync, id, workspace, task, server, calls } = await linked();
+  await workspace.toggleTask(task.id);
+  server.owner = "someone-else";
+  await expect(sync.setSecret(id, "replacement")).rejects.toThrow("original");
+  expect(sync.secret(id)).toBe("token");
+  await sync.runAll(true);
+  expect(sync.links.view(id)?.status).toBe("paused");
+  expect(calls.filter((url) => url.startsWith(HABITS))).toEqual([]);
+});
+
+test("a changed Habits identity pauses before exchanging records", async () => {
+  const { sync, id, server, batches } = await linked();
+  server.user = "another";
+  await sync.runAll(true);
+  expect(sync.links.view(id)?.status).toBe("paused");
+  expect(batches).toEqual([]);
+});
+
+test("pausing cancels in-flight sync and ignores a late acknowledgement", async () => {
+  const { sync, id, workspace, task, batches, server } = await linked();
+  await workspace.toggleTask(task.id);
+  let paused: Promise<void> | undefined;
+  server.page = (cursor, push) => {
+    paused = sync.links.pause(id, true);
+    return page(cursor, push);
+  };
+  await sync.runAll(true);
+  await paused;
+  expect(sync.links.view(id)?.status).toBe("paused");
+  server.page = page;
+  await sync.links.pause(id, false);
+  expect(batches[0]).toHaveLength(1);
+  expect(batches[1]).toEqual(batches[0]);
+});
+
+test("unlink keeps a plain task and explicit selection can restore its link", async () => {
+  const { sync, workspace, id, task } = await linked();
+  await workspace.updateTask(task.id, { notes: "keep" });
+  await sync.links.unlink(id, "walk");
+  expect(workspace.task(task.id)).toMatchObject({ recurrence: null, notes: "keep", links: [] });
+  await sync.links.select(id, "walk", task.projectId);
+  expect(workspace.snapshot().tasks).toMatchObject([
+    { id: task.id, notes: "keep", recurrence: { rule: "FREQ=DAILY" }, links: [{ id: "walk" }] },
+  ]);
+});
+
+test("another open client cannot undo pause or local disconnect", async () => {
+  const { sync, open, id, calls } = await linked();
+  const second = await open();
+  await sync.links.pause(id, true);
+  await second.sync.runAll(true);
+  expect(calls).toEqual([]);
+  expect(second.sync.links.view(id)?.status).toBe("paused");
+  await second.sync.links.disconnect(id, true);
+  await sync.links.pause(id, true);
+  expect(sync.links.view(id)).toBeUndefined();
+  expect(calls).toEqual([]);
+});
+
+test("a paused link never silently advances the local recurrence", async () => {
+  const { sync, workspace, id, task, calls } = await linked();
+  await sync.links.pause(id, true);
+  await expect(workspace.toggleTask(task.id)).rejects.toThrow("Resume");
+  expect(workspace.task(task.id)?.due?.date).toBe(today);
+  expect(calls).toEqual([]);
+});
+
+test("a server encryption transition stops the link even before the next vault read", async () => {
+  const { sync, server, calls } = await linked();
+  server.formChanged = true;
+  await sync.runAll(true);
+  expect(calls).toEqual([]);
+  server.formChanged = false;
+  await sync.runAll(true);
+  expect(calls).toContain(HABITS + apiRoutes.sync);
+});
+
+test("local disconnect works without a peer and removes the private session", async () => {
+  const { sync, store, calls, id, task, workspace } = await linked();
+  await sync.links.disconnect(id, true);
+  await sync.runAll(true);
+  expect(sync.links.view(id)).toBeUndefined();
+  expect(sync.links.url(task)).toBeUndefined();
+  expect((await store.loadDevice()).secrets.map((row) => row.id)).toEqual([id]);
+  expect(workspace.task(task.id)?.title).toBe("walk");
+  expect(calls).toEqual([]);
+});

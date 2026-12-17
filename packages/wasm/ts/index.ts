@@ -24,9 +24,13 @@ import type { Filter } from "#generated/Filter";
 import type { FilterInput } from "#generated/FilterInput";
 import type { Group } from "#generated/Group";
 import type { GroupBy } from "#generated/GroupBy";
+import type { HabitPlan } from "#generated/HabitPlan";
+import type { HabitSchedule } from "#generated/HabitSchedule";
 import type { Label } from "#generated/Label";
 import type { Layers } from "#generated/Layers";
 import type { Layout } from "#generated/Layout";
+import type { Link } from "#generated/Link";
+import type { LinkApp } from "#generated/LinkApp";
 import type { Member } from "#generated/Member";
 import type { Members } from "#generated/Members";
 import type { Move } from "#generated/Move";
@@ -97,9 +101,13 @@ export type {
   FilterInput,
   Group,
   GroupBy,
+  HabitPlan,
+  HabitSchedule,
   Label,
   Layers,
   Layout,
+  Link,
+  LinkApp,
   Member,
   Members,
   Move,
@@ -163,6 +171,14 @@ function defined<T extends object>(input: T): T {
 export function loadDomain(source?: WasmSource): Promise<unknown> {
   loading ??= init(source);
   return loading;
+}
+
+export function planHabit(
+  schedules: HabitSchedule[],
+  completed: string[],
+  today: string
+): HabitPlan | null {
+  return wasm.planHabit(schedules, completed, today);
 }
 
 export function createTask(input: NewTask, id: string, now: number): Task {

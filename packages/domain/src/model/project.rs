@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::defaults::TaskDefaults;
-use crate::model::Timestamp;
+use crate::model::{Link, Timestamp};
 
 /// A list of tasks. Every task belongs to exactly one project; the Inbox is a project too.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -36,4 +36,12 @@ pub struct Project {
     pub created_at: Timestamp,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub updated_at: Timestamp,
+    // Optional references. Connections and sessions stay on the device.
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Link>>"))]
+    #[serde(
+        default,
+        with = "crate::model::link",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub links: Vec<Link>,
 }

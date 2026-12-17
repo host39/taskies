@@ -13,6 +13,7 @@ use taskies_domain::board::{self, Move, Scope};
 use taskies_domain::calendar::{self, Options as CalendarOptions, Range};
 use taskies_domain::defaults::{Catalog, Layers, TaskDefaults};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
+use taskies_domain::habits::{self, HabitSchedule};
 use taskies_domain::quickadd::{self, Span};
 use taskies_domain::reminders::{self, Options as ReminderOptions, Snooze};
 use taskies_domain::sync::{self, Member, Members, NewAccount};
@@ -43,6 +44,13 @@ fn reject(error: DomainError) -> JsError {
 fn millis(now: f64) -> i64 {
     // Truncation is intended: timestamps are whole milliseconds well inside i64.
     now as i64
+}
+
+#[wasm_bindgen(js_name = planHabit)]
+pub fn plan_habit(schedules: JsValue, completed: JsValue, today: &str) -> Result<JsValue, JsError> {
+    let schedules: Vec<HabitSchedule> = read(schedules)?;
+    let completed: Vec<jiff::civil::Date> = read(completed)?;
+    write(&habits::plan(&schedules, &completed, parse_date(today)?).map_err(reject)?)
 }
 
 #[wasm_bindgen(js_name = createTask)]
