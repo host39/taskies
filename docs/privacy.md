@@ -14,6 +14,7 @@ Taskies talks only to the servers a person connects. The web app, the desktop an
 Servers a person adds in the app:
 
 - a Taskies API account (sync, attachments, sign-in),
+- an explicitly paired Habits API for [optional app links](integrations.md),
 - a CalDAV server (their own calendar server),
 - an EteSync server (the hosted service or their own Etebase server),
 - an AI provider for the AI helper (Anthropic, OpenAI, or an OpenAI-compatible server such as Ollama), only once they set it up with their own key.

@@ -2,6 +2,16 @@
 
 This is the contract for #148. Each API runs with its own database and RSAuth accounts. A fresh installation needs no other app, shared identity provider, web build or web server. A native client can use the APIs directly. Operators may point independent accounts at one OpenID Connect provider where supported.
 
+## Connect Habits
+
+Enable `TASKIES_LINKS_ENABLED=true` on the Habits API. For browsers, allow the exact Taskies origin on that API. In Taskies, open Settings → Accounts, choose a signed-in Taskies account, then select Linked Apps → Connect Habits. Enter the Habits API base and sign in with the Habits account password. Select a habit and a project. Repeat pairing on each device that should run the link.
+
+The device caches Habits records and pending completions alongside its separate session. Only selected habits become tasks. Pause stops transfers and keeps the queue. Resume before completing a linked task. Unlink removes the references and leaves a plain task. Forgetting the connection locally discards pending changes and leaves remote records untouched. Open in Habits needs a handler for the habit URL. Neither sync nor sign-in needs web assets on either server.
+
+## Paired API Test
+
+Use two disposable, empty databases with migrated schemas. Start password-enabled Taskies and Habits APIs on loopback ports 3000 and 3001 respectively, with Taskies links enabled in Habits. Set `LINKS_TEST_TASKIES_SETUP_TOKEN` and `LINKS_TEST_HABITS_SETUP_TOKEN` privately to their respective first-user tokens. After `make wasm`, run `LINKS_TEST_DISPOSABLE=1 pnpm --filter @taskies/web test links.live.test.ts`. This creates the first accounts and writes test records. It skips by default.
+
 ## Connection and Consent
 
 1. Links start off. Install and explicitly enable the integration on the peer API and enable it for a specific Taskies API account on the device. Never discover servers from records, LAN scans, environment defaults or backups. With either app absent or the link off, ordinary operation generates no cross-app traffic.
@@ -14,7 +24,7 @@ This is the contract for #148. Each API runs with its own database and RSAuth ac
 
 ## Identity and Sync
 
-Use the [sync protocol](sync.md) at `POST /api/v1/sync`. After ordinary account sync, run enabled links independently with bounded requests and timeouts. One failing peer cannot block an account or another link. Reuse the runner on the web and in native sync runs, including desktop tray and Android background runs.
+Use the [sync protocol](sync.md) at `POST /api/v1/sync`. After ordinary account sync, run enabled links independently with bounded requests and timeouts. One failing peer cannot block an account or another link. Reuse the runner on the web and in native sync runs, including desktop tray runs. On Android this runs while the app is active and when it resumes. The closed-app backup worker does not sync accounts.
 
 - Persist a separate cursor, pending changes and remote revisions per device, Taskies account, peer app, normalized server and peer account. Never sync these as task data. Validate the response before committing progress. Drain `more` pages in order. A non-advancing page with `more` is an error.
 - Send at most 500 changes per request. Preserve `base`, `updatedAt`, ID and payload across retries. For ordinary records a matching base wins. Otherwise the later millisecond timestamp wins, with ties going to the stored version. Apply accepted sequences, conflict winners and pulls, including null tombstones. Surface invalid changes. Never echo a pull as a new user action.

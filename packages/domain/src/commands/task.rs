@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::clean_title;
 use crate::error::DomainError;
 use crate::model::NO_PRIORITY;
-use crate::model::{Due, MAX_BEFORE, Recurrence, Reminder, ReminderMode, Task, Timestamp};
+use crate::model::{Due, Link, MAX_BEFORE, Recurrence, Reminder, ReminderMode, Task, Timestamp};
 use crate::recurrence::Rule;
 
 /// Longest notes, in characters.
@@ -206,6 +206,7 @@ impl NewTask {
             None => None,
         };
         Ok(Task {
+            links: Vec::new(),
             id,
             project_id: check_project(&self.project_id)?,
             section_id: self.section_id,
@@ -234,6 +235,7 @@ impl Task {
     /// that parses, has a due date, and has a due time when it repeats by the clock. Rules
     /// across tasks (subtasks with their parent, `crate::tree::blockers`) stay with the apps.
     pub fn check(&self) -> Result<(), DomainError> {
+        Link::check(&self.links)?;
         check_project(&self.project_id)?;
         if self.parent_id.as_deref() == Some(self.id.as_str()) {
             return Err(DomainError::invalid(

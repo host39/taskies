@@ -54,9 +54,9 @@ export function searchPath(query: string): string {
 export function linkActions(search: string): { task: string | null; add: boolean; rest: string } {
   const params = new URLSearchParams(search);
   const task = params.get("task") || null;
-  const add = params.has("add");
+  const add = params.get("add") === "1";
   params.delete("task");
-  params.delete("add");
+  if (add) params.delete("add");
   const rest = params.toString();
   return { task, add, rest: rest ? `?${rest}` : "" };
 }

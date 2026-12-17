@@ -60,6 +60,7 @@ import {
   startCalendars,
   unsynced,
 } from "@web/sync/caldav";
+import { Links } from "@web/sync/links";
 import { accountsFor, outboxEntries } from "@web/sync/outbox";
 import { changeVault, createVault, unlockPassphrase } from "@web/sync/passphrase/stretch";
 import { encrypted, readState, type TaskiesState, usableKey } from "@web/sync/taskies";
@@ -197,6 +198,7 @@ function adopt(kind: Kind, row: Row, account: string, local: Settings): Row {
 }
 
 export class Sync {
+  readonly links: Links;
   private state: SyncState;
   private readonly listeners = new Set<() => void>();
   private readonly secrets: Map<string, string>;
@@ -227,7 +229,11 @@ export class Sync {
   ) {
     this.now = options.now ?? Date.now;
     this.id = options.id ?? (() => crypto.randomUUID());
-    this.secrets = new Map(device.secrets.map((secret) => [secret.id, secret.secret]));
+    this.secrets = new Map(
+      device.secrets
+        .filter((entry) => !entry.id.startsWith("link:"))
+        .map((secret) => [secret.id, secret.secret])
+    );
     this.outbox = new Map(device.outbox.map((entry) => [entry.id, entry]));
     this.meta = new Map(device.meta.map((row) => [row.id, row.seq]));
     this.version = Math.max(this.now(), ...device.outbox.map((entry) => entry.version + 1));
@@ -237,7 +243,9 @@ export class Sync {
         device.accounts.map((account) => [account.id, { status: "syncing" } as AccountStatus])
       ),
     };
+    this.links = new Links(this, workspace, device.secrets, this.now, () => this.set({}));
     workspace.track({
+      complete: (id, now, all) => this.links.complete(id, now, all),
       record: (before, after, change) => this.record(before, after, change),
       written: (written) => this.written(written),
     });
@@ -302,12 +310,20 @@ export class Sync {
   stop(): void {
     for (const step of this.cleanup.splice(0)) step();
     clearTimeout(this.debounce);
+    this.links.stop();
     this.workspace.track(undefined);
   }
 
   /** Runs every account ("Sync now"), each on its own. */
   async runAll(force = false): Promise<void> {
-    await Promise.all(this.state.accounts.map((account) => this.run(account.id, force)));
+    await Promise.all(this.state.accounts.map(({ id }) => this.runAccount(id, force)));
+  }
+
+  async runAccount(id: string, force = false) {
+    await this.run(id, force);
+    if (this.state.status[id]?.status === "synced" && !this.holdUntil.has(id))
+      await this.links.scheduled(id);
+    else await this.links.local(id);
   }
 
   // Outbox
@@ -371,15 +387,23 @@ export class Sync {
     const entries = [...this.outbox.values()].filter((entry) => entry.account === account.id);
     const versions = new Map(entries.map((entry) => [entry.id, entry.version]));
     try {
+      const secret = this.secrets.get(account.id);
       const output = await adapter.run({
         account,
-        secret: this.secrets.get(account.id),
+        secret,
         key: this.key(account.id),
         changes: this.outgoing(account.id, entries),
         meta: this.meta,
         snapshot: this.workspace.snapshot(),
         now: this.now(),
       });
+      if (account.kind === "taskies") {
+        if (secret !== this.secret(account.id)) return;
+        this.links.confirm(
+          account.id,
+          output.vault === null && !output.formChanged && !output.locked
+        );
+      }
       // Local edits made during the run win over what it brought in; they go out next time.
       const changed = (id: string) => {
         const entry = this.outbox.get(id);
@@ -613,6 +637,8 @@ export class Sync {
 
   /** Stores a new token or password (`undefined` signs out) and syncs. */
   async setSecret(id: string, secret: string | undefined): Promise<void> {
+    this.links.confirm(id, false);
+    if (secret) await this.links.verifyReplacement(id, secret);
     if (secret) this.secrets.set(id, secret);
     else this.secrets.delete(id);
     await this.workspace.applyRemote(
@@ -741,6 +767,7 @@ export class Sync {
    * deleted from it; nothing changes on the server or in other accounts.
    */
   async removeAccount(id: string, keep: boolean): Promise<void> {
+    await this.links.disconnect(id, true);
     const owned = this.workspace.accountRecords(id);
     const projects = new Set(owned.projects?.delete ?? []);
     const change: Change = keep
@@ -1007,6 +1034,7 @@ export class Sync {
    * recovery key.
    */
   async prepareEncryption(id: string, passphrase: string): Promise<Prepared> {
+    this.links.requireDisconnected(id);
     this.taskies(id);
     // Sync first: another device may have turned encryption on, and a second key would strand
     // what it encrypted.
@@ -1036,6 +1064,15 @@ export class Sync {
    * rewrites every record and file of the account encrypted.
    */
   async enableEncryption(id: string, prepared: Prepared): Promise<void> {
+    this.links.lock(id);
+    try {
+      await this.createEncryption(id, prepared);
+    } finally {
+      this.links.unlock(id);
+    }
+  }
+
+  private async createEncryption(id: string, prepared: Prepared): Promise<void> {
     await this.idle(id);
     const account = this.taskies(id);
     if (encrypted(account.state)) throw new Error("End-to-end encryption is already on.");
@@ -1436,10 +1473,12 @@ export class Sync {
   private replaceAccount(account: Account): void {
     const others = this.state.accounts.filter((other) => other.id !== account.id);
     this.set({ accounts: byOrder([...others, account]) });
+    this.links.check(account.id);
   }
 
   private setStatus(id: string, status: AccountStatus): void {
     if (!this.account(id)) return;
+    if (status.status === "signedOut" || status.status === "locked") this.links.confirm(id, false);
     this.set({ status: { ...this.state.status, [id]: status } });
   }
 

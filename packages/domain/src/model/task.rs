@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Due, Recurrence, Reminder, ReminderMode, Timestamp};
+use crate::model::{Due, Link, Recurrence, Reminder, ReminderMode, Timestamp};
 
 /// A task. `#[serde(default)]` marks the fields a record may leave out.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -58,6 +58,14 @@ pub struct Task {
     pub created_at: Timestamp,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub updated_at: Timestamp,
+    // Optional references. Connections and sessions stay on the device.
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Link>>"))]
+    #[serde(
+        default,
+        with = "crate::model::link",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub links: Vec<Link>,
 }
 
 /// Priority 4 means none.

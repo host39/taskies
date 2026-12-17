@@ -1,0 +1,367 @@
+import type { Account } from "@taskies/wasm";
+import { describe, Failure, Field } from "@web/components/Accounts/Field";
+import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
+import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Settings/Pref";
+import { useUi } from "@web/components/Shell/ui";
+import type { Sync } from "@web/sync/engine";
+import { STATUS_LABEL, useSync } from "@web/sync/hooks";
+import { projectAccounts } from "@web/sync/outbox";
+import { projectOptions } from "@web/views/projects";
+import { useWorkspaceState } from "@web/workspace/hooks";
+import { type FormEvent, useId, useState } from "react";
+import { LuLink, LuLock, LuPause, LuPlay, LuRefreshCw, LuUnlink } from "react-icons/lu";
+
+type Link = NonNullable<ReturnType<Sync["links"]["view"]>>;
+
+export function LinkStatus({ status }: Pick<Link, "status">) {
+  return (
+    <span className="inline-flex items-center gap-2">
+      {status === "paused" ? (
+        <LuPause aria-hidden size={12} />
+      ) : (
+        <span aria-hidden className="sync-dot" data-status={status} />
+      )}
+      Habits · {status === "paused" ? "Paused" : STATUS_LABEL[status]}
+    </span>
+  );
+}
+
+/** The account page and sidebar subscribe to the sync state. Reading a link never contacts its server. */
+export function LinkedApps({ account, signedIn }: { account: Account; signedIn: boolean }) {
+  const sync = useSync();
+  const { run } = useUi();
+
+  if (!sync) return null;
+  const { id } = account;
+  const { links } = sync;
+  const link = links.view(id);
+  const blocked = sync.encryption(id).enabled
+    ? "Linked apps are unavailable while end-to-end encryption is on."
+    : !signedIn
+      ? "Sign in to Taskies to use linked apps."
+      : null;
+  const again = link?.status === "signedOut";
+  return (
+    <PrefGroup title="Linked Apps">
+      {blocked ? (
+        <PrefItem title="Habits" icon={<LuLock aria-hidden size={24} />} summary={blocked} />
+      ) : (
+        <>
+          {link && (
+            <PrefItem
+              title={<LinkStatus status={link.status} />}
+              summary={
+                <>
+                  <span className="block break-all">{link.server}</span>
+                  {link.message && (
+                    <span className="block text-overdue wrap-anywhere" role="status">
+                      {link.message}
+                    </span>
+                  )}
+                </>
+              }
+            />
+          )}
+
+          {(!link || again) && (
+            <Pair
+              key={link?.server}
+              server={link?.server}
+              onPair={(server, user, password) => links.pair(id, server, user, password)}
+            />
+          )}
+          {link && !again && <Habits id={id} links={links} link={link} />}
+        </>
+      )}
+      {link && (
+        <Disconnect
+          localOnly={!!blocked || again || link.status === "paused"}
+          onRemove={(local) => run(() => links.disconnect(id, local))}
+        />
+      )}
+    </PrefGroup>
+  );
+}
+
+function Habits({ id, link, links }: { id: string; link: Link; links: Sync["links"] }) {
+  const { run } = useUi();
+  const [busy, setBusy] = useState(false);
+  const paused = link.status === "paused";
+  const disabled = busy || link.status === "syncing";
+  const perform = async (action: () => Promise<void>) => {
+    setBusy(true);
+    await run(action);
+    setBusy(false);
+  };
+  return (
+    <>
+      <PrefButton
+        icon={paused ? <LuPlay aria-hidden size={24} /> : <LuPause aria-hidden size={24} />}
+        title={paused ? "Resume Sync" : "Pause Sync"}
+        summary={paused ? "Resume to unlink habits or disconnect both apps." : undefined}
+        disabled={busy && link.status !== "syncing"}
+        onClick={() => run(() => links.pause(id, !paused))}
+      />
+      {!paused && (
+        <PrefButton
+          title={link.status === "error" ? "Retry" : "Sync Habits Now"}
+          icon={<LuRefreshCw aria-hidden size={24} />}
+          disabled={disabled}
+          onClick={() => perform(() => links.refresh(id))}
+        />
+      )}
+      {!paused && (
+        <HabitPicker
+          account={id}
+          habits={link.habits}
+          busy={disabled}
+          onSelect={(habit, project) => perform(() => links.select(id, habit, project))}
+        />
+      )}
+      {link.habits
+        .filter((habit) => habit.taskId)
+        .map((habit) => (
+          <PrefItem
+            key={habit.id}
+            title={<span className="wrap-anywhere">{habit.name}</span>}
+            summary="Linked Habit"
+            end={
+              !paused && (
+                <button
+                  className="pref-text-button"
+                  type="button"
+                  aria-label={`Unlink ${habit.name}`}
+                  disabled={disabled}
+                  onClick={() => perform(() => links.unlink(id, habit.id))}
+                >
+                  Unlink
+                </button>
+              )
+            }
+          />
+        ))}
+    </>
+  );
+}
+
+function Disconnect({
+  localOnly,
+  onRemove,
+}: {
+  localOnly: boolean;
+  onRemove: (local: boolean) => Promise<boolean>;
+}) {
+  const [removing, setRemoving] = useState<"disconnect" | "forget" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const forget = removing === "forget";
+  return (
+    <>
+      {!localOnly && (
+        <PrefButton
+          title="Disconnect Habits"
+          icon={<LuUnlink aria-hidden size={24} />}
+          tone="danger"
+          disabled={busy}
+          onClick={() => setRemoving("disconnect")}
+        />
+      )}
+      <PrefButton
+        title="Forget on This Device"
+        summary="Stop syncing here without contacting Habits. Links may remain in both apps."
+        tone="danger"
+        disabled={busy}
+        onClick={() => setRemoving("forget")}
+      />
+      <ConfirmDialog
+        open={removing !== null}
+        title={forget ? "Forget Habits on This Device?" : "Disconnect Habits?"}
+        confirm={forget ? "Forget" : "Disconnect"}
+        onCancel={() => setRemoving(null)}
+        onConfirm={async () => {
+          setRemoving(null);
+          setBusy(true);
+          await onRemove(forget);
+          setBusy(false);
+        }}
+      >
+        {forget
+          ? "This device will stop syncing immediately. Pending changes may be lost and links may remain in both apps."
+          : "Remove links in both apps. Your tasks will stay as plain tasks, and Habits will keep your habits and history."}
+      </ConfirmDialog>
+    </>
+  );
+}
+
+function Pair({
+  server,
+  onPair,
+}: {
+  server?: string;
+  onPair: (server: string, user: string, password: string) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ message: string } | null>(null);
+  const id = useId();
+  if (!open)
+    return (
+      <PrefButton
+        title={server ? "Sign In to Habits" : "Connect Habits"}
+        tone="accent"
+        icon={<LuLink aria-hidden size={24} />}
+        summary={
+          server
+            ? "Sign in with the same Habits account."
+            : "Show selected habits as recurring tasks and sync completions both ways."
+        }
+        onClick={() => setOpen(true)}
+      />
+    );
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setBusy(true);
+    setError(null);
+    try {
+      await onPair(
+        server ?? String(data.get("server")).trim(),
+        String(data.get("username")).trim(),
+        String(data.get("password"))
+      );
+      setOpen(false);
+    } catch (reason) {
+      setError({ message: describe(reason) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <PrefBlock>
+      <form className="space-y-3" method="post" onSubmit={submit}>
+        {!server && (
+          <>
+            <p className="text-sm text-muted">
+              Enter the API address of a Habits server with Taskies links enabled. This connection
+              applies only to this device.
+            </p>
+            <Field id={id} label="Habits Server URL">
+              <input
+                className="text-field"
+                id={id}
+                name="server"
+                type="url"
+                required
+                autoComplete="off"
+              />
+            </Field>
+          </>
+        )}
+        <Field id={`${id}-user`} label="Habits Username">
+          <input
+            id={`${id}-user`}
+            name="username"
+            className="text-field"
+            autoCapitalize="none"
+            autoComplete="username"
+            required
+          />
+        </Field>
+        <Field id={`${id}-password`} label="Habits Password">
+          <input
+            id={`${id}-password`}
+            name="password"
+            type="password"
+            className="text-field"
+            autoComplete="current-password"
+            required
+          />
+        </Field>
+        <Failure error={error} />
+        <div className="pref-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={busy}
+            onClick={() => {
+              setOpen(false);
+              setError(null);
+            }}
+          >
+            Cancel
+          </button>
+          <button className="primary-button" disabled={busy} type="submit">
+            {busy ? "Signing In…" : server ? "Sign In" : "Enable Habits"}
+          </button>
+        </div>
+      </form>
+    </PrefBlock>
+  );
+}
+
+function HabitPicker({
+  account,
+  habits,
+  busy,
+  onSelect,
+}: {
+  account: string;
+  habits: Link["habits"];
+  busy: boolean;
+  onSelect: (habit: string, project: string) => void;
+}) {
+  const id = useId();
+  const { projects } = useWorkspaceState();
+  const available = habits.filter((habit) => !habit.taskId);
+  if (!available.length)
+    return !habits.length && !busy ? (
+      <PrefItem title="No Habits" summary="Create a habit in Habits, then sync again." />
+    ) : null;
+  const owners = projectAccounts(projects);
+  const targets = projectOptions(projects.filter((project) => owners.get(project.id) === account));
+  if (!targets.length)
+    return (
+      <PrefItem title="No Projects" summary="Create a project in this account to link a habit." />
+    );
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    onSelect(String(data.get("habit")), String(data.get("project")));
+  };
+  return (
+    <PrefBlock>
+      <form onSubmit={submit} className="space-y-3">
+        <Field id={id} label="Habit">
+          <select id={id} className="text-field" name="habit" required defaultValue="">
+            <option value="">Choose a Habit</option>
+            {available.map((habit) => (
+              <option key={habit.id} value={habit.id}>
+                {habit.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field id={`${id}-project`} label="Taskies Project">
+          <select
+            id={`${id}-project`}
+            className="text-field"
+            name="project"
+            required
+            defaultValue=""
+          >
+            <option value="">Choose a Project</option>
+            {targets.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <div className="pref-actions">
+          <button type="submit" className="primary-button" disabled={busy}>
+            Link Habit
+          </button>
+        </div>
+      </form>
+    </PrefBlock>
+  );
+}

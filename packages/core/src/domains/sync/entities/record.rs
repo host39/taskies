@@ -427,6 +427,55 @@ mod tests {
     }
 
     #[test]
+    fn checks_task_and_project_links() {
+        let link = json!({"app": "habits", "server": "https://habits.example", "id": "h1"});
+        let invalid = [
+            json!({"app": "habits", "server": "https://habits.example", "id": "h1"}),
+            json!([link, link]),
+            json!([{"app": "other", "server": "https://habits.example", "id": "h1"}]),
+            json!([{"app": "habits", "server": "https://habits.example/", "id": "h1"}]),
+            json!([{"app": "habits", "server": "http://habits.example", "id": "h1"}]),
+            json!([{"app": "habits", "server": "https://host@habits.example", "id": "h1"}]),
+            json!([{"app": "habits", "server": "https://habits.example?q=1", "id": "h1"}]),
+            json!([{"app": "habits", "server": "https://habits.example#fragment", "id": "h1"}]),
+            json!([{"app": "habits", "server": "https://habits.example", "id": "  "}]),
+            json!([{"app": "habits", "server": "https://habits.example", "id": "h\n1"}]),
+            json!([{"app": "habits", "server": "https://habits.example", "id": "a".repeat(201)}]),
+            json!([{"app": "habits", "server": "https://habits.example", "id": "h1", "extra": true}]),
+            Value::Array(
+                (0..33)
+                    .map(|index| {
+                        json!({"app": "habits", "server": "https://habits.example", "id": index.to_string()})
+                    })
+                    .collect(),
+            ),
+        ];
+        for (kind, mut data) in [
+            (Kind::Tasks, task("t1")),
+            (
+                Kind::Projects,
+                json!({"id": "p1", "name": "Work", "createdAt": 1, "updatedAt": 2}),
+            ),
+        ] {
+            let id = data["id"].as_str().expect("record id").to_owned();
+            data["links"] = json!([link]);
+            assert_eq!(
+                change(kind.as_str(), &id, Some(data.clone())).check(),
+                Ok(kind)
+            );
+            for links in &invalid {
+                data["links"] = links.clone();
+                assert!(
+                    change(kind.as_str(), &id, Some(data.clone()))
+                        .check()
+                        .is_err(),
+                    "{kind} accepted invalid links: {links}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn attachments_pass_the_domain_check() {
         let data = |name: &str, size: u64| {
             json!({

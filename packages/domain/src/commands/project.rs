@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::{clean_color, clean_title, double_option};
 use crate::defaults::TaskDefaults;
 use crate::error::DomainError;
-use crate::model::{Project, Timestamp};
+use crate::model::{Link, Project, Timestamp};
 
 /// What a user enters to create a project.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -65,6 +65,7 @@ impl NewProject {
             ));
         }
         Ok(Project {
+            links: Vec::new(),
             id,
             name: clean_title("name", &self.name)?,
             parent_id: self.parent_id,
@@ -83,6 +84,7 @@ impl Project {
     /// The Inbox every store starts with.
     pub fn inbox(id: String, now: Timestamp) -> Self {
         Self {
+            links: Vec::new(),
             id,
             name: "Inbox".to_owned(),
             parent_id: None,
@@ -110,6 +112,7 @@ impl Project {
     /// other than itself (the Inbox has none), and clean task defaults. Cycles across several
     /// projects (`crate::tree::check_project`) stay with the apps.
     pub fn check(&self) -> Result<(), DomainError> {
+        Link::check(&self.links)?;
         clean_title("name", &self.name)?;
         clean_color(&self.color)?;
         if let Some(parent_id) = &self.parent_id {

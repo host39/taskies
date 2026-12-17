@@ -21,6 +21,7 @@ const LATER: Timestamp = NOW + 60_000;
 
 fn project(id: &str, name: &str, parent: Option<&str>) -> Project {
     Project {
+        links: Vec::new(),
         id: id.to_owned(),
         name: name.to_owned(),
         parent_id: parent.map(str::to_owned),
@@ -36,6 +37,7 @@ fn project(id: &str, name: &str, parent: Option<&str>) -> Project {
 
 fn task(id: &str, project: &str, title: &str) -> Task {
     Task {
+        links: Vec::new(),
         id: id.to_owned(),
         project_id: project.to_owned(),
         section_id: None,

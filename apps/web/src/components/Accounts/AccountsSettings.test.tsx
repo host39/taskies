@@ -92,6 +92,8 @@ describe("accounts", () => {
     const page = detail();
     expect(page).toContain("The server cannot be reached.");
     expect(page).toContain("Sign Out");
+    expect(page).toContain("Connect Habits");
+    expect(page).not.toContain("Habits Password");
     expect(page).not.toContain("Add Account");
     expect(page).toMatch(/aria-label="Back"[^>]*href="\/settings\/accounts"/);
     // With an account, the kinds wait behind Add Account.
@@ -127,6 +129,62 @@ describe("accounts", () => {
     expect(html).toContain("Offline. Sync now");
   });
 
+  test("Habits shows its own status and only the paired account’s projects", async () => {
+    const store = new MemoryStore();
+    const space = await Workspace.open(store);
+    const engine = await Sync.open(space, store, {});
+    const add = (name: string) =>
+      engine.addAccount(
+        { kind: "taskies", name, url: `https://${name}.example.com`, order: 0 },
+        "token"
+      );
+    const work = await add("work");
+    const home = await add("home");
+    const reports = await space.addProject({ name: "Reports", account: work.id });
+    await space.addProject({ name: "Monthly", parentId: reports.id });
+    await space.addProject({ name: "Garden", account: home.id });
+    await space.addProject("Local");
+    const link: NonNullable<ReturnType<Sync["links"]["view"]>> = {
+      server: "https://habits.example.com",
+      status: "error",
+      message: "Habits is unavailable.",
+      habits: [
+        { id: "walk", name: "Walk" },
+        { id: "read", name: "Read", taskId: "task" },
+      ],
+    };
+    Object.assign(engine, {
+      links: { view: (account: string) => (account === work.id ? link : undefined) },
+    });
+    const page = detail(engine, space);
+    const choices = page.match(/<select[^>]*name="project"[^>]*>(.*?)<\/select>/)?.[1];
+    expect(choices).toContain("Reports");
+    expect(choices).toContain("Monthly");
+    expect(choices).not.toContain("Garden");
+    expect(choices).not.toContain("Local");
+    expect(page).toContain('value="walk"');
+    expect(page).not.toContain('value="read"');
+    expect(page).toContain('aria-label="Unlink Read"');
+    expect(page).toContain("Retry");
+    expect(page).toContain("Disconnect Habits");
+    expect(page).toContain("Forget on This Device");
+    const sidebar = render("/inbox", true, engine, space);
+    expect(sidebar).toContain("Habits is unavailable.");
+    expect(render(`/settings/accounts?account=${home.id}`, true, engine, space)).toContain(
+      "Connect Habits"
+    );
+
+    link.status = "paused";
+    const paused = detail(engine, space);
+    expect(paused).toContain("Resume Sync");
+    expect(paused).not.toContain("Link Habit");
+    link.status = "signedOut";
+    const again = detail(engine, space);
+    expect(again).toContain("Sign In to Habits");
+    expect(again).not.toContain("Sync Habits Now");
+    expect(again).toContain("Forget on This Device");
+  });
+
   test("each Taskies account has an encryption section", () => {
     const html = detail();
     expect(html).toContain("End-to-End Encryption");
@@ -138,6 +196,8 @@ describe("accounts", () => {
     const html = detail(locked, lockedSpace);
     expect(html).toContain("Private server");
     expect(html).toContain("On, locked on this device");
+    expect(html).toContain("Linked apps are unavailable while end-to-end encryption is on.");
+    expect(html).not.toContain("Connect Habits");
     expect(html).toContain("Locked: enter your encryption passphrase.");
     expect(html).toContain("Unlock");
     expect(html).not.toContain(">Turn off<");
@@ -366,6 +426,7 @@ describe("accounts", () => {
     await space.addProject({ name: "Sub", parentId: "chores" });
     let html = detail(engine, space);
     expect(html).toContain("Task Lists");
+    expect(html).not.toContain("Linked Apps");
     expect(html).toContain('aria-label="Stop syncing Chores"');
     expect(html).toContain("Add Task Lists");
     // New projects may go to the CalDAV account; shared data only to Taskies accounts.
