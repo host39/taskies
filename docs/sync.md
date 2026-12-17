@@ -2,6 +2,8 @@
 
 Taskies works offline first: the device's store (IndexedDB on the web, SQLite in the apps later) is the source of truth, and sync backends exchange changes with it (issue #4). This page is the contract between the web client, the Taskies API (issue #5) and the CalDAV and EteSync adapters. Change it here first, then in code.
 
+See [Optional App Links](integrations.md) for isolated peer cursors, retries and account consent.
+
 ## The Client Holds the Data
 
 The server does no pagination, search, filtering, or sorting for the apps ([#64](https://github.com/host39/taskies/issues/64)):

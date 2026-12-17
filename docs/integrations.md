@@ -1,0 +1,68 @@
+# Optional App Links
+
+This is the contract for #148. Each API runs with its own database and RSAuth accounts. A fresh installation needs no other app, shared identity provider, web build or web server. A native client can use the APIs directly. Operators may point independent accounts at one OpenID Connect provider where supported.
+
+## Connection and Consent
+
+1. Links start off. Install and explicitly enable the integration on the peer API and enable it for a specific Taskies API account on the device. Never discover servers from records, LAN scans, environment defaults or backups. With either app absent or the link off, ordinary operation generates no cross-app traffic.
+2. On explicit setup, the person supplies the enabled peer's API base. Require HTTPS except for loopback development. Reject credentials, queries and fragments. Normalize the origin and remove trailing slashes while retaining a deployment path. Confirm the operator has enabled the peer. On explicit pairing, verify the enabled capability at `GET /api/v1/links/taskies` before sign-in. Require the expected app name and enabled state. A generic RSAuth server is insufficient.
+3. Use the methods advertised by `GET /api/auth/setup`. Sign in to the peer separately. Only the device initiating the link holds its bearer session, in `secrets`. Never sync, export, log or embed tokens in URLs. A 401 signs out that link. Require the same peer account to resume it.
+4. Taskies devices coordinate their links. No API contacts another API, runs a link job or reads another database. Browser deployments allow the exact client origin through CORS, including authorization and JSON preflight. Native clients use their existing network adapter. Never follow redirects with credentials.
+5. Mark every peer sync request with `X-Taskies-Link: 1`. Allow that header in preflight. The peer checks its opt-in on every marked exchange and refuses disabled links. Never retry as ordinary sync. Revocation stops further runs. A local pause stops scheduling and cancels outstanding requests. A network outage leaves local work usable and pending changes intact. Only an enabled link retries. Show status and errors separately from account sync.
+
+[End-to-end encryption](e2ee.md) and links are mutually exclusive for a Taskies account, even when its vault is unlocked. Check before pairing and again before each run. Require a successful account sync with confirmed plaintext state. Stop on a vault change or pending encryption transition. Disconnect links before enabling encryption. Cancel active transfers and discard late responses on unlink, subject change or loss of eligibility. A different account on the same device remains independent.
+
+## Identity and Sync
+
+Use the [sync protocol](sync.md) at `POST /api/v1/sync`. After ordinary account sync, run enabled links independently with bounded requests and timeouts. One failing peer cannot block an account or another link. Reuse the runner on the web and in native sync runs, including desktop tray and Android background runs.
+
+- Persist a separate cursor, pending changes and remote revisions per device, Taskies account, peer app, normalized server and peer account. Never sync these as task data. Validate the response before committing progress. Drain `more` pages in order. A non-advancing page with `more` is an error.
+- Send at most 500 changes per request. Preserve `base`, `updatedAt`, ID and payload across retries. For ordinary records a matching base wins. Otherwise the later millisecond timestamp wins, with ties going to the stored version. Apply accepted sequences, conflict winners and pulls, including null tombstones. Surface invalid changes. Never echo a pull as a new user action.
+- Both records carry `links: [{ app, server, id }]` pointing to the other record. Use `taskies`, `habits` or `milestones` and the peer's original ID. Deduplicate identical triples. Validate on device and API. Keep other links and unmapped fields intact. A link grants no access. Never connect to a URL supplied by synced data.
+- Bind a given peer app and server to one peer account per Taskies account. Each device verifies both authenticated account IDs and servers against the pairing before exchanging records. Conflicting bindings stop the run. A synced reference alone cannot select a peer account. For a new Taskies record use the app name, a hyphen and the lowercase SHA-256 hex digest of the UTF-8 compact JSON array `[taskiesServer, taskiesUserId, server, peerUserId, kind, id]`. Use normalized servers, stable account subjects and the remote collection name, never a device ID. This keeps `habits-` and `milestones-` IDs within 200 characters even at the peer's length limit. Two devices converge on the same record. Never overwrite an unrelated record.
+- Require exact `base` equality on peer link edits and scheduled completion writes, including undo. A null base means create only. Return the current record on mismatch, even if the client's timestamp is newer. Reapply only the link delta to a fresh record. Never replay a stale event over a tombstone. On unlink, finish pending changes and remove only the matching references on both sides. Retain the records and history. Keep a plain Taskies task. If the peer is unreachable, distinguish unfinished cleanup from a completed unlink. A local disconnect must work without the peer and must not schedule later traffic.
+
+## Habits
+
+The person selects habits and a Taskies project. Habits owns the name, schedule and completion history. Taskies owns project placement, notes, labels and reminders. Pull renames, effective schedule changes and corrections. An archived or removed habit stops generating due work. Never delete its task as a side effect.
+
+Use the latest schedule with `starts` at or before each local calendar date. Use the same rule offline in the Rust domain and WebAssembly. Recompute from today or the first start, whichever is later, without a backlog. A recurring task stays open.
+
+| Cadence | Canonical RRULE | Next Date |
+| --- | --- | --- |
+| Daily | `FREQ=DAILY` | Each day |
+| Alternate or custom | `FREQ=DAILY;INTERVAL=N` | Every N days from the start, 2 through 365. Use daily for 1 |
+| Selected weekdays | `FREQ=WEEKLY;BYDAY=MO,FR,SU` | Selected days in Monday-first order |
+| Flexible weekly | `FREQ=WEEKLY` | Each eligible day until the weekly target is met, then next Monday |
+
+For flexible weeks, count distinct completed days since Monday within the current uninterrupted weekly schedule. Apply each date's own target and daily count. Credit at most once per date and only while below that date's target. The RRULE alone cannot express this quota.
+
+A scheduled day stays due until `perDay` events have been recorded. Both clients use the first free scheduled slot, numbered from 1. Its event ID is `occurrence-` plus lowercase SHA-256 hex of UTF-8 compact JSON `[habitId, day, slot]` within the Habits account. Use the local `YYYY-MM-DD` date and an integer slot. Never renumber surviving events. Extra voluntary logs have independent IDs. Store `{ id, habitId, day, recordedAt }` with the original RFC 3339 instant. Save the pending event and local task change together. Replaying a slot yields one event. Recompute from accepted, pending and pulled events by ID. An undo removes that event. A deliberate re-add uses the tombstone revision.
+
+## Planning Field Map
+
+These mappings reserve the interface for #128. They do not enable a Milestones connection. Goals stay in Milestones. A whole project maps to a project. A single task or subtask goes to the chosen Taskies project.
+
+| Field | Mapping and Ownership |
+| --- | --- |
+| Title and notes | Two-way text, preserve line breaks |
+| Priority | Map highest through none to Taskies 1 through 4, preserve unknown values at source |
+| Labels | Map by linked identity, keep unrelated labels |
+| Start and due | Preserve date-only values and local date/time precision. Leave absent dates unset |
+| Completed | Mirror one-off completion and reopening both ways |
+| Subtasks | Link parent and child separately. Keep the remote parent when sending one child alone |
+| Recurrence | Exchange supported RRULEs and advance the same item. Send one completion per occurrence for last completion and count |
+| Time entries | Send Taskies entries by ID with start, end, paused duration and note. Keep edits and deletions tied to that ID |
+| Local fields | Preserve Taskies sections, reminders and reminder mode, and Milestones custom fields, estimates, iterations and dependencies |
+
+A Milestones client with a separately enabled Habits link reads total and last completion directly from Habits. Dates, frequency, streaks and history stay in Habits. Without that link, use only the last completion and count from Taskies.
+
+## Navigation and Open Questions
+
+Build navigation from the configured peer and an encoded record ID only on a user action. Taskies uses `?task=<id>` and Habits uses `/habits/{id}`. Prefer a registered native app link where available. A missing web UI must never prevent API sync.
+
+| Question | Recommendation |
+| --- | --- |
+| Which planning URL opens a single item? | Confirm a stable task route with #128 before exposing it. Omit the action until supported |
+| What if a peer cannot represent a recurrence? | Explain the mismatch and keep that record independent. Never approximate dates |
+| Can encrypted accounts share a subset? | Keep linking off. Revisit only with a separate explicit disclosure design |
