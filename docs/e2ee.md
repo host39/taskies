@@ -2,6 +2,8 @@
 
 Optional end-to-end encryption (E2EE) for Taskies API accounts (issue #5, roadmap A4). With E2EE on, the web, desktop and mobile apps encrypt every record and attachment file before it leaves the device, and the Taskies server stores ciphertext it cannot read. This page is the contract for the format and the rules; change it here first, then in code.
 
+[Optional app links](integrations.md) require a plaintext Taskies account. Disconnect them before enabling encryption.
+
 ## Scope
 
 - E2EE is per **Taskies account** and only for Taskies accounts. CalDAV servers and their other clients (DAVx⁵, Thunderbird, Apple Reminders) cannot decrypt the data, so E2EE and CalDAV never run on the same device at the same time (see [Switching Rules](#switching-rules)). EteSync accounts encrypt on their own and are not affected.

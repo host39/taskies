@@ -1,0 +1,10 @@
+#!/bin/sh
+# Reject deletion of main, including deletion by refspec or --delete.
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref:$local_sha" in
+    refs/heads/main:0000000000000000000000000000000000000000|refs/heads/main:0000000000000000000000000000000000000000000000000000000000000000)
+      echo 'Deleting the main branch is forbidden.' >&2
+      exit 1
+      ;;
+  esac
+done
