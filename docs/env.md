@@ -107,7 +107,7 @@ Both read the `DB_*` variables above, plus:
 
 ## Authentication
 
-Sign-in is [rsauth](https://github.com/host39/rsauth) with passwords, OpenID Connect (for example Authelia), and email codes and links, as `AUTH_METHODS` picks. Its routes are mounted at `/api/auth` (and `/api/admin` for administrators); every `/api/v1` route needs `Authorization: Bearer <token>`, the session token any of the methods returns. rsauth reads these variables (blank counts as unset):
+Sign-in is [rsauth](https://github.com/atb00ker/rsauth) with passwords, OpenID Connect (for example Authelia), and email codes and links, as `AUTH_METHODS` picks. Its routes are mounted at `/api/auth` (and `/api/admin` for administrators); every `/api/v1` route needs `Authorization: Bearer <token>`, the session token any of the methods returns. rsauth reads these variables (blank counts as unset):
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -158,7 +158,7 @@ A rekey gives the password a new export key, so the app wraps the vault's passwo
 
 ### Two-Factor Authentication
 
-Off by default. Set `AUTH_MFA=true` and `AUTH_MFA_KEY` (32 random bytes as base64url, `openssl rand -base64 32 | tr '+/' '-_'`, from the secret store) to ask for a second step after password and email sign-in: an authenticator app code or a recovery code. Add `AUTH_MFA_WEBAUTHN=true` with `AUTH_WEBAUTHN_RP_ID` (the web app's host name) and `AUTH_WEBAUTHN_ORIGINS` for security keys and passkeys. The other `AUTH_MFA_*` settings (required roles, lockout) are in the [rsauth integration guide](https://github.com/host39/rsauth/blob/main/docs/integration.md#two-factor-authentication). The web app shows the second step; `taskies-mcp` cannot, so accounts with two-factor sign-in use `--token` there.
+Off by default. Set `AUTH_MFA=true` and `AUTH_MFA_KEY` (32 random bytes as base64url, `openssl rand -base64 32 | tr '+/' '-_'`, from the secret store) to ask for a second step after password and email sign-in: an authenticator app code or a recovery code. Add `AUTH_MFA_WEBAUTHN=true` with `AUTH_WEBAUTHN_RP_ID` (the web app's host name) and `AUTH_WEBAUTHN_ORIGINS` for security keys and passkeys. The other `AUTH_MFA_*` settings (required roles, lockout) are in the [rsauth integration guide](https://github.com/atb00ker/rsauth/blob/main/docs/integration.md#two-factor-authentication). The web app shows the second step; `taskies-mcp` cannot, so accounts with two-factor sign-in use `--token` there.
 
 ### Passkey Sign-In
 
