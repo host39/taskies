@@ -17,7 +17,9 @@ use taskies_core::{
     AttachmentService, BackupService, BlobStore, Limits, Ports, RecordRepository, SyncService,
 };
 use taskies_database::DbPool;
-use taskies_middleware::{CorsOptions, cors, not_found, request_id, request_logger};
+use taskies_middleware::{
+    CorsOptions, cors, not_found, request_id, request_logger, security_headers,
+};
 
 use crate::helpers::vaults::AuthVaults;
 
@@ -89,6 +91,7 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
         .fallback(not_found)
         .layer(from_fn(request_logger))
         .layer(from_fn(request_id))
+        .layer(from_fn(security_headers))
         .layer(cors(cors_options))
         .with_state(state)
 }

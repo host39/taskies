@@ -197,11 +197,6 @@ impl ApiContext {
             }
         });
     }
-
-    /// Releases resources. Call once the server has stopped accepting requests.
-    pub async fn close(self) {
-        taskies_database::close(&self.db).await;
-    }
 }
 
 /// rsauth's variables, with the key vault on unless `AUTH_VAULT` says otherwise: end-to-end
