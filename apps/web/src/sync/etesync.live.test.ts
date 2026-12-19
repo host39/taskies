@@ -157,6 +157,47 @@ const task = (projectId: string, id: string, title: string): Task =>
     expect(two.snapshot.tasks).toEqual([]);
   });
 
+  test("preserves task details through reauthentication, edits and a fresh device pull", async () => {
+    const username = await signup();
+    const session = await connect(URL_, username, PASSWORD);
+    const first = new Device(username, JSON.stringify({ ...session, token: "expired" }));
+    const plans = project("Travel plans");
+    const parent: Task = {
+      ...task(plans.id, "travel-1", "Plan the trip"),
+      notes: "Check train times.\nReserve a room near the station.",
+      priority: 1,
+      due: { date: "2026-12-22", time: "10:15:00" },
+      recurrence: { rule: "FREQ=WEEKLY", fromCompletion: false },
+    };
+    const child = { ...task(plans.id, "travel-2", "Look up the connection"), parentId: parent.id };
+    await first.sync([
+      ["projects", plans.id, plans],
+      ["tasks", parent.id, parent],
+      ["tasks", child.id, child],
+    ]);
+    const second = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    await second.sync();
+    const edit = second.snapshot.tasks.find(({ id }) => id === parent.id);
+    if (!edit) throw new Error("Task missing on the second device");
+    await second.sync([
+      ["tasks", edit.id, { ...edit, title: "Plan the winter trip", updatedAt: tick() }],
+    ]);
+
+    const fresh = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    await fresh.sync();
+    expect(fresh.snapshot.tasks.map(({ id }) => id).sort()).toEqual([parent.id, child.id]);
+    expect(fresh.snapshot.tasks.find(({ id }) => id === parent.id)).toMatchObject({
+      title: "Plan the winter trip",
+      notes: parent.notes,
+      priority: parent.priority,
+      due: parent.due,
+      recurrence: parent.recurrence,
+    });
+    expect(fresh.snapshot.tasks.find(({ id }) => id === child.id)).toMatchObject({
+      parentId: parent.id,
+    });
+  });
+
   test("renaming a project renames its list on the other device", async () => {
     const username = await signup();
     const one = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));

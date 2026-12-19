@@ -36,11 +36,11 @@ export function TopBar({ sidebarOpen, onToggleSidebar, onQuickAdd, search }: Top
       <button
         type="button"
         className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-full bg-accent pr-3.5 pl-2.5 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover"
-        title="Add task (Q)"
+        title="Quick Add (Q)"
         onClick={onQuickAdd}
       >
         <LuPlus aria-hidden size={16} strokeWidth={2.5} />
-        Add task
+        Quick Add
       </button>
     </header>
   );

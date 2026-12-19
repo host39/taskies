@@ -8,8 +8,9 @@ import {
 } from "@taskies/wasm/crypto";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
-import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Settings/Pref";
+import { PrefButton, PrefGroup, PrefItem, PrefSwitch } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isWindows } from "@web/native";
 import { latest, passwordKey, setupStatus } from "@web/sync/auth";
 import { type Prepared, STALE_PASSWORD } from "@web/sync/engine";
@@ -152,24 +153,13 @@ export function Encryption({ account }: { account: Account }) {
 
   return (
     <PrefGroup title="End-to-End Encryption">
-      <PrefItem
+      <PrefSwitch
         icon={enabled ? <LuLock aria-hidden size={24} /> : <LuLockOpen aria-hidden size={24} />}
         title={!enabled ? "Off" : locked ? "On, locked on this device" : "On"}
-        summary={
-          enabled
-            ? "Records and files are encrypted on your devices; the server stores only ciphertext."
-            : "Encrypt records and files on your devices so the server cannot read them."
-        }
+        checked={enabled}
+        disabled={locked}
+        onChange={(checked) => setMode(checked ? "enable" : "disable")}
       />
-      {!enabled && (
-        <PrefButton
-          icon={<LuShieldCheck aria-hidden size={24} />}
-          tone="accent"
-          title="Turn On"
-          aria-label={`Turn on encryption for ${account.name}`}
-          onClick={() => setMode("enable")}
-        />
-      )}
       <Stale account={account} enabled={enabled} />
       {locked && (
         <PrefButton
@@ -188,17 +178,10 @@ export function Encryption({ account }: { account: Account }) {
             onClick={() => setMode("passphrase")}
           />
           {header && <Slots account={account} header={header} offered={offered} />}
-          <PrefButton
-            icon={<LuLockOpen aria-hidden size={24} />}
-            tone="danger"
-            title="Turn Off"
-            aria-label={`Turn off encryption for ${account.name}`}
-            onClick={() => setMode("disable")}
-          />
         </>
       )}
-      {mode === "enable" && plain && (
-        <PrefBlock>
+      {plain && (
+        <Frame open={mode === "enable"} label="Turn on encryption" onClose={close}>
           <p className="text-sm" role="alert">
             Remove the CalDAV account {plain.name} first: CalDAV apps cannot read encrypted data.{" "}
             Its projects stay on this device as local projects.
@@ -215,7 +198,7 @@ export function Encryption({ account }: { account: Account }) {
               Remove {plain.name} and keep its projects
             </button>
           </div>
-        </PrefBlock>
+        </Frame>
       )}
       <EnableDialog open={mode === "enable" && !plain} account={account} onClose={close} />
       <DisableDialog open={mode === "disable"} account={account} onClose={close} />
@@ -272,11 +255,7 @@ function Frame({
 }
 
 function Problem({ text }: { text: string | null }) {
-  return text ? (
-    <p role="alert" className="text-sm text-overdue">
-      {text}
-    </p>
-  ) : null;
+  return text ? <StatusNotice tone="error">{text}</StatusNotice> : null;
 }
 
 /** A new passphrase, typed twice. */

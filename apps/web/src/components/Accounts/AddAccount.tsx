@@ -3,6 +3,7 @@ import type { Collection } from "@taskies/wasm/caldav";
 import { describe } from "@web/components/Accounts/Field";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { message, useUi } from "@web/components/Shell/ui";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { type Setup, setupStatus, wipe } from "@web/sync/auth";
 import { CORS_HELP, calendarProjects, discover, startState } from "@web/sync/caldav";
 import { connect as connectEtesync, ETESYNC_HELP } from "@web/sync/etesync";
@@ -322,14 +323,14 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
         </>
       )}
       {error && (
-        <p role="alert" className="text-sm text-overdue">
+        <StatusNotice tone="error">
           {error.message}{" "}
           {error.help && (
             <a href={error.help} target="_blank" rel="noreferrer" className="underline">
               How to Allow This Site
             </a>
           )}
-        </p>
+        </StatusNotice>
       )}
       {kind !== "taskies" && !error && (
         <p className="text-sm text-muted">
@@ -338,12 +339,12 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           </a>
         </p>
       )}
+      {busy && kind === "taskies" && (
+        <StatusNotice tone="loading" title="Checking sign-in options…">
+          Connecting to your Taskies server.
+        </StatusNotice>
+      )}
       <div className="pref-actions">
-        {kind === "taskies" && (
-          <span role="status" className="sr-only">
-            {busy ? BUSY.taskies : ""}
-          </span>
-        )}
         <button type="button" className="secondary-button" onClick={() => onDone()}>
           Cancel
         </button>

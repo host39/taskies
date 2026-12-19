@@ -1,33 +1,20 @@
-import loadingIllustration from "@web/assets/images/loading.svg";
 import { CenteredPage } from "@web/components/Layout/CenteredPage";
-import type { FC } from "react";
-import "@web/components/Suspense/loading.css";
+import { LuCheck } from "react-icons/lu";
 
-export const DefaultLoading: FC = () => {
+export function DefaultLoading() {
   return (
-    <CenteredPage innerClassName="flex flex-col items-center">
-      <img
-        src={loadingIllustration}
-        alt="Illustration of the application loading"
-        className="illustration mx-auto mb-6 h-56 w-auto md:h-96"
-      />
-      <div className="flex items-center gap-2 text-sm font-medium uppercase tracking-[0.2em] text-faint">
-        <span className="flex items-center gap-1">
-          <span>Loading</span>
-          <span
-            className="block h-2 w-2 rounded-full bg-accent animate-dotFlash"
-            style={{ animationDelay: "0s" }}
-          />
-          <span
-            className="block h-2 w-2 rounded-full bg-accent animate-dotFlash"
-            style={{ animationDelay: "0.2s" }}
-          />
-          <span
-            className="block h-2 w-2 rounded-full bg-accent animate-dotFlash"
-            style={{ animationDelay: "0.4s" }}
-          />
-        </span>
+    <CenteredPage innerClassName="flex justify-center">
+      <div
+        role="status"
+        aria-label="Loading Taskies"
+        className="relative grid size-16 place-items-center text-accent-text sm:size-20"
+      >
+        <span
+          aria-hidden
+          className="absolute inset-0 rounded-full border-[3px] border-line border-t-accent border-r-accent motion-safe:animate-spin motion-safe:[animation-duration:1.4s]"
+        />
+        <LuCheck aria-hidden className="size-7 sm:size-8" strokeWidth={2} />
       </div>
     </CenteredPage>
   );
-};
+}

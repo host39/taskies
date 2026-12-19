@@ -5,6 +5,7 @@ import { PasswordRecovery } from "@web/components/Accounts/PasswordRecovery";
 import { SecondStep } from "@web/components/Accounts/SecondStep";
 import { SignupRequest } from "@web/components/Accounts/SignupRequest";
 import { useUi } from "@web/components/Shell/ui";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isNative } from "@web/native";
 import {
   AuthError,
@@ -68,15 +69,41 @@ type OnStep = (step: MfaStep, done: (session: SignIn) => Promise<void>, drop?: (
  * first run the setup token makes the first account the server's administrator; later, a
  * password account can be created when the server allows sign-up.
  */
-export function TaskiesSignIn({
+export function TaskiesSignIn(props: TaskiesSignInProps) {
+  const connection = useSetup(props.url, props.initial);
+  if (connection.setup) return <SignInForm {...props} setup={connection.setup} />;
+  return (
+    <div className="space-y-3">
+      <h3 className="text-base font-semibold">Sign in</h3>
+      <StatusNotice
+        tone={connection.problem ? "error" : "loading"}
+        title={connection.problem ? "Couldn’t load sign-in options" : "Checking sign-in options…"}
+      >
+        {connection.problem ?? "Connecting to your Taskies server."}
+      </StatusNotice>
+      {connection.problem && (
+        <div className="pref-actions">
+          <button type="button" className="secondary-button" onClick={props.onCancel}>
+            Cancel
+          </button>
+          <button type="button" className="primary-button" onClick={connection.retry}>
+            Try again
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SignInForm({
   url,
   intent,
   onToken,
   onCancel,
   again = false,
-  initial,
+  setup,
   keys,
-}: TaskiesSignInProps) {
+}: TaskiesSignInProps & { setup: Setup }) {
   const { run } = useUi();
   const [setupToken, setSetupToken] = useState("");
   const [error, setError] = useState<Problem>(null);
@@ -84,7 +111,6 @@ export function TaskiesSignIn({
   const [recovering, setRecovering] = useState(false);
   const [returning, setReturning] = useState("");
   const id = useId();
-  const setup = useSetup(url, initial, setError);
   const [picked, setPicked] = useState<Method | null>(null);
   const [second, setSecond] = useState<Second | null>(null);
 
@@ -301,23 +327,33 @@ function Cancel({ shown, onCancel }: { shown: boolean; onCancel: () => void }) {
 }
 
 /** The server's sign-in methods: `initial`, or fetched from `GET /api/auth/setup`. */
-function useSetup(
-  url: string,
-  initial: Setup | undefined,
-  onError: (problem: Problem) => void
-): Setup | null {
-  const [setup, setSetup] = useState<Setup | null>(initial ?? null);
+function useSetup(url: string, initial: Setup | undefined) {
+  const [result, setResult] = useState<{
+    url: string;
+    attempt: number;
+    setup?: Setup;
+    problem?: string;
+  }>();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (initial) return;
-    let current = true;
-    setupStatus(url)
-      .then((status) => current && setSetup(status))
-      .catch((caught: unknown) => current && onError({ message: describe(caught) }));
-    return () => {
-      current = false;
-    };
-  }, [url, initial, onError]);
-  return setup;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+    const fetcher: typeof fetch = (input, init) => fetch(input, { ...init, signal });
+    setupStatus(url, fetcher)
+      .then((setup) => !controller.signal.aborted && setResult({ url, setup, attempt }))
+      .catch((caught: unknown) => {
+        if (controller.signal.aborted) return;
+        setResult({ url, attempt, problem: describe(caught) });
+      });
+    return () => controller.abort();
+  }, [url, initial, attempt]);
+  const answer = result?.url === url && result.attempt === attempt ? result : undefined;
+  return {
+    setup: initial ?? answer?.setup ?? null,
+    problem: answer?.problem,
+    retry: () => setAttempt((before) => before + 1),
+  };
 }
 
 /** What the server needs: its first administrator, or a method this app supports. */
@@ -533,7 +569,13 @@ function PasswordSignIn({
           Cancel
         </button>
         <button type="submit" className="primary-button" disabled={busy || waitUntil > 0}>
-          {creating ? "Create account" : "Sign in"}
+          {busy
+            ? creating
+              ? "Creating account…"
+              : "Signing in…"
+            : creating
+              ? "Create account"
+              : "Sign in"}
         </button>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-x-6 border-t border-line pt-2 empty:hidden sm:justify-start">
@@ -582,18 +624,18 @@ function OtherMethods({
 }
 
 /** What the screen offers for the server's answer and the method the person picked. */
-function shape(setup: Setup | null, picked: Method | null, again: boolean) {
-  const methods = setup?.methods ?? [];
-  const method = picked ?? (setup ? first(setup) : "password");
-  const firstRun = setup?.needsSetup ?? false;
+function shape(setup: Setup, picked: Method | null, again: boolean) {
+  const methods = setup.methods;
+  const method = picked ?? first(setup);
+  const firstRun = setup.needsSetup;
   return {
     methods,
     method,
-    /** The form on show; `null` until the server answers. */
+    /** The selected form, if the server offers it. */
     form: methods.includes(method) ? method : null,
-    provider: methods.includes("oidc") ? setup?.oidc : undefined,
+    provider: methods.includes("oidc") ? setup.oidc : undefined,
     firstRun,
-    canCreate: !again && (firstRun || (setup !== null && setup.registration !== "off")),
+    canCreate: !again && (firstRun || setup.registration !== "off"),
   };
 }
 

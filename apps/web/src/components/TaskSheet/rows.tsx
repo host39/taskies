@@ -45,6 +45,7 @@ export function DueRow({
     <>
       <RowButton
         icon={<LuClock aria-hidden size={ICON} />}
+        fieldLabel="Due date"
         aria-label={`Due date: ${due ? dueLabel(due, today) : "No date"}`}
         onClick={() => setOpen(true)}
       >
@@ -88,6 +89,7 @@ export function RepeatRow({
       trigger={(props, text) => (
         <RowButton
           icon={<LuRepeat aria-hidden size={ICON} />}
+          fieldLabel="Repeat"
           aria-label={`Repeat: ${text}`}
           {...props}
         >
@@ -117,6 +119,7 @@ export function ProjectRow({
     <>
       <RowButton
         icon={<LuList aria-hidden size={ICON} />}
+        fieldLabel="Project"
         aria-label={`Project: ${name}`}
         onClick={() => setOpen(true)}
       >
@@ -167,6 +170,7 @@ export function LabelsRow({
       trigger={(props) => (
         <RowButton
           icon={<LuTag aria-hidden size={ICON} />}
+          fieldLabel="Tags"
           aria-label={names.length ? `Tags: ${names.join(", ")}` : "Add Tags"}
           {...props}
         >
@@ -261,7 +265,11 @@ export function RemindersRow({
   const rings = useRings({ start, due });
   return (
     <>
-      <RowButton icon={<LuBell aria-hidden size={ICON} />} onClick={() => setOpen(true)}>
+      <RowButton
+        icon={<LuBell aria-hidden size={ICON} />}
+        fieldLabel="Reminders"
+        onClick={() => setOpen(true)}
+      >
         <span className="sr-only">Reminders: </span>
         {reminders.length === 0 ? (
           <span className="text-muted">No reminders</span>
@@ -320,7 +328,7 @@ export function StartRow({
 }: {
   start: Due | null;
   /** True while the start date hides the task from the Inbox, projects and labels. */
-  hidden: boolean;
+  hidden?: boolean;
   onChange: (start: Due | null) => void;
 }) {
   const { today } = useUi();
@@ -329,6 +337,7 @@ export function StartRow({
     <>
       <RowButton
         icon={<LuCalendarClock aria-hidden size={ICON} />}
+        fieldLabel="Start date"
         aria-label={`Start date: ${start ? dueLabel(start, today) : "No start date"}`}
         onClick={() => setOpen(true)}
       >

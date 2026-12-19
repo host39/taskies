@@ -1,90 +1,62 @@
-import { describe, expect, test } from "@rstest/core";
+import { expect, test } from "@rstest/core";
 import { Providers } from "@web/assistant/providers";
-import { MemoryStore } from "@web/store/memory";
 
-const none = { getItem: () => null };
-const local = {
-  id: "local",
-  kind: "compatible",
-  name: "Local",
-  model: "test",
-  baseUrl: "http://localhost:11434/v1/",
-};
-const hosted = { id: "hosted", kind: "openai", name: "Hosted", model: "test" };
-const file = (providers: unknown[], defaultProvider?: string) =>
-  JSON.stringify({ version: 1, providers, defaultProvider });
+const account = { id: "remote", url: "https://taskies.example/", token: "test-session" };
 
-function localFixture() {
-  const store = new MemoryStore();
-  return { store, providers: new Providers(store, none) };
-}
-
-describe("provider configuration files", () => {
-  test("persists a selected provider privately, with no workspace records", async () => {
-    const { providers, store } = localFixture();
-    expect(providers.ready()).toBe(false);
-    let changes = 0;
-    const unsubscribe = providers.subscribe(() => {
-      changes++;
+test("discovers the server provider and relays requests using only the Taskies session", async () => {
+  const calls: [RequestInfo | URL, RequestInit | undefined][] = [];
+  const providers = new Providers(async (input, init) => {
+    calls.push([input, init]);
+    if (!init?.method) {
+      return Response.json({
+        kind: "compatible",
+        name: "Team AI",
+        model: "model",
+        apiKey: "unexpected-secret",
+      });
+    }
+    const data = JSON.stringify({
+      choices: [{ delta: { content: "Ready" }, finish_reason: "stop" }],
     });
-    await providers.importFile(file([local, { ...hosted, apiKey: "fixture-secret" }], "hosted"));
-    expect(changes).toBe(1);
-    expect(providers.selected()).toEqual({ ...hosted, baseUrl: "https://api.openai.com/v1" });
-    expect(await store.load()).toEqual(await new MemoryStore().load());
-    const reloaded = new Providers(store, none);
-    await reloaded.load();
-    expect(reloaded.selected()).toEqual(providers.selected());
-    unsubscribe();
-    await providers.importFile(file([]));
-    await reloaded.load();
-    expect(reloaded.ready()).toBe(false);
-    expect(changes).toBe(1);
+    return new Response(`data: ${data}\n\ndata: [DONE]\n\n`);
   });
 
-  test("rejects invalid configuration without changing the previous file", async () => {
-    const { providers, store } = localFixture();
-    await providers.importFile(file([local]));
-    const before = await store.loadDevice();
-    await expect(providers.importFile("{} broken")).rejects.toThrow("valid JSON");
-    await expect(providers.importFile(file([local, hosted]))).rejects.toThrow("defaultProvider");
-    await expect(providers.importFile(file([local, local], "local"))).rejects.toThrow(
-      "different id"
-    );
-    await expect(providers.importFile(file([hosted]))).rejects.toThrow("API key");
-    await expect(
-      providers.importFile(
-        file([{ ...hosted, apiKey: "test", baseUrl: "http://remote.example/v1" }])
-      )
-    ).rejects.toThrow("HTTPS");
-    await expect(
-      providers.importFile(file([{ ...local, baseUrl: "https://user:secret@remote.example/v1" }]))
-    ).rejects.toThrow("without credentials");
-    await expect(
-      providers.importFile(file([{ ...local, kind: "secret-incorrect-kind" }]))
-    ).rejects.toThrow("Provider 1: check the kind field.");
-    expect(await store.loadDevice()).toEqual(before);
-    expect(providers.selected()?.id).toBe("local");
+  await providers.refresh([account]);
+  expect(providers.selected()).toEqual({
+    id: account.id,
+    kind: "compatible",
+    name: "Team AI",
+    model: "model",
   });
+  await expect(
+    providers.open().reply({ turns: [], system: "Test", tools: [] })
+  ).resolves.toMatchObject({
+    text: "Ready",
+    stop: "done",
+  });
+  expect(
+    calls.map(([url, init]) => [url, new Headers(init?.headers).get("authorization")])
+  ).toEqual([
+    ["https://taskies.example/api/v1/assistant", "Bearer test-session"],
+    ["https://taskies.example/api/v1/assistant", "Bearer test-session"],
+  ]);
+  expect(calls[1][1]?.body).not.toContain("unexpected-secret");
+  await providers.refresh([]);
+  expect(providers.selected()).toBeUndefined();
+  expect(() => providers.open()).toThrow("no AI helper configured");
+});
 
-  test("legacy API keys are inactive by default and can only be reused at their original endpoint", async () => {
-    const store = new MemoryStore();
-    const legacy = { ...hosted, id: "legacy-id" };
-    await store.write({}, { secrets: { put: [{ id: "ai:legacy-id", secret: "legacy-key" }] } });
-    const providers = new Providers(store, {
-      getItem: () => JSON.stringify({ providers: [legacy] }),
-    });
-    await providers.load();
-    expect(providers.ready()).toBe(false);
-    await expect(
-      providers.importFile(
-        file([{ ...hosted, baseUrl: "https://other.example/v1", useSavedKey: true }])
-      )
-    ).rejects.toThrow("No unambiguous saved key");
-    await providers.importFile(file([{ ...hosted, useSavedKey: true }]));
-    expect(providers.ready()).toBe(true);
-    const saved = (await store.loadDevice()).secrets;
-    expect(saved).toContainEqual({ id: "ai:legacy-id", secret: "legacy-key" });
-    expect(saved.find((s) => s.id === "ai:config:v1")?.secret).toContain("legacy-key");
-    expect(JSON.stringify(providers.selected())).not.toContain("legacy-key");
-  });
+test("skips unavailable servers and ignores discovery after sign-out", async () => {
+  const providers = new Providers(async (input) =>
+    input === `${account.url}api/v1/assistant`
+      ? new Response(null, { status: 204 })
+      : Response.json({ kind: "anthropic", name: "Work AI", model: "test" })
+  );
+  const work = { id: "work", url: "https://work.example", token: "session" };
+  await providers.refresh([account, work]);
+  expect(providers.selected()?.id).toBe("work");
+  const discovering = providers.refresh([work]);
+  await providers.refresh([]);
+  await discovering;
+  expect(providers.selected()).toBeUndefined();
 });

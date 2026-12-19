@@ -1,4 +1,4 @@
-// The AI helper's React side: the installed device configuration, and how a page opens the helper.
+// The AI helper's React side: the server-managed provider and how a page opens the helper.
 
 import { Assistant, hiddenProjects } from "@web/assistant/assistant";
 import type { Providers } from "@web/assistant/providers";
@@ -16,16 +16,17 @@ export function useAssistant(): AssistantValue | null {
 }
 
 const never = () => () => undefined;
+const empty = () => undefined;
 
-/** Whether the AI helper is set up (a configuration file provides a provider); the app hides it until then. */
-export function useHelperReady(): boolean {
+/** The current server-managed provider, if a signed-in server offers one. */
+export function useProvider() {
   const providers = useAssistant()?.providers;
-  const ready = () => providers?.ready() ?? false;
-  return useSyncExternalStore(
-    providers ? (listener) => providers.subscribe(listener) : never,
-    ready,
-    ready
-  );
+  const selected = providers?.selected ?? empty;
+  return useSyncExternalStore(providers?.subscribe ?? never, selected, selected);
+}
+
+export function useHelperReady(): boolean {
+  return useProvider() !== undefined;
 }
 
 /**

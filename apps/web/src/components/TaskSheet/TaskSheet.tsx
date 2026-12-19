@@ -2,7 +2,7 @@ import type { Task } from "@taskies/wasm";
 import { AttachmentItem, useAttach } from "@web/components/Attachments/AttachmentSection";
 import { useFileDrop } from "@web/components/Attachments/files";
 import { Dialog } from "@web/components/Dialog/Dialog";
-import { type Defaults, useUi } from "@web/components/Shell/ui";
+import { type Defaults, message, useUi } from "@web/components/Shell/ui";
 import { useEdits, useSubtasks } from "@web/components/TaskDetail/edits";
 import { saveDraft, useDraft } from "@web/components/TaskEditor/draft";
 import { TitleField } from "@web/components/TaskEditor/TitleField";
@@ -18,6 +18,7 @@ import {
   RepeatRow,
   StartRow,
 } from "@web/components/TaskSheet/rows";
+import { DetailGroup, TaskPanel } from "@web/components/TaskSheet/TaskPanel";
 import { TimeSection } from "@web/components/Time/TimeSection";
 import { toPriority } from "@web/views/priority";
 import { startsLater } from "@web/views/start";
@@ -44,13 +45,15 @@ type NewTaskSheetProps = {
   onClose: () => void;
 };
 
-/**
- * A new task on a phone: the whole screen, one row per field. Save adds it
- * (with the subtasks typed in), Close discards it.
- */
+/** The full draft editor opens alongside the list, or full screen on a phone. */
 export function NewTaskSheet({ defaults, onClose }: NewTaskSheetProps) {
   return (
-    <Dialog open={defaults !== null} onClose={onClose} label="New task" className="task-sheet">
+    <Dialog
+      open={defaults !== null}
+      onClose={onClose}
+      label="New task"
+      className="detail-sheet max-md:w-full"
+    >
       {defaults && <NewTask defaults={defaults} onClose={onClose} />}
     </Dialog>
   );
@@ -120,79 +123,117 @@ function Frame({
 
 function NewTask({ defaults, onClose }: { defaults: Defaults; onClose: () => void }) {
   const workspace = useWorkspace();
-  const { run } = useUi();
+  const { openTask } = useUi();
   const draft = useDraft(defaults);
   const { fields, title, parsed, change } = draft;
   const [subtasks, setSubtasks] = useState<Subtask[]>([]);
+  const [subtaskTitle, setSubtaskTitle] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
   const due = fields.due ?? null;
   const start = fields.start ?? null;
 
-  const save = async () => {
-    if (!title) return;
-    if (
-      await run(() =>
-        saveDraft(
-          workspace,
-          draft,
-          subtasks.map((subtask) => subtask.title)
-        )
-      )
-    )
+  const save = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (!title || saving) return;
+    const button = event.currentTarget;
+    setSaving(true);
+    setError(undefined);
+    try {
+      const children = subtasks.map((item) => item.title);
+      if (subtaskTitle.trim()) children.push(subtaskTitle.trim());
+      const task = await saveDraft(workspace, draft, children);
+      if (!button.isConnected) return;
       onClose();
+      openTask(task.id);
+    } catch (reason) {
+      setError(message(reason));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <Frame onSave={save} onClose={onClose} saveDisabled={!title}>
-      <Row
-        icon={
-          <span
-            aria-hidden
-            className="task-check"
-            data-priority={toPriority(fields.priority ?? 4)}
+    <TaskPanel
+      title="New task"
+      onClose={onClose}
+      footer={
+        <>
+          {error && (
+            <p role="alert" className="mb-2 text-sm text-overdue">
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              className="primary-button max-md:w-full"
+              disabled={!title || saving}
+              onClick={save}
+            >
+              {saving ? "Creating…" : "Create Task"}
+            </button>
+          </div>
+        </>
+      }
+    >
+      <div className="task-panel-summary">
+        <Row
+          className="task-panel-title"
+          icon={
+            <span
+              aria-hidden
+              className="task-check"
+              data-priority={toPriority(fields.priority ?? 4)}
+            />
+          }
+        >
+          <TitleField
+            size="large"
+            placeholder="Task name"
+            text={draft.text}
+            tokens={parsed.tokens}
+            onChange={draft.edit}
+            onIgnore={draft.ignore}
           />
-        }
-      >
-        <TitleField
-          size="large"
-          placeholder="Task name"
-          text={draft.text}
-          tokens={parsed.tokens}
-          onChange={draft.edit}
-          onIgnore={draft.ignore}
+        </Row>
+        <NotesRow notes={fields.notes} onChange={(notes) => change({ notes })} />
+      </div>
+      <DetailGroup title="Schedule">
+        <DueRow
+          due={due}
+          onChange={(next) => change(next ? { due: next } : { due: null, recurrence: null })}
         />
-      </Row>
-      <DueRow
-        due={due}
-        // A recurring task always has a due date.
-        onChange={(next) => change(next ? { due: next } : { due: null, recurrence: null })}
-      />
-      <NotesRow notes={fields.notes} onChange={(notes) => change({ notes })} />
-      <RepeatRow
-        recurrence={fields.recurrence ?? null}
-        due={due}
-        onChange={(recurrence) => change({ recurrence })}
-      />
-      <DraftSubtasks subtasks={subtasks} onChange={setSubtasks} />
-      <ProjectRow
-        projectId={fields.projectId}
-        sectionId={fields.sectionId}
-        onPick={(projectId, sectionId) => change({ projectId, sectionId })}
-      />
-      <LabelsRow
-        selected={fields.labels ?? []}
-        created={parsed.newLabels}
-        onChange={(labels) => change({ labels })}
-      />
-      <PriorityRow value={fields.priority ?? 4} onChange={(priority) => change({ priority })} />
-      <RemindersRow
-        reminders={fields.reminders ?? []}
-        mode={fields.reminderMode ?? "once"}
-        start={start}
-        due={due}
-        onChange={(reminders, reminderMode) => change({ reminders, reminderMode })}
-      />
-      <StartRow start={start} hidden={false} onChange={(next) => change({ start: next })} />
-    </Frame>
+        <StartRow start={start} onChange={(next) => change({ start: next })} />
+        <RepeatRow
+          recurrence={fields.recurrence ?? null}
+          due={due}
+          onChange={(recurrence) => change({ recurrence })}
+        />
+        <RemindersRow
+          reminders={fields.reminders ?? []}
+          mode={fields.reminderMode ?? "once"}
+          start={start}
+          due={due}
+          onChange={(reminders, reminderMode) => change({ reminders, reminderMode })}
+        />
+      </DetailGroup>
+      <DetailGroup title="Organization">
+        <ProjectRow
+          projectId={fields.projectId}
+          sectionId={fields.sectionId}
+          onPick={(projectId, sectionId) => change({ projectId, sectionId })}
+        />
+        <LabelsRow
+          selected={fields.labels ?? []}
+          created={parsed.newLabels}
+          onChange={(labels) => change({ labels })}
+        />
+        <PriorityRow value={fields.priority ?? 4} onChange={(priority) => change({ priority })} />
+      </DetailGroup>
+      <DetailGroup title="Subtasks">
+        <DraftSubtasks subtasks={subtasks} onChange={setSubtasks} onDraft={setSubtaskTitle} />
+      </DetailGroup>
+    </TaskPanel>
   );
 }
 
@@ -322,7 +363,7 @@ function Editor({
 }
 
 /** The description (notes), growing with its text. */
-function NotesRow({
+export function NotesRow({
   notes,
   onChange,
   onBlur,
@@ -347,13 +388,20 @@ function NotesRow({
 }
 
 /** The field that adds a subtask: Enter (the keyboard's Go) adds it and keeps the field. */
-function SubtaskField({ onAdd }: { onAdd: (title: string) => Promise<boolean> | boolean }) {
+function SubtaskField({
+  onAdd,
+  onDraft,
+}: {
+  onAdd: (title: string) => Promise<boolean> | boolean;
+  onDraft?: (title: string) => void;
+}) {
   const [title, setTitle] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (await onAdd(title)) {
       setTitle("");
+      onDraft?.("");
       field.current?.focus();
     }
   };
@@ -367,7 +415,10 @@ function SubtaskField({ onAdd }: { onAdd: (title: string) => Promise<boolean> | 
         className="sheet-input"
         value={title}
         maxLength={500}
-        onChange={(event) => setTitle(event.target.value)}
+        onChange={(event) => {
+          setTitle(event.target.value);
+          onDraft?.(event.target.value);
+        }}
       />
     </form>
   );
@@ -380,9 +431,11 @@ type Subtask = { key: number; title: string };
 function DraftSubtasks({
   subtasks,
   onChange,
+  onDraft,
 }: {
   subtasks: Subtask[];
   onChange: (subtasks: Subtask[]) => void;
+  onDraft: (title: string) => void;
 }) {
   const next = useRef(0);
   return (
@@ -405,6 +458,7 @@ function DraftSubtasks({
         </ul>
       )}
       <SubtaskField
+        onDraft={onDraft}
         onAdd={(title) => {
           if (!title.trim()) return false;
           next.current += 1;
@@ -417,7 +471,7 @@ function DraftSubtasks({
 }
 
 /** An open task's subtasks with their checkboxes (a tap opens one), and the add field. */
-function Subtasks({ task }: { task: Task }) {
+export function Subtasks({ task }: { task: Task }) {
   const { openTask } = useUi();
   const { listed, done, total, add } = useSubtasks(task);
   return (

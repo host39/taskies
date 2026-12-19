@@ -13,6 +13,7 @@ import { WeekView } from "@web/components/Calendar/WeekView";
 import { YearView } from "@web/components/Calendar/YearView";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { useUi } from "@web/components/Shell/ui";
+import { NewTaskSheet } from "@web/components/TaskSheet/TaskSheet";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { isTyping } from "@web/shortcuts";
 import {
@@ -63,12 +64,13 @@ function taken(event: globalThis.KeyboardEvent): boolean {
 /** Week, month and year views of the tasks with a due date, recurring ones on every date. */
 export default function CalendarPage() {
   const { tasks, projects } = useWorkspaceState();
-  const { today, quickAdd } = useUi();
+  const { today } = useUi();
   const wide = useWide();
   const [view, setView] = useState<CalendarView>(loadView);
   const [anchor, setAnchor] = useState(today);
   const [selected, setSelected] = useState(today);
   const [filter, setFilter] = useState<CalendarFilter>(NO_FILTER);
+  const [adding, setAdding] = useState<string | null>(null);
   const pending = useRef(false);
 
   const range = useMemo(() => calendarRange(view, anchor, WEEK_START), [view, anchor]);
@@ -108,8 +110,6 @@ export default function CalendarPage() {
     setAnchor(today);
     setSelected(today);
   }, [today]);
-
-  const add = (date: string) => quickAdd({ date });
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -208,7 +208,7 @@ export default function CalendarPage() {
             anchor={view === "month" ? anchor : null}
             selected={selected}
             onSelect={setSelected}
-            onAdd={add}
+            onAdd={setAdding}
           />
         )}
         {!compact && view === "month" && (
@@ -217,14 +217,15 @@ export default function CalendarPage() {
             tasks={byId}
             today={today}
             anchor={anchor}
-            onAdd={add}
+            onAdd={setAdding}
             onMore={(date) => show("week", date)}
           />
         )}
         {!compact && view === "week" && (
-          <WeekView days={days} tasks={byId} today={today} onAdd={add} />
+          <WeekView days={days} tasks={byId} today={today} onAdd={setAdding} />
         )}
       </div>
+      {adding && <NewTaskSheet defaults={{ date: adding }} onClose={() => setAdding(null)} />}
     </>
   );
 }

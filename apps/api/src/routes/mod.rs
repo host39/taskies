@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod accounts;
 pub mod assetlinks;
+pub mod assistant;
 pub mod attachments;
 pub mod backups;
 pub mod docs;
@@ -38,6 +39,7 @@ pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
     let v1 = sync::router()
         .merge(attachments::router())
         .merge(backups::router())
+        .merge(assistant::router())
         .layer(auth.guard());
     // utoipa fills `info.license` from the workspace `license` in Cargo.toml.
     OpenApiRouter::with_openapi(ApiDoc::openapi())

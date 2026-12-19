@@ -1,6 +1,6 @@
-import { type Attachment, attachmentMaxSize, isPreviewable, type Task } from "@taskies/wasm";
+import { type Attachment, isPreviewable, type Task } from "@taskies/wasm";
 import { AttachmentPreview } from "@web/components/Attachments/AttachmentPreview";
-import { readFiles, type Storage, storage } from "@web/components/Attachments/files";
+import { readFiles, storage } from "@web/components/Attachments/files";
 import { download, formatSize } from "@web/components/Backup/backup";
 import { message, useUi } from "@web/components/Shell/ui";
 import { log } from "@web/logging";
@@ -10,12 +10,6 @@ import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import type { Workspace } from "@web/workspace/workspace";
 import { type ChangeEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { LuDownload, LuFile, LuPaperclip, LuTrash2 } from "react-icons/lu";
-
-const NOTE: Record<Storage, string> = {
-  local: "Files stay on this device.",
-  server: "Files sync with this project's account.",
-  device: "CalDAV has no attachments, so files stay on this device.",
-};
 
 /**
  * The files attached to a task: a list with thumbnails for images, download and delete, and a
@@ -43,7 +37,7 @@ export function AttachmentSection({
 
   return (
     <section aria-labelledby={headingId}>
-      <h3 id={headingId} className="field-label flex items-center gap-2">
+      <h3 id={headingId} className="mb-2 flex items-center gap-2 text-sm font-semibold text-fg">
         Attachments
         {files.length > 0 && <span className="font-normal text-faint">{files.length}</span>}
       </h3>
@@ -64,9 +58,9 @@ export function AttachmentSection({
           Attach Files
         </button>
         <input ref={input} type="file" multiple hidden onChange={picked} />
-        <span className="text-xs text-faint">
-          {NOTE[where]} Drop files on this panel, up to {formatSize(attachmentMaxSize())} each.
-        </span>
+        {where === "device" && (
+          <span className="text-sm text-muted">Files stay on this device.</span>
+        )}
       </div>
     </section>
   );

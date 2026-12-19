@@ -13,21 +13,6 @@ import { Workspace } from "@web/workspace/workspace";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
-/** Local storage in memory. */
-function memory(): Storage {
-  const items = new Map<string, string>();
-  return {
-    getItem: (key) => items.get(key) ?? null,
-    setItem: (key, value) => void items.set(key, value),
-    removeItem: (key) => void items.delete(key),
-    clear: () => items.clear(),
-    key: () => null,
-    get length() {
-      return items.size;
-    },
-  };
-}
-
 let workspace: Workspace;
 
 beforeAll(async () => {
@@ -80,65 +65,44 @@ describe("chat items", () => {
   });
 });
 
-const local = {
-  id: "local",
-  kind: "compatible",
-  name: "Home Ollama",
-  model: "llama3.3",
-  baseUrl: "http://localhost:11434/v1",
-};
-
-async function configured(entries: unknown[], defaultProvider?: string) {
-  const providers = new Providers(new MemoryStore(), memory());
-  await providers.importFile(JSON.stringify({ version: 1, providers: entries, defaultProvider }));
+const configured = async () => {
+  const providers = new Providers(async () =>
+    Response.json({ kind: "compatible", name: "Studio AI", model: "studio" })
+  );
+  await providers.refresh([{ id: "studio", url: "https://tasks.example", token: "session" }]);
   return providers;
-}
+};
 
 describe("screens", () => {
   test("AI settings keep privacy and history controls without provider setup", async () => {
-    const html = render("/settings/assistant", await configured([local]));
+    const html = render("/settings/assistant", await configured());
     expect(html).toContain("AI Helper");
     expect(html).toContain("Hide These Projects from the Helper");
     expect(html).toContain("Private");
     expect(html).toContain("Clear Action Log");
-    for (const control of ["Add Provider", "Test Connection", "Make Default", local.baseUrl]) {
+    for (const control of ["Add Provider", "Test Connection", "Make Default"]) {
       expect(html).not.toContain(control);
     }
   });
 
-  test("hides the helper, its Settings page, and the direct chat when no file is installed", async () => {
-    const providers = new Providers(new MemoryStore(), memory());
+  test("only enables the helper when a signed-in server offers it", async () => {
+    const providers = new Providers();
     expect(render("/inbox", providers)).not.toContain('href="/assistant"');
     const settings = render("/settings", providers);
     expect(settings).not.toContain('href="/settings/assistant"');
-    expect(settings).toContain('href="/settings/device-config"');
+    expect(settings).not.toContain('href="/settings/device-config"');
     expect(render("/assistant", providers)).not.toContain("AI Helper");
     expect(render("/settings/assistant", providers)).not.toContain("Clear Action Log");
 
-    await providers.importFile(JSON.stringify({ version: 1, providers: [local] }));
-    expect(render("/inbox", providers)).toContain('href="/assistant"');
-    expect(render("/settings", providers)).toContain('href="/settings/assistant"');
+    const managed = await configured();
+    expect(render("/inbox", managed)).toContain('href="/assistant"');
+    expect(render("/settings", managed)).toContain('href="/settings/assistant"');
   });
 
-  test("the chat uses the default from the file without a provider switcher or visible key", async () => {
-    const providers = await configured(
-      [
-        local,
-        {
-          id: "hosted",
-          kind: "anthropic",
-          name: "Hosted",
-          model: "model",
-          apiKey: "test-secret",
-        },
-      ],
-      "hosted"
-    );
-    const html = render("/assistant", providers);
-    expect(html).toContain("Message Hosted");
-    expect(html).toContain("are sent to Hosted");
-    expect(html).not.toContain("Home Ollama");
-    expect(html).not.toContain("test-secret");
+  test("the chat displays the server's provider without a provider switcher", async () => {
+    const html = render("/assistant", await configured());
+    expect(html).toContain("Message Studio AI");
+    expect(html).toContain("are sent to Studio AI");
     expect(html).not.toContain("<select");
   });
 });

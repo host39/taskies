@@ -40,6 +40,10 @@ required-features = ["lambda"]
 async-trait = { workspace = true }
 axum = { workspace = true }
 http-body-util = { workspace = true }
+futures-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-rustls = { workspace = true, features = ["http1", "tls12"] }
+hyper-util = { workspace = true, features = ["client-legacy", "http1", "tokio"] }
 lambda_http = { workspace = true, optional = true }
 # The process default TLS provider (`ApiContext::create`), which rsauth's SMTP mailer also takes:
 # aws-lc-rs with the hybrid post-quantum key exchange (X25519MLKEM768) first.
@@ -54,6 +58,7 @@ taskies-domain = { workspace = true }
 taskies-logger = { workspace = true }
 taskies-middleware = { workspace = true }
 taskies-storage = { workspace = true, features = ["s3"] }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
@@ -61,6 +66,7 @@ url = { workspace = true }
 utoipa = { workspace = true }
 utoipa-axum = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
+webpki-roots = { workspace = true }
 
 [dev-dependencies]
 age = { workspace = true }

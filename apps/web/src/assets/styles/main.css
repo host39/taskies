@@ -297,6 +297,20 @@ body {
     opacity: 0.85;
   }
 
+  .task-check[data-repeating="true"] {
+    color: var(--check);
+    border-color: color-mix(in srgb, var(--check) 65%, transparent);
+  }
+
+  .task-check[data-repeating="true"][data-priority="4"] {
+    color: var(--muted);
+  }
+
+  .task-check[data-repeating="true"]:hover {
+    border-color: var(--check);
+    background-color: color-mix(in srgb, var(--check) 18%, transparent);
+  }
+
   .task-check[data-done="true"] {
     background-color: var(--check);
     color: var(--canvas);
@@ -1100,11 +1114,149 @@ body {
 
   /* The task panel slides in at the right edge, full height; it fills the screen on phones. */
   .detail-sheet {
-    @apply mt-0 mr-0 mb-0 ml-auto h-dvh max-h-none w-[min(30rem,100vw)] max-w-none rounded-none border-y-0 border-r-0;
+    @apply mt-0 mr-0 mb-0 ml-auto h-dvh max-h-none w-[min(32rem,100vw)] max-w-none rounded-none border-y-0 border-r-0 bg-canvas;
     padding-top: var(--safe-top);
     padding-bottom: var(--safe-bottom);
     animation: slide 0.2s ease-out both;
   }
+
+  .status-notice {
+    @apply flex items-start gap-3 rounded-xl border border-line bg-raised px-4 py-3 text-sm leading-5 text-muted;
+    overflow-wrap: anywhere;
+  }
+
+  .status-notice-icon {
+    @apply mt-px shrink-0 text-accent-text;
+  }
+
+  .status-notice[data-tone="loading"] .status-notice-icon {
+    @apply motion-safe:animate-spin;
+  }
+
+  .status-notice[data-tone="error"] .status-notice-icon {
+    @apply text-overdue;
+  }
+
+  .task-panel {
+    @apply flex h-full flex-col;
+  }
+
+  .task-panel-bar,
+  .task-panel-footer {
+    @apply flex-none border-line bg-canvas px-5;
+  }
+
+  .task-panel-bar {
+    @apply flex h-16 items-center justify-between gap-3 border-b;
+  }
+
+  .task-panel-bar h2 {
+    @apply text-base font-semibold text-fg;
+  }
+
+  .task-panel-footer {
+    @apply border-t py-3;
+  }
+
+  .task-panel-body {
+    @apply min-h-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto px-5 py-5 text-sm;
+    scrollbar-gutter: stable;
+  }
+
+  .task-panel-group > h3 {
+    @apply mb-2 px-1 text-sm font-semibold text-fg;
+  }
+
+  .task-panel-fields,
+  .task-panel-summary {
+    @apply rounded-xl border border-line bg-raised;
+  }
+
+  .task-panel .sheet-row {
+    @apply min-h-11 items-center text-sm;
+  }
+
+  .task-panel-fields > .sheet-row:first-child,
+  .task-panel-summary > .sheet-row:first-child {
+    @apply rounded-t-[inherit];
+  }
+
+  .task-panel-fields > .sheet-row:last-child,
+  .task-panel-summary > .sheet-row:last-child {
+    @apply rounded-b-[inherit] border-b-0;
+  }
+
+  .task-panel .sheet-icon {
+    @apply h-11 w-11;
+  }
+
+  .task-panel .sheet-icon > svg {
+    @apply size-[17px];
+  }
+
+  .task-panel .sheet-field {
+    @apply min-h-11 py-2;
+  }
+
+  .task-panel-summary .sheet-row {
+    @apply items-start;
+  }
+
+  .task-panel .task-panel-title .sheet-icon {
+    @apply h-14;
+  }
+
+  .task-panel .task-panel-title .sheet-field {
+    @apply py-3;
+  }
+
+  .task-panel .sheet-row:focus-within {
+    @apply bg-hover;
+  }
+
+  .task-panel .sheet-input {
+    @apply w-full text-sm;
+    overflow-wrap: anywhere;
+  }
+
+  .task-panel-title .sheet-input {
+    @apply text-xl;
+  }
+
+  .task-panel-field-label,
+  .task-panel-chevron {
+    display: none;
+  }
+
+  .task-panel .task-panel-field-label {
+    @apply block w-23 shrink-0 pr-1 font-medium text-fg;
+  }
+
+  .task-panel .task-panel-chevron {
+    @apply mr-3 block shrink-0 text-muted;
+  }
+
+  .task-panel .sheet-row:has(.task-panel-field-label) .sheet-field {
+    @apply pr-2;
+    overflow-wrap: anywhere;
+  }
+
+  .task-panel .sheet-chip {
+    @apply max-w-full text-sm;
+  }
+
+  .task-panel-extra {
+    @apply px-3 py-2;
+  }
+
+  .task-panel .time-section {
+    @apply bg-raised;
+  }
+
+  .task-panel .time-section .sheet-field {
+    @apply py-2;
+  }
+
 }
 
 @keyframes tick {

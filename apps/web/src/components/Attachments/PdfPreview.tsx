@@ -1,3 +1,4 @@
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { getDocument, type PDFDocumentProxy, PDFWorker } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { useEffect, useRef, useState } from "react";
 
@@ -58,12 +59,7 @@ export default function PdfPreview({
     };
   }, [bytes, onError]);
 
-  if (!pdf)
-    return (
-      <p className="p-4 text-sm text-muted" role="status">
-        Loading PDF…
-      </p>
-    );
+  if (!pdf) return <StatusNotice tone="loading" title="Loading PDF…" className="m-4" />;
   return (
     <>
       <div className="flex items-center justify-center gap-2 p-2">

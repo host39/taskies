@@ -51,4 +51,4 @@ Short, plain, friendly. Say what happened and what to do next ("Task completed. 
 
 ## Settings
 
-The Settings list has one page per subject. **General** holds what shapes the app every day: the theme and colour, reminders (ring time, notifications, alarms), time tracking, and search history. Then Accounts and Sync with Backup and Restore (where data lives), Task Defaults, the AI Helper when a provider is configured, Device Configuration, and About. A form inside a page (adding an account) is its own step in history, so Back returns to the page, not to the list.
+The Settings list has one page per subject. **General** holds what shapes the app every day: the theme and colour, reminders (ring time, notifications, alarms), time tracking, and search history. Then Accounts and Sync with Backup and Restore (where data lives), Task Defaults, the AI Helper when a provider is configured, and About. A form inside a page (adding an account) is its own step in history, so Back returns to the page, not to the list.
