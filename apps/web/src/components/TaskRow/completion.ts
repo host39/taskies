@@ -1,5 +1,5 @@
 // Ticking a task's checkbox, the same wherever a task shows one. A parent that open subtasks hold
-// back (the domain's `blockers`) gets a softer checkbox, and ticking it explains why and offers
+// back (the domain's `blockers`) gets a stacked checkbox, and ticking it explains why and offers
 // "Complete all", which finishes the subtasks and the parent in one undo step.
 
 import { blockers, type Task } from "@taskies/wasm";
@@ -16,11 +16,10 @@ export function useCompletion(task: Task) {
   const { run, notify } = useUi();
   const open = task.completedAt === null;
   // Only parents can be held back: skip the domain call for every other row.
-  const blocked = useMemo(
-    () =>
-      open && tasks.some((item) => item.parentId === task.id) ? blockers(tasks, task.id).length : 0,
-    [open, tasks, task.id]
-  );
+  const { hasSubtasks, blocked } = useMemo(() => {
+    const hasSubtasks = tasks.some((item) => item.parentId === task.id);
+    return { hasSubtasks, blocked: open && hasSubtasks ? blockers(tasks, task.id).length : 0 };
+  }, [open, tasks, task.id]);
 
   const completeAll = () => run(() => workspace.completeAll(task.id));
 
@@ -39,7 +38,7 @@ export function useCompletion(task: Task) {
     }
   };
 
-  return { blocked, toggle, completeAll };
+  return { blocked, hasSubtasks, toggle, completeAll };
 }
 
 /** "Complete all" for a task menu, while open subtasks hold the task back. */

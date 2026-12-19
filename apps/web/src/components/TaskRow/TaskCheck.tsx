@@ -8,12 +8,10 @@ type TaskCheckProps = {
   /** The tick shows while the completion animation runs. */
   ticking?: boolean;
   recurring?: boolean;
+  hasSubtasks?: boolean;
   /** 1 (red) to 4 (none, grey): tints the ring and its fill. */
   priority?: number;
-  /**
-   * Open subtasks that hold the task back: the box is drawn softer (dashed and faded) and says
-   * why, so it is clear before ticking that the task cannot be completed yet.
-   */
+  /** Open subtasks that hold the task back. */
   blocked?: number;
   onToggle: () => void;
   className?: string;
@@ -25,6 +23,7 @@ export function TaskCheck({
   checked,
   ticking = false,
   recurring = false,
+  hasSubtasks = false,
   priority = 4,
   blocked = 0,
   onToggle,
@@ -36,7 +35,9 @@ export function TaskCheck({
     ? blockedHint(blocked)
     : repeats
       ? "Complete this occurrence and schedule the next"
-      : undefined;
+      : hasSubtasks
+        ? "Has subtasks"
+        : undefined;
 
   return (
     <span
@@ -46,6 +47,7 @@ export function TaskCheck({
       data-priority={toPriority(priority)}
       data-blocked={blockedNow}
       data-repeating={repeats || undefined}
+      data-subtasks={hasSubtasks || undefined}
       title={hint}
     >
       <input
@@ -56,11 +58,9 @@ export function TaskCheck({
         onChange={onToggle}
         className="absolute inset-0 m-0 cursor-pointer appearance-none rounded-[inherit] focus-visible:outline-none"
       />
-      {repeats ? (
-        <LuRefreshCw aria-hidden size={13} strokeWidth={2.3} className="pointer-events-none" />
-      ) : (
-        <LuCheck aria-hidden size={11} strokeWidth={3.5} className="pointer-events-none" />
-      )}
+      <span aria-hidden className="task-check-mark">
+        {repeats ? <LuRefreshCw strokeWidth={1.8} /> : <LuCheck strokeWidth={2.8} />}
+      </span>
     </span>
   );
 }

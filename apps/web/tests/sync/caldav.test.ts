@@ -1,0 +1,553 @@
+import { beforeAll, describe, expect, test } from "@rstest/core";
+import { type Account, createInbox, createProject, createTask, type Task } from "@taskies/wasm";
+import { newSyncState } from "@taskies/wasm/caldav";
+import { loadTestCaldav, loadTestDomain } from "@test/domain";
+import { emptySnapshot, type Snapshot, syncKey } from "@web/store/types";
+import {
+  CaldavAdapter,
+  type CaldavState,
+  CORS_HELP,
+  discover,
+  readState,
+  unsynced,
+} from "@web/sync/caldav";
+import type { Outgoing, RunInput } from "@web/sync/types";
+
+beforeAll(async () => {
+  await loadTestDomain();
+  await loadTestCaldav();
+});
+
+const NOW = Date.UTC(2026, 11, 4, 9, 30);
+
+const VTODO = [
+  "BEGIN:VCALENDAR",
+  "VERSION:2.0",
+  "PRODID:-//Example//EN",
+  "BEGIN:VTODO",
+  "UID:remote-1",
+  "SUMMARY:Call the plumber",
+  "LAST-MODIFIED:20261201T100000Z",
+  "END:VTODO",
+  "END:VCALENDAR",
+  "",
+].join("\r\n");
+
+const PROPS = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/">
+  <d:response>
+    <d:href>/cal/tasks/</d:href>
+    <d:propstat><d:prop>
+      <d:displayname>Chores</d:displayname>
+      <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
+      <c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set>
+      <cs:getctag>c2</cs:getctag>
+      <d:sync-token>t2</d:sync-token>
+    </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+  </d:response>
+</d:multistatus>`;
+
+const REPORT = `<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/cal/tasks/remote-1.ics</d:href>
+    <d:propstat><d:prop><d:getetag>"e1"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+  </d:response>
+  <d:sync-token>t2</d:sync-token>
+</d:multistatus>`;
+
+const MULTIGET = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:response>
+    <d:href>/cal/tasks/remote-1.ics</d:href>
+    <d:propstat><d:prop><d:getetag>"e1"</d:getetag><c:calendar-data>${VTODO}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+  </d:response>
+</d:multistatus>`;
+
+type Call = { method: string; url: string; headers: Headers; body?: string };
+type Route = (call: Call) => Response | undefined;
+
+function davServer(routes: Route[]) {
+  const calls: Call[] = [];
+  const fetcher = async (url: string, init: RequestInit = {}) => {
+    const call = {
+      method: init.method ?? "GET",
+      url,
+      headers: new Headers(init.headers),
+      body: init.body as string | undefined,
+    };
+    calls.push(call);
+    for (const route of routes) {
+      const response = route(call);
+      if (response) return response;
+    }
+    return new Response("not found", { status: 404 });
+  };
+  return { calls, fetcher };
+}
+
+const multistatus = (body: string) => new Response(body, { status: 207 });
+
+function on(method: string, path: string, answer: (call: Call) => Response, match = ""): Route {
+  return (call) =>
+    call.method === method &&
+    new URL(call.url).pathname === path &&
+    (call.body ?? "").includes(match)
+      ? answer(call)
+      : undefined;
+}
+
+const account = (): Account => ({
+  id: "c1",
+  kind: "caldav",
+  name: "Nextcloud",
+  url: "https://dav.example.com/remote.php/dav",
+  username: "sam",
+  state: {
+    calendars: [{ projectId: "work", name: "Chores", state: newSyncState("/cal/tasks/") }],
+  } satisfies CaldavState,
+  order: 0,
+  createdAt: 1,
+  updatedAt: 1,
+});
+
+function snapshot(tasks: Task[] = []): Snapshot {
+  const work = { ...createProject({ name: "Chores", order: 1 }, "work", 1), account: "c1" };
+  return { ...emptySnapshot(), projects: [createInbox("inbox", 1), work], tasks };
+}
+
+function outgoing(task: Task | null, id = task?.id ?? "gone"): Outgoing {
+  return {
+    entry: { id: syncKey("c1", "tasks", id), account: "c1", kind: "tasks", record: id, version: 1 },
+    data: task as Outgoing["data"],
+  };
+}
+
+function input(changes: Outgoing[], tasks: Task[] = []): RunInput {
+  return {
+    account: account(),
+    secret: "app-password",
+    changes,
+    meta: new Map(),
+    snapshot: snapshot(tasks),
+    now: NOW,
+  };
+}
+
+const local = () =>
+  createTask(
+    { projectId: "work", title: "New here", notes: "", due: null, order: 1 },
+    "local-1",
+    NOW
+  );
+
+describe("CalDAV adapter", () => {
+  test("pulls with sync-collection and pushes a new task", async () => {
+    const { calls, fetcher } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      on("REPORT", "/cal/tasks/", () => multistatus(REPORT), "sync-collection"),
+      on("REPORT", "/cal/tasks/", () => multistatus(MULTIGET), "calendar-multiget"),
+      on(
+        "PUT",
+        "/cal/tasks/local-1.ics",
+        () => new Response(null, { status: 201, headers: { etag: '"e2"' } })
+      ),
+    ]);
+    const task = local();
+    const output = await new CaldavAdapter(fetcher).run(input([outgoing(task)], [task]));
+
+    expect(calls[0]?.headers.get("authorization")).toBe(`Basic ${btoa("sam:app-password")}`);
+    expect(calls[0]?.headers.get("depth")).toBe("0");
+    expect(output.remote.tasks?.put?.map((row) => [row.id, row.title, row.projectId])).toEqual([
+      ["remote-1", "Call the plumber", "work"],
+    ]);
+    const put = calls.find((call) => call.method === "PUT");
+    expect(put?.headers.get("if-none-match")).toBe("*");
+    expect(put?.body).toContain("SUMMARY:New here");
+    expect(output.done).toEqual([syncKey("c1", "tasks", "local-1")]);
+    const [calendar] = (output.state as CaldavState).calendars;
+    expect(calendar?.state.syncToken).toBe("t2");
+    expect(Object.keys(calendar?.state.items ?? {}).sort()).toEqual([
+      "/cal/tasks/local-1.ics",
+      "/cal/tasks/remote-1.ics",
+    ]);
+  });
+
+  test("a newer server copy settles a pending change in the pull and is not overwritten", async () => {
+    const newer = VTODO.replace("Call the plumber", "Plumber called").replace(
+      "20261201T100000Z",
+      "20261210T100000Z"
+    );
+    const multiget = MULTIGET.replace(VTODO, newer);
+    const stored = {
+      ...account(),
+      state: {
+        calendars: [
+          {
+            projectId: "work",
+            name: "Chores",
+            state: {
+              ...newSyncState("/cal/tasks/"),
+              items: {
+                "/cal/tasks/remote-1.ics": { etag: '"e0"', taskId: "remote-1", ics: VTODO },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const { calls, fetcher } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      on("REPORT", "/cal/tasks/", () => multistatus(REPORT), "sync-collection"),
+      on("REPORT", "/cal/tasks/", () => multistatus(multiget), "calendar-multiget"),
+      on("PUT", "/cal/tasks/remote-1.ics", () => new Response(null, { status: 204 })),
+    ]);
+    const edited = createTask(
+      { projectId: "work", title: "Mine", notes: "", due: null, order: 0 },
+      "remote-1",
+      NOW
+    );
+    const output = await new CaldavAdapter(fetcher).run({
+      ...input([outgoing(edited)], [edited]),
+      account: stored,
+    });
+    expect(calls.some((call) => call.method === "PUT")).toBe(false);
+    expect(output.remote.tasks?.put?.map((row) => row.title)).toEqual(["Plumber called"]);
+    expect(output.done).toEqual([syncKey("c1", "tasks", "remote-1")]);
+  });
+
+  test("a 412 fetches the server copy and the later change wins", async () => {
+    const stored = {
+      ...account(),
+      state: {
+        calendars: [
+          {
+            projectId: "work",
+            name: "Chores",
+            state: {
+              ...newSyncState("/cal/tasks/"),
+              ctag: "c2",
+              syncToken: "t2",
+              items: {
+                "/cal/tasks/remote-1.ics": { etag: '"e0"', taskId: "remote-1", ics: VTODO },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const newer = VTODO.replace("Call the plumber", "Plumber called").replace(
+      "20261201T100000Z",
+      "20261210T100000Z"
+    );
+    const { fetcher } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      on("PUT", "/cal/tasks/remote-1.ics", () => new Response(null, { status: 412 })),
+      on(
+        "GET",
+        "/cal/tasks/remote-1.ics",
+        () => new Response(newer, { headers: { etag: '"e3"' } })
+      ),
+    ]);
+    const edited = {
+      ...createTask(
+        { projectId: "work", title: "Mine", notes: "", due: null, order: 0 },
+        "remote-1",
+        NOW
+      ),
+    };
+    const output = await new CaldavAdapter(fetcher).run({
+      ...input([outgoing(edited)], [edited]),
+      account: stored,
+    });
+    expect(output.remote.tasks?.put?.map((row) => row.title)).toEqual(["Plumber called"]);
+    expect(output.done).toEqual([syncKey("c1", "tasks", "remote-1")]);
+  });
+
+  test("a project moved out of the account deletes its tasks and drops the calendar", async () => {
+    const stored = {
+      ...account(),
+      state: {
+        calendars: [
+          {
+            projectId: "work",
+            name: "Chores",
+            state: {
+              ...newSyncState("/cal/tasks/"),
+              items: {
+                "/cal/tasks/remote-1.ics": { etag: '"e1"', taskId: "remote-1", ics: VTODO },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const { calls, fetcher } = davServer([
+      on("DELETE", "/cal/tasks/remote-1.ics", () => new Response(null, { status: 204 })),
+    ]);
+    const moved = {
+      ...snapshot(),
+      projects: snapshot().projects.map((p) => ({ ...p, account: undefined })),
+    };
+    const output = await new CaldavAdapter(fetcher).run({
+      ...input([outgoing(null, "remote-1")]),
+      account: stored,
+      snapshot: moved,
+    });
+    expect(calls.map((call) => call.method)).toEqual(["DELETE"]);
+    expect(calls[0]?.headers.get("if-match")).toBe('"e1"');
+    expect((output.state as CaldavState).calendars).toEqual([]);
+  });
+
+  test("discovers task calendars from the principal", async () => {
+    const principal = `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/remote.php/dav/</d:href>
+      <d:propstat><d:prop><d:current-user-principal><d:href>/principals/sam/</d:href></d:current-user-principal></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`;
+    const home = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/principals/sam/</d:href>
+      <d:propstat><d:prop><c:calendar-home-set><d:href>/cal/</d:href></c:calendar-home-set></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`;
+    const { calls, fetcher } = davServer([
+      on("PROPFIND", "/remote.php/dav", () => multistatus(principal)),
+      on("PROPFIND", "/principals/sam/", () => multistatus(home)),
+      on("PROPFIND", "/cal/", () => multistatus(PROPS)),
+    ]);
+    const { home: found, calendars } = await discover(account().url, "sam", "pw", fetcher);
+    expect(found).toBe("/cal/");
+    expect(calendars.map((calendar) => [calendar.href, calendar.name])).toEqual([
+      ["/cal/tasks/", "Chores"],
+    ]);
+    expect(calls.at(-1)?.headers.get("depth")).toBe("1");
+  });
+
+  test("a blocked request explains CORS and links to the docs", async () => {
+    const fetcher = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    const error = await discover(account().url, "sam", "pw", fetcher).catch((caught) => caught);
+    expect(error).toMatchObject({ help: CORS_HELP });
+    expect(String(error.message)).toContain("CORS");
+  });
+
+  test("wrong credentials sign the account out", async () => {
+    const { fetcher } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => new Response("", { status: 401 })),
+    ]);
+    await expect(new CaldavAdapter(fetcher).run(input([]))).rejects.toMatchObject({
+      status: "signedOut",
+    });
+  });
+
+  describe("renaming and recolouring task lists", () => {
+    const fresh = () => ({ ...newSyncState("/cal/tasks/"), syncToken: "t2", ctag: "c2" });
+
+    /** The "work" project as `project` has it, mapped to a calendar last synced as `synced`. */
+    function edited(
+      synced: { name: string; color?: string },
+      project: { name: string; color: string }
+    ) {
+      const work = {
+        ...createProject({ ...project, order: 1 }, "work", 1),
+        account: "c1",
+      };
+      return {
+        ...input([]),
+        account: {
+          ...account(),
+          state: { calendars: [{ projectId: "work", ...synced, state: fresh() }] },
+        },
+        snapshot: { ...emptySnapshot(), projects: [createInbox("inbox", 1), work] },
+      };
+    }
+
+    const check = () => on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS));
+    const applied = `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/cal/tasks/</d:href>
+      <d:propstat><d:prop><d:displayname/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+      </d:response></d:multistatus>`;
+
+    test("a renamed and recoloured project changes its calendar", async () => {
+      const { calls, fetcher } = davServer([
+        on("PROPPATCH", "/cal/tasks/", () => multistatus(applied)),
+        check(),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(
+        edited({ name: "Chores", color: "grey" }, { name: "Home & Garden", color: "blue" })
+      );
+      const patch = calls.find((call) => call.method === "PROPPATCH");
+      expect(patch?.body).toContain("<d:displayname>Home &amp; Garden</d:displayname>");
+      expect(patch?.body).toContain("#4073FFFF");
+      const [calendar] = readState(output.state).calendars;
+      expect([calendar?.name, calendar?.color]).toEqual(["Home & Garden", "blue"]);
+      expect(output.warnings).toEqual([]);
+    });
+
+    test("only what changed is sent, and nothing when nothing did", async () => {
+      const { calls, fetcher } = davServer([
+        on("PROPPATCH", "/cal/tasks/", () => multistatus(applied)),
+        check(),
+      ]);
+      await new CaldavAdapter(fetcher).run(
+        edited({ name: "Chores", color: "grey" }, { name: "Chores", color: "red" })
+      );
+      const patch = calls.find((call) => call.method === "PROPPATCH");
+      expect(patch?.body).not.toContain("displayname");
+      expect(patch?.body).toContain("#DB4035FF");
+
+      const quiet = davServer([check()]);
+      await new CaldavAdapter(quiet.fetcher).run(
+        edited({ name: "Chores", color: "red" }, { name: "Chores", color: "red" })
+      );
+      expect(quiet.calls.some((call) => call.method === "PROPPATCH")).toBe(false);
+    });
+
+    test("a picked calendar keeps its colour; the project's colour becomes the start", async () => {
+      const { calls, fetcher } = davServer([check()]);
+      const output = await new CaldavAdapter(fetcher).run(
+        edited({ name: "Chores" }, { name: "Chores", color: "teal" })
+      );
+      expect(calls.some((call) => call.method === "PROPPATCH")).toBe(false);
+      expect(readState(output.state).calendars[0]?.color).toBe("teal");
+    });
+
+    test("a refused property stays changed on the device and says so once", async () => {
+      const refused = `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/cal/tasks/</d:href>
+        <d:propstat><d:prop><d:displayname/></d:prop><d:status>HTTP/1.1 403 Forbidden</d:status></d:propstat>
+        </d:response></d:multistatus>`;
+      const { fetcher } = davServer([
+        on("PROPPATCH", "/cal/tasks/", () => multistatus(refused)),
+        check(),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(
+        edited({ name: "Chores", color: "grey" }, { name: "Errands", color: "grey" })
+      );
+      expect(output.warnings.join(" ")).toContain(
+        "The server kept the old name or colour of the task list for Errands (displayname)"
+      );
+      expect(readState(output.state).calendars[0]?.name).toBe("Errands");
+    });
+
+    test("a server error keeps the change for the next run", async () => {
+      const { fetcher } = davServer([
+        on("PROPPATCH", "/cal/tasks/", () => new Response("down", { status: 503 })),
+        check(),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(
+        edited({ name: "Chores", color: "grey" }, { name: "Errands", color: "grey" })
+      );
+      expect(output.warnings.join(" ")).toContain("It is tried again at the next sync.");
+      expect(readState(output.state).calendars[0]?.name).toBe("Chores");
+    });
+  });
+
+  describe("making task lists", () => {
+    const EMPTY = `<d:multistatus xmlns:d="DAV:"><d:sync-token>t1</d:sync-token></d:multistatus>`;
+    const NEW_PROPS = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+      <d:response><d:href>/cal/home/</d:href><d:propstat><d:prop>
+        <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
+        <c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set>
+        <d:sync-token>t1</d:sync-token>
+      </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+    </d:multistatus>`;
+
+    /** An account with no calendars, and a project "home" that joined it ("work" is local). */
+    function joined(home?: string): RunInput {
+      const project = {
+        ...createProject({ name: "Home & Garden", color: "blue", order: 2 }, "home", 1),
+        account: "c1",
+      };
+      const task = createTask(
+        { projectId: "home", title: "Rake leaves", notes: "", due: null, order: 0 },
+        "rake",
+        NOW
+      );
+      return {
+        ...input([outgoing(task)], [task]),
+        account: { ...account(), state: home ? { home, calendars: [] } : { calendars: [] } },
+        snapshot: {
+          ...snapshot([task]),
+          projects: [
+            ...snapshot().projects.map((row) => ({ ...row, account: undefined })),
+            project,
+          ],
+        },
+      };
+    }
+
+    const lists = () => [
+      on("PROPFIND", "/cal/home/", () => multistatus(NEW_PROPS)),
+      on("REPORT", "/cal/home/", () => multistatus(EMPTY), "sync-collection"),
+      on(
+        "PUT",
+        "/cal/home/rake.ics",
+        () => new Response(null, { status: 201, headers: { etag: '"r1"' } })
+      ),
+    ];
+
+    test("a project that joins the account gets a calendar and its tasks go up", async () => {
+      const { calls, fetcher } = davServer([
+        on("MKCALENDAR", "/cal/home/", () => new Response(null, { status: 201 })),
+        ...lists(),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(joined("/cal/"));
+
+      const made = calls.find((call) => call.method === "MKCALENDAR");
+      expect(made?.url).toBe("https://dav.example.com/cal/home/");
+      expect(made?.body).toContain("<d:displayname>Home &amp; Garden</d:displayname>");
+      expect(made?.body).toContain('<c:comp name="VTODO"/>');
+      expect(made?.body).toContain("#4073FFFF");
+      expect(calls.find((call) => call.method === "PUT")?.body).toContain("SUMMARY:Rake leaves");
+      const state = output.state as CaldavState;
+      expect(state.home).toBe("/cal/");
+      expect(state.calendars.map((calendar) => [calendar.projectId, calendar.state.href])).toEqual([
+        ["home", "/cal/home/"],
+      ]);
+      expect(output.done).toContain(syncKey("c1", "tasks", "rake"));
+    });
+
+    test("finds the home set first when the account has none stored", async () => {
+      const principal = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/remote.php/dav</d:href>
+        <d:propstat><d:prop><c:calendar-home-set><d:href>/cal/</d:href></c:calendar-home-set></d:prop>
+        <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`;
+      const { calls, fetcher } = davServer([
+        on("PROPFIND", "/remote.php/dav", () => multistatus(principal)),
+        on("MKCALENDAR", "/cal/home/", () => new Response(null, { status: 201 })),
+        ...lists(),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(joined());
+      expect(calls[0]?.method).toBe("PROPFIND");
+      expect((output.state as CaldavState).home).toBe("/cal/");
+    });
+
+    test("an existing task calendar at that href is used again", async () => {
+      const { calls, fetcher } = davServer([
+        on("MKCALENDAR", "/cal/home/", () => new Response(null, { status: 405 })),
+        ...lists(),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(joined("/cal/"));
+      expect(calls.some((call) => call.method === "PUT")).toBe(true);
+      expect(readState(output.state).calendars.map((calendar) => calendar.projectId)).toContain(
+        "home"
+      );
+    });
+
+    test("a refused calendar keeps the project's tasks waiting and says why", async () => {
+      const refused = `<d:error xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><c:calendar-collection-location-ok/></d:error>`;
+      const { calls, fetcher } = davServer([
+        on("MKCALENDAR", "/cal/home/", () => new Response(refused, { status: 403 })),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(joined("/cal/"));
+      expect(calls.some((call) => call.method === "PUT")).toBe(false);
+      expect(output.done).not.toContain(syncKey("c1", "tasks", "rake"));
+      expect(output.warnings.join(" ")).toContain(
+        "Home & Garden could not be made on the server (403, calendar-collection-location-ok)"
+      );
+      expect(readState(output.state).calendars).toEqual([]);
+    });
+
+    test("lists only the task calendars an account does not sync yet", () => {
+      const found = [
+        { href: "https://dav.example.com/cal/tasks/", name: "Chores", readOnly: false },
+        { href: "/cal/errands/", name: "Errands", readOnly: false },
+      ];
+      expect(unsynced(found, account().state).map((calendar) => calendar.name)).toEqual([
+        "Errands",
+      ]);
+    });
+  });
+});

@@ -320,6 +320,7 @@ function Row({
           priority={task.priority}
           recurring={task.recurrence != null}
           blocked={completion.blocked}
+          hasSubtasks={completion.hasSubtasks}
           onToggle={toggle}
           className="mt-[3px] pointer-coarse:mt-px"
         />

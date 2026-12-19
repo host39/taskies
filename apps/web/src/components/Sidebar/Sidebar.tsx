@@ -67,14 +67,16 @@ export function Sidebar() {
   const more = keys.has(MORE);
   const draggedProject = dragging?.type === "project" ? dragging.id : null;
   const { accounts, status } = useSyncState();
+  const owner = useMemo(() => projectAccounts(projects), [projects]);
+  const known = useMemo(() => new Set(accounts.map((account) => account.id)), [accounts]);
+  const hasLocalTasks = tasks.some((task) => {
+    const account = owner.get(task.projectId);
+    return task.projectId !== inbox.id && (!account || !known.has(account));
+  });
   const groups = useMemo(() => {
     const hidden = draggedProject ? new Set(subprojects(projects, draggedProject)) : NONE;
     const collapsed = collapsedIds(keys, "project");
-    if (!accounts.length)
-      return [{ account: null, rows: projectRows(projects, collapsed, hidden) }];
     // Projects grouped by account: local ones first, then each account in its order.
-    const owner = projectAccounts(projects);
-    const known = new Set(accounts.map((account) => account.id));
     const own = (id: string | null) =>
       projects.filter((project) => {
         const account = owner.get(project.id) ?? null;
@@ -87,8 +89,21 @@ export function Sidebar() {
         rows: projectRows(own(account.id), collapsed, hidden),
       })),
     ];
-  }, [projects, keys, draggedProject, accounts]);
-  const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
+  }, [projects, keys, draggedProject, accounts, owner, known]);
+  const sources = groups.map((group) => {
+    const id = group.account ? `account-${group.account.id}` : "local";
+    const collapseKey = `sidebar:source:${id}`;
+    const labelled = group.account !== null || hasLocalTasks;
+    return {
+      ...group,
+      id: `sidebar-source-${id}`,
+      collapseKey,
+      labelled,
+      collapsed: labelled && keys.has(collapseKey),
+    };
+  });
+  const rows = sources.flatMap((group) => group.rows);
+  const visible = sources.flatMap((group) => (group.collapsed ? [] : group.rows));
 
   return (
     <nav
@@ -166,7 +181,7 @@ export function Sidebar() {
         />
         <SortableContext
           id="sidebar-projects"
-          items={rows.map((row) => dragId("project", row.project.id))}
+          items={visible.map((row) => dragId("project", row.project.id))}
           strategy={verticalListSortingStrategy}
         >
           <ul
@@ -174,38 +189,46 @@ export function Sidebar() {
             hidden={keys.has("sidebar:projects")}
             className="space-y-0.5"
           >
-            {groups.map((group) => [
-              accounts.length > 0 &&
-                (group.account ? (
+            {sources.map((source) => (
+              <li key={source.id}>
+                {source.account ? (
                   <AccountHeading
-                    key={`account:${group.account.id}`}
-                    account={group.account}
-                    status={status[group.account.id]}
+                    account={source.account}
+                    status={status[source.account.id]}
+                    collapsed={source.collapsed}
+                    controls={source.id}
+                    onToggle={() => toggleCollapsed(source.collapseKey)}
                   />
-                ) : (
-                  <li
-                    key="account:local"
-                    className="px-2 pt-3 pb-1 text-xs font-semibold text-muted"
+                ) : source.labelled ? (
+                  <button
+                    type="button"
+                    className="source-toggle mt-2 w-full"
+                    aria-expanded={!source.collapsed}
+                    aria-controls={source.id}
+                    onClick={() => toggleCollapsed(source.collapseKey)}
                   >
-                    On this device
-                  </li>
-                )),
-              group.account && group.rows.length === 0 && (
-                <li key={`empty:${group.account.id}`} className="px-2 py-1 text-sm text-faint">
-                  No projects in this account.
-                </li>
-              ),
-              ...group.rows.map((row) => (
-                <ProjectItem
-                  key={row.project.id}
-                  project={row.project}
-                  depth={row.depth}
-                  subprojects={row.children}
-                  collapsed={keys.has(`project:${row.project.id}`)}
-                  count={count.projects.get(row.project.id) ?? 0}
-                />
-              )),
-            ])}
+                    <LuChevronDown aria-hidden size={14} />
+                    Local
+                  </button>
+                ) : null}
+                <ul id={source.id} hidden={source.collapsed} className="space-y-0.5">
+                  {source.account && source.rows.length === 0 && (
+                    <li className="px-2 py-1 text-sm text-faint">No projects in this account.</li>
+                  )}
+                  {!source.collapsed &&
+                    source.rows.map((row) => (
+                      <ProjectItem
+                        key={row.project.id}
+                        project={row.project}
+                        depth={row.depth}
+                        subprojects={row.children}
+                        collapsed={keys.has(`project:${row.project.id}`)}
+                        count={count.projects.get(row.project.id) ?? 0}
+                      />
+                    ))}
+                </ul>
+              </li>
+            ))}
           </ul>
         </SortableContext>
         {adding === "project" && <AddProject onDone={() => setAdding(null)} />}

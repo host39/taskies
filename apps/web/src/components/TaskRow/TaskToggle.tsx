@@ -7,7 +7,7 @@ import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
  * ticking it then offers "Complete all".
  */
 export function TaskToggle({ task, className }: { task: Task; className?: string }) {
-  const { blocked, toggle } = useCompletion(task);
+  const { blocked, hasSubtasks, toggle } = useCompletion(task);
   return (
     <TaskCheck
       title={task.title}
@@ -15,6 +15,7 @@ export function TaskToggle({ task, className }: { task: Task; className?: string
       priority={task.priority}
       recurring={task.recurrence != null}
       blocked={blocked}
+      hasSubtasks={hasSubtasks}
       onToggle={() => void toggle()}
       className={className}
     />

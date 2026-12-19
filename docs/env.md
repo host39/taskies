@@ -276,7 +276,6 @@ Locally, `docker compose` (`make dev`) runs [Mailpit](https://mailpit.axllent.or
 | --- | --- | --- | --- |
 | `PUBLIC_API_URL` | No | `http://localhost:3000` | Base URL for API requests from the browser (inlined at build time) |
 
-
 ### AI Helper
 
 Set `ASSISTANT_CONFIG_FILE` to the path of the private JSON file supplied by the Taskies server administrator. See [AI Helper](./assistant.md#server-configuration) for the file format. Leave it unset to keep the helper disabled.

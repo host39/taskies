@@ -27,5 +27,5 @@ assert {
 docs {
   **Endpoint:** `POST /api/auth/opaque/register/start`
 
-  **This test verifies:** an OPAQUE sign-up starts with a registration request (a blinded group element, here the ristretto255 base point) and answers the server's registration response and a one-time token. Bruno cannot run an OPAQUE client, so `scripts/test-bruno.sh` registers the test account and signs it in beforehand with rsauth's Rust client (`cargo run -p taskies-api --example opaque-session`) and passes `username` and `token` in.
+  **This test verifies:** an OPAQUE sign-up starts with a registration request (a blinded group element, here the ristretto255 base point) and answers the server's registration response and a one-time token. Bruno cannot run an OPAQUE client, so `apps/api/tests/support/test-bruno.sh` registers the test account and signs it in beforehand with rsauth's Rust client (`cargo run -p taskies-api --example opaque-session`) and passes `username` and `token` in.
 }

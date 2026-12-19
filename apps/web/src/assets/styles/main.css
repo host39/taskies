@@ -255,72 +255,69 @@ body {
     @apply inline-flex min-w-6 items-center justify-center rounded border border-line bg-hover px-1.5 py-0.5 font-mono text-xs text-fg;
   }
 
-  /* A task's checkbox, a rounded square like the logo's bullet, tinted by priority: it fills
-     briefly when it is ticked. */
+  /* The completion mark is separate from the hit area and its focus ring. */
   .task-check {
     --check: var(--faint);
-    @apply relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border-[1.5px] text-transparent transition-colors;
-    border-color: var(--check);
+    @apply relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-[5px];
   }
 
   .task-check[data-priority="1"] {
     --check: var(--p1);
-    border-width: 2px;
-    background-color: color-mix(in srgb, var(--p1) 12%, transparent);
   }
 
   .task-check[data-priority="2"] {
     --check: var(--p2);
-    border-width: 2px;
-    background-color: color-mix(in srgb, var(--p2) 12%, transparent);
   }
 
   .task-check[data-priority="3"] {
     --check: var(--p3);
-    border-width: 2px;
-    background-color: color-mix(in srgb, var(--p3) 12%, transparent);
   }
 
-  .task-check:hover {
+  .task-check-mark {
+    @apply pointer-events-none relative flex size-full items-center justify-center rounded-[inherit];
     color: var(--check);
   }
 
-  /* A parent that open subtasks hold back: dashed and faded, so it reads as "not yet". */
-  .task-check[data-blocked="true"] {
-    border-style: dashed;
-    background-color: transparent;
-    opacity: 0.6;
+  .task-check:not([data-repeating="true"]) .task-check-mark {
+    border: 1.5px solid currentColor;
   }
 
-  .task-check[data-blocked="true"]:hover {
-    color: transparent;
-    opacity: 0.85;
+  .task-check-mark > svg {
+    @apply size-3;
   }
 
-  .task-check[data-repeating="true"] {
-    color: var(--check);
-    border-color: color-mix(in srgb, var(--check) 65%, transparent);
+  .task-check:not([data-repeating="true"], [data-done="true"], [data-ticking="true"]) svg {
+    @apply opacity-0;
   }
 
-  .task-check[data-repeating="true"][data-priority="4"] {
-    color: var(--muted);
+  .task-check[data-repeating="true"] .task-check-mark > svg {
+    @apply size-full;
   }
 
-  .task-check[data-repeating="true"]:hover {
+  .task-check[data-subtasks="true"]:not([data-done="true"], [data-ticking="true"]) .task-check-mark {
+    @apply size-[calc(100%-3px)] -translate-x-[1.5px] -translate-y-[1.5px];
+  }
+
+  .task-check[data-subtasks="true"]:not([data-done="true"], [data-ticking="true"])::after {
+    @apply pointer-events-none absolute right-0 bottom-0 size-[calc(100%-6px)] rounded-br-[5px];
+    border-right: 1.5px solid var(--check);
+    border-bottom: 1.5px solid var(--check);
+    content: "";
+  }
+
+  .task-check:has(input):hover .task-check-mark {
+    color: var(--fg);
+  }
+
+  .task-check[data-done="true"] .task-check-mark,
+  .task-check[data-ticking="true"] .task-check-mark {
     border-color: var(--check);
-    background-color: color-mix(in srgb, var(--check) 18%, transparent);
-  }
-
-  .task-check[data-done="true"] {
     background-color: var(--check);
     color: var(--canvas);
   }
 
-  .task-check[data-ticking="true"] {
+  .task-check[data-ticking="true"] .task-check-mark {
     animation: tick 0.3s ease-out both;
-    border-color: var(--accent);
-    background-color: var(--accent);
-    color: var(--accent-fg);
   }
 
   /* Task rows: chips and touch sizes */
@@ -341,10 +338,6 @@ body {
   @media (pointer: coarse) {
     .task-row .task-check {
       @apply size-[22px] rounded-[7px];
-    }
-
-    .task-row .task-check svg {
-      @apply size-[13px];
     }
 
     /* The checkbox keeps a 44px touch target around its 22px box. */
@@ -515,10 +508,6 @@ body {
     /* A board card's checkbox matches a list row's: a 22px box in a 44px target. */
     .board-card .task-check {
       @apply size-[22px] rounded-[7px];
-    }
-
-    .board-card .task-check svg {
-      @apply size-[13px];
     }
 
     .board-card .task-check input {
@@ -1100,7 +1089,13 @@ body {
 
   /* One cell of a time report's per-day bar. */
   .time-bar {
-    @apply h-1.5 rounded-full bg-accent max-md:mx-auto max-md:max-w-7;
+    @apply w-[72%] max-w-8 rounded-t-[5px] bg-accent;
+  }
+
+  .time-plot::before {
+    @apply pointer-events-none absolute inset-x-0 top-0 h-24;
+    background: repeating-linear-gradient(to top, var(--line) 0 1px, transparent 1px 50%);
+    content: "";
   }
 
   .attachment-thumb {
@@ -1135,6 +1130,18 @@ body {
 
   .status-notice[data-tone="error"] .status-notice-icon {
     @apply text-overdue;
+  }
+
+  .source-toggle {
+    @apply flex min-h-8 items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold text-muted transition-colors hover:bg-hover hover:text-fg pointer-coarse:min-h-11;
+  }
+
+  .source-toggle svg {
+    @apply shrink-0 transition-transform;
+  }
+
+  .source-toggle[aria-expanded="false"] svg {
+    @apply -rotate-90;
   }
 
   .task-panel {

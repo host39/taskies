@@ -35,6 +35,8 @@ import {
   LuSquare,
 } from "react-icons/lu";
 
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" });
+
 /** Time reports (#17): a day, week or month, by task, project or label, with a CSV download. */
 export default function TimePage() {
   const { tasks, projects, labels, timeEntries } = useWorkspaceState();
@@ -134,7 +136,7 @@ export default function TimePage() {
             </div>
           </fieldset>
           <fieldset className="flex-1">
-            <legend className="field-label">Group by</legend>
+            <legend className="field-label">Group By</legend>
             <div className="flex rounded-lg bg-hover p-0.5">
               {GROUPS.map((item) => (
                 <button
@@ -153,24 +155,28 @@ export default function TimePage() {
       </div>
 
       <section
-        aria-label="Time logged"
+        aria-label="Time Logged"
         className="mb-5 rounded-xl border border-line bg-raised p-4"
       >
-        <p className="text-sm text-muted">Time logged</p>
+        <p className="text-sm text-muted">Time Logged</p>
         <p className="mt-0.5 text-2xl font-semibold tabular-nums text-fg">
           {spentLabel(summary.total)}
         </p>
 
         {summary.days.length > 1 && summary.total > 0 && (
-          <ol aria-label="Time per day" className="mt-3 flex items-end gap-1">
+          <ol aria-label="Time per Day" className="time-plot relative mt-4 flex items-end">
             {summary.days.map((time, index) => {
               const date = addDays(range.from, index);
               return (
-                <li key={date} className="flex min-w-0 flex-1 flex-col items-center gap-1">
-                  <span className="flex h-16 w-full items-end">
+                <li
+                  key={date}
+                  className="relative flex min-w-0 flex-1 flex-col items-center gap-2"
+                  title={`${shortDate(date, today)}: ${spentLabel(time)}`}
+                >
+                  <span className="flex h-24 w-full items-end justify-center">
                     <span
-                      className="time-bar w-full"
-                      style={{ height: `${Math.max(time > 0 ? 6 : 0, (time / max) * 100)}%` }}
+                      className="time-bar"
+                      style={{ height: `${Math.max(time > 0 ? 4 : 0, (time / max) * 100)}%` }}
                     />
                   </span>
                   <span className="sr-only">
@@ -178,7 +184,7 @@ export default function TimePage() {
                   </span>
                   {summary.days.length <= 7 && (
                     <span aria-hidden className="text-xs text-muted">
-                      {shortDate(date, today).slice(0, 3)}
+                      {weekday.format(new Date(`${date}T12:00:00Z`))}
                     </span>
                   )}
                 </li>

@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@contracts/*": ["../../packages/contracts/ts/*"],
+      "@test/*": ["./tests/support/*"],
+      "@web/*": ["./src/*"]
+    }
+  },
+  "include": ["src/**/*.d.ts", "tests"]
+}

@@ -133,15 +133,15 @@ test-db:
 	$(WITH_API_ENV) cargo test --workspace -- --ignored --skip write_fixture
 
 test-bruno:
-	bash scripts/test-bruno.sh
+	bash apps/api/tests/support/test-bruno.sh
 
 test-caldav: wasm
 	@test -n "$$CALDAV_TEST_URL" -a -n "$$CALDAV_TEST_USER" -a -n "$$CALDAV_TEST_PASSWORD" || { echo "Set CALDAV_TEST_URL, CALDAV_TEST_USER and CALDAV_TEST_PASSWORD (see docs/sync.md, Testing Against a Server)"; exit 1; }
-	pnpm --filter @taskies/web exec rstest run src/sync/caldav.live.test.ts
+	pnpm --filter @taskies/web exec rstest run tests/sync/caldav.live.test.ts
 
 test-etesync: wasm
 	@test -n "$$ETESYNC_TEST_URL" || { echo "Set ETESYNC_TEST_URL to an Etebase server with open signup, such as docker run -p 3735:3735 etesync/test-server (see docs/sync.md, EteSync)"; exit 1; }
-	pnpm --filter @taskies/web exec rstest run src/sync/etesync.live.test.ts
+	pnpm --filter @taskies/web exec rstest run tests/sync/etesync.live.test.ts
 
 lint:
 	cargo fmt --all --check

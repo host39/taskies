@@ -14,7 +14,7 @@ export function QuickAddDialog({ defaults, onClose }: QuickAddDialogProps) {
     <Dialog
       open={defaults !== null}
       onClose={onClose}
-      label="Quick add"
+      label="Quick Add"
       className="quick-add-dialog w-[min(36rem,calc(100%-2rem))]"
     >
       {defaults && <QuickAddInput defaults={defaults} onSaved={onClose} />}

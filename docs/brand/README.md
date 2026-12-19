@@ -109,7 +109,7 @@ The light neutrals are slightly warm and the dark ones plain greys, so the rose 
 
 ### Contrast
 
-Every token meets WCAG 2.2 AA on every surface (canvas, sidebar, card, raised, hover) in both themes and with every accent: body text 7:1 or more, muted, faint, due-date and accent text 4.5:1 or more, labels on an accent fill 4.5:1 or more, and the focus ring and priority rings 3:1 or more. `apps/web/src/contrast.test.ts` checks each pair, so a colour change that breaks one fails the tests. Toast actions ("Undo") use the toast's own colour, underlined, because no accent reaches 4.5:1 on both toast backgrounds.
+Every token meets WCAG 2.2 AA on every surface (canvas, sidebar, card, raised, hover) in both themes and with every accent: body text 7:1 or more, muted, faint, due-date and accent text 4.5:1 or more, labels on an accent fill 4.5:1 or more, and the focus ring and priority rings 3:1 or more. `apps/web/tests/contrast.test.ts` checks each pair, so a colour change that breaks one fails the tests. Toast actions ("Undo") use the toast's own colour, underlined, because no accent reaches 4.5:1 on both toast backgrounds.
 
 ## Typography
 

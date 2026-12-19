@@ -203,4 +203,5 @@ fn disposition(name: &str) -> HeaderValue {
 }
 
 #[cfg(test)]
+#[path = "../../tests/routes/attachments.rs"]
 mod tests;

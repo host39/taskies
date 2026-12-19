@@ -46,7 +46,7 @@ export function TaskDetail({ taskId, onClose, onAsk }: TaskDetailProps) {
     onClose();
   };
   return (
-    <Dialog open={task !== undefined} onClose={close} label="Task details" className="detail-sheet">
+    <Dialog open={task !== undefined} onClose={close} label="Task Details" className="detail-sheet">
       {task && <Editor key={task.id} task={task} onClose={close} onAsk={onAsk} />}
     </Dialog>
   );
@@ -65,7 +65,7 @@ function Editor({ task, onClose, onAsk }: Omit<TaskDetailProps, "taskId"> & { ta
 
   return (
     <TaskPanel
-      title="Task details"
+      title="Task Details"
       onClose={onClose}
       className="file-drop"
       {...drop.props}
