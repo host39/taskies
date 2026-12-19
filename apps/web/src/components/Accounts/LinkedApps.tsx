@@ -75,6 +75,12 @@ export function LinkedApps({ account, signedIn }: { account: Account; signedIn: 
           <Milestones key={id} id={id} links={links} />
         </>
       )}
+      {blocked && links.milestonesView(id) && (
+        <PrefButton
+          title="Forget Milestones on This Device"
+          onClick={() => void run(() => links.forgetMilestones(id))}
+        />
+      )}
       {link && (
         <Disconnect
           localOnly={!!blocked || again || link.status === "paused"}
@@ -196,11 +202,22 @@ function Disconnect({
 
 function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
   const [preview, setPreview] = useState<MilestonesPreview>();
+  const [localId, setLocalId] = useState("");
+  const [remoteId, setRemoteId] = useState("");
+  const { projects, tasks } = useWorkspaceState();
+  const accountByProject = projectAccounts(projects);
+  const paired = links.milestonesView(id);
+  if (paired) return <MilestonesConnection id={id} links={links} pairing={paired} />;
+  const available = tasks.filter((task) => accountByProject.get(task.projectId) === id);
+  const owner = preview?.owner;
+  const server = preview?.server;
   return (
     <>
       <Pair
         app="Milestones"
         onPair={async (server, user, password) => {
+          setLocalId("");
+          setRemoteId("");
           setPreview(undefined);
           setPreview(await links.previewMilestones(id, server, user, password));
         }}
@@ -215,11 +232,141 @@ function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
           }
         />
       )}
+      {preview && available.length > 0 && preview.selectable.length > 0 && (
+        <PrefBlock>
+          <MilestonesTaskChoice
+            label="Taskies Task"
+            options={available}
+            value={localId}
+            select={setLocalId}
+          />
+          <MilestonesTaskChoice
+            label="Milestones Task"
+            options={preview.selectable}
+            value={remoteId}
+            select={setRemoteId}
+          />
+        </PrefBlock>
+      )}
+      {owner && server && localId && remoteId && (
+        <Pair
+          key={JSON.stringify([server, localId, remoteId])}
+          app="Milestones"
+          mode="link"
+          server={server}
+          onPair={(address, user, password) =>
+            links.pairMilestones(id, address, user, password, { localId, remoteId, owner })
+          }
+        />
+      )}
     </>
   );
 }
 
-function pairCopy(app: "Habits" | "Milestones", savedServer: boolean) {
+function MilestonesTaskChoice({
+  label,
+  options,
+  value,
+  select,
+}: {
+  label: string;
+  options: { id: string; title: string }[];
+  value: string;
+  select: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <Field id={id} label={label}>
+      <select
+        id={id}
+        className="text-field"
+        value={value}
+        onChange={(event) => select(event.target.value)}
+      >
+        <option value="">Choose a Task</option>
+        {options.map((task) => (
+          <option key={task.id} value={task.id}>
+            {task.title}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+function MilestonesConnection({
+  id,
+  links,
+  pairing,
+}: {
+  id: string;
+  links: Sync["links"];
+  pairing: NonNullable<ReturnType<Sync["links"]["milestonesView"]>>;
+}) {
+  const { run } = useUi();
+  const [busy, setBusy] = useState(false);
+  const perform = async (action: () => Promise<void>) => {
+    setBusy(true);
+    await run(action);
+    setBusy(false);
+  };
+  return (
+    <>
+      <PrefItem
+        title={pairing.detail?.title ?? "Milestones Task Link"}
+        summary={
+          <>
+            <span className="block break-all">{pairing.server}</span>
+            {pairing.detail?.notes && (
+              <span className="block whitespace-pre-wrap">{pairing.detail.notes}</span>
+            )}
+          </>
+        }
+      />
+      <PrefButton
+        title={pairing.pending ? "Recover Milestones Link" : "Refresh Task Details"}
+        disabled={busy}
+        onClick={() => void perform(() => links.refreshMilestones(id))}
+      />
+      <Pair
+        app="Milestones"
+        mode="renew"
+        server={pairing.server}
+        onPair={(server, user, password) => links.pairMilestones(id, server, user, password)}
+      />
+      <PrefButton
+        title="Disconnect Milestones"
+        summary="Remove the link in both apps."
+        disabled={busy}
+        onClick={() => void perform(() => links.refreshMilestones(id, true))}
+      />
+      <PrefButton
+        title="Forget Milestones on This Device"
+        summary="Remove the local connection. The Milestones reference may remain."
+        disabled={busy}
+        onClick={() => void perform(() => links.forgetMilestones(id))}
+      />
+    </>
+  );
+}
+
+type PairMode = "preview" | "link" | "renew";
+function pairCopy(app: "Habits" | "Milestones", savedServer: boolean, mode: PairMode) {
+  if (app === "Milestones" && mode !== "preview") {
+    return mode === "link"
+      ? {
+          title: "Link Selected Tasks",
+          summary: "Sign in to confirm the Milestones task link.",
+          detail: "",
+          submit: "Link Tasks",
+        }
+      : {
+          title: "Sign In to Milestones",
+          summary: "Renew the linked device session.",
+          detail: "",
+          submit: "Sign In",
+        };
+  }
   if (app === "Milestones") {
     return {
       title: "Preview Milestones",
@@ -240,10 +387,12 @@ function pairCopy(app: "Habits" | "Milestones", savedServer: boolean) {
 
 function Pair({
   app = "Habits",
+  mode = "preview",
   server,
   onPair,
 }: {
   app?: "Habits" | "Milestones";
+  mode?: PairMode;
   server?: string;
   onPair: (server: string, user: string, password: string) => Promise<void>;
 }) {
@@ -251,7 +400,7 @@ function Pair({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string } | null>(null);
   const id = useId();
-  const copy = pairCopy(app, Boolean(server));
+  const copy = pairCopy(app, Boolean(server), mode);
   if (!open)
     return (
       <PrefButton

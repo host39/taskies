@@ -351,6 +351,9 @@ test("Milestones preview drains marked pages and leaves workspace and credential
     projects: 1,
     tasks: 1,
     labels: 0,
+    selectable: [],
+    owner: server.user,
+    server: MILESTONES,
   });
   expect(calls.filter((url) => url.startsWith(MILESTONES))).toEqual(
     [apiRoutes.me, apiRoutes.sync, apiRoutes.sync, apiRoutes.me, apiRoutes.logout].map(
@@ -378,4 +381,94 @@ test("a known encrypted Taskies account cannot start a Milestones preview", asyn
   );
   expect(calls.some((url) => url.startsWith(MILESTONES))).toBe(false);
   sync.stop();
+});
+
+test("a lost Milestones response recovers the exact reciprocal link once after restart", async () => {
+  const { id, open, server, sync, task, workspace } = await linked();
+  const remoteId = "01934567-89ab-7cde-8fab-123456789abc";
+  const original = {
+    id: remoteId,
+    title: "Milestones task",
+    notes: "Read-only notes",
+    links: [{ app: "habits", server: HABITS, id: "walk" }],
+  };
+  let remote = original;
+  let sequence = 1;
+  let pushes = 0;
+  rstest.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url === TASKIES + apiRoutes.me)
+      return Response.json({ data: { id: server.owner, pending: false } });
+    if (url === MILESTONES + apiRoutes.me)
+      return Response.json({ data: { id: server.user, pending: false } });
+    if (url === `${MILESTONES}/api/v1/links/taskies`)
+      return Response.json({
+        app: "milestones",
+        enabled: true,
+        mode: "pull",
+        referenceWrites: true,
+      });
+    if (url === MILESTONES + apiRoutes.logout) return new Response(null, { status: 204 });
+    if (url !== MILESTONES + apiRoutes.sync) throw new Error("Unexpected request");
+    expect(new Headers(init.headers).get("X-Taskies-Link")).toBe("1");
+    expect(JSON.parse(String(init.body)).taskId).toBe(remoteId);
+    const { push = [] } = syncRequestSchema.parse(JSON.parse(String(init.body)));
+    if (push.length) {
+      expect(push).toHaveLength(1);
+      const [change] = push;
+      expect(change).toMatchObject({ id: remoteId, kind: "tasks", base: sequence });
+      expect(change.data).toMatchObject({ title: original.title, notes: original.notes });
+      remote = change.data as typeof original;
+      pushes++;
+      sequence++;
+      // The peer committed but the first response never reached the device.
+      if (pushes === 1) throw new Error("Network lost after commit");
+      return Response.json({
+        cursor: sequence,
+        more: false,
+        pull: [],
+        rejected: [],
+        accepted: [{ id: remoteId, kind: "tasks", seq: sequence }],
+      });
+    }
+    return Response.json({
+      cursor: sequence,
+      more: false,
+      accepted: [],
+      rejected: [],
+      pull: [{ id: remoteId, kind: "tasks", seq: sequence, updatedAt: now(), data: remote }],
+    });
+  });
+
+  await expect(
+    sync.links.pairMilestones(id, MILESTONES, "sam", "password", {
+      localId: task.id,
+      remoteId,
+      owner: server.user,
+    })
+  ).rejects.toThrow();
+  expect(workspace.task(task.id)?.links).toEqual(task.links);
+  expect(sync.links.milestonesView(id)?.pending).toBe("add");
+  sync.stop();
+
+  const resumed = await open();
+  await resumed.sync.links.refreshMilestones(id);
+  expect(pushes).toBe(1);
+  expect(resumed.sync.links.milestonesView(id)).toMatchObject({
+    detail: { title: original.title, notes: original.notes },
+  });
+  expect(resumed.workspace.task(task.id)).toMatchObject({
+    title: task.title,
+    notes: task.notes,
+    links: [...(task.links ?? []), { app: "milestones", server: MILESTONES, id: remoteId }],
+  });
+  expect(resumed.workspace.snapshot().tasks).toHaveLength(1);
+
+  await resumed.sync.links.refreshMilestones(id, true);
+  expect(pushes).toBe(2);
+  expect(remote).toEqual(original);
+  expect(resumed.workspace.task(task.id)?.links).toEqual(task.links);
+  expect(
+    (await resumed.workspace.deviceSecrets()).some((entry) => entry.id.includes("milestones"))
+  ).toBe(false);
+  resumed.sync.stop();
 });
