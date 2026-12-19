@@ -119,7 +119,7 @@ describe("screens", () => {
   test("the chat displays the server's provider without a provider switcher", async () => {
     const html = render("/assistant", await configured(), true);
     expect(html).toContain("Message Studio AI");
-    expect(html).toContain("are sent to Studio AI");
+    expect(html).not.toContain("Your messages and relevant task data");
     expect(html).not.toContain("<select");
   });
 });
