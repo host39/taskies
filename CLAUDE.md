@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+Before starting a substantial task, check the current [DotMCP development working agreement](https://github.com/atb00ker/dotmcp/blob/main/development/CLAUDE.md) and its linked rules and skills on the default branch. Follow the guidance relevant to the task alongside the user’s latest instructions and this repository’s instructions. If DotMCP is unavailable, use the owner’s reviewed brief and local guidance, and report the access limitation.
+
 Start with the [DotMCP development working agreement](https://github.com/atb00ker/dotmcp/blob/main/development/CLAUDE.md) and follow the linked guidance for the current task. If access is unavailable, use the owner's reviewed brief and the local instructions below. For project-specific security checks, use the [Taskies security review](.claude/skills/taskies-security-review/SKILL.md).
 
 Taskies: a self-hosted todo list application for the web, desktop and mobile. Rust (axum) API + Rsbuild/React web on clean/DDD layering, started from the RustInit template. Task rules live once in `packages/domain` (pure Rust) and reach the web app as WebAssembly; desktop and mobile are Tauri 2 shells around the web app ([ADR 005](./docs/adr/005-cross-platform-stack.md)). The roadmap is the [GitHub issues](https://github.com/host39/taskies/issues).
