@@ -30,7 +30,7 @@ A plain WebDAV folder (one JSON file per record) is not offered. CalDAV already 
 | Field | Meaning |
 | --- | --- |
 | `id` | Random id, made on the device |
-| `kind` | `taskies` (Taskies API), `caldav` or `etesync`; more kinds later (DecSync) |
+| `kind` | `taskies` (Taskies API), `caldav` or `etesync` |
 | `name` | What the sidebar shows, for example "Work Nextcloud"; renamed from Settings, Accounts or the menu of the account's sidebar heading, without changing anything on the server |
 | `url` | Server base URL (`https://tasks.example.com` for Taskies, the CalDAV principal or home set URL for CalDAV, the Etebase server for EteSync) |
 | `username` | CalDAV or EteSync user name; empty for Taskies |
@@ -290,4 +290,4 @@ ETESYNC_TEST_URL=http://localhost:3735 make test-etesync
 
 ## Not Yet
 
-DecSync and DAVx⁵ are later steps. For EteSync: sections, attachments and time entries (no form in a `VTODO`), and list colours read from the server. For CalDAV: renaming or recolouring a calendar in another client does not change its project, and deleting a project leaves its emptied calendar on the server. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.
+Direct integration with Android task lists from DAVx⁵ remains planned. For EteSync: sections, attachments and time entries (no form in a `VTODO`), and list colours read from the server. For CalDAV: renaming or recolouring a calendar in another client does not change its project, and deleting a project leaves its emptied calendar on the server. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.
