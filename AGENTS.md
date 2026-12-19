@@ -9,3 +9,7 @@ Put tests, test-only helpers, fixtures, and test-server setup under the relevant
 ## Interface copy
 
 Use Title Case for application page and dialog titles, field and navigation labels, and actions. Use sentence case for explanatory prose and error details.
+
+## Dependency Updates
+
+Wait at least seven days from upstream publication before merging routine dependency updates. For grouped updates, check the newest version in the diff. Expedite a minimal fix for a verified Critical CVE affecting Taskies and record its advisory and verification. Follow the [DotMCP dependency review skill](https://github.com/atb00ker/dotmcp/blob/main/development/skills/dependency-updates/SKILL.md).

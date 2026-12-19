@@ -9,8 +9,8 @@ packages:
 catalog:
   "@biomejs/biome": 2.5.14
   "@rstest/core": 0.12.6
-  "@tsconfig/node22": ^22.0.7
-  "@types/node": ^26.6.11
+  "@tsconfig/node22": ^22.0.8
+  "@types/node": ^26.6.12
   markdownlint-cli: 0.50.1
   typescript: ~7.0.2
 
@@ -18,6 +18,5 @@ catalog:
 ignoredBuiltDependencies:
   - protobufjs
 
-# New versions wait three days before pnpm resolves them, like Dependabot's cooldown, so a
-# compromised release is likely pulled before it reaches the lock file.
-minimumReleaseAge: 4320
+# Wait seven days before resolving newly published versions.
+minimumReleaseAge: 10080
