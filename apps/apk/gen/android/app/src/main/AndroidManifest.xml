@@ -83,6 +83,28 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/quick_add_widget" />
         </receiver>
+        <!-- Quick capture (docs/widgets.md): one field over the current screen, opened by the
+             quick add widget and the Quick Settings tile. -->
+        <activity
+            android:name=".CaptureActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:label="@string/capture_name"
+            android:theme="@style/Theme.taskies_capture"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+        <service
+            android:name=".CaptureTile"
+            android:exported="true"
+            android:icon="@drawable/capture_tile"
+            android:label="@string/capture_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <activity
             android:name=".TaskListConfigActivity"
             android:excludeFromRecents="true"

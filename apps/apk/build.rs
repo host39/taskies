@@ -4,7 +4,14 @@ fn main() {
     // command permissions are generated here; `capabilities/mobile.json` grants `widgets:default`,
     // `alarms:default`, and `credentials:default`.
     let widgets = tauri_build::InlinedPlugin::new()
-        .commands(&["publish", "pending", "launch"])
+        .commands(&[
+            "publish",
+            "pending",
+            "captured",
+            "launch",
+            "register_listener",
+            "remove_listener",
+        ])
         .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
     let alarms = tauri_build::InlinedPlugin::new()
         .commands(&[

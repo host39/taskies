@@ -1,6 +1,8 @@
 package app.taskies
 
 import android.app.Activity
+import android.webkit.WebView
+import app.tauri.plugin.JSObject
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -14,11 +16,16 @@ class PublishArgs {
 
 /**
  * The `widgets` plugin (src/widgets.rs registers it, docs/widgets.md): the web app publishes
- * its lists for the home screen widgets, takes the tasks ticked on them, and learns which route
- * a widget opened the app at.
+ * its lists for the home screen widgets, takes the tasks ticked on them and the text typed in
+ * quick capture, and learns which route a widget opened the app at.
  */
 @TauriPlugin
 class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
+  override fun load(webView: WebView) {
+    super.load(webView)
+    WidgetData.listener = { trigger("captured", JSObject()) }
+  }
+
   @Command
   fun publish(invoke: Invoke) {
     try {
@@ -35,6 +42,11 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
   fun pending(invoke: Invoke) {
     val ids = WidgetData.takePending(activity)
     invoke.resolveObject(mapOf("ids" to ids))
+  }
+
+  @Command
+  fun captured(invoke: Invoke) {
+    invoke.resolveObject(mapOf("items" to WidgetData.takeCaptured(activity)))
   }
 
   @Command

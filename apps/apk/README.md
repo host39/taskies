@@ -27,4 +27,4 @@ A phone does not keep the app running, so the app hands the system the reminders
 
 ## Home Screen Widgets
 
-A task list widget (Today, Upcoming, the Inbox, or a project, chosen per widget) and a one-cell quick add widget, built with Jetpack Glance in `gen/android`. The app publishes its lists to them whenever tasks change; a task ticked on a widget is completed by the app the next time it runs, with the normal task rules ([docs/widgets.md](../../docs/widgets.md)).
+A task list widget (Today, Upcoming, the Inbox, or a project, chosen per widget) and a one-cell quick add widget, built with Jetpack Glance in `gen/android`, and a Quick Settings tile. The quick add widget and the tile open quick capture, one focused field that adds a task without opening the app. The app publishes its lists to them whenever tasks change; a task ticked on a widget is completed by the app the next time it runs, with the normal task rules ([docs/widgets.md](../../docs/widgets.md)).

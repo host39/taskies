@@ -3,4 +3,8 @@
     <style name="Theme.taskies_native" parent="Theme.Material3.DayNight.NoActionBar">
         <!-- Customize your theme here. -->
     </style>
+    <!-- Quick capture (docs/widgets.md): a floating field; a tap outside it closes it. -->
+    <style name="Theme.taskies_capture" parent="Theme.Material3.DayNight.Dialog">
+        <item name="android:windowCloseOnTouchOutside">true</item>
+    </style>
 </resources>

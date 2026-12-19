@@ -53,7 +53,7 @@ Checked against the code and the issues on 2026-12-13. "Shipped" means the behav
 | Sync in the background, without opening the app | Partial: runs while the app is open (load, after writes, every five minutes, on focus, back online) | Gap: sync while the app is closed (Android WorkManager, desktop tray) belongs to #126 |
 | Tell captured work apart from work that reached other devices | Partial: per-account status (synced, syncing, offline, error) and a local outbox | Gap: per-task "not yet synced" state belongs to #126 |
 | End-to-end encryption through RSAuth | Shipped | #47, #127; [e2ee.md](../e2ee.md) |
-| Android quick capture (widget or Quick Settings tile, focused composer, dismiss after Enter) | Partial: quick add widget opens the full app on the Inbox ([widgets.md](../widgets.md)) | Gap: #130 (small composer, Quick Settings tile) |
+| Android quick capture (widget or Quick Settings tile, focused composer, dismiss after Enter) | Shipped: the quick add widget and a Quick Settings tile open a focused field over the current screen ([widgets.md](../widgets.md#quick-capture)) | #130 |
 | Desktop quick capture (global shortcut, Spotlight-style popup) | Gap | #131 |
 | Quick capture on other screens where feasible | Deferred | Evaluated inside #131 |
 | Milestones link: whole project or one task or subtask, two-way completion, time tracking, recurring roll-over | Gap | #128, paired with host39/milestones#14 |
