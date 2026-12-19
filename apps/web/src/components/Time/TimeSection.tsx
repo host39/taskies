@@ -20,18 +20,23 @@ import {
 } from "@web/views/time";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useMemo, useState } from "react";
-import { LuPause, LuPencil, LuPlay, LuPlus, LuSquare, LuTrash2 } from "react-icons/lu";
+import {
+  LuChevronDown,
+  LuPause,
+  LuPencil,
+  LuPlay,
+  LuPlus,
+  LuSquare,
+  LuTimer,
+  LuTrash2,
+} from "react-icons/lu";
 
-/**
- * Time tracking in the task panel: the timer first (Start, or the running clock with Pause and
- * Stop), then what is tracked against the estimate as words and a bar, the estimate field, and
- * the task's own time entries with "Log time", edit and delete.
- */
 export function TimeSection({ task }: { task: Task }) {
   const workspace = useWorkspace();
   const { tasks, timeEntries } = useWorkspaceState();
   const { run } = useUi();
-  const headingId = useId();
+  const detailsId = useId();
+  const [expanded, setExpanded] = useState(false);
   const [adding, setAdding] = useState(false);
   const running = runningEntry(timeEntries, task.id);
   const now = useNow(running !== undefined && running.pausedAt === null);
@@ -43,128 +48,145 @@ export function TimeSection({ task }: { task: Task }) {
     [tasks, timeEntries, now, task.id]
   );
   const subtasks = total.total - total.own;
+  const estimate = task.estimateMinutes;
+  const limit = (estimate ?? 0) * 60_000;
+  const over = limit > 0 && total.total > limit;
+  const paused = running?.pausedAt != null;
 
   return (
-    <section aria-labelledby={headingId}>
-      <h3 id={headingId} className="field-label">
-        Time
-      </h3>
-      <div className="flex flex-wrap items-center gap-2">
-        <TimerButtons task={task} running={running} now={now} />
-      </div>
-      <p className="mt-3 text-sm text-fg">
-        {total.total === 0 ? (
-          <span className="text-muted">Nothing tracked yet</span>
-        ) : (
-          `${spentLabel(total.total)} tracked`
-        )}
-        {task.estimateMinutes !== undefined && (
-          <span className="text-muted"> of {estimateLabel(task.estimateMinutes)} estimated</span>
-        )}
-        {subtasks > 0 && (
-          <span className="block text-xs text-muted">
-            Includes {spentLabel(subtasks)} on subtasks
+    <section aria-label="Time Tracking">
+      <div className="sheet-row items-center pr-2">
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-center text-left transition-colors hover:bg-hover"
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          aria-label="Time Details"
+          aria-describedby={`${detailsId}-summary`}
+          onClick={() => {
+            setExpanded(!expanded);
+            setAdding(false);
+          }}
+        >
+          <span className="sheet-icon">
+            <LuTimer aria-hidden size={24} />
           </span>
-        )}
-      </p>
-      {task.estimateMinutes !== undefined && task.estimateMinutes > 0 && (
-        <progress
-          className="time-bar"
-          aria-label="Tracked against the estimate"
-          max={task.estimateMinutes * 60_000}
-          value={Math.min(total.total, task.estimateMinutes * 60_000)}
-          data-over={total.total > task.estimateMinutes * 60_000 || undefined}
-        />
-      )}
-      <EstimateField task={task} />
-      {own.length > 0 && (
-        <ul aria-label="Time entries" className="mt-3">
-          {own.map((entry) => (
-            <EntryRow key={entry.id} entry={entry} now={now} />
-          ))}
-        </ul>
-      )}
-      {adding ? (
-        <EntryForm
-          label="Log Time"
-          initial={{
-            start: inputTime(Date.now() - 30 * 60_000),
-            end: "",
-            duration: "30m",
-            note: "",
-          }}
-          onCancel={() => setAdding(false)}
-          onSave={async (fields) => {
-            const input: NewEntry = { taskId: task.id, ...fields };
-            if (await run(() => workspace.addEntry(input))) setAdding(false);
-          }}
-        />
-      ) : (
-        <button type="button" className="header-button mt-2 -ml-2" onClick={() => setAdding(true)}>
-          <LuPlus aria-hidden size={14} />
-          Log Time
+          <span id={`${detailsId}-summary`} className="sheet-field gap-0 py-1 pr-1 leading-5">
+            {running && (
+              <span className="truncate tabular-nums text-accent-text">
+                <span className="sr-only">{paused ? "Paused at " : "Running for "}</span>
+                {clockLabel(entryDuration(running, now))}
+              </span>
+            )}
+            <span className={`truncate ${over ? "text-overdue" : "text-muted"}`}>
+              {spentLabel(total.total)}
+              {estimate !== undefined && ` of ${estimateLabel(estimate)}`}
+              {over && <span className="sr-only">, over estimate</span>}
+            </span>
+            {limit > 0 && (
+              <progress
+                className="time-progress"
+                aria-label="Tracked Time Against Estimate"
+                max={limit}
+                value={Math.min(total.total, limit)}
+                data-over={over || undefined}
+              />
+            )}
+          </span>
+          <LuChevronDown
+            aria-hidden
+            size={16}
+            className={`mr-1 shrink-0 text-muted ${expanded ? "rotate-180" : ""}`}
+          />
         </button>
-      )}
+        <TimerButtons task={task} running={running} />
+      </div>
+      <div id={detailsId} hidden={!expanded}>
+        {expanded && (
+          <div className="space-y-3 border-b border-line px-4 py-3">
+            {subtasks > 0 && (
+              <p className="text-sm text-muted">Includes {spentLabel(subtasks)} on subtasks</p>
+            )}
+            <EstimateField task={task} />
+            {own.length > 0 && (
+              <ul aria-label="Time Entries" className="divide-y divide-line">
+                {own.map((entry) => (
+                  <EntryRow key={entry.id} entry={entry} now={now} />
+                ))}
+              </ul>
+            )}
+            {adding ? (
+              <EntryForm
+                label="Log Time"
+                initial={{
+                  start: inputTime(Date.now() - 30 * 60_000),
+                  end: "",
+                  duration: "30m",
+                  note: "",
+                }}
+                onCancel={() => setAdding(false)}
+                onSave={async (fields) => {
+                  const input: NewEntry = { taskId: task.id, ...fields };
+                  if (await run(() => workspace.addEntry(input))) setAdding(false);
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                className="secondary-button gap-1.5"
+                onClick={() => setAdding(true)}
+              >
+                <LuPlus aria-hidden size={14} />
+                Log Time
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
 
-function TimerButtons({
-  task,
-  running,
-  now,
-}: {
-  task: Task;
-  running: TimeEntry | undefined;
-  now: number;
-}) {
+function TimerButtons({ task, running }: { task: Task; running: TimeEntry | undefined }) {
   const workspace = useWorkspace();
   const { run } = useUi();
   if (!running) {
     return (
       <button
         type="button"
-        className="primary-button gap-1.5"
+        className="icon-button"
+        aria-label="Start Timer"
+        title="Start Timer"
         onClick={() => run(() => workspace.startTimer(task.id))}
       >
-        <LuPlay aria-hidden size={15} />
-        Start Timer
+        <LuPlay aria-hidden size={18} />
       </button>
     );
   }
   const paused = running.pausedAt !== null;
+  const label = paused ? "Resume Timer" : "Pause Timer";
+  const Icon = paused ? LuPlay : LuPause;
   return (
     <>
-      <span className="mr-1 font-mono text-2xl tabular-nums text-accent-text">
-        <span className="sr-only">{paused ? "Paused at " : "Running for "}</span>
-        {clockLabel(entryDuration(running, now))}
-      </span>
-      {paused ? (
-        <button
-          type="button"
-          className="secondary-button gap-1.5"
-          onClick={() => run(() => workspace.resumeTimer(running.id))}
-        >
-          <LuPlay aria-hidden size={13} />
-          Resume
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="secondary-button gap-1.5"
-          onClick={() => run(() => workspace.pauseTimer(running.id))}
-        >
-          <LuPause aria-hidden size={13} />
-          Pause
-        </button>
-      )}
       <button
         type="button"
-        className="secondary-button gap-1.5"
+        className="icon-button"
+        aria-label={label}
+        title={label}
+        onClick={() =>
+          run(() => (paused ? workspace.resumeTimer(running.id) : workspace.pauseTimer(running.id)))
+        }
+      >
+        <Icon aria-hidden size={18} />
+      </button>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="Stop Timer"
+        title="Stop Timer"
         onClick={() => run(() => workspace.stopTimer(running.id))}
       >
-        <LuSquare aria-hidden size={12} />
-        Stop
+        <LuSquare aria-hidden size={18} />
       </button>
     </>
   );
@@ -209,13 +231,13 @@ function EstimateField({ task }: { task: Task }) {
   };
 
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2">
-      <label htmlFor={id} className="text-sm text-muted">
+    <div className="max-w-xs">
+      <label htmlFor={id} className="field-label">
         Estimate
       </label>
       <input
         id={id}
-        className="text-field w-28 py-1"
+        className="text-field"
         placeholder="1h 30m"
         value={text}
         aria-invalid={error !== null}
@@ -252,7 +274,7 @@ function EntryRow({ entry, now }: { entry: TimeEntry; now: number }) {
 
   if (editing) {
     return (
-      <li className="border-b border-line py-2">
+      <li className="py-2">
         <EntryForm
           label="Save"
           running={running}
@@ -278,7 +300,7 @@ function EntryRow({ entry, now }: { entry: TimeEntry; now: number }) {
   }
 
   return (
-    <li className="group/entry flex items-start gap-2 border-b border-line py-1.5 text-sm">
+    <li className="flex items-center gap-2 py-1.5 text-sm">
       <span className="min-w-0 flex-1">
         <span className="block text-fg">{span}</span>
         {entry.note && <span className="block truncate text-xs text-muted">{entry.note}</span>}
@@ -290,16 +312,16 @@ function EntryRow({ entry, now }: { entry: TimeEntry; now: number }) {
       </span>
       <button
         type="button"
-        className="icon-button size-6"
-        aria-label={`Edit time entry ${span}`}
+        className="icon-button"
+        aria-label={`Edit Time Entry ${span}`}
         onClick={() => setEditing(true)}
       >
         <LuPencil aria-hidden size={13} />
       </button>
       <button
         type="button"
-        className="icon-button size-6 hover:text-overdue"
-        aria-label={`Delete time entry ${span}`}
+        className="icon-button hover:text-overdue"
+        aria-label={`Delete Time Entry ${span}`}
         onClick={() => run(() => workspace.deleteEntry(entry.id))}
       >
         <LuTrash2 aria-hidden size={13} />
@@ -362,7 +384,7 @@ function EntryForm({
   };
 
   return (
-    <form onSubmit={submit} className="mt-2 space-y-2 rounded-md border border-line p-3">
+    <form onSubmit={submit} className="space-y-2 rounded-md border border-line p-3">
       <div className="grid gap-2 sm:grid-cols-2">
         <div>
           <label htmlFor={`${id}-start`} className="field-label">
@@ -371,19 +393,19 @@ function EntryForm({
           <input
             id={`${id}-start`}
             type="datetime-local"
-            className="text-field py-1"
+            className="text-field min-w-0"
             value={fields.start}
             onChange={set("start")}
           />
         </div>
         <div>
           <label htmlFor={`${id}-end`} className="field-label">
-            {running ? "Stop at" : "End"}
+            {running ? "Stop At" : "End"}
           </label>
           <input
             id={`${id}-end`}
             type="datetime-local"
-            className="text-field py-1"
+            className="text-field min-w-0"
             value={fields.end}
             onChange={set("end")}
           />
@@ -394,7 +416,7 @@ function EntryForm({
           </label>
           <input
             id={`${id}-duration`}
-            className="text-field py-1"
+            className="text-field min-w-0"
             placeholder="45m, 1h 30m, 1:30"
             value={fields.duration}
             onChange={set("duration")}
@@ -406,7 +428,7 @@ function EntryForm({
           </label>
           <input
             id={`${id}-note`}
-            className="text-field py-1"
+            className="text-field min-w-0"
             maxLength={1000}
             value={fields.note}
             onChange={set("note")}
@@ -419,10 +441,10 @@ function EntryForm({
         </p>
       )}
       <div className="flex justify-end gap-2">
-        <button type="button" className="secondary-button py-1 text-xs" onClick={onCancel}>
+        <button type="button" className="secondary-button" onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit" className="primary-button py-1 text-xs">
+        <button type="submit" className="primary-button">
           {label}
         </button>
       </div>

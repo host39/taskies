@@ -32,7 +32,6 @@ import {
   LuPaperclip,
   LuSave,
   LuSparkles,
-  LuTimer,
   LuTrash2,
   LuX,
 } from "react-icons/lu";
@@ -283,9 +282,7 @@ function Editor({
         hidden={startsLater(task, today)}
         onChange={(start) => save({ start })}
       />
-      <Row icon={<LuTimer aria-hidden size={ICON} />}>
-        <TimeSection task={task} />
-      </Row>
+      <TimeSection task={task} />
       {/* Complete and Reopen are the checkbox at the top; these rows cover the rest. */}
       {completion.blocked > 0 && (
         <RowButton icon={<LuListChecks aria-hidden size={ICON} />} onClick={completion.completeAll}>
