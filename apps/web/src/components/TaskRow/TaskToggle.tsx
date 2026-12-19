@@ -10,10 +10,8 @@ export function TaskToggle({ task, className }: { task: Task; className?: string
   const { blocked, hasSubtasks, toggle } = useCompletion(task);
   return (
     <TaskCheck
-      title={task.title}
+      task={task}
       checked={task.completedAt !== null}
-      priority={task.priority}
-      recurring={task.recurrence != null}
       blocked={blocked}
       hasSubtasks={hasSubtasks}
       onToggle={() => void toggle()}

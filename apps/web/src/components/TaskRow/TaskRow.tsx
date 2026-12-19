@@ -314,11 +314,9 @@ function Row({
           </button>
         )}
         <TaskCheck
-          title={task.title}
+          task={task}
           checked={done}
           ticking={ticking}
-          priority={task.priority}
-          recurring={task.recurrence != null}
           blocked={completion.blocked}
           hasSubtasks={completion.hasSubtasks}
           onToggle={toggle}

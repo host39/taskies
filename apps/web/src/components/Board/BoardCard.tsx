@@ -111,10 +111,8 @@ export const BoardCard = memo(function BoardCard({
         <LuGripVertical aria-hidden size={14} />
       </button>
       <TaskCheck
-        title={task.title}
+        task={task}
         checked={done}
-        priority={task.priority}
-        recurring={task.recurrence != null}
         blocked={completion.blocked}
         hasSubtasks={completion.hasSubtasks}
         onToggle={() => void completion.toggle()}
