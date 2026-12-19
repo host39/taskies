@@ -27,10 +27,12 @@ import { MemoryStore } from "@web/store/memory";
 import { type Persistence, requestPersistence } from "@web/store/persist";
 import type { Store } from "@web/store/types";
 import { CaldavAdapter } from "@web/sync/caldav";
+import { DavxAdapter, hasDavx } from "@web/sync/davx";
 import { Sync } from "@web/sync/engine";
 import { EtesyncAdapter } from "@web/sync/etesync";
 import { SyncContext } from "@web/sync/hooks";
 import { TaskiesAdapter } from "@web/sync/taskies";
+import { WebdavAdapter } from "@web/sync/webdav";
 import { applyTheme, readTheme } from "@web/theme";
 import { AndroidWidgets } from "@web/widgets/android";
 import { WorkspaceContext } from "@web/workspace/hooks";
@@ -103,6 +105,8 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
       taskies: new TaskiesAdapter(),
       caldav: new CaldavAdapter(),
       etesync: new EtesyncAdapter(),
+      webdav: new WebdavAdapter(),
+      ...(hasDavx() ? { davx: new DavxAdapter() } : {}),
     },
     { schedule: true }
   );

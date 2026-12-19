@@ -118,6 +118,12 @@ jobs:
               pnpm --filter @taskies/web exec rstest run tests/sync/caldav.live.test.ts
           done
 
+      - name: Run live WebDAV tests
+        run: |
+          python3 -m venv /tmp/taskies-webdav
+          /tmp/taskies-webdav/bin/pip install --quiet WsgiDAV==4.3.3 cheroot==11.1.2
+          PATH="/tmp/taskies-webdav/bin:$PATH" bash apps/web/tests/support/webdav-server.sh
+
       # The EteSync adapter against a real Etebase server (the service container above).
       - name: Run live EteSync tests
         env:

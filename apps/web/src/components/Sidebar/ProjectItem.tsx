@@ -51,6 +51,9 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
   const navigate = useNavigate();
   const dragging = useDragging();
   const { accounts } = useSyncState();
+  const nativeList = accounts.some(
+    (account) => account.id === project.account && account.kind === "davx"
+  );
   const here = useMatch(projectPath(project.id)) !== null;
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -203,7 +206,11 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
                   danger: true,
                   onSelect: () => setDialog("delete"),
                 },
-              ]}
+              ].filter(
+                ({ label }) =>
+                  !nativeList ||
+                  !["Add Sub-Project", "Move To", "Move to Account", "Delete"].includes(label)
+              )}
             />
           </div>
         </div>

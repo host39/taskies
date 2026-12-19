@@ -9,7 +9,8 @@ The Tauri 2 app for Android ([ADR 005](../../docs/adr/005-cross-platform-stack.m
 | Widgets | `src/widgets.rs` registers `WidgetPlugin.kt` ([docs/widgets.md](../../docs/widgets.md)) |
 | Alarms | `src/alarms.rs` registers `AlarmPlugin.kt` ([docs/reminders.md](../../docs/reminders.md)) |
 | Security keys | `src/credentials.rs` registers `CredentialPlugin.kt`: Credential Manager for the vault's security keys and passkeys, since the web view has no WebAuthn ([docs/e2ee.md](../../docs/e2ee.md#android-app); the server must serve the app's Digital Asset Links) |
-| Plugin permissions | `build.rs` generates `widgets:default`, `alarms:default`, and `credentials:default`, granted in `capabilities/mobile.json` |
+| DAVx⁵ | `src/davx.rs` registers the bridge to OpenTasks and jtx Board |
+| Plugin permissions | `build.rs` generates the Android plugin permissions granted in `capabilities/mobile.json` |
 | Configuration | `tauri.conf.json` (identifier `app.taskies`, so installed apps update in place), icons in `icons/android` |
 
 ## Build
@@ -20,6 +21,17 @@ The Tauri 2 app for Android ([ADR 005](../../docs/adr/005-cross-platform-stack.m
 | `pnpm --filter @taskies/apk tauri android dev` | Runs the app on a connected phone or emulator |
 
 CI builds the debug APK on every run that touches the apps (download it from the run's artifacts and install it by hand; Android asks to allow installs from that source). It is signed with a debug key: fine for trying the app, not for the Play Store.
+
+## DAVx⁵ Tests
+
+The provider contract tests in `tests/android` use isolated SQLite providers. On a connected Android 10 or newer device, build the debug APK with `--split-per-abi`, then run the tests from `gen/android` using the matching ABI. Gradle uses the native library that the Tauri build already linked.
+
+| Device | Gradle command |
+| --- | --- |
+| ARM64 | `./gradlew :app:connectedArm64DebugAndroidTest -x :app:rustBuildArm64Debug` |
+| x86-64 | `./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug` |
+
+For a live round trip, add a disposable CalDAV task list in DAVx⁵ and enable it for OpenTasks or jtx Board. Connect that list in Taskies and create a task with notes, a due date and recurrence. Sync in DAVx⁵ and check the server. Edit the task in a second CalDAV client, sync again, and check the edit in Taskies. Run the same test for each installed provider, including deleting the disposable task and revoking Taskies' provider access during a pending edit.
 
 ## Reminders
 

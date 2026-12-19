@@ -12,6 +12,8 @@ mod background;
 #[cfg(target_os = "android")]
 mod credentials;
 #[cfg(target_os = "android")]
+mod davx;
+#[cfg(target_os = "android")]
 mod widgets;
 
 use taskies_native::backups::{commands as backup_commands, run as backup_run};
@@ -31,7 +33,8 @@ pub fn run() {
         .plugin(widgets::init())
         .plugin(alarms::init())
         .plugin(attachment::init())
-        .plugin(credentials::init());
+        .plugin(credentials::init())
+        .plugin(davx::init());
 
     let result = builder
         .plugin(tauri_plugin_http::init())

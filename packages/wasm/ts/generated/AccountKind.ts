@@ -3,4 +3,4 @@
 /**
  * The kind of sync backend an account connects to (`docs/sync.md`, "Accounts").
  */
-export type AccountKind = "taskies" | "caldav" | "etesync";
+export type AccountKind = "taskies" | "caldav" | "etesync" | "webdav" | "davx";

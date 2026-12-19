@@ -11,7 +11,7 @@ export function basic(username: string, password: string): string {
 }
 
 export type DavOptions = {
-  depth?: 0 | 1;
+  depth?: 0 | 1 | "infinity";
   body?: string | ArrayBuffer;
   type?: string;
   headers?: Record<string, string>;

@@ -736,6 +736,11 @@ export function createAccount(input: NewAccount, id: string, now: number): Accou
   return wasm.createAccount(defined(input), id, now);
 }
 
+/** Checks a stored plaintext sync record against the domain rules. */
+export function checkSyncRecord(kind: RecordKind, data: unknown): void {
+  wasm.checkSyncRecord(kind, data);
+}
+
 /**
  * The account each record belongs to (`null` for local), in order: projects, sections, tasks
  * and time entries follow their top-level project; labels, filters, views and settings the

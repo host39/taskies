@@ -16,11 +16,11 @@ export type Account = { id: string, kind: AccountKind,
  */
 name: string, 
 /**
- * Server base URL (Taskies, EteSync) or the CalDAV principal or home set URL.
+ * Server or folder URL, or empty for the on-device DAVx⁵ provider.
  */
 url: string, 
 /**
- * CalDAV or EteSync user name; empty for Taskies.
+ * Server user name for CalDAV, EteSync and WebDAV.
  */
 username: string, 
 /**

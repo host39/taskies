@@ -33,8 +33,8 @@ export type Storage = "local" | "server" | "device";
 export function storage(projectId: string, projects: Project[], accounts: Account[]): Storage {
   const account = projectAccounts(projects).get(projectId);
   const kind = accounts.find((row) => row.id === account)?.kind;
-  if (kind === "taskies") return "server";
-  if (kind === "caldav" || kind === "etesync") return "device";
+  if (kind === "taskies" || kind === "webdav") return "server";
+  if (kind === "caldav" || kind === "etesync" || kind === "davx") return "device";
   return "local";
 }
 

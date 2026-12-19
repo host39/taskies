@@ -14,6 +14,10 @@ pub enum AccountKind {
     Caldav,
     /// An EteSync (Etebase) server: task lists end-to-end encrypted by the protocol itself.
     Etesync,
+    /// A folder on a generic WebDAV server.
+    Webdav,
+    /// An Android task provider with lists synced by DAVx⁵.
+    Davx,
 }
 
 /// A sync backend the user connected on this device. Accounts never leave the device: they
@@ -31,9 +35,9 @@ pub struct Account {
     pub kind: AccountKind,
     /// What the sidebar shows, for example "Work Nextcloud".
     pub name: String,
-    /// Server base URL (Taskies, EteSync) or the CalDAV principal or home set URL.
+    /// Server or folder URL, or empty for the on-device DAVx⁵ provider.
     pub url: String,
-    /// CalDAV or EteSync user name; empty for Taskies.
+    /// Server user name for CalDAV, EteSync and WebDAV.
     #[serde(default)]
     pub username: String,
     /// Sync state the adapter owns (cursor, ETags, last error, last sync time).

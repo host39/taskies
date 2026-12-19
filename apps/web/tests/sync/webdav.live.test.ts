@@ -1,0 +1,212 @@
+import { beforeAll, describe, expect, test } from "@rstest/core";
+import { loadTestDomain } from "@test/domain";
+import { MemoryStore } from "@web/store/memory";
+import { Sync } from "@web/sync/engine";
+import type { Fetch } from "@web/sync/types";
+import { connectWebdav, WebdavAdapter } from "@web/sync/webdav";
+import { Workspace } from "@web/workspace/workspace";
+
+const base = process.env.WEBDAV_TEST_URL;
+const username = process.env.WEBDAV_TEST_USER ?? "tester";
+const password = process.env.WEBDAV_TEST_PASSWORD ?? "tester-pass";
+
+async function folder(run: (url: string, request: Fetch) => Promise<void>) {
+  const url = new URL(`taskies-${crypto.randomUUID()}/`, base).href;
+  const request: Fetch = (path, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("authorization", `Basic ${btoa(`${username}:${password}`)}`);
+    return fetch(path, { ...init, headers });
+  };
+  expect((await request(url, { method: "MKCOL" })).status).toBe(201);
+  try {
+    await run(url, request);
+  } finally {
+    await request(url, { method: "DELETE" });
+  }
+}
+
+async function device(url: string, adapter = new WebdavAdapter()) {
+  const store = new MemoryStore();
+  const workspace = await Workspace.open(store);
+  const sync = await Sync.open(workspace, store, { webdav: adapter });
+  const state = await connectWebdav(url, username, password);
+  const account = await sync.addAccount(
+    { kind: "webdav", name: "Files", url, username, order: 0 },
+    password,
+    state
+  );
+  expect(sync.getState().status[account.id]?.status).toBe("synced");
+  return { store, workspace, sync: () => sync.run(account.id, true), account, engine: sync };
+}
+
+describe.skipIf(!base)("WebDAV with a real server", () => {
+  beforeAll(loadTestDomain);
+
+  test("round-trips projects, sections, recurring tasks, notes, time, attachment bytes and deletions", async () => {
+    await folder(async (url) => {
+      const alice = await device(url);
+      const bob = await device(url);
+      const project = await alice.workspace.addProject({
+        name: "Travel",
+        account: alice.account.id,
+      });
+      const section = await alice.workspace.addSection(project.id, "Before Departure");
+      const task = await alice.workspace.addTask({
+        title: "A".repeat(300),
+        projectId: project.id,
+        sectionId: section.id,
+        due: { date: "2030-02-15", time: "14:10:00" },
+        recurrence: { fromCompletion: false, rule: "FREQ=DAILY" },
+      });
+      await alice.workspace.updateTask(task.id, {
+        notes: "Bring both passports",
+        estimateMinutes: 30,
+      });
+      await alice.workspace.addEntry({ taskId: task.id, startedAt: 1700000000000, minutes: 12 });
+      const bytes = new TextEncoder().encode("Attachment bytes");
+      await alice.workspace.addAttachment(task.id, {
+        name: "travel.txt",
+        type: "text/plain",
+        bytes: bytes.buffer,
+      });
+      await alice.sync();
+      await bob.sync();
+
+      const received = bob.workspace.task(task.id);
+      expect(received).toMatchObject({
+        title: task.title,
+        notes: "Bring both passports",
+        estimateMinutes: 30,
+        recurrence: task.recurrence,
+      });
+      expect(bob.workspace.project(project.id)?.account).toBe(bob.account.id);
+      expect(bob.workspace.snapshot().sections).toContainEqual(section);
+      expect(bob.workspace.snapshot().timeEntries).toHaveLength(1);
+      const attachment = bob.workspace.snapshot().attachments[0];
+      expect(attachment?.name).toBe("travel.txt");
+      expect(
+        new Uint8Array((await bob.engine.download(attachment?.id ?? "")) ?? new ArrayBuffer(0))
+      ).toEqual(bytes);
+
+      await bob.workspace.toggleTask(task.id);
+      await bob.sync();
+      await alice.sync();
+      expect(alice.workspace.task(task.id)?.due?.date).toBe("2030-02-16");
+      await alice.workspace.deleteTask(task.id);
+      await alice.sync();
+      await bob.sync();
+      expect(bob.workspace.task(task.id)).toBeUndefined();
+      expect(bob.workspace.snapshot().attachments).toHaveLength(0);
+    });
+  });
+
+  test("refuses missing or weak tags and leaves queued work intact", async () => {
+    await folder(async (url, request) => {
+      let strip = false;
+      const alice = await device(
+        url,
+        new WebdavAdapter(async (input, init) => {
+          const response = await fetch(input, init);
+          if (!strip || init?.method !== "GET") return response;
+          const headers = new Headers(response.headers);
+          headers.set("etag", 'W/"weak"');
+          return new Response(response.body, { status: response.status, headers });
+        })
+      );
+      const project = await alice.workspace.addProject({
+        name: "Preserved",
+        account: alice.account.id,
+      });
+      await alice.sync();
+      const task = await alice.workspace.addTask({ title: "Pending", projectId: project.id });
+      strip = true;
+      await alice.sync();
+      expect(alice.engine.getState().status[alice.account.id]?.message).toContain("strong ETag");
+      expect((await alice.store.loadDevice()).outbox).toHaveLength(1);
+
+      strip = false;
+      const resource = new URL("taskies-sync-v1.json", url).href;
+      expect((await request(resource, { method: "DELETE" })).ok).toBe(true);
+      await alice.sync();
+      expect(alice.engine.getState().status[alice.account.id]?.message).toContain("missing");
+      expect(alice.workspace.task(task.id)?.title).toBe("Pending");
+      expect((await alice.store.loadDevice()).outbox).toHaveLength(1);
+      expect((await request(resource)).status).toBe(404);
+    });
+  });
+
+  test("serializes concurrent writes and retains the local version of a conflicting record", async () => {
+    await folder(async (url) => {
+      const alice = await device(url);
+      const bob = await device(url);
+      const project = await alice.workspace.addProject({
+        name: "Shared",
+        account: alice.account.id,
+      });
+      const start = await alice.workspace.addTask({
+        title: "Starting notes",
+        projectId: project.id,
+      });
+      await alice.sync();
+      await bob.sync();
+      const first = await alice.workspace.addTask({ title: "Alice", projectId: project.id });
+      const second = await bob.workspace.addTask({ title: "Bob", projectId: project.id });
+      await Promise.all([alice.sync(), bob.sync()]);
+      await Promise.all([alice.sync(), bob.sync()]);
+      expect(alice.workspace.task(second.id)?.title).toBe("Bob");
+      expect(bob.workspace.task(first.id)?.title).toBe("Alice");
+
+      await alice.workspace.updateTask(start.id, { notes: "Alice version" });
+      await bob.workspace.updateTask(start.id, { notes: "Bob version" });
+      await alice.sync();
+      await bob.sync();
+      expect((await bob.store.loadDevice()).outbox).toHaveLength(1);
+      expect(bob.workspace.task(start.id)?.notes).toBe("Bob version");
+      expect(bob.engine.getState().status[bob.account.id]?.message).toContain("conflicting WebDAV");
+      expect((await device(url)).workspace.task(start.id)?.notes).toBe("Alice version");
+    });
+  });
+
+  test("keeps a recovery revision and the outbox if the live document becomes unreadable", async () => {
+    await folder(async (url, request) => {
+      const normal: Fetch = (input, init) => fetch(input, init);
+      let interrupt = false;
+      const alice = await device(
+        url,
+        new WebdavAdapter(async (input, init) => {
+          if (interrupt && init?.method === "PUT" && input.endsWith("taskies-sync-v1.json")) {
+            await normal(input, { ...init, body: "{" });
+            throw new Error("Simulated lost connection");
+          }
+          return normal(input, init);
+        })
+      );
+      const project = await alice.workspace.addProject({
+        name: "Recoverable",
+        account: alice.account.id,
+      });
+      const task = await alice.workspace.addTask({
+        title: "Last good version",
+        projectId: project.id,
+      });
+      await alice.sync();
+
+      interrupt = true;
+      await alice.workspace.updateTask(task.id, { notes: "Pending safe copy" });
+      await alice.sync();
+      expect((await alice.store.loadDevice()).outbox).toHaveLength(1);
+      expect(alice.workspace.task(task.id)?.notes).toBe("Pending safe copy");
+
+      interrupt = false;
+      const live = new URL("taskies-sync-v1.json", url).href;
+      const recovery = await request(new URL("taskies-sync-recovery.json", url).href);
+      expect(recovery.ok).toBe(true);
+      const recovered = await recovery.text();
+      expect(recovered).toContain("Last good version");
+      expect((await request(live, { method: "PUT", body: recovered })).ok).toBe(true);
+      await alice.sync();
+      expect((await alice.store.loadDevice()).outbox).toHaveLength(0);
+      expect((await device(url)).workspace.task(task.id)?.notes).toBe("Pending safe copy");
+    });
+  });
+});
