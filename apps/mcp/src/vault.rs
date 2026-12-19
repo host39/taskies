@@ -8,6 +8,8 @@ use crate::error::{BridgeError, BridgeResult};
 pub enum Unlock<'a> {
     Passphrase(&'a str),
     Recovery(&'a str),
+    /// The OPAQUE export key of the sign-in that just finished (rsauth ADR-016).
+    Password(&'a [u8]),
 }
 
 /// Opens the vault with the first slot of the matching kind that the secret unlocks, and
@@ -21,6 +23,7 @@ pub fn open(header: &Header, secret: &Unlock<'_>, seen: i64) -> BridgeResult<(Ke
             recovery = RecoveryKey::parse(text)?;
             (SlotKind::RecoveryKey, Secret::RecoveryKey(&recovery))
         }
+        Unlock::Password(key) => (SlotKind::Password, Secret::Password(key)),
     };
     let slots: Vec<&str> = header
         .slots
@@ -33,6 +36,7 @@ pub fn open(header: &Header, secret: &Unlock<'_>, seen: i64) -> BridgeResult<(Ke
             "This vault has no {} slot. Use another way to unlock, or add one in the Taskies app.",
             match kind {
                 SlotKind::Passphrase => "passphrase",
+                SlotKind::Password => "sign-in password",
                 _ => "recovery key",
             }
         )));

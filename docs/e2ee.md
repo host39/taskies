@@ -10,7 +10,7 @@ Optional end-to-end encryption (E2EE) for Taskies API accounts (issue #5, roadma
 - Data on the device stays plaintext: search, filters, the calendar, boards and reminders work as before. Protecting the device (disk encryption, screen lock) is the operating system's job.
 - Backups are local exports and stay plaintext unless the user sets a backup password, which encrypts the whole archive with age ([backup.md](./backup.md)). E2EE does not change backups.
 - The server never needs to read a record to answer a request: the client holds all of an account's data and runs search, filters and paging on it ([sync.md](./sync.md#the-client-holds-the-data)), so an encrypted account uses the same endpoints and the same client code path as a plaintext one.
-- The API serves no MCP tools. `taskies-mcp` over stdio, which runs on the user's device with the data key, is the way to use AI clients with an E2EE account ([mcp.md](./mcp.md#stdio)). The hosted HTTP transport of `taskies-mcp` would need the data key on the server, which defeats E2EE, so for an E2EE account every tool there answers "Your data is end-to-end encrypted, so this server cannot read it."
+- The API serves no MCP tools. `taskies-mcp` serves AI clients for E2EE accounts on both transports: over stdio on the user's device, and over HTTP on a separate MCP server whose sign-in page unlocks the vault with the sign-in password's [password slot](#password-slot) (or the passphrase or a recovery key) and keeps the DEK in memory while connected ([mcp.md](./mcp.md#sign-in)). Either way the API server sees ciphertext only, but the HTTP MCP server's operator can read the tasks of everyone connected there ([mcp.md](./mcp.md#trust)).
 
 ## Threat Model
 

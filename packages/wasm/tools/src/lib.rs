@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use taskies_tools::rpc::{self, Outcome, Step};
+use taskies_tools::rpc::{self, Access, Outcome, Step};
 use taskies_tools::{Put, Record};
 use wasm_bindgen::prelude::{JsError, JsValue, wasm_bindgen};
 
@@ -32,7 +32,7 @@ fn one(
     ids: &mut dyn FnMut() -> String,
     puts: &mut Vec<Put>,
 ) -> Option<Value> {
-    match rpc::handle(message) {
+    match rpc::handle(message, Access::Full) {
         Step::Silent => None,
         Step::Answer(answer) => Some(answer),
         Step::Call(call) => {

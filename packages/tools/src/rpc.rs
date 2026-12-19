@@ -30,6 +30,17 @@ queries, add_task with quick-add syntax to create tasks, and complete_task to fi
 repeating task moves to its next date instead of closing). Dates are YYYY-MM-DD; pass \
 utcOffsetMinutes when 'today' matters.";
 
+/// What a connection may do: every tool, or only the tools that never change data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Access {
+    #[default]
+    Full,
+    ReadOnly,
+}
+
+/// The answer to a tool that changes data on a read-only connection.
+pub const READ_ONLY: &str = "This connection is read-only, so it cannot change tasks. Connect again without read-only access to make changes.";
+
 /// What to do with one message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -110,8 +121,9 @@ pub fn unsupported(version: &str) -> Value {
     error
 }
 
-/// Answers one JSON-RPC message (not a batch).
-pub fn handle(message: Value) -> Step {
+/// Answers one JSON-RPC message (not a batch) for a connection with `access`: a read-only one
+/// lists only the read-only tools and answers a call of another with [`READ_ONLY`].
+pub fn handle(message: Value, access: Access) -> Step {
     let Some(method) = message.get("method").and_then(Value::as_str) else {
         // A client response or something that is no request at all.
         return if message.get("result").is_some() || message.get("error").is_some() {
@@ -132,11 +144,17 @@ pub fn handle(message: Value) -> Step {
     match method {
         "initialize" => Step::Answer(success(id, initialize(&params))),
         "ping" => Step::Answer(success(id, json!({}))),
-        "tools/list" => Step::Answer(success(id, list())),
+        "tools/list" => Step::Answer(success(id, list(access))),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Step::Answer(failure(id, INVALID_PARAMS, "tools/call needs a tool name."));
             };
+            let writes = tools()
+                .iter()
+                .any(|tool| tool.name == name && !tool.read_only);
+            if access == Access::ReadOnly && writes {
+                return Step::Answer(answer(id, name, Outcome::Refused(READ_ONLY.to_owned())));
+            }
             Step::Call(Call {
                 id,
                 name: name.to_owned(),
@@ -187,9 +205,10 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-fn list() -> Value {
+fn list(access: Access) -> Value {
     let tools: Vec<Value> = tools()
         .into_iter()
+        .filter(|tool| access == Access::Full || tool.read_only)
         .map(|tool| {
             json!({
                 "name": tool.name,

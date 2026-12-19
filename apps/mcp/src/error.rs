@@ -26,6 +26,10 @@ pub enum BridgeError {
         "The server sent encryption keys that do not verify, so nothing was read or written. Check the account in the Taskies app."
     )]
     Tampered,
+    /// The account needs a second sign-in step (two-factor authentication), which no sign-in
+    /// here offers yet.
+    #[error("This account needs a second sign-in step, which taskies-mcp does not offer yet.")]
+    SecondStep,
     /// A wrong passphrase or recovery key.
     #[error("That did not unlock the vault. Check the passphrase or recovery key and try again.")]
     WrongSecret,

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::rpc::{self, Call, Outcome, Step};
+use crate::rpc::{self, Access, Call, Outcome, Step};
 use crate::{Output, Put, Record, ToolError, call, tools};
 
 fn now() -> i64 {
@@ -214,42 +214,46 @@ fn answered(step: Step) -> Value {
 
 #[test]
 fn initialize_negotiates_the_version() {
-    let asked = answered(rpc::handle(request(
-        1,
-        "initialize",
-        json!({ "protocolVersion": "2025-06-18" }),
-    )));
+    let asked = answered(rpc::handle(
+        request(1, "initialize", json!({ "protocolVersion": "2025-06-18" })),
+        Access::Full,
+    ));
     assert_eq!(asked["id"], 1);
     assert_eq!(asked["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(asked["result"]["serverInfo"]["name"], "taskies");
     assert!(asked["result"]["capabilities"]["tools"].is_object());
-    let unknown = answered(rpc::handle(request(
-        2,
-        "initialize",
-        json!({ "protocolVersion": "1999-01-01" }),
-    )));
+    let unknown = answered(rpc::handle(
+        request(2, "initialize", json!({ "protocolVersion": "1999-01-01" })),
+        Access::Full,
+    ));
     assert_eq!(unknown["result"]["protocolVersion"], rpc::VERSIONS[0]);
 }
 
 #[test]
 fn ping_notifications_and_responses() {
     assert_eq!(
-        answered(rpc::handle(request(7, "ping", json!({})))),
+        answered(rpc::handle(request(7, "ping", json!({})), Access::Full)),
         json!({ "jsonrpc": "2.0", "id": 7, "result": {} })
     );
     let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-    assert_eq!(rpc::handle(note), Step::Silent);
+    assert_eq!(rpc::handle(note, Access::Full), Step::Silent);
     let response = json!({ "jsonrpc": "2.0", "id": 3, "result": {} });
-    assert_eq!(rpc::handle(response), Step::Silent);
-    let junk = answered(rpc::handle(json!({ "hello": 1 })));
+    assert_eq!(rpc::handle(response, Access::Full), Step::Silent);
+    let junk = answered(rpc::handle(json!({ "hello": 1 }), Access::Full));
     assert_eq!(junk["error"]["code"], rpc::INVALID_REQUEST);
-    let missing = answered(rpc::handle(request(4, "resources/list", json!({}))));
+    let missing = answered(rpc::handle(
+        request(4, "resources/list", json!({})),
+        Access::Full,
+    ));
     assert_eq!(missing["error"]["code"], rpc::NO_METHOD);
 }
 
 #[test]
 fn tools_list_has_schemas_and_hints() {
-    let listed = answered(rpc::handle(request(1, "tools/list", json!({}))));
+    let listed = answered(rpc::handle(
+        request(1, "tools/list", json!({})),
+        Access::Full,
+    ));
     let tools = listed["result"]["tools"].as_array().expect("tools");
     assert_eq!(tools.len(), crate::tools().len());
     assert_eq!(tools[0]["inputSchema"]["type"], "object");
@@ -261,12 +265,42 @@ fn tools_list_has_schemas_and_hints() {
 }
 
 #[test]
-fn tools_call_comes_back_to_the_caller_and_errors_become_is_error() {
-    let step = rpc::handle(request(
-        5,
-        "tools/call",
-        json!({ "name": "get_task", "arguments": { "id": "nope" } }),
+fn a_read_only_connection_lists_and_runs_only_reads() {
+    let listed = answered(rpc::handle(
+        request(1, "tools/list", json!({})),
+        Access::ReadOnly,
     ));
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(names.contains(&"search_tasks"));
+    assert!(!names.contains(&"add_task"));
+    let refused = answered(rpc::handle(
+        request(2, "tools/call", json!({ "name": "delete_task" })),
+        Access::ReadOnly,
+    ));
+    assert_eq!(refused["result"]["isError"], true);
+    assert_eq!(refused["result"]["content"][0]["text"], rpc::READ_ONLY);
+    let read = rpc::handle(
+        request(3, "tools/call", json!({ "name": "search_tasks" })),
+        Access::ReadOnly,
+    );
+    assert!(matches!(read, Step::Call(_)));
+}
+
+#[test]
+fn tools_call_comes_back_to_the_caller_and_errors_become_is_error() {
+    let step = rpc::handle(
+        request(
+            5,
+            "tools/call",
+            json!({ "name": "get_task", "arguments": { "id": "nope" } }),
+        ),
+        Access::Full,
+    );
     let Step::Call(Call {
         id,
         name,
@@ -299,7 +333,10 @@ fn tools_call_comes_back_to_the_caller_and_errors_become_is_error() {
         Outcome::from(Err(ToolError::internal("mcp.clock.range", "out of range"))),
     );
     assert_eq!(failed["error"]["code"], rpc::INTERNAL);
-    let nameless = answered(rpc::handle(request(8, "tools/call", json!({}))));
+    let nameless = answered(rpc::handle(
+        request(8, "tools/call", json!({})),
+        Access::Full,
+    ));
     assert_eq!(nameless["error"]["code"], rpc::INVALID_PARAMS);
 }
 

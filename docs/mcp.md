@@ -4,10 +4,10 @@ Issues #13 and #64. An AI client such as Claude can read and manage a person's t
 
 | Transport | Runs | Accounts |
 | --- | --- | --- |
-| [stdio](#stdio) | On the person's device, started by the AI client | Every account; the way for accounts with end-to-end encryption |
-| [HTTP](#http) | Hosted beside the API, for AI clients that need a URL | Accounts without end-to-end encryption only |
+| [stdio](#stdio) | On the person's device, started by the AI client | One account per profile, with or without end-to-end encryption |
+| [HTTP](#http) | On any machine (beside the API, or apart from it, such as a Raspberry Pi), for AI clients that need a URL (Claude.ai and ChatGPT custom connectors, Claude Code) | Many people at once, each signed in with their own Taskies account, with or without end-to-end encryption |
 
-End-to-end encryption ([e2ee.md](./e2ee.md)): a hosted MCP could read an encrypted account only with the account's data key, which would put the key on the server and defeat the encryption. So for an encrypted account the stdio transport on the person's device is the path, and the HTTP transport answers every tool call with "Your data is end-to-end encrypted, so this server cannot read it."
+End-to-end encryption ([e2ee.md](./e2ee.md)): both transports open the records with the account's data key and seal every write before it leaves, so the API server keeps seeing ciphertext only. The machine that runs `taskies-mcp` holds the data key while someone is connected: on stdio that is the person's own device; over HTTP it is the MCP server, whose operator can therefore read the tasks of everyone who signs in there (see [Trust](#trust)).
 
 ## Shared Code
 
@@ -92,67 +92,78 @@ The bridge has the same powers as the person's session: an AI client that runs i
 
 ## HTTP
 
-`taskies-mcp http` serves the same tools over MCP's Streamable HTTP for AI clients that need a URL. It is a separate process beside the API (the API image ships the binary; [deployment-container.md](./deployment-container.md#mcp)) and talks to the API as a sync client with **each caller's own session token**; it holds no account of its own.
+`taskies-mcp http` serves the same tools over MCP's Streamable HTTP for many people at once. It runs on any machine that reaches the API, and talks to the API only as a sync client with each person's own rsauth session; it holds no account of its own, no database, and nothing on disk. It is its own OAuth authorization server, so Claude.ai and ChatGPT custom connectors and Claude Code can add it by its URL alone.
 
 | Item | Value |
 | --- | --- |
-| URL | `POST /mcp` on the address it listens on, behind the reverse proxy (for example `https://mcp.tasks.example.com/mcp`) |
+| URL | `POST /mcp` at the public address (`--url`), for example `https://mcp.tasks.example.com/mcp`, behind a reverse proxy with TLS |
 | Transport | MCP Streamable HTTP, one JSON-RPC message (or a batch of at most 20) per POST, answered with one JSON object |
-| Auth | `Authorization: Bearer <rsauth session token>`; `401` without one, or for a tool call when the API refuses it |
-| Other methods | `405`: there is no GET stream and no session, so a request never depends on an earlier one |
-| Origin | A request with an `Origin` header is refused (`403`) unless the origin is listed, so web pages cannot reach it through a person's browser |
+| Auth | `Authorization: Bearer <access token>` from its own [sign-in](#sign-in); `401` with `WWW-Authenticate: Bearer resource_metadata="<url>/.well-known/oauth-protected-resource/mcp"` without a valid one |
+| Other methods | `405`: there is no GET stream and no MCP session, so a request never depends on an earlier one |
+| Origin | A request to `/mcp` with an `Origin` header is refused (`403`) unless the origin is listed, so web pages cannot reach it through a person's browser |
 
 Notifications (`notifications/initialized`) get `202`.
 
 | Option | Environment | Default |
 | --- | --- | --- |
 | `--server URL` | `TASKIES_MCP_SERVER` | Required: the API's base URL |
+| `--url URL` | `TASKIES_MCP_URL` | Required: the address AI clients reach this server at, `https://` at the root of its host (`http://` only for `localhost`); the OAuth issuer |
 | `--listen ADDRESS` | `TASKIES_MCP_LISTEN` | `127.0.0.1:3100` |
-| `--allow-http` | `TASKIES_MCP_ALLOW_HTTP=true` | Off: plain `http://` only to `localhost`; on, also to an API on a private network |
+| `--allow-http` | `TASKIES_MCP_ALLOW_HTTP=true` | Off: plain `http://` to the API only on `localhost`; on, also to an API on a private network |
 | `--origin ORIGIN` (repeatable) | `TASKIES_MCP_ORIGINS` (comma-separated) | None |
 
-Each tool call first reads the caller's vault from the API (`GET /api/auth/vault`), so a revoked session never reads a cache, and an account with a vault gets the end-to-end encryption answer. The records of each session stay in memory, keyed by the SHA-256 of its token, for at most 256 sessions at a time; a later call pulls only what changed.
+### Sign-In
+
+MCP's authorization flow ([MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)): OAuth 2.1 with discovery, dynamic client registration and PKCE, served by `taskies-mcp` itself (`apps/mcp/src/oauth.rs`, `http.rs`). rsauth is used as it is.
+
+| Route | Does |
+| --- | --- |
+| `GET /.well-known/oauth-protected-resource` (and `/mcp` after it) | Protected resource metadata (RFC 9728): the resource `<url>/mcp` and its authorization server `<url>` |
+| `GET /.well-known/oauth-authorization-server` | Authorization server metadata (RFC 8414): `code` only, PKCE `S256` only, public clients only (`none`), the `iss` parameter (RFC 9207) |
+| `POST /register` | Dynamic client registration (RFC 7591), open to every client. Redirect URIs must be `https`, or `http` on a loopback address (any port, RFC 8252); at most 5. The client id is the registration itself, encoded, so clients stay registered across restarts with nothing stored |
+| `GET /authorize` | The sign-in page, after checking the client, the redirect URI, PKCE and `resource` (RFC 8707). Every refused request gets an error page, never a redirect, since anyone can register a client with any redirect URI |
+| `POST /authorize` | The page's form: signs in and redirects (`303`) to the client with `code`, `state` and `iss` |
+| `POST /token` | `authorization_code` with `code_verifier`, and `refresh_token`, which first checks the session with the API. Access tokens last an hour, and a grant holds one at a time; refresh tokens rotate on every use |
+
+The sign-in page asks for the Taskies username and password, and, for an account with end-to-end encryption that the password does not unlock, its encryption passphrase or a recovery key. It names the client and the host the code goes to, offers **Read only**, and says who can read the data ([Trust](#trust)). It is one HTML page with its style inline, no scripts and nothing from another host, under a Content Security Policy of that style's hash, `frame-ancestors 'none'` and `X-Frame-Options: DENY`; the form only accepts posts from its own origin.
+
+On submit `taskies-mcp`:
+
+1. Signs in to the API over OPAQUE with rsauth's client (the key stretching runs on this machine, at most two sign-ins at a time; others wait up to 20 seconds, then get "busy, try again"). The result is a normal rsauth session, which the account's session list (`GET /api/auth/sessions`, Settings, Accounts) shows as `taskies-mcp (<client name>)`.
+2. Reads the vault. Without one, the connection is plain. With one, the sign-in's OPAQUE export key opens the vault's [password slot](./e2ee.md#password-slot), with no other prompt; without a password slot (or a stale one), the passphrase or recovery key typed on the page opens it. A wrong or missing key signs the new session out again and shows the page with the error.
+3. Keeps a grant in memory: the session, the vault's key id, the data key inside the records cache, and the access (full or read only). The code it sends back is good for one exchange within 60 seconds.
+
+A grant ends, and its tokens stop working at once, when:
+
+- **The session is revoked or expires** in Taskies (signing it out, "Sign out other devices", a password change). Every tool call and every refresh first reads the account's vault with the session (`GET /api/auth/vault`), so the next one answers `401` (or `invalid_grant`) and the client starts the sign-in again.
+- **The vault changes**: the account turned encryption on, off, or to another key. The grant ends and its session is signed out, so a server can never switch a connection to plaintext or another key; the person confirms by signing in again.
+- **`taskies-mcp` restarts**: grants, data keys and records live in memory only, so people sign in again.
+- It is unused for 30 days, or the same account signs in an eleventh time (each account keeps its 10 most recently used grants). One server holds at most 1,024 grants across everyone; past that, the page says it is full. A code that is never exchanged expires after 60 seconds and its session is signed out.
+
+Accounts whose sign-in needs a second step (two-factor authentication), and accounts that sign in with OpenID Connect or email only, cannot use the page yet: it says so. They use the [stdio](#stdio) transport with `--token` on their own device.
+
+Writes follow the same rules as stdio: each is sealed under the vault's key id before it leaves, a pulled record that is not an envelope of that key is left out, and tools never write attachments or keyrings. The sign-in does not move a password record after a rotation of the server's OPAQUE setup (rsauth ADR-017); the person's next sign-in in the Taskies app does that and wraps the password slot again.
+
+### Read Only
+
+With **Read only** on the page, `tools/list` lists only the tools that never change data (`readOnlyHint`), and calling another one answers "This connection is read-only" as a tool error. The choice holds for the grant; connect again to change it. The stdio transport and the in-app AI helper always have full access.
+
+### Trust
+
+Whoever runs an HTTP `taskies-mcp` can read the data of everyone who signs in there: it sees the password on its page (OPAQUE keeps it from the API, not from the page that runs the client), holds the data keys of encrypted accounts in memory, and reads every record its tools touch. The API server still sees neither the password nor the data key. The AI provider sees what the tools return. People should connect only to an MCP server whose operator they trust, or run their own; the sign-in page says so.
+
+Anyone can register a client, so the page shows where the code goes (the redirect host): a person who did not start the connection from their AI app should not sign in.
 
 ### Connecting a Client
 
-1. Get a session token: sign in to the Taskies web app and copy it, or run `taskies-mcp login` on a device. Password sign-in is OPAQUE (`POST /api/auth/opaque/login/start`, then `/finish`, [sync.md](./sync.md#authentication)), so a plain HTTP call with the password no longer works.
-2. Add the server to the client with that token as a bearer header.
-
-Claude Code:
+Add `https://mcp.tasks.example.com/mcp` as a custom connector (Claude.ai: Settings, Connectors, Add custom connector; ChatGPT: Settings, Connectors, Create) and sign in on the page that opens. Claude Code:
 
 ```sh
-claude mcp add --transport http taskies https://mcp.tasks.example.com/mcp \
-  --header "Authorization: Bearer <token>"
+claude mcp add --transport http taskies https://mcp.tasks.example.com/mcp
 ```
 
-Any client that takes a JSON config (the field names differ a little between clients):
-
-```json
-{
-  "mcpServers": {
-    "taskies": {
-      "type": "http",
-      "url": "https://mcp.tasks.example.com/mcp",
-      "headers": { "Authorization": "Bearer <token>" }
-    }
-  }
-}
-```
-
-A quick check with curl:
-
-```sh
-curl -s https://mcp.tasks.example.com/mcp \
-  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-```
-
-A token is a normal rsauth session: it expires with the session and signing out revokes it, so treat it like a password. Connectors that only offer OAuth (Claude.ai and ChatGPT custom connectors) cannot connect yet.
-
-## OAuth
-
-MCP's authorization flow (OAuth 2.1 with discovery and dynamic client registration) needs an authorization server. rsauth has none, and rsauth is used as it is for now, so the HTTP transport takes bearer tokens only. OAuth for MCP needs changes in rsauth and is deferred until rsauth gets them.
+then `/mcp` in Claude Code to sign in.
 
 ## Not Yet
 
-Sections, projects and labels cannot be created or changed, and reminders, time entries and saved filters have no tools. Resources (today, upcoming), scopes (read-only tokens), a confirmation setting for deletes and an action log from the issue are still open. Accounts with end-to-end encryption on ([e2ee.md](./e2ee.md)) cannot be read by the HTTP transport, by design (use the stdio transport).
+Sections, projects and labels cannot be created or changed, and reminders, time entries, saved filters and attachments have no tools. Resources (today, upcoming), a confirmation for deletes and large changes (MCP elicitation needs a server-sent event stream, which the HTTP transport does not keep), and an action log are still open. The sign-in page offers no second sign-in step and no OpenID Connect or email sign-in.

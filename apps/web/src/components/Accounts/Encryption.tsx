@@ -157,7 +157,7 @@ export function Encryption({ account }: { account: Account }) {
         title={!enabled ? "Off" : locked ? "On, locked on this device" : "On"}
         summary={
           enabled
-            ? "Records and files are encrypted on your devices; the server stores only ciphertext. AI tools on the server (MCP) cannot read them."
+            ? "Records and files are encrypted on your devices; the server stores only ciphertext."
             : "Encrypt records and files on your devices so the server cannot read them."
         }
       />
@@ -848,7 +848,10 @@ function EnableDialog({
               Your devices encrypt every record and file before sending them. The server sees only
               ids, dates of changes and sizes.
             </li>
-            <li>AI tools connected to the server (MCP) stop working for this account.</li>
+            <li>
+              AI apps connected through a Taskies MCP server ask you to sign in again, and that
+              server can read your tasks while they are connected.
+            </li>
             <li>CalDAV accounts cannot be used while encryption is on.</li>
             <li>
               If you forget the passphrase and lose the recovery key, nobody can decrypt your data,

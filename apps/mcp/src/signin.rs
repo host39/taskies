@@ -1,0 +1,189 @@
+//! Password sign-in over OPAQUE (rsauth ADR-011), for `taskies-mcp login` and the sign-in page
+//! of the HTTP transport. The password never leaves this process: the server gets a blinded
+//! request and then a proof. The client's key stretching (Argon2id) runs on the blocking pool,
+//! so a sign-in never stalls the server's other requests.
+
+use hyper::Method;
+use rsauth::base64url::{decode, encode};
+use rsauth::opaque::{ClientError, Login, Registration};
+use serde_json::json;
+use zeroize::Zeroizing;
+
+use crate::client::Server;
+use crate::error::{BridgeError, BridgeResult};
+
+/// The user agent of `taskies-mcp login`, as the account's session list shows it.
+pub const AGENT: &str = concat!("taskies-mcp/", env!("CARGO_PKG_VERSION"));
+
+/// A finished sign-in.
+pub struct SignedIn {
+    /// The rsauth session token.
+    pub token: Zeroizing<String>,
+    /// OPAQUE's export key (64 bytes): the key of the vault's password slot (rsauth ADR-016).
+    /// Never sent, logged or stored.
+    pub export_key: Zeroizing<Vec<u8>>,
+    /// The single-use grant to register the password again under the server's current OPAQUE
+    /// setup (rsauth ADR-017), when the record is still under the previous one.
+    pub rekey: Option<String>,
+}
+
+/// Signs in with `username` and `password`, sending `agent` as the user agent the account's
+/// session list shows.
+pub async fn password(
+    server: &Server,
+    username: &str,
+    password: &str,
+    agent: &str,
+) -> BridgeResult<SignedIn> {
+    let secret = Zeroizing::new(password.to_owned());
+    let (login, request) = stretch(move || Login::start(&secret)).await?;
+    let body = json!({ "username": username, "credentialRequest": encode(&request) });
+    let started = server
+        .send_as(
+            Method::POST,
+            "api/auth/opaque/login/start",
+            None,
+            Some(&body),
+            agent,
+        )
+        .await?;
+    if !started.ok() {
+        return Err(started.error());
+    }
+    let data = &started.body["data"];
+    let (Some(state), Some(response)) = (
+        data["login"].as_str(),
+        data["credentialResponse"].as_str().and_then(decode),
+    ) else {
+        return Err(BridgeError::Refused(
+            "the sign-in answer is not an OPAQUE credential response".into(),
+        ));
+    };
+    let secret = Zeroizing::new(password.to_owned());
+    let finished = stretch(move || login.finish(&secret, &response)).await?;
+    let body = json!({ "login": state, "credentialFinalization": encode(&finished.finalization) });
+    let answer = server
+        .send_as(
+            Method::POST,
+            "api/auth/opaque/login/finish",
+            None,
+            Some(&body),
+            agent,
+        )
+        .await?;
+    if answer.status == 202 {
+        return Err(BridgeError::SecondStep);
+    }
+    if !answer.ok() {
+        return Err(match answer.error() {
+            BridgeError::Expired => wrong(),
+            other => other,
+        });
+    }
+    let token = answer.body["data"]["token"]
+        .as_str()
+        .map(|token| Zeroizing::new(token.to_owned()))
+        .ok_or_else(|| BridgeError::Internal("the sign-in answer has no token".into()))?;
+    Ok(SignedIn {
+        token,
+        export_key: finished.export_key,
+        rekey: answer.body["data"]["rekey"].as_str().map(str::to_owned),
+    })
+}
+
+/// [`password`], then, when the finish carried a rekey grant, registers the same password again
+/// under the server's current setup right away ([`rekey`]). The sign-in stands either way: a
+/// failed move is logged and tried again at the next sign-in. The new export key is not kept, so
+/// a vault password slot reads stale afterwards; the stdio bridge does not use one.
+pub async fn moving(
+    server: &Server,
+    username: &str,
+    password: &str,
+    agent: &str,
+) -> BridgeResult<SignedIn> {
+    let signed = crate::signin::password(server, username, password, agent).await?;
+    if let Some(grant) = &signed.rekey
+        && let Err(error) = rekey(server, &signed.token, grant, password).await
+    {
+        tracing::warn!(error = %error, "mcp.opaque.rekey-failed");
+    }
+    Ok(signed)
+}
+
+/// Moves the account's password record to the server's current OPAQUE setup after a sign-in
+/// under the previous one (rsauth ADR-017): registers the same password again with the sign-in's
+/// session and its rekey `grant`, in two round trips. The new export key is dropped (and zeroed).
+pub async fn rekey(server: &Server, token: &str, grant: &str, password: &str) -> BridgeResult<()> {
+    let secret = Zeroizing::new(password.to_owned());
+    let (registration, request) = stretch(move || Registration::start(&secret)).await?;
+    let body = json!({ "rekey": grant, "registrationRequest": encode(&request) });
+    let started = server
+        .send(
+            Method::POST,
+            "api/auth/opaque/rekey/start",
+            Some(token),
+            Some(&body),
+        )
+        .await?;
+    if !started.ok() {
+        return Err(started.error());
+    }
+    let data = &started.body["data"];
+    let (Some(state), Some(response)) = (
+        data["registration"].as_str(),
+        data["registrationResponse"].as_str().and_then(decode),
+    ) else {
+        return Err(BridgeError::Refused(
+            "the rekey answer is not an OPAQUE registration response".into(),
+        ));
+    };
+    let secret = Zeroizing::new(password.to_owned());
+    let upload = stretch(move || registration.finish(&secret, &response))
+        .await?
+        .upload;
+    let body = json!({ "registration": state, "registrationRecord": encode(&upload) });
+    let finished = server
+        .send(
+            Method::POST,
+            "api/auth/opaque/rekey/finish",
+            Some(token),
+            Some(&body),
+        )
+        .await?;
+    if !finished.ok() {
+        return Err(finished.error());
+    }
+    Ok(())
+}
+
+/// Ends the session on the server; a failure changes nothing here.
+pub async fn sign_out(server: &Server, token: &str) {
+    let _ = server
+        .send(Method::POST, "api/auth/logout", Some(token), None)
+        .await;
+}
+
+/// Runs an OPAQUE client step on the blocking pool.
+async fn stretch<T: Send + 'static>(
+    step: impl FnOnce() -> Result<T, ClientError> + Send + 'static,
+) -> BridgeResult<T> {
+    tokio::task::spawn_blocking(step)
+        .await
+        .map_err(|_| BridgeError::Internal("the OPAQUE client stopped".into()))?
+        .map_err(client)
+}
+
+fn wrong() -> BridgeError {
+    BridgeError::Usage("Wrong username or password.".into())
+}
+
+/// A failed OPAQUE client step: a wrong password, or a server answer that cannot be used.
+fn client(error: ClientError) -> BridgeError {
+    match error {
+        ClientError::Rejected => wrong(),
+        ClientError::Malformed => {
+            BridgeError::Refused("the server's OPAQUE message is malformed".into())
+        }
+        _ => BridgeError::Internal("the OPAQUE client failed".into()),
+    }
+}

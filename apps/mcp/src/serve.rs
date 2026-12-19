@@ -8,7 +8,7 @@
 
 use rsauth::vault::Keys;
 use serde_json::Value;
-use taskies_tools::rpc::{self, Call, Outcome, Step};
+use taskies_tools::rpc::{self, Access, Call, Outcome, Step};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::client::Server;
@@ -73,7 +73,7 @@ impl Bridge {
     }
 
     async fn message(&mut self, message: Value) -> Option<Value> {
-        let call = match rpc::handle(message) {
+        let call = match rpc::handle(message, Access::Full) {
             Step::Silent => return None,
             Step::Answer(answer) => return Some(answer),
             Step::Call(call) => call,
