@@ -112,17 +112,17 @@ jobs:
         run: |
           python3 -m venv /tmp/rad
           /tmp/rad/bin/pip install --quiet radicale==3.9.3 xandikos==0.4.11
-          bash scripts/caldav-servers.sh --background
+          bash apps/web/tests/support/caldav-servers.sh --background
           for url in http://127.0.0.1:5232/tester/ http://127.0.0.1:5233/; do
             CALDAV_TEST_URL="$url" CALDAV_TEST_USER=tester CALDAV_TEST_PASSWORD=tester-pass \
-              pnpm --filter @taskies/web exec rstest run src/sync/caldav.live.test.ts
+              pnpm --filter @taskies/web exec rstest run tests/sync/caldav.live.test.ts
           done
 
       # The EteSync adapter against a real Etebase server (the service container above).
       - name: Run live EteSync tests
         env:
           ETESYNC_TEST_URL: http://localhost:3735
-        run: pnpm --filter @taskies/web exec rstest run src/sync/etesync.live.test.ts
+        run: pnpm --filter @taskies/web exec rstest run tests/sync/etesync.live.test.ts
 
       - name: Build web
         run: pnpm --filter @taskies/web build

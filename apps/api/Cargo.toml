@@ -36,6 +36,10 @@ name = "lambda"
 path = "src/bin/lambda.rs"
 required-features = ["lambda"]
 
+[[example]]
+name = "opaque-session"
+path = "tests/support/opaque-session.rs"
+
 [dependencies]
 async-trait = { workspace = true }
 axum = { workspace = true }

@@ -251,13 +251,13 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 
 ### Testing Against a Server
 
-`apps/web/src/sync/caldav.live.test.ts` drives the real adapter with real `fetch` against a CalDAV server: discovery, `MKCALENDAR` from a project, `PROPPATCH` when it is renamed and recoloured, push and pull, edits by another client (unknown `X-` properties and `VALARM` survive), recurring completion (the `DUE` moves, never `STATUS:COMPLETED`), a `412` between pull and push, deletes both ways, the `sync-token` and the `getctag` paths, all-day, timed and `TZID` dues, categories and `RELATED-TO`. It is skipped unless the three variables are set, and each test makes and removes its own calendar, so use a throwaway account.
+`apps/web/tests/sync/caldav.live.test.ts` drives the real adapter with real `fetch` against a CalDAV server: discovery, `MKCALENDAR` from a project, `PROPPATCH` when it is renamed and recoloured, push and pull, edits by another client (unknown `X-` properties and `VALARM` survive), recurring completion (the `DUE` moves, never `STATUS:COMPLETED`), a `412` between pull and push, deletes both ways, the `sync-token` and the `getctag` paths, all-day, timed and `TZID` dues, categories and `RELATED-TO`. It is skipped unless the three variables are set, and each test makes and removes its own calendar, so use a throwaway account.
 
 ```sh
 CALDAV_TEST_URL=https://dav.example.com/dav/ CALDAV_TEST_USER=me CALDAV_TEST_PASSWORD=app-password make test-caldav
 ```
 
-`scripts/caldav-servers.sh` starts Radicale and Xandikos on localhost with throwaway storage (no Docker; `python3 -m venv /tmp/rad && /tmp/rad/bin/pip install radicale xandikos`, or `RAD_BIN=<venv>/bin`) and prints the variables to use for each (`--background` leaves them running, as CI does). Both pass the suite, and CI runs it against both.
+`apps/web/tests/support/caldav-servers.sh` starts Radicale and Xandikos on localhost with throwaway storage (no Docker; `python3 -m venv /tmp/rad && /tmp/rad/bin/pip install radicale xandikos`, or `RAD_BIN=<venv>/bin`) and prints the variables to use for each (`--background` leaves them running, as CI does). Both pass the suite, and CI runs it against both.
 
 ## EteSync
 
@@ -281,7 +281,7 @@ Rules:
 - **Not synced.** Sections, time entries and attachments stay on the device, as with CalDAV; labels travel as `CATEGORIES`. A list another user shared read-only syncs down; changes to its tasks stay on the device with a warning.
 - **CORS.** Etebase servers answer CORS for any origin, so the browser reaches them directly.
 
-`apps/web/src/sync/etesync.live.test.ts` signs up users on a real server and syncs two devices through it: sign-in, lists, an edit, a deletion, a rename, a conflict and a renewed session. It is skipped unless `ETESYNC_TEST_URL` is set; CI runs it against the `etesync/test-server` image, which allows signup.
+`apps/web/tests/sync/etesync.live.test.ts` signs up users on a real server and syncs two devices through it: sign-in, lists, an edit, a deletion, a rename, a conflict and a renewed session. It is skipped unless `ETESYNC_TEST_URL` is set; CI runs it against the `etesync/test-server` image, which allows signup.
 
 ```sh
 docker run -d -p 3735:3735 etesync/test-server:0.15.0

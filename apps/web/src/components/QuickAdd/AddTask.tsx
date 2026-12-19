@@ -21,7 +21,7 @@ export function AddTask({ defaults }: AddTaskProps) {
         <span className="inline-flex size-[18px] items-center justify-center rounded-full text-accent transition-colors group-hover:bg-accent group-hover:text-accent-fg">
           <LuPlus aria-hidden size={16} />
         </span>
-        Add task
+        Add Task
       </button>
       {open && <NewTaskSheet defaults={defaults} onClose={() => setOpen(false)} />}
     </>

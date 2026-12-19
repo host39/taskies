@@ -51,7 +51,7 @@ export function NewTaskSheet({ defaults, onClose }: NewTaskSheetProps) {
     <Dialog
       open={defaults !== null}
       onClose={onClose}
-      label="New task"
+      label="New Task"
       className="detail-sheet max-md:w-full"
     >
       {defaults && <NewTask defaults={defaults} onClose={onClose} />}
@@ -72,7 +72,7 @@ export function TaskSheet({ taskId, onClose, onAsk }: TaskSheetProps) {
   const { tasks } = useWorkspaceState();
   const task = taskId ? tasks.find((item) => item.id === taskId) : undefined;
   return (
-    <Dialog open={task !== undefined} onClose={onClose} label="Task details" className="task-sheet">
+    <Dialog open={task !== undefined} onClose={onClose} label="Task Details" className="task-sheet">
       {task && <Editor key={task.id} task={task} onClose={onClose} onAsk={onAsk} />}
     </Dialog>
   );
@@ -154,7 +154,7 @@ function NewTask({ defaults, onClose }: { defaults: Defaults; onClose: () => voi
 
   return (
     <TaskPanel
-      title="New task"
+      title="New Task"
       onClose={onClose}
       footer={
         <>
@@ -184,7 +184,9 @@ function NewTask({ defaults, onClose }: { defaults: Defaults; onClose: () => voi
               aria-hidden
               className="task-check"
               data-priority={toPriority(fields.priority ?? 4)}
-            />
+            >
+              <span className="task-check-mark" />
+            </span>
           }
         >
           <TitleField

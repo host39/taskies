@@ -1,6 +1,7 @@
 //! Route modules. Each exposes `router()` with its OpenAPI-documented handlers; mount it here.
 
 #[cfg(test)]
+#[path = "../../tests/routes/accounts.rs"]
 mod accounts;
 pub mod assetlinks;
 pub mod assistant;
@@ -9,16 +10,21 @@ pub mod backups;
 pub mod docs;
 pub mod health;
 #[cfg(test)]
+#[path = "../../tests/routes/mcp.rs"]
 mod mcp;
 pub mod oidc;
 #[cfg(test)]
+#[path = "../../tests/routes/passkey.rs"]
 mod passkey;
 #[cfg(test)]
+#[path = "../../tests/routes/rekey.rs"]
 mod rekey;
 #[cfg(test)]
+#[path = "../../tests/routes/signin.rs"]
 mod signin;
 pub mod sync;
 #[cfg(test)]
+#[path = "../../tests/routes/vault.rs"]
 mod vault;
 
 use rsauth::RsAuth;

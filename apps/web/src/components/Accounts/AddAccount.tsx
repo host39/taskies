@@ -340,7 +340,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
         </p>
       )}
       {busy && kind === "taskies" && (
-        <StatusNotice tone="loading" title="Checking sign-in options…">
+        <StatusNotice tone="loading" title="Checking Sign-In Options…">
           Connecting to your Taskies server.
         </StatusNotice>
       )}

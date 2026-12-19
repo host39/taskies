@@ -45,7 +45,7 @@ export function DueRow({
     <>
       <RowButton
         icon={<LuClock aria-hidden size={ICON} />}
-        fieldLabel="Due date"
+        fieldLabel="Due Date"
         aria-label={`Due date: ${due ? dueLabel(due, today) : "No date"}`}
         onClick={() => setOpen(true)}
       >
@@ -57,7 +57,7 @@ export function DueRow({
       </RowButton>
       <DateDialog
         open={open}
-        label="Due date"
+        label="Due Date"
         value={due}
         onSave={(next) => {
           setOpen(false);
@@ -337,7 +337,7 @@ export function StartRow({
     <>
       <RowButton
         icon={<LuCalendarClock aria-hidden size={ICON} />}
-        fieldLabel="Start date"
+        fieldLabel="Start Date"
         aria-label={`Start date: ${start ? dueLabel(start, today) : "No start date"}`}
         onClick={() => setOpen(true)}
       >
@@ -354,7 +354,7 @@ export function StartRow({
       </RowButton>
       <DateDialog
         open={open}
-        label="Start date"
+        label="Start Date"
         value={start}
         onSave={(next) => {
           setOpen(false);

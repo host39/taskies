@@ -116,6 +116,7 @@ export const BoardCard = memo(function BoardCard({
         priority={task.priority}
         recurring={task.recurrence != null}
         blocked={completion.blocked}
+        hasSubtasks={completion.hasSubtasks}
         onToggle={() => void completion.toggle()}
         className="mt-[3px] pointer-coarse:mt-px"
       />

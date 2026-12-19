@@ -1,0 +1,525 @@
+// The accounts section and the sidebar's account groups render with a sync engine.
+
+import { beforeAll, describe, expect, test } from "@rstest/core";
+import { createProject } from "@taskies/wasm";
+import { createVault } from "@taskies/wasm/crypto";
+import { FakeKey, fakeApp, fakeBrowser } from "@test/authenticator";
+import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { Slots, UnlockDialog } from "@web/components/Accounts/Encryption";
+import { RenameDialog } from "@web/components/Accounts/RenameDialog";
+import { type Ui, UiContext } from "@web/components/Shell/ui";
+import { AppRouter } from "@web/routes";
+import { MemoryStore } from "@web/store/memory";
+import { Sync } from "@web/sync/engine";
+import { SyncContext } from "@web/sync/hooks";
+import { type RunInput, SyncError } from "@web/sync/types";
+import { keySupport } from "@web/sync/webauthn";
+import { WorkspaceContext } from "@web/workspace/hooks";
+import { Workspace } from "@web/workspace/workspace";
+import { renderToString } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+
+let workspace: Workspace;
+let sync: Sync | null = null;
+let locked: Sync | null = null;
+let lockedSpace: Workspace;
+
+beforeAll(async () => {
+  await loadTestDomain();
+  const store = new MemoryStore();
+  workspace = await Workspace.open(store);
+  await workspace.addProject("Garden");
+  const offline = {
+    run: async () => {
+      throw new SyncError("The server cannot be reached.", "offline");
+    },
+  };
+  sync = await Sync.open(workspace, store, { taskies: offline, caldav: offline });
+  const account = await sync.addAccount(
+    { kind: "taskies", name: "Work server", url: "https://tasks.example.com", order: 0 },
+    "token"
+  );
+  await workspace.addProject({ name: "Reports", account: account.id });
+
+  // A second device whose account turned encryption on elsewhere: locked here.
+  await loadTestCrypto();
+  const other = new MemoryStore();
+  lockedSpace = await Workspace.open(other);
+  const vault = createVault("correct horse battery", 1).vault;
+  locked = await Sync.open(lockedSpace, other, {
+    taskies: {
+      run: async () => ({
+        state: { cursor: 3, vault: vault.kid, vaultEpoch: 1 },
+        remote: {},
+        meta: [],
+        done: [],
+        warnings: [],
+        locked: true,
+      }),
+    },
+  });
+  await locked.addAccount(
+    { kind: "taskies", name: "Private server", url: "https://tasks.example.com", order: 0 },
+    "token"
+  );
+});
+
+/** The first account's own page, where its status, actions and task lists are. */
+function detail(engine = sync, space = workspace): string {
+  const first = engine?.getState().accounts[0];
+  return render(`/settings/accounts?account=${first?.id ?? ""}`, true, engine, space);
+}
+
+function render(path: string, withSync = true, engine = sync, space = workspace): string {
+  return renderToString(
+    <MemoryRouter initialEntries={[path]}>
+      <WorkspaceContext.Provider value={space}>
+        <SyncContext.Provider value={withSync ? engine : null}>
+          <AppRouter notices={{ memory: false, persistence: "persisted" }} />
+        </SyncContext.Provider>
+      </WorkspaceContext.Provider>
+    </MemoryRouter>
+  );
+}
+
+describe("accounts", () => {
+  test("settings list accounts by name and status; each opens its own page", () => {
+    const html = render("/settings/accounts");
+    expect(html).toContain(">Accounts and Sync</h1>");
+    expect(html).toContain("Work server");
+    expect(html).toContain("Offline · Taskies");
+    expect(html).not.toContain("Sign Out");
+    const page = detail();
+    expect(page).toContain("The server cannot be reached.");
+    expect(page).toContain("Sign Out");
+    expect(page).toContain("Connect Habits");
+    expect(page).not.toContain("Habits Password");
+    expect(page).not.toContain("Add Account");
+    expect(page).toMatch(/aria-label="Back"[^>]*href="\/settings\/accounts"/);
+    // With an account, the kinds wait behind Add Account.
+    expect(html).toContain("Add Account");
+    expect(html).not.toContain("Taskies Server");
+    expect(html).toContain("Default for New Projects");
+    expect(html).toContain("Default for Labels and Settings");
+  });
+
+  test("adding is a step of its own: the kinds, then the form, each with Back one level up", () => {
+    const kinds = render("/settings/accounts?add=new");
+    for (const kind of ["Taskies Server", "CalDAV", "EteSync"]) {
+      expect(kinds).toContain(`>${kind}<`);
+    }
+    expect(kinds).not.toContain("Default for New Projects");
+    expect(kinds).toMatch(/aria-label="Back"[^>]*href="\/settings\/accounts"/);
+    const form = render("/settings/accounts?add=etesync");
+    expect(form).toContain("Learn More About EteSync");
+    expect(form).not.toContain("Add Account");
+    expect(form).toMatch(/aria-label="Back"[^>]*href="\/settings\/accounts"/);
+    expect(render("/settings/accounts")).toMatch(/aria-label="Back"[^>]*href="\/settings"/);
+  });
+
+  test("the sidebar groups projects by account with a status dot", () => {
+    const html = render("/inbox");
+    expect(html).not.toContain(">Local</button>");
+    expect(html).toMatch(/aria-expanded="true" aria-controls="sidebar-source-account-/);
+    const local = html.indexOf("Garden");
+    const heading = html.indexOf("Work server");
+    const synced = html.indexOf("Reports");
+    expect(local).toBeLessThan(heading);
+    expect(heading).toBeLessThan(synced);
+    expect(html).toContain('data-status="offline"');
+    expect(html).toContain("Offline. Sync now");
+  });
+
+  test("Habits shows its own status and only the paired account’s projects", async () => {
+    const store = new MemoryStore();
+    const space = await Workspace.open(store);
+    const engine = await Sync.open(space, store, {});
+    const add = (name: string) =>
+      engine.addAccount(
+        { kind: "taskies", name, url: `https://${name}.example.com`, order: 0 },
+        "token"
+      );
+    const work = await add("work");
+    const home = await add("home");
+    const reports = await space.addProject({ name: "Reports", account: work.id });
+    await space.addProject({ name: "Monthly", parentId: reports.id });
+    await space.addProject({ name: "Garden", account: home.id });
+    await space.addProject("Local");
+    const link: NonNullable<ReturnType<Sync["links"]["view"]>> = {
+      server: "https://habits.example.com",
+      status: "error",
+      message: "Habits is unavailable.",
+      habits: [
+        { id: "walk", name: "Walk" },
+        { id: "read", name: "Read", taskId: "task" },
+      ],
+    };
+    Object.assign(engine, {
+      links: {
+        view: (account: string) => (account === work.id ? link : undefined),
+        milestonesView: () => undefined,
+      },
+    });
+    const page = detail(engine, space);
+    const choices = page.match(/<select[^>]*name="project"[^>]*>(.*?)<\/select>/)?.[1];
+    expect(choices).toContain("Reports");
+    expect(choices).toContain("Monthly");
+    expect(choices).not.toContain("Garden");
+    expect(choices).not.toContain("Local");
+    expect(page).toContain('value="walk"');
+    expect(page).not.toContain('value="read"');
+    expect(page).toContain('aria-label="Unlink Read"');
+    expect(page).toContain("Retry");
+    expect(page).toContain("Disconnect Habits");
+    expect(page).toContain("Forget on This Device");
+    const sidebar = render("/inbox", true, engine, space);
+    expect(sidebar).toContain("Habits is unavailable.");
+    expect(render(`/settings/accounts?account=${home.id}`, true, engine, space)).toContain(
+      "Connect Habits"
+    );
+
+    link.status = "paused";
+    const paused = detail(engine, space);
+    expect(paused).toContain("Resume Sync");
+    expect(paused).not.toContain("Link Habit");
+    link.status = "signedOut";
+    const again = detail(engine, space);
+    expect(again).toContain("Sign In to Habits");
+    expect(again).not.toContain("Sync Habits Now");
+    expect(again).toContain("Forget on This Device");
+  });
+
+  test("the Local source appears when a task belongs to a local project", async () => {
+    const space = await Workspace.open(new MemoryStore());
+    const project = await space.addProject("Local project");
+    await space.addTask({ title: "Local task", projectId: project.id });
+    expect(render("/inbox", false, undefined, space)).toContain(">Local</button>");
+  });
+
+  test("each Taskies account has an encryption section", () => {
+    const html = detail();
+    expect(html).toContain("End-to-End Encryption");
+    expect(html).toMatch(/>Off<.*role="switch"[^>]*aria-checked="false"/);
+    expect(html).not.toContain("Change Passphrase");
+  });
+
+  test("a locked account offers to unlock and shows nothing secret", () => {
+    const html = detail(locked, lockedSpace);
+    expect(html).toContain("Private server");
+    expect(html).toContain("On, locked on this device");
+    expect(html).toContain("Linked apps are unavailable while end-to-end encryption is on.");
+    expect(html).not.toContain("Connect Habits");
+    expect(html).toContain("Locked: enter your encryption passphrase.");
+    expect(html).toContain("Unlock");
+    expect(html).not.toContain(">Turn off<");
+    expect(html).not.toContain(">Turn On<");
+  });
+
+  test("an unlocked account lists its key vault's slots", async () => {
+    const store = new MemoryStore();
+    const space = await Workspace.open(store);
+    // The data key this device cached after unlocking (`e2ee:` plus the account id).
+    const key = JSON.stringify({ kid: "k1", key: "secret" });
+    await space.applyRemote({}, { secrets: { put: [{ id: "e2ee:acc-1", secret: key }] } });
+    const passphrase = {
+      id: "s1",
+      kind: "passphrase" as const,
+      scheme: "rsauth/v1",
+      label: "Passphrase",
+      wrap: "w",
+      lastUsedAt: "2026-12-01T10:00:00Z",
+    };
+    const recovery = { ...passphrase, id: "s2", kind: "recovery_key" as const, label: "Spare" };
+    let slots = [passphrase, recovery];
+    const engine = await Sync.open(
+      space,
+      store,
+      {
+        taskies: {
+          run: async () => ({
+            state: { cursor: 1, vault: "k1", vaultEpoch: 2 },
+            remote: {},
+            meta: [],
+            done: [],
+            warnings: [],
+            vault: { scheme: "rsauth/v1", kid: "k1", epoch: 2, verifier: "v", seal: "s", slots },
+          }),
+        },
+      },
+      { id: () => "acc-1" }
+    );
+    await engine.addAccount(
+      { kind: "taskies", name: "Vault server", url: "https://tasks.example.com", order: 0 },
+      "token"
+    );
+    let html = detail(engine, space);
+    expect(html).toContain("Change Passphrase");
+    expect(html).toContain("Spare");
+    expect(html).toContain("Last used");
+    expect(html).toContain("Make a New Recovery Key");
+    expect(html).toContain('aria-label="Remove Spare"');
+    expect(html).not.toContain("Only one way to unlock");
+
+    slots = [passphrase];
+    await engine.run("acc-1");
+    html = detail(engine, space);
+    expect(html).toContain("Only one way to unlock");
+    expect(html).not.toContain("Spare");
+    expect(html).not.toContain('aria-label="Remove Passphrase"');
+  });
+
+  test("security keys are listed, added, and offered at unlock where the browser can", async () => {
+    const store = new MemoryStore();
+    const space = await Workspace.open(store);
+    const key = JSON.stringify({ kid: "k1", key: "secret" });
+    await space.applyRemote({}, { secrets: { put: [{ id: "e2ee:acc-2", secret: key }] } });
+    const passphrase = {
+      id: "s1",
+      kind: "passphrase" as const,
+      scheme: "rsauth/v1",
+      label: "Passphrase",
+      wrap: "w",
+      lastUsedAt: null,
+    };
+    const blue = {
+      ...passphrase,
+      id: "s3",
+      kind: "security_key" as const,
+      label: "Blue key",
+      credentialId: "Y3JlZA",
+      prfSalt: "c2FsdA",
+      rpId: "tasks.example.com",
+    };
+    const engine = await Sync.open(
+      space,
+      store,
+      {
+        taskies: {
+          run: async () => ({
+            state: { cursor: 1, vault: "k1", vaultEpoch: 2 },
+            remote: {},
+            meta: [],
+            done: [],
+            warnings: [],
+            vault: {
+              scheme: "rsauth/v1",
+              kid: "k1",
+              epoch: 2,
+              verifier: "v",
+              seal: "s",
+              slots: [passphrase, blue],
+            },
+          }),
+        },
+      },
+      { id: () => "acc-2" }
+    );
+    const account = await engine.addAccount(
+      { kind: "taskies", name: "Key server", url: "https://tasks.example.com", order: 0 },
+      "token"
+    );
+    const unlock = () =>
+      renderToString(
+        <SyncContext.Provider value={engine}>
+          <UnlockDialog open account={account} onClose={() => undefined} />
+        </SyncContext.Provider>
+      );
+
+    // Without WebAuthn: listed and removable, but nothing to add or touch.
+    await keySupport();
+    let html = detail(engine, space);
+    expect(html).toContain("Blue key");
+    expect(html).toMatch(/Security key( for tasks\.example\.com)? · Never used/);
+    expect(html).toContain('aria-label="Remove Blue key"');
+    // Any slot can go while another remains, the passphrase too.
+    expect(html).toContain('aria-label="Remove Passphrase"');
+    expect(html).not.toContain(">Add Security Key<");
+    expect(unlock()).not.toContain("Use Security Key");
+
+    let browser = fakeBrowser(new FakeKey("blue"));
+    try {
+      await keySupport();
+      html = detail(engine, space);
+      expect(html).toContain(">Add Security Key<");
+      expect(html).toContain("Security key · Never used");
+      expect(unlock()).toContain("Use Security Key");
+      // A slot bound to another relying party is not offered here.
+      browser.restore();
+      browser = fakeBrowser(new FakeKey("blue"), { hostname: "other.example.com" });
+      await keySupport();
+      expect(unlock()).not.toContain("Use Security Key");
+      html = detail(engine, space);
+      expect(html).toContain("Security key for tasks.example.com · Never used");
+    } finally {
+      browser.restore();
+      await keySupport();
+    }
+
+    // The Android app reaches keys through Credential Manager, for the server's hostname.
+    let app = fakeApp("android");
+    try {
+      await keySupport();
+      html = detail(engine, space);
+      expect(html).toContain(">Add Security Key<");
+      expect(html).toContain("Security key · Never used");
+      expect(unlock()).toContain("Use Security Key");
+    } finally {
+      app.restore();
+    }
+
+    // Android below 9 has the Credential Manager path but no passkeys: say why, too.
+    app = fakeApp("android");
+    app.unavailable = true;
+    try {
+      await keySupport();
+      html = detail(engine, space);
+      expect(html).not.toContain(">Add Security Key<");
+      expect(html).toContain("use security keys or passkeys yet");
+      expect(unlock()).not.toContain("Use Security Key");
+      expect(unlock()).toContain("use security keys or passkeys yet");
+    } finally {
+      app.restore();
+      await keySupport();
+    }
+
+    // The other apps say why there are no keys instead of offering a button that fails.
+    for (const platform of ["linux", "macos", "ios"] as const) {
+      app = fakeApp(platform);
+      try {
+        await keySupport();
+        html = detail(engine, space);
+        expect(html).not.toContain(">Add Security Key<");
+        expect(html).toContain("use security keys or passkeys yet");
+        expect(unlock()).not.toContain("Use Security Key");
+        expect(unlock()).toContain("use security keys or passkeys yet");
+      } finally {
+        app.restore();
+        await keySupport();
+      }
+    }
+  });
+
+  test("without a sync engine the section offers nothing to add", () => {
+    const html = render("/settings/accounts", false);
+    expect(html).toContain("No accounts yet");
+    expect(html).not.toContain(">CalDAV<");
+  });
+
+  test("a CalDAV account lists its task lists with stop and add actions", async () => {
+    const store = new MemoryStore();
+    const space = await Workspace.open(store);
+    const keep = {
+      run: async (input: RunInput) => ({
+        state: input.account.state,
+        remote: {},
+        meta: [],
+        done: [],
+        warnings: [],
+      }),
+    };
+    const engine = await Sync.open(space, store, { caldav: keep });
+    const chores = createProject({ name: "Chores", order: 1 }, "chores", 1);
+    const account = await engine.addAccount(
+      {
+        kind: "caldav",
+        name: "Nextcloud",
+        url: "https://dav.example.com",
+        username: "sam",
+        order: 0,
+      },
+      "app-password",
+      {
+        home: "/cal/sam/",
+        calendars: [{ projectId: "chores", name: "Chores", state: { href: "/cal/sam/chores/" } }],
+      },
+      { projects: { put: [chores] } }
+    );
+    await space.addProject({ name: "Sub", parentId: "chores" });
+    let html = detail(engine, space);
+    expect(html).toContain("Task Lists");
+    expect(html).not.toContain("Linked Apps");
+    expect(html).toContain('aria-label="Stop syncing Chores"');
+    expect(html).toContain("Add Task Lists");
+    // New projects may go to the CalDAV account; shared data only to Taskies accounts.
+    html = render("/settings/accounts", true, engine, space);
+    expect(html).toContain("Default for New Projects");
+    expect(html).not.toContain("Default for Labels and Settings");
+    // The choice row reads the chosen account: here the CalDAV one is a target new projects take.
+    const target = /Default for New Projects<\/span><span class="pref-summary">([^<]*)</;
+    expect(html.match(target)?.[1]).toBe("This device only");
+    await space.setDefaultAccount(account.id);
+    html = render("/settings/accounts", true, engine, space);
+    expect(html.match(target)?.[1]).toBe("Nextcloud");
+  });
+
+  test("accounts can be renamed from settings and from the sidebar heading", async () => {
+    expect(detail()).toContain('aria-label="Rename Work server"');
+    const sidebar = render("/inbox");
+    expect(sidebar).toContain('aria-label="Options for Work server"');
+    // The local group has no menu.
+    expect(sidebar).not.toContain('aria-label="Options for On this device"');
+
+    const account = sync?.getState().accounts[0];
+    if (!account || !sync) throw new Error("account expected");
+    const ui: Ui = {
+      today: "2026-12-05",
+      openTask: () => undefined,
+      quickAdd: () => undefined,
+      editFilter: () => undefined,
+      showHelp: () => undefined,
+      notify: () => undefined,
+      run: async (action) => {
+        await action();
+        return true;
+      },
+    };
+    const dialog = renderToString(
+      <UiContext.Provider value={ui}>
+        <SyncContext.Provider value={sync}>
+          <RenameDialog open account={account} onClose={() => undefined} />
+        </SyncContext.Provider>
+      </UiContext.Provider>
+    );
+    expect(dialog).toContain("Rename Work server");
+    expect(dialog).toContain('value="Work server"');
+    expect(dialog).toContain("Name in the Sidebar");
+
+    await sync.renameAccount(account.id, "  Office  ");
+    expect(render("/inbox")).toContain("Options for Office");
+    await sync.renameAccount(account.id, "Work server");
+  });
+
+  test("the password unlock is offered only where the server offers password sign-in", async () => {
+    const store = new MemoryStore();
+    const space = await Workspace.open(store);
+    const engine = await Sync.open(space, store, {});
+    const header = createVault("correct horse battery", 1).vault;
+    const account = await engine.addAccount(
+      { kind: "taskies", name: "Vault server", url: "https://tasks.example.com", order: 0 },
+      "token"
+    );
+    const ui: Ui = {
+      today: "2026-12-05",
+      openTask: () => undefined,
+      quickAdd: () => undefined,
+      editFilter: () => undefined,
+      showHelp: () => undefined,
+      notify: () => undefined,
+      run: async (action) => {
+        await action();
+        return true;
+      },
+    };
+    const slots = (offered: boolean) =>
+      renderToString(
+        <UiContext.Provider value={ui}>
+          <SyncContext.Provider value={engine}>
+            <Slots account={account} header={{ ...header, epoch: 1 }} offered={offered} />
+          </SyncContext.Provider>
+        </UiContext.Provider>
+      );
+    const summary = "Signing in with your password unlocks too";
+    expect(slots(true)).toContain(summary);
+    expect(slots(false)).not.toContain(summary);
+  });
+});

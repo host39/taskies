@@ -10,7 +10,7 @@
     "preview": "rsbuild preview --port 4000",
     "check": "pnpm type-check && biome check .",
     "check:fix": "biome check --write .",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc --noEmit && tsc -p tsconfig.test.json",
     "format": "biome format --write .",
     "test": "rstest run"
   },

@@ -74,10 +74,10 @@ export function TaskiesSignIn(props: TaskiesSignInProps) {
   if (connection.setup) return <SignInForm {...props} setup={connection.setup} />;
   return (
     <div className="space-y-3">
-      <h3 className="text-base font-semibold">Sign in</h3>
+      <h3 className="text-base font-semibold">Sign In</h3>
       <StatusNotice
         tone={connection.problem ? "error" : "loading"}
-        title={connection.problem ? "Couldn’t load sign-in options" : "Checking sign-in options…"}
+        title={connection.problem ? "Couldn’t Load Sign-In Options" : "Checking Sign-In Options…"}
       >
         {connection.problem ?? "Connecting to your Taskies server."}
       </StatusNotice>
@@ -211,7 +211,7 @@ function SignInForm({
   return (
     <div className="space-y-3">
       <h3 id={`${id}-title`} className="text-base font-semibold">
-        {firstRun ? "Set up this server" : "Sign in"}
+        {firstRun ? "Set Up This Server" : "Sign In"}
       </h3>
       <Intro setup={setup} passkeys={passkeys} />
       {form !== "password" && setupField}
@@ -574,8 +574,8 @@ function PasswordSignIn({
               ? "Creating account…"
               : "Signing in…"
             : creating
-              ? "Create account"
-              : "Sign in"}
+              ? "Create Account"
+              : "Sign In"}
         </button>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-x-6 border-t border-line pt-2 empty:hidden sm:justify-start">
