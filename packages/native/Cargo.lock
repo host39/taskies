@@ -5140,11 +5140,8 @@ dependencies = [
 name = "taskies-dap"
 version = "0.1.0-alpha.1"
 dependencies = [
- "dirs 7.0.0",
- "getrandom 0.4.3",
  "notify-rust",
  "serde",
- "serde_json",
  "taskies-native",
  "tauri",
  "tauri-build",

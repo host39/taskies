@@ -1,12 +1,11 @@
 //! Taskies for Linux, Windows, and macOS (`apps/dap/README.md`): the web app in a Tauri 2
 //! window, with the shared store (`packages/native`), the tray, notifications, start on login,
-//! the local MCP server for AI apps, app backups in a picked folder, and the loopback redirect of OpenID Connect sign-in.
+//! app backups in a picked folder, and the loopback redirect of OpenID Connect sign-in.
 
 // Hides the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backups;
-mod mcp;
 mod notify;
 mod oidc;
 mod tray;
@@ -21,14 +20,6 @@ const HIDDEN: &str = "--hidden";
 fn main() {
     // Before any HTTP client: fetches prefer hybrid post-quantum key exchange.
     taskies_native::tls::install();
-    // `taskies --mcp`: the stdio bridge for AI apps, before anything writes to stdout.
-    if std::env::args().any(|arg| arg == "--mcp") {
-        if let Err(error) = mcp::bridge() {
-            tracing::error!(error = %error, "native.mcp.bridge.failed");
-            std::process::exit(1);
-        }
-        return;
-    }
     taskies_native::logging();
 
     let result = tauri::Builder::default()
@@ -50,7 +41,6 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             taskies_native::open(app.handle())?;
-            app.manage(mcp::Server::default());
             app.manage(oidc::Listener::default());
             tray::create(app.handle())?;
             // The window starts hidden (`tauri.conf.json`), so start on login never flashes it.
@@ -70,9 +60,6 @@ fn main() {
             commands::blob_ids,
             notify::notify,
             tray::tray_timer,
-            mcp::mcp_start,
-            mcp::mcp_stop,
-            mcp::mcp_reply,
             oidc::oidc_listen,
             backup_commands::backup_folder,
             backups::backup_pick,

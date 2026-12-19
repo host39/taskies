@@ -29,7 +29,7 @@
 - **Your data stays yours**: backup and restore as a ZIP of readable JSON with optional encryption, and optional end-to-end encryption on the server.
 - **Sign in your way**: password, OpenID Connect (for example Authelia), or an email code or link.
 - **Optional AI**: an in-app helper with your own Anthropic, OpenAI or self-hosted model, which asks before deleting or changing many tasks.
-- **AI assistants**: a built-in MCP server lets assistants read and add tasks for you, on the server or locally on the desktop.
+- **AI assistants**: a built-in MCP server lets assistants read and add tasks for you, through the `taskies-mcp` server.
 - **Private by design**: the apps talk only to the servers you connect. No web fonts, CDNs, analytics or crash reporting ([privacy](docs/privacy.md)).
 
 ## Get Started

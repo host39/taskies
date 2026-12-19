@@ -3,8 +3,32 @@
 // wait for the person to confirm, and every applied change is one undo step.
 
 import type { ToolCall, ToolResult, ToolSpec } from "@web/assistant/types";
-import { type Answer, type McpRecord, toRecords } from "@web/mcp";
+import { KINDS, type Snapshot } from "@web/store/types";
 import type { Workspace } from "@web/workspace/workspace";
+
+/** One record the tools read; the same shape as `ToolRecord` in `@taskies/wasm/tools`. */
+export type ToolRecord = { kind: string; id: string; data: unknown };
+
+/** What the tools answer: the JSON-RPC reply (`null` for a notification) and the writes. */
+export type ToolAnswer = {
+  reply: unknown;
+  puts: { kind: string; id: string; data: unknown; updatedAt: number }[];
+};
+
+/** `answerMcp` of `@taskies/wasm/tools`, injected so tests can run without the app. */
+export type Answer = (
+  body: string,
+  records: ToolRecord[],
+  now: number,
+  ids: string[]
+) => ToolAnswer;
+
+/** Every row of the workspace as the tools read them. */
+export function toRecords(snapshot: Snapshot): ToolRecord[] {
+  return KINDS.flatMap((kind) =>
+    (snapshot[kind] as { id: string }[]).map((row) => ({ kind, id: row.id, data: row }))
+  );
+}
 
 /** The undo label of changes made by the helper. */
 export const HELPER_LABEL = "Changed by the AI helper";
@@ -54,7 +78,7 @@ export class Toolbox {
   }
 
   /** The records the helper may read: everything outside hidden projects. */
-  records(): McpRecord[] {
+  records(): ToolRecord[] {
     const records = toRecords(this.workspace.snapshot());
     if (this.hidden.size === 0) return records;
     const tasks = new Set<string>();

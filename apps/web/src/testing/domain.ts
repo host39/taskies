@@ -37,7 +37,7 @@ export async function loadTestCrypto(): Promise<void> {
   await loadCrypto({ module_or_path: await bytes("taskies_crypto_wasm_bg.wasm") });
 }
 
-/** The MCP tools module, which the desktop app and the AI helper load on demand. */
+/** The MCP tools module, which the AI helper loads on demand. */
 export async function loadTestTools(): Promise<void> {
   await loadTools({ module_or_path: await bytes("taskies_tools_wasm_bg.wasm") });
 }

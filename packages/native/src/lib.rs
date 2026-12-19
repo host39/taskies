@@ -1,7 +1,6 @@
 //! Shared Rust for the Taskies Tauri apps (`packages/native/README.md`): the SQLite store, the
 //! store commands the web app invokes, and the setup every shell runs (TLS, logging, the data
-//! folder, the main window). Platform code stays in its app: the tray and the MCP server in
-//! `apps/dap`, the widgets and alarms in `apps/apk`.
+//! folder, the main window). Platform code stays in its app: the tray in `apps/dap`, the widgets and alarms in `apps/apk`.
 
 pub mod backups;
 pub mod commands;

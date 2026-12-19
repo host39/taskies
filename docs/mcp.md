@@ -1,13 +1,13 @@
 # MCP
 
-Issues #13 and #64. An AI client such as Claude can read and manage a person's tasks through MCP. MCP is an app of its own, `taskies-mcp` (`apps/mcp`), not part of the API: it runs the tools of `taskies-tools` on **its own copy** of an account's records, which it pulls through `POST /api/v1/sync` like any other client ([sync.md](./sync.md)), and writes back as sync changes, so every change gets a `seq` and reaches the devices. It never reads the database or links `taskies-core`. The desktop app serves the same tools on its local records ("Desktop" below).
+Issues #13 and #64. An AI client such as Claude can read and manage a person's tasks through MCP. MCP is an app of its own, `taskies-mcp` (`apps/mcp`), not part of the API: it runs the tools of `taskies-tools` on **its own copy** of an account's records, which it pulls through `POST /api/v1/sync` like any other client ([sync.md](./sync.md)), and writes back as sync changes, so every change gets a `seq` and reaches the devices. It never reads the database or links `taskies-core`.
 
 | Transport | Runs | Accounts |
 | --- | --- | --- |
 | [stdio](#stdio) | On the person's device, started by the AI client | Every account; the way for accounts with end-to-end encryption |
 | [HTTP](#http) | Hosted beside the API, for AI clients that need a URL | Accounts without end-to-end encryption only |
 
-End-to-end encryption ([e2ee.md](./e2ee.md)): a hosted MCP could read an encrypted account only with the account's data key, which would put the key on the server and defeat the encryption. So for an encrypted account the stdio transport on the person's device (or the desktop app's AI apps setting) is the path, and the HTTP transport answers every tool call with "Your data is end-to-end encrypted, so this server cannot read it."
+End-to-end encryption ([e2ee.md](./e2ee.md)): a hosted MCP could read an encrypted account only with the account's data key, which would put the key on the server and defeat the encryption. So for an encrypted account the stdio transport on the person's device is the path, and the HTTP transport answers every tool call with "Your data is end-to-end encrypted, so this server cannot read it."
 
 ## Shared Code
 
@@ -153,20 +153,6 @@ A token is a normal rsauth session: it expires with the session and signing out 
 
 MCP's authorization flow (OAuth 2.1 with discovery and dynamic client registration) needs an authorization server. rsauth has none, and rsauth is used as it is for now, so the HTTP transport takes bearer tokens only. OAuth for MCP needs changes in rsauth and is deferred until rsauth gets them.
 
-## Desktop
-
-The Linux desktop app (`apps/dap`) serves the same tools to AI apps on the same computer, against the records on the device: local-only projects, CalDAV accounts, and accounts with end-to-end encryption on (the app holds them decrypted). It is off until the person turns on **Settings > AI apps**; the choice is kept on that device only.
-
-- **Server.** `apps/dap/src/mcp.rs` listens on `127.0.0.1` at a random port with a random 32 byte token, and writes both to `mcp.json` in the app's data folder (`~/.local/share/app.taskies/`, mode 0600). It takes only `POST /mcp` with `Authorization: Bearer <token>`, refuses any request with an `Origin` header (so web pages cannot reach it) and any `Host` other than `127.0.0.1` or `localhost`, and compares the token in constant time. Turning AI apps off stops the server and removes the file.
-- **Stdio bridge.** Most clients start a command: `taskies --mcp` reads `mcp.json` and relays JSON-RPC lines from stdin to the running app. Settings shows the client configuration with the path of the installed binary (the AppImage file for AppImages); Taskies must be running.
-- **Tools.** Each request goes to the web view as an `mcp-request` event. The web app (`apps/web/src/mcp.ts`) runs `taskies-tools` as WebAssembly (`@taskies/wasm/tools`, a module of its own), stores the writes as one undoable step labelled "Changed by an AI app" that syncs like any edit, and answers with the `mcp_reply` command. A request waits at most 60 seconds.
-
-Claude Desktop configuration, as Settings shows it:
-
-```json
-{ "mcpServers": { "taskies": { "command": "/usr/bin/taskies", "args": ["--mcp"] } } }
-```
-
 ## Not Yet
 
-Sections, projects and labels cannot be created or changed, and reminders, time entries and saved filters have no tools. Resources (today, upcoming), scopes (read-only tokens), a confirmation setting for deletes and an action log from the issue are still open. Accounts with end-to-end encryption on ([e2ee.md](./e2ee.md)) cannot be read by the HTTP transport, by design (use the stdio transport or the desktop app's AI apps setting).
+Sections, projects and labels cannot be created or changed, and reminders, time entries and saved filters have no tools. Resources (today, upcoming), scopes (read-only tokens), a confirmation setting for deletes and an action log from the issue are still open. Accounts with end-to-end encryption on ([e2ee.md](./e2ee.md)) cannot be read by the HTTP transport, by design (use the stdio transport).

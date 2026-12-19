@@ -58,6 +58,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 - End-to-end encryption without the key vault ([#80](https://github.com/host39/taskies/issues/80), [e2ee.md](./docs/e2ee.md)): the keyring's passphrase and recovery wraps, moving a keyring into a vault and its `taskies/keyring/v1` slots, and the server's keyring rules. The vault alone decides whether an account is encrypted; the `keyring` record is now only the sealed "off" of the last key, which devices that hold the key need to accept that encryption was turned off. No data from before is carried over.
 - The API's Swagger UI page (`/ui`), which loaded its assets from a CDN. The OpenAPI document stays at `/doc`.
 - The API's MCP endpoint `POST /api/mcp`, its `encrypted_sync` tool and `McpService` in `taskies-core` ([#64](https://github.com/host39/taskies/issues/64)): MCP is served by `taskies-mcp`.
+- The desktop app's own MCP server (Settings > AI apps, `taskies --mcp`) ([#13](https://github.com/host39/taskies/issues/13)): AI clients connect to `taskies-mcp` instead ([mcp.md](./docs/mcp.md)).
 - The unused pagination and sort types of the template in `taskies-core` (`PaginatedResult`, `PaginationOptions`, `SortOptions`, `SortDirection`, `DEFAULT_PAGE_SIZE`, `DEFAULT_PAGE_OFFSET`).
 
 ### Upgrade Notes
