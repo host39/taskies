@@ -99,6 +99,23 @@ describe("screens", () => {
     expect(render("/settings", managed)).toContain('href="/settings/assistant"');
   });
 
+  test("keeps the helper route open while its server configuration is loading", async () => {
+    let finish: (response: Response) => void = () => undefined;
+    const providers = new Providers(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const refreshing = providers.refresh([
+      { id: "studio", url: "https://tasks.example", token: "session" },
+    ]);
+    expect(render("/assistant", providers)).toContain("Checking for the AI Helper");
+    finish(Response.json({ kind: "compatible", name: "Studio AI", model: "studio" }));
+    await refreshing;
+    expect(render("/assistant", providers)).toContain("Message Studio AI");
+  });
+
   test("the chat displays the server's provider without a provider switcher", async () => {
     const html = render("/assistant", await configured());
     expect(html).toContain("Message Studio AI");

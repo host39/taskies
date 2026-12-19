@@ -18,6 +18,7 @@ type Active = { connection: Connection; config: ProviderConfig };
 export class Providers {
   private readonly listeners = new Set<() => void>();
   private active?: Active;
+  private loading = false;
   private connections: Connection[] = [];
   private discovery?: AbortController;
 
@@ -50,7 +51,7 @@ export class Providers {
     this.discovery?.abort();
     const controller = new AbortController();
     this.discovery = controller;
-    this.select(undefined);
+    this.select(undefined, connections.length > 0);
     // The first signed-in Taskies account with an assistant configured supplies the provider.
     const offered = await Promise.all(
       connections.map(async (connection) => {
@@ -68,7 +69,11 @@ export class Providers {
         }
       })
     );
-    if (!controller.signal.aborted) this.select(offered.find((item) => item !== undefined));
+    if (!controller.signal.aborted)
+      this.select(
+        offered.find((item) => item !== undefined),
+        false
+      );
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -77,6 +82,8 @@ export class Providers {
   };
 
   selected = (): ProviderConfig | undefined => this.active?.config;
+
+  isLoading = (): boolean => this.loading;
 
   open(): Provider {
     const active = this.active;
@@ -99,9 +106,10 @@ export class Providers {
       : new OpenAiProvider("", config.model, server, config.name, relay);
   }
 
-  private select(active: Active | undefined): void {
-    if (!this.active && !active) return;
+  private select(active: Active | undefined, loading: boolean): void {
+    if (this.active === active && this.loading === loading) return;
     this.active = active;
+    this.loading = loading;
     for (const listener of this.listeners) listener();
   }
 }

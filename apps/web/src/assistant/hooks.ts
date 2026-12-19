@@ -25,6 +25,14 @@ export function useProvider() {
   return useSyncExternalStore(providers?.subscribe ?? never, selected, selected);
 }
 
+const idle = () => false;
+
+export function useHelperLoading(): boolean {
+  const providers = useAssistant()?.providers;
+  const loading = providers?.isLoading ?? idle;
+  return useSyncExternalStore(providers?.subscribe ?? never, loading, loading);
+}
+
 export function useHelperReady(): boolean {
   return useProvider() !== undefined;
 }
