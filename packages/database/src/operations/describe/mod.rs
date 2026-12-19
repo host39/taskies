@@ -17,9 +17,6 @@ pub struct TableDoc {
     pub omitted_columns: &'static [OmittedColumn],
 }
 
-pub const SCHEMA_OVERVIEW: &str =
-    "Register tables in SCHEMA_TABLES as domains are added so readonly grants stay in sync.";
-
 pub const SCHEMA_TABLES: &[TableDoc] = &[
     TableDoc {
         name: "records",

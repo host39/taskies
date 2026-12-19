@@ -13,13 +13,12 @@ Never use `./` or `../` in imports or re-exports. Biome enforces this.
 
 ```typescript
 // BAD
-import { apiFetch } from "./client";
+import { TaskiesAdapter } from "./taskies";
 import { healthResponseSchema } from "../../../packages/contracts/ts/index";
 
 // GOOD
-import { apiFetch } from "@web/api/client";
+import { TaskiesAdapter } from "@web/sync/taskies";
 import { healthResponseSchema } from "@taskies/contracts";
-import { fetchHealth } from "@web/api/routes/health";
 ```
 
 New packages: add `"@<short-name>/*"` to the **root** `tsconfig.json` `paths`, plus an alias in `apps/web/rsbuild.config.ts` and `apps/web/tsconfig.json` when the web app needs it. Cross-package imports use workspace `dependencies` and `package.json` `exports`, not tsconfig paths alone. Does not apply to `package.json` exports, `node_modules`, or `packages/contracts/ts/generated/` (ts-rs writes those files with relative imports and Biome ignores the folder).

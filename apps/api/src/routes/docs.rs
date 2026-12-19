@@ -45,6 +45,7 @@ pub fn router(openapi: OpenApiDocument) -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
+    use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, X_CONTENT_TYPE_OPTIONS};
 
     use crate::helpers::testing::{app, get};
 
@@ -70,6 +71,17 @@ mod tests {
             assert!(response.body["paths"][path].is_object(), "{path} missing");
         }
         assert!(response.body["components"]["securitySchemes"]["bearerAuth"].is_object());
+    }
+
+    #[tokio::test]
+    async fn json_routes_get_the_security_headers() {
+        let response = get(app().await, "/doc").await;
+        assert_eq!(
+            response.headers[CONTENT_SECURITY_POLICY],
+            "default-src 'none'; frame-ancestors 'none'"
+        );
+        assert_eq!(response.headers[X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(response.headers[CACHE_CONTROL], "no-store");
     }
 
     #[tokio::test]

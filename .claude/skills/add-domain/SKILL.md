@@ -102,10 +102,9 @@ Core must **not** depend on contracts; map between entity and DTO in the API.
 
 ### 9. Web
 
-- Add the path to `apps/web/src/api/endpoints.ts`.
-- `apps/web/src/api/routes/<name>s.ts`: `fetchWidgets()` etc. via `apiFetch` + the contract schema.
-- `apps/web/src/routes/<name>s/page.tsx` (default export) with `<PageTitle page="Widgets" />`; add a path constant in `apps/web/src/routes/path.tsx` and an entry in `apps/web/src/routes/index.tsx`.
-- Status, empty, and error states: reuse `ErrorView` / `CenteredPage`; `/undraw-illustrations` for new art.
+- Records the user owns travel through sync (`apps/web/src/sync/taskies.ts`) and the local store, not through calls of their own. Add the path to `apiRoutes` in `@taskies/contracts` only for a route outside sync, and parse its body with the contract schema, as `apps/web/src/sync/backups.ts` does.
+- `apps/web/src/routes/<name>s/page.tsx` (default export) with `<PageTitle page="Widgets" />`; add a path constant in `apps/web/src/routes/path.ts` and a `<Route>` in `apps/web/src/routes/index.tsx`.
+- Status, empty, and error states: reuse `CenteredPage` and the empty states in `components/View`; `/undraw-illustrations` for new art.
 
 The web app only talks to the API over HTTP and only imports `@taskies/contracts`.
 
@@ -123,7 +122,6 @@ The web app only talks to the API over HTTP and only imports `@taskies/contracts
 | --- | --- |
 | Contract | `packages/contracts/src/health.rs`, `packages/contracts/ts/index.ts` (`healthResponseSchema`) |
 | API route | `apps/api/src/routes/health.rs` (OpenAPI, colocated tests) |
-| Web client | `apps/web/src/api/routes/health.ts` (`apiFetch` + schema parse) |
 | Bruno | `apps/api/tests/bruno/00 Health/` |
 
 ## Related

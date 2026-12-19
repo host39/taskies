@@ -17,3 +17,7 @@ catalog:
 # Install scripts that are not needed (protobufjs only prints a notice for @usebruno/cli).
 ignoredBuiltDependencies:
   - protobufjs
+
+# New versions wait three days before pnpm resolves them, like Dependabot's cooldown, so a
+# compromised release is likely pulled before it reaches the lock file.
+minimumReleaseAge: 4320

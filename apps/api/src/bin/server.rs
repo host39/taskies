@@ -53,7 +53,7 @@ async fn serve(context: ApiContext) -> Result<(), BoxError> {
         .with_graceful_shutdown(shutdown())
         .await?;
 
-    context.close().await;
+    context.db.close().await;
     tracing::info!("api.server.stopped");
     Ok(())
 }

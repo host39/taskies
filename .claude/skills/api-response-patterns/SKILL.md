@@ -80,7 +80,7 @@ Transport rejections: unknown route `404 NOT_FOUND`, missing token `401 UNAUTHOR
 - Collections: `GET /api/v1/widgets` (list), `POST /api/v1/widgets` (create)
 - Items: `GET`, `PATCH`, `DELETE /api/v1/widgets/{widgetId}`
 - Path params use `{camelCaseId}` (axum 0.8 and OpenAPI share this syntax)
-- The web app keeps its path constants in `apps/web/src/api/endpoints.ts`
+- The web app takes its paths from `apiRoutes` in `@taskies/contracts`
 
 ## Layer Wiring
 
