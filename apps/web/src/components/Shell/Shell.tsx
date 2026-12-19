@@ -35,7 +35,7 @@ import type { Action } from "@web/shortcuts";
 import type { Persistence } from "@web/store/persist";
 import { followTheme } from "@web/theme";
 import { useWorkspace } from "@web/workspace/hooks";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
 
 /** What the app learned while opening storage, shown as notices. */
@@ -93,6 +93,12 @@ export function Shell({ notices }: { notices: Notices }) {
 
   // The theme choice (Settings, Look and feel) applies here and follows the system.
   useEffect(followTheme, []);
+
+  // The shell keeps the same scroll container when the outlet changes pages.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on page changes only
+  useLayoutEffect(() => {
+    if (main.current) main.current.scrollTop = 0;
+  }, [location.pathname]);
 
   // On a phone the sidebar is a drawer: close it after moving to another page.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on every navigation
