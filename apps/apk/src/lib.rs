@@ -6,6 +6,8 @@
 #[cfg(target_os = "android")]
 mod alarms;
 #[cfg(target_os = "android")]
+mod attachment;
+#[cfg(target_os = "android")]
 mod background;
 #[cfg(target_os = "android")]
 mod credentials;
@@ -28,6 +30,7 @@ pub fn run() {
     let builder = builder
         .plugin(widgets::init())
         .plugin(alarms::init())
+        .plugin(attachment::init())
         .plugin(credentials::init());
 
     let result = builder
@@ -38,6 +41,7 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
             taskies_native::open(app.handle())?;
+            taskies_native::attachment::clean(app.handle());
             taskies_native::show(app.handle());
             Ok(())
         })
@@ -49,6 +53,8 @@ pub fn run() {
             commands::blob_put,
             commands::blob_delete,
             commands::blob_ids,
+            #[cfg(target_os = "android")]
+            attachment::open_attachment,
             backup_commands::backup_folder,
             backup_commands::backup_list,
             backup_commands::backup_write,
