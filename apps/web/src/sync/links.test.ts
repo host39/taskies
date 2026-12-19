@@ -362,6 +362,18 @@ test("Milestones preview drains marked pages and leaves workspace and credential
   calls.length = 0;
   server.encrypted = true;
   await expect(sync.links.previewMilestones(id, MILESTONES, "sam", "password")).rejects.toThrow(
+    "Canceled."
+  );
+  expect(calls.some((url) => url.startsWith(MILESTONES))).toBe(false);
+  sync.stop();
+});
+
+test("a known encrypted Taskies account cannot start a Milestones preview", async () => {
+  const { calls, id, server, sync } = await linked();
+  server.encrypted = true;
+  await sync.run(id, true);
+  expect(sync.getState().status[id]?.status).toBe("locked");
+  await expect(sync.links.previewMilestones(id, MILESTONES, "sam", "password")).rejects.toThrow(
     "unencrypted Taskies account"
   );
   expect(calls.some((url) => url.startsWith(MILESTONES))).toBe(false);
