@@ -53,9 +53,9 @@ Checked against the code and the issues on 2026-12-13. "Shipped" means the behav
 | Sync in the background, without opening the app | Partial: runs while the app is open (load, after writes, every five minutes, on focus, back online) | Gap: sync while the app is closed (Android WorkManager, desktop tray) belongs to #126 |
 | Tell captured work apart from work that reached other devices | Partial: per-account status (synced, syncing, offline, error) and a local outbox | Gap: per-task "not yet synced" state belongs to #126 |
 | End-to-end encryption through RSAuth | Shipped | #47, #127; [e2ee.md](../e2ee.md) |
-| Android quick capture (widget or Quick Settings tile, focused composer, dismiss after Enter) | Shipped: the quick add widget and a Quick Settings tile open a focused field over the current screen ([widgets.md](../widgets.md#quick-capture)) | #130 |
-| Desktop quick capture (global shortcut, Spotlight-style popup) | Gap | #131 |
-| Quick capture on other screens where feasible | Deferred | Evaluated inside #131 |
+| Android quick capture (widget or Quick Settings tile, focused composer, dismiss after Enter) | Shipped: the quick add widget and a Quick Settings tile open a focused field over the current screen ([capture.md](../capture.md), [widgets.md](../widgets.md#quick-capture)) | #130 |
+| Desktop quick capture (global shortcut, Spotlight-style popup) | Shipped: Ctrl+Shift+Space opens a centered capture window ([capture.md](../capture.md)) | #131 |
+| Quick capture on other screens where feasible | Shipped where feasible: the desktop tray's Add task and `taskies --capture` (Wayland); iOS and the browser keep quick add ([capture.md](../capture.md#other-surfaces)) | #131 |
 | Milestones link: whole project or one task or subtask, two-way completion, time tracking, recurring roll-over | Gap | #128, paired with host39/milestones#14 |
 | Habits as due recurring tasks, completion rolls to the next occurrence; history stays in Habits | Gap | #129, paired with host39/habits#4 |
 | Taskies works with neither integration connected | Shipped | Neither integration exists yet; #128 and #129 keep them optional |

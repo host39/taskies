@@ -407,6 +407,19 @@ body {
     @apply flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-1 py-3 pr-4;
   }
 
+  /* The desktop capture window (`capture/window.tsx`): the whole window is one field. */
+  .capture-window {
+    @apply flex h-screen flex-col justify-center gap-1 border border-line bg-raised px-5;
+  }
+
+  .capture-input {
+    @apply w-full bg-transparent text-lg text-fg placeholder:text-muted focus-visible:outline-none;
+  }
+
+  .capture-error {
+    @apply text-sm text-overdue;
+  }
+
   .sheet-input {
     @apply w-full bg-transparent text-base text-fg placeholder:text-muted focus-visible:outline-none;
   }

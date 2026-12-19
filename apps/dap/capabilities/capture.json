@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "capture",
+  "description": "Desktop quick capture: the capture window sends its text to the main window, hears the answer, and hides itself. No store, HTTP, or other commands.",
+  "windows": ["capture"],
+  "permissions": ["core:event:default", "core:window:allow-hide"],
+  "platforms": ["linux", "macOS", "windows"]
+}

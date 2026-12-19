@@ -1,5 +1,6 @@
-// Quick capture (`docs/widgets.md`): text typed outside the app, in the Android capture field,
-// becomes a task here, read like quick add with the normal defaults.
+// Quick capture (`docs/widgets.md`, `docs/capture.md`): text typed outside the app, in the
+// Android capture field or the desktop capture window, becomes a task here, read like quick add
+// with the normal defaults.
 
 import { parseQuickAdd } from "@taskies/wasm";
 import { localDate, localTime } from "@web/views/dates";
