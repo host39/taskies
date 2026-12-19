@@ -19,7 +19,7 @@ import { Siren } from "@web/reminders/siren";
 import { startTray } from "@web/reminders/tray";
 import { AppRouter } from "@web/routes";
 import { AppReturn } from "@web/routes/auth/return";
-import { IndexedDbStore } from "@web/store/indexeddb";
+import { IndexedDbStore, UnsupportedStoreVersion } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
 import { type Persistence, requestPersistence } from "@web/store/persist";
 import type { Store } from "@web/store/types";
@@ -47,6 +47,7 @@ async function openStore(): Promise<{ store: Store; memory: boolean }> {
   try {
     return { store: await IndexedDbStore.open(), memory: false };
   } catch (error) {
+    if (error instanceof UnsupportedStoreVersion) throw error;
     log("warn", "web.store.open.failed", { error: String(error) });
     return { store: new MemoryStore(), memory: true };
   }
@@ -190,6 +191,9 @@ const root = document.getElementById("root");
 if (root) {
   boot(root).catch((error: unknown) => {
     log("error", "web.start.failed", { error: String(error) });
-    root.textContent = "Taskies could not start. Reload the page to try again.";
+    root.textContent =
+      error instanceof UnsupportedStoreVersion
+        ? error.message
+        : "Taskies could not start. Reload the page to try again.";
   });
 }
