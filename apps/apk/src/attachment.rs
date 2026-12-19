@@ -1,14 +1,8 @@
-use serde::Serialize;
 use tauri::ipc::Request;
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime, State, Wry};
 
 pub struct Opener<R: Runtime>(PluginHandle<R>);
-
-#[derive(Serialize)]
-struct FilePath<'a> {
-    path: &'a str,
-}
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("attachment")
@@ -31,7 +25,7 @@ pub async fn open_attachment(
     let path = opened.path.to_str().ok_or("Invalid attachment path.")?;
     opener
         .0
-        .run_mobile_plugin_async::<()>("view", FilePath { path })
+        .run_mobile_plugin_async::<()>("view", serde_json::json!({ "path": path }))
         .await
         .map_err(|_| "No system application could open this attachment.")?;
     opened.expire();
