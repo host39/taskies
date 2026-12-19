@@ -26,8 +26,8 @@ type TaskFields = {
   recurrence: string | null;
   startAllDay?: boolean;
   dueAllDay?: boolean;
-  startTimezone?: string;
-  dueTimezone?: string;
+  startTimezone?: string | null;
+  dueTimezone?: string | null;
 };
 export type ProviderTask = {
   id: string;
@@ -35,8 +35,8 @@ export type ProviderTask = {
   revision: string;
   startAllDay?: boolean;
   dueAllDay?: boolean;
-  startTimezone?: string;
-  dueTimezone?: string;
+  startTimezone?: string | null;
+  dueTimezone?: string | null;
 } & Pick<TaskFields, "title" | "priority" | "allDay"> &
   Partial<TaskFields>;
 type Scope = { provider: ProviderId; account: string; list: string };
@@ -144,8 +144,16 @@ function fields(row: ProviderTask): Fields {
     title: row.title,
     notes: row.notes ?? "",
     priority: row.priority === 0 ? 4 : row.priority <= 3 ? 1 : row.priority <= 6 ? 2 : 3,
-    start: date(row.start, row.startAllDay ?? row.allDay, row.startTimezone ?? row.timezone),
-    due: date(row.due, row.dueAllDay ?? row.allDay, row.dueTimezone ?? row.timezone),
+    start: date(
+      row.start,
+      row.startAllDay ?? row.allDay,
+      typeof row.startAllDay === "boolean" ? row.startTimezone : row.timezone
+    ),
+    due: date(
+      row.due,
+      row.dueAllDay ?? row.allDay,
+      typeof row.dueAllDay === "boolean" ? row.dueTimezone : row.timezone
+    ),
     completed: row.completed ?? null,
     recurrence: row.recurrence ?? null,
   };
@@ -193,8 +201,16 @@ function dateFields(
   if (!startChanged && !dueChanged) return {};
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (provider === "jtx") {
-    const startZone = value.start?.time ? (remote?.startTimezone ?? zone) : "UTC";
-    const dueZone = value.due?.time ? (remote?.dueTimezone ?? zone) : "UTC";
+    const startZone = value.start?.time
+      ? remote?.startAllDay === false
+        ? (remote.startTimezone ?? null)
+        : zone
+      : "UTC";
+    const dueZone = value.due?.time
+      ? remote?.dueAllDay === false
+        ? (remote.dueTimezone ?? null)
+        : zone
+      : "UTC";
     return {
       ...(startChanged
         ? {

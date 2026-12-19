@@ -15,8 +15,10 @@ class Provider {
   lostReply = false;
   sequence = 100;
 
+  constructor(readonly kind: "opentasks" | "jtx" = "opentasks") {}
+
   call = async <T>(command: string, input?: Record<string, unknown>): Promise<T> => {
-    if (input?.provider !== "opentasks" || input?.account !== list.account) {
+    if (input?.provider !== this.kind || input?.account !== list.account) {
       throw new Error("Wrong provider or Android account");
     }
     if (this.deny) throw new Error("Android permission was revoked");
@@ -67,7 +69,7 @@ async function connected(provider: Provider) {
   const account = await engine.addAccount(
     { kind: "davx", name: list.name, url: "", username: list.account, order: 0 },
     undefined,
-    davxState("opentasks", list, project.id),
+    davxState(provider.kind, list, project.id),
     { projects: { put: [project] } }
   );
   return { workspace, store, project, engine, account, sync: () => engine.run(account.id) };
@@ -118,6 +120,37 @@ describe("DAVx⁵ provider sync", () => {
     await workspace.deleteTask(id);
     await sync();
     expect(provider.rows.size).toBe(0);
+  });
+
+  test("keeps floating jtx start dates separate from the due date time zone", async () => {
+    const provider = new Provider("jtx");
+    provider.rows.set("4", {
+      id: "4",
+      revision: "1",
+      title: "Catch the train",
+      allDay: false,
+      priority: 0,
+      start: new Date(2030, 1, 12, 8).getTime(),
+      startAllDay: false,
+      startTimezone: null,
+      due: Date.UTC(2030, 1, 12, 9),
+      dueAllDay: false,
+      timezone: "Asia/Tokyo",
+      dueTimezone: "Asia/Tokyo",
+    });
+    const { workspace, sync } = await connected(provider);
+    const task = workspace.snapshot().tasks[0];
+    if (!task) throw new Error("Provider task did not import");
+    expect(task.start).toEqual({ date: "2030-02-12", time: "08:00:00" });
+    expect(task.due).toEqual({ date: "2030-02-12", time: "18:00:00" });
+    await workspace.updateTask(task.id, { start: { date: "2030-02-12", time: "09:00:00" } });
+    await sync();
+    expect(provider.rows.get("4")).toMatchObject({
+      start: new Date(2030, 1, 12, 9).getTime(),
+      startTimezone: null,
+      due: Date.UTC(2030, 1, 12, 9),
+      dueTimezone: "Asia/Tokyo",
+    });
   });
 
   test("uses a stable insertion token when the provider commits and the reply is lost", async () => {
