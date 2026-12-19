@@ -1,5 +1,6 @@
 import type { PushChange, SyncRecord } from "@taskies/contracts";
 import type { Link, Task } from "@taskies/wasm";
+import { milestoneCompletionState } from "@web/sync/milestones-completion";
 import type { Peer } from "@web/sync/peer";
 import { z } from "zod";
 
@@ -15,6 +16,7 @@ const state = z.object({
   token: z.string().min(1),
   sequence: z.int().nonnegative(),
   pending: z.enum(["add", "remove"]).optional(),
+  completion: milestoneCompletionState.optional(),
 });
 export type MilestonesPair = z.infer<typeof state>;
 
@@ -34,9 +36,10 @@ export function restoreMilestonesPair(
 const details = z.object({
   title: z.string(),
   notes: z.string(),
+  completedAt: z.int().nullable().optional(),
   links: z.array(z.object({ app: z.string(), server: z.string(), id: z.string() })).max(32),
 });
-export type MilestonesDetails = Pick<z.infer<typeof details>, "title" | "notes">;
+export type MilestonesDetails = Pick<z.infer<typeof details>, "title" | "notes" | "completedAt">;
 
 function same(left: { app: string; server: string; id: string }, right: Link) {
   return left.app === right.app && left.server === right.server && left.id === right.id;
@@ -69,10 +72,10 @@ export function reciprocalChange(
   if (!row?.data) return { detail: undefined };
   const parsed = details.safeParse(row.data);
   if (!parsed.success) throw new Error("Milestones returned invalid task details.");
-  const { title, notes, links } = parsed.data;
+  const { title, notes, links, completedAt } = parsed.data;
   const reference: Link = { app: "taskies", server: pair.taskies, id: pair.localId };
   const present = links.some((link) => same(link, reference));
-  const detail = { title, notes };
+  const detail = completedAt === undefined ? { title, notes } : { title, notes, completedAt };
   if (pair.pending === undefined) return { detail: present ? detail : undefined };
   const adding = pair.pending === "add";
   if (present === adding) return { detail };
