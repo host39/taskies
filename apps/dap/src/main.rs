@@ -1,11 +1,13 @@
 //! Taskies for Linux, Windows, and macOS (`apps/dap/README.md`): the web app in a Tauri 2
 //! window, with the shared store (`packages/native`), the tray, notifications, start on login,
-//! app backups in a picked folder, and the loopback redirect of OpenID Connect sign-in.
+//! quick capture, app backups in a picked folder, and the loopback redirect of OpenID Connect
+//! sign-in.
 
 // Hides the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backups;
+mod capture;
 mod notify;
 mod oidc;
 mod tray;
@@ -25,8 +27,11 @@ fn main() {
     let result = tauri::Builder::default()
         // A second launch shows the running window instead of opening the store twice.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            // Started on login: stay in the tray. Started by hand: show the window.
-            if !args.iter().any(|arg| arg == HIDDEN) {
+            // Started on login: stay in the tray. `--capture`: quick capture only. Started by
+            // hand: show the window.
+            if args.iter().any(|arg| arg == capture::ARGUMENT) {
+                capture::open(app);
+            } else if !args.iter().any(|arg| arg == HIDDEN) {
                 taskies_native::show(app);
             }
         }))
@@ -34,6 +39,8 @@ fn main() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![HIDDEN]),
         ))
+        // Quick capture's global shortcut (`src/capture.rs`).
+        .plugin(capture::plugin())
         .plugin(tauri_plugin_http::init())
         // The system folder dialog of app backups (`src/backups.rs`); the web app cannot open it.
         .plugin(tauri_plugin_dialog::init())
@@ -43,8 +50,11 @@ fn main() {
             taskies_native::open(app.handle())?;
             app.manage(oidc::Listener::default());
             tray::create(app.handle())?;
+            capture::register(app.handle());
             // The window starts hidden (`tauri.conf.json`), so start on login never flashes it.
-            if !std::env::args().any(|arg| arg == HIDDEN) {
+            if std::env::args().any(|arg| arg == capture::ARGUMENT) {
+                capture::open(app.handle());
+            } else if !std::env::args().any(|arg| arg == HIDDEN) {
                 taskies_native::show(app.handle());
             }
             Ok(())

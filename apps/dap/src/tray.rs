@@ -15,9 +15,10 @@ pub struct StopItem<R: Runtime>(pub MenuItem<R>);
 
 pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "show", "Show Taskies", true, None::<&str>)?;
+    let add = MenuItem::with_id(app, "add", "Add task", true, None::<&str>)?;
     let stop = MenuItem::with_id(app, "stop", "Stop timer", false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &stop, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &add, &stop, &quit])?;
     app.manage(StopItem(stop));
     let mut tray = TrayIconBuilder::with_id(MAIN)
         .tooltip("Taskies")
@@ -25,6 +26,7 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show(app),
+            "add" => crate::capture::open(app),
             "stop" => {
                 if let Err(error) = app.emit(TIMER_STOP, ()) {
                     tracing::warn!(error = %error, "native.tray.stop.failed");
@@ -50,8 +52,12 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Closing the main window hides it; the tray brings it back.
+/// Closing the main window hides it; the tray brings it back. The capture window hides when it
+/// loses focus.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
+    if let WindowEvent::Focused(focused) = event {
+        crate::capture::on_blur(window, *focused);
+    }
     if let WindowEvent::CloseRequested { api, .. } = event
         && window.label() == MAIN
     {

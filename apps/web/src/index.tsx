@@ -5,6 +5,7 @@ import { AppBackups } from "@web/backups/app";
 import { BrowserShelf, canPickFolder } from "@web/backups/browser";
 import { AppBackupsContext } from "@web/backups/hooks";
 import { deviceShelf } from "@web/backups/shelf";
+import { CAPTURE_WINDOW, listenCaptures } from "@web/capture/desktop";
 import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import type { Notices } from "@web/components/Shell/Shell";
 import { log } from "@web/logging";
@@ -114,6 +115,10 @@ async function start(root: HTMLElement): Promise<void> {
     startTray(workspace).catch((error: unknown) =>
       log("warn", "web.tray.start.failed", { error: String(error) })
     );
+    // Quick capture (`docs/capture.md`): the capture window sends its text here.
+    listenCaptures(workspace).catch((error: unknown) =>
+      log("warn", "web.capture.start.failed", { error: String(error) })
+    );
   }
 
   // Home screen widgets (`docs/widgets.md`): a widget may have opened the app at a list or task.
@@ -168,9 +173,22 @@ async function start(root: HTMLElement): Promise<void> {
   );
 }
 
+/** The desktop capture window (`docs/capture.md`) shows only its field; every other window the app. */
+async function boot(root: HTMLElement): Promise<void> {
+  if (isNative() && !isMobile()) {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    if (getCurrentWindow().label === CAPTURE_WINDOW) {
+      const { startCapture } = await import("@web/capture/window");
+      startCapture(root);
+      return;
+    }
+  }
+  await start(root);
+}
+
 const root = document.getElementById("root");
 if (root) {
-  start(root).catch((error: unknown) => {
+  boot(root).catch((error: unknown) => {
     log("error", "web.start.failed", { error: String(error) });
     root.textContent = "Taskies could not start. Reload the page to try again.";
   });

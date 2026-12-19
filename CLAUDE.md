@@ -45,7 +45,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 | --- | --- |
 | `apps/api` | axum HTTP adapter: composition root (`helpers/bootstrap.rs`), OpenAPI routes, `server` and `lambda` binaries |
 | `apps/mcp` | `taskies-mcp`: the MCP server, an app of its own and a sync client of the API (`docs/mcp.md`); stdio on the device (unlocks the rsauth vault, runs `taskies-tools` on decrypted records) and HTTP hosted beside the API |
-| `apps/dap` | Tauri 2 shell for Linux, Windows, macOS (`apps/dap/README.md`): the web build in a web view, tray, autostart, notifications, local MCP server |
+| `apps/dap` | Tauri 2 shell for Linux, Windows, macOS (`apps/dap/README.md`): the web build in a web view, tray, autostart, notifications, quick capture window |
 | `apps/apk` | Tauri 2 shell for Android (`apps/apk/README.md`): widgets, alarms, the Android project in `gen/android` |
 | `apps/ios` | Tauri 2 shell for iOS (`apps/ios/README.md`): builds only on macOS; CI checks that it compiles |
 | `apps/web` | Rsbuild + React Router SPA: the Taskies UI for the browser and every Tauri app |
@@ -93,6 +93,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 - Environment variables: [docs/env.md](./docs/env.md)
 - Reminders and notifications: [docs/reminders.md](./docs/reminders.md)
 - Android home screen widgets: [docs/widgets.md](./docs/widgets.md)
+- Quick capture on Android and the desktop: [docs/capture.md](./docs/capture.md)
 - Who the apps talk to: [docs/privacy.md](./docs/privacy.md)
 - AI helper (providers, tool loop, confirmations): [docs/assistant.md](./docs/assistant.md)
 - Dependency boundaries: [boundaries.config.mjs](./boundaries.config.mjs)
