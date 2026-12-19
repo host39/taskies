@@ -280,8 +280,6 @@ describe("pages", () => {
     expect(html).toContain("General");
     expect(html).toContain("System theme, reminders at");
     expect(html).toContain("Everything stays on this device");
-    // AI apps (MCP) are only in the desktop app.
-    expect(html).not.toContain('href="/settings/ai-apps"');
     expect(html).not.toContain("Allow Parallel Timers");
   });
 

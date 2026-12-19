@@ -1,6 +1,5 @@
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { isSection, SECTIONS } from "@web/components/Settings/sections";
-import { useReminders } from "@web/reminders/hooks";
 import path, { settingsPath } from "@web/routes/path";
 import { LuArrowLeft } from "react-icons/lu";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -10,10 +9,8 @@ export default function SettingsSectionPage() {
   const { section } = useParams();
   const { search } = useLocation();
   const navigate = useNavigate();
-  const desktop = useReminders()?.platform === "desktop";
 
-  // AI apps (MCP) run only in the desktop app.
-  if (!isSection(section) || (section === "ai-apps" && !desktop)) {
+  if (!isSection(section)) {
     return <Navigate to={path.settings} replace />;
   }
   const { title, Content } = SECTIONS[section];

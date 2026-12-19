@@ -895,10 +895,10 @@ export class Workspace {
     await this.commit("Backup imported", change);
   }
 
-  // AI apps (desktop MCP, `docs/mcp.md`)
+  // AI helper (`docs/assistant.md`)
 
   /**
-   * Stores the writes of the MCP tools as one undoable step, synced like any edit. A write
+   * Stores the writes of the AI helper's tools as one undoable step, synced like any edit. A write
    * with `null` data deletes the record; kinds the workspace does not hold are left out.
    */
   async applyTools(

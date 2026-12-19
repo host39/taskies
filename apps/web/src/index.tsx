@@ -8,7 +8,6 @@ import { deviceShelf } from "@web/backups/shelf";
 import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import type { Notices } from "@web/components/Shell/Shell";
 import { log } from "@web/logging";
-import { mcpEnabled, startMcp } from "@web/mcp";
 import { isAndroid, isMobile, isNative, startNative } from "@web/native";
 import { BrowserNotifier } from "@web/reminders/browser";
 import { type Platform, RemindersContext, type RemindersValue } from "@web/reminders/hooks";
@@ -115,11 +114,6 @@ async function start(root: HTMLElement): Promise<void> {
     startTray(workspace).catch((error: unknown) =>
       log("warn", "web.tray.start.failed", { error: String(error) })
     );
-    if (mcpEnabled()) {
-      startMcp(workspace).catch((error: unknown) =>
-        log("warn", "web.mcp.start.failed", { error: String(error) })
-      );
-    }
   }
 
   // Home screen widgets (`docs/widgets.md`): a widget may have opened the app at a list or task.

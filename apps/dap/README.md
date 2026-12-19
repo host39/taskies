@@ -7,7 +7,6 @@ The Tauri 2 app for Linux, Windows, and macOS ([ADR 005](../../docs/adr/005-cros
 | Entry point | `src/main.rs`: plugins, the store, the tray, and the commands |
 | Tray and window | `src/tray.rs`: closing the window hides it; the tray shows a running timer and has Stop timer and Quit |
 | Reminders | `src/notify.rs`: notifications with Open, Complete, and Snooze on Linux ([docs/reminders.md](../../docs/reminders.md)); start on login with `tauri-plugin-autostart` (started with `--hidden`, it stays in the tray) |
-| AI apps (MCP) | `src/mcp.rs`: a local MCP server for AI apps on the same computer, off until Settings > AI apps turns it on; `taskies --mcp` is its stdio bridge ([docs/mcp.md](../../docs/mcp.md#desktop)) |
 | Outbound HTTP | `tauri-plugin-http`: `apps/web/src/native.ts` sends requests to other origins through the app, so CalDAV servers without CORS headers work |
 | Configuration | `tauri.conf.json`, permissions in `capabilities/`, icons in `icons/` (drawn by `scripts/brand/build.mjs` from `icon.svg`) |
 
