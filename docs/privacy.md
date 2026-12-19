@@ -8,7 +8,7 @@ Taskies talks only to the servers a person connects. The web app, the desktop an
 | --- | --- |
 | Web app | The host that serves it (its own files and WebAssembly), and the servers the person adds in the app |
 | Desktop and Android apps | Nothing until the person adds a server; the app's files are inside the app |
-| Local MCP bridge (`taskies-mcp`) | Only the Taskies server it signed in to, and the system's secret store on the device |
+| MCP server (`taskies-mcp`) | Only the Taskies server it signs in to (stdio: the profile's server and the system's secret store on the device; HTTP: the API at `--server`). Its sign-in page loads nothing from another host |
 | API | Postgres, and what its operator configures: S3 storage, the SMTP server for sign-in, recovery, and signup mail, the OpenID Connect provider |
 
 Servers a person adds in the app:
@@ -37,7 +37,7 @@ Every TLS client that Taskies runs prefers the hybrid post-quantum key exchange 
 | Client | Connection |
 | --- | --- |
 | API | Postgres (with `DB_SSL`), S3 storage, the SMTP server (rsauth's mailer, `lettre`) |
-| Local MCP bridge (`taskies-mcp`) | The Taskies server it signed in to |
+| MCP server (`taskies-mcp`) | The Taskies server it signs in to |
 | Desktop and Android apps | Every server the person adds (the HTTP plugin's reqwest) |
 
 All of them run on rustls's aws-lc-rs provider with its `prefer-post-quantum` feature; ring has no ML-KEM. The API, the one-shot `migrate` and `seed` binaries, the MCP bridge, and the Tauri apps install that provider as the process default at startup, and the S3, Postgres, and MCP clients also pass it explicitly. Tests start local TLS servers that offer only X25519MLKEM768, or list X25519 first, and check that each client lands on X25519MLKEM768. rsauth's OpenID Connect key fetches move to the same provider with the next rsauth update. Building aws-lc-rs needs a C compiler ([dev.md](./dev.md#prerequisites)).

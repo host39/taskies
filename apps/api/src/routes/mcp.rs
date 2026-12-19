@@ -307,14 +307,22 @@ async fn login_signs_in_over_opaque() {
     let address = listen(&app).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
 
-    let token = taskies_mcp::commands::sign_in(&server, "alice", PASSWORD)
+    let token = taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
         .await
-        .expect("signed in");
-    let status = call(&app, "GET", "/api/v1/sync/status", Some(&token), None).await;
+        .expect("signed in")
+        .token;
+    let status = call(
+        &app,
+        "GET",
+        "/api/v1/sync/status",
+        Some(token.as_str()),
+        None,
+    )
+    .await;
     assert_eq!(status.status, StatusCode::OK, "{}", status.body);
 
     for (username, password) in [("alice", "not the password at all"), ("nobody", PASSWORD)] {
-        let refused = taskies_mcp::commands::sign_in(&server, username, password).await;
+        let refused = taskies_mcp::signin::moving(&server, username, password, "test").await;
         assert!(
             matches!(&refused, Err(taskies_mcp::BridgeError::Usage(message)) if message.contains("Wrong username or password")),
             "{username}"
@@ -335,17 +343,25 @@ async fn login_moves_the_record_after_a_setup_rotation() {
     let rotated = opaque_app_on(&fakes, &new, Some(&old)).await;
     let address = listen(&rotated).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
-    taskies_mcp::commands::sign_in(&server, "alice", PASSWORD)
+    taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
         .await
         .expect("signed in under the previous setup");
 
     let after = opaque_app_on(&fakes, &new, None).await;
     let address = listen(&after).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
-    let token = taskies_mcp::commands::sign_in(&server, "alice", PASSWORD)
+    let token = taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
         .await
-        .expect("signed in under the current setup");
-    let status = call(&after, "GET", "/api/v1/sync/status", Some(&token), None).await;
+        .expect("signed in under the current setup")
+        .token;
+    let status = call(
+        &after,
+        "GET",
+        "/api/v1/sync/status",
+        Some(token.as_str()),
+        None,
+    )
+    .await;
     assert_eq!(status.status, StatusCode::OK, "{}", status.body);
 }
 
@@ -367,66 +383,302 @@ async fn a_failed_rekey_keeps_the_mcp_sign_in() {
     let address = listen(&failing).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
 
-    let token = taskies_mcp::commands::sign_in(&server, "alice", PASSWORD)
+    let token = taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
         .await
-        .expect("signed in");
-    let status = call(&rotated, "GET", "/api/v1/sync/status", Some(&token), None).await;
+        .expect("signed in")
+        .token;
+    let status = call(
+        &rotated,
+        "GET",
+        "/api/v1/sync/status",
+        Some(token.as_str()),
+        None,
+    )
+    .await;
     assert_eq!(status.status, StatusCode::OK, "{}", status.body);
 
     // The record did not move: the previous setup still answers it, and the next sign-in moves it.
     let address = listen(&rotated).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
-    taskies_mcp::commands::sign_in(&server, "alice", PASSWORD)
+    taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
         .await
         .expect("signed in");
     let after = opaque_app_on(&fakes, &new, None).await;
     let address = listen(&after).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
-    taskies_mcp::commands::sign_in(&server, "alice", PASSWORD)
+    taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
         .await
         .expect("moved at the second sign-in");
 }
 
-/// The HTTP transport: MCP's Streamable HTTP with each caller's session token, as a sync
-/// client of the API.
+/// The public address of the MCP server in the HTTP tests.
+const URL: &str = "http://localhost:3100";
+const REDIRECT: &str = "http://127.0.0.1/callback";
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+/// A response with its body as text (the sign-in page is HTML).
+struct Page {
+    status: StatusCode,
+    headers: axum::http::HeaderMap,
+    text: String,
+}
+
+async fn page(app: &Router, request: axum::http::Request<axum::body::Body>) -> Page {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let response = app.clone().oneshot(request).await.expect("infallible");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    Page {
+        status,
+        headers,
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+    }
+}
+
+/// Posts `fields` as a form.
+async fn form(app: &Router, uri: &str, fields: &[(&str, &str)], origin: Option<&str>) -> Page {
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(fields)
+        .finish();
+    let mut request =
+        axum::http::Request::post(uri).header("content-type", "application/x-www-form-urlencoded");
+    if let Some(origin) = origin {
+        request = request.header("origin", origin);
+    }
+    page(app, request.body(body.into()).expect("request")).await
+}
+
+/// Registers a client and returns its id.
+async fn register(mcp: &Router) -> String {
+    let request = json!({ "client_name": "Test Client", "redirect_uris": [REDIRECT] });
+    let response = call(mcp, "POST", "/register", None, Some(request)).await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+    response.body["client_id"]
+        .as_str()
+        .expect("client id")
+        .to_owned()
+}
+
+/// The authorization request's fields.
+fn authorization(client: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("client_id", client.to_owned()),
+        ("redirect_uri", REDIRECT.to_owned()),
+        ("response_type", "code".to_owned()),
+        ("code_challenge", CHALLENGE.to_owned()),
+        ("code_challenge_method", "S256".to_owned()),
+        ("state", "xyz".to_owned()),
+        ("resource", format!("{URL}/mcp")),
+    ]
+}
+
+/// Signs in on the page with `extra` fields and returns the page's answer.
+async fn authorize(mcp: &Router, client: &str, extra: &[(&str, &str)]) -> Page {
+    let fields = authorization(client);
+    let mut all: Vec<(&str, &str)> = fields
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
+    all.extend_from_slice(extra);
+    form(mcp, "/authorize", &all, Some(URL)).await
+}
+
+/// The whole sign-in: the page, then the code exchange. Returns the access and refresh tokens.
+async fn connect(mcp: &Router, client: &str, extra: &[(&str, &str)]) -> (String, String) {
+    let signed = authorize(mcp, client, extra).await;
+    assert_eq!(signed.status, StatusCode::SEE_OTHER, "{}", signed.text);
+    let location = signed.headers["location"].to_str().expect("location");
+    let location = url::Url::parse(location).expect("url");
+    let query: HashMap<String, String> = location.query_pairs().into_owned().collect();
+    assert_eq!(query["state"], "xyz");
+    assert_eq!(query["iss"], URL);
+    let exchange = form(
+        mcp,
+        "/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &query["code"]),
+            ("client_id", client),
+            ("redirect_uri", REDIRECT),
+            ("code_verifier", VERIFIER),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(exchange.status, StatusCode::OK, "{}", exchange.text);
+    let tokens: Value = serde_json::from_str(&exchange.text).expect("json");
+    (
+        tokens["access_token"].as_str().expect("access").to_owned(),
+        tokens["refresh_token"]
+            .as_str()
+            .expect("refresh")
+            .to_owned(),
+    )
+}
+
+/// The HTTP transport is its own OAuth server: a client registers, a person signs in on its page
+/// with their Taskies password, and the tools run on their records through the sync API with the
+/// session that sign-in opened, which revoking in Taskies ends.
 #[tokio::test]
-async fn the_http_transport_runs_tools_with_the_callers_session() {
-    let app = app().await;
+async fn the_http_transport_signs_people_in_with_oauth() {
+    let app = opaque_app().await;
+    let alice = opaque_sign_up(&app, "alice", PASSWORD).await;
+    let bob = opaque_sign_up(&app, "bob", PASSWORD).await;
     let address = listen(&app).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
-    let mcp = taskies_mcp::http::router(server, vec!["https://allowed.example".to_owned()]);
-    let alice = sign_up(&app, "alice").await;
+    let mcp = taskies_mcp::http::router(server, URL, vec!["https://allowed.example".to_owned()])
+        .expect("router");
 
-    // A token is needed for everything.
+    // Without a token: 401 pointing at the metadata, which points at the authorization server.
     let ping = rpc(1, "ping", json!({}));
     let response = call(&mcp, "POST", "/mcp", None, Some(ping.clone())).await;
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    let challenge = response.headers["www-authenticate"]
+        .to_str()
+        .expect("header");
+    assert!(
+        challenge.contains(&format!(
+            "resource_metadata=\"{URL}/.well-known/oauth-protected-resource/mcp\""
+        )),
+        "{challenge}"
+    );
+    let resource = call(
+        &mcp,
+        "GET",
+        "/.well-known/oauth-protected-resource/mcp",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(resource.body["resource"], format!("{URL}/mcp"));
+    assert_eq!(resource.body["authorization_servers"][0], URL);
+    let metadata = call(
+        &mcp,
+        "GET",
+        "/.well-known/oauth-authorization-server",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(metadata.body["issuer"], URL);
+    assert_eq!(
+        metadata.body["code_challenge_methods_supported"],
+        json!(["S256"])
+    );
+    assert_eq!(
+        metadata.body["registration_endpoint"],
+        format!("{URL}/register")
+    );
+
+    let client = register(&mcp).await;
+
+    // The page names the client and where the code goes, and cannot be framed.
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(authorization(&client))
+        .finish();
+    let shown = page(
+        &mcp,
+        axum::http::Request::get(format!("/authorize?{query}"))
+            .body(axum::body::Body::empty())
+            .expect("request"),
+    )
+    .await;
+    assert_eq!(shown.status, StatusCode::OK);
+    assert!(shown.text.contains("Test Client") && shown.text.contains("127.0.0.1"));
+    assert_eq!(shown.headers["x-frame-options"], "DENY");
+    assert!(
+        shown.headers["content-security-policy"]
+            .to_str()
+            .expect("policy")
+            .contains("frame-ancestors 'none'")
+    );
+
+    // A redirect URI the client did not register never gets a code.
+    let mut foreign = authorization(&client);
+    foreign[1].1 = "https://evil.example/callback".to_owned();
+    let fields: Vec<(&str, &str)> = foreign.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    let refused = form(&mcp, "/authorize", &fields, Some(URL)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(!refused.headers.contains_key("location"));
+    // Nor does any other refused request: errors stay on the page, never an open redirect.
+    let mut implicit = authorization(&client);
+    implicit[2].1 = "token".to_owned();
+    let fields: Vec<(&str, &str)> = implicit.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    let refused = form(&mcp, "/authorize", &fields, Some(URL)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(!refused.headers.contains_key("location"));
+
+    // A post from another site, or with the wrong password, signs nobody in.
+    let fields = authorization(&client);
+    let mut posted: Vec<(&str, &str)> = fields.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    posted.extend([("username", "alice"), ("password", PASSWORD)]);
+    let cross = form(&mcp, "/authorize", &posted, Some("https://evil.example")).await;
+    assert_eq!(cross.status, StatusCode::FORBIDDEN);
+    let wrong = authorize(
+        &mcp,
+        &client,
+        &[
+            ("username", "alice"),
+            ("password", "not the password at all"),
+        ],
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert!(
+        wrong.text.contains("Wrong username or password"),
+        "{}",
+        wrong.text
+    );
+
+    let (access, refresh) = connect(
+        &mcp,
+        &client,
+        &[("username", "alice"), ("password", PASSWORD)],
+    )
+    .await;
+
+    // The session shows in the account's session list under the client's name.
+    let sessions = call(&app, "GET", "/api/auth/sessions", Some(&alice), None).await;
+    assert!(
+        sessions
+            .body
+            .to_string()
+            .contains("taskies-mcp (Test Client)"),
+        "{}",
+        sessions.body
+    );
 
     let params = json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } });
     let response = call(
         &mcp,
         "POST",
         "/mcp",
-        Some(&alice),
+        Some(&access),
         Some(rpc(1, "initialize", params)),
     )
     .await;
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(response.body["result"]["protocolVersion"], "2025-06-18");
-    assert!(response.body["result"]["capabilities"]["tools"].is_object());
 
     let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-    let response = call(&mcp, "POST", "/mcp", Some(&alice), Some(note)).await;
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(note)).await;
     assert_eq!(response.status, StatusCode::ACCEPTED);
 
     let list = rpc(2, "tools/list", json!({}));
-    let response = call(&mcp, "POST", "/mcp", Some(&alice), Some(list)).await;
-    assert!(response.body.to_string().contains("search_tasks"));
-    assert!(!response.body.to_string().contains("encrypted_sync"));
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(list.clone())).await;
+    assert!(response.body.to_string().contains("add_task"));
 
     // Tools run on the caller's records and write through the sync API.
     let add = tool(3, "add_task", json!({ "text": "Water the plants" }));
-    let response = call(&mcp, "POST", "/mcp", Some(&alice), Some(add.clone())).await;
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(add.clone())).await;
     assert_eq!(
         response.body["result"]["isError"], false,
         "{}",
@@ -435,38 +687,84 @@ async fn the_http_transport_runs_tools_with_the_callers_session() {
     let pulled = call(&app, "POST", "/api/v1/sync", Some(&alice), Some(json!({}))).await;
     assert!(pulled.body.to_string().contains("Water the plants"));
 
-    // Each session sees its own account only.
-    let bob = sign_up(&app, "bob").await;
+    // Each connection sees its own account only; a read-only one cannot write.
+    let (bobs, _) = connect(
+        &mcp,
+        &client,
+        &[
+            ("username", "bob"),
+            ("password", PASSWORD),
+            ("read_only", "on"),
+        ],
+    )
+    .await;
     let search = tool(4, "search_tasks", json!({ "text": "plants" }));
-    let mine = call(&mcp, "POST", "/mcp", Some(&alice), Some(search.clone())).await;
-    assert!(mine.body.to_string().contains("Water the plants"));
-    let theirs = call(&mcp, "POST", "/mcp", Some(&bob), Some(search.clone())).await;
+    let theirs = call(&mcp, "POST", "/mcp", Some(&bobs), Some(search.clone())).await;
+    assert_eq!(theirs.body["result"]["isError"], false, "{}", theirs.body);
     assert!(!theirs.body.to_string().contains("Water the plants"));
+    let listed = call(&mcp, "POST", "/mcp", Some(&bobs), Some(list)).await;
+    assert!(!listed.body.to_string().contains("add_task"));
+    let refused = call(&mcp, "POST", "/mcp", Some(&bobs), Some(add.clone())).await;
+    assert!(
+        text(&refused.body).contains("read-only"),
+        "{}",
+        refused.body
+    );
+    let pulled = call(&app, "POST", "/api/v1/sync", Some(&bob), Some(json!({}))).await;
+    assert!(!pulled.body.to_string().contains("Water the plants"));
 
-    // A batch answers each message; an empty or long one is refused.
+    // A refresh rotates the tokens; the old refresh token is spent.
+    let refreshed = form(
+        &mcp,
+        "/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", &refresh),
+            ("client_id", &client),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(refreshed.status, StatusCode::OK, "{}", refreshed.text);
+    let tokens: Value = serde_json::from_str(&refreshed.text).expect("json");
+    let access = tokens["access_token"].as_str().expect("access").to_owned();
+    let again = form(
+        &mcp,
+        "/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", &refresh),
+            ("client_id", &client),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST);
+
+    // A batch answers each message; an empty one is refused.
     let batch = json!([rpc(5, "ping", json!({})), search.clone()]);
-    let response = call(&mcp, "POST", "/mcp", Some(&alice), Some(batch)).await;
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(batch)).await;
     assert_eq!(response.body.as_array().map(Vec::len), Some(2));
-    let response = call(&mcp, "POST", "/mcp", Some(&alice), Some(json!([]))).await;
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(json!([]))).await;
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
 
     // An unknown protocol version, another method, and a foreign web page are refused.
     let request = axum::http::Request::post("/mcp")
-        .header("authorization", format!("Bearer {alice}"))
+        .header("authorization", format!("Bearer {access}"))
         .header("content-type", "application/json")
         .header("mcp-protocol-version", "1999-01-01")
         .body(axum::body::Body::from(ping.to_string()))
         .expect("request");
     let response = crate::helpers::testing::send(mcp.clone(), request).await;
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    let response = call(&mcp, "GET", "/mcp", Some(&alice), None).await;
+    let response = call(&mcp, "GET", "/mcp", Some(&access), None).await;
     assert_eq!(response.status, StatusCode::METHOD_NOT_ALLOWED);
     for (origin, status) in [
         ("https://evil.example", StatusCode::FORBIDDEN),
         ("https://allowed.example", StatusCode::OK),
     ] {
         let request = axum::http::Request::post("/mcp")
-            .header("authorization", format!("Bearer {alice}"))
+            .header("authorization", format!("Bearer {access}"))
             .header("content-type", "application/json")
             .header("origin", origin)
             .body(axum::body::Body::from(ping.to_string()))
@@ -475,15 +773,168 @@ async fn the_http_transport_runs_tools_with_the_callers_session() {
         assert_eq!(response.status, status, "{origin}");
     }
 
-    // An encrypted account cannot be read here.
-    encrypt(&app, &bob).await;
-    let response = call(&mcp, "POST", "/mcp", Some(&bob), Some(search.clone())).await;
-    assert_eq!(response.body["result"]["isError"], true);
-    assert_eq!(text(&response.body), taskies_mcp::http::ENCRYPTED);
-
-    // A signed-out session gets 401 for a tool call, even with a warm cache.
-    let response = call(&app, "POST", "/api/auth/logout", Some(&alice), None).await;
+    // Revoking the session in Taskies ends the connection at the next tool call, warm cache or not.
+    let response = call(
+        &app,
+        "POST",
+        "/api/auth/sessions/revoke-others",
+        Some(&alice),
+        None,
+    )
+    .await;
     assert!(response.status.is_success(), "{}", response.body);
-    let response = call(&mcp, "POST", "/mcp", Some(&alice), Some(search)).await;
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(search.clone())).await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(ping)).await;
+    assert_eq!(
+        response.status,
+        StatusCode::UNAUTHORIZED,
+        "the grant is gone"
+    );
+}
+
+/// Gives `token`'s account a vault with a recovery key slot, and a password slot when an export
+/// key is given. Returns the keys and the recovery key.
+async fn vault_with(app: &Router, token: &str, export_key: Option<&[u8]>) -> (Keys, RecoveryKey) {
+    // Fresh bytes per vault (two accounts never share a key), counted from a random seed.
+    let seed = *uuid::Uuid::new_v4().as_bytes();
+    let mut counter = 0u8;
+    let mut source = |bytes: &mut [u8]| {
+        for byte in bytes {
+            counter = counter.wrapping_add(1);
+            *byte = seed[usize::from(counter % 16)] ^ counter;
+        }
+    };
+    let keys = Keys::generate(&mut source);
+    let recovery = RecoveryKey::generate(&mut source);
+    let id = new_id(&mut source);
+    let mut slots = vec![
+        keys.recovery(&mut source, &id, "Recovery key", &recovery)
+            .expect("slot"),
+    ];
+    if let Some(export_key) = export_key {
+        let id = new_id(&mut source);
+        slots.push(
+            keys.password(&mut source, &id, "Password", export_key)
+                .expect("slot"),
+        );
+    }
+    let vault = serde_json::to_value(keys.create(slots, 1).expect("vault")).expect("json");
+    let response = call(app, "POST", "/api/auth/vault", Some(token), Some(vault)).await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+    (keys, recovery)
+}
+
+/// Encrypted accounts over HTTP: the sign-in password opens the vault's password slot with no
+/// other prompt; without one, the page needs the passphrase or a recovery key. The tools read the
+/// records decrypted in memory, and every write reaches the server sealed.
+#[tokio::test]
+async fn the_http_transport_serves_encrypted_accounts() {
+    let app = opaque_app().await;
+    let carol = opaque_sign_up(&app, "carol", PASSWORD).await;
+    let dave = opaque_sign_up(&app, "dave", PASSWORD).await;
+    let address = listen(&app).await;
+    let server = Server::new(&format!("http://{address}/")).expect("server");
+    let export = taskies_mcp::signin::password(&server, "carol", PASSWORD, "test")
+        .await
+        .expect("signed in");
+    vault_with(&app, &carol, Some(&export.export_key)).await;
+    let (_, recovery) = vault_with(&app, &dave, None).await;
+    let mcp = taskies_mcp::http::router(
+        Server::new(&format!("http://{address}/")).expect("server"),
+        URL,
+        Vec::new(),
+    )
+    .expect("router");
+    let client = register(&mcp).await;
+
+    // The password slot unlocks at sign-in.
+    let (access, _) = connect(
+        &mcp,
+        &client,
+        &[("username", "carol"), ("password", PASSWORD)],
+    )
+    .await;
+    let add = tool(1, "add_task", json!({ "text": "Renew the passport" }));
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(add.clone())).await;
+    assert_eq!(
+        response.body["result"]["isError"], false,
+        "{}",
+        response.body
+    );
+    let search = tool(2, "search_tasks", json!({ "text": "passport" }));
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(search.clone())).await;
+    assert!(
+        text(&response.body).contains("Renew the passport"),
+        "{}",
+        response.body
+    );
+    let pulled = call(&app, "POST", "/api/v1/sync", Some(&carol), Some(json!({}))).await;
+    let records = pulled.body["pull"].as_array().expect("pull");
+    assert!(!records.is_empty());
+    assert!(
+        records.iter().all(|record| record["data"]["e2ee"] == 1),
+        "{}",
+        pulled.body
+    );
+    assert!(!pulled.body.to_string().contains("passport"));
+
+    // Without a password slot the page asks; a wrong key is refused, a recovery key opens it.
+    let asked = authorize(
+        &mcp,
+        &client,
+        &[("username", "dave"), ("password", PASSWORD)],
+    )
+    .await;
+    assert_eq!(asked.status, StatusCode::UNAUTHORIZED);
+    assert!(
+        asked.text.contains("passphrase or a recovery key"),
+        "{}",
+        asked.text
+    );
+    let wrong = authorize(
+        &mcp,
+        &client,
+        &[
+            ("username", "dave"),
+            ("password", PASSWORD),
+            ("secret", "a wrong passphrase here"),
+        ],
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    let key = recovery.format();
+    let (access, _) = connect(
+        &mcp,
+        &client,
+        &[
+            ("username", "dave"),
+            ("password", PASSWORD),
+            ("secret", key.as_str()),
+        ],
+    )
+    .await;
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(add)).await;
+    assert_eq!(
+        response.body["result"]["isError"], false,
+        "{}",
+        response.body
+    );
+    let pulled = call(&app, "POST", "/api/v1/sync", Some(&dave), Some(json!({}))).await;
+    assert!(!pulled.body.to_string().contains("passport"));
+
+    // A vault that appears after the sign-in (encryption turned on) ends the connection: the
+    // person signs in again, so the server can never write in the clear next to envelopes.
+    let erin = opaque_sign_up(&app, "erin", PASSWORD).await;
+    let (access, _) = connect(
+        &mcp,
+        &client,
+        &[("username", "erin"), ("password", PASSWORD)],
+    )
+    .await;
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(search.clone())).await;
+    assert_eq!(response.status, StatusCode::OK);
+    vault_with(&app, &erin, None).await;
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(search)).await;
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }

@@ -1,42 +1,58 @@
 //! The MCP server over HTTP (`docs/mcp.md`, "HTTP"): MCP's Streamable HTTP transport at
-//! `POST /mcp`, for AI clients that need a URL. It runs beside the API as a separate process and
-//! reaches it as a sync client with each caller's own rsauth session token, like the stdio
-//! bridge does with the profile's token; it never reads the database.
+//! `POST /mcp` for many people at once, with its own OAuth authorization server
+//! (`crate::oauth`). It runs on any machine and reaches the API as a sync client with each
+//! person's own rsauth session, opened on its sign-in page; it never reads the database.
+//!
+//! The sign-in page signs in to the API over OPAQUE, so the session shows in the account's
+//! session list and revoking it there ends the connection at the next tool call. For an account
+//! with end-to-end encryption the sign-in's OPAQUE export key opens the vault's password slot (or
+//! the page takes the passphrase or a recovery key); the data key stays in memory with the grant
+//! and every write is sealed under the vault's key, as on the stdio bridge.
 //!
 //! It answers every request with one JSON object (no SSE stream, no sessions), which the
 //! initialize-based protocol versions allow, so there is no GET stream: other methods get `405`.
-//! An account with end-to-end encryption cannot be read here, by design: the data key belongs on
-//! the person's device, so every tool call for one answers [`ENCRYPTED`].
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
-use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
-use axum::http::header::{AUTHORIZATION, ORIGIN, WWW_AUTHENTICATE};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::extract::{DefaultBodyLimit, Form, Query, State};
+use axum::http::header::{
+    AUTHORIZATION, CACHE_CONTROL, CONTENT_SECURITY_POLICY, LOCATION, ORIGIN, WWW_AUTHENTICATE,
+    X_FRAME_OPTIONS,
+};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use hyper::Method;
+use rsauth::vault::{Header, RecoveryKey};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use taskies_tools::rpc::{self, Call, MAX_BATCH, Outcome, Step, VERSIONS};
-use tokio::sync::Mutex;
+use tokio::sync::Semaphore;
+use url::{Host, Url};
+use zeroize::Zeroizing;
 
 use crate::client::Server;
 use crate::error::{BridgeError, BridgeResult};
+use crate::oauth::{Approval, Authority, Client, Grant, Refusal};
+use crate::pages;
 use crate::records::Cache;
+use crate::signin;
 use crate::sync;
-
-/// What every tool answers for an account with end-to-end encryption (`docs/e2ee.md`).
-pub const ENCRYPTED: &str = "Your data is end-to-end encrypted, so this server cannot read it. Use taskies-mcp on your own device or the Taskies desktop app instead.";
+use crate::vault::{self, Unlock};
 
 /// The largest request body.
 const BODY_LIMIT: usize = 1024 * 1024;
 
-/// The most accounts whose records stay in memory; past it, the caches start over.
-const ACCOUNTS: usize = 256;
+/// The longest a sign-in waits for a free slot.
+const WAIT: Duration = Duration::from_secs(20);
+
+/// Sign-ins that may run at once: each stretches the password (Argon2id) on this machine, and
+/// a passphrase unlock takes 64 MiB, so a small board stays responsive.
+const SIGN_INS: usize = 2;
 
 /// The options of `taskies-mcp http`.
 pub struct Options {
@@ -44,20 +60,39 @@ pub struct Options {
     pub listen: SocketAddr,
     /// The Taskies API (`https://tasks.example.com`).
     pub server: String,
+    /// The address AI clients reach this server at (`https://mcp.tasks.example.com`): the OAuth
+    /// issuer and the base of the resource `/mcp`.
+    pub url: String,
     /// Allow plain `http://` to a server that is not on this machine (a private network).
     pub plain: bool,
-    /// Origins that may call it from a browser; any other `Origin` header is refused.
+    /// Origins that may call `/mcp` from a browser; any other `Origin` header is refused.
     pub origins: Vec<String>,
 }
 
 struct Hosted {
     server: Server,
+    /// The public address without a trailing slash.
+    url: String,
     origins: Vec<String>,
-    /// The records of each session, by the SHA-256 of its token.
-    caches: Mutex<HashMap<[u8; 32], Arc<Mutex<Cache>>>>,
+    authority: Authority,
+    signing: Semaphore,
 }
 
-/// The session expired or was revoked: the whole request gets `401`.
+impl Hosted {
+    fn resource(&self) -> String {
+        format!("{}/mcp", self.url)
+    }
+
+    /// Signs sessions out in the background (grants that ended, sign-ins that did not finish).
+    fn sign_out(self: &Arc<Self>, sessions: Vec<Zeroizing<String>>) {
+        for session in sessions {
+            let hosted = Arc::clone(self);
+            tokio::spawn(async move { signin::sign_out(&hosted.server, &session).await });
+        }
+    }
+}
+
+/// The session expired, was revoked, or its encryption changed: the request gets `401`.
 struct Unauthorized;
 
 /// Serves until the process gets `SIGTERM` or Ctrl-C.
@@ -72,25 +107,53 @@ pub async fn serve(options: Options) -> BridgeResult<()> {
         .map_err(|error| {
             BridgeError::Usage(format!("Cannot listen on {}: {error}", options.listen))
         })?;
-    tracing::info!(listen = %options.listen, server = server.base(), "mcp.http.listening");
-    let app = router(server, options.origins);
+    let app = router(server, &options.url, options.origins)?;
+    tracing::info!(listen = %options.listen, url = %options.url, "mcp.http.listening");
     axum::serve(listener, app)
         .with_graceful_shutdown(stop())
         .await
         .map_err(|error| BridgeError::Internal(error.to_string()))
 }
 
-/// The routes, for `serve` and tests.
-pub fn router(server: Server, origins: Vec<String>) -> Router {
+/// The routes, for `serve` and tests. `url` is the public address (see [`Options::url`]).
+pub fn router(server: Server, url: &str, origins: Vec<String>) -> BridgeResult<Router> {
     let hosted = Arc::new(Hosted {
         server,
+        url: public(url)?,
         origins,
-        caches: Mutex::new(HashMap::new()),
+        authority: Authority::default(),
+        signing: Semaphore::new(SIGN_INS),
     });
-    Router::new()
+    Ok(Router::new()
         .route("/mcp", post(mcp))
+        .route("/.well-known/oauth-protected-resource", get(resource))
+        .route("/.well-known/oauth-protected-resource/mcp", get(resource))
+        .route("/.well-known/oauth-authorization-server", get(metadata))
+        .route("/register", post(register))
+        .route("/authorize", get(authorize).post(sign_in))
+        .route("/token", post(token))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .with_state(hosted)
+        .with_state(hosted))
+}
+
+/// Reads the public address: `https`, or `http` on a loopback address, at the root of its host.
+fn public(url: &str) -> BridgeResult<String> {
+    let parsed = Url::parse(url.trim())
+        .map_err(|_| BridgeError::Usage(format!("'{url}' is not an address.")))?;
+    let loopback = match parsed.host() {
+        Some(Host::Domain(name)) => name == "localhost",
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    };
+    let scheme = parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback);
+    let root = parsed.path() == "/" && parsed.query().is_none() && parsed.fragment().is_none();
+    if !scheme || !root || !parsed.username().is_empty() {
+        return Err(BridgeError::Usage(
+            "--url must be the https:// address of this server's own host, without a path (http:// only for localhost).".into(),
+        ));
+    }
+    Ok(parsed.as_str().trim_end_matches('/').to_owned())
 }
 
 async fn stop() {
@@ -114,6 +177,450 @@ async fn stop() {
     }
 }
 
+// --- Discovery ---
+
+/// Protected resource metadata (RFC 9728).
+async fn resource(State(hosted): State<Arc<Hosted>>) -> Response {
+    Json(json!({
+        "resource": hosted.resource(),
+        "authorization_servers": [hosted.url],
+        "bearer_methods_supported": ["header"],
+        "resource_name": "Taskies",
+    }))
+    .into_response()
+}
+
+/// Authorization server metadata (RFC 8414).
+async fn metadata(State(hosted): State<Arc<Hosted>>) -> Response {
+    let url = &hosted.url;
+    Json(json!({
+        "issuer": url,
+        "authorization_endpoint": format!("{url}/authorize"),
+        "token_endpoint": format!("{url}/token"),
+        "registration_endpoint": format!("{url}/register"),
+        "response_types_supported": ["code"],
+        "response_modes_supported": ["query"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "code_challenge_methods_supported": ["S256"],
+        "token_endpoint_auth_methods_supported": ["none"],
+        "authorization_response_iss_parameter_supported": true,
+    }))
+    .into_response()
+}
+
+/// Dynamic client registration (RFC 7591), open to every client: the id encodes the request.
+async fn register(body: Bytes) -> Response {
+    let Ok(request) = serde_json::from_slice::<Value>(&body) else {
+        let refusal = Refusal::new("invalid_client_metadata", "The body is not JSON.");
+        return (StatusCode::BAD_REQUEST, Json(refusal.body())).into_response();
+    };
+    match Client::register(&request) {
+        Ok((id, client)) => {
+            tracing::info!(client = %client.name, "mcp.oauth.client-registered");
+            let issued = jiff::Timestamp::now().as_second();
+            let body = json!({
+                "client_id": id,
+                "client_id_issued_at": issued,
+                "client_name": client.name,
+                "redirect_uris": client.redirects,
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+                "token_endpoint_auth_method": "none",
+            });
+            (StatusCode::CREATED, Json(body)).into_response()
+        }
+        Err(refusal) => (StatusCode::BAD_REQUEST, Json(refusal.body())).into_response(),
+    }
+}
+
+// --- Authorization ---
+
+/// An authorization request that passed every check.
+struct Checked {
+    client_id: String,
+    client: Client,
+    redirect: String,
+    state: Option<String>,
+    challenge: String,
+    resource: Option<String>,
+    scope: Option<String>,
+    host: String,
+}
+
+/// Checks an authorization request. A failure shows on a page of its own and never redirects:
+/// anyone can register a client with any redirect URI, so redirecting errors without a person's
+/// sign-in would make this server an open redirector.
+fn check(hosted: &Hosted, params: &HashMap<String, String>) -> Result<Checked, String> {
+    let value = |name: &str| params.get(name).filter(|value| !value.is_empty()).cloned();
+    let client_id = value("client_id").unwrap_or_default();
+    let Some(client) = Client::read(&client_id) else {
+        return Err(
+            "This app is not registered with this server. Remove the connector from the app and add it again.".into(),
+        );
+    };
+    let Some(redirect) = value("redirect_uri").filter(|uri| client.redirects_to(uri)) else {
+        return Err("The app asked to send the result to an address it did not register.".into());
+    };
+    let state = value("state");
+    if value("response_type").as_deref() != Some("code") {
+        return Err("The app asked for a sign-in flow this server does not offer.".into());
+    }
+    let challenge = value("code_challenge");
+    let Some(challenge) =
+        challenge.filter(|_| value("code_challenge_method").as_deref() == Some("S256"))
+    else {
+        return Err(
+            "The app did not protect the sign-in with PKCE (S256), which this server requires."
+                .into(),
+        );
+    };
+    let resource = value("resource");
+    if let Some(asked) = &resource
+        && asked.trim_end_matches('/') != hosted.resource()
+        && asked.trim_end_matches('/') != hosted.url
+    {
+        return Err("The app asked for access to another server.".into());
+    }
+    let host = Url::parse(&redirect)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    Ok(Checked {
+        client_id,
+        client,
+        redirect,
+        state,
+        challenge,
+        resource,
+        scope: value("scope"),
+        host,
+    })
+}
+
+/// The sign-in page.
+async fn authorize(
+    State(hosted): State<Arc<Hosted>>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    match check(&hosted, &params) {
+        Ok(checked) => form(&hosted, &checked, None, "", StatusCode::OK),
+        Err(message) => html(StatusCode::BAD_REQUEST, pages::problem(&message)),
+    }
+}
+
+fn form(
+    hosted: &Hosted,
+    checked: &Checked,
+    error: Option<&str>,
+    username: &str,
+    status: StatusCode,
+) -> Response {
+    let request = pages::Request {
+        client_id: &checked.client_id,
+        client_name: &checked.client.name,
+        redirect_uri: &checked.redirect,
+        state: checked.state.as_deref(),
+        code_challenge: &checked.challenge,
+        resource: checked.resource.as_deref(),
+        scope: checked.scope.as_deref(),
+        host: &checked.host,
+        server: hosted.server.base(),
+    };
+    html(status, pages::authorize(&request, error, username))
+}
+
+fn html(status: StatusCode, body: String) -> Response {
+    let mut response = (status, Html(body)).into_response();
+    let headers = response.headers_mut();
+    if let Ok(policy) = HeaderValue::from_str(&pages::POLICY) {
+        headers.insert(CONTENT_SECURITY_POLICY, policy);
+    }
+    headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// `redirect` with `params` added to its query, and the issuer (RFC 9207). The redirect URI was
+/// registered, so it parses.
+fn with_query(redirect: &str, issuer: &str, params: &[(&str, Option<&str>)]) -> String {
+    let Ok(mut url) = Url::parse(redirect) else {
+        return redirect.to_owned();
+    };
+    {
+        let mut query = url.query_pairs_mut();
+        for (name, value) in params {
+            if let Some(value) = value {
+                query.append_pair(name, value);
+            }
+        }
+        query.append_pair("iss", issuer);
+    }
+    url.into()
+}
+
+/// `303` to `location`.
+fn see(location: &str) -> Response {
+    match HeaderValue::from_str(location) {
+        Ok(location) => (
+            StatusCode::SEE_OTHER,
+            [
+                (LOCATION, location),
+                (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
+        )
+            .into_response(),
+        Err(_) => html(
+            StatusCode::BAD_REQUEST,
+            pages::problem("The redirect address is not valid."),
+        ),
+    }
+}
+
+/// The sign-in form's post: signs in to the API, unlocks the vault, and sends the code back.
+async fn sign_in(
+    State(hosted): State<Arc<Hosted>>,
+    headers: HeaderMap,
+    Form(params): Form<HashMap<String, String>>,
+) -> Response {
+    // Only this server's own page may post here.
+    if let Some(origin) = headers.get(ORIGIN)
+        && origin.as_bytes() != hosted.url.as_bytes()
+    {
+        return html(
+            StatusCode::FORBIDDEN,
+            pages::problem("This sign-in came from another site."),
+        );
+    }
+    let checked = match check(&hosted, &params) {
+        Ok(checked) => checked,
+        Err(message) => return html(StatusCode::BAD_REQUEST, pages::problem(&message)),
+    };
+    let username = params
+        .get("username")
+        .map(|name| name.trim())
+        .unwrap_or_default();
+    let password = Zeroizing::new(params.get("password").cloned().unwrap_or_default());
+    let secret = Zeroizing::new(params.get("secret").cloned().unwrap_or_default());
+    let again = |message: &str, status: StatusCode| {
+        form(&hosted, &checked, Some(message), username, status)
+    };
+    if username.is_empty() || password.is_empty() {
+        return again("Enter your username and password.", StatusCode::BAD_REQUEST);
+    }
+    // Waits a little for a free slot, so a few slow or failed sign-ins do not turn people away.
+    let Ok(Ok(_permit)) = tokio::time::timeout(WAIT, hosted.signing.acquire()).await else {
+        return again(
+            "This server is busy signing other people in. Try again in a moment.",
+            StatusCode::TOO_MANY_REQUESTS,
+        );
+    };
+    let (room, ended) = hosted.authority.room();
+    hosted.sign_out(ended);
+    if !room {
+        return again(
+            "This server holds as many connections as it can. Try again later.",
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
+    }
+    let agent = format!("taskies-mcp ({})", checked.client.name);
+    let signed = match signin::password(&hosted.server, username, &password, &agent).await {
+        Ok(signed) => signed,
+        Err(error) => {
+            return again(&readable(&error), StatusCode::UNAUTHORIZED);
+        }
+    };
+    let (kid, cache) = match unlock(&hosted.server, &signed, &secret).await {
+        Ok(unlocked) => unlocked,
+        Err(error) => {
+            signin::sign_out(&hosted.server, &signed.token).await;
+            return again(&readable(&error), StatusCode::UNAUTHORIZED);
+        }
+    };
+    let access = if params.contains_key("read_only") {
+        rpc::Access::ReadOnly
+    } else {
+        rpc::Access::Full
+    };
+    let approval = Approval {
+        client: checked.client_id.clone(),
+        redirect: checked.redirect.clone(),
+        challenge: checked.challenge.clone(),
+        grant: Grant {
+            session: signed.token.clone(),
+            kid,
+            access,
+            client: checked.client_id.clone(),
+            account: username.to_lowercase(),
+            cache: tokio::sync::Mutex::new(cache),
+        },
+    };
+    match hosted.authority.approve(approval) {
+        Ok(code) => {
+            tracing::info!(client = %checked.client.name, read_only = access == rpc::Access::ReadOnly, "mcp.oauth.signed-in");
+            see(&with_query(
+                &checked.redirect,
+                &hosted.url,
+                &[("code", Some(&code)), ("state", checked.state.as_deref())],
+            ))
+        }
+        Err(session) => {
+            signin::sign_out(&hosted.server, &session).await;
+            again(
+                "This server holds as many connections as it can. Try again later.",
+                StatusCode::SERVICE_UNAVAILABLE,
+            )
+        }
+    }
+}
+
+/// A sign-in or unlock failure in words for the page; server details stay in the log.
+fn readable(error: &BridgeError) -> String {
+    match error {
+        BridgeError::Usage(message) | BridgeError::NoSlot(message) => message.clone(),
+        BridgeError::SecondStep => "This account needs a second sign-in step, which this sign-in page does not offer yet. Use taskies-mcp on your own device with a session token instead.".into(),
+        BridgeError::WrongSecret | BridgeError::RecoveryTypo | BridgeError::Tampered => error.to_string(),
+        BridgeError::Server { status: 429, .. } => "Too many sign-in attempts. Wait a while and try again.".into(),
+        other => {
+            tracing::warn!(error = %other, "mcp.oauth.sign-in-failed");
+            "The Taskies server could not sign you in. Try again later.".into()
+        }
+    }
+}
+
+/// Opens the account's vault after a sign-in: with the password slot through the sign-in's
+/// export key, else with the passphrase or recovery key typed on the page. Returns the vault's
+/// key id and a cache under its key, or a plain cache for an account without a vault.
+async fn unlock(
+    server: &Server,
+    signed: &signin::SignedIn,
+    secret: &str,
+) -> BridgeResult<(Option<String>, Cache)> {
+    let answer = server
+        .send(Method::GET, "api/auth/vault", Some(&signed.token), None)
+        .await?;
+    if answer.status == 404 {
+        return Ok((None, Cache::plain()));
+    }
+    if !answer.ok() {
+        return Err(answer.error());
+    }
+    let header: Header =
+        serde_json::from_value(answer.body["data"].clone()).map_err(|_| BridgeError::Tampered)?;
+    let mut opened = None;
+    if header.password().is_some() {
+        match vault::open(&header, &Unlock::Password(&signed.export_key), 0) {
+            Ok(keys) => opened = Some(keys),
+            Err(BridgeError::WrongSecret | BridgeError::Internal(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let (keys, slot) = match opened {
+        Some(opened) => opened,
+        None if secret.trim().is_empty() => {
+            return Err(BridgeError::Usage(
+                "This account is end-to-end encrypted, and its sign-in password does not unlock it. Enter its encryption passphrase or a recovery key.".into(),
+            ));
+        }
+        None => {
+            let typed = Zeroizing::new(secret.trim().to_owned());
+            // The passphrase stretch (Argon2id, 64 MiB) runs on the blocking pool.
+            tokio::task::spawn_blocking(move || {
+                let unlock = if RecoveryKey::parse(&typed).is_ok() {
+                    Unlock::Recovery(&typed)
+                } else {
+                    Unlock::Passphrase(&typed)
+                };
+                vault::open(&header, &unlock, 0)
+            })
+            .await
+            .map_err(|_| BridgeError::Internal("the unlock stopped".into()))??
+        }
+    };
+    // Lets the settings page show which slots are in use; failure changes nothing.
+    let used = format!("api/auth/vault/slots/{slot}/used");
+    let _ = server
+        .send(Method::POST, &used, Some(&signed.token), None)
+        .await;
+    let kid = vault::kid(&keys);
+    Ok((
+        Some(kid.clone()),
+        Cache::sealed(vault::record_key(&keys), kid),
+    ))
+}
+
+/// The token endpoint: the code exchange with PKCE and the refresh grant.
+async fn token(
+    State(hosted): State<Arc<Hosted>>,
+    Form(params): Form<HashMap<String, String>>,
+) -> Response {
+    let value = |name: &str| params.get(name).map(String::as_str).unwrap_or_default();
+    let result = match value("grant_type") {
+        "authorization_code" => {
+            let (result, ended) = hosted.authority.exchange(
+                value("code"),
+                value("client_id"),
+                value("redirect_uri"),
+                value("code_verifier"),
+            );
+            hosted.sign_out(ended);
+            result
+        }
+        "refresh_token" => refresh(&hosted, value("refresh_token"), value("client_id")).await,
+        _ => Err(Refusal::new(
+            "unsupported_grant_type",
+            "Use authorization_code or refresh_token.",
+        )),
+    };
+    let (status, body) = match result {
+        Ok(tokens) => (StatusCode::OK, tokens.body()),
+        Err(refusal) => (StatusCode::BAD_REQUEST, refusal.body()),
+    };
+    (
+        status,
+        [
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                axum::http::header::PRAGMA,
+                HeaderValue::from_static("no-cache"),
+            ),
+        ],
+        Json(body),
+    )
+        .into_response()
+}
+
+/// The refresh grant, after checking the session with the API: a revoked session ends the
+/// grant here too, not only at the next tool call.
+async fn refresh(
+    hosted: &Hosted,
+    token: &str,
+    client: &str,
+) -> Result<crate::oauth::Tokens, Refusal> {
+    let refused = || Refusal::new("invalid_grant", "The refresh token is unknown or used.");
+    let (id, grant) = hosted.authority.holder(token).ok_or_else(refused)?;
+    match sync::vault(&hosted.server, &grant.session).await {
+        Err(BridgeError::Expired) => {
+            hosted.authority.end(&id);
+            tracing::info!("mcp.oauth.session-ended");
+            return Err(Refusal::new(
+                "invalid_grant",
+                "The Taskies session ended. Sign in again.",
+            ));
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, "mcp.oauth.refresh-check-failed");
+            return Err(Refusal::new(
+                "temporarily_unavailable",
+                "The Taskies server could not be reached. Try again later.",
+            ));
+        }
+        Ok(_) => {}
+    }
+    hosted.authority.refresh(token, client)
+}
+
+// --- MCP ---
+
 async fn mcp(State(hosted): State<Arc<Hosted>>, headers: HeaderMap, body: Bytes) -> Response {
     // Web pages must not reach it through a person's browser (DNS rebinding, `docs/mcp.md`).
     if let Some(origin) = headers.get(ORIGIN)
@@ -127,8 +634,9 @@ async fn mcp(State(hosted): State<Arc<Hosted>>, headers: HeaderMap, body: Bytes)
             rpc::failure(Value::Null, rpc::INVALID_REQUEST, "Origin not allowed."),
         );
     }
-    let Some(token) = bearer(&headers) else {
-        return unauthorized();
+    let Some((id, grant)) = bearer(&headers).and_then(|token| hosted.authority.grant(&token))
+    else {
+        return unauthorized(&hosted);
     };
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return reply(StatusCode::BAD_REQUEST, rpc::unparsable());
@@ -148,20 +656,20 @@ async fn mcp(State(hosted): State<Arc<Hosted>>, headers: HeaderMap, body: Bytes)
         Value::Array(batch) => {
             let mut answers = Vec::new();
             for item in batch {
-                match handle(&hosted, &token, item).await {
+                match handle(&hosted, &id, &grant, item).await {
                     Ok(answer) => answers.extend(answer),
-                    Err(Unauthorized) => return unauthorized(),
+                    Err(Unauthorized) => return unauthorized(&hosted),
                 }
             }
             (!answers.is_empty()).then_some(Value::Array(answers))
         }
-        single => match handle(&hosted, &token, single).await {
+        single => match handle(&hosted, &id, &grant, single).await {
             Ok(answer) => answer,
-            Err(Unauthorized) => return unauthorized(),
+            Err(Unauthorized) => return unauthorized(&hosted),
         },
     };
     match answer {
-        Some(answer) => axum::Json(answer).into_response(),
+        Some(answer) => Json(answer).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     }
 }
@@ -173,34 +681,38 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
 }
 
 fn reply(status: StatusCode, body: Value) -> Response {
-    (status, axum::Json(body)).into_response()
+    (status, Json(body)).into_response()
 }
 
-fn unauthorized() -> Response {
-    let body = json!({ "error": { "message": "A valid Taskies session token is required.", "code": "UNAUTHORIZED" } });
-    (
-        StatusCode::UNAUTHORIZED,
-        [(WWW_AUTHENTICATE, "Bearer")],
-        axum::Json(body),
-    )
-        .into_response()
+/// `401` with the protected resource metadata, so the client starts the sign-in (RFC 9728, 5.1).
+fn unauthorized(hosted: &Hosted) -> Response {
+    let challenge = format!(
+        r#"Bearer resource_metadata="{}/.well-known/oauth-protected-resource/mcp""#,
+        hosted.url
+    );
+    let body = json!({ "error": { "message": "Sign in to Taskies to use this server.", "code": "UNAUTHORIZED" } });
+    let mut response = (StatusCode::UNAUTHORIZED, Json(body)).into_response();
+    if let Ok(value) = HeaderValue::from_str(&challenge) {
+        response.headers_mut().insert(WWW_AUTHENTICATE, value);
+    }
+    response
 }
 
 /// Answers one JSON-RPC message; `None` for notifications and responses (nothing to answer).
 async fn handle(
-    hosted: &Hosted,
-    token: &str,
+    hosted: &Arc<Hosted>,
+    id: &[u8; 32],
+    grant: &Grant,
     message: Value,
 ) -> Result<Option<Value>, Unauthorized> {
-    let call = match rpc::handle(message) {
+    let call = match rpc::handle(message, grant.access) {
         Step::Silent => return Ok(None),
         Step::Answer(answer) => return Ok(Some(answer)),
         Step::Call(call) => call,
     };
-    let outcome = match tool(hosted, token, &call).await {
+    let outcome = match tool(hosted, id, grant, &call).await {
         Ok(outcome) => outcome,
-        Err(BridgeError::Expired) => return Err(Unauthorized),
-        Err(BridgeError::Locked) => Outcome::Refused(ENCRYPTED.to_owned()),
+        Err(BridgeError::Expired | BridgeError::KeyChanged) => return Err(Unauthorized),
         Err(
             error @ (BridgeError::Network(_) | BridgeError::Internal(_) | BridgeError::Store(_)),
         ) => {
@@ -215,24 +727,30 @@ async fn handle(
     Ok(Some(rpc::answer(call.id, &call.name, outcome)))
 }
 
-/// Runs a tool on the caller's records, unless the account has a vault.
-async fn tool(hosted: &Hosted, token: &str, call: &Call) -> BridgeResult<Outcome> {
-    // Every call asks the API first, so a revoked session never reads a cache.
-    if sync::vault(&hosted.server, token).await?.is_some() {
-        return Err(BridgeError::Locked);
-    }
-    let cache = {
-        let mut caches = hosted.caches.lock().await;
-        let key: [u8; 32] = Sha256::digest(token.as_bytes()).into();
-        if !caches.contains_key(&key) && caches.len() >= ACCOUNTS {
-            caches.clear();
+/// Runs a tool on the grant's records. Every call asks the API for the vault first, so a revoked
+/// session stops at once, and a vault of another key (or none, or a new one) ends the grant: the
+/// person signs in again to confirm, as only a device that holds the key may turn encryption off.
+async fn tool(
+    hosted: &Arc<Hosted>,
+    id: &[u8; 32],
+    grant: &Grant,
+    call: &Call,
+) -> BridgeResult<Outcome> {
+    let kid = match sync::vault(&hosted.server, &grant.session).await {
+        Err(BridgeError::Expired) => {
+            hosted.authority.end(id);
+            tracing::info!("mcp.oauth.session-ended");
+            return Err(BridgeError::Expired);
         }
-        Arc::clone(
-            caches
-                .entry(key)
-                .or_insert_with(|| Arc::new(Mutex::new(Cache::plain()))),
-        )
+        other => other?,
     };
-    let mut cache = cache.lock().await;
-    sync::run(&hosted.server, token, &mut cache, call).await
+    if kid != grant.kid {
+        if let Some(ended) = hosted.authority.end(id) {
+            hosted.sign_out(vec![ended.session.clone()]);
+        }
+        tracing::warn!("mcp.oauth.vault-changed");
+        return Err(BridgeError::KeyChanged);
+    }
+    let mut cache = grant.cache.lock().await;
+    sync::run(&hosted.server, &grant.session, &mut cache, call).await
 }

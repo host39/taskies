@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
-use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, USER_AGENT};
 use hyper::{Method, Request, Uri};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client;
@@ -22,6 +22,7 @@ use serde_json::Value;
 use url::{Host, Url};
 
 use crate::error::{BridgeError, BridgeResult};
+use crate::signin::AGENT;
 
 /// Longest wait for a connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -114,6 +115,19 @@ impl Server {
         token: Option<&str>,
         body: Option<&Value>,
     ) -> BridgeResult<Answer> {
+        self.send_as(method, path, token, body, AGENT).await
+    }
+
+    /// [`Server::send`] with `agent` as the user agent (a sign-in names its AI client so the
+    /// account's session list tells the sessions apart).
+    pub async fn send_as(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&Value>,
+        agent: &str,
+    ) -> BridgeResult<Answer> {
         let url = self
             .base
             .join(path.trim_start_matches('/'))
@@ -133,6 +147,7 @@ impl Server {
             .method(method)
             .uri(uri)
             .header(CONTENT_TYPE, "application/json")
+            .header(USER_AGENT, agent)
             .header("accept", "application/json, text/event-stream");
         if let Some(token) = token {
             let mut value = HeaderValue::from_str(&format!("Bearer {token}"))

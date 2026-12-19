@@ -43,20 +43,22 @@ The server stops accepting connections on `SIGTERM`, finishes in-flight requests
 
 ## MCP
 
-The API serves no MCP tools ([mcp.md](./mcp.md)). For AI clients that need a URL, run the HTTP transport of `taskies-mcp` from the same image as its own container. It is a sync client of the API: it needs no database, no secrets, and no variables of the API, only the API's address, and each AI client brings its own session token.
+The API serves no MCP tools ([mcp.md](./mcp.md)). For AI clients that need a URL, run the HTTP transport of `taskies-mcp` from the same image as its own container, here or on another machine (a Raspberry Pi in front of a larger API server works). It is a sync client of the API and its own OAuth server: it needs no database, no secrets, and no variables of the API, only the API's address and its own public address.
 
 ```bash
 docker run -d --name taskies-mcp -p 3100:3100 \
   -e TASKIES_MCP_SERVER=https://api.example.com \
+  -e TASKIES_MCP_URL=https://mcp.example.com \
   -e TASKIES_MCP_LISTEN=0.0.0.0:3100 \
   taskies-api taskies-mcp http
 ```
 
-- Publish `POST /mcp` through the reverse proxy over HTTPS (for example `https://mcp.example.com/mcp`); AI clients use that URL.
+- Publish the whole host through the reverse proxy over HTTPS (`https://mcp.example.com`): `/mcp`, the sign-in routes `/authorize`, `/token`, `/register`, and `/.well-known/oauth-*`. `TASKIES_MCP_URL` is that address; AI clients add `https://mcp.example.com/mcp`.
 - `TASKIES_MCP_SERVER` is the API's base URL. To reach it over a private network without TLS (`http://api:3000` on a Docker network), also set `TASKIES_MCP_ALLOW_HTTP=true`; never across the internet, as session tokens would travel in the clear.
-- `TASKIES_MCP_ORIGINS` lists browser origins that may call it (comma-separated); requests with any other `Origin` header are refused.
-- It keeps each session's records in memory and nothing on disk, so it needs no volume. Logs go to stderr; `TASKIES_MCP_LOG=info` logs each tool call by name.
-- Accounts with end-to-end encryption cannot use it, by design: their people use `taskies-mcp` on their own device or the desktop app.
+- `TASKIES_MCP_ORIGINS` lists browser origins that may call `/mcp` (comma-separated); requests with any other `Origin` header are refused.
+- It keeps sign-ins, data keys and records in memory and nothing on disk, so it needs no volume; after a restart people sign in again. Logs go to stderr; `TASKIES_MCP_LOG=info` logs sign-ins and each tool call by name, never a secret.
+- Whoever runs it can read the tasks of everyone who signs in there, encrypted accounts included ([mcp.md](./mcp.md#trust)).
+- Every sign-in through it reaches the API from its address, so the API's per-address limit (`AUTH_IP_FAILURE_LIMIT`, [env.md](./env.md#authentication)) counts the failed sign-ins of everyone using it together; the per-account lockout still applies to each account.
 
 ## Web App
 

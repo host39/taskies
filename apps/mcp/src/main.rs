@@ -6,7 +6,7 @@ use taskies_mcp::commands::{self, Login, say};
 use taskies_mcp::{Bridge, BridgeError, BridgeResult, Store, http};
 
 const USAGE: &str = "\
-taskies-mcp: Taskies tools for AI clients, with end-to-end encryption on this device.
+taskies-mcp: Taskies tools for AI clients, with end-to-end encryption.
 
 Usage:
   taskies-mcp [--profile NAME] login --server URL [--username NAME] [--token] [--recovery]
@@ -16,7 +16,7 @@ Usage:
   taskies-mcp [--profile NAME] status
   taskies-mcp [--profile NAME] config
   taskies-mcp [--profile NAME] serve      (what the AI client runs; the default)
-  taskies-mcp http --server URL [--listen ADDRESS] [--allow-http] [--origin ORIGIN]...
+  taskies-mcp http --server URL --url URL [--listen ADDRESS] [--allow-http] [--origin ORIGIN]...
 
 login signs in with a password (or a pasted session token with --token) and unlocks the
 account's key vault with its encryption passphrase (or a recovery key with --recovery).
@@ -25,12 +25,13 @@ TASKIES_MCP_STORE=file to keep them in a private file instead. Once an account w
 unlocked here, a server that reports no encryption is refused until you confirm with
 --encryption-off (after turning encryption off in the Taskies app).
 
-http serves the tools over HTTP at POST /mcp for AI clients that need a URL, with each
-caller's own session token (Authorization: Bearer). It listens on 127.0.0.1:3100 by
-default (TASKIES_MCP_LISTEN), reaches the API at --server (TASKIES_MCP_SERVER), and
-cannot read accounts with end-to-end encryption. --allow-http permits plain http:// to
-an API on a private network (TASKIES_MCP_ALLOW_HTTP=true); --origin (or the
-comma-separated TASKIES_MCP_ORIGINS) lists browser origins that may call it.";
+http serves the tools over HTTP at POST /mcp for many people, each signed in through
+this server's own OAuth sign-in page with their Taskies account (encrypted or not).
+--url (TASKIES_MCP_URL) is the https:// address AI clients reach it at. It listens on
+127.0.0.1:3100 by default (TASKIES_MCP_LISTEN) and reaches the API at --server
+(TASKIES_MCP_SERVER). --allow-http permits plain http:// to an API on a private network
+(TASKIES_MCP_ALLOW_HTTP=true); --origin (or the comma-separated TASKIES_MCP_ORIGINS)
+lists browser origins that may call /mcp.";
 
 /// The default address of `taskies-mcp http`.
 const LISTEN: &str = "127.0.0.1:3100";
@@ -80,6 +81,7 @@ async fn run(args: Vec<String>) -> BridgeResult<()> {
             &rest,
             flag("--allow-http"),
             value("--server"),
+            value("--url"),
             value("--listen"),
         )?)
         .await;
@@ -122,6 +124,7 @@ fn hosting(
     rest: &[String],
     allow: bool,
     server: Option<String>,
+    url: Option<String>,
     listen: Option<String>,
 ) -> BridgeResult<http::Options> {
     let env = |name: &str| {
@@ -134,6 +137,11 @@ fn hosting(
         .ok_or_else(|| {
             BridgeError::Usage("http needs --server URL (or TASKIES_MCP_SERVER).".into())
         })?;
+    let url = url.or_else(|| env("TASKIES_MCP_URL")).ok_or_else(|| {
+        BridgeError::Usage(
+            "http needs --url with the address AI clients reach it at (or TASKIES_MCP_URL).".into(),
+        )
+    })?;
     let listen = listen
         .or_else(|| env("TASKIES_MCP_LISTEN"))
         .unwrap_or_else(|| LISTEN.to_owned());
@@ -157,6 +165,7 @@ fn hosting(
     Ok(http::Options {
         listen,
         server,
+        url,
         plain: allow || env("TASKIES_MCP_ALLOW_HTTP").as_deref() == Some("true"),
         origins,
     })

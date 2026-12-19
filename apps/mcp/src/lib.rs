@@ -7,16 +7,20 @@
 //!   end-to-end encryption (`docs/e2ee.md`) it unlocks the rsauth key vault there, decrypts the
 //!   records in memory, and seals every write before it leaves, so the server keeps seeing
 //!   ciphertext only.
-//! - **HTTP** (`http`), hosted beside the API for AI clients that need a URL, with each caller's
-//!   session token. It cannot read an account with end-to-end encryption.
+//! - **HTTP** (`http`), hosted on any machine for many people at once. It is its own OAuth
+//!   authorization server: its sign-in page signs in to the API over OPAQUE and unlocks the
+//!   vault, and the data keys stay in memory.
 
 pub mod client;
 pub mod commands;
 pub mod error;
 pub mod http;
+pub mod oauth;
+pub mod pages;
 pub mod profile;
 pub mod records;
 pub mod serve;
+pub mod signin;
 pub mod sync;
 pub mod vault;
 

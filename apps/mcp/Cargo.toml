@@ -1,6 +1,6 @@
 [package]
 name = "taskies-mcp"
-description = "The MCP server of Taskies: runs the tools on records it syncs through the API, over stdio on the device (with end-to-end encryption) or hosted over HTTP."
+description = "The MCP server of Taskies: runs the tools on records it syncs through the API, over stdio on the device or hosted over HTTP with its own OAuth sign-in, with end-to-end encryption."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 # The HTTP transport (`taskies-mcp http`).
-axum = { workspace = true, features = ["http1", "json", "tokio"] }
+axum = { workspace = true, features = ["form", "http1", "json", "query", "tokio"] }
 bytes = { workspace = true }
 dirs = { workspace = true }
 getrandom = { workspace = true }
@@ -36,7 +36,7 @@ sha2 = { workspace = true }
 taskies-crypto = { workspace = true }
 taskies-tools = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["io-std", "io-util", "net", "signal"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "net", "rt", "signal", "sync", "time"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 url = { workspace = true }
