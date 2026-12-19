@@ -243,10 +243,10 @@ describe("pages", () => {
     expect(undated).not.toContain("Buy milk");
   });
 
-  test("a recurring task shows its repeat next to the due date", () => {
+  test("a recurring task describes its schedule on the completion control", () => {
     const html = render("/today");
     expect(html).toContain("Water plants");
-    expect(html).toContain("repeats Every week on Mon, Thu");
+    expect(html).toMatch(/aria-description="[^"]*Every week on Mon, Thu"/);
   });
 
   test("tasks starting later stay out of the Inbox", () => {
