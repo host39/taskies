@@ -39,11 +39,11 @@
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",
-    "@rsbuild/core": "^2.3.5",
+    "@rsbuild/core": "^2.3.10",
     "@rsbuild/plugin-react": "^2.1.1",
     "@rstest/core": "catalog:",
     "@types/node": "catalog:",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "fake-indexeddb": "^6.2.9",
     "typescript": "catalog:"
