@@ -7,7 +7,15 @@ import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { log } from "@web/logging";
 import { settingsPath } from "@web/routes/path";
 import { useWorkspace } from "@web/workspace/hooks";
-import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type PointerEvent,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { LuSend, LuSparkles, LuSquare, LuWrench } from "react-icons/lu";
 import { Link, useLocation } from "react-router-dom";
 
@@ -124,6 +132,11 @@ export function Chat() {
   const stop = () => {
     abort.current?.abort();
     answer(false);
+  };
+
+  // Blurring the message field brings back the phone navigation bar, moving the buttons.
+  const keepComposerFocus = (event: PointerEvent<HTMLButtonElement>) => {
+    if (event.button === 0 && document.activeElement === field.current) event.preventDefault();
   };
 
   const clear = () => {
@@ -245,6 +258,7 @@ export function Chat() {
             <button
               type="button"
               className="secondary-button h-10 gap-1.5 pointer-coarse:h-11"
+              onPointerDown={keepComposerFocus}
               onClick={stop}
             >
               <LuSquare aria-hidden size={14} />
@@ -254,6 +268,7 @@ export function Chat() {
             <button
               type="submit"
               className="primary-button h-10 gap-1.5 pointer-coarse:h-11"
+              onPointerDown={keepComposerFocus}
               disabled={!input.trim() || !assistant}
             >
               <LuSend aria-hidden size={14} />
