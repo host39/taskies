@@ -6,6 +6,7 @@ describe("toastLabel", () => {
     const undo = (label: string) => ({ label, change: {} });
     expect(toastLabel(undo("Task completed"))).toBe("Task completed");
     expect(toastLabel(undo("Task deleted"))).toBe("Task deleted");
+    expect(toastLabel(undo("Backup imported"))).toBe("Backup imported");
     expect(toastLabel(undo("Task updated"))).toBeNull();
     expect(toastLabel(undo("Task added"))).toBeNull();
     expect(toastLabel(undo("Rescheduled to Mon 7 Dec"))).toBe("Rescheduled to Mon 7 Dec");

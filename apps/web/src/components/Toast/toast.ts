@@ -10,6 +10,7 @@ const TOASTED = new Set([
   "Project deleted",
   "Section deleted",
   "Label deleted",
+  "Backup imported",
 ]);
 
 /** How long the undo toast stays. */

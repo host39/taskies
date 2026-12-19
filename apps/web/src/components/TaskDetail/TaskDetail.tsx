@@ -67,7 +67,7 @@ function Editor({
   onClose: () => void;
   onAsk?: (task: Task) => void;
 }) {
-  const { projects, sections, tasks } = useWorkspaceState();
+  const { projects, sections, tasks, error } = useWorkspaceState();
   const { openTask } = useUi();
   const edits = useEdits(task);
   const { title, setTitle, notes, setNotes, save, saveTitle } = edits;
@@ -114,6 +114,11 @@ function Editor({
         </div>
       </div>
       <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+        {error && (
+          <p role="alert" className="text-sm text-overdue">
+            {error}
+          </p>
+        )}
         {parent && (
           <button
             type="button"
