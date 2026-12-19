@@ -21,7 +21,7 @@ import { useToday } from "@web/components/Shell/useToday";
 import { ShortcutsDialog } from "@web/components/Shortcuts/ShortcutsDialog";
 import { Sidebar } from "@web/components/Sidebar/Sidebar";
 import { TaskDetail } from "@web/components/TaskDetail/TaskDetail";
-import { NewTaskSheet, TaskSheet } from "@web/components/TaskSheet/TaskSheet";
+import { TaskSheet } from "@web/components/TaskSheet/TaskSheet";
 import { Toasts } from "@web/components/Toast/Toasts";
 import { BottomBar } from "@web/components/TopBar/BottomBar";
 import { PullToSync } from "@web/components/TopBar/PullToSync";
@@ -276,24 +276,19 @@ export function Shell({ notices }: { notices: Notices }) {
       </DragProvider>
       {/* Phones edit a task on a full screen sheet; wider screens in the panel. */}
       {phone ? (
-        <>
-          <TaskSheet
-            taskId={taskId}
-            onClose={() => setTaskId(null)}
-            onAsk={helper ? ask : undefined}
-          />
-          <NewTaskSheet defaults={adding} onClose={() => setAdding(null)} />
-        </>
+        <TaskSheet
+          taskId={taskId}
+          onClose={() => setTaskId(null)}
+          onAsk={helper ? ask : undefined}
+        />
       ) : (
-        <>
-          <TaskDetail
-            taskId={taskId}
-            onClose={() => setTaskId(null)}
-            onAsk={helper ? ask : undefined}
-          />
-          <QuickAddDialog defaults={adding} onClose={() => setAdding(null)} />
-        </>
+        <TaskDetail
+          taskId={taskId}
+          onClose={() => setTaskId(null)}
+          onAsk={helper ? ask : undefined}
+        />
       )}
+      <QuickAddDialog defaults={adding} onClose={() => setAdding(null)} />
       <ShortcutsDialog open={help} onClose={() => setHelp(false)} />
       <FilterEditor draft={filterDraft} onClose={() => setFilterDraft(null)} />
       <Toasts error={error} onDismissError={() => setError(null)} />

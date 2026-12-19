@@ -146,9 +146,14 @@ export function connect(config: ProviderConfig, key: string): Provider {
 
 /** Sends a one-line request, so the settings can say whether key, URL and model work. */
 export async function testConnection(provider: Provider): Promise<void> {
-  await provider.reply({
+  const reply = await provider.reply({
     system: "Reply with the single word: ok",
     turns: [{ role: "user", text: "ping" }],
     tools: [],
   });
+  if (reply.stop !== "done" || !reply.text.trim()) {
+    throw new ProviderError(
+      "The server did not return a complete text reply. Check the URL and model."
+    );
+  }
 }
