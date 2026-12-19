@@ -242,7 +242,7 @@ fn ping_notifications_and_responses() {
     let junk = answered(rpc::handle(json!({ "hello": 1 }), Access::Full));
     assert_eq!(junk["error"]["code"], rpc::INVALID_REQUEST);
     let missing = answered(rpc::handle(
-        request(4, "resources/list", json!({})),
+        request(4, "prompts/list", json!({})),
         Access::Full,
     ));
     assert_eq!(missing["error"]["code"], rpc::NO_METHOD);
@@ -301,20 +301,16 @@ fn tools_call_comes_back_to_the_caller_and_errors_become_is_error() {
         ),
         Access::Full,
     );
-    let Step::Call(Call {
-        id,
-        name,
-        arguments,
-    }) = step
-    else {
+    let Step::Call(call) = step else {
         panic!("expected a call, got {step:?}");
     };
-    assert_eq!(name, "get_task");
+    assert_eq!(call.name, "get_task");
+    assert_eq!(call.resource, None);
     let mut store = Store::new();
     let result = store
-        .run(&name, arguments)
+        .run(&call.name, call.arguments.clone())
         .map(|found| found.map(|(output, _)| output));
-    let answer = rpc::answer(id, &name, Outcome::from(result));
+    let answer = rpc::answer(call, Outcome::from(result));
     assert_eq!(answer["id"], 5);
     assert_eq!(answer["result"]["isError"], true);
     assert!(
@@ -324,12 +320,11 @@ fn tools_call_comes_back_to_the_caller_and_errors_become_is_error() {
             .contains("not found")
     );
 
-    let unknown = rpc::answer(json!(6), "nope", Outcome::Unknown);
+    let unknown = rpc::answer(tool_call(6, "nope"), Outcome::Unknown);
     assert_eq!(unknown["error"]["code"], rpc::INVALID_PARAMS);
     assert_eq!(unknown["error"]["message"], "Unknown tool: nope.");
     let failed = rpc::answer(
-        json!(7),
-        "get_task",
+        tool_call(7, "get_task"),
         Outcome::from(Err(ToolError::internal("mcp.clock.range", "out of range"))),
     );
     assert_eq!(failed["error"]["code"], rpc::INTERNAL);
@@ -346,7 +341,7 @@ fn a_successful_call_has_text_and_structured_content() {
     let result = store
         .run("list_projects", json!({}))
         .map(|found| found.map(|(output, _)| output));
-    let answer = rpc::answer(json!(1), "list_projects", Outcome::from(result));
+    let answer = rpc::answer(tool_call(1, "list_projects"), Outcome::from(result));
     assert_eq!(answer["result"]["isError"], false);
     assert!(answer["result"]["structuredContent"]["projects"].is_array());
     assert!(
@@ -355,4 +350,242 @@ fn a_successful_call_has_text_and_structured_content() {
             .expect("text")
             .starts_with("Projects:")
     );
+}
+
+fn tool_call(id: i64, name: &str) -> Call {
+    Call {
+        id: json!(id),
+        name: name.to_owned(),
+        arguments: json!({}),
+        resource: None,
+    }
+}
+
+#[test]
+fn resources_list_and_read_through_the_read_only_tools() {
+    let listed = answered(rpc::handle(
+        request(1, "resources/list", json!({})),
+        Access::ReadOnly,
+    ));
+    let uris: Vec<&str> = listed["result"]["resources"]
+        .as_array()
+        .expect("resources")
+        .iter()
+        .filter_map(|resource| resource["uri"].as_str())
+        .collect();
+    assert_eq!(
+        uris,
+        ["taskies://today", "taskies://upcoming", "taskies://overdue"]
+    );
+
+    let step = rpc::handle(
+        request(2, "resources/read", json!({ "uri": "taskies://today" })),
+        Access::ReadOnly,
+    );
+    let Step::Call(call) = step else {
+        panic!("expected a call, got {step:?}");
+    };
+    assert_eq!(call.name, "get_today");
+    let mut store = Store::new();
+    let result = store
+        .run(&call.name, call.arguments.clone())
+        .map(|found| found.map(|(output, _)| output));
+    let read = rpc::answer(call, Outcome::from(result));
+    let contents = read["result"]["contents"].as_array().expect("contents");
+    assert_eq!(contents[0]["uri"], "taskies://today");
+    assert_eq!(contents[0]["mimeType"], "text/plain");
+    assert_eq!(contents[1]["mimeType"], "application/json");
+
+    let missing = answered(rpc::handle(
+        request(3, "resources/read", json!({ "uri": "taskies://nope" })),
+        Access::Full,
+    ));
+    assert_eq!(missing["error"]["code"], rpc::NO_RESOURCE);
+}
+
+impl Store {
+    fn has(&self, kind: &str, id: &str) -> bool {
+        self.records
+            .iter()
+            .any(|record| record.kind == kind && record.id == id && record.data.is_some())
+    }
+
+    fn refused(&mut self, name: &str, arguments: Value) -> String {
+        match self.run(name, arguments) {
+            Err(error) => error.to_string(),
+            Ok(_) => panic!("{name} should have been refused"),
+        }
+    }
+}
+
+#[test]
+fn projects_sections_and_labels_are_managed_and_deletes_cascade() {
+    let mut store = Store::new();
+    let work = store.data("add_project", json!({ "name": "Work" }))["project"]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let child =
+        store.data("add_project", json!({ "name": "Q1", "parentId": work }))["project"]["id"]
+            .as_str()
+            .expect("id")
+            .to_owned();
+    let renamed = store.data("update_project", json!({ "id": work, "name": "Job" }));
+    assert_eq!(renamed["project"]["name"], "Job");
+    assert!(
+        !store
+            .refused("update_project", json!({ "id": work, "parentId": child }))
+            .is_empty()
+    );
+    let section = store.data(
+        "add_section",
+        json!({ "projectId": child, "name": "Later" }),
+    )["section"]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    store.data("update_section", json!({ "id": section, "name": "Soon" }));
+    let task = store.data(
+        "add_task",
+        json!({ "text": "Plan @focus", "projectId": child, "sectionId": section }),
+    )["task"]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    store.data(
+        "add_time_entry",
+        json!({ "taskId": task, "start": "2026-12-04T08:00", "minutes": 30 }),
+    );
+
+    let label = store.data("add_label", json!({ "name": "errand" }))["label"]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    assert!(
+        store
+            .refused("add_label", json!({ "name": "Errand" }))
+            .contains("already exists")
+    );
+    store.data("update_task", json!({ "id": task, "labels": ["errand"] }));
+    let removed = store.data("delete_label", json!({ "id": label }));
+    assert_eq!(removed["changed"], json!([task]));
+    assert!(!store.has("labels", &label));
+
+    let inbox = store.refused("delete_project", json!({ "id": "inbox" }));
+    assert!(inbox.contains("Inbox"));
+    let deleted = store.data("delete_project", json!({ "id": work }));
+    assert_eq!(deleted["deleted"]["projects"], json!([work, child]));
+    assert_eq!(deleted["deleted"]["sections"], json!([section]));
+    assert!(!store.has("tasks", &task));
+    assert!(!store.has("projects", &child));
+    let entries = store.data("list_time_entries", json!({}));
+    assert_eq!(entries["entries"], json!([]));
+}
+
+#[test]
+fn filters_timers_attachments_and_bulk_changes() {
+    let mut store = Store::new();
+    let filter =
+        store.data("add_filter", json!({ "name": "Urgent", "query": "p1" }))["filter"]["id"]
+            .as_str()
+            .expect("id")
+            .to_owned();
+    store.data("update_filter", json!({ "id": filter, "favorite": true }));
+    let listed = store.data("list_filters", json!({}));
+    assert_eq!(listed["filters"][0]["favorite"], true);
+    assert!(
+        !store
+            .refused("add_filter", json!({ "name": "Bad", "query": "((" }))
+            .is_empty()
+    );
+    store.data("delete_filter", json!({ "id": filter }));
+    assert!(!store.has("filters", &filter));
+    assert!(
+        store
+            .records
+            .iter()
+            .any(|record| record.id == format!("filter:{filter}") && record.data.is_none())
+    );
+
+    let first = store.data("add_task", json!({ "text": "One" }))["task"]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let second = store.data("add_task", json!({ "text": "Two" }))["task"]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let started = store.data("start_timer", json!({ "taskId": first }));
+    let running = started["changed"][0]["id"].as_str().expect("id").to_owned();
+    // Starting another timer stops the first, as parallel timers are off.
+    let switched = store.data("start_timer", json!({ "taskId": second }));
+    assert_eq!(switched["changed"].as_array().expect("changed").len(), 2);
+    let stopped = store.refused("stop_timer", json!({ "id": running }));
+    assert!(!stopped.is_empty());
+
+    store.records.push(record(
+        "attachments",
+        "file-1",
+        json!({ "id": "file-1", "taskId": first, "name": "plan.pdf", "mimeType": "application/pdf", "size": 10, "sha256": "00", "createdAt": 1, "updatedAt": 1 }),
+    ));
+    let files = store.data("list_attachments", json!({ "taskId": first }));
+    assert_eq!(files["attachments"][0]["name"], "plan.pdf");
+
+    let bulk = store.data(
+        "update_tasks",
+        json!({ "ids": [first, second], "priority": 1, "reminders": [{ "kind": "atDue" }] }),
+    );
+    assert_eq!(bulk["updated"], json!([first, second]));
+    let task = store.data("get_task", json!({ "id": second }));
+    assert_eq!(task["task"]["priority"], 1);
+    assert_eq!(task["task"]["reminders"], json!([{ "kind": "atDue" }]));
+    assert!(
+        store
+            .refused(
+                "update_tasks",
+                json!({ "ids": [first, first], "priority": 2 })
+            )
+            .contains("more than once")
+    );
+    assert!(
+        store
+            .refused(
+                "update_tasks",
+                json!({ "ids": [first, "nope"], "priority": 2 })
+            )
+            .contains("not found")
+    );
+    let unchanged = store.data("get_task", json!({ "id": first }));
+    assert_eq!(unchanged["task"]["priority"], 1);
+
+    store.data("delete_task", json!({ "id": first }));
+    assert!(!store.has("attachments", "file-1"));
+}
+
+#[test]
+fn delete_tools_are_destructive_and_hidden_from_read_only_connections() {
+    let listed = answered(rpc::handle(
+        request(1, "tools/list", json!({})),
+        Access::Full,
+    ));
+    for tool in listed["result"]["tools"].as_array().expect("tools") {
+        let name = tool["name"].as_str().expect("name");
+        assert_eq!(
+            tool["annotations"]["destructiveHint"],
+            name.starts_with("delete_"),
+            "{name}"
+        );
+    }
+    let reads = answered(rpc::handle(
+        request(2, "tools/list", json!({})),
+        Access::ReadOnly,
+    ));
+    let names: Vec<&str> = reads["result"]["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(names.contains(&"list_time_entries"));
+    assert!(!names.iter().any(|name| name.starts_with("delete_")));
 }

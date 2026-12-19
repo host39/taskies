@@ -17,12 +17,12 @@ The tools and the JSON-RPC messages live in `taskies-tools` (`packages/tools`), 
 | --- | --- |
 | `taskies_tools::call` | Runs a tool on the caller's records with the clock and an id source; returns the output and the writes (`Put`), or `None` for an unknown tool |
 | `taskies_tools::tools` | The tools with their input schemas |
-| `taskies_tools::rpc::handle` | Answers one JSON-RPC message (`initialize`, `ping`, `tools/list`, notifications, errors); a `tools/call` comes back as `Step::Call` for the caller to run |
-| `taskies_tools::rpc::answer` | The response to a tool call: a result, a result with `isError`, or a JSON-RPC error |
+| `taskies_tools::rpc::handle` | Answers one JSON-RPC message (`initialize`, `ping`, `tools/list`, `resources/list`, notifications, errors); a `tools/call` or `resources/read` comes back as `Step::Call` for the caller to run |
+| `taskies_tools::rpc::answer` | The response to a `Step::Call`: a tool result, a result with `isError`, resource contents, or a JSON-RPC error |
 
 In `taskies-mcp`, `sync::run` pulls what is new after the cached cursor, runs the tool, and pushes each `Put` with the `seq` the record had when read as `base`, in batches of 500; a refused change (another device was faster) keeps the server's copy, and the answer names it. Records stay in memory and are never written to disk; tools never write attachments or keyrings. Text from the server reaches the model only as one short line (a refused change, an error), so an untrusted server cannot instruct the model that reads the tasks.
 
-Protocol: MCP `2025-11-25`, `2025-06-18` and `2025-03-26` (negotiated in `initialize`). The server answers `initialize`, `ping`, `tools/list` and `tools/call`. The `2026-07-28` revision of the spec drops the `initialize` handshake; clients that speak it fall back to the earlier flow when the server does not know the revision.
+Protocol: MCP `2025-11-25`, `2025-06-18` and `2025-03-26` (negotiated in `initialize`). The server answers `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/templates/list` and `resources/read`. The `2026-07-28` revision of the spec drops the `initialize` handshake; clients that speak it fall back to the earlier flow when the server does not know the revision.
 
 ## Tools
 
@@ -35,13 +35,25 @@ Dates are `YYYY-MM-DD`, optionally with a time (`YYYY-MM-DDTHH:MM`). The tools k
 | `search_tasks` | `query` (the [filter language](./filters.md)) and/or `text` (words in title, notes, labels), `limit` |
 | `get_task` | One task with its subtasks, project and label names |
 | `add_task` | `text` with quick-add syntax, plus `notes`, `projectId`, `sectionId`, `parentId`, `due`, `priority`, `labels` |
-| `update_task` | Any field; `null` clears `due`, `start`, `estimateMinutes`, `recurrence`; moving with `projectId`, `sectionId`, `parentId` |
+| `update_task` | Any field; `null` clears `due`, `start`, `estimateMinutes`, `recurrence`; moving with `projectId`, `sectionId`, `parentId`; `reminders` and `reminderMode` replace the task's reminders |
+| `update_tasks` | The same changes to up to 100 tasks (`ids`); nothing changes when one fails |
 | `complete_task` | Domain completion; `forever` ends a repeating task; fails naming the open subtasks while any are open |
 | `reopen_task` | Reopens a task and its completed parents |
-| `delete_task` | Deletes a task and its subtasks |
+| `delete_task` | Deletes a task and its subtasks, with their time entries and attachments |
+| `add_project`, `update_project`, `delete_project` | Projects: name, color, parent, order. Deleting takes the sub-projects, sections and tasks with it; the Inbox stays |
+| `add_section`, `update_section`, `delete_section` | Sections: name, order. Deleting takes the section's tasks with it |
+| `add_label`, `update_label`, `delete_label` | Labels: unique names, colors. Deleting takes the label off every task |
+| `list_filters`, `add_filter`, `update_filter`, `delete_filter` | Saved filters: name, query, color, favorite. Run one with `search_tasks` and its query |
+| `list_time_entries`, `add_time_entry`, `delete_time_entry` | Tracked time, for every task or one (`taskId`), with the total; a new entry takes `start` with `end` or `minutes` |
+| `start_timer`, `stop_timer` | Starts a timer on a task (others stop unless the user allows parallel timers) and stops one |
+| `list_attachments` | Attached files' names, types and sizes, for every task or one; not their contents |
 | `get_today` | Open tasks due today or earlier |
 | `get_upcoming` | Open tasks due in the next `days` days (default 7) |
 | `get_overdue` | Open tasks due before today |
+
+Every `delete_*` tool carries `destructiveHint`, so clients ask the person before running it, and its description tells the model to confirm first. The read-only tools (`list_*`, `search_tasks`, `get_*`) carry `readOnlyHint`.
+
+Resources, for clients that show them: `taskies://today`, `taskies://upcoming` (7 days) and `taskies://overdue`, read through `get_today`, `get_upcoming` and `get_overdue` in UTC, each as readable text and as JSON.
 
 Rules the tools follow:
 
@@ -166,4 +178,4 @@ then `/mcp` in Claude Code to sign in.
 
 ## Not Yet
 
-Sections, projects and labels cannot be created or changed, and reminders, time entries, saved filters and attachments have no tools. Resources (today, upcoming), a confirmation for deletes and large changes (MCP elicitation needs a server-sent event stream, which the HTTP transport does not keep), and an action log are still open. The sign-in page offers no second sign-in step and no OpenID Connect or email sign-in.
+Attachment contents cannot be read, projects cannot be archived, and resources read in UTC. A confirmation by the server itself for deletes and large changes (MCP elicitation needs a server-sent event stream, which the HTTP transport does not keep) and an action log are still open; deletes rely on the client's confirmation of `destructiveHint`. The sign-in page offers no second sign-in step and no OpenID Connect or email sign-in.

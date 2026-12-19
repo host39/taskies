@@ -13,6 +13,7 @@ mod args;
 mod call;
 mod data;
 mod error;
+mod organize;
 mod record;
 pub mod rpc;
 mod specs;

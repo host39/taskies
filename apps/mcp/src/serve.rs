@@ -85,7 +85,7 @@ impl Bridge {
         if let Outcome::Failed = outcome {
             tracing::error!(tool = %call.name, "mcp.tools.failed");
         }
-        Some(rpc::answer(call.id, &call.name, outcome))
+        Some(rpc::answer(call, outcome))
     }
 
     /// Runs a tool for the signed-in account, after checking its vault against this device.

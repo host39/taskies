@@ -724,7 +724,7 @@ async fn handle(
     if let Outcome::Done(_) = outcome {
         tracing::info!(tool = %call.name, "mcp.http.tool-called");
     }
-    Ok(Some(rpc::answer(call.id, &call.name, outcome)))
+    Ok(Some(rpc::answer(call, outcome)))
 }
 
 /// Runs a tool on the grant's records. Every call asks the API for the vault first, so a revoked

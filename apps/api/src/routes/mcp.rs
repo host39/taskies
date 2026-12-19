@@ -251,6 +251,16 @@ async fn every_tool_answers_alike_with_and_without_encryption() {
         ("search_tasks", json!({ "text": "milk" }), None),
         ("reopen_task", json!({}), Some("Call the plumber")),
         ("get_overdue", json!({}), None),
+        ("add_project", json!({ "name": "Errands" }), None),
+        ("add_label", json!({ "name": "shop" }), None),
+        (
+            "add_filter",
+            json!({ "name": "Shop", "query": "@shop" }),
+            None,
+        ),
+        ("list_filters", json!({}), None),
+        ("list_time_entries", json!({}), None),
+        ("list_attachments", json!({}), None),
         ("delete_task", json!({}), Some("Buy almond milk")),
         ("search_tasks", json!({ "text": "milk" }), None),
         ("get_task", json!({ "id": "missing" }), None),
@@ -869,8 +879,84 @@ async fn the_http_transport_serves_encrypted_accounts() {
         "{}",
         response.body
     );
+    // Every kind of record the tools write stays sealed on the server.
+    let task = response.body["result"]["structuredContent"]["tasks"][0]["id"]
+        .as_str()
+        .expect("task id")
+        .to_owned();
+    let mut step = 10;
+    let mut run = async |name: &str, arguments: Value| {
+        step += 1;
+        let response = call(
+            &mcp,
+            "POST",
+            "/mcp",
+            Some(&access),
+            Some(tool(step, name, arguments)),
+        )
+        .await;
+        assert_eq!(
+            response.body["result"]["isError"], false,
+            "{name}: {}",
+            response.body
+        );
+        response.body["result"]["structuredContent"].clone()
+    };
+    let project = run("add_project", json!({ "name": "Travel" })).await["project"]["id"].clone();
+    run(
+        "add_section",
+        json!({ "projectId": project, "name": "Papers" }),
+    )
+    .await;
+    run("add_label", json!({ "name": "abroad" })).await;
+    run("add_filter", json!({ "name": "Trips", "query": "#Travel" })).await;
+    run(
+        "update_tasks",
+        json!({ "ids": [task], "projectId": project, "labels": ["abroad"] }),
+    )
+    .await;
+    run("start_timer", json!({ "taskId": task })).await;
+    run(
+        "add_time_entry",
+        json!({ "taskId": task, "start": "2026-12-01T09:00", "minutes": 20 }),
+    )
+    .await;
+    let entries = run("list_time_entries", json!({ "taskId": task })).await;
+    assert_eq!(entries["entries"].as_array().expect("entries").len(), 2);
+    let read = call(
+        &mcp,
+        "POST",
+        "/mcp",
+        Some(&access),
+        Some(rpc(
+            40,
+            "resources/read",
+            json!({ "uri": "taskies://upcoming" }),
+        )),
+    )
+    .await;
+    assert_eq!(
+        read.body["result"]["contents"][0]["uri"], "taskies://upcoming",
+        "{}",
+        read.body
+    );
+
     let pulled = call(&app, "POST", "/api/v1/sync", Some(&carol), Some(json!({}))).await;
     let records = pulled.body["pull"].as_array().expect("pull");
+    for kind in [
+        "projects",
+        "sections",
+        "labels",
+        "filters",
+        "tasks",
+        "timeEntries",
+    ] {
+        assert!(
+            records.iter().any(|record| record["kind"] == kind),
+            "{kind}: {}",
+            pulled.body
+        );
+    }
     assert!(!records.is_empty());
     assert!(
         records.iter().all(|record| record["data"]["e2ee"] == 1),
@@ -878,6 +964,7 @@ async fn the_http_transport_serves_encrypted_accounts() {
         pulled.body
     );
     assert!(!pulled.body.to_string().contains("passport"));
+    assert!(!pulled.body.to_string().contains("Travel"));
 
     // Without a password slot the page asks; a wrong key is refused, a recovery key opens it.
     let asked = authorize(

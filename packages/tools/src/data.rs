@@ -2,7 +2,9 @@
 
 use serde_json::Value;
 use taskies_domain::defaults::Catalog;
-use taskies_domain::{Label, Project, Section, Task, TaskDefaults};
+use taskies_domain::{
+    Attachment, Label, Project, SavedFilter, Section, Task, TaskDefaults, TimeEntry,
+};
 
 use crate::error::ToolError;
 use crate::record::Record;
@@ -13,9 +15,12 @@ pub struct Data {
     pub sections: Vec<Section>,
     pub labels: Vec<Label>,
     pub tasks: Vec<Task>,
+    pub filters: Vec<SavedFilter>,
+    pub entries: Vec<TimeEntry>,
+    pub attachments: Vec<Attachment>,
     pub defaults: TaskDefaults,
-    /// Time entries and attachments as `(kind, id, task id)`: deleted with their task.
-    pub owned: Vec<(String, String, String)>,
+    /// The user's "allow parallel timers" setting.
+    pub parallel: bool,
 }
 
 impl Data {
@@ -25,8 +30,11 @@ impl Data {
             sections: Vec::new(),
             labels: Vec::new(),
             tasks: Vec::new(),
+            filters: Vec::new(),
+            entries: Vec::new(),
+            attachments: Vec::new(),
             defaults: TaskDefaults::default(),
-            owned: Vec::new(),
+            parallel: false,
         };
         for record in records {
             let Some(value) = &record.data else { continue };
@@ -35,13 +43,14 @@ impl Data {
                 "sections" => push(&mut data.sections, value),
                 "labels" => push(&mut data.labels, value),
                 "tasks" => push(&mut data.tasks, value),
-                "timeEntries" | "attachments" => {
-                    if let Some(task) = value.get("taskId").and_then(Value::as_str) {
-                        data.owned
-                            .push((record.kind.clone(), record.id.clone(), task.to_owned()));
-                    }
-                }
+                "filters" => push(&mut data.filters, value),
+                "timeEntries" => push(&mut data.entries, value),
+                "attachments" => push(&mut data.attachments, value),
                 "settings" if record.id == "settings" => {
+                    data.parallel = value
+                        .get("parallelTimers")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     if let Some(defaults) = value
                         .get("defaults")
                         .and_then(|defaults| serde_json::from_value(defaults.clone()).ok())
@@ -64,6 +73,21 @@ impl Data {
             .iter()
             .find(|task| task.id == id)
             .ok_or_else(|| ToolError::not_found("Task", id))
+    }
+
+    /// The time entries and attachments of `tasks` as `(kind, id)`: deleted with them.
+    pub fn owned(&self, tasks: &[String]) -> Vec<(&'static str, String)> {
+        let entries = self
+            .entries
+            .iter()
+            .filter(|entry| tasks.contains(&entry.task_id))
+            .map(|entry| ("timeEntries", entry.id.clone()));
+        let files = self
+            .attachments
+            .iter()
+            .filter(|file| tasks.contains(&file.task_id))
+            .map(|file| ("attachments", file.id.clone()));
+        entries.chain(files).collect()
     }
 
     pub fn catalog(&self) -> Catalog<'_> {

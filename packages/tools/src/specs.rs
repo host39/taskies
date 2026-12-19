@@ -37,6 +37,23 @@ fn tool(name: &'static str, description: &'static str, schema: Value, read_only:
 pub fn tools() -> Vec<Tool> {
     let offset = json!({ "type": "integer", "description": OFFSET });
     let id = json!({ "type": "string", "description": "The task id." });
+    let name = json!({ "type": "string" });
+    let color = json!({ "type": "string", "description": "A color name from the app's palette, such as `red` or `blue`." });
+    let reminders = json!({
+        "type": "array",
+        "description": "Replaces the task's reminders. Each is `{\"kind\": \"atStart\"}`, `{\"kind\": \"atDue\"}`, `{\"kind\": \"overdue\"}` or `{\"kind\": \"beforeDue\", \"minutes\": 30}`.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "kind": { "enum": ["atStart", "atDue", "beforeDue", "overdue"] },
+                "minutes": { "type": "integer", "minimum": 1, "maximum": 43200 }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+        }
+    });
+    let mode = json!({ "enum": ["once", "fiveTimes", "nonstop"], "description": "How the reminders ring." });
+    let only = |what: &str| json!({ "type": "string", "description": format!("Only the {what} of this task.") });
     let labels = json!({
         "type": "array",
         "items": { "type": "string" },
@@ -120,9 +137,35 @@ pub fn tools() -> Vec<Tool> {
                     "projectId": { "type": "string" },
                     "sectionId": { "type": ["string", "null"] },
                     "parentId": { "type": ["string", "null"] },
+                    "reminders": reminders,
+                    "reminderMode": mode,
                     "utcOffsetMinutes": offset,
                 }),
                 &["id"],
+            ),
+            false,
+        ),
+        tool(
+            "update_tasks",
+            "Makes the same changes to several tasks at once (at most 100): `ids` plus any field of `update_task` except `id`. Nothing changes when one task fails.",
+            object(
+                json!({
+                    "ids": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 100 },
+                    "title": { "type": "string" },
+                    "notes": { "type": "string" },
+                    "due": { "type": ["string", "null"], "description": DUE },
+                    "start": { "type": ["string", "null"], "description": DUE },
+                    "priority": { "type": "integer", "minimum": 1, "maximum": 4 },
+                    "labels": labels,
+                    "estimateMinutes": { "type": ["integer", "null"], "minimum": 0 },
+                    "projectId": { "type": "string" },
+                    "sectionId": { "type": ["string", "null"] },
+                    "parentId": { "type": ["string", "null"] },
+                    "reminders": reminders,
+                    "reminderMode": mode,
+                    "utcOffsetMinutes": offset,
+                }),
+                &["ids"],
             ),
             false,
         ),
@@ -147,9 +190,166 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "delete_task",
-            "Deletes a task and all its subtasks for good.",
+            "Deletes a task and all its subtasks (and their time entries and attachments) for good. Confirm with the user first.",
             object(json!({ "id": id }), &["id"]),
             false,
+        ),
+        tool(
+            "add_project",
+            "Adds a project, last among its siblings. A sub-project needs `parentId`.",
+            object(
+                json!({ "name": name, "parentId": { "type": "string" }, "color": color }),
+                &["name"],
+            ),
+            false,
+        ),
+        tool(
+            "update_project",
+            "Renames, recolors, moves (`parentId`, `null` for the top level) or reorders a project.",
+            object(
+                json!({
+                    "id": { "type": "string" },
+                    "name": name,
+                    "parentId": { "type": ["string", "null"] },
+                    "color": color,
+                    "order": { "type": "number" },
+                }),
+                &["id"],
+            ),
+            false,
+        ),
+        tool(
+            "delete_project",
+            "Deletes a project for good with its sub-projects, sections and tasks (and their time entries and attachments). The Inbox cannot be deleted. Confirm with the user first.",
+            object(json!({ "id": { "type": "string" } }), &["id"]),
+            false,
+        ),
+        tool(
+            "add_section",
+            "Adds a section at the end of a project.",
+            object(
+                json!({ "projectId": { "type": "string" }, "name": name }),
+                &["projectId", "name"],
+            ),
+            false,
+        ),
+        tool(
+            "update_section",
+            "Renames or reorders a section.",
+            object(
+                json!({ "id": { "type": "string" }, "name": name, "order": { "type": "number" } }),
+                &["id"],
+            ),
+            false,
+        ),
+        tool(
+            "delete_section",
+            "Deletes a section for good with its tasks. Confirm with the user first.",
+            object(json!({ "id": { "type": "string" } }), &["id"]),
+            false,
+        ),
+        tool(
+            "add_label",
+            "Adds a label. Names are unique, ignoring case.",
+            object(json!({ "name": name, "color": color }), &["name"]),
+            false,
+        ),
+        tool(
+            "update_label",
+            "Renames or recolors a label.",
+            object(
+                json!({ "id": { "type": "string" }, "name": name, "color": color }),
+                &["id"],
+            ),
+            false,
+        ),
+        tool(
+            "delete_label",
+            "Deletes a label and takes it off every task. Confirm with the user first.",
+            object(json!({ "id": { "type": "string" } }), &["id"]),
+            false,
+        ),
+        tool(
+            "list_filters",
+            "Lists the user's saved filters with their queries. Run one with `search_tasks` and its query.",
+            object(json!({}), &[]),
+            true,
+        ),
+        tool(
+            "add_filter",
+            "Saves a filter: a name and a query in the Taskies filter language.",
+            object(
+                json!({ "name": name, "query": { "type": "string" }, "color": color, "favorite": { "type": "boolean" } }),
+                &["name", "query"],
+            ),
+            false,
+        ),
+        tool(
+            "update_filter",
+            "Changes a saved filter's name, query, color or favorite flag.",
+            object(
+                json!({
+                    "id": { "type": "string" },
+                    "name": name,
+                    "query": { "type": "string" },
+                    "color": color,
+                    "favorite": { "type": "boolean" },
+                }),
+                &["id"],
+            ),
+            false,
+        ),
+        tool(
+            "delete_filter",
+            "Deletes a saved filter. Its tasks stay. Confirm with the user first.",
+            object(json!({ "id": { "type": "string" } }), &["id"]),
+            false,
+        ),
+        tool(
+            "list_time_entries",
+            "Lists tracked time with the total, for every task or one.",
+            object(json!({ "taskId": only("time entries") }), &[]),
+            true,
+        ),
+        tool(
+            "add_time_entry",
+            "Logs time on a task: a `start` with `end` or `minutes`.",
+            object(
+                json!({
+                    "taskId": { "type": "string" },
+                    "start": { "type": "string", "description": "`YYYY-MM-DDTHH:MM` in the user's time zone." },
+                    "end": { "type": "string", "description": "`YYYY-MM-DDTHH:MM` in the user's time zone." },
+                    "minutes": { "type": "integer", "minimum": 1 },
+                    "note": { "type": "string" },
+                    "utcOffsetMinutes": offset,
+                }),
+                &["taskId", "start"],
+            ),
+            false,
+        ),
+        tool(
+            "start_timer",
+            "Starts a timer on a task. Other running timers stop unless the user allows parallel timers.",
+            object(json!({ "taskId": { "type": "string" } }), &["taskId"]),
+            false,
+        ),
+        tool(
+            "stop_timer",
+            "Stops a running timer, given its time entry id.",
+            object(json!({ "id": { "type": "string" } }), &["id"]),
+            false,
+        ),
+        tool(
+            "delete_time_entry",
+            "Deletes a time entry for good. Confirm with the user first.",
+            object(json!({ "id": { "type": "string" } }), &["id"]),
+            false,
+        ),
+        tool(
+            "list_attachments",
+            "Lists attached files (name, type, size), for every task or one. The files' contents are not available here.",
+            object(json!({ "taskId": only("attachments") }), &[]),
+            true,
         ),
         tool(
             "get_today",
