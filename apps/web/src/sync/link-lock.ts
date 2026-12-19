@@ -18,11 +18,11 @@ export class LinkLock {
     this.channel?.close();
   }
 
-  async run(id: string, signal: AbortSignal, job: () => Promise<void>) {
+  async run<T>(id: string, signal: AbortSignal, job: () => Promise<T>) {
     if (typeof navigator !== "undefined" && navigator.locks) {
       return navigator.locks.request(`taskies-links-${id}`, { signal }, job);
     }
-    await job();
+    return job();
   }
 }
 

@@ -22,13 +22,22 @@ beforeAll(loadTestCrypto);
 afterEach(() => FakeWorker.reset());
 
 function stub(...answers: unknown[]) {
+  return stubPeer("habits", answers);
+}
+
+function stubPeer(app: "habits" | "milestones", answers: unknown[]) {
   const calls: { url: string; init: RequestInit }[] = [];
   const controller = new AbortController();
-  const peer = new Peer(BASE, controller.signal, async (url, init = {}) => {
-    calls.push({ url, init });
-    const answer = answers.shift();
-    return answer instanceof Response ? answer : Response.json(answer);
-  });
+  const peer = new Peer(
+    BASE,
+    controller.signal,
+    async (url, init = {}) => {
+      calls.push({ url, init });
+      const answer = answers.shift();
+      return answer instanceof Response ? answer : Response.json(answer);
+    },
+    app
+  );
   return { calls, peer, controller };
 }
 
@@ -207,4 +216,32 @@ test("a redirect cannot act as the enabled capability", async () => {
   const { peer, calls } = stub(Response.redirect(BASE), ENABLED);
   await expect(peer.pair("sam", "secret")).rejects.toThrow(PeerError);
   expect(calls).toHaveLength(1);
+});
+
+test("Milestones requires an explicit pull capability and never sends writes", async () => {
+  const capability = { app: "milestones", enabled: true, mode: "pull" };
+  for (const answer of [
+    ENABLED,
+    { ...capability, enabled: false },
+    { ...capability, mode: "sync" },
+  ]) {
+    const { peer, calls } = stubPeer("milestones", [answer]);
+    await expect(peer.pair("sam", "secret")).rejects.toMatchObject({ status: 403 });
+    expect(calls).toHaveLength(1);
+  }
+  const task = { kind: "tasks", id: "item", seq: 1, updatedAt: 112, data: { id: "item" } };
+  const page = { pull: [task], accepted: [], rejected: [], more: false, cursor: 1 };
+  const { peer, calls } = stubPeer("milestones", [capability, page]);
+  await peer.enabled();
+  await expect(peer.exchange("session", 0, [{ ...task, base: 1 }])).rejects.toThrow("read-only");
+  expect(calls).toHaveLength(1);
+  expect(await peer.exchange("session", 0, [])).toEqual(page);
+  expect(new Headers(calls[1].init.headers).get("X-Taskies-Link")).toBe("1");
+  await expect(
+    stubPeer("milestones", [{ ...page, pull: [{ ...task, kind: "habits" }] }]).peer.exchange(
+      "session",
+      0,
+      []
+    )
+  ).rejects.toThrow("invalid sync response");
 });

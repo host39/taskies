@@ -14,6 +14,7 @@ import {
   restore,
   verifyBinding,
 } from "@web/sync/link-state";
+import { type MilestonesPreview, readMilestonesPreview } from "@web/sync/milestones-preview";
 import { projectAccounts } from "@web/sync/outbox";
 import { Peer, PeerError, peerBase } from "@web/sync/peer";
 import { readState } from "@web/sync/taskies";
@@ -27,7 +28,6 @@ type Request =
   | { habitId: string; projectId: string }
   | { remove: string }
   | { disconnect: true };
-type Job = (signal: AbortSignal) => Promise<void>;
 const inactive = () => new PeerError("Sync an unencrypted Taskies account first.");
 const different = () => new PeerError("Reconnect using the original server and account.", 403);
 
@@ -38,7 +38,7 @@ function sameAccount(link: Connection, taskies: string, owner: string, server: s
 export class Links {
   private readonly data = new Map<string, Connection>();
   private readonly errors = new Map<string, string>();
-  private readonly queue = new Map<string, Promise<void>>();
+  private readonly queue = new Map<string, Promise<unknown>>();
   private readonly controllers = new Map<string, AbortController>();
   private readonly encrypting = new Set<string>();
   private stopped = false;
@@ -151,7 +151,7 @@ export class Links {
     for (const controller of this.controllers.values()) controller.abort();
   }
 
-  private serialize(id: string, job: Job) {
+  private serialize<T>(id: string, job: (signal: AbortSignal) => Promise<T>) {
     const previous = this.queue.get(id) ?? Promise.resolve();
     const controller = this.controllers.get(id);
     const active = controller && !controller.signal.aborted ? controller : new AbortController();
@@ -160,10 +160,10 @@ export class Links {
       .catch(() => undefined)
       .then(async () => {
         active.signal.throwIfAborted();
-        await this.access.run(id, active.signal, async () => {
+        return this.access.run(id, active.signal, async () => {
           await this.latest(id);
           active.signal.throwIfAborted();
-          await job(active.signal);
+          return job(active.signal);
         });
       })
       .finally(() => {
@@ -258,6 +258,39 @@ export class Links {
   pair(id: string, server: string, username: string, password: string) {
     return this.run(id, { server: peerBase(server), username, password });
   }
+  async previewMilestones(
+    id: string,
+    server: string,
+    username: string,
+    password: string
+  ): Promise<MilestonesPreview> {
+    return this.serialize(id, async (signal) => {
+      await this.requirePlain(id, signal, false);
+      const identity = await this.identify(id, signal);
+      const taskiesToken = this.sync.secret(id);
+      const peer = new Peer(server, signal, undefined, "milestones");
+      const { token, userId } = await peer.pair(username, password);
+      const verify = async () => {
+        if ((await peer.subject(token)) !== userId) throw different();
+        const current = await this.identify(id, signal);
+        if (current.owner !== identity.owner || current.taskies !== identity.taskies)
+          throw different();
+        if (!this.plain.has(id) || !this.eligible(id)) throw inactive();
+      };
+      let result: MilestonesPreview;
+      try {
+        await verify();
+        result = await readMilestonesPreview(peer, token, verify, signal);
+      } finally {
+        if (!signal.aborted) await peer.logout(token).catch(() => undefined);
+      }
+      signal.throwIfAborted();
+      if (!this.eligible(id) || !this.plain.has(id) || this.sync.secret(id) !== taskiesToken)
+        throw inactive();
+      return result;
+    });
+  }
+
   select(id: string, habitId: string, projectId: string) {
     return this.run(id, { habitId, projectId });
   }
@@ -314,18 +347,22 @@ export class Links {
     await this.run(id, undefined, true).catch(() => this.local(id));
   }
 
+  private async requirePlain(id: string, signal: AbortSignal, scheduled: boolean) {
+    if (this.stopped || !this.eligible(id)) throw inactive();
+    if (!scheduled) await waitForAccount(this.sync.run(id, true), signal);
+    signal.throwIfAborted();
+    if (
+      !this.plain.has(id) ||
+      !this.eligible(id) ||
+      this.sync.getState().status[id]?.status !== "synced"
+    )
+      throw inactive();
+  }
+
   private run(id: string, request?: Request, scheduled = false) {
     return this.serialize(id, async (signal) => {
       try {
-        if (this.stopped || !this.eligible(id)) throw inactive();
-        if (!scheduled) await waitForAccount(this.sync.run(id, true), signal);
-        signal.throwIfAborted();
-        if (
-          !this.plain.has(id) ||
-          !this.eligible(id) ||
-          this.sync.getState().status[id]?.status !== "synced"
-        )
-          throw inactive();
+        await this.requirePlain(id, signal, scheduled);
         await this.transfer(id, signal, request);
       } catch (error) {
         if (signal.aborted) throw new Error("The link operation was canceled.");

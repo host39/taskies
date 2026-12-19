@@ -14,6 +14,7 @@ import { Workspace } from "@web/workspace/workspace";
 
 const TASKIES = "https://tasks.example.org";
 const HABITS = "https://habits.example.org";
+const MILESTONES = "https://milestones.example.org";
 const now = () => new Date(2026, 1, 6, 12).getTime();
 const today = "2026-02-06";
 const tomorrow = "2026-02-07";
@@ -53,6 +54,35 @@ function page(cursor: number, push: PushChange[]): SyncResponse {
   return { cursor, accepted, pull, rejected: [], more: false };
 }
 
+function milestonesResponse(url: string, init: RequestInit, user: string) {
+  if (url === MILESTONES + apiRoutes.me)
+    return Response.json({ data: { id: user, pending: false } });
+  if (url === MILESTONES + apiRoutes.logout) return new Response(null, { status: 204 });
+  if (url === MILESTONES + apiRoutes.sync) {
+    const { cursor = 0, push = [] } = syncRequestSchema.parse(JSON.parse(String(init.body)));
+    expect(push).toEqual([]);
+    expect(new Headers(init.headers).get("X-Taskies-Link")).toBe("1");
+    return Response.json(
+      cursor === 0
+        ? {
+            cursor: 1,
+            more: true,
+            accepted: [],
+            rejected: [],
+            pull: [{ kind: "projects", id: "p", seq: 1, updatedAt: now(), data: { id: "p" } }],
+          }
+        : {
+            cursor: 2,
+            more: false,
+            accepted: [],
+            rejected: [],
+            pull: [{ kind: "tasks", id: "t", seq: 2, updatedAt: now(), data: { id: "t" } }],
+          }
+    );
+  }
+  throw new Error("Unexpected Milestones request");
+}
+
 async function linked() {
   const store = new MemoryStore();
   const calls: string[] = [];
@@ -89,6 +119,7 @@ async function linked() {
     calls.push(url);
     if (url === TASKIES + apiRoutes.me)
       return Response.json({ data: { id: server.owner, pending: false } });
+    if (url.startsWith(MILESTONES)) return milestonesResponse(url, init, server.user);
     if (url === `${HABITS}/api/v1/links/taskies`)
       return Response.json({ app: "habits", enabled: true });
     if (url === HABITS + apiRoutes.me)
@@ -310,4 +341,29 @@ test("local disconnect works without a peer and removes the private session", as
   expect((await store.loadDevice()).secrets.map((row) => row.id)).toEqual([id]);
   expect(workspace.task(task.id)?.title).toBe("walk");
   expect(calls).toEqual([]);
+});
+
+test("Milestones preview drains marked pages and leaves workspace and credentials untouched", async () => {
+  const { calls, id, server, sync, workspace } = await linked();
+  const before = workspace.snapshot();
+  const secrets = await workspace.deviceSecrets();
+  expect(await sync.links.previewMilestones(id, MILESTONES, "sam", "password")).toEqual({
+    projects: 1,
+    tasks: 1,
+    labels: 0,
+  });
+  expect(calls.filter((url) => url.startsWith(MILESTONES))).toEqual(
+    [apiRoutes.me, apiRoutes.sync, apiRoutes.sync, apiRoutes.me, apiRoutes.logout].map(
+      (path) => MILESTONES + path
+    )
+  );
+  expect(workspace.snapshot()).toEqual(before);
+  expect(await workspace.deviceSecrets()).toEqual(secrets);
+  calls.length = 0;
+  server.encrypted = true;
+  await expect(sync.links.previewMilestones(id, MILESTONES, "sam", "password")).rejects.toThrow(
+    "unencrypted Taskies account"
+  );
+  expect(calls.some((url) => url.startsWith(MILESTONES))).toBe(false);
+  sync.stop();
 });
