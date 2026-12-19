@@ -64,7 +64,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 | `packages/core` | Server services, repository traits (ports), `DomainError` |
 | `packages/database` | Postgres pool, env parsing, sqlx migrations, seed, repository implementations, `migrate` and `seed` binaries |
 | `packages/contracts` | Shared DTOs: Rust structs (source of truth, OpenAPI schemas) + generated TS types + Zod schemas |
-| `packages/middleware` | CORS, auth guard, error handler, request id, request logger, `JsonBody` extractor |
+| `packages/middleware` | CORS, the `Caller` extractor for RSAuth's guard, error handler, request id, request logger, `JsonBody` extractor |
 | `packages/logger` | tracing subscriber setup |
 
 ## Non-Negotiables
@@ -102,7 +102,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 | Kind | Location |
 | --- | --- |
 | Rules | `.claude/rules/*.md`, loaded by path |
-| Skills | [Local skills](.claude/skills/) for implementation, verification and versioning |
+| Skills | [Local skills](.claude/skills/) for implementation, the Taskies security review, the brand kit and versioning |
 | Hooks | `.claude/hooks/deny-migration-edits.py`: paused until `1.0.0` (not wired in `.claude/settings.json`); the `version-bump` skill turns it back on |
 | Permissions | `.claude/settings.json`: checks pre-allowed; infrastructure and database commands ask first |
 
@@ -125,3 +125,4 @@ Keep the [pre-push guard](.husky/pre-push) enabled. Follow [DotMCP shipping and 
 | `shared-css-styles` | Shared Tailwind classes in `main.css`, not TS exports |
 | `parallel-db-reads` | Parallel SELECTs outside transactions, bounded by the pool |
 | `no-third-party-requests` | Clients and API talk only to servers a person or operator connects; no CDNs, fonts, analytics, tracking |
+| `rsauth` | Sign-in, sessions, roles and the key vault come from RSAuth; no auth code from scratch |
