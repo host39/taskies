@@ -1,6 +1,7 @@
-import { useHelperReady } from "@web/assistant/hooks";
+import { useHelperLoading, useHelperReady } from "@web/assistant/hooks";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { isSection, SECTIONS } from "@web/components/Settings/sections";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import path, { settingsPath } from "@web/routes/path";
 import { LuArrowLeft } from "react-icons/lu";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -11,8 +12,9 @@ export default function SettingsSectionPage() {
   const { search } = useLocation();
   const navigate = useNavigate();
   const helper = useHelperReady();
+  const loadingHelper = useHelperLoading();
 
-  if (!isSection(section) || (section === "assistant" && !helper)) {
+  if (!isSection(section) || (section === "assistant" && !helper && !loadingHelper)) {
     return <Navigate to={path.settings} replace />;
   }
   const { title, Content } = SECTIONS[section];
@@ -36,7 +38,11 @@ export default function SettingsSectionPage() {
         </Link>
         <h1 className="truncate text-2xl font-bold tracking-tight text-fg">{title}</h1>
       </header>
-      <Content />
+      {section === "assistant" && loadingHelper ? (
+        <StatusNotice tone="loading" title="Checking for the AI Helper…" />
+      ) : (
+        <Content />
+      )}
     </div>
   );
 }
