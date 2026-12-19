@@ -1,8 +1,9 @@
 import { type AccountKind, createAccount, type NewAccount } from "@taskies/wasm";
 import type { Collection } from "@taskies/wasm/caldav";
+import { describe } from "@web/components/Accounts/Field";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { message, useUi } from "@web/components/Shell/ui";
-import { wipe } from "@web/sync/auth";
+import { type Setup, setupStatus, wipe } from "@web/sync/auth";
 import { CORS_HELP, calendarProjects, discover, startState } from "@web/sync/caldav";
 import { connect as connectEtesync, ETESYNC_HELP } from "@web/sync/etesync";
 import { useSync } from "@web/sync/hooks";
@@ -48,7 +49,7 @@ const SUBMIT: Record<AccountKind, string> = {
 };
 
 const BUSY: Record<AccountKind, string> = {
-  taskies: "Next",
+  taskies: "Checking server…",
   caldav: "Looking for task lists",
   etesync: "Signing in",
 };
@@ -79,7 +80,8 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<{ message: string; help?: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [step, setStep] = useState<"server" | "signIn" | "calendars">("server");
+  const [setup, setSetup] = useState<Setup | null>(null);
+  const [step, setStep] = useState<"server" | "calendars">("server");
   const [calendars, setCalendars] = useState<Collection[]>([]);
   const [home, setHome] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -94,22 +96,22 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
 
   const next = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     setError(null);
+    let checked: ReturnType<typeof createAccount>;
     try {
       // The domain checks the URL (https) and user name before anything leaves the device.
-      const checked = createAccount(input(), "check", 0);
+      checked = createAccount(input(), "check", 0);
       setUrl(checked.url);
     } catch (caught) {
       setError({ message: message(caught) });
       return;
     }
-    if (kind === "taskies") {
-      setStep("signIn");
-      return;
-    }
     setBusy(true);
     try {
-      if (kind === "caldav") {
+      if (kind === "taskies") {
+        setSetup(await setupStatus(checked.url));
+      } else if (kind === "caldav") {
         const { home, calendars: found } = await discover(url.trim(), username.trim(), password);
         setHome(home);
         setCalendars(found);
@@ -121,7 +123,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
       }
     } catch (caught) {
       setError({
-        message: message(caught),
+        message: kind === "taskies" ? describe(caught) : message(caught),
         help: caught instanceof SyncError ? caught.help : undefined,
       });
     } finally {
@@ -175,11 +177,12 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
     );
   }
 
-  if (step === "signIn") {
+  if (setup) {
     return (
       <div>
         <TaskiesSignIn
           url={url}
+          initial={setup}
           intent={{ kind: "add", name: name.trim() }}
           onCancel={() => onDone()}
           onToken={async (token, keys) => {
@@ -265,6 +268,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           // biome-ignore lint/a11y/noAutofocus: the form appears because the user asked to add an account
           autoFocus
           type="url"
+          readOnly={busy}
           required
           className="text-field"
           placeholder={PLACEHOLDER[kind]}
@@ -282,6 +286,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           placeholder={url ? host(url) : "Work"}
           value={name}
           maxLength={120}
+          readOnly={busy}
           onChange={(event) => setName(event.target.value)}
         />
       </div>
@@ -334,6 +339,11 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
         </p>
       )}
       <div className="pref-actions">
+        {kind === "taskies" && (
+          <span role="status" className="sr-only">
+            {busy ? BUSY.taskies : ""}
+          </span>
+        )}
         <button type="button" className="secondary-button" onClick={() => onDone()}>
           Cancel
         </button>

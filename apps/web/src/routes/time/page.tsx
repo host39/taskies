@@ -90,7 +90,7 @@ export default function TimePage() {
         }
       />
       {timers.length > 0 && <Running now={now} />}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-5 gap-y-3">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -116,68 +116,77 @@ export default function TimePage() {
             <LuChevronRight aria-hidden size={18} />
           </button>
         </div>
-        <div className="flex flex-wrap items-center gap-2 max-md:w-full">
-          <fieldset className="flex flex-wrap rounded-md bg-hover p-0.5 max-md:w-full">
-            <legend className="sr-only">Period</legend>
-            {PERIODS.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                className="segment max-md:flex-1"
-                aria-pressed={period === item.value}
-                onClick={() => setPeriod(item.value)}
-              >
-                {item.label}
-              </button>
-            ))}
+        <div className="flex flex-wrap items-end gap-3 max-sm:w-full">
+          <fieldset className="flex-1">
+            <legend className="field-label">Period</legend>
+            <div className="flex rounded-lg bg-hover p-0.5">
+              {PERIODS.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  className="segment max-md:flex-1"
+                  aria-pressed={period === item.value}
+                  onClick={() => setPeriod(item.value)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </fieldset>
-          <fieldset className="flex flex-wrap rounded-md bg-hover p-0.5 max-md:w-full">
-            <legend className="sr-only">Group by</legend>
-            {GROUPS.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                className="segment max-md:flex-1"
-                aria-pressed={by === item.value}
-                onClick={() => setBy(item.value)}
-              >
-                {item.label}
-              </button>
-            ))}
+          <fieldset className="flex-1">
+            <legend className="field-label">Group by</legend>
+            <div className="flex rounded-lg bg-hover p-0.5">
+              {GROUPS.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  className="segment max-md:flex-1"
+                  aria-pressed={by === item.value}
+                  onClick={() => setBy(item.value)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </fieldset>
         </div>
       </div>
 
-      <p className="mb-3 text-sm text-fg max-md:text-base">
-        <span className="font-semibold">{spentLabel(summary.total)}</span>
-        <span className="text-muted"> logged ({hoursLabel(summary.total)} h)</span>
-      </p>
+      <section
+        aria-label="Time logged"
+        className="mb-5 rounded-xl border border-line bg-raised p-4"
+      >
+        <p className="text-sm text-muted">Time logged</p>
+        <p className="mt-0.5 text-2xl font-semibold tabular-nums text-fg">
+          {spentLabel(summary.total)}
+        </p>
 
-      {summary.days.length > 1 && (
-        <ol aria-label="Time per day" className="mb-6 flex items-end gap-1">
-          {summary.days.map((time, index) => {
-            const date = addDays(range.from, index);
-            return (
-              <li key={date} className="flex min-w-0 flex-1 flex-col items-center gap-1">
-                <span className="flex h-16 w-full items-end">
-                  <span
-                    className="time-bar w-full"
-                    style={{ height: `${Math.max(time > 0 ? 6 : 0, (time / max) * 100)}%` }}
-                  />
-                </span>
-                <span className="sr-only">
-                  {shortDate(date, today)}: {spentLabel(time)}
-                </span>
-                {summary.days.length <= 7 && (
-                  <span aria-hidden className="text-xs text-muted">
-                    {shortDate(date, today).slice(0, 3)}
+        {summary.days.length > 1 && summary.total > 0 && (
+          <ol aria-label="Time per day" className="mt-3 flex items-end gap-1">
+            {summary.days.map((time, index) => {
+              const date = addDays(range.from, index);
+              return (
+                <li key={date} className="flex min-w-0 flex-1 flex-col items-center gap-1">
+                  <span className="flex h-16 w-full items-end">
+                    <span
+                      className="time-bar w-full"
+                      style={{ height: `${Math.max(time > 0 ? 6 : 0, (time / max) * 100)}%` }}
+                    />
                   </span>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      )}
+                  <span className="sr-only">
+                    {shortDate(date, today)}: {spentLabel(time)}
+                  </span>
+                  {summary.days.length <= 7 && (
+                    <span aria-hidden className="text-xs text-muted">
+                      {shortDate(date, today).slice(0, 3)}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
 
       {summary.rows.length === 0 ? (
         <EmptyState title="No time logged">

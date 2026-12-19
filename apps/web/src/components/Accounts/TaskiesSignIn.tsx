@@ -162,6 +162,17 @@ export function TaskiesSignIn({
 
   const onStep: OnStep = (step, done, drop) => setSecond({ step, done, drop });
 
+  const otherMethods = (
+    <OtherMethods
+      methods={methods}
+      current={method}
+      onPick={(next) => {
+        setError(null);
+        setPicked(next);
+      }}
+    />
+  );
+
   const setupField = firstRun && (
     <SetupField
       id={`${id}-setup`}
@@ -209,6 +220,7 @@ export function TaskiesSignIn({
           onSession={(session, keys) => finish(session, false, "password", keys)}
           onStep={onStep}
           onCancel={onCancel}
+          otherMethods={otherMethods}
         />
       )}
       {form === "email" && (
@@ -221,16 +233,13 @@ export function TaskiesSignIn({
           onCancel={onCancel}
         />
       )}
-      {form !== "password" && <Failure error={error} />}
       <Cancel shown={form === "oidc" || form === null} onCancel={onCancel} />
-      <OtherMethods
-        methods={methods}
-        current={method}
-        onPick={(next) => {
-          setError(null);
-          setPicked(next);
-        }}
-      />
+      {form !== "password" && (
+        <>
+          <Failure error={error} />
+          <div className="flex flex-wrap gap-x-5 empty:hidden">{otherMethods}</div>
+        </>
+      )}
     </div>
   );
 }
@@ -398,6 +407,7 @@ function PasswordSignIn({
   onSession,
   onStep,
   onCancel,
+  otherMethods,
 }: {
   url: string;
   labelledBy: string;
@@ -416,6 +426,7 @@ function PasswordSignIn({
   /** The account needs a second step after the password. */
   onStep: OnStep;
   onCancel: () => void;
+  otherMethods: ReactNode;
 }) {
   const id = useId();
   const [creating, setCreating] = useState(firstRun);
@@ -510,27 +521,28 @@ function PasswordSignIn({
       </Field>
       {creating && setupField}
       {recovery && !creating && (
-        <button type="button" className="pref-text-button" onClick={onForgot}>
-          Forgot password?
-        </button>
+        <div className="flex justify-end">
+          <button type="button" className={SIGN_IN_LINK} onClick={onForgot}>
+            Forgot password?
+          </button>
+        </div>
       )}
       <Failure error={error} />
       <div className="pref-actions">
-        {canCreate && !firstRun && (
-          <button
-            type="button"
-            className="pref-text-button justify-center sm:mr-auto"
-            onClick={() => setCreating((value) => !value)}
-          >
-            {creating ? "I have an account" : "Create an account"}
-          </button>
-        )}
         <button type="button" className="secondary-button" onClick={onCancel}>
           Cancel
         </button>
         <button type="submit" className="primary-button" disabled={busy || waitUntil > 0}>
           {creating ? "Create account" : "Sign in"}
         </button>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-x-6 border-t border-line pt-2 empty:hidden sm:justify-start">
+        {canCreate && !firstRun && (
+          <button type="button" className={SIGN_IN_LINK} onClick={() => setCreating(!creating)}>
+            {creating ? "I have an account" : "Create an account"}
+          </button>
+        )}
+        {otherMethods}
       </div>
     </form>
   );
@@ -544,6 +556,9 @@ function ContinueButton({ onContinue }: { onContinue: () => void }) {
     </button>
   );
 }
+
+const SIGN_IN_LINK =
+  "inline-flex min-h-8 items-center text-sm font-medium text-accent-text underline-offset-4 hover:underline pointer-coarse:min-h-11";
 
 /** Links to the server's other forms: a password or an email code. */
 function OtherMethods({
@@ -559,21 +574,11 @@ function OtherMethods({
     (other): other is "password" | "email" =>
       other !== current && (other === "password" || other === "email")
   );
-  if (!others.length) return null;
-  return (
-    <p className="flex flex-col gap-1 sm:flex-row sm:flex-wrap">
-      {others.map((other) => (
-        <button
-          key={other}
-          type="button"
-          className="pref-text-button justify-center"
-          onClick={() => onPick(other)}
-        >
-          {other === "email" ? "Sign in with an email code instead" : "Use a password instead"}
-        </button>
-      ))}
-    </p>
-  );
+  return others.map((other) => (
+    <button key={other} type="button" className={SIGN_IN_LINK} onClick={() => onPick(other)}>
+      {other === "email" ? "Sign in with an email code instead" : "Use a password instead"}
+    </button>
+  ));
 }
 
 /** What the screen offers for the server's answer and the method the person picked. */

@@ -54,8 +54,8 @@ export function TimeSection({ task }: { task: Task }) {
   const paused = running?.pausedAt != null;
 
   return (
-    <section aria-label="Time Tracking">
-      <div className="sheet-row items-center pr-2">
+    <section aria-label="Time Tracking" className="rounded-xl border border-line">
+      <div className="flex items-center gap-2 pr-2">
         <button
           type="button"
           className="flex min-w-0 flex-1 items-center text-left transition-colors hover:bg-hover"
@@ -72,6 +72,7 @@ export function TimeSection({ task }: { task: Task }) {
             <LuTimer aria-hidden size={24} />
           </span>
           <span id={`${detailsId}-summary`} className="sheet-field gap-0 py-1 pr-1 leading-5">
+            <span className="text-sm font-medium text-fg">Time tracking</span>
             {running && (
               <span className="truncate tabular-nums text-accent-text">
                 <span className="sr-only">{paused ? "Paused at " : "Running for "}</span>
@@ -103,7 +104,7 @@ export function TimeSection({ task }: { task: Task }) {
       </div>
       <div id={detailsId} hidden={!expanded}>
         {expanded && (
-          <div className="space-y-3 border-b border-line px-4 py-3">
+          <div className="space-y-3 border-t border-line px-4 py-3">
             {subtasks > 0 && (
               <p className="text-sm text-muted">Includes {spentLabel(subtasks)} on subtasks</p>
             )}

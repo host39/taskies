@@ -240,11 +240,15 @@ body {
 
   /* On a phone a dialog rises from the bottom edge, full width, above the gesture bar. */
   @media (max-width: 767px) {
-    .sheet:not(.detail-sheet) {
+    .sheet:not(.detail-sheet, .quick-add-dialog) {
       @apply mb-0 w-full max-w-none rounded-t-3xl rounded-b-none border-x-0 border-b-0;
       padding-bottom: var(--safe-bottom);
       animation: rise 0.2s ease-out both;
     }
+  }
+
+  .sheet.quick-add-dialog {
+    @apply mt-[15dvh] rounded-xl;
   }
 
   .kbd {

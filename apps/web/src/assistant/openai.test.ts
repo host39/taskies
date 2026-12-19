@@ -1,5 +1,6 @@
 import { describe, expect, test } from "@rstest/core";
 import { OpenAiProvider, toMessages } from "@web/assistant/openai";
+import { testConnection } from "@web/assistant/providers";
 import { ProviderError } from "@web/assistant/types";
 
 function sse(chunks: unknown[]): Response {
@@ -100,5 +101,48 @@ describe("OpenAI-compatible provider", () => {
       "assistant",
       "tool",
     ]);
+  });
+
+  test("rejects an HTML page during the connection check", async () => {
+    const provider = new OpenAiProvider(
+      "",
+      "m",
+      "http://local/v1",
+      "Local",
+      async () =>
+        new Response("<html><title>Server home</title></html>", {
+          headers: { "content-type": "text/html" },
+        })
+    );
+    await expect(testConnection(provider)).rejects.toThrow("did not return a complete text reply");
+  });
+
+  test("discards tool calls from a stream that closes before completion", async () => {
+    const chunk = {
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              { index: 0, function: { name: "add_task", arguments: '{"title":"Draft"}' } },
+            ],
+          },
+        },
+      ],
+    };
+    const provider = new OpenAiProvider(
+      "",
+      "m",
+      "http://local/v1",
+      "Local",
+      async () =>
+        new Response(`data: ${JSON.stringify(chunk)}\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        })
+    );
+    await expect(provider.reply({ system: "s", turns: [], tools: [] })).resolves.toEqual({
+      text: "",
+      calls: [],
+      stop: "truncated",
+    });
   });
 });

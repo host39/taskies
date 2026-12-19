@@ -86,12 +86,16 @@ export async function readEvents(
 type Streamed = {
   text: string;
   reason: string | null;
+  finished: boolean;
   pending: { id: string; name: string; args: string }[];
 };
 
 /** Adds one streamed chunk to the reply so far. */
 function absorb(state: Streamed, data: string, onText?: (delta: string) => void): void {
-  if (data === "[DONE]") return;
+  if (data === "[DONE]") {
+    state.finished = true;
+    return;
+  }
   let chunk: Chunk;
   try {
     chunk = JSON.parse(data) as Chunk;
@@ -119,6 +123,28 @@ function stop(reason: string | null, calls: ToolCall[]): Stop {
   if (reason === "length") return "truncated";
   if (reason === "content_filter") return "refused";
   return calls.length > 0 ? "tools" : "done";
+}
+
+function finishReply(state: Streamed): Reply {
+  const { text, reason, pending } = state;
+  if (!state.finished && reason === null) {
+    return { text, calls: [], stop: "truncated" };
+  }
+
+  const calls: ToolCall[] = [];
+  for (const [index, slot] of pending.entries()) {
+    if (!slot?.name) continue;
+    let input: unknown;
+    try {
+      input = slot.args ? JSON.parse(slot.args) : {};
+    } catch {
+      // A cut-off call: treat the reply as truncated and run nothing.
+      return { text, calls: [], stop: "truncated" };
+    }
+    calls.push({ id: slot.id || `call-${index}`, name: slot.name, input });
+  }
+  const result = stop(reason, calls);
+  return { text, calls: result === "tools" ? calls : [], stop: result };
 }
 
 async function failure(response: Response, name: string): Promise<ProviderError> {
@@ -186,23 +212,8 @@ export class OpenAiProvider implements Provider {
     }
     if (!response.ok || !response.body) throw await failure(response, this.name);
 
-    const state: Streamed = { text: "", reason: null, pending: [] };
+    const state: Streamed = { text: "", reason: null, finished: false, pending: [] };
     await readEvents(response.body, (data) => absorb(state, data, request.onText));
-    const { text, reason, pending } = state;
-
-    const calls: ToolCall[] = [];
-    for (const [index, slot] of pending.entries()) {
-      if (!slot?.name) continue;
-      let input: unknown;
-      try {
-        input = slot.args ? JSON.parse(slot.args) : {};
-      } catch {
-        // A cut-off call: treat the reply as truncated and run nothing.
-        return { text, calls: [], stop: "truncated" };
-      }
-      calls.push({ id: slot.id || `call-${index}`, name: slot.name, input });
-    }
-    const result = stop(reason, calls);
-    return { text, calls: result === "tools" ? calls : [], stop: result };
+    return finishReply(state);
   }
 }
