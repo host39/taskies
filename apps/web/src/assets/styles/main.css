@@ -291,7 +291,7 @@ body {
   }
 
   .task-check[data-repeating="true"] .task-check-mark > svg {
-    @apply size-full;
+    @apply size-full scale-y-110;
   }
 
   .task-check[data-subtasks="true"]:not([data-done="true"], [data-ticking="true"]) .task-check-mark {

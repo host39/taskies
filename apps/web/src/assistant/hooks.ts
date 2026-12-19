@@ -38,11 +38,11 @@ export function useHelperReady(): boolean {
 }
 
 /**
- * Loads the tools module on demand and opens the helper with the saved conversation. The hidden
- * projects are read now, so a change in the settings applies the next time a page opens it.
+ * Loads the tools module on demand and opens the helper with the saved conversation.
+ * Its tools read the current project privacy preferences before each call.
  */
 export async function openAssistant(workspace: Workspace): Promise<Assistant> {
   const tools = await import("@taskies/wasm/tools");
   await tools.loadTools();
-  return new Assistant(new Toolbox(workspace, tools.answerMcp, hiddenProjects()));
+  return new Assistant(new Toolbox(workspace, tools.answerMcp, hiddenProjects));
 }

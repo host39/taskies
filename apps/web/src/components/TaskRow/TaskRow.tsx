@@ -1,7 +1,7 @@
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { type Due, describeRecurrence, type Task } from "@taskies/wasm";
+import type { Due, Task } from "@taskies/wasm";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
@@ -401,7 +401,7 @@ function SwipeBack({
   );
 }
 
-/** The due date (and time) as a short label, toned by urgency, with a repeat icon. */
+/** The due date (and time) as a short label, toned by urgency. */
 function DueMark({ task }: { task: Task }) {
   const { today } = useUi();
   if (!task.due) return null;
@@ -411,7 +411,6 @@ function DueMark({ task }: { task: Task }) {
       className={`inline-flex shrink-0 items-center gap-1 text-xs leading-6 ${done ? "text-muted" : TONE_CLASS[dueTone(task, today)]}`}
     >
       {dueLabel(task.due, today)}
-      {task.recurrence && <RepeatMark summary={describeRecurrence(task.recurrence, task.due)} />}
     </span>
   );
 }
@@ -517,16 +516,6 @@ function FilesMark({ count }: { count: number }) {
       <LuPaperclip aria-hidden size={12} />
       <span className="sr-only">Attachments: </span>
       {count}
-    </span>
-  );
-}
-
-/** The small repeat icon after a recurring task's due date; the summary is its tooltip. */
-function RepeatMark({ summary }: { summary: string }) {
-  return (
-    <span className="inline-flex items-center" title={summary}>
-      <LuRepeat aria-hidden size={11} />
-      <span className="sr-only">{`, repeats ${summary}`}</span>
     </span>
   );
 }

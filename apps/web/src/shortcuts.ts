@@ -21,35 +21,35 @@ export type Shortcut = {
 };
 
 export const SHORTCUTS: readonly Shortcut[] = [
-  { action: "quickAdd", keys: ["q"], label: "Add a task" },
+  { action: "quickAdd", keys: ["q"], label: "Quick Add" },
   { action: "inbox", keys: ["g", "i"], label: "Go to Inbox" },
   { action: "today", keys: ["g", "t"], label: "Go to Today" },
   { action: "upcoming", keys: ["g", "u"], label: "Go to Upcoming" },
   { action: "calendar", keys: ["g", "c"], label: "Go to Calendar" },
-  { action: "search", keys: ["/"], label: "Search tasks" },
-  { action: "sidebar", keys: ["m"], label: "Show or hide the sidebar" },
-  { action: "undo", keys: ["Ctrl+Z"], label: "Undo the last action" },
-  { action: "help", keys: ["?"], label: "Show keyboard shortcuts" },
+  { action: "search", keys: ["/"], label: "Search Tasks" },
+  { action: "sidebar", keys: ["m"], label: "Toggle Sidebar" },
+  { action: "undo", keys: ["Ctrl+Z"], label: "Undo Last Action" },
+  { action: "help", keys: ["?"], label: "Show Keyboard Shortcuts" },
 ];
 
 /** Keys on a focused task row (`components/TaskRow`) or board card, listed in the help dialog. */
 export const ROW_SHORTCUTS: readonly { keys: string[]; label: string }[] = [
-  { keys: ["Ctrl+]"], label: "Make subtask of the task above" },
-  { keys: ["Ctrl+["], label: "Move out of parent" },
-  { keys: ["Space"], label: "Pick up or drop a dragged row (on its handle)" },
-  { keys: ["Ctrl+←"], label: "Move a board card to the column on the left" },
-  { keys: ["Ctrl+→"], label: "Move a board card to the column on the right" },
+  { keys: ["Ctrl+]"], label: "Make Subtask of Task Above" },
+  { keys: ["Ctrl+["], label: "Move Out of Parent" },
+  { keys: ["Space"], label: "Pick Up or Drop Row" },
+  { keys: ["Ctrl+←"], label: "Move Board Card Left" },
+  { keys: ["Ctrl+→"], label: "Move Board Card Right" },
 ];
 
 /** Keys on the Calendar page (`routes/calendar`), listed in the help dialog. */
 export const CALENDAR_SHORTCUTS: readonly { keys: string[]; label: string }[] = [
-  { keys: ["n"], label: "Calendar: next week, month or year" },
-  { keys: ["p"], label: "Calendar: previous week, month or year" },
-  { keys: ["."], label: "Calendar: go to today" },
-  { keys: ["1"], label: "Calendar: week view" },
-  { keys: ["2"], label: "Calendar: month view" },
-  { keys: ["3"], label: "Calendar: year view" },
-  { keys: ["Arrows"], label: "Calendar: move between days" },
+  { keys: ["n"], label: "Next Period" },
+  { keys: ["p"], label: "Previous Period" },
+  { keys: ["."], label: "Go to Today" },
+  { keys: ["1"], label: "Week View" },
+  { keys: ["2"], label: "Month View" },
+  { keys: ["3"], label: "Year View" },
+  { keys: ["Arrows"], label: "Move Between Days" },
 ];
 
 /** The part of a key press a shortcut reads. */

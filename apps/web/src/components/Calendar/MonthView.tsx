@@ -63,7 +63,7 @@ export function MonthView({ days, tasks, today, anchor, onAdd, onMore }: MonthVi
                   type="button"
                   className="calendar-add"
                   data-date={day.date}
-                  aria-label={`Add task on ${label}`}
+                  aria-label={`Add Task on ${label}`}
                   onClick={() => onAdd(day.date)}
                 >
                   <LuPlus aria-hidden size={14} />

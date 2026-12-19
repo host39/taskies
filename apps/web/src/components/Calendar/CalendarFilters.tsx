@@ -6,10 +6,10 @@ import { useId } from "react";
 import { LuSlidersHorizontal } from "react-icons/lu";
 
 const PRIORITY_CHOICES = [
-  { value: 4, label: "Any priority" },
+  { value: 4, label: "Any Priority" },
   { value: 1, label: "Priority 1" },
-  { value: 2, label: "Priority 2 and up" },
-  { value: 3, label: "Priority 3 and up" },
+  { value: 2, label: "Priority 2 and Up" },
+  { value: 3, label: "Priority 3 and Up" },
 ];
 
 type CalendarFiltersProps = {
@@ -22,7 +22,7 @@ export function CalendarFilters({ filter, onChange }: CalendarFiltersProps) {
   const changed = JSON.stringify(filter) !== JSON.stringify(NO_FILTER);
   return (
     <Popover
-      label="Calendar filters"
+      label="Calendar Filters"
       className="w-[min(20rem,calc(100vw-1rem))]"
       trigger={(props) => (
         <button
@@ -66,7 +66,7 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
           value={filter.projectId}
           onChange={(event) => set({ projectId: event.target.value })}
         >
-          <option value="">All projects</option>
+          <option value="">All Projects</option>
           {projectOptions(projects).map((project) => (
             <option key={project.id} value={project.id}>
               {project.name}
@@ -84,7 +84,7 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
           value={filter.labelId}
           onChange={(event) => set({ labelId: event.target.value })}
         >
-          <option value="">All labels</option>
+          <option value="">All Labels</option>
           {labels.map((label) => (
             <option key={label.id} value={label.id}>
               {label.name}
@@ -110,7 +110,7 @@ function Fields({ filter, onChange }: CalendarFiltersProps) {
         </select>
       </div>
       <label className="switch-row cursor-pointer">
-        Show completed
+        Show Completed
         <input
           type="checkbox"
           role="switch"

@@ -138,7 +138,7 @@ export function TaskEditor({ defaults, onCancel, onSaved, pickProject = false }:
           Cancel
         </button>
         <button type="submit" className="primary-button" disabled={!title}>
-          Add task
+          Add Task
         </button>
       </div>
     </form>

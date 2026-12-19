@@ -87,7 +87,7 @@ export function CompactView({
             </h2>
             <button type="button" className="header-button" onClick={() => onAdd(chosen.date)}>
               <LuPlus aria-hidden size={14} />
-              Add task
+              Add Task
             </button>
           </div>
           {entries.length === 0 ? (

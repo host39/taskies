@@ -112,7 +112,7 @@ describe("pages", () => {
     expect(html).toContain("Buy milk");
     expect(html).toContain("Water plants, repeats");
     expect(html).toContain('aria-label="Move Buy milk to another day"');
-    expect(html).toContain("Add task on");
+    expect(html).toContain("Add Task on");
   });
 
   test("Time reports the week by task with a CSV download and the running timer", () => {

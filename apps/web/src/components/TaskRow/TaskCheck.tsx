@@ -1,6 +1,6 @@
 import { blockedHint } from "@web/components/TaskRow/completion";
 import { toPriority } from "@web/views/priority";
-import { LuCheck, LuRefreshCw } from "react-icons/lu";
+import { LuCheck, LuRepeat2 } from "react-icons/lu";
 
 type TaskCheckProps = {
   title: string;
@@ -59,7 +59,7 @@ export function TaskCheck({
         className="absolute inset-0 m-0 cursor-pointer appearance-none rounded-[inherit] focus-visible:outline-none"
       />
       <span aria-hidden className="task-check-mark">
-        {repeats ? <LuRefreshCw strokeWidth={1.8} /> : <LuCheck strokeWidth={2.8} />}
+        {repeats ? <LuRepeat2 strokeWidth={1.8} /> : <LuCheck strokeWidth={2.8} />}
       </span>
     </span>
   );

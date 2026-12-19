@@ -76,7 +76,7 @@ export function WeekView({ days, tasks, today, onAdd }: WeekViewProps) {
                 type="button"
                 className="calendar-add ml-auto"
                 data-date={day.date}
-                aria-label={`Add task on ${label}`}
+                aria-label={`Add Task on ${label}`}
                 onClick={() => onAdd(day.date)}
               >
                 <LuPlus aria-hidden size={14} />

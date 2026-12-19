@@ -93,7 +93,7 @@ export function Sidebar() {
   const sources = groups.map((group) => {
     const id = group.account ? `account-${group.account.id}` : "local";
     const collapseKey = `sidebar:source:${id}`;
-    const labelled = group.account !== null || hasLocalTasks;
+    const labelled = group.account !== null || (hasLocalTasks && group.rows.length > 0);
     return {
       ...group,
       id: `sidebar-source-${id}`,
@@ -302,8 +302,8 @@ export function Sidebar() {
         <button
           type="button"
           className="icon-button ml-auto [@media(hover:none)]:hidden"
-          aria-label="Keyboard shortcuts"
-          title="Keyboard shortcuts (?)"
+          aria-label="Keyboard Shortcuts"
+          title="Keyboard Shortcuts (?)"
           onClick={showHelp}
         >
           <LuKeyboard aria-hidden size={18} />
