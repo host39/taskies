@@ -44,6 +44,7 @@ export function peerBase(address: string): string {
   return base;
 }
 
+export type PeerPush = PushChange & { completionFor?: { server: string; id: string } };
 type PeerApp = "habits" | "milestones";
 const capability = z.discriminatedUnion("app", [
   z.object({ app: z.literal("habits"), enabled: z.literal(true) }),
@@ -52,6 +53,7 @@ const capability = z.discriminatedUnion("app", [
     enabled: z.literal(true),
     mode: z.literal("pull"),
     referenceWrites: z.boolean().optional(),
+    completionWrites: z.boolean().optional(),
   }),
 ]);
 const names = { habits: "Habits", milestones: "Milestones" } as const;
@@ -259,7 +261,7 @@ export class Peer {
   async exchange(
     token: string,
     cursor: number,
-    push: PushChange[],
+    push: PeerPush[],
     taskId?: string
   ): Promise<SyncResponse> {
     const request = syncRequestSchema.safeParse({ cursor, push });
@@ -279,7 +281,14 @@ export class Peer {
         "content-type": "application/json",
         "X-Taskies-Link": "1",
       },
-      body: JSON.stringify({ ...request.data, taskId }),
+      body: JSON.stringify({
+        ...request.data,
+        taskId,
+        push: request.data.push?.map((row, index) => ({
+          ...row,
+          completionFor: push[index].completionFor,
+        })),
+      }),
     });
     const parsed = syncResponseSchema.safeParse(result);
     const invalid = new PeerError(`${this.name} returned an invalid sync response.`);

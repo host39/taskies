@@ -328,6 +328,28 @@ function MilestonesConnection({
         disabled={busy}
         onClick={() => void perform(() => links.refreshMilestones(id))}
       />
+      {pairing.canSyncCompletion && (
+        <PrefButton
+          title="Sync Completion"
+          summary="Sync completion or reopening for the selected task."
+          disabled={busy}
+          onClick={() => void perform(() => links.syncMilestonesCompletion(id))}
+        />
+      )}
+      {pairing.canSyncCompletion && pairing.completionChoice && (
+        <>
+          <PrefButton
+            title="Use Taskies Completion"
+            disabled={busy}
+            onClick={() => void perform(() => links.syncMilestonesCompletion(id, "taskies"))}
+          />
+          <PrefButton
+            title="Use Milestones Completion"
+            disabled={busy}
+            onClick={() => void perform(() => links.syncMilestonesCompletion(id, "milestones"))}
+          />
+        </>
+      )}
       <Pair
         app="Milestones"
         mode="renew"
