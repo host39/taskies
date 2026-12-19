@@ -282,9 +282,22 @@ impl NewAccount {
     /// Checks the name and URL. The URL must be `https`, or `http` on the device itself
     /// (`localhost`, `127.0.0.1`), since credentials travel with every request.
     pub fn create(self, id: String, now: Timestamp) -> Result<Account, DomainError> {
-        let url = clean_url(&self.url)?;
+        let url = if self.kind == AccountKind::Davx {
+            if !self.url.trim().is_empty() {
+                return Err(DomainError::invalid(
+                    "url",
+                    "DAVx⁵ uses an Android task provider",
+                ));
+            }
+            String::new()
+        } else {
+            clean_url(&self.url)?
+        };
         let username = self.username.unwrap_or_default().trim().to_owned();
-        let basic = matches!(self.kind, AccountKind::Caldav | AccountKind::Etesync);
+        let basic = matches!(
+            self.kind,
+            AccountKind::Caldav | AccountKind::Etesync | AccountKind::Webdav
+        );
         if basic && username.is_empty() {
             return Err(DomainError::invalid("username", "must not be empty"));
         }

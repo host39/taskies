@@ -77,6 +77,7 @@ import {
 } from "@web/sync/types";
 import { refused } from "@web/sync/vault";
 import { createKey, getKey, rpId } from "@web/sync/webauthn";
+import { sameWebdavDataset } from "@web/sync/webdav";
 import type { Workspace } from "@web/workspace/workspace";
 
 /** Wait after the last local write before a run. */
@@ -147,6 +148,10 @@ const MOVED = "This account's encryption keys changed on the server. Try again."
 const NO_PRF = "This key can't unlock encryption. Try another key or a passkey.";
 
 /** A failed security key step as a message for the user. */
+function plaintextAccount(kind: AccountKind): boolean {
+  return kind === "caldav" || kind === "webdav" || kind === "davx";
+}
+
 function keyProblem(error: unknown): Error {
   if (isVaultError(error, "NoPrf")) return new Error(NO_PRF);
   if (isVaultError(error, "MissingSlot")) {
@@ -329,9 +334,37 @@ export class Sync {
   // Outbox
 
   private record(before: Snapshot, after: Snapshot, change: Change): DeviceChange | undefined {
+    if (change.projects) this.checkDavxProjects(before.projects, after.projects);
     const accounts = new Set(this.state.accounts.map((account) => account.id));
     const entries = outboxEntries(before, after, change, accounts, this.version++);
     return entries.length ? { outbox: { put: entries } } : undefined;
+  }
+
+  private checkDavxProjects(before: Snapshot["projects"], after: Snapshot["projects"]): void {
+    const davx = new Set(
+      this.state.accounts.filter((account) => account.kind === "davx").map((account) => account.id)
+    );
+    if (!davx.size) return;
+    const current = new Map(
+      before
+        .filter((project) => davx.has(project.account ?? ""))
+        .map((project) => [project.id, project])
+    );
+    const next = after.filter((project) => davx.has(project.account ?? ""));
+    if (
+      next.length !== current.size ||
+      next.some((project) => {
+        const previous = current.get(project.id);
+        return (
+          !previous ||
+          project.account !== previous.account ||
+          project.parentId !== previous.parentId
+        );
+      })
+    )
+      throw new Error(
+        "Manage DAVx⁵ lists in Android. To unlink this project, remove its account in Settings."
+      );
   }
 
   private written(device: DeviceChange | undefined): void {
@@ -360,7 +393,7 @@ export class Sync {
     const adapter = account && this.adapters[account.kind];
     if (!account || !adapter) return;
     if (!force && (this.holdUntil.get(id) ?? 0) > this.now()) return;
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    if (account.kind !== "davx" && typeof navigator !== "undefined" && navigator.onLine === false) {
       this.setStatus(id, { status: "offline", message: "This device is offline." });
       return;
     }
@@ -526,8 +559,11 @@ export class Sync {
       if (key === null) throw new SyncError(LOCKED.message ?? "", "locked");
       const secret = this.secrets.get(account.id);
       const bytes = await files.download({ account, secret, key, id });
-      if (key && (await digest(bytes)) !== attachment.sha256.toLowerCase()) {
-        // The encrypted record says what the file is; the decrypted bytes must match it.
+      if (
+        (key || account.kind === "webdav") &&
+        (await digest(bytes)) !== attachment.sha256.toLowerCase()
+      ) {
+        // The bytes must match the checksum in the attachment record.
         throw new SyncError("The file does not match its attachment: it was changed.", "error");
       }
       if (cache) {
@@ -617,8 +653,15 @@ export class Sync {
     state: unknown = null,
     projects: Change = {}
   ): Promise<Account> {
-    const blocked = input.kind === "caldav" ? this.plainBlocked(input.kind) : undefined;
+    const blocked = this.plainBlocked(input.kind);
     if (blocked) throw new Error(blocked);
+    if (
+      input.kind === "webdav" &&
+      this.state.accounts.some(
+        (account) => account.kind === "webdav" && sameWebdavDataset(account.state, state)
+      )
+    )
+      throw new Error("This WebDAV folder is already connected.");
     const order = this.state.accounts.reduce((max, other) => Math.max(max, other.order + 1), 0);
     const account = { ...createAccount({ ...input, order }, this.id(), this.now()), state };
     const secrets: Rows<Secret> = secret ? { put: [{ id: account.id, secret }] } : {};
@@ -752,7 +795,7 @@ export class Sync {
       (account) =>
         account.kind === "taskies" ||
         account.kind === "etesync" ||
-        (account.kind === "caldav" && !blocked)
+        ((account.kind === "caldav" || account.kind === "webdav") && !blocked)
     );
   }
 
@@ -761,7 +804,11 @@ export class Sync {
    * Taskies accounts. CalDAV and EteSync have no place for them.
    */
   homeAccounts(): Account[] {
-    return this.state.accounts.filter((account) => account.kind === "taskies");
+    return this.state.accounts.filter(
+      (account) =>
+        account.kind === "taskies" ||
+        (account.kind === "webdav" && !this.plainBlocked(account.kind))
+    );
   }
 
   /**
@@ -848,10 +895,10 @@ export class Sync {
    * servers hold the data in plain text), or `undefined`.
    */
   plainBlocked(kind: AccountKind): string | undefined {
-    if (kind !== "caldav") return undefined;
+    if (!plaintextAccount(kind)) return undefined;
     const encrypting = this.encrypting();
     if (!encrypting) return undefined;
-    return `End-to-end encryption is on for ${encrypting.name}. CalDAV apps cannot read encrypted data: turn encryption off for that account first (Settings, Accounts).`;
+    return `End-to-end encryption is on for ${encrypting.name}. Turn it off in Settings, Accounts before adding a plaintext sync account.`;
   }
 
   /** Whether encryption is on for an account, and whether this device can read it. */
@@ -1048,10 +1095,10 @@ export class Sync {
     if (this.state.status[id]?.status !== "synced") {
       throw new Error("Sync this account first: encryption can only be turned on while it syncs.");
     }
-    const plain = this.state.accounts.find((other) => other.kind === "caldav");
+    const plain = this.state.accounts.find((other) => plaintextAccount(other.kind));
     if (plain) {
       throw new Error(
-        `Remove the CalDAV account ${plain.name} first: CalDAV apps cannot read encrypted data. Its projects can stay on this device as local projects.`
+        `Remove the ${plain.kind === "caldav" ? "CalDAV" : plain.kind === "webdav" ? "WebDAV" : "DAVx⁵"} account ${plain.name} first. Its projects can stay on this device as local projects.`
       );
     }
     await loadCrypto();

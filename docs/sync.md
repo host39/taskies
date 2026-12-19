@@ -17,33 +17,33 @@ The only batching is transport: a pull returns at most 1,000 records with `more:
 
 ## Accounts
 
-A sync backend the user connects is an **account** (an "instance" in #4). Any number of accounts of any kind can be connected at once: a Taskies server, a CalDAV server, or EteSync. The Inbox and projects without an account stay on the device. CalDAV and EteSync servers are reached straight from the app, so in a browser the server must allow the site (CORS, see each section below). EteSync turns every task list into an end-to-end encrypted project and the password never leaves the device.
+A sync backend the user connects is an **account** (an "instance" in #4). Any number of accounts of any kind can be connected at once: Taskies API, CalDAV, EteSync, WebDAV, or an Android task list synced by DAVx⁵. The Inbox and projects without an account stay on the device. CalDAV, EteSync and WebDAV servers are reached straight from the app, so in a browser the server must allow the site (CORS, see each section below). EteSync turns every task list into an end-to-end encrypted project and the password never leaves the device.
 
 | Kind | Why it is offered |
 | --- | --- |
 | Taskies API | Everything syncs (sections, time entries, estimates, attachments, labels, saved filters, view options, settings), with optional end-to-end encryption |
 | CalDAV | The open standard for tasks (`VTODO`): Nextcloud, Radicale, Baïkal, Fastmail and iCloud hold the tasks, and other task apps (Tasks.org through DAVx⁵, Thunderbird, Apple Reminders) read and edit the same lists |
 | EteSync | End-to-end encrypted task lists on a server Taskies does not run, shared with EteSync's own apps |
-
-A plain WebDAV folder (one JSON file per record) is not offered. CalDAV already covers WebDAV servers that keep tasks (Nextcloud serves both), no other app reads such a folder, it would hold records unencrypted, and the one thing it adds over CalDAV, syncing every record without a Taskies server, is the Taskies API's job.
+| WebDAV | Sync Taskies records and files through a dedicated WebDAV folder |
+| DAVx⁵ | Link a task list synced by DAVx⁵ through OpenTasks or jtx Board on Android |
 
 | Field | Meaning |
 | --- | --- |
 | `id` | Random id, made on the device |
-| `kind` | `taskies` (Taskies API), `caldav` or `etesync` |
+| `kind` | `taskies`, `caldav`, `etesync`, `webdav` or `davx` |
 | `name` | What the sidebar shows, for example "Work Nextcloud"; renamed from Settings, Accounts or the menu of the account's sidebar heading, without changing anything on the server |
-| `url` | Server base URL (`https://tasks.example.com` for Taskies, the CalDAV principal or home set URL for CalDAV, the Etebase server for EteSync) |
-| `username` | CalDAV or EteSync user name; empty for Taskies |
+| `url` | Server base URL (`https://tasks.example.com` for Taskies, the CalDAV principal or home set URL for CalDAV, the Etebase server for EteSync, the sync folder for WebDAV). Empty for DAVx⁵ |
+| `username` | CalDAV, EteSync or WebDAV user name. For DAVx⁵, the Android account name. Empty for Taskies |
 | `state` | Sync state owned by the adapter: `{ cursor }` for Taskies, `{ calendars: [{ projectId, name, state }] }` for CalDAV, `{ stoken, lists: [{ projectId, uid, etag, key, name, color, state }] }` for EteSync |
 | `order` | Position in the sidebar and settings |
 | `createdAt`, `updatedAt` | Timestamps in milliseconds |
 
-Credentials (a Taskies session token, a CalDAV password or app password, an EteSync session) are kept apart from the account, in the device's secret store: a `secrets` store kind keyed by account id in the web app (IndexedDB; a browser has no keychain, so sign-in tokens and app passwords stay in its storage for the site), the same `secrets` kind in the Tauri apps' SQLite file, in a folder only the person's account can read (the system keychain is planned). Accounts and secrets never leave the device: they are not synced and backups leave them out.
+Credentials (a Taskies session token, a CalDAV password or app password, an EteSync session or a WebDAV password) are kept apart from the account, in the device's secret store: a `secrets` store kind keyed by account id in the web app (IndexedDB; a browser has no keychain, so sign-in tokens and app passwords stay in its storage for the site), the same `secrets` kind in the Tauri apps' SQLite file, in a folder only the person's account can read (the system keychain is planned). Accounts and secrets never leave the device: they are not synced and backups leave them out.
 
 Membership:
 
 - Every project has an optional `account` (account id). Empty means local only. Sections, tasks, time entries and attachments belong to the account of their project (time entries and attachments through their task).
-- Labels, saved filters, view options and settings follow the **home account**, a Taskies account chosen in settings (`settings.homeAccount`). Without one they stay local. CalDAV keeps labels as `CATEGORIES` on each task, so labels still travel with CalDAV tasks.
+- Labels, saved filters, view options and settings follow the **home account**, a Taskies or WebDAV account chosen in settings (`settings.homeAccount`). Without one they stay local. CalDAV keeps labels as `CATEGORIES` on each task, so labels still travel with CalDAV tasks.
 - Moving a project to another account pushes its contents to the new account and deletes them from the old one, in one sync.
 - Removing an account asks whether to keep its projects as local ones or delete them from this device. Other accounts are never touched.
 - `settings.defaultAccount` picks the account of new projects; the Inbox is always local.
@@ -52,7 +52,7 @@ Membership:
 - A project made in a CalDAV account, or moved into one, gets a new calendar (`MKCALENDAR`) in the account's calendar home set at the next sync, named after the project, in its colour, for `VTODO`s only; then its tasks go up. Sub-projects get calendars of their own (CalDAV has no nesting). When the server refuses the calendar, the project's tasks wait in the outbox and the account shows why. Moving a project out of a CalDAV account deletes its tasks there and drops the calendar from the account (the empty calendar stays on the server; moving the project back uses it again).
 - Renaming or recolouring a project of a CalDAV account renames or recolours its calendar (`PROPPATCH` of `displayname` and `calendar-color`) at the next sync. A calendar picked from the server keeps its colour until the project's colour is changed. When the server refuses a property (a shared or read-only calendar), the change stays on the device and the account says so once; a server error tries again at the next sync.
 - An EteSync account syncs every task list of the user: each list is a project of the account, a new list on the server becomes a new project at the next sync, and a project made in or moved into the account gets a new list. Renames go both ways. A list deleted on the server, or one the user lost access to, leaves the device with its tasks.
-- New projects, "Move to account" and the default account offer Taskies, CalDAV and EteSync accounts; the home account Taskies accounts. While end-to-end encryption is on for a Taskies account, CalDAV accounts are not offered or added and no task lists can be added ([e2ee.md](./e2ee.md#switching-rules)), so encrypted data never moves to a server that keeps it in plain text. EteSync encrypts on its own and is always offered.
+- New projects, Move to Account and the default account offer Taskies, CalDAV, EteSync and WebDAV. The Home Account offers Taskies and WebDAV. DAVx⁵ links to an existing system task list. The Taskies encryption switching rules also cover CalDAV, WebDAV and DAVx⁵. See [End-to-End Encryption](./e2ee.md#switching-rules).
 - Membership is decided in `taskies-domain` (`sync::accounts`, `sync::move_project`), reached through `recordAccounts` and `moveToAccount` in `@taskies/wasm`.
 
 ## Client Engine
@@ -288,6 +288,30 @@ docker run -d -p 3735:3735 etesync/test-server:0.15.0
 ETESYNC_TEST_URL=http://localhost:3735 make test-etesync
 ```
 
+## WebDAV
+
+In **Settings → Accounts → Add Account → WebDAV**, enter an existing dedicated folder URL and the server credentials. The connection requires HTTPS outside localhost, writable Class 2 WebDAV, an exclusive folder lock, strong ETags and conditional requests. In a browser, allow the app origin, methods `GET`, `PUT`, `LOCK` and `UNLOCK`, and request headers `Authorization`, `Content-Type`, `Depth`, `If`, `If-Match`, `If-None-Match`, `Lock-Token` and `Timeout`. Expose `ETag` and `Lock-Token` in responses.
+
+Taskies stores the dataset in `taskies-sync-v1.json`. It tracks deletions and record revisions, holds the folder lock while publishing writes and uses HTTP preconditions. Before replacing the current revision it saves the preceding one as `taskies-sync-recovery.json`. If the current file disappears, rolls back or is malformed, sync pauses with pending changes intact. Restore the current file from server backup or use the preceding revision when it matches the last confirmed revision on the device. Keep both versions of conflicted records by retaining the pending local version and leaving the server version intact. To work with both versions, export a local backup or disconnect the account and retain its projects before reconnecting and comparing with the server copy.
+
+Attachment bytes live alongside the document and are checked against their SHA-256 when downloaded. Deleted attachments lose their metadata, but the server's old blob files are retained. The data on the server is readable by users with access to the folder. The JSON document is limited to 32 MiB.
+
+The live suite under `apps/web/tests/sync` creates and removes per-test folders. It covers separate devices, recurring tasks, attachments, concurrent writes and recovery from an interrupted write:
+
+```sh
+python3 -m venv /tmp/taskies-webdav
+/tmp/taskies-webdav/bin/pip install WsgiDAV==4.3.3 cheroot==11.1.2
+PATH="/tmp/taskies-webdav/bin:$PATH" bash apps/web/tests/support/webdav-server.sh
+```
+
+## DAVx⁵ on Android
+
+Install DAVx⁵ and OpenTasks or jtx Board. Turn on task sync for the list in DAVx⁵. In **Settings → Accounts → Add Account → DAVx⁵**, grant provider access and choose a list. For jtx Board, choose the DAVx⁵ Android account first. Each connection creates a Taskies project for that existing list. DAVx⁵ manages the connection to the CalDAV server.
+
+The Android provider shares the title, notes, priority, dates, completion and recurrence. Sections, hierarchy, Taskies-specific recurrence options, time entries and attachments remain on the device. If the provider refuses access, loses the list or has a newer version of a locally edited task, pending local data remains in Taskies. Remove the connection in Accounts to stop using a list. Creating or moving a whole project into DAVx⁵ is unavailable.
+
+The web test suite exercises the sync engine against a simulated Android provider. Native fixtures live in `apps/apk/tests/android` and exercise the OpenTasks and jtx Board content-provider contracts.
+
 ## Not Yet
 
-Direct integration with Android task lists from DAVx⁵ remains planned. For EteSync: sections, attachments and time entries (no form in a `VTODO`), and list colours read from the server. For CalDAV: renaming or recolouring a calendar in another client does not change its project, and deleting a project leaves its emptied calendar on the server. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.
+For EteSync: sections, attachments and time entries (no form in a `VTODO`), and list colours read from the server. For CalDAV: renaming or recolouring a calendar in another client does not change its project, and deleting a project leaves its emptied calendar on the server. For attachments: chunked or resumable uploads (files are sent whole, up to 25 MiB), and server-made thumbnails.

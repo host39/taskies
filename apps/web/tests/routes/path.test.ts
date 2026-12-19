@@ -3,7 +3,7 @@ import { linkActions } from "@web/routes/path";
 
 describe("linkActions", () => {
   test("leaves account setup routes to the settings page", () => {
-    for (const kind of ["new", "taskies", "caldav", "etesync"]) {
+    for (const kind of ["new", "taskies", "caldav", "etesync", "webdav", "davx"]) {
       const rest = `?add=${kind}`;
       expect(linkActions(rest)).toEqual({ task: null, add: false, rest });
     }

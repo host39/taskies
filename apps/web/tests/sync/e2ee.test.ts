@@ -1072,37 +1072,32 @@ describe("password slot", () => {
 });
 
 describe("switching rules", () => {
-  test("encryption is refused while a CalDAV account exists, and CalDAV while it is on", async () => {
-    const server = new Server();
-    const laptop = await device(server);
-    const caldav = await laptop.sync.addAccount(
-      {
-        kind: "caldav",
-        name: "Nextcloud",
-        url: "https://dav.example.com",
+  for (const [kind, name] of [
+    ["caldav", "CalDAV"],
+    ["webdav", "WebDAV"],
+    ["davx", "DAVx⁵"],
+  ] as const) {
+    test(`encryption and ${name} cannot be enabled together`, async () => {
+      const server = new Server();
+      const laptop = await device(server);
+      const input = {
+        kind,
+        name: "Work",
+        url: kind === "davx" ? "" : "https://dav.example.com",
         username: "me",
         order: 1,
-      },
-      "secret"
-    );
-    await expect(laptop.sync.prepareEncryption(laptop.id, PASSPHRASE)).rejects.toThrow(
-      "Remove the CalDAV account Nextcloud first"
-    );
-    await laptop.sync.removeAccount(caldav.id, true);
-    await enable(laptop);
-    await expect(
-      laptop.sync.addAccount(
-        {
-          kind: "caldav",
-          name: "Nextcloud",
-          url: "https://dav.example.com",
-          username: "me",
-          order: 1,
-        },
-        "secret"
-      )
-    ).rejects.toThrow("End-to-end encryption is on for Server");
-  });
+      };
+      const connected = await laptop.sync.addAccount(input, kind === "davx" ? undefined : "secret");
+      await expect(laptop.sync.prepareEncryption(laptop.id, PASSPHRASE)).rejects.toThrow(
+        `Remove the ${name} account Work first`
+      );
+      await laptop.sync.removeAccount(connected.id, true);
+      await enable(laptop);
+      await expect(laptop.sync.addAccount(input, "secret")).rejects.toThrow(
+        "End-to-end encryption is on for Server"
+      );
+    });
+  }
 
   test("a device that missed it cannot turn encryption on a second time", async () => {
     const server = new Server();

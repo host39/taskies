@@ -146,8 +146,10 @@ export function Encryption({ account }: { account: Account }) {
   if (!sync) return null;
   const { enabled, unlocked } = sync.encryption(account.id);
   const locked = enabled && (!unlocked || status[account.id]?.status === "locked");
-  // CalDAV servers hold data in plain text: encryption waits until they are removed.
-  const plain = accounts.find((other) => other.kind === "caldav");
+  // Encryption waits until plaintext sync accounts are removed.
+  const plain = accounts.find(
+    (other) => other.kind === "caldav" || other.kind === "webdav" || other.kind === "davx"
+  );
   const header = sync.vault(account.id);
   const close = () => setMode(null);
 
@@ -183,8 +185,8 @@ export function Encryption({ account }: { account: Account }) {
       {plain && (
         <Frame open={mode === "enable"} label="Turn on encryption" onClose={close}>
           <p className="text-sm" role="alert">
-            Remove the CalDAV account {plain.name} first: CalDAV apps cannot read encrypted data.{" "}
-            Its projects stay on this device as local projects.
+            Remove the plaintext sync account {plain.name} first. Its projects stay on this device
+            as local projects.
           </p>
           <div className="pref-actions">
             <button type="button" className="secondary-button" onClick={close}>
@@ -831,7 +833,7 @@ function EnableDialog({
               AI apps connected through a Taskies MCP server ask you to sign in again, and that
               server can read your tasks while they are connected.
             </li>
-            <li>CalDAV accounts cannot be used while encryption is on.</li>
+            <li>CalDAV, WebDAV and DAVx⁵ accounts are unavailable while encryption is on.</li>
             <li>
               If you forget the passphrase and lose the recovery key, nobody can decrypt your data,
               not even the server's operator.

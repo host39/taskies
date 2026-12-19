@@ -8,6 +8,16 @@
     <!-- Reminders that ring like an alarm: the lock screen alarm, and vibration on Android 7. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="org.dmfs.permission.READ_TASKS" />
+    <uses-permission android:name="org.dmfs.permission.WRITE_TASKS" />
+    <uses-permission android:name="at.techbee.jtx.permission.READ" />
+    <uses-permission android:name="at.techbee.jtx.permission.WRITE" />
+
+    <!-- DAVx⁵ task lists are exposed by the installed Android task provider. -->
+    <queries>
+        <provider android:authorities="org.dmfs.tasks" />
+        <provider android:authorities="at.techbee.jtx.provider" />
+    </queries>
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />

@@ -10,49 +10,58 @@ import { connect as connectEtesync, ETESYNC_HELP } from "@web/sync/etesync";
 import { useSync } from "@web/sync/hooks";
 import { autoUnlock } from "@web/sync/signin";
 import { SyncError } from "@web/sync/types";
+import { connectWebdav, WEBDAV_HELP } from "@web/sync/webdav";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
 
+type ServerKind = Exclude<AccountKind, "davx">;
+
 type AddAccountProps = {
-  kind: AccountKind;
+  kind: ServerKind;
   /** Called with the new account's name once it is connected, with nothing on Cancel. */
   onDone: (connected?: string) => void;
 };
 
-const TITLE: Record<AccountKind, string> = {
+const TITLE: Record<ServerKind, string> = {
   taskies: "Taskies Server",
   caldav: "CalDAV",
   etesync: "EteSync",
+  webdav: "WebDAV",
 };
 
-const ADDRESS: Record<AccountKind, string> = {
+const ADDRESS: Record<ServerKind, string> = {
   taskies: "Server address",
   caldav: "CalDAV address",
   etesync: "Server address",
+  webdav: "WebDAV Folder URL",
 };
 
-const PLACEHOLDER: Record<AccountKind, string> = {
+const PLACEHOLDER: Record<ServerKind, string> = {
   taskies: "https://tasks.example.com",
   caldav: "https://cloud.example.com/remote.php/dav",
   etesync: "https://etesync.example.com",
+  webdav: "https://files.example.com/tasks",
 };
 
-const HELP: Record<AccountKind, string> = {
+const HELP: Record<ServerKind, string> = {
   taskies: CORS_HELP,
   caldav: CORS_HELP,
   etesync: ETESYNC_HELP,
+  webdav: WEBDAV_HELP,
 };
 
-const SUBMIT: Record<AccountKind, string> = {
+const SUBMIT: Record<ServerKind, string> = {
   taskies: "Next",
   caldav: "Find task lists",
   etesync: "Sign in",
+  webdav: "Connect",
 };
 
-const BUSY: Record<AccountKind, string> = {
+const BUSY: Record<ServerKind, string> = {
   taskies: "Checking server…",
   caldav: "Looking for task lists",
   etesync: "Signing in",
+  webdav: "Checking Folder…",
 };
 
 /** The host of a URL, as a default account name. */
@@ -119,7 +128,13 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
         setPicked(new Set(found.filter((calendar) => !calendar.readOnly).map((c) => c.href)));
         setStep("calendars");
       } else {
-        await connectDirect();
+        if (!sync) return;
+        if (kind === "webdav") {
+          const state = await connectWebdav(checked.url, checked.username, password);
+          await sync.addAccount({ ...input(), url: checked.url }, password, state);
+        } else {
+          await connectDirect();
+        }
         onDone(input().name);
       }
     } catch (caught) {
@@ -308,7 +323,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           </div>
           <div>
             <label htmlFor={`${id}-password`} className="field-label">
-              {kind === "etesync" ? "Password" : "App password"}
+              {kind === "caldav" ? "App Password" : "Password"}
             </label>
             <input
               id={`${id}-password`}

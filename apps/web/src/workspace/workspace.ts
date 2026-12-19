@@ -1022,9 +1022,10 @@ export class Workspace {
 
   private async write(change: Change, secrets?: DeviceChange["secrets"]): Promise<void> {
     const before = this.state;
-    this.set({ ...apply(before, change), error: null });
-    const recorded = this.recorder?.record(pick(before), pick(this.state), change);
+    const after = apply(before, change);
+    const recorded = this.recorder?.record(pick(before), after, change);
     const device = secrets ? { ...recorded, secrets } : recorded;
+    this.set({ ...after, error: null });
     try {
       await this.store.write(change, device, expectedTasks(before, change));
       this.recorder?.written(device);

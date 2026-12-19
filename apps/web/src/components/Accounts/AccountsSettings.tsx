@@ -1,5 +1,6 @@
 import type { Account, AccountKind } from "@taskies/wasm";
 import { AddAccount } from "@web/components/Accounts/AddAccount";
+import { AddDavx } from "@web/components/Accounts/AddDavx";
 import { Calendars } from "@web/components/Accounts/Calendars";
 import { Encryption } from "@web/components/Accounts/Encryption";
 import { LinkedApps } from "@web/components/Accounts/LinkedApps";
@@ -20,6 +21,7 @@ import {
 import { useUi } from "@web/components/Shell/ui";
 import { signOut, wipe } from "@web/sync/auth";
 import { SYNC_HELP } from "@web/sync/caldav";
+import { hasDavx } from "@web/sync/davx";
 import { connect as connectEtesync } from "@web/sync/etesync";
 import { STATUS_LABEL, useProjectAccounts, useSync, useSyncState } from "@web/sync/hooks";
 import { autoUnlock } from "@web/sync/signin";
@@ -39,12 +41,14 @@ import {
 } from "react-icons/lu";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
-const KINDS: AccountKind[] = ["taskies", "caldav", "etesync"];
+const KINDS = ["taskies", "caldav", "etesync", "webdav"] as const;
 
 const KIND_LABEL: Record<AccountKind, string> = {
   taskies: "Taskies",
   caldav: "CalDAV",
   etesync: "EteSync",
+  webdav: "WebDAV",
+  davx: "DAVx⁵",
 };
 
 /**
@@ -64,7 +68,11 @@ export function AccountsSettings() {
   const navigate = useNavigate();
   const location = useLocation();
   const depth: number = location.state?.depth ?? 0;
-  const adding = KINDS.find((kind) => kind === params.get("add")) ?? null;
+  const android = hasDavx();
+  const adding =
+    android && params.get("add") === "davx"
+      ? "davx"
+      : (KINDS.find((kind) => kind === params.get("add")) ?? null);
   const choosing = params.get("add") === "new" || accounts.length === 0;
   const open = (next: Record<string, string>) => setParams(next, { state: { depth: depth + 1 } });
   const done = (connected?: string) => {
@@ -131,7 +139,11 @@ export function AccountsSettings() {
       {sync && adding && (
         <PrefGroup label="Add">
           <PrefBlock>
-            <AddAccount kind={adding} onDone={done} />
+            {adding === "davx" ? (
+              <AddDavx onDone={done} />
+            ) : (
+              <AddAccount kind={adding} onDone={done} />
+            )}
           </PrefBlock>
         </PrefGroup>
       )}
@@ -168,6 +180,22 @@ export function AccountsSettings() {
             summary="End-to-end encrypted task lists"
             onClick={() => open({ add: "etesync" })}
           />
+          <PrefButton
+            icon={<LuPlus aria-hidden size={24} />}
+            tone="accent"
+            title="WebDAV"
+            summary="Sync through a folder on a WebDAV server"
+            onClick={() => open({ add: "webdav" })}
+          />
+          {android && (
+            <PrefButton
+              icon={<LuPlus aria-hidden size={24} />}
+              tone="accent"
+              title="DAVx⁵"
+              summary="Use an Android task list synced by DAVx⁵"
+              onClick={() => open({ add: "davx" })}
+            />
+          )}
         </PrefGroup>
       )}
       {targets.length > 0 && !adding && !choosing && (
@@ -239,7 +267,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
           title="Sync Now"
           onClick={() => run(async () => sync?.runAccount(account.id, true))}
         />
-        {signedIn ? (
+        {account.kind === "davx" ? null : signedIn ? (
           <PrefButton
             icon={<LuLogOut aria-hidden size={24} />}
             title={account.kind === "taskies" ? "Sign Out" : "Forget Password"}

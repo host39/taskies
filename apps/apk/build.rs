@@ -27,11 +27,22 @@ fn main() {
     let credentials = tauri_build::InlinedPlugin::new()
         .commands(&["support", "create", "get"])
         .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
+    let davx = tauri_build::InlinedPlugin::new()
+        .commands(&[
+            "providers",
+            "permission",
+            "choose_account",
+            "lists",
+            "tasks",
+            "write",
+        ])
+        .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .plugin("widgets", widgets)
             .plugin("alarms", alarms)
-            .plugin("credentials", credentials),
+            .plugin("credentials", credentials)
+            .plugin("davx", davx),
     )
     .expect("the Tauri build step failed");
 }

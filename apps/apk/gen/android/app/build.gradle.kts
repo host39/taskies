@@ -25,6 +25,7 @@ android {
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
         getByName("debug") {
@@ -59,6 +60,7 @@ android {
         buildConfig = true
         compose = true
     }
+    sourceSets.getByName("androidTest").java.srcDir(rootProject.file("../../tests/android"))
 }
 
 kotlin {

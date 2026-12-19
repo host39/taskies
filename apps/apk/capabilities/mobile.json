@@ -11,6 +11,7 @@
     "widgets:default",
     "alarms:default",
     "credentials:default",
+    "davx:default",
     {
       "identifier": "http:default",
       "allow": [

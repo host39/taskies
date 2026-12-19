@@ -1006,6 +1006,14 @@ pub fn create_account(input: JsValue, id: String, now: f64) -> Result<JsValue, J
     write(&input.create(id, millis(now)).map_err(reject)?)
 }
 
+/// Rejects an invalid plaintext sync record before it reaches local storage.
+#[wasm_bindgen(js_name = checkSyncRecord)]
+pub fn check_sync_record(kind: JsValue, data: JsValue) -> Result<(), JsError> {
+    let kind: sync::Kind = read(kind)?;
+    kind.check(&read(data)?)
+        .map_err(|error| JsError::new(&error))
+}
+
 /// The account of each record (`null` for local), in order.
 #[wasm_bindgen(js_name = recordAccounts)]
 pub fn record_accounts(records: JsValue, members: JsValue) -> Result<JsValue, JsError> {
