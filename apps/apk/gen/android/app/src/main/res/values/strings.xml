@@ -5,7 +5,7 @@
     <string name="widget_list_name">Taskies list</string>
     <string name="widget_list_description">Tasks from Today, Upcoming, the Inbox, or a project</string>
     <string name="widget_quick_add_name">Taskies quick add</string>
-    <string name="widget_quick_add_description">Add a task in one tap</string>
+    <string name="widget_quick_add_description">Add a task without opening the app</string>
     <string name="widget_config_title">Show which list?</string>
     <string name="widget_today">Today</string>
     <string name="widget_upcoming">Upcoming</string>
@@ -15,4 +15,8 @@
     <string name="widget_done_today">All done for today</string>
     <string name="widget_empty">No tasks</string>
     <string name="widget_no_data">Open Taskies to show your tasks</string>
+    <!-- Quick capture (docs/widgets.md). -->
+    <string name="capture_name">Add task</string>
+    <string name="capture_hint">Add a task, like Call Sam tomorrow p1</string>
+    <string name="capture_saved">Task saved</string>
 </resources>

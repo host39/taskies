@@ -2,9 +2,11 @@
 // so the app hands them its lists (`snapshot.ts`) through the app's `widgets` plugin
 // (`apps/apk/gen/android/.../WidgetPlugin.kt`) whenever the tasks change. A task
 // ticked on a widget waits in a queue until the app runs again, which completes it here with the
-// normal completion (a recurring task moves to its next date).
+// normal completion (a recurring task moves to its next date). Text typed in quick capture waits
+// the same way and becomes a task here (`addCaptured`).
 
 import { blockers } from "@taskies/wasm";
+import { addCaptured, type Captured } from "@web/capture/capture";
 import { log } from "@web/logging";
 import { localDate } from "@web/views/dates";
 import { snapshot } from "@web/widgets/snapshot";
@@ -15,6 +17,8 @@ const SETTLE = 1_000;
 
 type Pending = { ids: string[] };
 type Launch = { route: string | null };
+/** The capture queue as JSON text, `[{ "text": "...", "at": 0 }]`. */
+type CaptureQueue = { items: string };
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
@@ -76,6 +80,7 @@ export class AndroidWidgets {
     };
     document.addEventListener("visibilitychange", visible);
     this.stops.push(() => document.removeEventListener("visibilitychange", visible));
+    await this.listenCaptures();
     await this.drain();
     await this.publish();
   }
@@ -103,6 +108,23 @@ export class AndroidWidgets {
     }, SETTLE);
   }
 
+  /** Quick capture saved text while the app runs in the background: add it right away. */
+  private async listenCaptures(): Promise<void> {
+    try {
+      const { addPluginListener } = await import("@tauri-apps/api/core");
+      const listener = await addPluginListener("widgets", "captured", () => {
+        this.takeCaptured().catch((error: unknown) =>
+          log("warn", "web.widgets.captured.failed", { error: String(error) })
+        );
+      });
+      this.stops.push(() => {
+        listener.unregister().catch(() => undefined);
+      });
+    } catch (error) {
+      log("warn", "web.widgets.listen.failed", { error: String(error) });
+    }
+  }
+
   private async drain(): Promise<void> {
     try {
       const { ids } = await call<Pending>("pending");
@@ -111,6 +133,18 @@ export class AndroidWidgets {
     } catch (error) {
       log("warn", "web.widgets.pending.failed", { error: String(error) });
     }
+    try {
+      await this.takeCaptured();
+    } catch (error) {
+      log("warn", "web.widgets.captured.failed", { error: String(error) });
+    }
+  }
+
+  /** Adds the text queued in quick capture as tasks. */
+  private async takeCaptured(): Promise<void> {
+    const { items } = await call<CaptureQueue>("captured");
+    const added = await addCaptured(this.workspace, JSON.parse(items) as Captured[]);
+    if (added > 0) log("info", "web.widgets.captured", { count: added });
   }
 
   /** Writes the lists for the widgets and asks them to redraw. */

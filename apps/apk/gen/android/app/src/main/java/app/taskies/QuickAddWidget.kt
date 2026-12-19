@@ -16,14 +16,14 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.size
 
-/** A one-cell button that opens the app with quick add (docs/widgets.md). */
+/** A one-cell button that opens quick capture over the home screen (docs/widgets.md). */
 class QuickAddWidget : GlanceAppWidget() {
   override suspend fun provideGlance(context: Context, id: GlanceId) {
     provideContent {
       Box(
         modifier = GlanceModifier
           .fillMaxSize()
-          .clickable(actionStartActivity(WidgetData.open(context, "/inbox?add=1"))),
+          .clickable(actionStartActivity(WidgetData.capture(context))),
         contentAlignment = Alignment.Center,
       ) {
         Image(

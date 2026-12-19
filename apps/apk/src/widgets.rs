@@ -1,6 +1,7 @@
-//! Android home screen widgets (`docs/widgets.md`). The widgets and the commands the web app
-//! calls (`publish`, `pending`, `launch`) are Kotlin, in `gen/android` (`WidgetPlugin.kt`); this
-//! plugin only registers that class, so `plugin:widgets|<command>` reaches it.
+//! Android home screen widgets and quick capture (`docs/widgets.md`). The widgets and the
+//! commands the web app calls (`publish`, `pending`, `captured`, `launch`) are Kotlin, in
+//! `gen/android` (`WidgetPlugin.kt`); this plugin only registers that class, so
+//! `plugin:widgets|<command>` reaches it.
 
 use tauri::Runtime;
 use tauri::plugin::{Builder, TauriPlugin};

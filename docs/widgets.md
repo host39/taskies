@@ -1,6 +1,6 @@
 # Home Screen Widgets
 
-Issue #9. The Android app has two home screen widgets: a task list and a one-cell quick add button. They are Jetpack Glance widgets in the Android project (`apps/apk/gen/android`), fed by the web app that runs inside the Tauri app.
+Issues #9 and #130. The Android app has two home screen widgets, a task list and a one-cell quick add button, and a Quick Settings tile. The widgets are Jetpack Glance widgets in the Android project (`apps/apk/gen/android`), fed by the web app that runs inside the Tauri app.
 
 ## Design
 
@@ -25,6 +25,14 @@ Ticking a task on a widget queues its id in `widget-pending.json` and hides it o
 
 Until the app runs, a ticked task stays hidden on the widgets but is not completed: sync, reminders, and the app's other devices see it open. A recurring task shows its next date only after the app ran.
 
+## Quick Capture
+
+The quick add widget and the Quick Settings tile (Add task) open quick capture: one text field over the current screen, focused with the keyboard up, without starting the app. Enter (or the keyboard's done key) saves and closes it with a "Task saved" note; a tap outside or back closes it without saving. On a locked phone the tile asks to unlock first.
+
+`CaptureActivity` cannot run the task rules either, so it only queues the text with the time it was typed in `widget-captured.json`. The web app takes the queue through the plugin's `captured` command and adds each text with the normal quick add (`apps/web/src/capture/capture.ts`): quick add syntax (`#Project @label p1 tomorrow`) is read as of when it was typed, and the rest comes from the normal defaults, so a plain title lands in the Inbox. It does so right away when the app is running in the background (the plugin's `captured` event), else on its next start or return to the front. The task then syncs like any other.
+
+Until the app runs, captured text exists only on this phone and in no list.
+
 ## Opening the App
 
 | Tap | Opens |
@@ -32,7 +40,6 @@ Until the app runs, a ticked task stays hidden on the widgets but is not complet
 | The header | The list's page (`/today`, `/projects/<id>`) |
 | A task | The list's page with the task open (`?task=<id>`) |
 | The add button | The list's page with quick add open (`?add=1`), so the new task gets the list's defaults |
-| The quick add widget | The Inbox with quick add open |
 
 The widget starts `MainActivity` with the route in an intent extra. The activity keeps it (also from `onNewIntent` when the app was running), and the web app asks for it once with the plugin's `launch` command: on start, before the first render, and when the app comes back to the front. The shell (`components/Shell/Shell.tsx`) opens the task or quick add from the query and removes it from the address.
 
@@ -58,10 +65,13 @@ The widgets follow the system's light or dark mode through `GlanceTheme`, with d
 | `apps/web/src/widgets/android.ts` | Publishing, the completion queue, and the launch route, started from `index.tsx` on Android only |
 | `apps/apk/src/widgets.rs` | The `widgets` Tauri plugin, Android only: registers the Kotlin class |
 | `apps/apk/build.rs` | The plugin's command permissions (`widgets:default`, granted in `capabilities/mobile.json`) |
-| `gen/android/.../WidgetPlugin.kt` | The commands `publish`, `pending`, and `launch` |
-| `gen/android/.../WidgetData.kt` | The shared files, the launch route, the per-widget list choice, and redrawing |
+| `apps/web/src/capture/capture.ts` | Captured text to tasks, with quick add syntax and the defaults; unit-tested |
+| `gen/android/.../WidgetPlugin.kt` | The commands `publish`, `pending`, `captured`, and `launch`, and the `captured` event |
+| `gen/android/.../WidgetData.kt` | The shared files, the capture queue, the launch route, the per-widget list choice, and redrawing |
 | `gen/android/.../TaskListWidget.kt` | The task list widget, its receiver, and the tick action |
 | `gen/android/.../QuickAddWidget.kt` | The quick add widget and its receiver |
+| `gen/android/.../CaptureActivity.kt` | Quick capture: the field, Enter to save |
+| `gen/android/.../CaptureTile.kt` | The Quick Settings tile |
 | `gen/android/.../TaskListConfigActivity.kt` | The list picker |
 
 ## Limits

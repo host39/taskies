@@ -15,6 +15,7 @@ import org.json.JSONObject
 // The files the home screen widgets share with the app (docs/widgets.md). The app writes the
 // lists (widget.json) through WidgetPlugin; a widget only reads them and queues the ids of the
 // tasks ticked on it (widget-pending.json), which the app completes with its own task rules.
+// Quick capture queues the typed text (widget-captured.json), which the app adds as tasks.
 
 class WidgetTask(
   val id: String,
@@ -43,10 +44,14 @@ object WidgetData {
 
   private const val SNAPSHOT = "widget.json"
   private const val PENDING = "widget-pending.json"
+  private const val CAPTURED = "widget-captured.json"
   private const val PREFERENCES = "widgets"
 
   private val lock = Any()
   private var route: String? = null
+
+  /** Tells the running app that text was captured (`WidgetPlugin` sets it). */
+  @Volatile var listener: (() -> Unit)? = null
 
   // Opening the app
 
@@ -61,6 +66,11 @@ object WidgetData {
       .putExtra(EXTRA_ROUTE, route)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
   }
+
+  /** The intent that opens quick capture over the current screen, without the app. */
+  fun capture(context: Context): Intent =
+    Intent(context, CaptureActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
 
   /** Keeps the route of an intent from a widget until the web app asks for it. */
   fun launched(intent: Intent?) {
@@ -165,6 +175,33 @@ object WidgetData {
     val ids = readPending(context)
     File(context.filesDir, PENDING).delete()
     ids
+  }
+
+  private fun readCaptured(context: Context): JSONArray {
+    val file = File(context.filesDir, CAPTURED)
+    if (!file.exists()) return JSONArray()
+    return try {
+      JSONArray(file.readText())
+    } catch (error: Exception) {
+      JSONArray()
+    }
+  }
+
+  /** Queues captured text for the app to add as a task, with the time it was typed at. */
+  fun capture(context: Context, text: String, at: Long) {
+    synchronized(lock) {
+      val items = readCaptured(context)
+      items.put(JSONObject().put("text", text).put("at", at))
+      write(context, CAPTURED, items.toString())
+    }
+    listener?.invoke()
+  }
+
+  /** Hands the captured text to the app and empties the queue. */
+  fun takeCaptured(context: Context): String = synchronized(lock) {
+    val items = readCaptured(context)
+    File(context.filesDir, CAPTURED).delete()
+    items.toString()
   }
 
   // Configuration
