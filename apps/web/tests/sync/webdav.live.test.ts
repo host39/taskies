@@ -100,6 +100,33 @@ describe.skipIf(!base)("WebDAV with a real server", () => {
     });
   });
 
+  test("keeps a restored local project when the same WebDAV folder is reconnected", async () => {
+    await folder(async (url) => {
+      const alice = await device(url);
+      const project = await alice.workspace.addProject({
+        name: "On Server",
+        account: alice.account.id,
+      });
+      await alice.sync();
+
+      const store = new MemoryStore();
+      await store.write({
+        projects: { put: [{ ...project, name: "Restored Copy", account: null }] },
+      });
+      const workspace = await Workspace.open(store);
+      const engine = await Sync.open(workspace, store, { webdav: new WebdavAdapter() });
+      const state = await connectWebdav(url, username, password);
+      const account = await engine.addAccount(
+        { kind: "webdav", name: "Files", url, username, order: 0 },
+        password,
+        state
+      );
+      expect(engine.getState().status[account.id]?.message).toContain("another source");
+      expect(workspace.project(project.id)?.name).toBe("Restored Copy");
+      expect((await device(url)).workspace.project(project.id)?.name).toBe("On Server");
+    });
+  });
+
   test("refuses missing or weak tags and leaves queued work intact", async () => {
     await folder(async (url, request) => {
       let strip = false;

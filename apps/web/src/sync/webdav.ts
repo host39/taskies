@@ -1,11 +1,13 @@
 import { checkSyncRecord } from "@taskies/wasm";
 import { KINDS, syncKey } from "@web/store/types";
 import { basic, DavClient } from "@web/sync/dav";
+import { accountsFor } from "@web/sync/outbox";
 import {
   type Adapter,
   type Fetch,
   type FileInput,
   type Files,
+  type Row,
   type RunInput,
   type RunOutput,
   remoteRow,
@@ -228,7 +230,32 @@ function ordered(value: unknown): unknown {
   return value;
 }
 
+function checkLocalRecords(input: RunInput, records: RecordRow[]): void {
+  const projectKinds = new Set(["projects", "sections", "tasks", "timeEntries", "attachments"]);
+  const pending = new Set(
+    records
+      .filter(
+        (row) =>
+          projectKinds.has(row.kind) && !input.meta.has(syncKey(input.account.id, row.kind, row.id))
+      )
+      .map((row) => syncKey(input.account.id, row.kind, row.id))
+  );
+  if (!pending.size) return;
+  const overlapping = KINDS.flatMap((kind) =>
+    (input.snapshot[kind] as Row[])
+      .filter((row) => pending.has(syncKey(input.account.id, kind, row.id)))
+      .map((row) => [kind, row] as [typeof kind, Row])
+  );
+  const owners = accountsFor(overlapping, input.snapshot);
+  if (owners.some((owner) => owner !== input.account.id)) {
+    throw failure(
+      "This WebDAV folder contains records already saved in another source on this device. Sync paused to preserve both copies."
+    );
+  }
+}
+
 function reconcile(input: RunInput, document: Document) {
+  checkLocalRecords(input, document.records);
   const key = (record: Pick<RecordRow, "kind" | "id">) =>
     syncKey(input.account.id, record.kind, record.id);
   const records = new Map(document.records.map((row) => [key(row), row]));
