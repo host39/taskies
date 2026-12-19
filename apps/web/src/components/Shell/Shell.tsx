@@ -1,7 +1,9 @@
 import type { Task } from "@taskies/wasm";
+import { hiddenProjects } from "@web/assistant/assistant";
 import { useHelperReady } from "@web/assistant/hooks";
+import { assistantView, type ViewDetails } from "@web/assistant/view";
 import { startBack } from "@web/back";
-import type { ChatState } from "@web/components/Assistant/Chat";
+import { Chat, type ChatState } from "@web/components/Assistant/Chat";
 import { askText } from "@web/components/Assistant/items";
 import { Banner } from "@web/components/Banner/Banner";
 import { DragProvider } from "@web/components/Drag/DragProvider";
@@ -72,6 +74,8 @@ export function Shell({ notices }: { notices: Notices }) {
   const assistantMatch = useMatch(path.assistant);
   const settingsMatch = useMatch(`${path.settings}/*`);
   const [sidebar, setSidebar] = useState(wide);
+  const [assistant, setAssistant] = useState<ChatState | null>(null);
+  const details = useRef<ViewDetails | undefined>(undefined);
   const [taskId, setTaskId] = useState<string | null>(null);
   const reminders = useReminders();
   // A notification's Open shows its task.
@@ -196,10 +200,34 @@ export function Shell({ notices }: { notices: Notices }) {
   }, [sidebar]);
 
   const helper = useHelperReady();
+  const helperOpen = helper && assistant !== null && !phone && !assistantMatch;
+  const openHelper = useCallback((draft: ChatState) => {
+    if (globalThis.matchMedia?.("(max-width: 1099px)").matches) setSidebar(false);
+    setAssistant(draft);
+  }, []);
+
+  useEffect(() => {
+    const state = location.state as ChatState | null;
+    if (!phone && state?.openAssistant) openHelper(state);
+  }, [location.state, openHelper, phone]);
+
   const ask = (task: Task) => {
     setTaskId(null);
-    navigate(path.assistant, { state: { draft: askText(task) } satisfies ChatState });
+    const state = { draft: askText(task) };
+    if (phone) navigate(path.assistant, { state });
+    else openHelper(state);
   };
+
+  useEffect(() => {
+    if (!helperOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) {
+        setAssistant(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [helperOpen]);
 
   const dismissPersist = () => {
     setPersistNotice(false);
@@ -241,6 +269,10 @@ export function Shell({ notices }: { notices: Notices }) {
               onToggleSidebar={() => setSidebar((value) => !value)}
               onQuickAdd={() => quickAdd()}
               search={search}
+              helperOpen={helperOpen}
+              onToggleHelper={
+                helper ? () => (helperOpen ? setAssistant(null) : openHelper({})) : undefined
+              }
             />
             {memoryNotice && (
               <Banner onDismiss={() => setMemoryNotice(false)}>
@@ -263,10 +295,31 @@ export function Shell({ notices }: { notices: Notices }) {
               <div
                 className={`page mx-auto w-full px-5 md:px-10 ${calendarMatch ? "max-w-[1200px]" : "max-w-[800px]"} ${assistantMatch ? "h-full" : "pb-32"}`}
               >
-                <Outlet />
+                <Outlet context={details} />
               </div>
             </main>
           </div>
+          {helperOpen && (
+            <aside
+              className="hidden min-h-0 w-[min(22rem,38vw)] shrink-0 flex-col border-l border-line bg-canvas px-4 md:flex xl:w-[25rem]"
+              aria-label="AI Helper"
+              id="assistant-sidebar"
+            >
+              <Chat
+                draft={assistant ?? undefined}
+                view={() =>
+                  assistantView(
+                    location.pathname,
+                    location.search,
+                    workspace.getState(),
+                    details.current,
+                    hiddenProjects()
+                  )
+                }
+                onClose={() => setAssistant(null)}
+              />
+            </aside>
+          )}
         </div>
         <BottomBar
           sidebarOpen={sidebar}

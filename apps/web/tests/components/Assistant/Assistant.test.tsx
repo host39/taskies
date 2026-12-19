@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, test } from "@rstest/core";
 import { loadTestDomain } from "@test/domain";
 import { AssistantContext } from "@web/assistant/hooks";
 import { Providers } from "@web/assistant/providers";
-import { ProposalText } from "@web/components/Assistant/Chat";
+import { Chat, ProposalText } from "@web/components/Assistant/Chat";
 import { askText, toItems } from "@web/components/Assistant/items";
 import { AppRouter } from "@web/routes";
 import { MemoryStore } from "@web/store/memory";
@@ -21,12 +21,12 @@ beforeAll(async () => {
   await workspace.addProject("Private");
 });
 
-function render(path: string, providers: Providers | null): string {
+function render(path: string, providers: Providers | null, chat = false): string {
   return renderToString(
     <MemoryRouter initialEntries={[path]}>
       <WorkspaceContext.Provider value={workspace}>
         <AssistantContext.Provider value={providers && { providers }}>
-          <AppRouter notices={{ memory: false, persistence: "persisted" }} />
+          {chat ? <Chat /> : <AppRouter notices={{ memory: false, persistence: "persisted" }} />}
         </AssistantContext.Provider>
       </WorkspaceContext.Provider>
     </MemoryRouter>
@@ -113,11 +113,11 @@ describe("screens", () => {
     expect(render("/assistant", providers)).toContain("Checking for the AI Helper");
     finish(Response.json({ kind: "compatible", name: "Studio AI", model: "studio" }));
     await refreshing;
-    expect(render("/assistant", providers)).toContain("Message Studio AI");
+    expect(render("/assistant", providers, true)).toContain("Message Studio AI");
   });
 
   test("the chat displays the server's provider without a provider switcher", async () => {
-    const html = render("/assistant", await configured());
+    const html = render("/assistant", await configured(), true);
     expect(html).toContain("Message Studio AI");
     expect(html).toContain("are sent to Studio AI");
     expect(html).not.toContain("<select");

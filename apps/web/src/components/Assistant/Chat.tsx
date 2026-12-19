@@ -15,7 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { LuSend, LuSparkles, LuSquare, LuWrench } from "react-icons/lu";
+import { LuSend, LuSparkles, LuSquare, LuWrench, LuX } from "react-icons/lu";
 import { useLocation } from "react-router-dom";
 
 /** A change waiting in the confirm dialog, with the answer the helper waits for. */
@@ -25,7 +25,7 @@ type Pending = { proposal: Proposal; resolve: (apply: boolean) => void };
 type Notice = { text: string; failed: boolean };
 
 /** Where "Ask AI" on a task puts the text the input starts with. */
-export type ChatState = { draft?: string };
+export type ChatState = { draft?: string; openAssistant?: boolean };
 
 const EMPTY: Conversation = { turns: [], actions: [] };
 
@@ -33,7 +33,15 @@ const EMPTY: Conversation = { turns: [], actions: [] };
  * The AI helper's chat: the conversation, the reply as it streams in, the tool calls as short
  * lines, a confirm dialog for deletes and bulk changes, and the input pinned at the bottom.
  */
-export function Chat() {
+export function Chat({
+  draft: requested,
+  view,
+  onClose,
+}: {
+  draft?: ChatState;
+  view?: () => object | undefined;
+  onClose?: () => void;
+} = {}) {
   const value = useAssistant();
   const workspace = useWorkspace();
   const location = useLocation();
@@ -72,11 +80,11 @@ export function Chat() {
 
   // "Ask AI" on a task opens the chat with the task in the input.
   useEffect(() => {
-    const draft = (location.state as ChatState | null)?.draft;
+    const draft = (requested ?? (location.state as ChatState | null))?.draft;
     if (!draft) return;
     setInput(draft);
     field.current?.focus();
-  }, [location.state]);
+  }, [location.state, requested]);
 
   // Keep the newest message in view while it streams.
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolls whenever the content grows
@@ -109,6 +117,7 @@ export function Chat() {
       const client = providers.open();
       await assistant.send(client, text, {
         confirm,
+        view: view?.(),
         signal: controller.signal,
         onText: (delta) => setStreaming((shown) => shown + delta),
         onChange: (next) => {
@@ -144,8 +153,14 @@ export function Chat() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex flex-wrap items-center justify-between gap-2 pt-6 pb-3 md:pt-8">
-        <h1 className="text-2xl font-bold tracking-tight text-fg">AI helper</h1>
+      <header
+        className={`flex flex-wrap items-center justify-between gap-2 ${onClose ? "border-b border-line py-3" : "pt-6 pb-3 md:pt-8"}`}
+      >
+        {onClose ? (
+          <h2 className="text-base font-semibold text-fg">AI Helper</h2>
+        ) : (
+          <h1 className="text-2xl font-bold tracking-tight text-fg">AI Helper</h1>
+        )}
         <div className="flex items-center gap-1">
           <span className="max-w-44 truncate px-2 text-xs text-muted">{provider.name}</span>
           <button
@@ -156,6 +171,19 @@ export function Chat() {
           >
             Clear Conversation
           </button>
+          {onClose && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Close AI Helper"
+              onClick={() => {
+                stop();
+                onClose();
+              }}
+            >
+              <LuX aria-hidden size={18} />
+            </button>
+          )}
         </div>
       </header>
 
@@ -260,6 +288,7 @@ export function Chat() {
         </div>
         <p className="mt-2 text-xs text-muted">
           {`Your messages and relevant task data are sent to ${provider.name}.`}
+          {view && " The helper also receives the active view and its filters."}
         </p>
       </form>
 

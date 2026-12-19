@@ -6,6 +6,7 @@ import {
   timePeriod,
   timeSummary,
 } from "@taskies/wasm";
+import { useViewDetails } from "@web/assistant/view";
 import { download } from "@web/components/Backup/backup";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { useUi } from "@web/components/Shell/ui";
@@ -50,6 +51,18 @@ export default function TimePage() {
   const minute = Math.floor(now / 60_000) * 60_000;
 
   const range = useMemo(() => timePeriod(period, anchor, WEEK_START), [period, anchor]);
+  useViewDetails(
+    useMemo(
+      () => ({
+        page: "Time",
+        period,
+        from: range.from,
+        to: range.to,
+        groupBy: by,
+      }),
+      [period, range, by]
+    )
+  );
   const scope = useMemo(
     () => ({ ...range, offsetMinutes: utcOffset(new Date(minute)), now: minute }),
     [range, minute]

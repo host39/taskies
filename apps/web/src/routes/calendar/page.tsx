@@ -6,6 +6,7 @@ import {
   subprojects,
   type Task,
 } from "@taskies/wasm";
+import { useViewDetails } from "@web/assistant/view";
 import { CalendarFilters } from "@web/components/Calendar/CalendarFilters";
 import { CompactView } from "@web/components/Calendar/CompactView";
 import { MonthView } from "@web/components/Calendar/MonthView";
@@ -74,6 +75,19 @@ export default function CalendarPage() {
   const pending = useRef(false);
 
   const range = useMemo(() => calendarRange(view, anchor, WEEK_START), [view, anchor]);
+  useViewDetails(
+    useMemo(
+      () => ({
+        page: "Calendar",
+        mode: view,
+        from: range.from,
+        to: range.to,
+        selected,
+        filter,
+      }),
+      [view, range, selected, filter]
+    )
+  );
   const options = useMemo(
     () => toOptions(filter, filter.projectId ? subprojects(projects, filter.projectId) : []),
     [filter, projects]

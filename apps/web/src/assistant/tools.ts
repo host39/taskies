@@ -60,7 +60,7 @@ export class Toolbox {
     private readonly workspace: Workspace,
     private readonly answer: Answer,
     /** Projects the helper must not see (with their sections, tasks and time). */
-    private readonly hidden: ReadonlySet<string> = new Set(),
+    private readonly hidden: ReadonlySet<string> | (() => ReadonlySet<string>) = new Set(),
     private readonly now: () => number = Date.now
   ) {}
 
@@ -80,19 +80,20 @@ export class Toolbox {
   /** The records the helper may read: everything outside hidden projects. */
   records(): ToolRecord[] {
     const records = toRecords(this.workspace.snapshot());
-    if (this.hidden.size === 0) return records;
+    const hidden = typeof this.hidden === "function" ? this.hidden() : this.hidden;
+    if (hidden.size === 0) return records;
     const tasks = new Set<string>();
     for (const record of records) {
       const data = record.data as { projectId?: string };
-      if (record.kind === "tasks" && data.projectId && this.hidden.has(data.projectId)) {
+      if (record.kind === "tasks" && data.projectId && hidden.has(data.projectId)) {
         tasks.add(record.id);
       }
     }
     return records.filter((record) => {
       const data = record.data as { projectId?: string; taskId?: string };
-      if (record.kind === "projects") return !this.hidden.has(record.id);
+      if (record.kind === "projects") return !hidden.has(record.id);
       if (record.kind === "sections" || record.kind === "tasks") {
-        return !(data.projectId && this.hidden.has(data.projectId));
+        return !(data.projectId && hidden.has(data.projectId));
       }
       if (record.kind === "timeEntries" || record.kind === "attachments") {
         return !(data.taskId && tasks.has(data.taskId));
