@@ -5224,6 +5224,7 @@ dependencies = [
 name = "taskies-native"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "percent-encoding",
  "rcgen",
  "rusqlite",
  "rustls",
@@ -5232,6 +5233,7 @@ dependencies = [
  "taskies-backup",
  "tauri",
  "tauri-plugin-http",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",

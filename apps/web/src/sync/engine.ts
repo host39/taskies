@@ -515,9 +515,9 @@ export class Sync {
 
   /**
    * Fetches the bytes of an attachment that is not on this device from its account's server and
-   * keeps them. Resolves `undefined` when no account stores the file.
+   * optionally keeps them. Previews opt out to leave decrypted bytes in memory.
    */
-  async download(id: string): Promise<ArrayBuffer | undefined> {
+  async download(id: string, { cache = true } = {}): Promise<ArrayBuffer | undefined> {
     for (const account of this.state.accounts) {
       const files = this.adapters[account.kind]?.files;
       const attachment = files ? this.attachments(account.id).get(id) : undefined;
@@ -530,8 +530,10 @@ export class Sync {
         // The encrypted record says what the file is; the decrypted bytes must match it.
         throw new SyncError("The file does not match its attachment: it was changed.", "error");
       }
-      await this.workspace.saveBlob(id, bytes);
-      await this.markUploaded([{ id: blobKey(account.id, id), seq: 1 }]);
+      if (cache) {
+        await this.workspace.saveBlob(id, bytes);
+        await this.markUploaded([{ id: blobKey(account.id, id), seq: 1 }]);
+      }
       return bytes;
     }
     return undefined;

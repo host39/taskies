@@ -6,6 +6,7 @@
 // Hides the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod attachment;
 mod backups;
 mod capture;
 mod notify;
@@ -48,6 +49,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             taskies_native::open(app.handle())?;
+            taskies_native::attachment::clean(app.handle());
             app.manage(oidc::Listener::default());
             tray::create(app.handle())?;
             capture::register(app.handle());
@@ -68,6 +70,7 @@ fn main() {
             commands::blob_put,
             commands::blob_delete,
             commands::blob_ids,
+            attachment::open_attachment,
             notify::notify,
             tray::tray_timer,
             oidc::oidc_listen,

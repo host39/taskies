@@ -199,6 +199,15 @@ describe("sync engine and attachment files", () => {
     expect(await sync.download("unknown")).toBeUndefined();
   });
 
+  test("can fetch a preview without writing an attachment to device storage", async () => {
+    const { account, attachment } = await attached();
+    await sync.run(account);
+    await store.deleteBlobs([attachment.id]);
+    const bytes = await sync.download(attachment.id, { cache: false });
+    expect(new TextDecoder().decode(bytes)).toBe("hello");
+    expect(await workspace.blob(attachment.id)).toBeUndefined();
+  });
+
   test("the outbox carries attachment records to the task's account", async () => {
     const { account, attachment } = await attached();
     const outbox = (await store.loadDevice()).outbox.map((entry) => entry.id);
