@@ -42,7 +42,7 @@ test("counts seen records once and removes tombstones as preview pages advance",
     controller.signal
   );
   expect(checked).toBe(true);
-  expect(result).toEqual({ projects: 1, tasks: 0, labels: 0 });
+  expect(result).toEqual({ projects: 1, tasks: 0, labels: 0, selectable: [] });
   expect(calls).toEqual([
     ["session", 0, []],
     ["session", 1, []],

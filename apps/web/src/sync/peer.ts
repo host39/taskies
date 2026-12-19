@@ -47,7 +47,12 @@ export function peerBase(address: string): string {
 type PeerApp = "habits" | "milestones";
 const capability = z.discriminatedUnion("app", [
   z.object({ app: z.literal("habits"), enabled: z.literal(true) }),
-  z.object({ app: z.literal("milestones"), enabled: z.literal(true), mode: z.literal("pull") }),
+  z.object({
+    app: z.literal("milestones"),
+    enabled: z.literal(true),
+    mode: z.literal("pull"),
+    referenceWrites: z.boolean().optional(),
+  }),
 ]);
 const names = { habits: "Habits", milestones: "Milestones" } as const;
 const collections = {
@@ -198,14 +203,21 @@ export class Peer {
     return data;
   }
 
-  async enabled(): Promise<void> {
+  async enabled() {
     const result = await this.json("/api/v1/links/taskies", { method: "GET" });
     const parsed = capability.safeParse(result);
     if (!parsed.success || parsed.data.app !== this.app) throw this.failure(403);
+    return parsed.data;
   }
 
-  async pair(username: string, password: string): Promise<{ token: string; userId: string }> {
-    await this.enabled();
+  async pair(
+    username: string,
+    password: string,
+    requireWrites = false
+  ): Promise<{ token: string; userId: string }> {
+    const capabilities = await this.enabled();
+    if (requireWrites && (capabilities.app !== "milestones" || !capabilities.referenceWrites))
+      throw this.failure(403);
     try {
       const setup = await setupStatus(this.server, this.request);
       if (setup.needsSetup || !setup.methods.includes("password"))
@@ -244,11 +256,19 @@ export class Peer {
     return user.data.data.id;
   }
 
-  async exchange(token: string, cursor: number, push: PushChange[]): Promise<SyncResponse> {
+  async exchange(
+    token: string,
+    cursor: number,
+    push: PushChange[],
+    taskId?: string
+  ): Promise<SyncResponse> {
     const request = syncRequestSchema.safeParse({ cursor, push });
     const pending = new Set(push.map(key));
-    const validChange = (change: Change) => valid(this.app, change);
-    if (this.app === "milestones" && push.length)
+    const validChange = (change: Change) =>
+      valid(this.app, change) && (!taskId || (change.kind === "tasks" && change.id === taskId));
+    if (taskId && (this.app !== "milestones" || !z.uuidv7().safeParse(taskId).success))
+      throw new PeerError("Select a valid Milestones task.");
+    if (this.app === "milestones" && push.length && !taskId)
       throw new PeerError("The Milestones preview is read-only.");
     if (!request.success || pending.size !== push.length || !push.every(validChange))
       throw new PeerError(`Invalid ${this.name} changes.`);
@@ -259,11 +279,11 @@ export class Peer {
         "content-type": "application/json",
         "X-Taskies-Link": "1",
       },
-      body: JSON.stringify(request.data),
+      body: JSON.stringify({ ...request.data, taskId }),
     });
     const parsed = syncResponseSchema.safeParse(result);
     const invalid = new PeerError(`${this.name} returned an invalid sync response.`);
-    if (!parsed.success) throw invalid;
+    if (!parsed.success || (taskId && parsed.data.more)) throw invalid;
     checkPage(parsed.data, cursor, pending, validChange, invalid);
     return parsed.data;
   }

@@ -1,6 +1,12 @@
 import type { Peer } from "@web/sync/peer";
 
-export type MilestonesPreview = { projects: number; tasks: number; labels: number };
+type Counts = { projects: number; tasks: number; labels: number };
+type RecordSummary = { kind: keyof Counts; id: string; title?: string; project?: string };
+export type MilestonesPreview = Counts & {
+  selectable: { id: string; title: string }[];
+  owner?: string;
+  server?: string;
+};
 
 /** Count current records without storing the planning snapshot or session. */
 export async function readMilestonesPreview(
@@ -10,7 +16,7 @@ export async function readMilestonesPreview(
   signal: AbortSignal
 ): Promise<MilestonesPreview> {
   let cursor = 0;
-  const records = new Map<string, keyof MilestonesPreview>();
+  const records = new Map<string, RecordSummary>();
   for (let page = 0; page < 200; page++) {
     signal.throwIfAborted();
     const response = await peer.exchange(token, cursor, []);
@@ -19,16 +25,42 @@ export async function readMilestonesPreview(
         throw new Error("Milestones returned an invalid record.");
       const key = JSON.stringify([kind, id]);
       if (data === null) records.delete(key);
-      else records.set(key, kind);
+      else records.set(key, fields(kind, id, data));
     }
     if (!response.more) {
       await verify();
       signal.throwIfAborted();
-      const counts: MilestonesPreview = { projects: 0, tasks: 0, labels: 0 };
-      for (const kind of records.values()) counts[kind]++;
-      return counts;
+      return summarize(records.values());
     }
     cursor = response.cursor;
   }
   throw new Error("Milestones returned too many pages to preview.");
+}
+
+function fields(kind: keyof Counts, id: string, data: unknown): RecordSummary {
+  if (!data || typeof data !== "object") return { kind, id };
+  const name = kind === "projects" ? "name" : "title";
+  const fields = data as Record<string, unknown>;
+  return {
+    kind,
+    id,
+    title: typeof fields[name] === "string" ? fields[name] : undefined,
+    project: typeof fields.projectId === "string" ? fields.projectId : undefined,
+  };
+}
+
+function summarize(records: Iterable<RecordSummary>): MilestonesPreview {
+  const list = [...records];
+  const projects = new Map(
+    list.filter(({ kind }) => kind === "projects").map(({ id, title }) => [id, title])
+  );
+  const result: MilestonesPreview = { projects: 0, tasks: 0, labels: 0, selectable: [] };
+  for (const { kind, id, title, project } of list) {
+    result[kind]++;
+    if (kind === "tasks" && title) {
+      const parent = project && projects.get(project);
+      result.selectable.push({ id, title: parent ? `${parent} / ${title}` : title });
+    }
+  }
+  return result;
 }
