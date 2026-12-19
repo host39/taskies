@@ -12,21 +12,31 @@ export default function PdfPreview({
   const [zoom, setZoom] = useState(1);
 
   useEffect(() => {
-    const port = new Worker(
-      new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url),
-      {
+    let port: Worker | undefined;
+    let worker: PDFWorker | undefined;
+    const dispose = () => {
+      worker?.destroy();
+      port?.terminate();
+    };
+    let loading: ReturnType<typeof getDocument>;
+    try {
+      port = new Worker(new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url), {
         type: "module",
-      }
-    );
-    const worker = PDFWorker.create({ port });
-    const loading = getDocument({
-      data: new Uint8Array(bytes.slice(0)),
-      worker,
-      enableXfa: false,
-      useWasm: false,
-      maxImageSize: 16_777_216,
-      useSystemFonts: true,
-    });
+      });
+      worker = PDFWorker.create({ port });
+      loading = getDocument({
+        data: new Uint8Array(bytes.slice(0)),
+        worker,
+        enableXfa: false,
+        useWasm: false,
+        maxImageSize: 16_777_216,
+        useSystemFonts: true,
+      });
+    } catch {
+      dispose();
+      onError();
+      return;
+    }
     let active = true;
     const fail = () => {
       if (active) onError();
@@ -43,10 +53,7 @@ export default function PdfPreview({
       active = false;
       void loading
         .destroy()
-        .finally(() => {
-          worker.destroy();
-          port.terminate();
-        })
+        .finally(dispose)
         .catch(() => undefined);
     };
   }, [bytes, onError]);

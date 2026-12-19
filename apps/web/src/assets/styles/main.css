@@ -411,6 +411,10 @@ body {
     @apply flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-1 py-3 pr-4;
   }
 
+  .task-sheet .time-section {
+    @apply rounded-none border-x-0 border-t-0;
+  }
+
   /* The desktop capture window (`capture/window.tsx`): the whole window is one field. */
   .capture-window {
     @apply flex h-screen flex-col justify-center gap-1 border border-line bg-raised px-5;
