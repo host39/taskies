@@ -154,7 +154,10 @@ describe("accounts", () => {
       ],
     };
     Object.assign(engine, {
-      links: { view: (account: string) => (account === work.id ? link : undefined) },
+      links: {
+        view: (account: string) => (account === work.id ? link : undefined),
+        milestonesView: () => undefined,
+      },
     });
     const page = detail(engine, space);
     const choices = page.match(/<select[^>]*name="project"[^>]*>(.*?)<\/select>/)?.[1];
