@@ -562,22 +562,22 @@ body {
   }
 
   /* Time tracked against the estimate: an accent bar, red once past it. */
-  .time-bar {
-    @apply mt-2 block h-1.5 w-full max-w-xs appearance-none overflow-hidden rounded-full bg-hover;
+  .time-progress {
+    @apply block h-1 w-full max-w-xs appearance-none overflow-hidden rounded-full bg-hover;
   }
-  .time-bar::-webkit-progress-bar {
+  .time-progress::-webkit-progress-bar {
     @apply bg-hover;
   }
-  .time-bar::-webkit-progress-value {
+  .time-progress::-webkit-progress-value {
     @apply rounded-full bg-accent;
   }
-  .time-bar::-moz-progress-bar {
+  .time-progress::-moz-progress-bar {
     @apply rounded-full bg-accent;
   }
-  .time-bar[data-over]::-webkit-progress-value {
+  .time-progress[data-over]::-webkit-progress-value {
     @apply bg-overdue;
   }
-  .time-bar[data-over]::-moz-progress-bar {
+  .time-progress[data-over]::-moz-progress-bar {
     @apply bg-overdue;
   }
 

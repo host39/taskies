@@ -152,8 +152,10 @@ describe("open task", () => {
     expect(html).toMatch(/aria-label="High priority" name="[^"]*" checked=""/);
     expect(html).toContain("When due");
     expect(html).toContain("No start date");
-    expect(html).toContain("Start Timer");
-    expect(html).toContain("Nothing tracked yet");
+    expect(html).toContain('aria-label="Start Timer"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("0m");
+    expect(html).not.toContain("Log Time");
     expect(html).toContain("Complete Forever");
     expect(html).toContain("Delete Task");
     // The checkbox at the top completes the task; Ask AI shows only with a helper set up.
