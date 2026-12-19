@@ -33,4 +33,4 @@ The sidebar's "AI helper" opens the chat (`/assistant`). The task panel's "Ask A
 
 ## Not Yet
 
-Other providers (Gemini, Mistral, OpenRouter) can use the self-hosted kind when they offer an OpenAI-compatible API. Projects, sections, labels, reminders, attachments and backups have no tools yet (see [mcp.md](./mcp.md), "Not Yet"), so the helper cannot change them.
+Other providers (Gemini, Mistral, OpenRouter) can use the self-hosted kind when they offer an OpenAI-compatible API. Attachment contents and backups have no tools (see [mcp.md](./mcp.md), "Not Yet"), so the helper cannot read or change them.

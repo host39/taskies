@@ -35,8 +35,9 @@ fn one(
     match rpc::handle(message, Access::Full) {
         Step::Silent => None,
         Step::Answer(answer) => Some(answer),
-        Step::Call(call) => {
-            let result = taskies_tools::call(records, &call.name, call.arguments, now, ids);
+        Step::Call(mut call) => {
+            let arguments = std::mem::take(&mut call.arguments);
+            let result = taskies_tools::call(records, &call.name, arguments, now, ids);
             let outcome = match result {
                 Ok(Some((output, written))) => {
                     for put in &written {
@@ -53,7 +54,7 @@ fn one(
                 Ok(None) => Outcome::Unknown,
                 Err(error) => Outcome::from(Err(error)),
             };
-            Some(rpc::answer(call.id, &call.name, outcome))
+            Some(rpc::answer(call, outcome))
         }
     }
 }

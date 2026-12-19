@@ -32,7 +32,7 @@ pub struct Output {
 }
 
 impl Output {
-    fn new(text: impl Into<String>, data: Value) -> Self {
+    pub(crate) fn new(text: impl Into<String>, data: Value) -> Self {
         Self {
             text: text.into(),
             data,
@@ -72,6 +72,29 @@ pub fn call(
         "complete_task" => run.complete(args::parse(arguments)?)?,
         "reopen_task" => run.reopen(args::parse(arguments)?)?,
         "delete_task" => run.delete(args::parse(arguments)?)?,
+        "update_tasks" => run.update_many(args::parse(arguments)?)?,
+        "add_project" => run.add_project(args::parse(arguments)?)?,
+        "update_project" => run.update_project(args::parse(arguments)?)?,
+        "delete_project" => run.delete_project(args::parse(arguments)?)?,
+        "add_section" => run.add_section(args::parse(arguments)?)?,
+        "update_section" => run.update_section(args::parse(arguments)?)?,
+        "delete_section" => run.delete_section(args::parse(arguments)?)?,
+        "add_label" => run.add_label(args::parse(arguments)?)?,
+        "update_label" => run.update_label(args::parse(arguments)?)?,
+        "delete_label" => run.delete_label(args::parse(arguments)?)?,
+        "list_filters" => {
+            args::parse::<args::Empty>(arguments)?;
+            run.filters()
+        }
+        "add_filter" => run.add_filter(args::parse(arguments)?)?,
+        "update_filter" => run.update_filter(args::parse(arguments)?)?,
+        "delete_filter" => run.delete_filter(args::parse(arguments)?)?,
+        "list_time_entries" => run.entries(args::parse(arguments)?)?,
+        "add_time_entry" => run.add_entry(args::parse(arguments)?)?,
+        "start_timer" => run.start_timer(args::parse(arguments)?)?,
+        "stop_timer" => run.stop_timer(args::parse(arguments)?)?,
+        "delete_time_entry" => run.delete_entry(args::parse(arguments)?)?,
+        "list_attachments" => run.attachments(args::parse(arguments)?)?,
         "get_today" => {
             let args::Empty { utc_offset_minutes } = args::parse(arguments)?;
             run.view(utc_offset_minutes, "Due today or overdue", views::today)?
@@ -96,20 +119,25 @@ pub fn call(
 }
 
 /// The user's wall clock for one call.
-struct Moment {
-    clock: Clock,
-    local: DateTime,
+pub(crate) struct Moment {
+    pub clock: Clock,
+    pub local: DateTime,
 }
 
 /// One call: the parsed records and the writes made so far.
-struct Run<'a> {
-    data: Data,
-    now: i64,
-    ids: &'a mut dyn FnMut() -> String,
-    puts: Vec<Put>,
+pub(crate) struct Run<'a> {
+    pub data: Data,
+    pub now: i64,
+    pub ids: &'a mut dyn FnMut() -> String,
+    pub puts: Vec<Put>,
 }
 
-fn put<T: Serialize>(kind: &str, id: &str, value: &T, now: i64) -> Result<Put, ToolError> {
+pub(crate) fn put<T: Serialize>(
+    kind: &str,
+    id: &str,
+    value: &T,
+    now: i64,
+) -> Result<Put, ToolError> {
     let json = serde_json::to_value(value)
         .map_err(|error| ToolError::internal("mcp.record.serialize", error))?;
     Ok(Put {
@@ -120,7 +148,27 @@ fn put<T: Serialize>(kind: &str, id: &str, value: &T, now: i64) -> Result<Put, T
     })
 }
 
-fn put_tasks(tasks: &[Task], now: i64) -> Result<Vec<Put>, ToolError> {
+/// Deletes of `tasks` with their time entries and attachments.
+pub(crate) fn removals(tasks: &[String], data: &Data, now: i64) -> Vec<Put> {
+    tasks
+        .iter()
+        .map(|id| ("tasks", id.clone()))
+        .chain(data.owned(tasks))
+        .map(|(kind, id)| gone(kind, id, now))
+        .collect()
+}
+
+/// The delete of one record.
+pub(crate) fn gone(kind: &str, id: String, now: i64) -> Put {
+    Put {
+        kind: kind.to_owned(),
+        id,
+        data: None,
+        updated_at: now,
+    }
+}
+
+pub(crate) fn put_tasks(tasks: &[Task], now: i64) -> Result<Vec<Put>, ToolError> {
     tasks
         .iter()
         .map(|task| put("tasks", &task.id, task, now))
@@ -136,7 +184,7 @@ fn order() -> [Sort; 3] {
 }
 
 impl Run<'_> {
-    fn moment(&self, offset: Option<i32>) -> Result<Moment, ToolError> {
+    pub(crate) fn moment(&self, offset: Option<i32>) -> Result<Moment, ToolError> {
         let offset = offset.unwrap_or(0);
         if !(-14 * 60..=14 * 60).contains(&offset) {
             return Err(
@@ -395,7 +443,7 @@ impl Run<'_> {
     }
 
     /// Label ids for `names` (matched ignoring case), creating the labels that do not exist.
-    fn label_ids(&mut self, names: &[String]) -> Result<Vec<String>, ToolError> {
+    pub(crate) fn label_ids(&mut self, names: &[String]) -> Result<Vec<String>, ToolError> {
         let mut ids = Vec::new();
         for name in names {
             let wanted = name.trim().trim_start_matches('@').to_lowercase();
@@ -434,7 +482,7 @@ impl Run<'_> {
         Ok(ids)
     }
 
-    fn update(&mut self, input: args::Update) -> Result<Output, ToolError> {
+    pub(crate) fn update(&mut self, input: args::Update) -> Result<Output, ToolError> {
         let moment = self.moment(input.utc_offset_minutes)?;
         let now = self.now;
         let mut task = self.data.task(&input.id)?.clone();
@@ -452,6 +500,8 @@ impl Run<'_> {
                 priority: input.priority,
                 labels,
                 estimate_minutes: input.estimate_minutes,
+                reminders: input.reminders.clone(),
+                reminder_mode: input.reminder_mode,
                 ..TaskPatch::default()
             },
             now,
@@ -611,22 +661,7 @@ impl Run<'_> {
         let title = data.task(&input.id)?.title.clone();
         let ids = tree::subtree(&data.tasks, &input.id);
         // Their time entries and attachments go with them, as on the devices.
-        let owned = data
-            .owned
-            .iter()
-            .filter(|(_, _, task)| ids.contains(task))
-            .map(|(kind, id, _)| (kind.clone(), id.clone()));
-        let puts: Vec<Put> = ids
-            .iter()
-            .map(|id| ("tasks".to_owned(), id.clone()))
-            .chain(owned)
-            .map(|(kind, id)| Put {
-                kind,
-                id,
-                data: None,
-                updated_at: now,
-            })
-            .collect();
+        let puts = removals(&ids, data, now);
         self.puts.extend(puts);
         Ok(Output::new(
             format!("Deleted {} task(s): {title}", ids.len()),

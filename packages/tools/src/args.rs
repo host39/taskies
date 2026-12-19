@@ -3,7 +3,7 @@
 use jiff::civil::{Date, Time};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
-use taskies_domain::Due;
+use taskies_domain::{Due, Reminder, ReminderMode};
 
 use crate::error::ToolError;
 
@@ -107,7 +107,7 @@ pub struct Add {
     pub utc_offset_minutes: Option<i32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Repeat {
     pub rule: String,
@@ -115,9 +115,11 @@ pub struct Repeat {
     pub from_completion: bool,
 }
 
-#[derive(Deserialize)]
+/// The changes of `update_task`, and of `update_tasks` for each of its tasks.
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Update {
+    #[serde(default)]
     pub id: String,
     #[serde(default)]
     pub title: Option<String>,
@@ -142,7 +144,133 @@ pub struct Update {
     #[serde(default, deserialize_with = "nullable")]
     pub parent_id: Option<Option<String>>,
     #[serde(default)]
+    pub reminders: Option<Vec<Reminder>>,
+    #[serde(default)]
+    pub reminder_mode: Option<ReminderMode>,
+    #[serde(default)]
     pub utc_offset_minutes: Option<i32>,
+}
+
+/// `update_tasks`: the same changes for each task of `ids`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bulk {
+    pub ids: Vec<String>,
+    #[serde(flatten)]
+    pub changes: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewProject {
+    pub name: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditProject {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub parent_id: Option<Option<String>>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub order: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewSection {
+    pub project_id: String,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditSection {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub order: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewLabel {
+    pub name: String,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditLabel {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewFilter {
+    pub name: String,
+    pub query: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub favorite: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditFilter {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub favorite: Option<bool>,
+}
+
+/// An optional task, to narrow a list to one task.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OfTask {
+    #[serde(default)]
+    pub task_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewEntry {
+    pub task_id: String,
+    pub start: String,
+    #[serde(default)]
+    pub end: Option<String>,
+    #[serde(default)]
+    pub minutes: Option<u32>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub utc_offset_minutes: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskId {
+    pub task_id: String,
 }
 
 #[derive(Deserialize)]
