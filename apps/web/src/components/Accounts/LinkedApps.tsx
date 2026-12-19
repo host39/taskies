@@ -5,6 +5,7 @@ import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Sett
 import { useUi } from "@web/components/Shell/ui";
 import type { Sync } from "@web/sync/engine";
 import { STATUS_LABEL, useSync } from "@web/sync/hooks";
+import type { MilestonesPreview } from "@web/sync/milestones-preview";
 import { projectAccounts } from "@web/sync/outbox";
 import { projectOptions } from "@web/views/projects";
 import { useWorkspaceState } from "@web/workspace/hooks";
@@ -71,6 +72,7 @@ export function LinkedApps({ account, signedIn }: { account: Account; signedIn: 
             />
           )}
           {link && !again && <Habits id={id} links={links} link={link} />}
+          <Milestones key={id} id={id} links={links} />
         </>
       )}
       {link && (
@@ -192,10 +194,56 @@ function Disconnect({
   );
 }
 
+function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
+  const [preview, setPreview] = useState<MilestonesPreview>();
+  return (
+    <>
+      <Pair
+        app="Milestones"
+        onPair={async (server, user, password) => {
+          setPreview(undefined);
+          setPreview(await links.previewMilestones(id, server, user, password));
+        }}
+      />
+      {preview && (
+        <PrefItem
+          title="Available in Milestones"
+          summary={
+            <span role="status">
+              {preview.projects} projects, {preview.tasks} tasks, {preview.labels} labels
+            </span>
+          }
+        />
+      )}
+    </>
+  );
+}
+
+function pairCopy(app: "Habits" | "Milestones", savedServer: boolean) {
+  if (app === "Milestones") {
+    return {
+      title: "Preview Milestones",
+      summary: "See how many projects and tasks are available.",
+      detail: "The preview is read-only.",
+      submit: "Show Preview",
+    };
+  }
+  return {
+    title: savedServer ? "Sign In to Habits" : "Connect Habits",
+    summary: savedServer
+      ? "Sign in with the same Habits account."
+      : "Show selected habits as recurring tasks and sync completions both ways.",
+    detail: "This connection applies only to this device.",
+    submit: savedServer ? "Sign In" : "Enable Habits",
+  };
+}
+
 function Pair({
+  app = "Habits",
   server,
   onPair,
 }: {
+  app?: "Habits" | "Milestones";
   server?: string;
   onPair: (server: string, user: string, password: string) => Promise<void>;
 }) {
@@ -203,17 +251,14 @@ function Pair({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string } | null>(null);
   const id = useId();
+  const copy = pairCopy(app, Boolean(server));
   if (!open)
     return (
       <PrefButton
-        title={server ? "Sign In to Habits" : "Connect Habits"}
+        title={copy.title}
         tone="accent"
         icon={<LuLink aria-hidden size={24} />}
-        summary={
-          server
-            ? "Sign in with the same Habits account."
-            : "Show selected habits as recurring tasks and sync completions both ways."
-        }
+        summary={copy.summary}
         onClick={() => setOpen(true)}
       />
     );
@@ -241,10 +286,9 @@ function Pair({
         {!server && (
           <>
             <p className="text-sm text-muted">
-              Enter the API address of a Habits server with Taskies links enabled. This connection
-              applies only to this device.
+              Enter the API address of a {app} server with Taskies links enabled. {copy.detail}
             </p>
-            <Field id={id} label="Habits Server URL">
+            <Field id={id} label={`${app} Server URL`}>
               <input
                 className="text-field"
                 id={id}
@@ -256,7 +300,7 @@ function Pair({
             </Field>
           </>
         )}
-        <Field id={`${id}-user`} label="Habits Username">
+        <Field id={`${id}-user`} label={`${app} Username`}>
           <input
             id={`${id}-user`}
             name="username"
@@ -266,7 +310,7 @@ function Pair({
             required
           />
         </Field>
-        <Field id={`${id}-password`} label="Habits Password">
+        <Field id={`${id}-password`} label={`${app} Password`}>
           <input
             id={`${id}-password`}
             name="password"
@@ -290,7 +334,7 @@ function Pair({
             Cancel
           </button>
           <button className="primary-button" disabled={busy} type="submit">
-            {busy ? "Signing In…" : server ? "Sign In" : "Enable Habits"}
+            {busy ? "Signing In…" : copy.submit}
           </button>
         </div>
       </form>

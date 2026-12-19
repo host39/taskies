@@ -44,7 +44,16 @@ export function peerBase(address: string): string {
   return base;
 }
 
-const capability = z.object({ app: z.literal("habits"), enabled: z.literal(true) });
+type PeerApp = "habits" | "milestones";
+const capability = z.discriminatedUnion("app", [
+  z.object({ app: z.literal("habits"), enabled: z.literal(true) }),
+  z.object({ app: z.literal("milestones"), enabled: z.literal(true), mode: z.literal("pull") }),
+]);
+const names = { habits: "Habits", milestones: "Milestones" } as const;
+const collections = {
+  habits: new Set(["habits", "completions"]),
+  milestones: new Set(["projects", "tasks", "labels"]),
+};
 const account = z.object({
   data: z.object({
     id: z
@@ -55,21 +64,16 @@ const account = z.object({
     disabled: z.literal(false).optional(),
   }),
 });
-const INVALID_PAGE = "Habits returned an invalid sync response.";
-
-function failure(status: number): PeerError {
-  if (status === 401) return new PeerError("Sign in to Habits again.", status);
-  if (status === 403) return new PeerError("This Habits server does not allow the link.", status);
-  return new PeerError("Could not connect to Habits. Check the server and try again.", status);
-}
-
 function key({ kind, id }: Pick<PushChange, "kind" | "id">): string {
   return JSON.stringify([kind, id]);
 }
 
-function valid({ kind, id, data }: Pick<PushChange, "kind" | "id" | "data">): boolean {
+type Change = Pick<PushChange, "kind" | "id" | "data">;
+type Valid = (change: Change) => boolean;
+
+function valid(app: PeerApp, { kind, id, data }: Change): boolean {
   return (
-    (kind === "habits" || kind === "completions") &&
+    collections[app].has(kind) &&
     /^[a-zA-Z0-9._~-]{1,200}$/.test(id) &&
     id !== "." &&
     id !== ".." &&
@@ -77,8 +81,12 @@ function valid({ kind, id, data }: Pick<PushChange, "kind" | "id" | "data">): bo
   );
 }
 
-function checkRejected(page: SyncResponse, pending: Set<string>): void {
-  const invalid = new PeerError(INVALID_PAGE);
+function checkRejected(
+  page: SyncResponse,
+  pending: Set<string>,
+  valid: Valid,
+  invalid: PeerError
+): void {
   for (const change of page.rejected) {
     if (!pending.delete(key(change))) throw invalid;
     if (change.reason === "conflict") {
@@ -90,8 +98,13 @@ function checkRejected(page: SyncResponse, pending: Set<string>): void {
 
 // Accepted revisions may exceed the cursor on a partial page. A conflict
 // winner can also appear in pull, or be older than the requested cursor.
-function checkPage(page: SyncResponse, cursor: number, pending: Set<string>): void {
-  const invalid = new PeerError(INVALID_PAGE);
+function checkPage(
+  page: SyncResponse,
+  cursor: number,
+  pending: Set<string>,
+  valid: Valid,
+  invalid: PeerError
+): void {
   if (page.cursor < cursor || (page.more && page.cursor === cursor) || page.pull.length > 1000)
     throw invalid;
   const accepted = new Set<string>();
@@ -104,12 +117,17 @@ function checkPage(page: SyncResponse, cursor: number, pending: Set<string>): vo
       throw invalid;
     accepted.add(key(change));
   }
-  checkRejected(page, pending);
-  checkPull(page, cursor, accepted);
+  checkRejected(page, pending, valid, invalid);
+  checkPull(page, cursor, accepted, valid, invalid);
 }
 
-function checkPull(page: SyncResponse, cursor: number, seen: Set<string>): void {
-  const invalid = new PeerError(INVALID_PAGE);
+function checkPull(
+  page: SyncResponse,
+  cursor: number,
+  seen: Set<string>,
+  valid: Valid,
+  invalid: PeerError
+): void {
   let previous = cursor;
   for (const row of page.pull) {
     if (!valid(row) || seen.has(key(row)) || row.seq <= previous || row.seq > page.cursor)
@@ -125,9 +143,24 @@ export class Peer {
   constructor(
     server: string,
     private readonly signal: AbortSignal,
-    private readonly fetcher: Fetch = (url, init) => fetch(url, init)
+    private readonly fetcher: Fetch = (url, init) => fetch(url, init),
+    private readonly app: PeerApp = "habits"
   ) {
     this.server = peerBase(server);
+  }
+
+  private get name() {
+    return names[this.app];
+  }
+
+  private failure(status: number): PeerError {
+    if (status === 401) return new PeerError(`Sign in to ${this.name} again.`, status);
+    if (status === 403)
+      return new PeerError(`This ${this.name} server does not allow the link.`, status);
+    return new PeerError(
+      `Could not connect to ${this.name}. Check the server and try again.`,
+      status
+    );
   }
 
   private readonly request: Fetch = async (url, init) => {
@@ -151,23 +184,24 @@ export class Peer {
       await response.body?.cancel().catch(() => undefined);
       return new Response(null, { status: response.redirected ? 502 : response.status });
     } catch {
-      throw failure(0);
+      throw this.failure(0);
     }
   };
 
   private async json(path: string, init: RequestInit): Promise<unknown> {
     const response = await this.request(this.server + path, init);
-    if (!response.ok) throw failure(response.status);
+    if (!response.ok) throw this.failure(response.status);
     const data: unknown = await response.json().catch(() => {
-      throw new PeerError("Could not read the Habits response.");
+      throw new PeerError(`Could not read the ${this.name} response.`);
     });
-    if (this.signal.aborted) throw failure(0);
+    if (this.signal.aborted) throw this.failure(0);
     return data;
   }
 
   async enabled(): Promise<void> {
     const result = await this.json("/api/v1/links/taskies", { method: "GET" });
-    if (!capability.safeParse(result).success) throw failure(403);
+    const parsed = capability.safeParse(result);
+    if (!parsed.success || parsed.data.app !== this.app) throw this.failure(403);
   }
 
   async pair(username: string, password: string): Promise<{ token: string; userId: string }> {
@@ -175,26 +209,26 @@ export class Peer {
     try {
       const setup = await setupStatus(this.server, this.request);
       if (setup.needsSetup || !setup.methods.includes("password"))
-        throw new PeerError("Habits password sign-in is unavailable.");
+        throw new PeerError(`${this.name} password sign-in is unavailable.`);
       const signed = await signIn(this.server, { username, password }, this.request);
       wipe(signed);
       signed.rekey?.drop();
       const { outcome } = signed;
       if (isStep(outcome))
-        throw new PeerError("This Habits account requires another sign-in step.");
+        throw new PeerError(`This ${this.name} account requires another sign-in step.`);
       if (
         this.signal.aborted ||
         outcome.user.pending ||
         !outcome.user.id ||
         outcome.user.id.trim() !== outcome.user.id
       )
-        throw failure(403);
+        throw this.failure(403);
       return { token: outcome.token, userId: outcome.user.id };
     } catch (error) {
       if (error instanceof AuthError) {
         if (error.status === 401)
-          throw new PeerError("Check your Habits username and password.", 401);
-        throw failure(error.status);
+          throw new PeerError(`Check your ${this.name} username and password.`, 401);
+        throw this.failure(error.status);
       }
       throw error;
     }
@@ -206,15 +240,18 @@ export class Peer {
       headers: { authorization: `Bearer ${token}` },
     });
     const user = account.safeParse(result);
-    if (!user.success) throw failure(401);
+    if (!user.success) throw this.failure(401);
     return user.data.data.id;
   }
 
   async exchange(token: string, cursor: number, push: PushChange[]): Promise<SyncResponse> {
     const request = syncRequestSchema.safeParse({ cursor, push });
     const pending = new Set(push.map(key));
-    if (!request.success || pending.size !== push.length || !push.every(valid))
-      throw new PeerError("Invalid Habits changes.");
+    const validChange = (change: Change) => valid(this.app, change);
+    if (this.app === "milestones" && push.length)
+      throw new PeerError("The Milestones preview is read-only.");
+    if (!request.success || pending.size !== push.length || !push.every(validChange))
+      throw new PeerError(`Invalid ${this.name} changes.`);
     const result = await this.json(apiRoutes.sync, {
       method: "POST",
       headers: {
@@ -225,8 +262,9 @@ export class Peer {
       body: JSON.stringify(request.data),
     });
     const parsed = syncResponseSchema.safeParse(result);
-    if (!parsed.success) throw new PeerError(INVALID_PAGE);
-    checkPage(parsed.data, cursor, pending);
+    const invalid = new PeerError(`${this.name} returned an invalid sync response.`);
+    if (!parsed.success) throw invalid;
+    checkPage(parsed.data, cursor, pending, validChange, invalid);
     return parsed.data;
   }
 
@@ -235,6 +273,6 @@ export class Peer {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
     });
-    if (!response.ok) throw failure(response.status);
+    if (!response.ok) throw this.failure(response.status);
   }
 }
