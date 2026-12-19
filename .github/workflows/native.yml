@@ -217,11 +217,22 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           "$sdk_manager" --sdk_root="$sdk_root" "emulator" "$image"
-          echo no | avdmanager create avd --force --name taskies-davx --package "$image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/taskies-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --force --name taskies-davx --package "$image" \
+            --path "$ANDROID_AVD_HOME/taskies-davx.avd"
+          test -s "$ANDROID_AVD_HOME/taskies-davx.ini"
+          emulator -list-avds
           emulator -avd taskies-davx -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect \
             > "$RUNNER_TEMP/taskies-emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          sleep 2
+          if ! kill -0 "$emulator_pid" 2>/dev/null; then
+            cat "$RUNNER_TEMP/taskies-emulator.log"
+            exit 1
+          fi
           pnpm --filter @taskies/apk tauri android build --debug --apk --split-per-abi --target x86_64
           if ! timeout 180 bash -c 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'; then
             cat "$RUNNER_TEMP/taskies-emulator.log"
