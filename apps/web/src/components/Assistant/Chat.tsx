@@ -286,10 +286,6 @@ export function Chat({
             </button>
           )}
         </div>
-        <p className="mt-2 text-xs text-muted">
-          {`Your messages and relevant task data are sent to ${provider.name}.`}
-          {view && " The helper also receives the active view and its filters."}
-        </p>
       </form>
 
       <ConfirmDialog
