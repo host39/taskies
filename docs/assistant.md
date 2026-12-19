@@ -2,21 +2,52 @@
 
 Issue #14. A chat inside Taskies that reads and changes tasks, with an AI provider the person picks and pays for. It runs on the device: the app calls the provider directly and runs the requested actions locally, so it works the same for local-only projects, CalDAV accounts and end-to-end encrypted accounts.
 
-## Providers
+## Configuration File
 
-Settings > AI helper adds one or more providers, each with a kind, a name, a model, an optional base URL and an API key:
+Create a private JSON file named `taskies-config.json`. Only one provider is active. With multiple entries, `defaultProvider` must name the `id` of the provider to use. With a single entry, the default is optional.
 
-| Kind | API | Notes |
+```json
+{
+  "version": 1,
+  "defaultProvider": "local",
+  "providers": [
+    {
+      "id": "local",
+      "kind": "compatible",
+      "name": "Local model",
+      "model": "llama3.3",
+      "baseUrl": "http://localhost:11434/v1"
+    },
+    {
+      "id": "hosted",
+      "kind": "openai",
+      "name": "Hosted model",
+      "model": "your-model-name",
+      "apiKey": "replace-with-your-own-key"
+    }
+  ]
+}
+```
+
+| Kind | API | Endpoint and key |
 | --- | --- | --- |
-| Anthropic | Messages API through `@anthropic-ai/sdk` (`assistant/anthropic.ts`) | Default model `claude-opus-5-5`; server-side fallbacks on for the models that take them; browsers use the SDK's direct browser access |
-| OpenAI | Chat Completions with streaming (`assistant/openai.ts`) | Base URL defaults to `https://api.openai.com/v1` |
-| Self-hosted | The same API at the server's base URL | Ollama, vLLM, LM Studio, llama.cpp server, LocalAI; the key is optional |
+| `anthropic` | Anthropic Messages | Defaults to `https://api.anthropic.com`. Requires a key. |
+| `openai` | OpenAI Chat Completions with streaming | Defaults to `https://api.openai.com/v1`. Requires a key. |
+| `compatible` | OpenAI-compatible Chat Completions with streaming | Set `baseUrl` to the endpoint's API base, often ending in `/v1`. A key is optional. |
 
-"Test connection" sends a one-word request and shows the provider's error when the key, URL or model is wrong. The default provider is used for new conversations, and the chat can switch providers at any time.
+Choose a model that supports tools. Every entry needs `id`, `kind`, `name` and `model`. IDs must be unique and use only letters, digits, hyphens and underscores. URLs must use HTTP or HTTPS, with no embedded credentials, query or fragment. An endpoint that uses an API key must use HTTPS, except on loopback. Use the final API URL because provider requests do not follow redirects.
 
-Provider names, models and URLs are kept in local storage. API keys are kept with the device's sync credentials (the `secrets` store, ids `ai:<provider id>`): never synced and never in backups. Moving all of them to the system keychain is planned (`packages/native/README.md`, "Data").
+Open **Settings → Device Configuration → Choose Configuration File** and select the file. A configuration file enables the AI Helper, reveals its privacy and history settings, and makes **Ask AI** available on tasks. To update a provider or change the default, edit the file outside Taskies and select it again. To disable the helper, select a file containing `{"version":1,"providers":[]}`. This keeps the conversation and action history on your device. An invalid file leaves the previous configuration in place.
 
-In a browser, a provider must allow requests from the page (CORS). Anthropic does through the SDK's opt-in; a self-hosted server may need its allowed origins set (for Ollama, `OLLAMA_ORIGINS`). The desktop and phone apps send requests through the app, so CORS does not apply there.
+- **Web and installed PWA.** Select the file from your browser's file chooser. You can configure an offline Taskies installation without connecting a Taskies server. Providers must allow requests from the app's web origin (CORS). For Ollama, check `OLLAMA_ORIGINS`.
+- **Desktop.** Select the local file using the system chooser. The app sends requests directly to the provider, so browser CORS does not apply.
+- **Android.** Place the file somewhere the system Files chooser can read and select it in Taskies. For a provider on another machine, set an endpoint reachable from the phone. `localhost` refers to the phone itself.
+
+### Credentials and upgrades
+
+Taskies reads the selected file locally and stores the configuration and keys in its device-only secrets store. The file and keys are excluded from Taskies sync and backups. Keep the original file private and keep your own secure copy if you need to set up another device. Import does not contact the provider. Authentication and connection errors appear when you send a message.
+
+If you used the older provider settings, your saved keys stay in the device store, but they do not enable the helper by themselves. To reuse a key, put `"useSavedKey": true` in the corresponding file entry instead of `apiKey`. Use the same provider name, kind and base URL as before. Taskies refuses reuse if it cannot match one key or if the endpoint changes. You can also reuse a key from the current installed file by keeping the same ID, kind and endpoint. The configuration file never exports existing keys. To retire a legacy key, revoke it at the provider.
 
 ## How It Works
 
@@ -29,7 +60,7 @@ In a browser, a provider must allow requests from the page (CORS). Anthropic doe
 
 ## Entry Points
 
-The sidebar's "AI helper" opens the chat (`/assistant`). The task panel's "Ask AI" opens it with the task named in the message box.
+The AI Helper button opens the chat (`/assistant`). The task panel's "Ask AI" opens it with the task named in the message box.
 
 ## Not Yet
 

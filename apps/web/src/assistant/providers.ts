@@ -1,159 +1,221 @@
-// The providers the person added, on this device only. Names, models and URLs are kept in local
-// storage; API keys go to the device's secrets with the sync credentials (`ai:<provider id>`),
-// so they are never synced and never in backups.
-
-import { ANTHROPIC_MODEL, AnthropicProvider } from "@web/assistant/anthropic";
+// A validated file is installed in the existing device-only store, never in sync or backups.
+import { AnthropicProvider } from "@web/assistant/anthropic";
 import { OPENAI_URL, OpenAiProvider } from "@web/assistant/openai";
 import { type Provider, type ProviderConfig, ProviderError } from "@web/assistant/types";
 import type { Store } from "@web/store/types";
+import { z } from "zod";
 
-const KEY = "taskies.assistant.providers";
+const CONFIG = "ai:config:v1";
+const LEGACY = "taskies.assistant.providers";
+const DEFAULT_ENDPOINT = { anthropic: "https://api.anthropic.com", openai: OPENAI_URL };
+export const CONFIG_FILE_LIMIT = 64 * 1024;
 
-/** What the provider form starts with for each kind. */
-export const DEFAULTS: Record<
-  ProviderConfig["kind"],
-  { name: string; model: string; baseUrl?: string }
-> = {
-  anthropic: { name: "Claude", model: ANTHROPIC_MODEL },
-  openai: { name: "OpenAI", model: "gpt-5", baseUrl: OPENAI_URL },
-  compatible: { name: "Ollama", model: "llama3.3", baseUrl: "http://localhost:11434/v1" },
-};
+const providerSchema = z.strictObject({
+  id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
+  kind: z.enum(["anthropic", "openai", "compatible"]),
+  name: z.string().trim().min(1).max(120),
+  model: z.string().trim().min(1).max(160),
+  baseUrl: z.string().trim().min(1).max(2048).optional(),
+  apiKey: z.string().trim().min(1).max(8192).optional(),
+  useSavedKey: z.literal(true).optional(),
+});
 
-/** The saved providers and which one is the default. */
-export type Saved = { providers: ProviderConfig[]; selected?: string };
+const fileSchema = z.strictObject({
+  version: z.literal(1),
+  providers: z.array(providerSchema).max(20),
+  defaultProvider: z.string().optional(),
+});
 
-function secretId(provider: string): string {
-  return `ai:${provider}`;
+// Previous versions wrote this metadata separately from the keys. Strip any unknown fields.
+const legacySchema = z.object({
+  providers: z.array(z.object(providerSchema.omit({ apiKey: true, useSavedKey: true }).shape)),
+});
+
+type FileConfig = z.infer<typeof fileSchema>;
+type FileProvider = FileConfig["providers"][number];
+
+function readJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ProviderError("Choose a valid JSON configuration file.");
+  }
+}
+
+function invalidFile(error: z.ZodError): ProviderError {
+  const path = error.issues[0]?.path ?? [];
+  // Schema paths, never submitted values, are safe to quote. Unknown keys get a generic error.
+  if (path[0] === "providers" && typeof path[1] === "number") {
+    const field = path[2];
+    const prefix = `Provider ${path[1] + 1}`;
+    if (typeof field === "string" && Object.hasOwn(providerSchema.shape, field)) {
+      return new ProviderError(`${prefix}: check the ${field} field.`);
+    }
+    return new ProviderError(`${prefix}: check the provider fields in the configuration file.`);
+  }
+  return new ProviderError("Use a configuration file with version 1 and a providers list.");
+}
+
+function parse(text: string): FileConfig {
+  const result = fileSchema.safeParse(readJson(text));
+  if (!result.success) throw invalidFile(result.error);
+  const ids = new Set(result.data.providers.map((provider) => provider.id));
+  if (ids.size !== result.data.providers.length) {
+    throw new ProviderError("Give each provider a different id.");
+  }
+  const selected = result.data.defaultProvider;
+  if (selected !== undefined && !ids.has(selected)) {
+    throw new ProviderError("Set defaultProvider to the id of a provider in the file.");
+  }
+  if (selected === undefined && ids.size > 1) {
+    throw new ProviderError("Set defaultProvider when the file lists more than one provider.");
+  }
+  return result.data;
+}
+
+function endpoint(config: ProviderConfig): URL {
+  const custom = config.baseUrl;
+  const value =
+    custom ?? (config.kind === "compatible" ? undefined : DEFAULT_ENDPOINT[config.kind]);
+  if (!value) throw new ProviderError("Set baseUrl for each compatible provider.");
+  try {
+    const url = new URL(value);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) {
+      throw new Error();
+    }
+    return url;
+  } catch {
+    throw new ProviderError(
+      "Use an HTTP or HTTPS baseUrl without credentials, a query, or a fragment."
+    );
+  }
+}
+
+function sameEndpoint(left: ProviderConfig, right: ProviderConfig): boolean {
+  try {
+    return (
+      left.kind === right.kind &&
+      endpoint(left).href.replace(/\/+$/, "") === endpoint(right).href.replace(/\/+$/, "")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function validate(provider: FileProvider): FileProvider {
+  const url = endpoint(provider);
+  if (provider.kind !== "compatible" && !provider.apiKey) {
+    throw new ProviderError("Supply an API key for each Anthropic or OpenAI provider.");
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (provider.apiKey && url.protocol !== "https:" && !loopback) {
+    throw new ProviderError("Use HTTPS for a provider with an API key, except on loopback.");
+  }
+  // Store the resolved endpoint, so a future change to defaults cannot redirect an installed key.
+  return { ...provider, baseUrl: url.href.replace(/\/+$/, "") };
 }
 
 export class Providers {
   private readonly listeners = new Set<() => void>();
+  private config: FileConfig = { version: 1, providers: [] };
+  private problem: string | undefined;
 
   constructor(
     private readonly store: Pick<Store, "loadDevice" | "write">,
-    private readonly storage: Pick<Storage, "getItem" | "setItem"> = localStorage
+    private readonly legacy: Pick<Storage, "getItem"> | undefined = globalThis.localStorage
   ) {}
 
-  list(): Saved {
+  async load(): Promise<void> {
     try {
-      const saved = JSON.parse(this.storage.getItem(KEY) ?? "null") as Saved | null;
-      return saved && Array.isArray(saved.providers) ? saved : { providers: [] };
+      const stored = (await this.store.loadDevice()).secrets.find((row) => row.id === CONFIG);
+      if (!stored) return;
+      const config = parse(stored.secret);
+      this.config = { ...config, providers: config.providers.map(validate) };
     } catch {
-      return { providers: [] };
+      this.problem =
+        "The saved configuration could not be loaded. Import a valid configuration file.";
     }
   }
 
-  /** Whether a provider is set up: without one the app shows no AI helper. */
-  ready(): boolean {
-    return this.list().providers.length > 0;
+  error(): string | undefined {
+    return this.problem;
   }
 
-  /** Calls `listener` after each change to the providers. */
+  ready(): boolean {
+    return this.config.providers.length > 0;
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return () => this.listeners.delete(listener);
   }
 
-  /** The default provider, or the first one. */
   selected(): ProviderConfig | undefined {
-    const { providers, selected } = this.list();
-    return providers.find((item) => item.id === selected) ?? providers[0];
+    const provider = this.active();
+    if (!provider) return undefined;
+    const { id, kind, name, model, baseUrl } = provider;
+    return { id, kind, name, model, baseUrl };
   }
 
-  select(id: string): void {
-    this.save({ ...this.list(), selected: id });
+  open(): Provider {
+    const provider = this.active();
+    if (!provider) throw new ProviderError("Import a provider configuration file first.");
+    const { apiKey = "", kind, model, baseUrl, name } = provider;
+    if (kind === "anthropic") return new AnthropicProvider(apiKey, model, baseUrl);
+    return new OpenAiProvider(apiKey, model, baseUrl ?? OPENAI_URL, name);
   }
 
-  /** Adds or replaces a provider; a `key` of `undefined` keeps the stored one. */
-  async put(config: ProviderConfig, key?: string): Promise<void> {
-    check(config);
-    if (key !== undefined) {
-      await this.store.write(
-        {},
-        key
-          ? { secrets: { put: [{ id: secretId(config.id), secret: key }] } }
-          : { secrets: { delete: [secretId(config.id)] } }
-      );
-    }
-    const saved = this.list();
-    const providers = saved.providers.filter((item) => item.id !== config.id);
-    providers.push(config);
-    this.save({ providers, selected: saved.selected ?? config.id });
-  }
-
-  async remove(id: string): Promise<void> {
-    await this.store.write({}, { secrets: { delete: [secretId(id)] } });
-    const saved = this.list();
-    this.save({
-      providers: saved.providers.filter((item) => item.id !== id),
-      selected: saved.selected === id ? undefined : saved.selected,
-    });
-  }
-
-  async hasKey(id: string): Promise<boolean> {
-    return (await this.key(id)) !== undefined;
-  }
-
-  /** A client for the provider, with its key. */
-  async open(config: ProviderConfig): Promise<Provider> {
-    const key = (await this.key(config.id)) ?? "";
-    return connect(config, key);
-  }
-
-  private async key(id: string): Promise<string | undefined> {
-    const device = await this.store.loadDevice();
-    return device.secrets.find((item) => item.id === secretId(id))?.secret;
-  }
-
-  private save(saved: Saved): void {
-    this.storage.setItem(KEY, JSON.stringify(saved));
+  async importFile(contents: string): Promise<void> {
+    const file = parse(contents);
+    const providers = await Promise.all(
+      file.providers.map(async (provider) => {
+        const { useSavedKey, ...fields } = provider;
+        if (!useSavedKey) return validate(fields);
+        if (fields.apiKey)
+          throw new ProviderError("Supply either apiKey or useSavedKey for a provider.");
+        return validate({ ...fields, apiKey: await this.savedKey(fields) });
+      })
+    );
+    const config = { ...file, providers };
+    await this.store.write(
+      {},
+      { secrets: { put: [{ id: CONFIG, secret: JSON.stringify(config) }] } }
+    );
+    this.config = config;
+    this.problem = undefined;
     for (const listener of this.listeners) listener();
   }
-}
 
-/** Refuses a provider that cannot work: no model, or no URL for a self-hosted one. */
-export function check(config: ProviderConfig): void {
-  if (!config.model.trim()) throw new ProviderError("Enter a model.");
-  if (config.kind === "compatible" && !config.baseUrl?.trim()) {
-    throw new ProviderError("Enter the server's base URL, for example http://localhost:11434/v1.");
+  private active(): FileProvider | undefined {
+    const { providers, defaultProvider } = this.config;
+    return defaultProvider === undefined
+      ? providers[0]
+      : providers.find((item) => item.id === defaultProvider);
   }
-  if (config.baseUrl?.trim()) {
+
+  private async savedKey(provider: ProviderConfig): Promise<string> {
+    const current = this.config.providers.find((item) => item.id === provider.id);
+    if (current?.apiKey && sameEndpoint(current, provider)) return current.apiKey;
+
+    // A known name is only a lookup hint. Never send the stored key to a different endpoint.
+    const keyError =
+      "No unambiguous saved key matches that provider name and endpoint. Supply apiKey in the file.";
+    let candidates: ProviderConfig[] = [];
     try {
-      const url = new URL(config.baseUrl);
-      if (!/^https?:$/.test(url.protocol)) throw new Error("protocol");
+      const result = legacySchema.safeParse(readJson(this.legacy?.getItem(LEGACY) ?? "null"));
+      if (result.success) candidates = result.data.providers;
     } catch {
-      throw new ProviderError("The base URL must start with http:// or https://.");
+      throw new ProviderError(keyError);
     }
-  }
-}
-
-/** A client for a provider and key. */
-export function connect(config: ProviderConfig, key: string): Provider {
-  if (config.kind === "anthropic") {
-    if (!key) throw new ProviderError("Enter your Anthropic API key.");
-    return new AnthropicProvider(key, config.model, config.baseUrl);
-  }
-  if (config.kind === "openai" && !key) throw new ProviderError("Enter your OpenAI API key.");
-  return new OpenAiProvider(
-    key,
-    config.model,
-    config.baseUrl?.trim() || OPENAI_URL,
-    config.name || DEFAULTS[config.kind].name
-  );
-}
-
-/** Sends a one-line request, so the settings can say whether key, URL and model work. */
-export async function testConnection(provider: Provider): Promise<void> {
-  const reply = await provider.reply({
-    system: "Reply with the single word: ok",
-    turns: [{ role: "user", text: "ping" }],
-    tools: [],
-  });
-  if (reply.stop !== "done" || !reply.text.trim()) {
-    throw new ProviderError(
-      "The server did not return a complete text reply. Check the URL and model."
+    const matches = candidates.filter(
+      (item) => item.name === provider.name && sameEndpoint(item, provider)
     );
+    const keys = (await this.store.loadDevice()).secrets;
+    const match =
+      matches.length === 1
+        ? keys.find((row) => row.id === `ai:${matches[0].id}`)?.secret
+        : undefined;
+    if (match) return match;
+    throw new ProviderError(keyError);
   }
 }

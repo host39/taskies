@@ -22,4 +22,15 @@ describe("routeFetch", () => {
     await route("data:text/plain,hi");
     expect(calls).toEqual(["app", "app", "app", "own", "own"]);
   });
+
+  test("blocks redirects for requests that require a fixed endpoint", async () => {
+    const plugin: typeof fetch = async (_input, init) => {
+      expect(init).toMatchObject({ maxRedirections: 0 });
+      return new Response(null, { status: 302 });
+    };
+    const native = routeFetch(own, plugin, "tauri://localhost");
+    await expect(
+      native(new Request("https://provider.example/v1", { redirect: "error" }))
+    ).rejects.toThrow("The request was redirected.");
+  });
 });

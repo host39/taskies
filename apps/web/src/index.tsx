@@ -132,8 +132,10 @@ async function start(root: HTMLElement): Promise<void> {
       .catch((error: unknown) => log("warn", "web.widgets.start.failed", { error: String(error) }));
   }
 
-  // The AI helper (#14): providers and their keys stay on this device.
-  const assistant: AssistantValue = { providers: new Providers(store) };
+  // The file and keys stay in the device-only store.
+  const providers = new Providers(store);
+  await providers.load();
+  const assistant: AssistantValue = { providers };
 
   // Scheduled app backups (#54, #87): made while the app runs, kept in a folder the person picks
   // on the desktop and in Chromium browsers, else in the web view's own storage.

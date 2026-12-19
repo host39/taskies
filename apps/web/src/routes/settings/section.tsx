@@ -1,3 +1,4 @@
+import { useHelperReady } from "@web/assistant/hooks";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { isSection, SECTIONS } from "@web/components/Settings/sections";
 import path, { settingsPath } from "@web/routes/path";
@@ -9,8 +10,9 @@ export default function SettingsSectionPage() {
   const { section } = useParams();
   const { search } = useLocation();
   const navigate = useNavigate();
+  const helper = useHelperReady();
 
-  if (!isSection(section)) {
+  if (!isSection(section) || (section === "assistant" && !helper)) {
     return <Navigate to={path.settings} replace />;
   }
   const { title, Content } = SECTIONS[section];

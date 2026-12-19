@@ -147,24 +147,17 @@ function finishReply(state: Streamed): Reply {
   return { text, calls: result === "tools" ? calls : [], stop: result };
 }
 
-async function failure(response: Response, name: string): Promise<ProviderError> {
-  let detail = "";
-  try {
-    const body = (await response.json()) as { error?: { message?: string } | string };
-    detail = typeof body.error === "string" ? body.error : (body.error?.message ?? "");
-  } catch {
-    // Not JSON: the status says enough.
-  }
+function failure(response: Response, name: string): ProviderError {
   if (response.status === 401 || response.status === 403) {
     return new ProviderError(`${name} did not accept the API key.`);
   }
   if (response.status === 404) {
-    return new ProviderError(`${name} does not know this model or URL. ${detail}`.trim());
+    return new ProviderError(`${name} does not know this model or URL.`);
   }
   if (response.status === 429) {
     return new ProviderError(`${name} is rate limiting this key. Try again in a moment.`);
   }
-  return new ProviderError(`${name} answered with ${response.status}. ${detail}`.trim());
+  return new ProviderError(`${name} answered with ${response.status}.`);
 }
 
 export class OpenAiProvider implements Provider {
@@ -197,6 +190,7 @@ export class OpenAiProvider implements Provider {
     try {
       response = await this.fetcher(url, {
         method: "POST",
+        redirect: "error",
         signal: request.signal,
         headers: {
           "content-type": "application/json",
@@ -207,10 +201,10 @@ export class OpenAiProvider implements Provider {
     } catch (error) {
       if ((error as { name?: string }).name === "AbortError") throw error;
       throw new ProviderError(
-        `Could not reach ${this.name}. Check the URL, and that it allows requests from this app.`
+        `Could not reach ${this.name}. Use its final URL and check that it allows requests from this app.`
       );
     }
-    if (!response.ok || !response.body) throw await failure(response, this.name);
+    if (!response.ok || !response.body) throw failure(response, this.name);
 
     const state: Streamed = { text: "", reason: null, finished: false, pending: [] };
     await readEvents(response.body, (data) => absorb(state, data, request.onText));

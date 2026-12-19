@@ -5,7 +5,6 @@ import { ProviderError } from "@web/assistant/types";
 import { toItems } from "@web/components/Assistant/items";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { log } from "@web/logging";
-import { settingsPath } from "@web/routes/path";
 import { useWorkspace } from "@web/workspace/hooks";
 import {
   type FormEvent,
@@ -17,7 +16,7 @@ import {
   useState,
 } from "react";
 import { LuSend, LuSparkles, LuSquare, LuWrench } from "react-icons/lu";
-import { Link, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 
 /** A change waiting in the confirm dialog, with the answer the helper waits for. */
 type Pending = { proposal: Proposal; resolve: (apply: boolean) => void };
@@ -40,7 +39,6 @@ export function Chat() {
   const location = useLocation();
   const [assistant, setAssistant] = useState<Assistant | null>(null);
   const [chat, setChat] = useState<Conversation>(EMPTY);
-  const [chosen, setChosen] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState("");
   const [busy, setBusy] = useState(false);
@@ -51,8 +49,7 @@ export function Chat() {
   const field = useRef<HTMLTextAreaElement>(null);
   const id = useId();
   const providers = value?.providers;
-  const saved = providers?.list().providers ?? [];
-  const provider = saved.find((item) => item.id === chosen) ?? providers?.selected();
+  const provider = providers?.selected();
   const items = useMemo(() => toItems(chat.turns), [chat.turns]);
 
   useEffect(() => {
@@ -88,7 +85,7 @@ export function Chat() {
     if (element) element.scrollTop = element.scrollHeight;
   }, [items, streaming, notice]);
 
-  if (!providers || !provider) return <NoProvider />;
+  if (!providers || !provider) return null;
 
   const confirm = (proposal: Proposal) =>
     new Promise<boolean>((resolve) => setPending({ proposal, resolve }));
@@ -109,7 +106,7 @@ export function Chat() {
     setStreaming("");
     setBusy(true);
     try {
-      const client = await providers.open(provider);
+      const client = providers.open();
       await assistant.send(client, text, {
         confirm,
         signal: controller.signal,
@@ -150,22 +147,7 @@ export function Chat() {
       <header className="flex flex-wrap items-center justify-between gap-2 pt-6 pb-3 md:pt-8">
         <h1 className="text-2xl font-bold tracking-tight text-fg">AI helper</h1>
         <div className="flex items-center gap-1">
-          <label htmlFor={`${id}-provider`} className="sr-only">
-            Provider
-          </label>
-          <select
-            id={`${id}-provider`}
-            className="chip max-w-44"
-            value={provider.id}
-            disabled={busy}
-            onChange={(event) => setChosen(event.target.value)}
-          >
-            {saved.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+          <span className="max-w-44 truncate px-2 text-xs text-muted">{provider.name}</span>
           <button
             type="button"
             className="header-button"
@@ -299,7 +281,7 @@ export function Chat() {
 /** Why a message failed: stopped by the person, the provider's message, or anything else. */
 function failure(error: unknown, aborted: boolean): Notice {
   if (aborted) return { text: "Stopped.", failed: false };
-  log("warn", "web.assistant.send.failed", { error: String(error) });
+  log("warn", "web.assistant.send.failed");
   if (error instanceof ProviderError) return { text: error.message, failed: true };
   const text = error instanceof Error ? error.message : String(error);
   return { text: `The helper failed: ${text}`, failed: true };
@@ -316,23 +298,6 @@ export function ProposalText({ proposal }: { proposal: Proposal }) {
       </p>
       {proposal.destructive && <p className="font-semibold text-overdue">This deletes data.</p>}
       <p>You can undo this.</p>
-    </div>
-  );
-}
-
-/** The chat without a provider: what the helper is, and where to add one. */
-function NoProvider() {
-  return (
-    <div className="flex h-full flex-col">
-      <h1 className="pt-6 pb-3 text-2xl font-bold tracking-tight text-fg md:pt-8">AI helper</h1>
-      <div className="settings-card mt-4 text-sm max-md:text-base">
-        <LuSparkles aria-hidden size={22} className="mb-2 text-accent" />
-        <p className="font-semibold">Set up an AI provider first</p>
-        <p className="mt-1 text-muted">Add a provider with your own API key in Settings.</p>
-        <Link to={settingsPath("assistant")} className="primary-button mt-3">
-          Open Settings
-        </Link>
-      </div>
     </div>
   );
 }

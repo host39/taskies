@@ -1,6 +1,5 @@
 import { describe, expect, test } from "@rstest/core";
 import { OpenAiProvider, toMessages } from "@web/assistant/openai";
-import { testConnection } from "@web/assistant/providers";
 import { ProviderError } from "@web/assistant/types";
 
 function sse(chunks: unknown[]): Response {
@@ -17,6 +16,7 @@ describe("OpenAI-compatible provider", () => {
       "http://local/v1/",
       "Local",
       async (input, init) => {
+        expect(init?.redirect).toBe("error");
         sent = {
           url: String(input),
           body: JSON.parse(String(init?.body)),
@@ -86,7 +86,21 @@ describe("OpenAI-compatible provider", () => {
     );
     const failure = provider.reply({ system: "s", turns: [], tools: [] });
     await expect(failure).rejects.toBeInstanceOf(ProviderError);
-    await expect(failure).rejects.toThrow("model not found");
+    await expect(failure).rejects.toThrow("does not know this model or URL");
+  });
+
+  test("does not reflect the provider's error body in chat", async () => {
+    const provider = new OpenAiProvider(
+      "fixture-key",
+      "m",
+      "https://provider.example/v1",
+      "Provider",
+      async () =>
+        Response.json({ error: { message: "unexpected header fixture-key" } }, { status: 500 })
+    );
+    await expect(provider.reply({ system: "s", turns: [], tools: [] })).rejects.toThrow(
+      /^Provider answered with 500\.$/
+    );
   });
 
   test("tool results become tool messages after the call", () => {
@@ -103,7 +117,7 @@ describe("OpenAI-compatible provider", () => {
     ]);
   });
 
-  test("rejects an HTML page during the connection check", async () => {
+  test("does not interpret a non-stream response as a model reply", async () => {
     const provider = new OpenAiProvider(
       "",
       "m",
@@ -114,7 +128,11 @@ describe("OpenAI-compatible provider", () => {
           headers: { "content-type": "text/html" },
         })
     );
-    await expect(testConnection(provider)).rejects.toThrow("did not return a complete text reply");
+    await expect(provider.reply({ system: "s", turns: [], tools: [] })).resolves.toEqual({
+      text: "",
+      calls: [],
+      stop: "truncated",
+    });
   });
 
   test("discards tool calls from a stream that closes before completion", async () => {
