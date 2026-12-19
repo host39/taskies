@@ -155,7 +155,7 @@ class Device {
     return this.tasks.find((task) => task.id === id);
   }
 
-  async sync(): Promise<RunOutput> {
+  async sync(warnings: string[] = []): Promise<RunOutput> {
     const account: Account = {
       id: ACCOUNT,
       kind: "caldav",
@@ -206,7 +206,7 @@ class Device {
     }
     this.warnings = output.warnings;
     this.last = output;
-    expect(output.warnings).toEqual([]);
+    expect(output.warnings).toEqual(warnings);
     return output;
   }
 
@@ -293,6 +293,53 @@ function newTask(project: string, id: string, title: string, extra: Partial<Task
     } satisfies CaldavState;
     await second.sync();
     expect(second.find("push-1")).toMatchObject({ title: "Buy stamps", notes: "Books of ten" });
+  });
+
+  test("keeps an unacknowledged upload queued and recovers both tasks without duplicates", async () => {
+    let failNext = true;
+    const fetcher: Fetch = async (input, init) => {
+      const response = await real(input, init);
+      if (failNext && init?.method === "PUT" && response.ok) {
+        failNext = false;
+        // The remote server accepted it but the client never received the acknowledgement.
+        return new Response(null, { status: 503 });
+      }
+      return response;
+    };
+    const here = place("retry");
+    const first = await here.open(here.device(fetcher));
+    first.save(
+      newTask(here.project.id, "retry-1", "Review plans", { notes: "Keep notes after a retry" })
+    );
+    first.save(
+      newTask(here.project.id, "retry-2", "Arrange a handoff", {
+        due: { date: "2026-12-20", time: "15:30:00" },
+        priority: 1,
+      })
+    );
+
+    await first.sync(["A task could not be uploaded (503)."]);
+    expect(first.outbox.size).toBe(1);
+    await first.sync();
+    expect(first.outbox.size).toBe(0);
+
+    const second = here.device();
+    const fresh = readState(first.state);
+    second.state = {
+      home: fresh.home,
+      calendars: [{ ...fresh.calendars[0], state: { href: here.href, items: {} } }],
+    } satisfies CaldavState;
+    await second.sync();
+    expect(second.tasks.map(({ id }) => id).sort()).toEqual(["retry-1", "retry-2"]);
+    expect(second.find("retry-1")).toMatchObject({
+      title: "Review plans",
+      notes: "Keep notes after a retry",
+    });
+    expect(second.find("retry-2")).toMatchObject({
+      title: "Arrange a handoff",
+      due: { date: "2026-12-20", time: "15:30:00" },
+      priority: 1,
+    });
   });
 
   test("renaming and recolouring a project changes its calendar", async () => {

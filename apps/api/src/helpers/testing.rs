@@ -62,6 +62,7 @@ pub fn config() -> AppConfig {
             ..BackupConfig::default()
         },
         android: AndroidConfig::default(),
+        assistant: None,
     }
 }
 

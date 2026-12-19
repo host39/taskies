@@ -21,6 +21,7 @@ pub struct AppConfig {
     pub attachments: AttachmentConfig,
     pub backups: BackupConfig,
     pub android: AndroidConfig,
+    pub assistant: Option<super::AssistantConfig>,
 }
 
 /// The Android app this server vouches for (`docs/env.md`, "Android App"): Credential Manager
@@ -155,6 +156,7 @@ impl AppConfig {
         dev_mail(&mut parser, environment);
         let backups = backups(&mut parser);
         let android = android(&mut parser);
+        let assistant = super::assistant::parse(&mut parser);
 
         if port == 0 {
             parser.reject("PORT");
@@ -190,6 +192,7 @@ impl AppConfig {
             },
             backups,
             android,
+            assistant,
         })
     }
 }

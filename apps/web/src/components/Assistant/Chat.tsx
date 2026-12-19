@@ -1,5 +1,5 @@
 import type { Assistant, Chat as Conversation } from "@web/assistant/assistant";
-import { openAssistant, useAssistant } from "@web/assistant/hooks";
+import { openAssistant, useAssistant, useProvider } from "@web/assistant/hooks";
 import type { Proposal } from "@web/assistant/tools";
 import { ProviderError } from "@web/assistant/types";
 import { toItems } from "@web/components/Assistant/items";
@@ -49,7 +49,7 @@ export function Chat() {
   const field = useRef<HTMLTextAreaElement>(null);
   const id = useId();
   const providers = value?.providers;
-  const provider = providers?.selected();
+  const provider = useProvider();
   const items = useMemo(() => toItems(chat.turns), [chat.turns]);
 
   useEffect(() => {
@@ -258,11 +258,9 @@ export function Chat() {
             </button>
           )}
         </div>
-        {provider.kind !== "compatible" && (
-          <p className="mt-2 text-xs text-faint">
-            {`What you ask and the tasks it needs are sent to ${provider.name}.`}
-          </p>
-        )}
+        <p className="mt-2 text-xs text-muted">
+          {`Your messages and relevant task data are sent to ${provider.name}.`}
+        </p>
       </form>
 
       <ConfirmDialog

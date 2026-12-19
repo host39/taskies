@@ -93,7 +93,7 @@ describe("task panel", () => {
         </WorkspaceContext.Provider>
       );
     const hint = "Needs a due date";
-    expect(show(none.id)).toContain(">Reminders</h3>");
+    expect(show(none.id)).toContain(">No reminders<");
     expect(show(none.id)).not.toContain(hint);
     expect(show(loose.id)).toContain(hint);
     expect(show(dated.id)).not.toContain(hint);

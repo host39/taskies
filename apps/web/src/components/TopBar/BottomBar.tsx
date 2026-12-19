@@ -42,7 +42,7 @@ export function BottomBar({ sidebarOpen, onToggleSidebar, onQuickAdd }: BottomBa
         <SyncIndicator quiet />
       </div>
       {onQuickAdd && (
-        <button type="button" className="fab" aria-label="Add task" onClick={onQuickAdd}>
+        <button type="button" className="fab" aria-label="Quick Add" onClick={onQuickAdd}>
           <LuPlus aria-hidden size={28} />
         </button>
       )}

@@ -55,6 +55,21 @@ function signIn(initial: Setup, keys = false): string {
 }
 
 describe("sign-in screen", () => {
+  test("shows a connection status before rendering any sign-in controls", () => {
+    const html = render(
+      <TaskiesSignIn
+        url={SERVER}
+        intent={{ kind: "add", name: "" }}
+        onToken={async () => undefined}
+        onCancel={() => undefined}
+      />
+    );
+    expect(html).toContain('role="status"');
+    expect(html).toContain("Checking sign-in options");
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("<input");
+  });
+
   test("offers every method the server reports", () => {
     const html = signIn(ALL);
     expect(html).toContain("Sign in with Authelia");

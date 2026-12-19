@@ -95,11 +95,13 @@ export class AnthropicProvider implements Provider {
   constructor(
     key: string,
     private readonly model: string,
-    baseUrl?: string
+    baseUrl?: string,
+    fetcher?: typeof fetch
   ) {
     this.client = new Anthropic({
       apiKey: key,
       baseURL: baseUrl || undefined,
+      fetch: fetcher,
       dangerouslyAllowBrowser: true,
       fetchOptions: { redirect: "error" },
       logLevel: "off",

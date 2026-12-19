@@ -75,8 +75,7 @@ export function readDraft(
 }
 
 /**
- * Saves a read draft as a task, then each subtask under it (a new task has no id to hang them
- * on before). Resolves to the new task.
+ * Saves a read draft and its subtasks together. Resolves to the new parent task.
  */
 export async function saveDraft(
   workspace: Workspace,
@@ -84,14 +83,10 @@ export async function saveDraft(
   subtasks: string[] = []
 ): Promise<Task> {
   const { typed, title, context, parsed } = reading;
-  const task = await workspace.addTask(
+  return workspace.addTask(
     { ...typed, title },
-    { context, parsed: parsed.fields, newLabels: parsed.newLabels }
+    { context, parsed: parsed.fields, newLabels: parsed.newLabels, subtasks }
   );
-  for (const subtask of subtasks) {
-    await workspace.addTask({ title: subtask, parentId: task.id });
-  }
-  return task;
 }
 
 /** A draft in React state, read on every change. */

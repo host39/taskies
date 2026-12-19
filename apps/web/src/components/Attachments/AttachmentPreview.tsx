@@ -5,6 +5,7 @@ import { attachmentAction, type Preview } from "@web/components/Attachments/prev
 import { download } from "@web/components/Backup/backup";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { message } from "@web/components/Shell/ui";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isAndroid, isNative } from "@web/native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LuX } from "react-icons/lu";
@@ -105,19 +106,15 @@ export function AttachmentPreview({
         </button>
       </header>
       {error ? (
-        <p role="alert" className="p-4 text-sm text-overdue">
+        <StatusNotice tone="error" title="Couldn’t open this file" className="m-4">
           {error}
-        </p>
+        </StatusNotice>
       ) : opening ? (
-        <p role="status" className="p-4 text-sm text-muted">
-          Opening File…
-        </p>
+        <StatusNotice tone="loading" title="Opening File…" className="m-4" />
       ) : content ? (
         <PreviewContent content={content} name={file.name} onError={failed} />
       ) : (
-        <p role="status" className="p-4 text-sm text-muted">
-          Loading File…
-        </p>
+        <StatusNotice tone="loading" title="Loading File…" className="m-4" />
       )}
     </Dialog>
   );
@@ -191,8 +188,6 @@ function LazyPdf({ bytes, onError }: { bytes: ArrayBuffer; onError: () => void }
   return Viewer ? (
     <Viewer bytes={bytes} onError={onError} />
   ) : (
-    <p className="p-4 text-sm text-muted" role="status">
-      Loading PDF…
-    </p>
+    <StatusNotice tone="loading" title="Loading PDF…" className="m-4" />
   );
 }

@@ -1,4 +1,5 @@
 import { NewPassword, RESET_NOTE } from "@web/components/Accounts/PasswordRecovery";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { AuthPanel } from "@web/routes/auth/callback";
 import { settingsPath } from "@web/routes/path";
 import { AuthError } from "@web/sync/auth";
@@ -88,7 +89,7 @@ export function RecoverView({
 }) {
   return (
     <AuthPanel title="Recover Password">
-      {state.step === "loading" && <p className="text-sm">Reading the link...</p>}
+      {state.step === "loading" && <StatusNotice tone="loading">Reading the link...</StatusNotice>}
       {(state.step === "ready" || state.step === "busy") && (
         <>
           <p className="text-sm">
@@ -116,9 +117,7 @@ export function RecoverView({
       )}
       {state.step === "failed" && (
         <>
-          <p role="alert" className="text-sm text-overdue">
-            {state.message}
-          </p>
+          <StatusNotice tone="error">{state.message}</StatusNotice>
           <Link to={settingsPath("accounts")} className="secondary-button inline-block">
             Go to settings
           </Link>

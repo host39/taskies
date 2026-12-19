@@ -271,7 +271,7 @@ describe("pages", () => {
   test("Settings lists its sections as rows that open them", () => {
     const html = render("/settings");
     expect(html).toContain("Taskies | Settings");
-    for (const section of ["general", "accounts", "defaults", "backup", "device-config", "about"]) {
+    for (const section of ["general", "accounts", "defaults", "backup", "about"]) {
       expect(html).toContain(`href="/settings/${section}"`);
     }
     for (const gone of ["look", "reminders", "time", "assistant"]) {

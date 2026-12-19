@@ -116,6 +116,8 @@ export type AddOptions = {
   parsed?: Typed;
   /** Labels named in the title that do not exist yet: created in the same undo step. */
   newLabels?: string[];
+  /** Draft subtasks created in the same write as their parent. */
+  subtasks?: string[];
 };
 
 /** Fields a caller may leave out when adding a project. */
@@ -242,6 +244,17 @@ export class Workspace {
   async addTask(input: TaskInput, options: AddOptions = {}): Promise<Task> {
     const parent = input.parentId ? this.require(input.parentId) : undefined;
     const now = this.now();
+    const { task, labels } = this.prepareTask(input, options, now, parent);
+    const children = (options.subtasks ?? []).map(
+      (title, order) => this.prepareTask({ title, order, parentId: task.id }, {}, now, task).task
+    );
+    const change: Change = { tasks: { put: [task, ...children] } };
+    if (labels.length) change.labels = { put: labels };
+    await this.commit("Task added", change);
+    return task;
+  }
+
+  private prepareTask(input: TaskInput, options: AddOptions, now: number, parent?: Task) {
     const { order, sectionId: typedSection, parentId, ...rest } = input;
     const created = this.newLabels(options.newLabels ?? [], now);
     const typed: Typed = {
@@ -281,10 +294,7 @@ export class Workspace {
       this.id(),
       now
     );
-    const change: Change = { tasks: { put: [task] } };
-    if (created.labels.length) change.labels = { put: created.labels };
-    await this.commit("Task added", change);
-    return task;
+    return { task, labels: created.labels };
   }
 
   /** Labels for `names`: existing ones by name (any case), new ones created but not stored. */

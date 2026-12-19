@@ -7,7 +7,10 @@ import { AppBackupsContext } from "@web/backups/hooks";
 import { deviceShelf } from "@web/backups/shelf";
 import { CAPTURE_WINDOW, listenCaptures } from "@web/capture/desktop";
 import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
+import { CenteredPage } from "@web/components/Layout/CenteredPage";
 import type { Notices } from "@web/components/Shell/Shell";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
+import { DefaultLoading } from "@web/components/Suspense/DefaultLoading";
 import { log } from "@web/logging";
 import { isAndroid, isMobile, isNative, startNative } from "@web/native";
 import { BrowserNotifier } from "@web/reminders/browser";
@@ -65,7 +68,29 @@ async function persistence(memory: boolean): Promise<Persistence> {
   }
 }
 
-async function start(root: HTMLElement): Promise<void> {
+async function start(element: HTMLElement): Promise<void> {
+  const root = ReactDOM.createRoot(element);
+  root.render(<DefaultLoading />);
+  try {
+    await openApp(root);
+  } catch (error) {
+    log("error", "web.start.failed", { error: String(error) });
+    root.render(
+      <CenteredPage innerClassName="space-y-4">
+        <StatusNotice tone="error" title="Taskies couldn’t start" className="text-left">
+          {error instanceof UnsupportedStoreVersion
+            ? error.message
+            : "Reload the app to try again."}
+        </StatusNotice>
+        <button type="button" className="primary-button" onClick={() => location.reload()}>
+          Reload
+        </button>
+      </CenteredPage>
+    );
+  }
+}
+
+async function openApp(root: ReactDOM.Root): Promise<void> {
   // The task rules run in WebAssembly; load them once before the first render.
   await loadDomain();
   const { store, memory } = await openStore();
@@ -132,9 +157,9 @@ async function start(root: HTMLElement): Promise<void> {
       .catch((error: unknown) => log("warn", "web.widgets.start.failed", { error: String(error) }));
   }
 
-  // The file and keys stay in the device-only store.
-  const providers = new Providers(store);
-  await providers.load();
+  // Signed-in Taskies servers can offer their administrator-configured assistant.
+  const providers = new Providers();
+  providers.watch(sync);
   const assistant: AssistantValue = { providers };
 
   // Scheduled app backups (#54, #87): made while the app runs, kept in a folder the person picks
@@ -154,7 +179,7 @@ async function start(root: HTMLElement): Promise<void> {
   if (native && invoke && isAndroid()) await backups.connect(native.scheduleLink(invoke));
   backups.start();
 
-  ReactDOM.createRoot(root).render(
+  root.render(
     <React.StrictMode>
       <BrowserRouter>
         <ErrorBoundary>
@@ -193,9 +218,5 @@ const root = document.getElementById("root");
 if (root) {
   boot(root).catch((error: unknown) => {
     log("error", "web.start.failed", { error: String(error) });
-    root.textContent =
-      error instanceof UnsupportedStoreVersion
-        ? error.message
-        : "Taskies could not start. Reload the page to try again.";
   });
 }

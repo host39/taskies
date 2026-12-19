@@ -1,4 +1,5 @@
 import { Failure, Field } from "@web/components/Accounts/Field";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { AuthPanel } from "@web/routes/auth/callback";
 import { settingsPath } from "@web/routes/path";
 import {
@@ -142,7 +143,7 @@ export function SignupView({
 }) {
   return (
     <AuthPanel title="Account Request">
-      {state.step === "loading" && <p className="text-sm">Reading the link...</p>}
+      {state.step === "loading" && <StatusNotice tone="loading">Reading the link...</StatusNotice>}
       {(state.step === "choose" || state.step === "working") && (
         <Pick
           choices={choices}
@@ -161,11 +162,7 @@ export function SignupView({
         />
       )}
       {state.step === "done" && <Outcome decision={state.decision} />}
-      {state.step === "failed" && (
-        <p role="alert" className="text-sm text-overdue">
-          {state.message}
-        </p>
-      )}
+      {state.step === "failed" && <StatusNotice tone="error">{state.message}</StatusNotice>}
       {(state.step === "done" || state.step === "failed") && (
         <Link to={settingsPath("accounts")} className="secondary-button inline-block">
           Go to settings

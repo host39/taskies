@@ -191,7 +191,7 @@ describe("accounts", () => {
   test("each Taskies account has an encryption section", () => {
     const html = detail();
     expect(html).toContain("End-to-End Encryption");
-    expect(html).toContain(">Turn On<");
+    expect(html).toMatch(/>Off<.*role="switch"[^>]*aria-checked="false"/);
     expect(html).not.toContain("Change Passphrase");
   });
 

@@ -2,6 +2,7 @@ import { SignupRequest } from "@web/components/Accounts/SignupRequest";
 import { CenteredPage } from "@web/components/Layout/CenteredPage";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { Logo } from "@web/components/Logo/Logo";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { settingsPath } from "@web/routes/path";
 import { useSync } from "@web/sync/hooks";
 import { finishOidc, flowStore } from "@web/sync/oidc";
@@ -59,9 +60,7 @@ export function CallbackView({ progress }: { progress: Progress }) {
   return (
     <AuthPanel title="Signing In">
       {progress.step === "working" && (
-        <p role="status" className="text-sm">
-          Finishing sign-in...
-        </p>
+        <StatusNotice tone="loading">Finishing sign-in...</StatusNotice>
       )}
       {progress.step === "pending" && (
         <SignupRequest
@@ -71,11 +70,7 @@ export function CallbackView({ progress }: { progress: Progress }) {
           action={<SettingsLink />}
         />
       )}
-      {progress.step === "failed" && (
-        <p role="alert" className="text-sm text-overdue">
-          {progress.message}
-        </p>
-      )}
+      {progress.step === "failed" && <StatusNotice tone="error">{progress.message}</StatusNotice>}
       {progress.step === "failed" && <SettingsLink />}
     </AuthPanel>
   );

@@ -8,6 +8,7 @@ import {
 } from "@web/components/Backup/backup";
 import { PrefBlock, PrefGroup, PrefItem, PrefOption } from "@web/components/Settings/Pref";
 import { message } from "@web/components/Shell/ui";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { log } from "@web/logging";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { INBOX, pick } from "@web/workspace/workspace";
@@ -171,10 +172,9 @@ export function ImportBackup() {
 
         {stage === "working" && (
           <PrefBlock>
-            <div role="status" className="space-y-2">
-              <p className="text-sm text-muted">{step}...</p>
-              <progress className="w-full" aria-label={step} />
-            </div>
+            <StatusNotice tone="loading" title={`${step}…`}>
+              Keep this page open until the backup is ready.
+            </StatusNotice>
           </PrefBlock>
         )}
 
@@ -204,11 +204,7 @@ export function ImportBackup() {
         )}
       </PrefGroup>
 
-      {error && (
-        <p role="alert" className="px-4 text-sm text-overdue">
-          {error}
-        </p>
-      )}
+      {error && <StatusNotice tone="error">{error}</StatusNotice>}
 
       {stage === "preview" && opened && plan && (
         <ImportPreview

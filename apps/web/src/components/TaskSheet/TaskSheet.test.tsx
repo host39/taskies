@@ -61,6 +61,9 @@ describe("new task", () => {
         .map((item) => item.title)
         .sort()
     ).toEqual(["Check the fridge", "Find a bag"]);
+
+    await workspace.undo();
+    expect(workspace.getState().tasks).toHaveLength(0);
   });
 
   test("reads quick-add syntax in the name, and a picked field wins over it", async () => {
@@ -84,8 +87,8 @@ describe("new task", () => {
     const workspace = await Workspace.open(new MemoryStore());
     const before = workspace.getState().tasks.length;
     const html = render(workspace, <NewTaskSheet defaults={{}} onClose={() => undefined} />);
-    expect(html).toContain('aria-label="Save"');
-    expect(html).toContain('aria-label="Close"');
+    expect(html).toContain("Create Task");
+    expect(html).toContain('aria-label="Close new task"');
     expect(html).toContain('placeholder="Task name"');
     expect(html).toContain("No date");
     expect(html).toContain('placeholder="Description"');
@@ -145,6 +148,8 @@ describe("open task", () => {
     expect(html).toContain("Today 09:00");
     expect(html).toContain("The ones on the balcony");
     expect(html).toContain("Every week");
+    expect(html).toContain('data-repeating="true"');
+    expect(html).toContain("Complete this occurrence and schedule the next");
     expect(html).toContain("Fill the can");
     expect(html).toContain("Widgets");
     expect(html).toContain("errands");

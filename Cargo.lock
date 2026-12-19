@@ -4063,10 +4063,15 @@ dependencies = [
  "age",
  "async-trait",
  "axum",
+ "futures-util",
  "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
  "lambda_http",
  "rsauth",
  "rustls",
+ "serde",
  "serde_json",
  "taskies-backup",
  "taskies-contracts",
@@ -4084,6 +4089,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]

@@ -318,6 +318,7 @@ function Row({
           checked={done}
           ticking={ticking}
           priority={task.priority}
+          recurring={task.recurrence != null}
           blocked={completion.blocked}
           onToggle={toggle}
           className="mt-[3px] pointer-coarse:mt-px"

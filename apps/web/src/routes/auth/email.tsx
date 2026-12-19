@@ -1,5 +1,6 @@
 import { SecondStep } from "@web/components/Accounts/SecondStep";
 import { SignupRequest } from "@web/components/Accounts/SignupRequest";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { AuthPanel } from "@web/routes/auth/callback";
 import { settingsPath } from "@web/routes/path";
 import { emailVerify, isStep, type MfaStep, type SignIn } from "@web/sync/auth";
@@ -110,7 +111,7 @@ export function read(token: string | null, found: Waiting | null): LinkState {
 export function EmailLinkView({ state, onContinue }: { state: LinkState; onContinue: () => void }) {
   return (
     <AuthPanel title="Continue Signing In">
-      {state.step === "loading" && <p className="text-sm">Reading the link...</p>}
+      {state.step === "loading" && <StatusNotice tone="loading">Reading the link...</StatusNotice>}
       {(state.step === "ready" || state.step === "busy") && (
         <>
           <p className="text-sm">
@@ -140,9 +141,7 @@ export function EmailLinkView({ state, onContinue }: { state: LinkState; onConti
       )}
       {state.step === "failed" && (
         <>
-          <p role="alert" className="text-sm text-overdue">
-            {state.message}
-          </p>
+          <StatusNotice tone="error">{state.message}</StatusNotice>
           <Link to={settingsPath("accounts")} className="secondary-button inline-block">
             Go to settings
           </Link>

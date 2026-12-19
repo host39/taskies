@@ -67,7 +67,6 @@ function useSummaries(): Partial<Record<SectionId, string>> {
     accounts: count(accounts.length, "account", "Everything stays on this device"),
     defaults: custom ? count(custom, "custom value", "") : "App defaults",
     assistant: "Project access and conversation history",
-    "device-config": "Apply a local configuration file",
     backup: "Download or import a backup",
     about: `Version ${APP_VERSION}`,
   };

@@ -13,6 +13,7 @@ export function TaskToggle({ task, className }: { task: Task; className?: string
       title={task.title}
       checked={task.completedAt !== null}
       priority={task.priority}
+      recurring={task.recurrence != null}
       blocked={blocked}
       onToggle={() => void toggle()}
       className={className}

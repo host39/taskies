@@ -34,6 +34,11 @@ export function Dialog({ open, onClose, label, className, children }: DialogProp
     <dialog
       ref={dialog}
       aria-label={label}
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        if (open) onClose();
+      }}
       onClose={(event) => {
         // React passes a nested dialog's close up the tree; only this dialog's own close counts.
         if (open && event.target === event.currentTarget) onClose();
