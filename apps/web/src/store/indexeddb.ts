@@ -61,6 +61,26 @@ const NAMES: Name[] = [...KINDS, ...DEVICE_KINDS];
 
 export const VERSION = 7;
 
+/** A second browser tab committed a newer copy of a task. */
+export class StaleTaskWrite extends Error {
+  constructor() {
+    super("A task changed in another tab. Copy any unsaved text, then reload before retrying.");
+  }
+}
+
+async function verifyTaskRows(
+  expected: Rows<Task>,
+  read: (id: string) => Promise<Task | undefined>
+) {
+  const matches = await Promise.all([
+    ...(expected.put ?? []).map(
+      async (task) => JSON.stringify(await read(task.id)) === JSON.stringify(task)
+    ),
+    ...(expected.delete ?? []).map(async (id) => (await read(id)) === undefined),
+  ]);
+  if (!matches.every(Boolean)) throw new StaleTaskWrite();
+}
+
 export class UnsupportedStoreVersion extends Error {
   constructor() {
     super(
@@ -138,7 +158,11 @@ export class IndexedDbStore implements Store {
     return device;
   }
 
-  async write(change: Change, device: DeviceChange = {}): Promise<void> {
+  async write(
+    change: Change,
+    device: DeviceChange = {},
+    expectedTasks?: Rows<Task>
+  ): Promise<void> {
     const parts = { ...change, ...device } as Partial<Record<Name, Rows<{ id: string }>>>;
     const names = NAMES.filter((name) => parts[name]);
     if (!names.length) return;
@@ -152,6 +176,11 @@ export class IndexedDbStore implements Store {
     };
     transaction.done.catch(() => undefined);
     try {
+      if (change.tasks && expectedTasks) {
+        const tasks = transaction.objectStore("tasks");
+        // Read and compare inside the same read/write transaction as the put and outbox changes.
+        await verifyTaskRows(expectedTasks, (id) => tasks.get(id));
+      }
       // Requests are created inside the try: a bad key throws synchronously, and the
       // transaction must still be aborted so earlier puts in it are not committed.
       for (const name of names) {

@@ -691,7 +691,7 @@ export class Workspace {
     const before = this.state;
     if (!isEmpty(change)) this.set({ ...apply(before, change) });
     try {
-      await this.store.write(change, device);
+      await this.store.write(change, device, expectedTasks(before, change));
     } catch (error) {
       log("error", "web.sync.apply.failed", { error: message(error) });
       this.set({ ...pick(before) });
@@ -1016,7 +1016,7 @@ export class Workspace {
     const recorded = this.recorder?.record(pick(before), pick(this.state), change);
     const device = secrets ? { ...recorded, secrets } : recorded;
     try {
-      await this.store.write(change, device);
+      await this.store.write(change, device, expectedTasks(before, change));
       this.recorder?.written(device);
     } catch (error) {
       log("error", "web.store.write.failed", { error: message(error) });
@@ -1051,6 +1051,10 @@ export function pick(state: State): Snapshot {
 /** Lowercase hexadecimal. */
 function hex(buffer: ArrayBuffer): string {
   return [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function expectedTasks(before: Snapshot, change: Change): Rows<Task> | undefined {
+  return change.tasks ? inverse(before, { tasks: change.tasks }).tasks : undefined;
 }
 
 /** The change that takes `change` back, given the state before it. */

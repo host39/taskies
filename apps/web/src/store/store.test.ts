@@ -8,6 +8,7 @@ import { MemoryStore } from "@web/store/memory";
 import { type Invoke, NativeStore } from "@web/store/native";
 import { DEVICE_KINDS, emptyDevice, emptySnapshot, KINDS, type Store } from "@web/store/types";
 import { loadTestDomain } from "@web/testing/domain";
+import { Workspace } from "@web/workspace/workspace";
 
 beforeAll(loadTestDomain);
 
@@ -188,6 +189,34 @@ describe("IndexedDB store", () => {
     const second = await IndexedDbStore.open(name);
     opened.push(second);
     expect((await second.load()).tasks).toEqual([task("a")]);
+  });
+});
+
+test("a stale task editor cannot overwrite another tab's saved notes", async () => {
+  const name = `test-${++counter}`;
+  const first = await IndexedDbStore.open(name);
+  const second = await IndexedDbStore.open(name);
+  opened.push(first, second);
+  // The full record is compared, even if both edits have the same timestamp.
+  const clock = () => 1_800_000_000_000;
+  const author = await Workspace.open(first, clock);
+  const task = await author.addTask({ title: "Review" });
+  const stale = await Workspace.open(second, clock);
+
+  await author.updateTask(task.id, { notes: "Keep the saved notes" });
+  await expect(stale.updateTask(task.id, { title: "Stale rename" })).rejects.toThrow(
+    "changed in another tab"
+  );
+  expect((await second.load()).tasks[0]).toMatchObject({
+    title: "Review",
+    notes: "Keep the saved notes",
+  });
+
+  const refreshed = await Workspace.open(second, clock);
+  await refreshed.updateTask(task.id, { title: "Rename after reload" });
+  expect((await first.load()).tasks[0]).toMatchObject({
+    title: "Rename after reload",
+    notes: "Keep the saved notes",
   });
 });
 

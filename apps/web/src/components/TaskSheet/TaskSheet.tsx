@@ -205,7 +205,7 @@ function Editor({
   onClose: () => void;
   onAsk?: (task: Task) => void;
 }) {
-  const { tasks } = useWorkspaceState();
+  const { tasks, error } = useWorkspaceState();
   const { today, openTask } = useUi();
   const edits = useEdits(task);
   const completion = useCompletion(task);
@@ -229,6 +229,11 @@ function Editor({
 
   return (
     <Frame onSave={finish} onClose={finish} focusClose className="file-drop" {...drop.props}>
+      {error && (
+        <p role="alert" className="px-4 py-2 text-sm text-overdue">
+          {error}
+        </p>
+      )}
       {parent && (
         <button
           type="button"

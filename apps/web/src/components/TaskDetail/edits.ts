@@ -29,9 +29,7 @@ export function useEdits(task: Task) {
         setTitle(task.title);
         return;
       }
-      if (trimmed !== task.title) {
-        if (!(await save({ title: trimmed }))) setTitle(task.title);
-      }
+      if (trimmed !== task.title) await save({ title: trimmed });
     },
     saveNotes: () => {
       if (notes !== task.notes) save({ notes });

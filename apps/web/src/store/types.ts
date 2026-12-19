@@ -142,8 +142,10 @@ export interface Store {
   /**
    * Applies a change, and device data written with it (outbox entries), in one transaction.
    * Rejects, changing nothing, if any part fails.
+   * In IndexedDB, expectedTasks contains the old rows (put) and previously absent IDs (delete).
+   * The same transaction rejects a task write whose saved rows no longer match those expectations.
    */
-  write(change: Change, device?: DeviceChange): Promise<void>;
+  write(change: Change, device?: DeviceChange, expectedTasks?: Rows<Task>): Promise<void>;
   /** An attachment's bytes, or `undefined` when they are not on this device. */
   getBlob(id: string): Promise<ArrayBuffer | undefined>;
   putBlob(row: BlobRow): Promise<void>;
