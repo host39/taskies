@@ -1,11 +1,10 @@
-// The AI helper's screens: the provider form, the chat items, the settings section and the chat.
+// The AI helper's screens: availability, chat items, settings, and chat.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { AssistantContext } from "@web/assistant/hooks";
 import { Providers } from "@web/assistant/providers";
 import { ProposalText } from "@web/components/Assistant/Chat";
 import { askText, toItems } from "@web/components/Assistant/items";
-import { toDraft, toInput, withKind } from "@web/components/Assistant/ProviderForm";
 import { AppRouter } from "@web/routes";
 import { MemoryStore } from "@web/store/memory";
 import { loadTestDomain } from "@web/testing/domain";
@@ -49,43 +48,6 @@ function render(path: string, providers: Providers | null): string {
   );
 }
 
-describe("provider form", () => {
-  test("starts with the defaults of a kind and follows a kind change", () => {
-    const draft = toDraft();
-    expect(draft.kind).toBe("anthropic");
-    expect(draft.name).toBe("Claude");
-    const local = withKind(draft, "compatible");
-    expect(local.name).toBe("Ollama");
-    expect(local.baseUrl).toBe("http://localhost:11434/v1");
-    const named = withKind({ ...local, name: "Home server" }, "openai");
-    expect(named.name).toBe("Home server");
-    expect(named.model).toBe("gpt-5");
-  });
-
-  test("needs a key for a new hosted provider, but not for a self-hosted one", () => {
-    expect(() => toInput(toDraft())).toThrow("Enter your Anthropic API key.");
-    const local = toInput(withKind(toDraft(), "compatible"), () => "p1");
-    expect(local.config).toEqual({
-      id: "p1",
-      kind: "compatible",
-      name: "Ollama",
-      model: "llama3.3",
-      baseUrl: "http://localhost:11434/v1",
-    });
-    expect(local.key).toBeUndefined();
-    const noUrl = { ...withKind(toDraft(), "compatible"), baseUrl: " " };
-    expect(() => toInput(noUrl)).toThrow("Enter the server's base URL");
-  });
-
-  test("editing with an empty key keeps the stored one", () => {
-    const config = { id: "p2", kind: "openai" as const, name: "Work", model: "gpt-5" };
-    const draft = toDraft(config);
-    expect(draft.key).toBe("");
-    expect(toInput(draft)).toEqual({ config, key: undefined });
-    expect(toInput({ ...draft, key: " sk-new " }).key).toBe("sk-new");
-  });
-});
-
 describe("chat items", () => {
   test("shows messages and each tool call with the first line of its result", () => {
     const items = toItems([
@@ -118,66 +80,65 @@ describe("chat items", () => {
   });
 });
 
+const local = {
+  id: "local",
+  kind: "compatible",
+  name: "Home Ollama",
+  model: "llama3.3",
+  baseUrl: "http://localhost:11434/v1",
+};
+
+async function configured(entries: unknown[], defaultProvider?: string) {
+  const providers = new Providers(new MemoryStore(), memory());
+  await providers.importFile(JSON.stringify({ version: 1, providers: entries, defaultProvider }));
+  return providers;
+}
+
 describe("screens", () => {
-  test("Settings lists providers, the privacy notice and the projects to hide", async () => {
-    const providers = new Providers(new MemoryStore(), memory());
-    await providers.put({
-      id: "local",
-      kind: "compatible",
-      name: "Home Ollama",
-      model: "llama3.3",
-      baseUrl: "http://localhost:11434/v1",
-    });
-    const html = render("/settings/assistant", providers);
+  test("AI settings keep privacy and history controls without provider setup", async () => {
+    const html = render("/settings/assistant", await configured([local]));
     expect(html).toContain("AI Helper");
-    expect(html).toContain("Home Ollama");
-    expect(html).toContain("Self-hosted (OpenAI-compatible), llama3.3");
-    expect(html).toContain("Default");
-    expect(html).toContain("Test Connection");
-    expect(html).toContain("Keys stay on this device.");
     expect(html).toContain("Hide These Projects from the Helper");
     expect(html).toContain("Private");
     expect(html).toContain("Clear Action Log");
+    for (const control of ["Add Provider", "Test Connection", "Make Default", local.baseUrl]) {
+      expect(html).not.toContain(control);
+    }
   });
 
-  test("the chat asks for a provider first", () => {
-    const html = render("/assistant", null);
-    expect(html).toContain("Taskies | AI Helper");
-    expect(html).toContain("Set up an AI provider first");
-    expect(html).toContain('href="/settings/assistant"');
-  });
-
-  test("the helper and Ask AI show only once a provider is set up", async () => {
+  test("hides the helper, its Settings page, and the direct chat when no file is installed", async () => {
     const providers = new Providers(new MemoryStore(), memory());
-    const none = render("/inbox", providers);
-    expect(none).not.toContain('href="/assistant"');
-    expect(none).not.toContain("AI helper</span>");
-    await providers.put({
-      id: "local",
-      kind: "compatible",
-      name: "Ollama",
-      model: "llama3.3",
-      baseUrl: "http://localhost:11434/v1",
-    });
-    expect(providers.ready()).toBe(true);
+    expect(render("/inbox", providers)).not.toContain('href="/assistant"');
+    const settings = render("/settings", providers);
+    expect(settings).not.toContain('href="/settings/assistant"');
+    expect(settings).toContain('href="/settings/device-config"');
+    expect(render("/assistant", providers)).not.toContain("AI Helper");
+    expect(render("/settings/assistant", providers)).not.toContain("Clear Action Log");
+
+    await providers.importFile(JSON.stringify({ version: 1, providers: [local] }));
     expect(render("/inbox", providers)).toContain('href="/assistant"');
+    expect(render("/settings", providers)).toContain('href="/settings/assistant"');
   });
 
-  test("the chat warns that hosted providers get the data, not self-hosted ones", async () => {
-    const providers = new Providers(new MemoryStore(), memory());
-    await providers.put({
-      id: "local",
-      kind: "compatible",
-      name: "Ollama",
-      model: "llama3.3",
-      baseUrl: "http://localhost:11434/v1",
-    });
-    let html = render("/assistant", providers);
-    expect(html).toContain("Message Ollama");
-    expect(html).not.toContain("are sent to");
-    await providers.put({ id: "claude", kind: "anthropic", name: "Claude", model: "m" }, "key");
-    providers.select("claude");
-    html = render("/assistant", providers);
-    expect(html).toContain("are sent to Claude");
+  test("the chat uses the default from the file without a provider switcher or visible key", async () => {
+    const providers = await configured(
+      [
+        local,
+        {
+          id: "hosted",
+          kind: "anthropic",
+          name: "Hosted",
+          model: "model",
+          apiKey: "test-secret",
+        },
+      ],
+      "hosted"
+    );
+    const html = render("/assistant", providers);
+    expect(html).toContain("Message Hosted");
+    expect(html).toContain("are sent to Hosted");
+    expect(html).not.toContain("Home Ollama");
+    expect(html).not.toContain("test-secret");
+    expect(html).not.toContain("<select");
   });
 });

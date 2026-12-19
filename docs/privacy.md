@@ -17,7 +17,7 @@ Servers a person adds in the app:
 - an explicitly paired Habits API for [optional app links](integrations.md),
 - a CalDAV server (their own calendar server),
 - an EteSync server (the hosted service or their own Etebase server),
-- an AI provider for the AI helper (Anthropic, OpenAI, or an OpenAI-compatible server such as Ollama), only once they set it up with their own key.
+- an AI provider for the AI helper (Anthropic, OpenAI, or an OpenAI-compatible server such as Ollama), once they install a local configuration file and send a message. The file and any key are stored on the device, outside sync and backups.
 
 Links to the source code and docs (Settings > About, the CalDAV and EteSync help) open in the person's browser only when tapped.
 

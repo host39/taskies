@@ -35,10 +35,19 @@ function target(input: RequestInfo | URL): URL | undefined {
 
 /** Requests to other origins go through the app; the app's own files load as before. */
 export function routeFetch(own: typeof fetch, app: typeof fetch, origin: string): typeof fetch {
-  return (input, init) => {
+  return async (input, init) => {
     const url = target(input);
     const outside = url && /^https?:$/.test(url.protocol) && url.origin !== origin;
-    return outside ? app(input, init) : own(input, init);
+    if (!outside) return own(input, init);
+    const redirect = init?.redirect ?? (input instanceof Request ? input.redirect : undefined);
+    if (redirect !== "error") return app(input, init);
+    // The native HTTP plugin uses maxRedirections rather than RequestInit.redirect.
+    const options = { ...init, maxRedirections: 0 };
+    const response = await app(input, options);
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      throw new TypeError("The request was redirected.");
+    }
+    return response;
   };
 }
 

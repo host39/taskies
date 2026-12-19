@@ -5,7 +5,7 @@
 /** Which API a provider speaks. `compatible` is any OpenAI-compatible server (Ollama, vLLM). */
 export type ProviderKind = "anthropic" | "openai" | "compatible";
 
-/** A provider the person added. The key is not here: it is kept with the device's secrets. */
+/** Public metadata from a configured provider. The key stays in the device configuration. */
 export type ProviderConfig = {
   id: string;
   kind: ProviderKind;

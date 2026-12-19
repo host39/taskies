@@ -17,8 +17,6 @@ import {
   type Turn,
 } from "@web/assistant/types";
 
-export const ANTHROPIC_MODEL = "claude-opus-5-5";
-
 /** Models that take server-side fallbacks when a safety check declines a request. */
 const FALLBACK_MODELS = [
   "claude-fable-5-2",
@@ -81,12 +79,14 @@ function explain(error: unknown): Error {
     return new ProviderError("Anthropic is rate limiting this key. Try again in a moment.");
   }
   if (error instanceof Anthropic.APIConnectionError) {
-    return new ProviderError("Could not reach Anthropic. Check the connection and base URL.");
+    return new ProviderError(
+      "Could not reach Anthropic. Check the connection and use its final base URL."
+    );
   }
   if (error instanceof Anthropic.APIError) {
-    return new ProviderError(`Anthropic answered with an error: ${error.message}`);
+    return new ProviderError(`Anthropic answered with an error (${error.status ?? "no status"}).`);
   }
-  return error instanceof Error ? error : new Error(String(error));
+  return new ProviderError("Anthropic did not return a usable response.");
 }
 
 export class AnthropicProvider implements Provider {
@@ -101,6 +101,9 @@ export class AnthropicProvider implements Provider {
       apiKey: key,
       baseURL: baseUrl || undefined,
       dangerouslyAllowBrowser: true,
+      fetchOptions: { redirect: "error" },
+      logLevel: "off",
+      openTelemetry: false,
     });
   }
 

@@ -1,4 +1,4 @@
-import { useAssistant } from "@web/assistant/hooks";
+import { useHelperReady } from "@web/assistant/hooks";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { clock } from "@web/components/Settings/Pref";
 import { GROUPS, SECTIONS, type SectionId } from "@web/components/Settings/sections";
@@ -20,13 +20,17 @@ import { Link } from "react-router-dom";
  */
 export default function SettingsPage() {
   const summary = useSummaries();
+  const helper = useHelperReady();
+  const groups = GROUPS.map((group) => group.filter((id) => id !== "assistant" || helper)).filter(
+    (group) => group.length > 0
+  );
 
   return (
     <div className="pb-16">
       <PageTitle page="Settings" />
       <ViewHeader title="Settings" />
       <nav aria-label="Settings" className="flex flex-col gap-4">
-        {GROUPS.map((group) => (
+        {groups.map((group) => (
           <div key={group.join()} className="card-group">
             {group.map((id) => {
               const { title, Icon } = SECTIONS[id];
@@ -54,7 +58,6 @@ export default function SettingsPage() {
 function useSummaries(): Partial<Record<SectionId, string>> {
   const { accounts } = useSyncState();
   const { settings } = useWorkspaceState();
-  const providers = useAssistant()?.providers?.list().providers.length ?? 0;
   const row = settings.find((item) => item.id === SETTINGS);
   const custom = Object.keys(row?.defaults ?? {}).length;
   const time = (row?.reminderTime ?? "09:00:00").slice(0, 5);
@@ -63,7 +66,8 @@ function useSummaries(): Partial<Record<SectionId, string>> {
     general: `${THEME_LABEL[readTheme()]} theme, reminders at ${clock(time)}`,
     accounts: count(accounts.length, "account", "Everything stays on this device"),
     defaults: custom ? count(custom, "custom value", "") : "App defaults",
-    assistant: count(providers, "provider", "Not set up"),
+    assistant: "Project access and conversation history",
+    "device-config": "Apply a local configuration file",
     backup: "Download or import a backup",
     about: `Version ${APP_VERSION}`,
   };
