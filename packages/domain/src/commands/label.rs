@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::{clean_color, clean_title};
 use crate::error::DomainError;
-use crate::model::{Label, Section, Timestamp};
+use crate::model::{Label, Link, LinkApp, Section, Timestamp};
 
 /// What a user enters to create a label.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -35,6 +35,7 @@ impl NewLabel {
             order: self.order,
             created_at: now,
             updated_at: now,
+            links: Vec::new(),
         })
     }
 }
@@ -50,6 +51,19 @@ impl Label {
     pub fn check(&self) -> Result<(), DomainError> {
         clean_label(&self.name)?;
         clean_color(&self.color)?;
+        Link::check(&self.links)?;
+        for (index, link) in self.links.iter().enumerate() {
+            if link.app != LinkApp::Milestones
+                || self.links[..index]
+                    .iter()
+                    .any(|other| other.server == link.server)
+            {
+                return Err(DomainError::invalid(
+                    "links",
+                    "select one Milestones label per server",
+                ));
+            }
+        }
         Ok(())
     }
 

@@ -199,6 +199,25 @@ pub struct PairedTimeSnapshot {
     pub entries: Vec<PairedTimeEntry>,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairedLabelRequest {
+    pub id: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub base: i64,
+    pub task_id: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub task_base: i64,
+    pub server: String,
+    pub remote_task: String,
+    pub remote_label: String,
+    pub linked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub verify_assignment: Option<bool>,
+}
+
 /// One pushed change. `data: null` deletes the record.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]

@@ -44,6 +44,7 @@ export type { DetailsResponse } from "@contracts/generated/DetailsResponse";
 export type { ErrorResponse } from "@contracts/generated/ErrorResponse";
 export type { HealthResponse } from "@contracts/generated/HealthResponse";
 export type { ListResponse } from "@contracts/generated/ListResponse";
+export type { PairedLabelRequest } from "@contracts/generated/PairedLabelRequest";
 export type { PairedTaskCompletion } from "@contracts/generated/PairedTaskCompletion";
 export type { PairedTaskCreate } from "@contracts/generated/PairedTaskCreate";
 export type { PairedTaskNotes } from "@contracts/generated/PairedTaskNotes";
@@ -161,6 +162,7 @@ export const apiRoutes = {
   sync: "/api/v1/sync",
   syncStatus: "/api/v1/sync/status",
   pairedTime: "/api/v1/sync/paired-time",
+  pairedLabel: "/api/v1/sync/paired-label",
   records: "/api/v1/records",
   attachments: "/api/v1/attachments",
   /** Server backups (`docs/backup.md`, "Server Backups"). */

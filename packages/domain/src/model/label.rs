@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::model::Timestamp;
+use crate::model::{Link, Timestamp};
 
 /// A label (tag). Tasks refer to labels by id; sync backends map them to names (CalDAV
 /// `CATEGORIES`).
@@ -19,4 +19,12 @@ pub struct Label {
     pub created_at: Timestamp,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub updated_at: Timestamp,
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Link>>"))]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "crate::model::link::serialize",
+        deserialize_with = "crate::model::link::deserialize"
+    )]
+    pub links: Vec<Link>,
 }

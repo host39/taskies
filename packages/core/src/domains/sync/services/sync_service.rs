@@ -166,6 +166,11 @@ impl SyncService {
                 });
                 continue;
             }
+            crate::domains::sync::services::paired_label::preserve_links(
+                kind,
+                &mut change.data,
+                current,
+            );
             let exact = super::occurrences::preserve_receipt(kind, &mut change.data, current);
             let verdict = if exact && current.is_some_and(|record| change.base != Some(record.seq))
             {

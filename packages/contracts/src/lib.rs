@@ -22,8 +22,9 @@ pub use crate::envelopes::{DetailsResponse, ListResponse};
 pub use crate::error::ErrorResponse;
 pub use crate::health::{HealthResponse, ReadyResponse, RootResponse};
 pub use crate::sync::{
-    AcceptedChange, ClearRecordsRequest, PairedDeletionTarget, PairedPlanningFields,
-    PairedTaskCompletion, PairedTaskCreate, PairedTaskDelete, PairedTaskLink, PairedTaskNotes,
-    PairedTaskPlanning, PairedTaskTitle, PairedTimeEntry, PairedTimeRequest, PairedTimeSnapshot,
-    PushChange, RecordVersion, RejectedChange, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
+    AcceptedChange, ClearRecordsRequest, PairedDeletionTarget, PairedLabelRequest,
+    PairedPlanningFields, PairedTaskCompletion, PairedTaskCreate, PairedTaskDelete, PairedTaskLink,
+    PairedTaskNotes, PairedTaskPlanning, PairedTaskTitle, PairedTimeEntry, PairedTimeRequest,
+    PairedTimeSnapshot, PushChange, RecordVersion, RejectedChange, SyncRecord, SyncRequest,
+    SyncResponse, SyncStatus,
 };

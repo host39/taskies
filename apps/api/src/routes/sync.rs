@@ -5,15 +5,16 @@ use axum::Json;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use taskies_contracts::{
-    AcceptedChange, ClearRecordsRequest, DetailsResponse, ErrorResponse, PairedPlanningFields,
-    PairedTimeEntry, PairedTimeRequest, PairedTimeSnapshot, PushChange, RecordVersion,
-    RejectedChange, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
+    AcceptedChange, ClearRecordsRequest, DetailsResponse, ErrorResponse, PairedLabelRequest,
+    PairedPlanningFields, PairedTimeEntry, PairedTimeRequest, PairedTimeSnapshot, PushChange,
+    RecordVersion, RejectedChange, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
 };
 use taskies_core::{
     Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Status, Synced,
     domains::sync::services::{
-        PairedCompletionEdit, PairedDeletionTarget, PairedLinkEdit, PairedNotesEdit,
-        PairedPlanningEdit, PairedTaskCreate, PairedTimeTarget, PairedTitleEdit, PlanningFields,
+        PairedCompletionEdit, PairedDeletionTarget, PairedLabelEdit, PairedLinkEdit,
+        PairedNotesEdit, PairedPlanningEdit, PairedTaskCreate, PairedTimeTarget, PairedTitleEdit,
+        PlanningFields,
     },
 };
 use taskies_middleware::{Caller, HttpError, JsonBody};
@@ -30,6 +31,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(sync))
         .routes(routes!(paired_time))
+        .routes(routes!(paired_label))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .routes(routes!(status))
         .routes(routes!(clear))
@@ -233,6 +235,45 @@ pub async fn sync(
         .sync(caller.user_id, body.cursor.unwrap_or(0), push)
         .await?;
     Ok(Json(to_response(synced)))
+}
+
+/// Pair an existing owned label without changing its name or assignments.
+#[utoipa::path(
+    post,
+    path = "/v1/sync/paired-label",
+    tag = "sync",
+    security(("bearerAuth" = [])),
+    request_body = PairedLabelRequest,
+    responses(
+        (status = OK, description = "Accepted label reference", body = SyncResponse),
+        (status = BAD_REQUEST, description = "Invalid reference", body = ErrorResponse),
+        (status = UNAUTHORIZED, description = "Sign in required", body = ErrorResponse),
+        (status = UNPROCESSABLE_ENTITY, description = "Label or reciprocal task unavailable", body = ErrorResponse),
+    )
+)]
+async fn paired_label(
+    State(state): State<AppState>,
+    caller: Caller,
+    JsonBody(input): JsonBody<PairedLabelRequest>,
+) -> Result<Json<SyncResponse>, HttpError> {
+    let result = state
+        .sync
+        .update_paired_label(
+            caller.user_id,
+            PairedLabelEdit {
+                id: input.id,
+                base: input.base,
+                task_id: input.task_id,
+                task_base: input.task_base,
+                server: input.server,
+                remote_task: input.remote_task,
+                remote_label: input.remote_label,
+                linked: input.linked,
+                verify_assignment: input.verify_assignment.unwrap_or(false),
+            },
+        )
+        .await?;
+    Ok(Json(to_response(result)))
 }
 
 /// Read a complete bounded time-entry snapshot for one live reciprocal link.
