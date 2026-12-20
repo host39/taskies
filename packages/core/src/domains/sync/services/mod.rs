@@ -1,4 +1,5 @@
 mod occurrences;
+mod paired_create;
 mod paired_title;
 mod sync_service;
 
@@ -10,3 +11,5 @@ pub use crate::domains::sync::services::sync_service::{
 pub use occurrences::{OccurrenceAction, OccurrenceEdit, OccurrenceResult};
 
 pub use paired_title::PairedTitleEdit;
+
+pub use paired_create::PairedTaskCreate;

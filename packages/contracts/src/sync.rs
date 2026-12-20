@@ -23,6 +23,9 @@ pub struct SyncRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub paired_title: Option<PairedTaskTitle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paired_create: Option<PairedTaskCreate>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
@@ -34,6 +37,17 @@ pub struct PairedTaskTitle {
     pub base: i64,
     pub title: String,
     pub server: String,
+    pub remote_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairedTaskCreate {
+    pub project_id: String,
+    pub title: String,
+    pub server: String,
+    pub peer_user_id: String,
     pub remote_id: String,
 }
 
@@ -143,6 +157,9 @@ pub struct SyncStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub paired_title_writes: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paired_task_creates: Option<bool>,
 }
 
 /// `DELETE /api/v1/records` request.

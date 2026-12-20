@@ -51,7 +51,7 @@ A scheduled day stays due until `perDay` events have been recorded. Both clients
 
 ## Planning Field Map
 
-These mappings reserve the interface for #128. They do not enable a Milestones connection. Goals stay in Milestones. A whole project maps to a project. A single task or subtask goes to the chosen Taskies project.
+The table describes field mappings for #128. Goals stay in Milestones. A single task or subtask can be linked to an existing Taskies task, or you can choose a Taskies project and confirm **Create and Link Task**. The created task starts with the selected Milestones title and reciprocal links. After an interrupted request, **Recover Milestones Link** finishes the same creation. Disconnecting removes the references and leaves the task in its project.
 
 | Field | Mapping and Ownership |
 | --- | --- |

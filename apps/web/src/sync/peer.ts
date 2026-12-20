@@ -1,5 +1,6 @@
 import {
   apiRoutes,
+  type PairedTaskCreate,
   type PairedTaskTitle,
   type PushChange,
   type SyncResponse,
@@ -262,6 +263,46 @@ export class Peer {
         "The Taskies title changed during sync. Refresh the link and try again.",
         409
       );
+    return accepted.seq;
+  }
+
+  async createPairedTask(token: string, expectedId: string, selected: PairedTaskCreate) {
+    const auth = { Authorization: `Bearer ${token}` };
+    const status = await this.json(apiRoutes.syncStatus, { headers: auth }).catch(
+      (failure: unknown) => {
+        const status = failure instanceof PeerError ? failure.status : 0;
+        if (status === 401) throw new PeerError("Sign in to Taskies again.", status);
+        throw new PeerError("Could not check task creation on this Taskies server.", status);
+      }
+    );
+    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedTaskCreates)
+      throw new PeerError("This Taskies server cannot create tasks from Milestones.");
+    const response = await this.json(apiRoutes.sync, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ pairedCreate: selected }),
+    }).catch((failure: unknown) => {
+      const status = failure instanceof PeerError ? failure.status : 0;
+      if (status === 401) throw new PeerError("Sign in to Taskies again.", status);
+      if (status === 422)
+        throw new PeerError("The matching Taskies task conflicts with this selection.", status);
+      if (status === 404)
+        throw new PeerError("The selected Taskies project is unavailable.", status);
+      throw new PeerError(
+        "Could not create the task in Taskies. Retry to recover the link.",
+        status
+      );
+    });
+    const result = syncResponseSchema.parse(response);
+    const [accepted] = result.accepted;
+    if (
+      result.rejected.length ||
+      result.accepted.length !== 1 ||
+      accepted.kind !== "tasks" ||
+      accepted.id !== expectedId ||
+      accepted.seq <= 0
+    )
+      throw new PeerError("Taskies did not return the selected task.");
     return accepted.seq;
   }
 
