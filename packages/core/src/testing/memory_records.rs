@@ -109,6 +109,18 @@ impl RecordTransaction for MemoryTransaction {
             .collect())
     }
 
+    async fn has_task_children(&mut self, task: &str) -> DomainResult<bool> {
+        Ok(self.state.rows.iter().any(|((owner, kind, _), record)| {
+            *owner == self.user
+                && *kind == Kind::Tasks
+                && record
+                    .data
+                    .as_ref()
+                    .and_then(|data| data.get("parentId")?.as_str())
+                    == Some(task)
+        }))
+    }
+
     async fn write(&mut self, writes: &[Write]) -> DomainResult<Vec<i64>> {
         let mut seqs = Vec::with_capacity(writes.len());
         for write in writes {

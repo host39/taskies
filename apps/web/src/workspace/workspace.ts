@@ -85,6 +85,7 @@ export type Undo = {
   /** What the action did, for the undo toast ("Task completed"). */
   label: string;
   change: Change;
+  reverse?: () => Promise<void>;
 };
 
 export type State = Snapshot & {
@@ -936,7 +937,8 @@ export class Workspace {
       return;
     }
     try {
-      await this.write(last.change);
+      if (last.reverse) await last.reverse();
+      else await this.write(last.change);
     } catch (error) {
       this.history.push(last);
       throw error;
@@ -995,6 +997,10 @@ export class Workspace {
   private async commit(label: string, change: Change): Promise<void> {
     const undo: Undo = { label, change: inverse(this.state, change) };
     await this.write(change);
+    this.rememberUndo(undo);
+  }
+
+  rememberUndo(undo: Undo): void {
     this.history.push(undo);
     if (this.history.length > UNDO_LIMIT) {
       this.history.shift();

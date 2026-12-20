@@ -287,6 +287,10 @@ export class Sync {
     return this.secrets.get(id);
   }
 
+  taskSequence(account: string, task: string): number | undefined {
+    return this.meta.get(syncKey(account, "tasks", task));
+  }
+
   /** Outbox entries waiting for an account. */
   pending(account: string): number {
     let count = 0;
@@ -412,7 +416,7 @@ export class Sync {
    * Waits until no run of the account is in flight, so a change to its `state` made next is not
    * overwritten by a run that started before it.
    */
-  private async idle(id: string): Promise<void> {
+  async idle(id: string): Promise<void> {
     for (let current = this.runs.get(id); current; current = this.runs.get(id)) await current;
   }
 

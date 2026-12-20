@@ -24,7 +24,7 @@ taskies-backup = { workspace = true }
 taskies-crypto = { workspace = true }
 taskies-domain = { workspace = true }
 thiserror = { workspace = true }
-uuid = { workspace = true, features = ["v4"] }
+uuid = { workspace = true, features = ["v4", "serde"] }
 
 [dev-dependencies]
 age = { workspace = true }

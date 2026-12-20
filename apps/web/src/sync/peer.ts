@@ -1,11 +1,14 @@
 import {
   apiRoutes,
+  type PairedTaskTitle,
   type PushChange,
   type SyncResponse,
   syncRequestSchema,
   syncResponseSchema,
+  syncStatusSchema,
 } from "@taskies/contracts";
 import { AuthError, isStep, setupStatus, signIn, wipe } from "@web/sync/auth";
+import { type OccurrenceEdit, occurrence } from "@web/sync/milestones-recurrence";
 import type { Fetch } from "@web/sync/types";
 import { z } from "zod";
 
@@ -44,7 +47,10 @@ export function peerBase(address: string): string {
   return base;
 }
 
-export type PeerPush = PushChange & { completionFor?: { server: string; id: string } };
+export type PeerPush = PushChange & {
+  completionFor?: { server: string; id: string };
+  titleFor?: { server: string; id: string };
+};
 type PeerApp = "habits" | "milestones";
 const capability = z.discriminatedUnion("app", [
   z.object({ app: z.literal("habits"), enabled: z.literal(true) }),
@@ -54,6 +60,8 @@ const capability = z.discriminatedUnion("app", [
     mode: z.literal("pull"),
     referenceWrites: z.boolean().optional(),
     completionWrites: z.boolean().optional(),
+    recurrenceWrites: z.boolean().optional(),
+    titleWrites: z.boolean().optional(),
   }),
 ]);
 const names = { habits: "Habits", milestones: "Milestones" } as const;
@@ -205,6 +213,58 @@ export class Peer {
     return data;
   }
 
+  async occurrence(token: string, task: string, edit?: OccurrenceEdit) {
+    try {
+      const response = await this.json(`/api/v1/tasks/${encodeURIComponent(task)}/occurrence`, {
+        method: edit ? "POST" : "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(edit ? { "Content-Type": "application/json" } : {}),
+        },
+        body: edit ? JSON.stringify(edit) : undefined,
+      });
+      return occurrence.parse(response);
+    } catch (error) {
+      const status = error instanceof PeerError ? error.status : 0;
+      if (status === 401) throw new PeerError("Sign in to Taskies again.", status);
+      throw new PeerError("Could not sync this recurring task with Taskies.", status);
+    }
+  }
+
+  async mirrorTitle(token: string, title: PairedTaskTitle) {
+    const auth = { Authorization: `Bearer ${token}` };
+    const request = (path: string, init: RequestInit) =>
+      this.json(path, init).catch((failure: unknown) => {
+        const status = failure instanceof PeerError ? failure.status : 0;
+        throw new PeerError(
+          status === 401 ? "Sign in to Taskies again." : "Could not sync the title with Taskies.",
+          status
+        );
+      });
+    const status = await request(apiRoutes.syncStatus, { headers: auth });
+    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedTitleWrites)
+      throw new PeerError("This Taskies server does not support paired title writes.");
+    const response = await request(apiRoutes.sync, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ pairedTitle: title }),
+    });
+    const result = syncResponseSchema.parse(response);
+    const [accepted] = result.accepted;
+    if (
+      result.rejected.length ||
+      result.accepted.length !== 1 ||
+      accepted.kind !== "tasks" ||
+      accepted.id !== title.id ||
+      accepted.seq < title.base
+    )
+      throw new PeerError(
+        "The Taskies title changed during sync. Refresh the link and try again.",
+        409
+      );
+    return accepted.seq;
+  }
+
   async enabled() {
     const result = await this.json("/api/v1/links/taskies", { method: "GET" });
     const parsed = capability.safeParse(result);
@@ -287,6 +347,7 @@ export class Peer {
         push: request.data.push?.map((row, index) => ({
           ...row,
           completionFor: push[index].completionFor,
+          titleFor: push[index].titleFor,
         })),
       }),
     });

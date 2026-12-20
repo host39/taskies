@@ -8,7 +8,10 @@ use taskies_contracts::{
     AcceptedChange, ClearRecordsRequest, DetailsResponse, ErrorResponse, PushChange, RecordVersion,
     RejectedChange, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
 };
-use taskies_core::{Accepted, Change, MAX_PUSH, Record, Rejected, Status, Synced};
+use taskies_core::{
+    Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Status, Synced,
+    domains::sync::services::PairedTitleEdit,
+};
 use taskies_middleware::{Caller, HttpError, JsonBody};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -56,6 +59,23 @@ pub async fn sync(
             status: StatusCode::PAYLOAD_TOO_LARGE,
             body: Box::new(error),
         });
+    }
+    if let Some(title) = body.paired_title {
+        if !body.push.is_empty() || body.cursor.is_some() {
+            return Err(DomainError::validation("Send a paired title edit by itself.").into());
+        }
+        let change = PairedTitleEdit {
+            id: title.id,
+            base: title.base,
+            title: title.title,
+            server: title.server,
+            remote_id: title.remote_id,
+        };
+        let result = state
+            .sync
+            .update_paired_title(caller.user_id, change)
+            .await?;
+        return Ok(Json(to_response(result)));
     }
     let push = body.push.into_iter().map(to_change).collect();
     let synced = state
@@ -163,6 +183,7 @@ fn to_record(record: Record) -> SyncRecord {
 
 fn to_status(status: Status) -> SyncStatus {
     SyncStatus {
+        paired_title_writes: Some(true),
         seq: status.seq,
         counts: status
             .counts

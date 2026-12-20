@@ -12,7 +12,8 @@ pub mod health;
 #[cfg(test)]
 #[path = "../../tests/routes/mcp.rs"]
 mod mcp;
-pub mod oidc;
+pub mod occurrences;
+mod oidc;
 #[cfg(test)]
 #[path = "../../tests/routes/passkey.rs"]
 mod passkey;
@@ -43,6 +44,7 @@ use crate::routes::docs::ApiDoc;
 /// - `/api/v1/*`: behind rsauth's guard (`401` without a valid bearer token)
 pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
     let v1 = sync::router()
+        .merge(occurrences::router())
         .merge(attachments::router())
         .merge(backups::router())
         .merge(assistant::router())

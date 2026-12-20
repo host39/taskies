@@ -10,6 +10,7 @@ import type { BackupSettings } from "@contracts/generated/BackupSettings";
 import type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 import type { ErrorResponse } from "@contracts/generated/ErrorResponse";
 import type { HealthResponse } from "@contracts/generated/HealthResponse";
+import type { PairedTaskTitle } from "@contracts/generated/PairedTaskTitle";
 import type { PushChange } from "@contracts/generated/PushChange";
 import type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 import type { RecordVersion } from "@contracts/generated/RecordVersion";
@@ -34,6 +35,7 @@ export type { DetailsResponse } from "@contracts/generated/DetailsResponse";
 export type { ErrorResponse } from "@contracts/generated/ErrorResponse";
 export type { HealthResponse } from "@contracts/generated/HealthResponse";
 export type { ListResponse } from "@contracts/generated/ListResponse";
+export type { PairedTaskTitle } from "@contracts/generated/PairedTaskTitle";
 export type { PushChange } from "@contracts/generated/PushChange";
 export type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 export type { RecordVersion } from "@contracts/generated/RecordVersion";
@@ -176,9 +178,18 @@ export const pushChangeSchema = z.object({
   base: seqSchema.nullable(),
 }) satisfies z.ZodType<PushChange>;
 
+export const pairedTaskTitleSchema = z.strictObject({
+  id: z.string().min(1).max(200),
+  base: seqSchema.positive(),
+  title: z.string(),
+  server: z.string().min(1).max(2048),
+  remoteId: z.string().min(1).max(200),
+}) satisfies z.ZodType<PairedTaskTitle>;
+
 export const syncRequestSchema = z.object({
   cursor: seqSchema.optional(),
   push: z.array(pushChangeSchema).max(MAX_PUSH).optional(),
+  pairedTitle: pairedTaskTitleSchema.optional(),
 }) satisfies z.ZodType<SyncRequest>;
 
 export const acceptedChangeSchema = z.object({
@@ -222,6 +233,7 @@ export const syncResponseSchema = z.object({
 export const syncStatusSchema = z.object({
   seq: seqSchema,
   counts: z.record(z.string(), z.number().int().nonnegative()),
+  pairedTitleWrites: z.boolean().optional(),
 }) satisfies z.ZodType<SyncStatus>;
 
 export const clearRecordsRequestSchema = z.object({
