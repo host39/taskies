@@ -6,6 +6,13 @@ import { z } from "zod";
 
 export const milestoneCompletionState = z.object({
   agreed: z.boolean().optional(),
+  incoming: z
+    .object({
+      base: z.int().positive(),
+      remoteSequence: z.int().positive(),
+      done: z.boolean(),
+    })
+    .optional(),
   pending: z
     .object({
       base: z.int().positive(),

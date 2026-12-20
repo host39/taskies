@@ -25,6 +25,8 @@ afterEach(() => {
 test("scopes a project to selected tasks and leaves records linked when the mapping is removed", async () => {
   const store = new MemoryStore();
   let selectedLocalId = "";
+  let time = 1_000;
+  let remoteTitle = "Plan";
   const adapter: Adapter = {
     async run({ account, changes }) {
       return {
@@ -41,7 +43,7 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
   };
   async function open() {
     const workspace = await Workspace.open(store);
-    const sync = await Sync.open(workspace, store, { taskies: adapter });
+    const sync = await Sync.open(workspace, store, { taskies: adapter }, { now: () => time });
     return { workspace, sync };
   }
   const seed = await open();
@@ -83,7 +85,7 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
           id: projectId,
           seq: 1,
           updatedAt: 1,
-          data: { id: projectId, name: "Plan", archived: false },
+          data: { id: projectId, name: remoteTitle, archived: false },
         },
         {
           kind: "tasks",
@@ -174,6 +176,7 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
   expect(reads).toEqual([projectId]);
   expect(writes).toEqual([]);
   expect(seed.sync.links.milestonesViews(id)).toEqual([]);
+  expect(seed.sync.links.milestonesProjectView(id)?.lastTaskSyncAt).toBeUndefined();
   seed.sync.stop();
 
   const { sync, workspace } = await open();
@@ -209,23 +212,53 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
     expect(remote).toMatchObject({ parentId, notes: "Peer notes" });
     expect(workspace.task(local.id)?.notes).toBe("Local notes");
     expect(sync.links.milestonesView(id)?.admitted).toBe(true);
+    expect(sync.links.milestonesProjectView(id)?.lastTaskSyncAt).toBe(1_000);
     const beforeRemoving = reads.length;
     await sync.links.setMilestonesProjectAdmission(id, local.id, false);
     expect(reads).toHaveLength(beforeRemoving);
     expect(sync.links.milestonesView(id)?.admitted).toBe(false);
+    time = 2_000;
+    await sync.links.syncMilestonesTitle(id);
+    await workspace.updateTask(local.id, { title: "Standalone edit" });
+    await sync.runAll(true);
+    expect(writes).toHaveLength(2);
+    expect(sync.links.milestonesProjectView(id)?.lastTaskSyncAt).toBe(1_000);
+
     await sync.links.setMilestonesProjectAdmission(id, local.id, true);
     expect(sync.links.milestonesView(id)?.admitted).toBe(true);
-    expect(writes).toHaveLength(1);
+    expect(writes).toHaveLength(2);
     await expect(sync.links.reviewMilestonesDeletion(id, local.id)).rejects.toThrow(
       "does not synchronize deletions"
     );
-    await sync.links.syncMilestonesTitle(id);
+    time = 3_000;
+    await workspace.updateTask(local.id, { title: "Admitted edit" });
+    await sync.runAll(true);
+    expect(writes).toHaveLength(3);
+    expect(sync.links.milestonesProjectView(id)?.lastTaskSyncAt).toBe(3_000);
+    const observer = await open();
+    expect(observer.sync.links.milestonesProjectView(id)?.lastTaskSyncAt).toBe(3_000);
+    observer.sync.stop();
+
+    time = 4_000;
+    remoteTitle = "Renamed plan";
+    await sync.links.previewMilestonesProject(id);
+    await sync.links.pairMilestonesProject(id, milestones, "planner", "password", {
+      localProjectId: target.id,
+      remoteProjectId: projectId,
+      owner: "planner",
+    });
+    await sync.runAll(true);
+    expect(sync.links.milestonesProjectView(id)).toMatchObject({
+      lastTaskSyncAt: 3_000,
+      remoteTitle: "Renamed plan",
+    });
 
     remote.projectId = otherProjectId;
     remoteSeq++;
     await workspace.updateTask(local.id, { title: "Changed after move" });
     await sync.runAll(true);
-    expect(writes).toHaveLength(1);
+    expect(writes).toHaveLength(3);
+    expect(sync.links.milestonesProjectView(id)?.lastTaskSyncAt).toBe(3_000);
     await expect(sync.links.refreshMilestones(id, false, local.id)).rejects.toThrow(
       "may have moved"
     );
@@ -236,7 +269,7 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
     const before = reads.length;
     await sync.links.removeMilestonesProject(id);
     expect(reads).toHaveLength(before);
-    expect(writes).toHaveLength(1);
+    expect(writes).toHaveLength(3);
     expect(sync.links.milestonesProjectView(id)).toBeUndefined();
     expect(sync.links.milestonesView(id)?.admitted).toBe(false);
     expect(workspace.task(local.id)?.links).toEqual([

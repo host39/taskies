@@ -10,7 +10,9 @@ import type { BackupSettings } from "@contracts/generated/BackupSettings";
 import type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 import type { ErrorResponse } from "@contracts/generated/ErrorResponse";
 import type { HealthResponse } from "@contracts/generated/HealthResponse";
+import type { PairedTaskCompletion } from "@contracts/generated/PairedTaskCompletion";
 import type { PairedTaskCreate } from "@contracts/generated/PairedTaskCreate";
+import type { PairedTaskNotes } from "@contracts/generated/PairedTaskNotes";
 import type { PairedTaskTitle } from "@contracts/generated/PairedTaskTitle";
 import type { PushChange } from "@contracts/generated/PushChange";
 import type { ReadyResponse } from "@contracts/generated/ReadyResponse";
@@ -41,7 +43,9 @@ export type { DetailsResponse } from "@contracts/generated/DetailsResponse";
 export type { ErrorResponse } from "@contracts/generated/ErrorResponse";
 export type { HealthResponse } from "@contracts/generated/HealthResponse";
 export type { ListResponse } from "@contracts/generated/ListResponse";
+export type { PairedTaskCompletion } from "@contracts/generated/PairedTaskCompletion";
 export type { PairedTaskCreate } from "@contracts/generated/PairedTaskCreate";
+export type { PairedTaskNotes } from "@contracts/generated/PairedTaskNotes";
 export type { PairedTaskTitle } from "@contracts/generated/PairedTaskTitle";
 export type { PushChange } from "@contracts/generated/PushChange";
 export type { ReadyResponse } from "@contracts/generated/ReadyResponse";
@@ -198,6 +202,22 @@ export const pairedTaskTitleSchema = z.strictObject({
   remoteId: z.string().min(1).max(200),
 }) satisfies z.ZodType<PairedTaskTitle>;
 
+const pairedTaskNotesSchema = z.strictObject({
+  id: z.string().min(1).max(200),
+  base: seqSchema.positive(),
+  notes: z.string().max(10_000),
+  server: z.string().min(1).max(2048),
+  remoteId: z.uuidv7(),
+}) satisfies z.ZodType<PairedTaskNotes>;
+
+const pairedTaskCompletionSchema = z.strictObject({
+  id: z.string().min(1).max(200),
+  base: seqSchema.positive(),
+  server: z.string().min(1).max(2048),
+  remoteId: z.uuidv7(),
+  done: z.boolean(),
+}) satisfies z.ZodType<PairedTaskCompletion>;
+
 export const pairedTaskCreateSchema = z.strictObject({
   projectId: z.string().min(1).max(200),
   title: z.string(),
@@ -251,6 +271,8 @@ export const syncRequestSchema = z.object({
   cursor: seqSchema.optional(),
   push: z.array(pushChangeSchema).max(MAX_PUSH).optional(),
   pairedTitle: pairedTaskTitleSchema.optional(),
+  pairedNotes: pairedTaskNotesSchema.optional(),
+  pairedCompletion: pairedTaskCompletionSchema.optional(),
   pairedCreate: pairedTaskCreateSchema.optional(),
   pairedLink: pairedTaskLinkSchema.optional(),
   pairedPlanning: pairedTaskPlanningSchema.optional(),
@@ -300,6 +322,8 @@ export const syncStatusSchema = z.object({
   seq: seqSchema,
   counts: z.record(z.string(), z.number().int().nonnegative()),
   pairedTitleWrites: z.boolean().optional(),
+  pairedNotesWrites: z.boolean().optional(),
+  pairedCompletionWrites: z.boolean().optional(),
   pairedTaskCreates: z.boolean().optional(),
   pairedTaskLinkWrites: z.boolean().optional(),
   pairedPlanningWrites: z.boolean().optional(),

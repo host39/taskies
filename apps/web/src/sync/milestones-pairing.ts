@@ -1,6 +1,7 @@
 import type { PushChange, SyncRecord } from "@taskies/contracts";
 import type { Link, Task } from "@taskies/wasm";
 import { milestoneCompletionState } from "@web/sync/milestones-completion";
+import { notesState } from "@web/sync/milestones-notes";
 import {
   type PlanningProjection,
   planningProjection,
@@ -29,6 +30,7 @@ const fields = z.object({
   completion: milestoneCompletionState.optional(),
   recurrenceVersion: z.int().positive().optional(),
   title: titleState.optional(),
+  notes: notesState.optional(),
   planning: planningState.optional(),
   deletion: z.object({ taskies: z.int().positive(), milestones: z.int().positive() }).optional(),
   creation: z.object({ projectId: z.string().min(1), title: z.string().min(1) }).optional(),
@@ -45,6 +47,7 @@ const projectPair = z.object({
   localProjectId: z.string().min(1),
   remoteProjectId: z.uuidv7(),
   remoteTitle: z.string().min(1),
+  lastTaskSyncAt: z.int().min(0).max(8_640_000_000_000_000).optional(),
 });
 const collection = z
   .object({

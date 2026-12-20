@@ -73,11 +73,17 @@ If the Milestones server enables task creation, preview its projects, select a s
 
 For a selected pair without a Habits link, use **Sync Title** from Taskies to agree on the first shared title. Later one-sided edits carry to the other app at the next account sync. If both titles change to different values, open the link and choose which one to keep. Each app checks the selected record's current sequence and preserves its other fields. A disconnected device can recover an accepted edit after reconnecting.
 
+Use **Sync Notes** to agree on a selected task’s original notes text. Later one-sided edits sync at the next account sync. If both sides diverge, choose which text to keep. This preserves Markdown source, spaces, and line breaks verbatim. Each app keeps its own attachments. Notes exceeding the shared editor limit of 10,000 UTF-16 code units, or containing invalid text, stay where they were entered.
+
 For a selected task without a Habits link, **Sync Dates** and **Sync Priority** establish independent planning baselines. Later one-sided changes sync automatically, with an explicit choice after divergent edits. A date pair can be synced when the Taskies dates are date-only and the task does not repeat. Taskies times and recurring schedules remain local. Milestones Urgent, High and Medium map to Taskies 1, 2 and 3. Milestones Low and Taskies No Priority stay in their respective apps and are shown as unsupported.
 
 Use **Pair Selected Projects** to choose an owned project in each app. The pairing is saved on the current Taskies device. **Review Project Tasks** lists current tasks and subtasks from the selected Milestones project. Choose each item to add. Newly created copies are standalone and leave the source task and its parent unchanged. Existing task links can join the pairing from their link settings. Items moved outside either paired project stop syncing under the pairing. **Keep as Standalone Link** removes one item from the pairing and keeps its reciprocal link. **Remove Project Pairing** keeps both projects, their tasks and all individual links. Admitted tasks do not use deletion sync.
 
+The paired-project settings show both project IDs and the Milestones server, with the time this device last confirmed an update to an admitted task. Project previews, successful no-op checks, and updates to standalone pairs leave that time unchanged. Removing the project pairing clears its status and keeps the individual links.
+
 If the Milestones server enables deletion sync, use **Enable Deletion Sync** to review both linked leaf tasks. At the next sync, an accepted deletion can remove the task in the other app at its reviewed revision. A newer revision, missing reference, legacy tombstone, or parent or project cascade cannot delete the other task. Use **Review Deletion Sync** while both tasks exist to review their current revisions. **Unlink This Task** keeps the records in both apps.
+
+Use **Sync Completion** to agree on the status of a linked one-off leaf task. After agreement, one-sided completion and reopening reach the other app at the next account sync when both servers support paired completion writes. Both writes use the observed destination revision. A stale write requires a fresh choice, and retries recover accepted changes without adding a second completion. Habits links, recurring tasks, and any change that would affect subtasks are excluded.
 
 For a selected recurring task without subtasks or a Habits link, Taskies records completions and the latest undo while connected to its account. Its `POST /api/v1/tasks/{id}/occurrence` takes the current task sequence and one operation ID. The account commits the new dates and receipt together. A retried operation returns its accepted receipt or the current sequence and summary. Once the device verifies both accounts and references, it forwards the summary with an exact Milestones base. Milestones displays the next day, last completion and total in the task's Taskies section. It stores the latest summary and keeps the plan's own dates.
 
@@ -88,4 +94,6 @@ Build navigation from the configured peer and an encoded record ID only on a use
 | Question | Recommendation |
 | --- | --- |
 | What if a peer cannot represent a recurrence? | Explain the mismatch and keep that record independent. Never approximate dates |
+| How should automatic project membership handle a task created or moved into a paired project? | Choose whether the task joins automatically and where to place its subtasks before enabling whole-project sync. |
+| What happens when a task, parent or project leaves the paired scope? | Decide whether to retain or unlink a peer copy. Keep deletion separately authorized by an exact reviewed leaf tombstone. |
 | Can encrypted accounts share a subset? | Keep linking off. Revisit only with a separate explicit disclosure design |
