@@ -159,6 +159,7 @@ describe("accounts", () => {
         view: (account: string) => (account === work.id ? link : undefined),
         milestonesView: () => undefined,
         milestonesViews: () => [],
+        milestonesProjectView: () => undefined,
       },
     });
     const page = detail(engine, space);
