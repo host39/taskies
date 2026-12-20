@@ -10,7 +10,7 @@ use taskies_contracts::{
 };
 use taskies_core::{
     Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Status, Synced,
-    domains::sync::services::PairedTitleEdit,
+    domains::sync::services::{PairedTaskCreate, PairedTitleEdit},
 };
 use taskies_middleware::{Caller, HttpError, JsonBody};
 use utoipa_axum::router::OpenApiRouter;
@@ -59,6 +59,23 @@ pub async fn sync(
             status: StatusCode::PAYLOAD_TOO_LARGE,
             body: Box::new(error),
         });
+    }
+    if let Some(create) = body.paired_create {
+        if !body.push.is_empty() || body.cursor.is_some() || body.paired_title.is_some() {
+            return Err(DomainError::validation("Send a paired task creation by itself.").into());
+        }
+        let change = PairedTaskCreate {
+            project_id: create.project_id,
+            title: create.title,
+            server: create.server,
+            peer_user_id: create.peer_user_id,
+            remote_id: create.remote_id,
+        };
+        let result = state
+            .sync
+            .create_paired_task(caller.user_id, change)
+            .await?;
+        return Ok(Json(to_response(result)));
     }
     if let Some(title) = body.paired_title {
         if !body.push.is_empty() || body.cursor.is_some() {
@@ -184,6 +201,7 @@ fn to_record(record: Record) -> SyncRecord {
 fn to_status(status: Status) -> SyncStatus {
     SyncStatus {
         paired_title_writes: Some(true),
+        paired_task_creates: Some(true),
         seq: status.seq,
         counts: status
             .counts

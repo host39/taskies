@@ -141,6 +141,8 @@ Response:
 
 Errors use the API's error envelope: `400` for a malformed body, `401` without a valid token, `413` for too many changes.
 
+When status advertises `pairedTaskCreates`, the device can send `pairedCreate` by itself with `projectId`, `title`, the canonical Milestones `server`, `peerUserId`, and the selected task `remoteId`. The server validates that the caller owns the destination project and that plaintext sync is active. The response identifies the one accepted task. A retry reports the matching record’s current sequence, and the next regular sync pulls that record. An unrelated record or tombstone is a conflict.
+
 ### Domain Rules
 
 A plaintext record must hold every rule its commands enforce on the device, so a buggy or hostile client cannot store a record the apps would never make. Each check reads one record:

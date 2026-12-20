@@ -22,6 +22,6 @@ pub use crate::envelopes::{DetailsResponse, ListResponse};
 pub use crate::error::ErrorResponse;
 pub use crate::health::{HealthResponse, ReadyResponse, RootResponse};
 pub use crate::sync::{
-    AcceptedChange, ClearRecordsRequest, PairedTaskTitle, PushChange, RecordVersion,
-    RejectedChange, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
+    AcceptedChange, ClearRecordsRequest, PairedTaskCreate, PairedTaskTitle, PushChange,
+    RecordVersion, RejectedChange, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
 };

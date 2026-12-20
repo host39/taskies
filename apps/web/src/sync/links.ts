@@ -23,6 +23,7 @@ import {
   type PendingCompletion,
 } from "@web/sync/milestones-completion";
 import {
+  createdTaskId,
   linkedToHabits,
   type MilestonesDetails,
   type MilestonesPair,
@@ -52,7 +53,10 @@ import { localDateTime } from "@web/views/dates";
 import type { Workspace } from "@web/workspace/workspace";
 
 const prefix = "link:habits:";
-type MilestonesSelection = { localId: string; remoteId: string; owner: string };
+type MilestonesSelection = { remoteId: string; owner: string } & (
+  | { localId: string }
+  | { projectId: string }
+);
 type Status = "synced" | "syncing" | "paused" | "error" | "signedOut";
 type Request =
   | { server: string; username: string; password: string }
@@ -539,8 +543,14 @@ export class Links {
   ) {
     if (pairing) {
       if (!sameAccount(pairing, identity.taskies, identity.owner, server)) throw different();
-    } else if (!selected || !this.milestonesTask(id, selected.localId)) {
-      throw new PeerError("Choose a task from this Taskies account.");
+    } else if (!selected) {
+      throw new PeerError("Choose a task or project from this Taskies account.");
+    } else if (
+      "projectId" in selected
+        ? !this.ownership(id)(selected.projectId)
+        : !this.milestonesTask(id, selected.localId)
+    ) {
+      throw new PeerError("Choose a task or project from this Taskies account.");
     }
   }
 
@@ -555,11 +565,13 @@ export class Links {
   ): Promise<MilestonesPair> {
     if (before) return { ...before, token: session.token };
     if (!selected) throw new PeerError("Choose one task from each app.");
-    const { localId, remoteId } = selected;
+    const { remoteId } = selected;
     const row = await readPairedTask(peer, { token: session.token, remoteId });
     if (!row?.data) throw new PeerError("This Milestones task is unavailable.");
-    const task = this.milestonesTask(id, localId);
-    if (!task) throw new PeerError("This Taskies task is unavailable.");
+    const localId =
+      "localId" in selected
+        ? selected.localId
+        : await createdTaskId({ owner: identity.owner, server, userId: session.userId }, remoteId);
     const pair: MilestonesPair = {
       ...identity,
       ...session,
@@ -569,8 +581,14 @@ export class Links {
       sequence: row.seq,
       pending: "add",
     };
+    const detail = reciprocalChange(pair, row).detail;
+    if ("projectId" in selected) {
+      if (!detail) throw new PeerError("This Milestones task is unavailable.");
+      return { ...pair, creation: { projectId: selected.projectId, title: detail.title } };
+    }
+    const task = this.milestonesTask(id, localId);
+    if (!task) throw new PeerError("This Taskies task is unavailable.");
     reflectLocal(task, pair, true);
-    reciprocalChange(pair, row);
     return pair;
   }
 
@@ -635,10 +653,14 @@ export class Links {
     signal: AbortSignal
   ) {
     await this.verifyMilestones(id, pair, peer, signal);
-    if (pair.pending !== "remove" && !this.milestonesTask(id, pair.localId))
-      throw new PeerError("This Taskies task is unavailable. Disconnect its link.");
     let row = await readPairedTask(peer, pair);
     const desired = reciprocalChange(pair, row);
+    if (pair.pending === "add" && pair.creation) {
+      await this.ensureCreatedTask(id, pair, desired.detail, signal);
+      await this.verifyMilestones(id, pair, peer, signal);
+    }
+    if (pair.pending !== "remove" && !this.milestonesTask(id, pair.localId))
+      throw new PeerError("This Taskies task is unavailable. Disconnect its link.");
     if (desired.change) {
       const response = await peer.exchange(
         pair.token,
@@ -672,10 +694,40 @@ export class Links {
       sequence: row.seq,
       pending: undefined,
       completion: pair.completion ?? agreed,
+      creation: undefined,
     };
     await this.saveMilestones(id, next, pair, true);
     this.milestoneDetails.set(id, settled.detail);
     this.notify();
+  }
+
+  private async ensureCreatedTask(
+    id: string,
+    pair: MilestonesPair,
+    remote: MilestonesDetails | undefined,
+    signal: AbortSignal
+  ) {
+    if (!remote) throw new PeerError("This Milestones task is unavailable. Disconnect its link.");
+    const token = this.sync.secret(id);
+    if (!token || !pair.creation) throw inactive();
+    const { title, projectId } = pair.creation;
+    if (!this.ownership(id)(projectId))
+      throw new PeerError("The selected Taskies project is unavailable.");
+    const peer = new Peer(pair.taskies, signal);
+    const sequence = await peer.createPairedTask(token, pair.localId, {
+      title,
+      projectId,
+      server: pair.server,
+      peerUserId: pair.userId,
+      remoteId: pair.remoteId,
+    });
+    await waitForAccount(this.sync.run(id, true), signal);
+    await waitForAccount(this.sync.idle(id), signal);
+    if ((this.sync.taskSequence(id, pair.localId) ?? 0) < sequence)
+      throw new PeerError("The task was created. Sync Taskies and retry to finish linking.");
+    const task = this.milestonesTask(id, pair.localId);
+    if (!task || task.projectId !== projectId || reflectLocal(task, pair, true) !== task)
+      throw new PeerError("The Taskies task moved or changed. Disconnect its link.");
   }
 
   private async saveMilestones(

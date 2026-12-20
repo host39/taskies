@@ -20,6 +20,7 @@ const state = z.object({
   completion: milestoneCompletionState.optional(),
   recurrenceVersion: z.int().positive().optional(),
   title: titleState.optional(),
+  creation: z.object({ projectId: z.string().min(1), title: z.string().min(1) }).optional(),
 });
 export type MilestonesPair = z.infer<typeof state>;
 
@@ -63,6 +64,15 @@ export function reflectLocal(task: Task, pair: MilestonesPair, active: boolean):
     ...task,
     links: active ? [...links, reference] : links.filter((item) => !same(item, reference)),
   };
+}
+
+export async function createdTaskId(
+  binding: { owner: string; server: string; userId: string },
+  id: string
+) {
+  const key = JSON.stringify([binding.owner, binding.server, binding.userId, "tasks", id]);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
+  return `milestones-${Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
 export async function readPairedTask(
