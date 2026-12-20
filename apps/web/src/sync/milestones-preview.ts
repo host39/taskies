@@ -6,6 +6,7 @@ type RecordSummary = {
   id: string;
   title?: string;
   project?: string;
+  parent?: string;
   archived?: boolean;
 };
 export type MilestonesPreview = Counts & {
@@ -13,6 +14,8 @@ export type MilestonesPreview = Counts & {
   projectChoices: { id: string; title: string }[];
   owner?: string;
   server?: string;
+  projectPreviews?: true;
+  createsTasks?: true;
 };
 
 /** Count current records without storing the planning snapshot or session. */
@@ -20,13 +23,16 @@ export async function readMilestonesPreview(
   peer: Pick<Peer, "exchange">,
   token: string,
   verify: () => Promise<void>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  projectId?: string
 ): Promise<MilestonesPreview> {
   let cursor = 0;
   const records = new Map<string, RecordSummary>();
   for (let page = 0; page < 200; page++) {
     signal.throwIfAborted();
-    const response = await peer.exchange(token, cursor, []);
+    const response = projectId
+      ? await peer.exchange(token, cursor, [], undefined, projectId)
+      : await peer.exchange(token, cursor, []);
     for (const { kind, id, data } of response.pull) {
       if (kind !== "projects" && kind !== "tasks" && kind !== "labels")
         throw new Error("Milestones returned an invalid record.");
@@ -53,6 +59,7 @@ function fields(kind: keyof Counts, id: string, data: unknown): RecordSummary {
     id,
     title: typeof fields[name] === "string" ? fields[name] : undefined,
     project: typeof fields.projectId === "string" ? fields.projectId : undefined,
+    parent: typeof fields.parentId === "string" ? fields.parentId : undefined,
     archived: fields.archived === true,
   };
 }
@@ -62,6 +69,9 @@ function summarize(records: Iterable<RecordSummary>): MilestonesPreview {
   const projects = new Map(
     list.filter(({ kind }) => kind === "projects").map(({ id, title }) => [id, title])
   );
+  const tasks = new Map(
+    list.filter(({ kind }) => kind === "tasks").map(({ id, title }) => [id, title])
+  );
   const result: MilestonesPreview = {
     projects: 0,
     tasks: 0,
@@ -69,12 +79,12 @@ function summarize(records: Iterable<RecordSummary>): MilestonesPreview {
     selectable: [],
     projectChoices: [],
   };
-  for (const { kind, id, title, project, archived } of list) {
+  for (const { kind, id, title, project, parent, archived } of list) {
     result[kind]++;
     if (kind === "projects" && title && !archived) result.projectChoices.push({ id, title });
     if (kind === "tasks" && title) {
-      const parent = project && projects.get(project);
-      result.selectable.push({ id, title: parent ? `${parent} / ${title}` : title });
+      const path = [project && projects.get(project), parent && tasks.get(parent), title];
+      result.selectable.push({ id, title: path.filter(Boolean).join(" / ") });
     }
   }
   return result;

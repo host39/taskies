@@ -5,7 +5,7 @@ import { loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
-import { milestonesPairPrefix, restoreMilestonesPairs } from "@web/sync/milestones-pairing";
+import { milestonesPairPrefix, restoreMilestonesLink } from "@web/sync/milestones-pairing";
 import { Peer, type PeerPush, peerBase } from "@web/sync/peer";
 import type { Adapter } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
@@ -186,7 +186,7 @@ test("migrates a legacy link, syncs another pair independently, and unlinks only
     if (!saved) throw new Error("Missing migrated connection");
     expect(JSON.parse(saved)).toMatchObject({ version: 1, binding: { token: "renewed" } });
     expect(saved.split('"token"')).toHaveLength(2);
-    expect(restoreMilestonesPairs(saved, peerBase)).toEqual([
+    expect(restoreMilestonesLink(saved, peerBase)?.pairs).toEqual([
       expect.objectContaining({
         localId: first.id,
         remoteId: firstId,
