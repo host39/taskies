@@ -24,6 +24,7 @@ const fields = z.object({
   localId: z.string().min(1),
   remoteId: z.uuidv7(),
   sequence: z.int().nonnegative(),
+  admitted: z.literal(true).optional(),
   pending: z.enum(["add", "remove"]).optional(),
   completion: milestoneCompletionState.optional(),
   recurrenceVersion: z.int().positive().optional(),
@@ -40,47 +41,67 @@ const fields = z.object({
     .optional(),
 });
 const single = binding.extend(fields.shape);
+const projectPair = z.object({
+  localProjectId: z.string().min(1),
+  remoteProjectId: z.uuidv7(),
+  remoteTitle: z.string().min(1),
+});
 const collection = z
   .object({
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
     binding,
-    pairs: z.array(fields).min(1),
+    pairs: z.array(fields),
+    project: projectPair.optional(),
   })
   .refine(
-    ({ pairs }) =>
+    ({ pairs, project, version }) =>
+      (pairs.length > 0 || !!project) &&
+      (version === 2 || !project) &&
+      (!pairs.some((pair) => pair.admitted) || !!project) &&
       new Set(pairs.map(({ localId }) => localId)).size === pairs.length &&
       new Set(pairs.map(({ remoteId }) => remoteId)).size === pairs.length
   );
 
+export type MilestonesBinding = z.infer<typeof binding>;
 export type MilestonesPair = z.infer<typeof single>;
+export type MilestonesProjectPair = z.infer<typeof projectPair>;
+export type MilestonesLinkState = {
+  binding: MilestonesBinding;
+  pairs: MilestonesPair[];
+  project?: MilestonesProjectPair;
+};
 
-export function restoreMilestonesPairs(
+export function restoreMilestonesLink(
   secret: string,
   canonical: (value: string) => string
-): MilestonesPair[] | undefined {
+): MilestonesLinkState | undefined {
   try {
     const value: unknown = JSON.parse(secret);
-    const pairs =
+    const link =
       value && typeof value === "object" && "version" in value
-        ? expandMilestonesPairs(collection.parse(value))
-        : [single.parse(value)];
-    const [first] = pairs;
-    if (canonical(first.server) === first.server && canonical(first.taskies) === first.taskies)
-      return pairs;
+        ? expandMilestonesLink(collection.parse(value))
+        : { binding: binding.parse(value), pairs: [single.parse(value)] };
+    const { server, taskies } = link.binding;
+    if (canonical(server) === server && canonical(taskies) === taskies) return link;
   } catch {
     return;
   }
 }
 
-function expandMilestonesPairs(saved: z.infer<typeof collection>): MilestonesPair[] {
-  return saved.pairs.map((pair) => ({ ...saved.binding, ...pair }));
+function expandMilestonesLink(saved: z.infer<typeof collection>): MilestonesLinkState {
+  return {
+    binding: saved.binding,
+    pairs: saved.pairs.map((pair) => ({ ...saved.binding, ...pair })),
+    project: saved.project,
+  };
 }
 
-export function storeMilestonesPairs(pairs: readonly MilestonesPair[]) {
+export function storeMilestonesLink(link: MilestonesLinkState) {
   return JSON.stringify({
-    version: 1,
-    binding: binding.parse(pairs[0]),
-    pairs: pairs.map((pair) => fields.parse(pair)),
+    version: link.project ? 2 : 1,
+    binding: binding.parse(link.binding),
+    pairs: link.pairs.map((pair) => fields.parse(pair)),
+    project: link.project,
   });
 }
 
@@ -159,9 +180,12 @@ export async function milestoneCreationId(
 
 export async function readPairedTask(
   peer: Pick<Peer, "exchange">,
-  pair: Pick<MilestonesPair, "token" | "remoteId">
+  pair: Pick<MilestonesPair, "token" | "remoteId">,
+  projectId?: string
 ) {
-  const response = await peer.exchange(pair.token, 0, [], pair.remoteId);
+  const response = projectId
+    ? await peer.exchange(pair.token, 0, [], pair.remoteId, projectId)
+    : await peer.exchange(pair.token, 0, [], pair.remoteId);
   return response.pull[0];
 }
 

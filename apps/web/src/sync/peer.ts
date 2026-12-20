@@ -81,8 +81,17 @@ const capability = z.discriminatedUnion("app", [
     planningWrites: z.boolean().optional(),
     deletionWrites: z.boolean().optional(),
     pairedTaskCreates: z.boolean().optional(),
+    projectPreviews: z.boolean().optional(),
   }),
 ]);
+function pairingFeatures(status: z.infer<typeof capability>) {
+  if (status.app !== "milestones") return { createsTasks: false };
+  return {
+    createsTasks: status.pairedTaskCreates === true,
+    ...(status.projectPreviews && { projectPreviews: true as const }),
+  };
+}
+
 const names = { habits: "Habits", milestones: "Milestones" } as const;
 const collections = {
   habits: new Set(["habits", "completions"]),
@@ -103,6 +112,16 @@ function key({ kind, id }: Pick<PushChange, "kind" | "id">): string {
 }
 
 type Change = Pick<PushChange, "kind" | "id" | "data">;
+
+function projectPreviewChange(change: Change, projectId: string): boolean {
+  if (change.kind === "projects") return change.id === projectId;
+  return (
+    change.kind === "tasks" &&
+    (change.data === null ||
+      z.object({ projectId: z.literal(projectId) }).safeParse(change.data).success)
+  );
+}
+
 type Valid = (change: Change) => boolean;
 
 function valid(app: PeerApp, { kind, id, data }: Change): boolean {
@@ -461,7 +480,7 @@ export class Peer {
     username: string,
     password: string,
     requireWrites = false
-  ): Promise<{ token: string; userId: string; createsTasks?: boolean }> {
+  ): Promise<{ token: string; userId: string; createsTasks?: boolean; projectPreviews?: true }> {
     const capabilities = await this.enabled();
     if (requireWrites && (capabilities.app !== "milestones" || !capabilities.referenceWrites))
       throw this.failure(403);
@@ -485,7 +504,7 @@ export class Peer {
       return {
         token: outcome.token,
         userId: outcome.user.id,
-        createsTasks: capabilities.app === "milestones" && capabilities.pairedTaskCreates === true,
+        ...pairingFeatures(capabilities),
       };
     } catch (error) {
       if (error instanceof AuthError) {
@@ -511,12 +530,20 @@ export class Peer {
     token: string,
     cursor: number,
     push: PeerPush[],
-    taskId?: string
+    taskId?: string,
+    projectId?: string
   ): Promise<SyncResponse> {
     const request = syncRequestSchema.safeParse({ cursor, push });
     const pending = new Set(push.map(key));
     const validChange = (change: Change) =>
-      valid(this.app, change) && (!taskId || (change.kind === "tasks" && change.id === taskId));
+      valid(this.app, change) &&
+      (!taskId || (change.kind === "tasks" && change.id === taskId)) &&
+      (!projectId || projectPreviewChange(change, projectId));
+    if (
+      projectId &&
+      (this.app !== "milestones" || push.length || !z.uuidv7().safeParse(projectId).success)
+    )
+      throw new PeerError("Select a valid Milestones project for a read-only preview.");
     if (taskId && (this.app !== "milestones" || !z.uuidv7().safeParse(taskId).success))
       throw new PeerError("Select a valid Milestones task.");
     if (this.app === "milestones" && push.length && !taskId)
@@ -533,6 +560,7 @@ export class Peer {
       body: JSON.stringify({
         ...request.data,
         taskId,
+        projectId,
         push: request.data.push?.map((row, index) => ({
           ...row,
           completionFor: push[index].completionFor,
