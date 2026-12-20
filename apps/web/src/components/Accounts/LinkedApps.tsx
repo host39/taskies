@@ -209,15 +209,26 @@ function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
   const [method, setMethod] = useState<MilestonesLinkMethod>();
   const [remoteProjectId, setRemoteProjectId] = useState("");
   const [remoteId, setRemoteId] = useState("");
+  const [focusedId, setFocusedId] = useState<string>();
   const { projects, tasks } = useWorkspaceState();
   const accountByProject = projectAccounts(projects);
-  const paired = links.milestonesView(id);
-  if (paired) return <MilestonesConnection id={id} links={links} pairing={paired} />;
-  const available = tasks.filter((task) => accountByProject.get(task.projectId) === id);
+  const pairs = links.milestonesViews(id);
+  const paired = pairs.find((pair) => pair.localId === focusedId) ?? pairs[0];
+  const localPairs = new Set(pairs.map((pair) => pair.localId));
+  const remotePairs = new Set(pairs.map((pair) => pair.remoteId));
+  const available = tasks.filter(
+    (task) => accountByProject.get(task.projectId) === id && !localPairs.has(task.id)
+  );
+  const remoteTasks = preview?.selectable.filter((task) => !remotePairs.has(task.id)) ?? [];
   const targets = projectOptions(
     projects.filter((project) => accountByProject.get(project.id) === id)
   );
-  const options = milestonesLinkMethods(preview, available.length > 0, targets.length > 0);
+  const options = milestonesLinkMethods({
+    taskiesTask: available.length > 0,
+    taskiesProject: targets.length > 0,
+    milestonesTask: remoteTasks.length > 0,
+    milestonesProject: !!preview?.projectChoices.length,
+  });
   const selectedMethod = options.find((option) => option.id === method)?.id ?? options[0]?.id;
   const server = preview?.server;
   const selection = selectedMilestonesLink(selectedMethod, {
@@ -229,8 +240,25 @@ function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
   });
   return (
     <>
+      {pairs.length > 1 && (
+        <PrefBlock>
+          <MilestonesTaskChoice
+            label="Linked Task"
+            options={pairs.map((pair) => ({
+              id: pair.localId,
+              title: pair.title ?? "Milestones Task Link",
+            }))}
+            value={paired.localId}
+            select={setFocusedId}
+          />
+        </PrefBlock>
+      )}
+      {paired && (
+        <MilestonesConnection key={paired.localId} id={id} links={links} pairing={paired} />
+      )}
       <Pair
         app="Milestones"
+        server={paired?.server}
         onPair={async (server, user, password) => {
           setLocalId("");
           setProjectId("");
@@ -288,7 +316,7 @@ function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
           ) : (
             <MilestonesTaskChoice
               label="Milestones Task"
-              options={preview.selectable}
+              options={remoteTasks}
               value={remoteId}
               select={setRemoteId}
             />
@@ -301,32 +329,45 @@ function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
           app="Milestones"
           mode={selectedMethod}
           server={server}
-          onPair={(address, user, password) =>
-            links.pairMilestones(id, address, user, password, selection)
-          }
+          onPair={async (address, user, password) => {
+            try {
+              await links.pairMilestones(id, address, user, password, selection);
+            } finally {
+              const added = links.milestonesViews(id).find((pair) => !localPairs.has(pair.localId));
+              if (added) {
+                setFocusedId(added.localId);
+                setPreview(undefined);
+              }
+            }
+          }}
         />
       )}
     </>
   );
 }
 
-function milestonesLinkMethods(
-  preview: MilestonesPreview | undefined,
-  hasTask: boolean,
-  hasProject: boolean
-) {
-  const hasMilestonesTask = !!preview?.selectable.length;
+function milestonesLinkMethods({
+  taskiesTask,
+  taskiesProject,
+  milestonesTask,
+  milestonesProject,
+}: {
+  taskiesTask: boolean;
+  taskiesProject: boolean;
+  milestonesTask: boolean;
+  milestonesProject: boolean;
+}) {
   const options = [
-    { id: "link", title: "Link Existing Task", available: hasTask && hasMilestonesTask },
+    { id: "link", title: "Link Existing Task", available: taskiesTask && milestonesTask },
     {
       id: "createTaskies",
       title: "Create Task in Taskies",
-      available: hasProject && hasMilestonesTask,
+      available: taskiesProject && milestonesTask,
     },
     {
       id: "createMilestones",
       title: "Create Task in Milestones",
-      available: hasTask && !!preview?.projectChoices.length,
+      available: taskiesTask && milestonesProject,
     },
   ] satisfies { id: MilestonesLinkMethod; title: string; available: boolean }[];
   return options.filter((option) => option.available);
@@ -394,6 +435,7 @@ function MilestonesConnection({
   links: Sync["links"];
   pairing: NonNullable<ReturnType<Sync["links"]["milestonesView"]>>;
 }) {
+  const { localId } = pairing;
   const { run } = useUi();
   const [busy, setBusy] = useState(false);
   const perform = async (action: () => Promise<void>) => {
@@ -404,7 +446,7 @@ function MilestonesConnection({
   return (
     <>
       <PrefItem
-        title={pairing.detail?.title ?? "Milestones Task Link"}
+        title={pairing.detail?.title ?? pairing.title ?? "Milestones Task Link"}
         summary={
           <>
             <span className="block break-all">{pairing.server}</span>
@@ -417,14 +459,16 @@ function MilestonesConnection({
       <PrefButton
         title={pairing.pending ? "Recover Milestones Link" : "Refresh Task Details"}
         disabled={busy}
-        onClick={() => void perform(() => links.refreshMilestones(id))}
+        onClick={() => void perform(() => links.refreshMilestones(id, false, localId))}
       />
       {pairing.canSyncTitle && (
         <PrefButton
           title="Sync Title"
           summary="Sync the title of the selected task."
           disabled={busy}
-          onClick={() => void perform(() => links.syncMilestonesTitle(id))}
+          onClick={() =>
+            void perform(() => links.syncMilestonesTitle(id, undefined, false, localId))
+          }
         />
       )}
       {pairing.canSyncTitle && pairing.titleChoice && (
@@ -432,12 +476,16 @@ function MilestonesConnection({
           <PrefButton
             title="Keep Taskies Title"
             disabled={busy}
-            onClick={() => void perform(() => links.syncMilestonesTitle(id, "taskies"))}
+            onClick={() =>
+              void perform(() => links.syncMilestonesTitle(id, "taskies", false, localId))
+            }
           />
           <PrefButton
             title="Keep Milestones Title"
             disabled={busy}
-            onClick={() => void perform(() => links.syncMilestonesTitle(id, "milestones"))}
+            onClick={() =>
+              void perform(() => links.syncMilestonesTitle(id, "milestones", false, localId))
+            }
           />
         </>
       )}
@@ -446,7 +494,7 @@ function MilestonesConnection({
           title="Sync Completion"
           summary="Sync completion or reopening for the selected task."
           disabled={busy}
-          onClick={() => void perform(() => links.syncMilestonesCompletion(id))}
+          onClick={() => void perform(() => links.syncMilestonesCompletion(id, undefined, localId))}
         />
       )}
       {pairing.canSyncCompletion && pairing.completionChoice && (
@@ -454,12 +502,16 @@ function MilestonesConnection({
           <PrefButton
             title="Use Taskies Completion"
             disabled={busy}
-            onClick={() => void perform(() => links.syncMilestonesCompletion(id, "taskies"))}
+            onClick={() =>
+              void perform(() => links.syncMilestonesCompletion(id, "taskies", localId))
+            }
           />
           <PrefButton
             title="Use Milestones Completion"
             disabled={busy}
-            onClick={() => void perform(() => links.syncMilestonesCompletion(id, "milestones"))}
+            onClick={() =>
+              void perform(() => links.syncMilestonesCompletion(id, "milestones", localId))
+            }
           />
         </>
       )}
@@ -467,19 +519,21 @@ function MilestonesConnection({
         app="Milestones"
         mode="renew"
         server={pairing.server}
-        onPair={(server, user, password) => links.pairMilestones(id, server, user, password)}
+        onPair={(server, user, password) =>
+          links.pairMilestones(id, server, user, password, undefined, localId)
+        }
       />
       <PrefButton
-        title="Disconnect Milestones"
+        title="Unlink This Task"
         summary="Remove the link in both apps."
         disabled={busy}
-        onClick={() => void perform(() => links.refreshMilestones(id, true))}
+        onClick={() => void perform(() => links.refreshMilestones(id, true, localId))}
       />
       <PrefButton
-        title="Forget Milestones on This Device"
+        title="Forget This Link on This Device"
         summary="Remove the local connection. The Milestones reference may remain."
         disabled={busy}
-        onClick={() => void perform(() => links.forgetMilestones(id))}
+        onClick={() => void perform(() => links.forgetMilestones(id, localId))}
       />
     </>
   );
@@ -515,7 +569,7 @@ function pairCopy(app: "Habits" | "Milestones", savedServer: boolean, mode: Pair
   }
   if (app === "Milestones") {
     return {
-      title: "Preview Milestones",
+      title: savedServer ? "Link Another Task" : "Preview Milestones",
       summary: "See how many projects and tasks are available.",
       detail: "The preview is read-only.",
       submit: "Show Preview",

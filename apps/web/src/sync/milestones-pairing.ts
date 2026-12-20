@@ -7,14 +7,17 @@ import { z } from "zod";
 
 export const milestonesPairPrefix = "link:milestones:";
 
-const state = z.object({
+const binding = z.object({
   server: z.string(),
   taskies: z.string(),
   owner: z.string().min(1),
   userId: z.string().min(1),
+  token: z.string().min(1),
+});
+
+const fields = z.object({
   localId: z.string().min(1),
   remoteId: z.uuidv7(),
-  token: z.string().min(1),
   sequence: z.int().nonnegative(),
   pending: z.enum(["add", "remove"]).optional(),
   completion: milestoneCompletionState.optional(),
@@ -29,19 +32,49 @@ const state = z.object({
     })
     .optional(),
 });
-export type MilestonesPair = z.infer<typeof state>;
+const single = binding.extend(fields.shape);
+const collection = z
+  .object({
+    version: z.literal(1),
+    binding,
+    pairs: z.array(fields).min(1),
+  })
+  .refine(
+    ({ pairs }) =>
+      new Set(pairs.map(({ localId }) => localId)).size === pairs.length &&
+      new Set(pairs.map(({ remoteId }) => remoteId)).size === pairs.length
+  );
 
-export function restoreMilestonesPair(
+export type MilestonesPair = z.infer<typeof single>;
+
+export function restoreMilestonesPairs(
   secret: string,
   canonical: (value: string) => string
-): MilestonesPair | undefined {
+): MilestonesPair[] | undefined {
   try {
-    const parsed = state.parse(JSON.parse(secret));
-    if (canonical(parsed.server) === parsed.server && canonical(parsed.taskies) === parsed.taskies)
-      return parsed;
+    const value: unknown = JSON.parse(secret);
+    const pairs =
+      value && typeof value === "object" && "version" in value
+        ? expandMilestonesPairs(collection.parse(value))
+        : [single.parse(value)];
+    const [first] = pairs;
+    if (canonical(first.server) === first.server && canonical(first.taskies) === first.taskies)
+      return pairs;
   } catch {
     return;
   }
+}
+
+function expandMilestonesPairs(saved: z.infer<typeof collection>): MilestonesPair[] {
+  return saved.pairs.map((pair) => ({ ...saved.binding, ...pair }));
+}
+
+export function storeMilestonesPairs(pairs: readonly MilestonesPair[]) {
+  return JSON.stringify({
+    version: 1,
+    binding: binding.parse(pairs[0]),
+    pairs: pairs.map((pair) => fields.parse(pair)),
+  });
 }
 
 const details = z.object({
