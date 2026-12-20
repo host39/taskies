@@ -11,7 +11,8 @@ use taskies_contracts::{
 use taskies_core::{
     Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Status, Synced,
     domains::sync::services::{
-        PairedLinkEdit, PairedPlanningEdit, PairedTaskCreate, PairedTitleEdit, PlanningFields,
+        PairedDeletionTarget, PairedLinkEdit, PairedPlanningEdit, PairedTaskCreate,
+        PairedTitleEdit, PlanningFields,
     },
 };
 use taskies_middleware::{Caller, HttpError, JsonBody};
@@ -61,6 +62,33 @@ pub async fn sync(
             status: StatusCode::PAYLOAD_TOO_LARGE,
             body: Box::new(error),
         });
+    }
+    let read_deletion = body.paired_deletion_state.is_some();
+    let write_deletion = body.paired_delete.is_some();
+    if (read_deletion || write_deletion)
+        && ((read_deletion && write_deletion)
+            || !body.push.is_empty()
+            || body.cursor.is_some()
+            || body.paired_title.is_some()
+            || body.paired_create.is_some()
+            || body.paired_link.is_some()
+            || body.paired_planning.is_some())
+    {
+        return Err(DomainError::validation("Send one paired deletion request by itself.").into());
+    }
+    if let Some(target) = body.paired_deletion_state {
+        let result = state
+            .sync
+            .paired_deletion_state(caller.user_id, deletion_target(target))
+            .await?;
+        return Ok(Json(to_response(result)));
+    }
+    if let Some(delete) = body.paired_delete {
+        let result = state
+            .sync
+            .delete_paired_task(caller.user_id, deletion_target(delete.target), delete.base)
+            .await?;
+        return Ok(Json(to_response(result)));
     }
     if let Some(planning) = body.paired_planning {
         if !body.push.is_empty()
@@ -194,7 +222,17 @@ pub async fn clear(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(crate) fn to_change(change: PushChange) -> Change {
+pub(crate) fn deletion_target(
+    target: taskies_contracts::PairedDeletionTarget,
+) -> PairedDeletionTarget {
+    PairedDeletionTarget {
+        id: target.id,
+        server: target.server,
+        remote_id: target.remote_id,
+    }
+}
+
+fn to_change(change: PushChange) -> Change {
     Change {
         kind: change.kind,
         id: change.id,
@@ -252,6 +290,7 @@ fn to_status(status: Status) -> SyncStatus {
         paired_task_creates: Some(true),
         paired_task_link_writes: Some(true),
         paired_planning_writes: Some(true),
+        paired_deletion_writes: Some(true),
         seq: status.seq,
         counts: status
             .counts

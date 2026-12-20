@@ -1,5 +1,6 @@
 mod occurrences;
 mod paired_create;
+mod paired_delete;
 mod paired_link;
 mod paired_planning;
 mod paired_title;
@@ -17,3 +18,4 @@ pub use paired_planning::{PairedPlanningEdit, PlanningFields};
 pub use paired_title::PairedTitleEdit;
 
 pub use paired_create::PairedTaskCreate;
+pub use paired_delete::PairedDeletionTarget;

@@ -1,5 +1,6 @@
 import {
   apiRoutes,
+  type PairedDeletionTarget,
   type PairedTaskCreate,
   type PairedTaskLink,
   type PairedTaskPlanning,
@@ -55,6 +56,7 @@ export type PeerPush = PushChange & {
   completionFor?: { server: string; id: string };
   titleFor?: { server: string; id: string };
   planningFor?: { server: string; id: string; field: PlanningField };
+  deletionFor?: { server: string; id: string };
 };
 export type MilestonesTaskCreate = {
   projectId: string;
@@ -77,6 +79,7 @@ const capability = z.discriminatedUnion("app", [
     recurrenceWrites: z.boolean().optional(),
     titleWrites: z.boolean().optional(),
     planningWrites: z.boolean().optional(),
+    deletionWrites: z.boolean().optional(),
     pairedTaskCreates: z.boolean().optional(),
   }),
 ]);
@@ -294,6 +297,60 @@ export class Peer {
     return this.selectedTaskSequence(response, selected.id, "Taskies");
   }
 
+  async ownDeletionState(token: string, target: PairedDeletionTarget) {
+    const headers = { Authorization: `Bearer ${token}` };
+    const status = await this.accountRequest(apiRoutes.syncStatus, { headers });
+    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedDeletionWrites)
+      throw new PeerError("This Taskies server does not support paired deletions.");
+    const response = await this.accountRequest(apiRoutes.sync, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ pairedDeletionState: target }),
+    });
+    return this.deletionState(response, target.id);
+  }
+
+  async milestonesDeletionState(
+    token: string,
+    target: { taskId: string; server: string; id: string }
+  ) {
+    const response = await this.json(apiRoutes.sync, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "X-Taskies-Link": "1",
+      },
+      body: JSON.stringify({ pairedDeletionState: target }),
+    });
+    return this.deletionState(response, target.taskId);
+  }
+
+  async deleteOwnPairedTask(token: string, target: PairedDeletionTarget, base: number) {
+    const response = await this.accountRequest(apiRoutes.sync, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ pairedDelete: { target, base } }),
+    });
+    return this.selectedTaskSequence(response, target.id, "Taskies");
+  }
+
+  private deletionState(response: unknown, id: string) {
+    const result = syncResponseSchema.parse(response);
+    const [record] = result.pull;
+    if (result.more || result.accepted.length || result.rejected.length || result.pull.length > 1)
+      throw new PeerError("The server returned an invalid paired deletion state.");
+    if (!record) return undefined;
+    if (
+      record.kind !== "tasks" ||
+      record.id !== id ||
+      record.seq <= 0 ||
+      (record.data !== null && !z.object({ id: z.literal(id) }).safeParse(record.data).success)
+    )
+      throw new PeerError("The server returned an unrelated paired deletion state.");
+    return { seq: record.seq, deleted: record.data === null };
+  }
+
   async createPairedTask(token: string, expectedId: string, selected: PairedTaskCreate) {
     const auth = { Authorization: `Bearer ${token}` };
     const status = await this.json(apiRoutes.syncStatus, { headers: auth }).catch(
@@ -481,6 +538,7 @@ export class Peer {
           completionFor: push[index].completionFor,
           titleFor: push[index].titleFor,
           planningFor: push[index].planningFor,
+          deletionFor: push[index].deletionFor,
         })),
       }),
     });

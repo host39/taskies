@@ -30,6 +30,15 @@ pub trait RecordRepository: Send + Sync {
     /// One record of the user, tombstone or not, read without a lock.
     async fn find(&self, user: Uuid, kind: Kind, id: &str) -> DomainResult<Option<Record>>;
 
+    /// One authoritative leaf tombstone, available only for its former reciprocal link.
+    async fn paired_tombstone(
+        &self,
+        user: Uuid,
+        id: &str,
+        server: &str,
+        remote_id: &str,
+    ) -> DomainResult<Option<Record>>;
+
     /// Every live record of the user (no deletions), read as one consistent snapshot without
     /// waiting for sync requests (server backups).
     async fn snapshot(&self, user: Uuid) -> DomainResult<Vec<Record>>;

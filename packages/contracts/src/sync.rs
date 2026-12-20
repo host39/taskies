@@ -32,6 +32,12 @@ pub struct SyncRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub paired_planning: Option<PairedTaskPlanning>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paired_deletion_state: Option<PairedDeletionTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paired_delete: Option<PairedTaskDelete>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
@@ -99,6 +105,24 @@ pub enum PairedPlanningFields {
 
 fn present_date<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
     Option::deserialize(input)
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairedDeletionTarget {
+    pub id: String,
+    pub server: String,
+    pub remote_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairedTaskDelete {
+    pub target: PairedDeletionTarget,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub base: i64,
 }
 
 /// One pushed change. `data: null` deletes the record.
@@ -216,6 +240,9 @@ pub struct SyncStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub paired_planning_writes: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paired_deletion_writes: Option<bool>,
 }
 
 /// `DELETE /api/v1/records` request.

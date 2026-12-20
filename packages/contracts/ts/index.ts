@@ -25,7 +25,9 @@ import type { SyncResponse } from "@contracts/generated/SyncResponse";
 import type { SyncStatus } from "@contracts/generated/SyncStatus";
 import type { UploadedAttachment } from "@contracts/generated/UploadedAttachment";
 import { z } from "zod";
+import type { PairedDeletionTarget } from "./generated/PairedDeletionTarget";
 import type { PairedPlanningFields } from "./generated/PairedPlanningFields";
+import type { PairedTaskDelete } from "./generated/PairedTaskDelete";
 import type { PairedTaskLink } from "./generated/PairedTaskLink";
 import type { PairedTaskPlanning } from "./generated/PairedTaskPlanning";
 
@@ -53,7 +55,9 @@ export type { SyncRequest } from "@contracts/generated/SyncRequest";
 export type { SyncResponse } from "@contracts/generated/SyncResponse";
 export type { SyncStatus } from "@contracts/generated/SyncStatus";
 export type { UploadedAttachment } from "@contracts/generated/UploadedAttachment";
+export type { PairedDeletionTarget } from "./generated/PairedDeletionTarget";
 export type { PairedPlanningFields } from "./generated/PairedPlanningFields";
+export type { PairedTaskDelete } from "./generated/PairedTaskDelete";
 export type { PairedTaskLink } from "./generated/PairedTaskLink";
 export type { PairedTaskPlanning } from "./generated/PairedTaskPlanning";
 
@@ -232,6 +236,17 @@ export const pairedTaskPlanningSchema = z.strictObject({
   planning: pairedPlanningFieldsSchema,
 }) satisfies z.ZodType<PairedTaskPlanning>;
 
+const pairedDeletionTargetSchema = z.strictObject({
+  id: z.string().min(1).max(200),
+  server: z.string().min(1).max(2048),
+  remoteId: z.uuidv7(),
+}) satisfies z.ZodType<PairedDeletionTarget>;
+
+const pairedTaskDeleteSchema = z.strictObject({
+  target: pairedDeletionTargetSchema,
+  base: seqSchema.positive(),
+}) satisfies z.ZodType<PairedTaskDelete>;
+
 export const syncRequestSchema = z.object({
   cursor: seqSchema.optional(),
   push: z.array(pushChangeSchema).max(MAX_PUSH).optional(),
@@ -239,6 +254,8 @@ export const syncRequestSchema = z.object({
   pairedCreate: pairedTaskCreateSchema.optional(),
   pairedLink: pairedTaskLinkSchema.optional(),
   pairedPlanning: pairedTaskPlanningSchema.optional(),
+  pairedDeletionState: pairedDeletionTargetSchema.optional(),
+  pairedDelete: pairedTaskDeleteSchema.optional(),
 }) satisfies z.ZodType<SyncRequest>;
 
 export const acceptedChangeSchema = z.object({
@@ -286,6 +303,7 @@ export const syncStatusSchema = z.object({
   pairedTaskCreates: z.boolean().optional(),
   pairedTaskLinkWrites: z.boolean().optional(),
   pairedPlanningWrites: z.boolean().optional(),
+  pairedDeletionWrites: z.boolean().optional(),
 }) satisfies z.ZodType<SyncStatus>;
 
 export const clearRecordsRequestSchema = z.object({

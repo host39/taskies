@@ -153,6 +153,29 @@ impl RecordRepository for SqlxRecordRepository {
         row.map(Record::try_from).transpose()
     }
 
+    async fn paired_tombstone(
+        &self,
+        user: Uuid,
+        id: &str,
+        server: &str,
+        remote_id: &str,
+    ) -> DomainResult<Option<Record>> {
+        let row: Option<RecordRow> = sqlx::query_as(
+            "SELECT kind, id, data, seq, updated_at FROM records tombstone
+             WHERE user_id = $1 AND kind = 'tasks' AND id = $2 AND data IS NULL
+               AND paired_deletion -> 'links' @> jsonb_build_array(jsonb_build_object('app', 'milestones', 'server', $3::text, 'id', $4::text))
+               AND (paired_deletion ->> 'parentId' IS NULL OR EXISTS (
+                   SELECT 1 FROM records parent WHERE parent.user_id = tombstone.user_id
+                     AND parent.kind = 'tasks' AND parent.id = tombstone.paired_deletion ->> 'parentId'
+                     AND parent.data IS NOT NULL
+               ))",
+        )
+        .bind(user).bind(id).bind(server).bind(remote_id)
+        .fetch_optional(&self.pool).await
+        .map_err(|_| DomainError::internal("database.paired_deletion.find.failed", "Deletion proof unavailable"))?;
+        row.map(Record::try_from).transpose()
+    }
+
     async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>> {
         sqlx::query_scalar(
             "SELECT id FROM records WHERE user_id = $1 AND kind = $2 AND data IS NOT NULL",
@@ -217,14 +240,45 @@ impl RecordTransaction for SqlxRecordTransaction {
         let times: Vec<i64> = writes.iter().map(|write| write.updated_at).collect();
 
         let rows: Vec<(String, String, i64)> = sqlx::query_as(
-            "INSERT INTO records (user_id, kind, id, data, seq, updated_at) \
-             SELECT $1, change.kind, change.id, change.data::jsonb, nextval('records_seq'), \
-                    change.updated_at \
-             FROM UNNEST($2::text[], $3::text[], $4::text[], $5::bigint[]) \
-                  WITH ORDINALITY AS change (kind, id, data, updated_at, position) \
-             ORDER BY change.position \
-             ON CONFLICT (user_id, kind, id) DO UPDATE \
-             SET data = EXCLUDED.data, seq = EXCLUDED.seq, updated_at = EXCLUDED.updated_at \
+            "INSERT INTO records (user_id, kind, id, data, seq, updated_at, paired_deletion)
+             SELECT $1, change.kind, change.id, change.data::jsonb, nextval('records_seq'),
+                    change.updated_at,
+                    CASE WHEN change.kind = 'tasks' AND change.data IS NULL THEN
+                        COALESCE(previous.paired_deletion, CASE
+                            WHEN previous.data IS NOT NULL
+                             AND NOT jsonb_path_exists(previous.data, '$.links[*] ? (@.app == \"habits\")')
+                             AND jsonb_path_exists(previous.data, '$.links[*] ? (@.app == \"milestones\")')
+                             AND NOT EXISTS (
+                                 SELECT 1 FROM records child
+                                 WHERE child.user_id = $1 AND child.kind = 'tasks' AND child.data IS NOT NULL
+                                   AND child.data ->> 'parentId' = change.id
+                             )
+                             AND (previous.data ->> 'parentId' IS NULL OR (
+                                 EXISTS (
+                                     SELECT 1 FROM records parent WHERE parent.user_id = $1
+                                       AND parent.kind = 'tasks' AND parent.id = previous.data ->> 'parentId'
+                                       AND parent.data IS NOT NULL
+                                 )
+                                 AND NOT EXISTS (
+                                     SELECT 1 FROM UNNEST($2::text[], $3::text[], $4::text[]) AS removed(kind, id, data)
+                                     WHERE removed.kind = 'tasks' AND removed.id = previous.data ->> 'parentId'
+                                       AND removed.data IS NULL
+                                 )
+                             ))
+                            THEN jsonb_build_object(
+                                'links', jsonb_path_query_array(previous.data, '$.links[*] ? (@.app == \"milestones\")'),
+                                'parentId', previous.data ->> 'parentId'
+                            )
+                        END)
+                    END
+             FROM UNNEST($2::text[], $3::text[], $4::text[], $5::bigint[])
+                  WITH ORDINALITY AS change (kind, id, data, updated_at, position)
+             LEFT JOIN records previous ON previous.user_id = $1
+                AND previous.kind = change.kind AND previous.id = change.id
+             ORDER BY change.position
+             ON CONFLICT (user_id, kind, id) DO UPDATE
+             SET data = EXCLUDED.data, seq = EXCLUDED.seq, updated_at = EXCLUDED.updated_at,
+                 paired_deletion = EXCLUDED.paired_deletion
              RETURNING kind, id, seq",
         )
         .bind(self.user)

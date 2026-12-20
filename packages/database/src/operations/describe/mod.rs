@@ -21,10 +21,16 @@ pub const SCHEMA_TABLES: &[TableDoc] = &[
     TableDoc {
         name: "records",
         summary: "Synced records of each user (docs/sync.md): kind, id, seq, and client time",
-        omitted_columns: &[OmittedColumn {
-            name: "data",
-            reason: "the user's own tasks, notes, and settings",
-        }],
+        omitted_columns: &[
+            OmittedColumn {
+                name: "data",
+                reason: "the user's own tasks, notes, and settings",
+            },
+            OmittedColumn {
+                name: "paired_deletion",
+                reason: "private deleted-task integration references",
+            },
+        ],
     },
     TableDoc {
         name: "backup_settings",

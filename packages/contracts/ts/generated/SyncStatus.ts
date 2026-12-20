@@ -11,4 +11,4 @@ seq: number,
 /**
  * Live records (not deletions) per kind; kinds without any are left out.
  */
-counts: Record<string, number>, pairedTitleWrites?: boolean, pairedTaskCreates?: boolean, pairedTaskLinkWrites?: boolean, pairedPlanningWrites?: boolean, };
+counts: Record<string, number>, pairedTitleWrites?: boolean, pairedTaskCreates?: boolean, pairedTaskLinkWrites?: boolean, pairedPlanningWrites?: boolean, pairedDeletionWrites?: boolean, };

@@ -291,6 +291,10 @@ export class Sync {
     return this.meta.get(syncKey(account, "tasks", task));
   }
 
+  taskHasPendingChange(account: string, task: string): boolean {
+    return this.outbox.has(syncKey(account, "tasks", task));
+  }
+
   /** Outbox entries waiting for an account. */
   pending(account: string): number {
     let count = 0;
