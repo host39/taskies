@@ -136,7 +136,7 @@ async fn reports_status_and_clears_records() {
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(
         response.body,
-        json!({ "data": { "seq": 2, "counts": { "labels": 2 }, "pairedTitleWrites": true, "pairedTaskCreates": true } })
+        json!({ "data": { "seq": 2, "counts": { "labels": 2 }, "pairedTitleWrites": true, "pairedTaskCreates": true, "pairedTaskLinkWrites": true } })
     );
 
     let refused = json!({ "confirm": false });
@@ -164,7 +164,7 @@ async fn reports_status_and_clears_records() {
     let response = call(&app, "GET", "/api/v1/sync/status", Some(&token), None).await;
     assert_eq!(
         response.body,
-        json!({ "data": { "seq": 0, "counts": {}, "pairedTitleWrites": true, "pairedTaskCreates": true } })
+        json!({ "data": { "seq": 0, "counts": {}, "pairedTitleWrites": true, "pairedTaskCreates": true, "pairedTaskLinkWrites": true } })
     );
 }
 

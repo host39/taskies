@@ -143,6 +143,8 @@ Errors use the API's error envelope: `400` for a malformed body, `401` without a
 
 When status advertises `pairedTaskCreates`, the device can send `pairedCreate` by itself with `projectId`, `title`, the canonical Milestones `server`, `peerUserId`, and the selected task `remoteId`. The server validates that the caller owns the destination project and that plaintext sync is active. The response identifies the one accepted task. A retry reports the matching record’s current sequence, and the next regular sync pulls that record. An unrelated record or tombstone is a conflict.
 
+When status advertises `pairedTaskLinkWrites`, an authenticated device can send `pairedLink` alone to finish a selected Milestones creation. The request names the Taskies task by `id`, its current `base` and original `createdAt`, and the Milestones `server` and `remoteId`. This adds one reciprocal reference. The server preserves all other task fields and reports the current sequence when that reference is already present.
+
 ### Domain Rules
 
 A plaintext record must hold every rule its commands enforce on the device, so a buggy or hostile client cannot store a record the apps would never make. Each check reads one record:

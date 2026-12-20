@@ -200,11 +200,14 @@ function Disconnect({
   );
 }
 
+type MilestonesLinkMethod = "link" | "createTaskies" | "createMilestones";
+
 function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
   const [preview, setPreview] = useState<MilestonesPreview>();
   const [localId, setLocalId] = useState("");
   const [projectId, setProjectId] = useState("");
-  const [createSelected, setCreating] = useState(false);
+  const [method, setMethod] = useState<MilestonesLinkMethod>();
+  const [remoteProjectId, setRemoteProjectId] = useState("");
   const [remoteId, setRemoteId] = useState("");
   const { projects, tasks } = useWorkspaceState();
   const accountByProject = projectAccounts(projects);
@@ -214,10 +217,16 @@ function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
   const targets = projectOptions(
     projects.filter((project) => accountByProject.get(project.id) === id)
   );
-  const creating = !available.length || createSelected;
-  const destination = creating ? projectId : localId;
-  const owner = preview?.owner;
+  const options = milestonesLinkMethods(preview, available.length > 0, targets.length > 0);
+  const selectedMethod = options.find((option) => option.id === method)?.id ?? options[0]?.id;
   const server = preview?.server;
+  const selection = selectedMilestonesLink(selectedMethod, {
+    owner: preview?.owner,
+    localId,
+    remoteId,
+    projectId,
+    remoteProjectId,
+  });
   return (
     <>
       <Pair
@@ -226,6 +235,8 @@ function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
           setLocalId("");
           setProjectId("");
           setRemoteId("");
+          setRemoteProjectId("");
+          setMethod(undefined);
           setPreview(undefined);
           setPreview(await links.previewMilestones(id, server, user, password));
         }}
@@ -240,20 +251,17 @@ function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
           }
         />
       )}
-      {preview && targets.length > 0 && preview.selectable.length > 0 && (
+      {preview && selectedMethod && (
         <PrefBlock>
-          {available.length > 0 && (
+          {options.length > 1 && (
             <MilestonesTaskChoice
               label="Link Method"
-              options={[
-                { id: "link", title: "Link Existing Task" },
-                { id: "create", title: "Create Task in Taskies" },
-              ]}
-              value={creating ? "create" : "link"}
-              select={(method) => setCreating(method === "create")}
+              options={options}
+              value={selectedMethod}
+              select={(value) => setMethod(options.find((option) => option.id === value)?.id)}
             />
           )}
-          {creating ? (
+          {selectedMethod === "createTaskies" ? (
             <MilestonesTaskChoice
               label="Taskies Project"
               options={targets.map(({ id, name }) => ({ id, title: name }))}
@@ -269,33 +277,77 @@ function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
               select={setLocalId}
             />
           )}
-          <MilestonesTaskChoice
-            label="Milestones Task"
-            options={preview.selectable}
-            value={remoteId}
-            select={setRemoteId}
-          />
+          {selectedMethod === "createMilestones" ? (
+            <MilestonesTaskChoice
+              label="Milestones Project"
+              options={preview.projectChoices}
+              value={remoteProjectId}
+              select={setRemoteProjectId}
+              placeholder="Choose a Project"
+            />
+          ) : (
+            <MilestonesTaskChoice
+              label="Milestones Task"
+              options={preview.selectable}
+              value={remoteId}
+              select={setRemoteId}
+            />
+          )}
         </PrefBlock>
       )}
-      {owner && server && destination && remoteId && (
+      {server && selection && selectedMethod && (
         <Pair
-          key={JSON.stringify([server, creating, destination, remoteId])}
+          key={JSON.stringify([server, selectedMethod, selection])}
           app="Milestones"
-          mode={creating ? "create" : "link"}
+          mode={selectedMethod}
           server={server}
           onPair={(address, user, password) =>
-            links.pairMilestones(
-              id,
-              address,
-              user,
-              password,
-              creating ? { projectId, remoteId, owner } : { localId, remoteId, owner }
-            )
+            links.pairMilestones(id, address, user, password, selection)
           }
         />
       )}
     </>
   );
+}
+
+function milestonesLinkMethods(
+  preview: MilestonesPreview | undefined,
+  hasTask: boolean,
+  hasProject: boolean
+) {
+  const hasMilestonesTask = !!preview?.selectable.length;
+  const options = [
+    { id: "link", title: "Link Existing Task", available: hasTask && hasMilestonesTask },
+    {
+      id: "createTaskies",
+      title: "Create Task in Taskies",
+      available: hasProject && hasMilestonesTask,
+    },
+    {
+      id: "createMilestones",
+      title: "Create Task in Milestones",
+      available: hasTask && !!preview?.projectChoices.length,
+    },
+  ] satisfies { id: MilestonesLinkMethod; title: string; available: boolean }[];
+  return options.filter((option) => option.available);
+}
+
+function selectedMilestonesLink(
+  mode: MilestonesLinkMethod | undefined,
+  selection: {
+    owner?: string;
+    localId: string;
+    remoteId: string;
+    projectId: string;
+    remoteProjectId: string;
+  }
+) {
+  const { owner, localId, remoteId, projectId, remoteProjectId } = selection;
+  if (!owner) return;
+  if (mode === "link" && localId && remoteId) return { owner, localId, remoteId };
+  if (mode === "createTaskies" && projectId && remoteId) return { owner, projectId, remoteId };
+  if (mode === "createMilestones" && localId && remoteProjectId)
+    return { owner, localId, remoteProjectId };
 }
 
 function MilestonesTaskChoice({
@@ -433,12 +485,15 @@ function MilestonesConnection({
   );
 }
 
-type PairMode = "preview" | "link" | "create" | "renew";
+type PairMode = "preview" | "renew" | MilestonesLinkMethod;
 function pairCopy(app: "Habits" | "Milestones", savedServer: boolean, mode: PairMode) {
-  if (app === "Milestones" && mode === "create") {
+  if (app === "Milestones" && (mode === "createTaskies" || mode === "createMilestones")) {
     return {
       title: "Create and Link Task",
-      summary: "Sign in to create this task in the selected Taskies project.",
+      summary:
+        mode === "createTaskies"
+          ? "Sign in to create this task in the selected Taskies project."
+          : "Sign in to create this task in the selected Milestones project.",
       detail: "",
       submit: "Create and Link Task",
     };

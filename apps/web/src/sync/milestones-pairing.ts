@@ -21,6 +21,13 @@ const state = z.object({
   recurrenceVersion: z.int().positive().optional(),
   title: titleState.optional(),
   creation: z.object({ projectId: z.string().min(1), title: z.string().min(1) }).optional(),
+  outbound: z
+    .object({
+      projectId: z.uuidv7(),
+      title: z.string().min(1),
+      createdAt: z.int().min(0).max(253_402_300_799_999),
+    })
+    .optional(),
 });
 export type MilestonesPair = z.infer<typeof state>;
 
@@ -73,6 +80,39 @@ export async function createdTaskId(
   const key = JSON.stringify([binding.owner, binding.server, binding.userId, "tasks", id]);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
   return `milestones-${Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Keep the UUIDv7 layout and identity tuple in step with the Milestones connector. */
+export async function milestoneCreationId(
+  binding: { taskies: string; owner: string; userId: string },
+  taskId: string,
+  createdAt: number
+) {
+  const identity = JSON.stringify([
+    binding.userId,
+    binding.owner,
+    binding.taskies,
+    "tasks",
+    taskId,
+  ]);
+  const hash = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity))
+  );
+  const bytes = new Uint8Array(16);
+  const time = new DataView(new ArrayBuffer(8));
+  time.setBigUint64(0, BigInt(createdAt));
+  bytes.set(new Uint8Array(time.buffer, 2), 0);
+  bytes.set(hash.subarray(0, 10), 6);
+  bytes[6] = (bytes[6] & 15) | 112;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
 }
 
 export async function readPairedTask(

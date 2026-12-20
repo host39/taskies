@@ -10,7 +10,7 @@ use taskies_contracts::{
 };
 use taskies_core::{
     Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Status, Synced,
-    domains::sync::services::{PairedTaskCreate, PairedTitleEdit},
+    domains::sync::services::{PairedLinkEdit, PairedTaskCreate, PairedTitleEdit},
 };
 use taskies_middleware::{Caller, HttpError, JsonBody};
 use utoipa_axum::router::OpenApiRouter;
@@ -61,7 +61,11 @@ pub async fn sync(
         });
     }
     if let Some(create) = body.paired_create {
-        if !body.push.is_empty() || body.cursor.is_some() || body.paired_title.is_some() {
+        if !body.push.is_empty()
+            || body.cursor.is_some()
+            || body.paired_title.is_some()
+            || body.paired_link.is_some()
+        {
             return Err(DomainError::validation("Send a paired task creation by itself.").into());
         }
         let change = PairedTaskCreate {
@@ -75,6 +79,20 @@ pub async fn sync(
             .sync
             .create_paired_task(caller.user_id, change)
             .await?;
+        return Ok(Json(to_response(result)));
+    }
+    if let Some(link) = body.paired_link {
+        if !body.push.is_empty() || body.cursor.is_some() || body.paired_title.is_some() {
+            return Err(DomainError::validation("Send a paired task link by itself.").into());
+        }
+        let edit = PairedLinkEdit {
+            id: link.id,
+            base: link.base,
+            server: link.server,
+            remote_id: link.remote_id,
+            created_at: link.created_at,
+        };
+        let result = state.sync.add_paired_link(caller.user_id, edit).await?;
         return Ok(Json(to_response(result)));
     }
     if let Some(title) = body.paired_title {
@@ -202,6 +220,7 @@ fn to_status(status: Status) -> SyncStatus {
     SyncStatus {
         paired_title_writes: Some(true),
         paired_task_creates: Some(true),
+        paired_task_link_writes: Some(true),
         seq: status.seq,
         counts: status
             .counts
