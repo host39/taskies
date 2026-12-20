@@ -22,6 +22,7 @@ import {
   eligibleMilestonesCompletion,
   type PendingCompletion,
 } from "@web/sync/milestones-completion";
+import { deletionDirection } from "@web/sync/milestones-deletion";
 import {
   createdTaskId,
   linkedToHabits,
@@ -93,6 +94,7 @@ export class Links {
   private readonly data = new Map<string, Connection>();
   private readonly milestones = new Map<string, MilestonesPair[]>();
   private readonly milestoneDetails = new Map<string, Map<string, MilestonesDetails>>();
+  private readonly deletionWarnings = new Map<string, string>();
   private readonly errors = new Map<string, string>();
   private readonly queue = new Map<string, Promise<unknown>>();
   private readonly controllers = new Map<string, AbortController>();
@@ -523,6 +525,8 @@ export class Links {
       server: pair.server,
       localId: pair.localId,
       remoteId: pair.remoteId,
+      deletionEnabled: !!pair.deletion,
+      deletionWarning: this.deletionWarnings.get(JSON.stringify([id, pair.localId])),
       title: task?.title ?? detail?.title ?? pair.creation?.title ?? pair.outbound?.title,
       pending: pair.pending,
       detail,
@@ -739,10 +743,136 @@ export class Links {
         await this.saveMilestones(id, removing);
         await this.finishMilestones(id, removing, peer, signal);
       } else {
+        if (pair.deletion && (await this.reconcileMilestonesDeletion(id, pair, signal))) return;
         await this.finishMilestones(id, pair, peer, signal);
         await this.pushMilestonesRecurrence(id, pair.localId, signal);
       }
     });
+  }
+
+  reviewMilestonesDeletion(id: string, localId: string) {
+    return this.serialize(id, async (signal) => {
+      await this.requirePlain(id, signal, false);
+      const pair = this.milestonesPair(id, localId);
+      if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
+      const { states } = await this.readDeletionStates(id, pair, signal);
+      const { taskies, milestones } = states;
+      if (!taskies || !milestones || taskies.deleted || milestones.deleted)
+        throw new PeerError(
+          "Review deletion sync while both linked leaf tasks are still available."
+        );
+      this.requireNoPendingTaskEdit(id, localId);
+      await this.commitMilestones(id, {
+        ...pair,
+        deletion: { taskies: taskies.seq, milestones: milestones.seq },
+      });
+      this.setDeletionWarning(id, localId);
+    });
+  }
+
+  disableMilestonesDeletion(id: string, localId: string) {
+    return this.serialize(id, async () => {
+      const pair = this.milestonesPair(id, localId);
+      if (!pair) return;
+      await this.commitMilestones(id, { ...pair, deletion: undefined });
+      this.setDeletionWarning(id, localId);
+    });
+  }
+
+  private async readDeletionStates(id: string, pair: MilestonesPair, signal: AbortSignal) {
+    const peer = new Peer(pair.server, signal, undefined, "milestones");
+    const capability = await this.verifyMilestones(id, pair, peer, signal);
+    const token = this.sync.secret(id);
+    if (!capability.deletionWrites || !token)
+      throw new PeerError("This Milestones server has not enabled Taskies deletion sync.");
+    const account = new Peer(pair.taskies, signal);
+    const ownTarget = { id: pair.localId, server: pair.server, remoteId: pair.remoteId };
+    const [taskies, milestones] = await Promise.all([
+      account.ownDeletionState(token, ownTarget),
+      peer.milestonesDeletionState(pair.token, {
+        taskId: pair.remoteId,
+        server: pair.taskies,
+        id: pair.localId,
+      }),
+    ]);
+    signal.throwIfAborted();
+    return { peer, account, token, ownTarget, states: { taskies, milestones } };
+  }
+
+  private requireNoPendingTaskEdit(id: string, localId: string) {
+    if (this.sync.taskHasPendingChange(id, localId))
+      throw new PeerError("Sync the pending Taskies edit before reviewing or applying a deletion.");
+  }
+
+  private async reconcileMilestonesDeletion(id: string, pair: MilestonesPair, signal: AbortSignal) {
+    if (!pair.deletion || pair.pending) return false;
+    try {
+      return await this.applyMilestonesDeletion(id, pair, pair.deletion, signal);
+    } catch (error) {
+      if (!signal.aborted)
+        this.setDeletionWarning(
+          id,
+          pair.localId,
+          error instanceof Error ? error.message : "Could not verify the paired deletion."
+        );
+      throw error;
+    }
+  }
+
+  private async applyMilestonesDeletion(
+    id: string,
+    pair: MilestonesPair,
+    reviewed: NonNullable<MilestonesPair["deletion"]>,
+    signal: AbortSignal
+  ) {
+    const { peer, account, token, ownTarget, states } = await this.readDeletionStates(
+      id,
+      pair,
+      signal
+    );
+    const direction = deletionDirection(reviewed, states);
+    this.setDeletionWarning(id, pair.localId);
+    if (direction === "live") return false;
+    if (direction === "taskies") {
+      this.requireNoPendingTaskEdit(id, pair.localId);
+      await account.deleteOwnPairedTask(token, ownTarget, reviewed.taskies);
+      await waitForAccount(this.sync.run(id, true), signal);
+    } else if (direction === "milestones") {
+      const response = await peer.exchange(
+        pair.token,
+        0,
+        [
+          {
+            kind: "tasks",
+            id: pair.remoteId,
+            base: reviewed.milestones,
+            data: null,
+            updatedAt: 0,
+            deletionFor: { server: pair.taskies, id: pair.localId },
+          },
+        ],
+        pair.remoteId
+      );
+      if (response.accepted.length !== 1)
+        throw new PeerError("Milestones declined the deletion. Review the remaining task.", 409);
+    }
+    if (direction !== "settled") {
+      const { states: confirmed } = await this.readDeletionStates(id, pair, signal);
+      if (deletionDirection(reviewed, confirmed) !== "settled")
+        throw new PeerError("Confirm both deletions before clearing the connection.");
+    }
+    signal.throwIfAborted();
+    await this.commitMilestones(id, undefined, undefined, pair.localId);
+    if (!this.milestones.has(id)) await peer.logout(pair.token).catch(() => undefined);
+    return true;
+  }
+
+  private setDeletionWarning(id: string, localId: string, message?: string) {
+    const key = JSON.stringify([id, localId]);
+    if (message === this.deletionWarnings.get(key)) return;
+    if (message) this.deletionWarnings.set(key, message);
+    else this.deletionWarnings.delete(key);
+    this.notify();
   }
 
   forgetMilestones(id: string, localId?: string) {
@@ -1016,6 +1146,8 @@ export class Links {
 
   private async persistMilestones(id: string, pairs: MilestonesPair[], tasks: Task[]) {
     const key = milestonesPairPrefix + id;
+    const previous = this.milestones.get(id) ?? [];
+    const retained = new Set(pairs.map((pair) => pair.localId));
     const secrets = pairs.length
       ? { put: [{ id: key, secret: storeMilestonesPairs(pairs) }] }
       : { delete: [key] };
@@ -1030,6 +1162,9 @@ export class Links {
       this.milestones.delete(id);
       this.milestoneDetails.delete(id);
     }
+    for (const pair of previous)
+      if (!retained.has(pair.localId))
+        this.deletionWarnings.delete(JSON.stringify([id, pair.localId]));
     this.notify();
   }
 
@@ -1412,22 +1547,31 @@ export class Links {
     const pairs = await this.serialize(id, async () => this.milestones.get(id) ?? []).catch(
       () => []
     );
-    for (const pair of pairs) {
-      await this.serialize(id, (signal) =>
-        this.pushMilestonesRecurrence(id, pair.localId, signal)
-      ).catch(() => undefined);
-      if (pair.title?.agreed !== undefined)
-        await this.syncMilestonesTitle(id, undefined, true, pair.localId).catch(() => undefined);
-      for (const field of ["schedule", "priority"] as const) {
-        if (pair.planning?.[field]?.agreed !== undefined)
-          await this.syncMilestonesPlanning(id, field, undefined, true, pair.localId).catch(
-            () => undefined
-          );
-      }
-    }
+    for (const pair of pairs) await this.scheduleMilestonesPair(id, pair);
     const link = this.data.get(id);
     if (link?.token && !link.paused) {
       await this.run(id, undefined, true).catch(() => this.local(id));
+    }
+  }
+
+  private async scheduleMilestonesPair(id: string, pair: MilestonesPair) {
+    if (pair.deletion) {
+      const handled = await this.serialize(id, async (signal) => {
+        const current = this.milestonesPair(id, pair.localId);
+        return current ? this.reconcileMilestonesDeletion(id, current, signal) : true;
+      }).catch(() => true);
+      if (handled) return;
+    }
+    await this.serialize(id, (signal) =>
+      this.pushMilestonesRecurrence(id, pair.localId, signal)
+    ).catch(() => undefined);
+    if (pair.title?.agreed !== undefined)
+      await this.syncMilestonesTitle(id, undefined, true, pair.localId).catch(() => undefined);
+    for (const field of ["schedule", "priority"] as const) {
+      if (pair.planning?.[field]?.agreed !== undefined)
+        await this.syncMilestonesPlanning(id, field, undefined, true, pair.localId).catch(
+          () => undefined
+        );
     }
   }
 

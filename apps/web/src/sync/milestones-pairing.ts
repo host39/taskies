@@ -29,6 +29,7 @@ const fields = z.object({
   recurrenceVersion: z.int().positive().optional(),
   title: titleState.optional(),
   planning: planningState.optional(),
+  deletion: z.object({ taskies: z.int().positive(), milestones: z.int().positive() }).optional(),
   creation: z.object({ projectId: z.string().min(1), title: z.string().min(1) }).optional(),
   outbound: z
     .object({

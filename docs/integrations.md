@@ -75,6 +75,8 @@ For a selected pair without a Habits link, use **Sync Title** from Taskies to ag
 
 For a selected task without a Habits link, **Sync Dates** and **Sync Priority** establish independent planning baselines. Later one-sided changes sync automatically, with an explicit choice after divergent edits. A date pair can be synced when the Taskies dates are date-only and the task does not repeat. Taskies times and recurring schedules remain local. Milestones Urgent, High and Medium map to Taskies 1, 2 and 3. Milestones Low and Taskies No Priority stay in their respective apps and are shown as unsupported.
 
+If the Milestones server enables deletion sync, use **Enable Deletion Sync** to review both linked leaf tasks. At the next sync, an accepted deletion can remove the task in the other app at its reviewed revision. A newer revision, missing reference, legacy tombstone, or parent or project cascade cannot delete the other task. Use **Review Deletion Sync** while both tasks exist to review their current revisions. **Unlink This Task** keeps the records in both apps.
+
 For a selected recurring task without subtasks or a Habits link, Taskies records completions and the latest undo while connected to its account. Its `POST /api/v1/tasks/{id}/occurrence` takes the current task sequence and one operation ID. The account commits the new dates and receipt together. A retried operation returns its accepted receipt or the current sequence and summary. Once the device verifies both accounts and references, it forwards the summary with an exact Milestones base. Milestones displays the next day, last completion and total in the task's Taskies section. It stores the latest summary and keeps the plan's own dates.
 
 ## Navigation and Open Questions

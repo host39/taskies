@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
+use serde_json::Value;
+use taskies_domain::model::{Link, LinkApp};
 use uuid::Uuid;
 
 use crate::domains::sync::{Kind, Record, RecordRepository, RecordTransaction, Status, Write};
@@ -16,6 +18,13 @@ type Key = (Uuid, Kind, String);
 struct State {
     seq: i64,
     rows: BTreeMap<Key, Record>,
+    paired_deletions: BTreeMap<(Uuid, String), DeletionProof>,
+}
+
+#[derive(Clone, Debug)]
+struct DeletionProof {
+    links: Vec<Link>,
+    parent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -63,11 +72,44 @@ impl RecordRepository for MemoryRecords {
         let mut state = self.lock();
         let before = state.rows.len();
         state.rows.retain(|(owner, _, _), _| *owner != user);
+        state
+            .paired_deletions
+            .retain(|(owner, _), _| *owner != user);
         Ok(u64::try_from(before - state.rows.len()).unwrap_or(u64::MAX))
     }
 
     async fn find(&self, user: Uuid, kind: Kind, id: &str) -> DomainResult<Option<Record>> {
         Ok(self.lock().rows.get(&(user, kind, id.to_owned())).cloned())
+    }
+
+    async fn paired_tombstone(
+        &self,
+        user: Uuid,
+        id: &str,
+        server: &str,
+        remote_id: &str,
+    ) -> DomainResult<Option<Record>> {
+        let state = self.lock();
+        let proved = state
+            .paired_deletions
+            .get(&(user, id.to_owned()))
+            .is_some_and(|proof| {
+                proof
+                    .links
+                    .iter()
+                    .any(|link| link.server == server && link.id == remote_id)
+                    && proof.parent_id.as_ref().is_none_or(|parent| {
+                        state
+                            .rows
+                            .get(&(user, Kind::Tasks, parent.clone()))
+                            .is_some_and(|record| record.data.is_some())
+                    })
+            });
+        Ok(if proved {
+            state.rows.get(&(user, Kind::Tasks, id.to_owned())).cloned()
+        } else {
+            None
+        })
     }
 
     async fn snapshot(&self, user: Uuid) -> DomainResult<Vec<Record>> {
@@ -99,6 +141,59 @@ struct MemoryTransaction {
     user: Uuid,
 }
 
+impl MemoryTransaction {
+    fn deletion_proof(&self, write: &Write, batch: &[Write]) -> Option<DeletionProof> {
+        if write.kind != Kind::Tasks || write.data.is_some() {
+            return None;
+        }
+        let existing = self
+            .state
+            .paired_deletions
+            .get(&(self.user, write.id.clone()));
+        if existing.is_some() {
+            return existing.cloned();
+        }
+        if self.state.rows.iter().any(|((owner, kind, _), record)| {
+            *owner == self.user
+                && *kind == Kind::Tasks
+                && record
+                    .data
+                    .as_ref()
+                    .and_then(|task| task.get("parentId")?.as_str())
+                    == Some(write.id.as_str())
+        }) {
+            return None;
+        }
+        let current = self
+            .state
+            .rows
+            .get(&(self.user, Kind::Tasks, write.id.clone()))?;
+        let data = current.data.as_ref()?;
+        let parent_id = data
+            .get("parentId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if let Some(parent) = &parent_id
+            && (!self
+                .state
+                .rows
+                .get(&(self.user, Kind::Tasks, parent.clone()))
+                .is_some_and(|row| row.data.is_some())
+                || batch
+                    .iter()
+                    .any(|row| row.kind == Kind::Tasks && row.id == *parent && row.data.is_none()))
+        {
+            return None;
+        }
+        let mut links: Vec<Link> = serde_json::from_value(data.get("links")?.clone()).ok()?;
+        if links.iter().any(|link| link.app == LinkApp::Habits) {
+            return None;
+        }
+        links.retain(|link| link.app == LinkApp::Milestones);
+        (!links.is_empty()).then_some(DeletionProof { links, parent_id })
+    }
+}
+
 #[async_trait]
 impl RecordTransaction for MemoryTransaction {
     async fn lock(&mut self, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>> {
@@ -122,8 +217,20 @@ impl RecordTransaction for MemoryTransaction {
     }
 
     async fn write(&mut self, writes: &[Write]) -> DomainResult<Vec<i64>> {
+        let proofs: Vec<_> = writes
+            .iter()
+            .map(|write| self.deletion_proof(write, writes))
+            .collect();
         let mut seqs = Vec::with_capacity(writes.len());
-        for write in writes {
+        for (write, proof) in writes.iter().zip(proofs) {
+            if write.kind == Kind::Tasks {
+                let key = (self.user, write.id.clone());
+                if let Some(links) = proof {
+                    self.state.paired_deletions.insert(key, links);
+                } else {
+                    self.state.paired_deletions.remove(&key);
+                }
+            }
             self.state.seq += 1;
             let record = Record {
                 kind: write.kind,

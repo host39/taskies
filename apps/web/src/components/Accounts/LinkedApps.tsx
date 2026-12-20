@@ -549,6 +549,24 @@ function MilestonesConnection({
           links.pairMilestones(id, server, user, password, undefined, localId)
         }
       />
+      {!pairing.pending && (
+        <PrefButton
+          title={pairing.deletionEnabled ? "Review Deletion Sync" : "Enable Deletion Sync"}
+          summary={
+            pairing.deletionWarning ??
+            "Sync deletion of a linked leaf task if the other app’s reviewed revision is unchanged."
+          }
+          disabled={busy}
+          onClick={() => void perform(() => links.reviewMilestonesDeletion(id, localId))}
+        />
+      )}
+      {pairing.deletionEnabled && (
+        <PrefButton
+          title="Turn Off Deletion Sync"
+          disabled={busy}
+          onClick={() => void perform(() => links.disableMilestonesDeletion(id, localId))}
+        />
+      )}
       <PrefButton
         title="Unlink This Task"
         summary="Remove the link in both apps."
