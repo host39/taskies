@@ -113,6 +113,19 @@ function milestoneProjectId(data: unknown) {
   return projection.data?.projectId;
 }
 
+function requireMilestonesLabelLinks(
+  local: string | undefined,
+  remote: string | undefined,
+  labelId: string,
+  remoteId: string,
+  action: "pair" | "add"
+) {
+  if ((local && local !== remoteId) || (remote && remote !== labelId))
+    throw new PeerError("One selected label is already paired with another label.");
+  if (action === "add" && (!local || !remote))
+    throw new PeerError("Finish linking these same two labels before adding the label.");
+}
+
 function sameAccount(
   link: Pick<Connection, "taskies" | "owner" | "server">,
   taskies: string,
@@ -1522,6 +1535,107 @@ export class Links {
     const base = this.sync.taskSequence(id, task.id);
     if (!base) throw new PeerError("Sync the Taskies account before editing the paired task.");
     return { task, row, detail, base };
+  }
+
+  private async openMilestonesLabels(id: string, localId: string, signal: AbortSignal) {
+    await this.requirePlain(id, signal, false);
+    const pair = this.milestonesPair(id, localId);
+    const project = this.milestones.get(id)?.project;
+    if (!pair?.admitted || pair.pending || !project || this.workspace.settings().homeAccount !== id)
+      throw new PeerError(
+        "Admit the task to both paired projects and use this Taskies home account for its labels."
+      );
+    const peer = new Peer(pair.server, signal, undefined, "milestones");
+    const capability = await this.verifyMilestones(id, pair, peer, signal);
+    if (!capability.labelLinks)
+      throw new PeerError("This Milestones server does not allow label links.", 403);
+    const { task, row, base } = await this.readMilestonesFieldPair(id, pair, peer);
+    const labels = this.workspace
+      .snapshot()
+      .labels.filter((label) => task.labels.includes(label.id));
+    const remote = await peer.milestonesLabels(pair.token, project.remoteProjectId);
+    return { pair, peer, task, row, base, project, labels, remote };
+  }
+
+  async milestonesLabelChoices(id: string, localId: string) {
+    await this.sync.run(id);
+    await this.sync.idle(id);
+    return this.serialize(id, async (signal) => {
+      const { pair, labels, remote, row } = await this.openMilestonesLabels(id, localId, signal);
+      const assigned = z.object({ labels: z.array(z.string()) }).parse(row.data).labels;
+      return {
+        taskies: labels.map(({ id, name, links }) => ({
+          id,
+          name,
+          linkedId: links?.find((link) => link.app === "milestones" && link.server === pair.server)
+            ?.id,
+        })),
+        milestones: remote.map(({ id, name, links }) => ({
+          id,
+          name,
+          linkedId: links.find((link) => link.server === pair.taskies)?.id,
+          assigned: assigned.includes(id),
+        })),
+      };
+    });
+  }
+
+  async editMilestonesLabel(
+    id: string,
+    localId: string,
+    labelId: string,
+    remoteId: string,
+    action: "pair" | "add"
+  ) {
+    await this.sync.run(id);
+    await this.sync.idle(id);
+    await this.serialize(id, async (signal) => {
+      const { pair, peer, task, row, base, project, labels, remote } =
+        await this.openMilestonesLabels(id, localId, signal);
+      const label = labels.find((label) => label.id === labelId);
+      const selected = remote.find((label) => label.id === remoteId);
+      const labelBase = this.sync.labelSequence(id, labelId);
+      const token = this.sync.secret(id);
+      if (!label || !selected || !labelBase || !token)
+        throw new PeerError(
+          "The selected label or its account is unavailable. Reload the label choices."
+        );
+      const localLink = label.links?.find(
+        (link) => link.app === "milestones" && link.server === pair.server
+      );
+      const remoteLink = selected.links.find((link) => link.server === pair.taskies);
+      requireMilestonesLabelLinks(localLink?.id, remoteLink?.id, labelId, remoteId, action);
+      const own = new Peer(pair.taskies, signal);
+      await own.ownPairedLabel(token, {
+        id: labelId,
+        base: labelBase,
+        taskId: task.id,
+        taskBase: base,
+        server: pair.server,
+        remoteTask: pair.remoteId,
+        remoteLabel: remoteId,
+        linked: true,
+        ...(action === "add" && { verifyAssignment: true }),
+      });
+      try {
+        await peer.writeMilestonesLabel(pair.token, {
+          labelId: remoteId,
+          base: selected.seq,
+          taskId: pair.remoteId,
+          taskBase: row.seq,
+          taskiesServer: pair.taskies,
+          taskiesTaskId: task.id,
+          taskiesLabelId: labelId,
+          linked: true,
+          ...(action === "add" && { assignProjectId: project.remoteProjectId }),
+        });
+      } catch (error) {
+        if (action === "add") throw error;
+        throw new PeerError(
+          "The label link may be incomplete. Reload the labels and pair the same two IDs again."
+        );
+      }
+    });
   }
 
   private async applyTitle(

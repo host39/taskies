@@ -291,6 +291,10 @@ export class Sync {
     return this.meta.get(syncKey(account, "tasks", task));
   }
 
+  labelSequence(account: string, label: string): number | undefined {
+    return this.meta.get(syncKey(account, "labels", label));
+  }
+
   taskHasPendingChange(account: string, task: string): boolean {
     return this.outbox.has(syncKey(account, "tasks", task));
   }

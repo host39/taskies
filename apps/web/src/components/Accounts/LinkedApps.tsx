@@ -774,6 +774,15 @@ function MilestonesConnection({
         disabled={busy}
         perform={perform}
       />
+      {!pairing.pending && pairing.admitted && (
+        <MilestonesLabels
+          id={id}
+          localId={localId}
+          links={links}
+          disabled={busy}
+          perform={perform}
+        />
+      )}
       {!pairing.pending && !pairing.admitted && (
         <PrefButton
           title={pairing.deletionEnabled ? "Review Deletion Sync" : "Enable Deletion Sync"}
@@ -805,6 +814,125 @@ function MilestonesConnection({
         onClick={() => void perform(() => links.forgetMilestones(id, localId))}
       />
     </>
+  );
+}
+
+function MilestonesLabels({
+  id,
+  localId,
+  links,
+  disabled,
+  perform,
+}: {
+  id: string;
+  localId: string;
+  links: Sync["links"];
+  disabled: boolean;
+  perform: (action: () => Promise<void>) => Promise<void>;
+}) {
+  const [choices, setChoices] =
+    useState<Awaited<ReturnType<Sync["links"]["milestonesLabelChoices"]>>>();
+  const [local, setLocal] = useState("");
+  const [remote, setRemote] = useState("");
+  const load = async () => setChoices(await links.milestonesLabelChoices(id, localId));
+  const taskies = choices?.taskies.find(({ id }) => id === local);
+  const milestones = choices?.milestones.find(({ id }) => id === remote);
+  const update = (action: "pair" | "add") =>
+    void perform(async () => {
+      await links.editMilestonesLabel(id, localId, local, remote, action);
+      await load();
+    });
+  const describe = (options: { id: string; name: string }[]) =>
+    options.map(({ id, name }) => ({
+      id,
+      title: options.some((option) => option.name === name && option.id !== id)
+        ? `${name} (${id})`
+        : name,
+    }));
+  return (
+    <>
+      <PrefButton
+        title={choices ? "Reload Label Choices" : "Review Task Labels"}
+        disabled={disabled}
+        onClick={() => void perform(load)}
+      />
+      {choices && (
+        <>
+          {choices.taskies.length ? (
+            <MilestonesTaskChoice
+              label="Assigned Taskies Label"
+              options={describe(choices.taskies)}
+              value={taskies ? local : ""}
+              select={setLocal}
+              placeholder="Choose a Label"
+              disabled={disabled}
+            />
+          ) : (
+            <PrefItem title="No Taskies Labels Assigned" />
+          )}
+          {choices.milestones.length ? (
+            <MilestonesTaskChoice
+              label="Milestones Label"
+              options={describe(choices.milestones)}
+              value={milestones ? remote : ""}
+              select={setRemote}
+              placeholder="Choose a Label"
+              disabled={disabled}
+            />
+          ) : (
+            <PrefItem title="No Milestones Labels Available" />
+          )}
+          {taskies && milestones && (
+            <MilestonesLabelAction
+              taskies={taskies}
+              milestones={milestones}
+              disabled={disabled}
+              update={update}
+            />
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function MilestonesLabelAction({
+  taskies,
+  milestones,
+  disabled,
+  update,
+}: {
+  taskies: { id: string; linkedId?: string };
+  milestones: { id: string; linkedId?: string; assigned: boolean };
+  disabled: boolean;
+  update: (action: "pair" | "add") => void;
+}) {
+  if (
+    (taskies.linkedId && taskies.linkedId !== milestones.id) ||
+    (milestones.linkedId && milestones.linkedId !== taskies.id)
+  )
+    return <PrefItem title="A Selected Label Has a Different Link" />;
+  if (taskies.linkedId && milestones.linkedId) {
+    if (milestones.assigned) return <PrefItem title="Label Already Assigned in Milestones" />;
+    return (
+      <PrefButton
+        title="Add Label in Milestones"
+        disabled={disabled}
+        onClick={() => update("add")}
+      />
+    );
+  }
+  return (
+    <PrefButton
+      title={
+        taskies.linkedId || milestones.linkedId
+          ? "Finish Pairing Selected Labels"
+          : "Pair These Labels"
+      }
+      summary="Save a link between the two selected labels. This step leaves assignments unchanged."
+      disabled={disabled}
+      onClick={() => update("pair")}
+    />
   );
 }
 

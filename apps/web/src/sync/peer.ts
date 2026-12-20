@@ -1,6 +1,7 @@
 import {
   apiRoutes,
   type PairedDeletionTarget,
+  type PairedLabelRequest,
   type PairedTaskCompletion,
   type PairedTaskCreate,
   type PairedTaskLink,
@@ -73,6 +74,25 @@ export type MilestonesTaskCreate = {
   createdAt: number;
 };
 
+export type MilestonesLabelEdit = {
+  labelId: string;
+  base: number;
+  taskId: string;
+  taskBase: number;
+  taskiesServer: string;
+  taskiesTaskId: string;
+  taskiesLabelId: string;
+  linked: boolean;
+  assignProjectId?: string;
+};
+
+const milestoneLabel = z.object({
+  id: z.uuidv7(),
+  name: z.string().min(1),
+  projectId: z.uuidv7().nullable(),
+  links: z.array(z.object({ app: z.literal("taskies"), server: z.string(), id: z.string() })),
+});
+
 type PeerApp = "habits" | "milestones";
 const capability = z.discriminatedUnion("app", [
   z.object({ app: z.literal("habits"), enabled: z.literal(true) }),
@@ -87,6 +107,7 @@ const capability = z.discriminatedUnion("app", [
     titleWrites: z.boolean().optional(),
     notesWrites: z.boolean().optional(),
     timeWrites: z.boolean().optional(),
+    labelLinks: z.boolean().optional(),
     planningWrites: z.boolean().optional(),
     deletionWrites: z.boolean().optional(),
     pairedTaskCreates: z.boolean().optional(),
@@ -336,6 +357,81 @@ export class Peer {
     )
       throw new PeerError("Taskies did not return a complete time snapshot.");
     return data;
+  }
+
+  async ownPairedLabel(token: string, selected: PairedLabelRequest) {
+    const response = await this.accountRequest(apiRoutes.pairedLabel, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(selected),
+    });
+    this.selectedLabelSequence(response, selected.id, selected.base);
+  }
+
+  async milestonesLabels(token: string, projectId: string) {
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      "X-Taskies-Link": "1",
+    };
+    let cursor = 0;
+    const labels = new Map<string, z.infer<typeof milestoneLabel> & { seq: number }>();
+    for (let index = 0; index < 200; index++) {
+      const result = await this.json(apiRoutes.sync, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ cursor, labelsProjectId: projectId }),
+      });
+      const page = syncResponseSchema.parse(result);
+      const invalid = new PeerError("Milestones returned invalid label choices.");
+      checkPage(
+        page,
+        cursor,
+        new Set(),
+        (entry) => entry.kind === "labels" && valid("milestones", entry),
+        invalid
+      );
+      for (const entry of page.pull) {
+        const label = milestoneLabel.parse(entry.data);
+        if (label.projectId !== null && label.projectId !== projectId) throw invalid;
+        labels.set(label.id, { ...label, seq: entry.seq });
+      }
+      if (!page.more) return [...labels.values()];
+      cursor = page.cursor;
+    }
+    throw new PeerError("Milestones returned too many labels to review.");
+  }
+
+  async writeMilestonesLabel(token: string, selected: MilestonesLabelEdit) {
+    const result = await this.json(apiRoutes.sync, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "X-Taskies-Link": "1",
+      },
+      body: JSON.stringify({ pairedLabel: selected }),
+    });
+    if (selected.assignProjectId) {
+      const sequence = this.selectedTaskSequence(result, selected.taskId, "Milestones");
+      if (sequence < selected.taskBase)
+        throw new PeerError("Milestones returned an older label assignment confirmation.");
+    } else this.selectedLabelSequence(result, selected.labelId, selected.base);
+  }
+
+  private selectedLabelSequence(response: unknown, id: string, base: number) {
+    const result = syncResponseSchema.parse(response);
+    const [accepted] = result.accepted;
+    if (
+      result.rejected.length ||
+      result.pull.length ||
+      result.more ||
+      result.accepted.length !== 1 ||
+      accepted.kind !== "labels" ||
+      accepted.id !== id ||
+      accepted.seq < base
+    )
+      throw new PeerError("The selected label changed. Reload the label choices and retry.");
   }
 
   async importMilestonesTime(

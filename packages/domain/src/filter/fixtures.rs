@@ -53,6 +53,7 @@ pub fn label(id: &str, name: &str, order: f64) -> Label {
         order,
         created_at: 0,
         updated_at: 0,
+        links: Vec::new(),
     }
 }
 

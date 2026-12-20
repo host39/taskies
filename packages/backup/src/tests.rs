@@ -101,6 +101,7 @@ fn sample() -> Data {
             order: 1.0,
             created_at: NOW,
             updated_at: NOW,
+            links: Vec::new(),
         }],
         tasks: vec![rent, call, seeds, tomatoes, report],
         filters: vec![SavedFilter {

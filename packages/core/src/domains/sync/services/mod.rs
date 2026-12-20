@@ -2,6 +2,7 @@ mod occurrences;
 mod paired_completion;
 mod paired_create;
 mod paired_delete;
+mod paired_label;
 mod paired_link;
 mod paired_planning;
 mod paired_time;
@@ -15,6 +16,7 @@ pub use crate::domains::sync::services::sync_service::{
 
 pub use occurrences::{OccurrenceAction, OccurrenceEdit, OccurrenceResult};
 
+pub use paired_label::PairedLabelEdit;
 pub use paired_link::PairedLinkEdit;
 pub use paired_planning::{PairedPlanningEdit, PlanningFields};
 pub use paired_time::{PairedTimeSnapshot, PairedTimeTarget};
