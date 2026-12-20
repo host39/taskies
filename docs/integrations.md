@@ -67,6 +67,8 @@ The table describes field mappings for #128. Goals stay in Milestones. A single 
 
 A Milestones client with a separately enabled Habits link reads total and last completion directly from Habits. Dates, frequency, streaks and history stay in Habits. Without that link, use only the last completion and count from Taskies.
 
+If the Milestones server enables task creation, preview its projects, select a synced Taskies task and a Milestones project, and confirm **Create and Link in Milestones**. The new Milestones task starts with the selected title. **Recover Milestones Link** completes an interrupted creation for the same task. Disconnecting leaves both app items in place.
+
 For a selected pair without a Habits link, use **Sync Title** from Taskies to agree on the first shared title. Later one-sided edits carry to the other app at the next account sync. If both titles change to different values, open the link and choose which one to keep. Each app checks the selected record's current sequence and preserves its other fields. A disconnected device can recover an accepted edit after reconnecting.
 
 For a selected recurring task without subtasks or a Habits link, Taskies records completions and the latest undo while connected to its account. Its `POST /api/v1/tasks/{id}/occurrence` takes the current task sequence and one operation ID. The account commits the new dates and receipt together. A retried operation returns its accepted receipt or the current sequence and summary. Once the device verifies both accounts and references, it forwards the summary with an exact Milestones base. Milestones displays the next day, last completion and total in the task's Taskies section. It stores the latest summary and keeps the plan's own dates.

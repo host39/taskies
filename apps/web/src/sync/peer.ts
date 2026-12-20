@@ -1,6 +1,7 @@
 import {
   apiRoutes,
   type PairedTaskCreate,
+  type PairedTaskLink,
   type PairedTaskTitle,
   type PushChange,
   type SyncResponse,
@@ -52,6 +53,15 @@ export type PeerPush = PushChange & {
   completionFor?: { server: string; id: string };
   titleFor?: { server: string; id: string };
 };
+export type MilestonesTaskCreate = {
+  projectId: string;
+  title: string;
+  taskiesServer: string;
+  taskiesOwner: string;
+  taskiesId: string;
+  createdAt: number;
+};
+
 type PeerApp = "habits" | "milestones";
 const capability = z.discriminatedUnion("app", [
   z.object({ app: z.literal("habits"), enabled: z.literal(true) }),
@@ -63,6 +73,7 @@ const capability = z.discriminatedUnion("app", [
     completionWrites: z.boolean().optional(),
     recurrenceWrites: z.boolean().optional(),
     titleWrites: z.boolean().optional(),
+    pairedTaskCreates: z.boolean().optional(),
   }),
 ]);
 const names = { habits: "Habits", milestones: "Milestones" } as const;
@@ -306,6 +317,65 @@ export class Peer {
     return accepted.seq;
   }
 
+  async createMilestonesTask(token: string, expectedId: string, selected: MilestonesTaskCreate) {
+    const response = await this.json(apiRoutes.sync, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "X-Taskies-Link": "1",
+      },
+      body: JSON.stringify({ pairedCreate: selected }),
+    });
+    this.selectedTaskSequence(response, expectedId, "Milestones");
+  }
+
+  async requirePairedTaskLinks(token: string) {
+    const authorise = { Authorization: `Bearer ${token}` };
+    const status = await this.accountRequest(apiRoutes.syncStatus, { headers: authorise });
+    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedTaskLinkWrites)
+      throw new PeerError("This Taskies server cannot finish a Milestones task creation.");
+  }
+
+  async addPairedTaskLink(token: string, selected: PairedTaskLink) {
+    const response = await this.accountRequest(apiRoutes.sync, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ pairedLink: selected }),
+    });
+    return this.selectedTaskSequence(response, selected.id, "Taskies");
+  }
+
+  private selectedTaskSequence(response: unknown, id: string, name: string) {
+    const result = syncResponseSchema.parse(response);
+    const [accepted] = result.accepted;
+    if (
+      result.rejected.length ||
+      result.accepted.length !== 1 ||
+      accepted.kind !== "tasks" ||
+      accepted.id !== id ||
+      accepted.seq <= 0
+    )
+      throw new PeerError(`${name} did not confirm the selected task.`);
+    return accepted.seq;
+  }
+
+  private accountRequest(path: string, init: RequestInit) {
+    return this.json(path, init).catch((failure: unknown) => {
+      const status = failure instanceof PeerError ? failure.status : 0;
+      if (status === 401) throw new PeerError("Sign in to Taskies again.", status);
+      if (status === 404 || status === 422)
+        throw new PeerError(
+          "The selected Taskies task or link changed. Refresh and retry.",
+          status
+        );
+      throw new PeerError(
+        "Could not sync the selected link with Taskies. Retry to finish linking.",
+        status
+      );
+    });
+  }
+
   async enabled() {
     const result = await this.json("/api/v1/links/taskies", { method: "GET" });
     const parsed = capability.safeParse(result);
@@ -317,7 +387,7 @@ export class Peer {
     username: string,
     password: string,
     requireWrites = false
-  ): Promise<{ token: string; userId: string }> {
+  ): Promise<{ token: string; userId: string; createsTasks?: boolean }> {
     const capabilities = await this.enabled();
     if (requireWrites && (capabilities.app !== "milestones" || !capabilities.referenceWrites))
       throw this.failure(403);
@@ -338,7 +408,11 @@ export class Peer {
         outcome.user.id.trim() !== outcome.user.id
       )
         throw this.failure(403);
-      return { token: outcome.token, userId: outcome.user.id };
+      return {
+        token: outcome.token,
+        userId: outcome.user.id,
+        createsTasks: capabilities.app === "milestones" && capabilities.pairedTaskCreates === true,
+      };
     } catch (error) {
       if (error instanceof AuthError) {
         if (error.status === 401)

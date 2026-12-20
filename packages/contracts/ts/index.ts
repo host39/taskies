@@ -25,6 +25,7 @@ import type { SyncResponse } from "@contracts/generated/SyncResponse";
 import type { SyncStatus } from "@contracts/generated/SyncStatus";
 import type { UploadedAttachment } from "@contracts/generated/UploadedAttachment";
 import { z } from "zod";
+import type { PairedTaskLink } from "./generated/PairedTaskLink";
 
 export type { AcceptedChange } from "@contracts/generated/AcceptedChange";
 export type { BackupInfo } from "@contracts/generated/BackupInfo";
@@ -50,6 +51,7 @@ export type { SyncRequest } from "@contracts/generated/SyncRequest";
 export type { SyncResponse } from "@contracts/generated/SyncResponse";
 export type { SyncStatus } from "@contracts/generated/SyncStatus";
 export type { UploadedAttachment } from "@contracts/generated/UploadedAttachment";
+export type { PairedTaskLink } from "./generated/PairedTaskLink";
 
 export const REQUEST_ID_HEADER = "X-Request-Id";
 
@@ -196,11 +198,20 @@ export const pairedTaskCreateSchema = z.strictObject({
   remoteId: z.uuidv7(),
 }) satisfies z.ZodType<PairedTaskCreate>;
 
+export const pairedTaskLinkSchema = z.strictObject({
+  id: z.string().min(1).max(200),
+  base: seqSchema.positive(),
+  server: z.string().min(1).max(2048),
+  remoteId: z.uuidv7(),
+  createdAt: z.int().min(0).max(253_402_300_799_999),
+}) satisfies z.ZodType<PairedTaskLink>;
+
 export const syncRequestSchema = z.object({
   cursor: seqSchema.optional(),
   push: z.array(pushChangeSchema).max(MAX_PUSH).optional(),
   pairedTitle: pairedTaskTitleSchema.optional(),
   pairedCreate: pairedTaskCreateSchema.optional(),
+  pairedLink: pairedTaskLinkSchema.optional(),
 }) satisfies z.ZodType<SyncRequest>;
 
 export const acceptedChangeSchema = z.object({
@@ -246,6 +257,7 @@ export const syncStatusSchema = z.object({
   counts: z.record(z.string(), z.number().int().nonnegative()),
   pairedTitleWrites: z.boolean().optional(),
   pairedTaskCreates: z.boolean().optional(),
+  pairedTaskLinkWrites: z.boolean().optional(),
 }) satisfies z.ZodType<SyncStatus>;
 
 export const clearRecordsRequestSchema = z.object({

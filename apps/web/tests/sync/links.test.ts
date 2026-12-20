@@ -352,6 +352,7 @@ test("Milestones preview drains marked pages and leaves workspace and credential
     tasks: 1,
     labels: 0,
     selectable: [],
+    projectChoices: [],
     owner: server.user,
     server: MILESTONES,
   });

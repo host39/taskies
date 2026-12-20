@@ -26,6 +26,9 @@ pub struct SyncRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub paired_create: Option<PairedTaskCreate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paired_link: Option<PairedTaskLink>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
@@ -49,6 +52,19 @@ pub struct PairedTaskCreate {
     pub server: String,
     pub peer_user_id: String,
     pub remote_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairedTaskLink {
+    pub id: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub base: i64,
+    pub server: String,
+    pub remote_id: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub created_at: i64,
 }
 
 /// One pushed change. `data: null` deletes the record.
@@ -160,6 +176,9 @@ pub struct SyncStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub paired_task_creates: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paired_task_link_writes: Option<bool>,
 }
 
 /// `DELETE /api/v1/records` request.

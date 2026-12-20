@@ -1,9 +1,16 @@
 import type { Peer } from "@web/sync/peer";
 
 type Counts = { projects: number; tasks: number; labels: number };
-type RecordSummary = { kind: keyof Counts; id: string; title?: string; project?: string };
+type RecordSummary = {
+  kind: keyof Counts;
+  id: string;
+  title?: string;
+  project?: string;
+  archived?: boolean;
+};
 export type MilestonesPreview = Counts & {
   selectable: { id: string; title: string }[];
+  projectChoices: { id: string; title: string }[];
   owner?: string;
   server?: string;
 };
@@ -46,6 +53,7 @@ function fields(kind: keyof Counts, id: string, data: unknown): RecordSummary {
     id,
     title: typeof fields[name] === "string" ? fields[name] : undefined,
     project: typeof fields.projectId === "string" ? fields.projectId : undefined,
+    archived: fields.archived === true,
   };
 }
 
@@ -54,9 +62,16 @@ function summarize(records: Iterable<RecordSummary>): MilestonesPreview {
   const projects = new Map(
     list.filter(({ kind }) => kind === "projects").map(({ id, title }) => [id, title])
   );
-  const result: MilestonesPreview = { projects: 0, tasks: 0, labels: 0, selectable: [] };
-  for (const { kind, id, title, project } of list) {
+  const result: MilestonesPreview = {
+    projects: 0,
+    tasks: 0,
+    labels: 0,
+    selectable: [],
+    projectChoices: [],
+  };
+  for (const { kind, id, title, project, archived } of list) {
     result[kind]++;
+    if (kind === "projects" && title && !archived) result.projectChoices.push({ id, title });
     if (kind === "tasks" && title) {
       const parent = project && projects.get(project);
       result.selectable.push({ id, title: parent ? `${parent} / ${title}` : title });
