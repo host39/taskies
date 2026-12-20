@@ -6,13 +6,14 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use taskies_contracts::{
     AcceptedChange, ClearRecordsRequest, DetailsResponse, ErrorResponse, PairedPlanningFields,
-    PushChange, RecordVersion, RejectedChange, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
+    PairedTimeEntry, PairedTimeRequest, PairedTimeSnapshot, PushChange, RecordVersion,
+    RejectedChange, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
 };
 use taskies_core::{
     Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Status, Synced,
     domains::sync::services::{
         PairedCompletionEdit, PairedDeletionTarget, PairedLinkEdit, PairedNotesEdit,
-        PairedPlanningEdit, PairedTaskCreate, PairedTitleEdit, PlanningFields,
+        PairedPlanningEdit, PairedTaskCreate, PairedTimeTarget, PairedTitleEdit, PlanningFields,
     },
 };
 use taskies_middleware::{Caller, HttpError, JsonBody};
@@ -28,6 +29,7 @@ pub const BODY_LIMIT: usize = 16 * 1024 * 1024;
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(sync))
+        .routes(routes!(paired_time))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .routes(routes!(status))
         .routes(routes!(clear))
@@ -233,6 +235,63 @@ pub async fn sync(
     Ok(Json(to_response(synced)))
 }
 
+/// Read a complete bounded time-entry snapshot for one live reciprocal link.
+#[utoipa::path(
+    post,
+    path = "/v1/sync/paired-time",
+    tag = "sync",
+    security(("bearerAuth" = [])),
+    request_body = PairedTimeRequest,
+    responses(
+        (status = OK, description = "Selected task and entry snapshot", body = DetailsResponse<PairedTimeSnapshot>),
+        (status = BAD_REQUEST, description = "Invalid selected task", body = ErrorResponse),
+        (status = UNAUTHORIZED, description = "Sign in required", body = ErrorResponse),
+        (status = NOT_FOUND, description = "Task unavailable", body = ErrorResponse),
+        (status = UNPROCESSABLE_ENTITY, description = "Task is incompatible or exceeds the snapshot limit", body = ErrorResponse),
+    )
+)]
+async fn paired_time(
+    State(state): State<AppState>,
+    caller: Caller,
+    JsonBody(input): JsonBody<PairedTimeRequest>,
+) -> Result<Json<DetailsResponse<PairedTimeSnapshot>>, HttpError> {
+    let task_id = input.id.clone();
+    let snapshot = state
+        .sync
+        .paired_time(
+            caller.user_id,
+            PairedTimeTarget {
+                id: input.id,
+                server: input.server,
+                remote_id: input.remote_id,
+            },
+        )
+        .await?;
+    let entries = snapshot
+        .entries
+        .into_iter()
+        .map(|entry| PairedTimeEntry {
+            id: entry.id,
+            started_at: entry.started_at,
+            ended_at: entry.ended_at,
+            paused_at: entry.paused_at,
+            paused_ms: entry.paused_ms,
+            note: entry.note,
+            created_at: entry.created_at,
+            updated_at: entry.updated_at,
+        })
+        .collect();
+    Ok(Json(DetailsResponse {
+        data: PairedTimeSnapshot {
+            source_owner: snapshot.owner.to_string(),
+            task_id,
+            task_created_at: snapshot.task_created_at,
+            generation: snapshot.generation,
+            entries,
+        },
+    }))
+}
+
 /// The highest `seq` of the caller's records and how many live records each kind holds.
 #[utoipa::path(
     get,
@@ -348,6 +407,7 @@ fn to_status(status: Status) -> SyncStatus {
         paired_task_link_writes: Some(true),
         paired_planning_writes: Some(true),
         paired_deletion_writes: Some(true),
+        paired_time_reads: Some(true),
         seq: status.seq,
         counts: status
             .counts

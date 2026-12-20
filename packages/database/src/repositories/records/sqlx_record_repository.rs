@@ -230,6 +230,25 @@ impl RecordTransaction for SqlxRecordTransaction {
         .map_err(|error| DomainError::internal("database.records.children.failed", error))
     }
 
+    async fn paired_time(&mut self, task: &str, limit: usize) -> DomainResult<(i64, Vec<Record>)> {
+        let failed = |error| DomainError::internal("database.paired_time.failed", error);
+        // Include tombstones in the fence. Readers and writers hold the same
+        // per-owner transaction lock, so the fence and records describe one state.
+        let generation =
+            sqlx::query_scalar("SELECT coalesce(max(seq), 0) FROM records WHERE user_id = $1")
+                .bind(self.user)
+                .fetch_one(&mut *self.transaction)
+                .await
+                .map_err(failed)?;
+        let rows = sqlx::query_as(
+            "SELECT kind, id, data, seq, updated_at FROM records
+             WHERE user_id = $1 AND kind = 'timeEntries' AND data IS NOT NULL AND data ->> 'taskId' = $2
+             ORDER BY id COLLATE \"C\" LIMIT $3",
+        ).bind(self.user).bind(task).bind(limit as i64)
+         .fetch_all(&mut *self.transaction).await.map_err(failed)?;
+        Ok((generation, to_records(rows)?))
+    }
+
     async fn write(&mut self, writes: &[Write]) -> DomainResult<Vec<i64>> {
         let kinds: Vec<&str> = writes.iter().map(|write| write.kind.as_str()).collect();
         let ids: Vec<&str> = writes.iter().map(|write| write.id.as_str()).collect();

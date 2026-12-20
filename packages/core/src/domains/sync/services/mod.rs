@@ -4,6 +4,7 @@ mod paired_create;
 mod paired_delete;
 mod paired_link;
 mod paired_planning;
+mod paired_time;
 mod paired_title;
 mod sync_service;
 
@@ -16,6 +17,7 @@ pub use occurrences::{OccurrenceAction, OccurrenceEdit, OccurrenceResult};
 
 pub use paired_link::PairedLinkEdit;
 pub use paired_planning::{PairedPlanningEdit, PlanningFields};
+pub use paired_time::{PairedTimeSnapshot, PairedTimeTarget};
 pub use paired_title::{PairedNotesEdit, PairedTitleEdit};
 
 pub use paired_completion::PairedCompletionEdit;

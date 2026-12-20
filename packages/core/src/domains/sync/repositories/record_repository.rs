@@ -55,6 +55,9 @@ pub trait RecordTransaction: Send {
 
     async fn has_task_children(&mut self, task: &str) -> DomainResult<bool>;
 
+    /// One task's live time entries on the same committed account generation.
+    async fn paired_time(&mut self, task: &str, limit: usize) -> DomainResult<(i64, Vec<Record>)>;
+
     /// Stores each write (a tombstone when `data` is `None`) with a new `seq` from the global
     /// sequence, and returns the new seqs in the order of `writes`.
     async fn write(&mut self, writes: &[Write]) -> DomainResult<Vec<i64>>;

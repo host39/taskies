@@ -216,6 +216,33 @@ impl RecordTransaction for MemoryTransaction {
         }))
     }
 
+    async fn paired_time(&mut self, task: &str, limit: usize) -> DomainResult<(i64, Vec<Record>)> {
+        let owned = self
+            .state
+            .rows
+            .iter()
+            .filter(|((owner, _, _), _)| *owner == self.user);
+        let generation = owned
+            .clone()
+            .map(|(_, row)| row.seq)
+            .max()
+            .unwrap_or_default();
+        let mut rows: Vec<_> = owned
+            .filter(|((_, kind, _), row)| {
+                *kind == Kind::TimeEntries
+                    && row
+                        .data
+                        .as_ref()
+                        .and_then(|data| data.get("taskId")?.as_str())
+                        == Some(task)
+            })
+            .map(|(_, record)| record.clone())
+            .collect();
+        rows.sort_by(|first, second| first.id.cmp(&second.id));
+        rows.truncate(limit);
+        Ok((generation, rows))
+    }
+
     async fn write(&mut self, writes: &[Write]) -> DomainResult<Vec<i64>> {
         let proofs: Vec<_> = writes
             .iter()

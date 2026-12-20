@@ -24,6 +24,6 @@ pub use crate::health::{HealthResponse, ReadyResponse, RootResponse};
 pub use crate::sync::{
     AcceptedChange, ClearRecordsRequest, PairedDeletionTarget, PairedPlanningFields,
     PairedTaskCompletion, PairedTaskCreate, PairedTaskDelete, PairedTaskLink, PairedTaskNotes,
-    PairedTaskPlanning, PairedTaskTitle, PushChange, RecordVersion, RejectedChange, SyncRecord,
-    SyncRequest, SyncResponse, SyncStatus,
+    PairedTaskPlanning, PairedTaskTitle, PairedTimeEntry, PairedTimeRequest, PairedTimeSnapshot,
+    PushChange, RecordVersion, RejectedChange, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
 };
