@@ -69,10 +69,9 @@ A Milestones client with a separately enabled Habits link reads total and last c
 
 ## Navigation and Open Questions
 
-Build navigation from the configured peer and an encoded record ID only on a user action. Taskies uses `?task=<id>` and Habits uses `/habits/{id}`. Prefer a registered native app link where available. A missing web UI must never prevent API sync.
+Build navigation from the configured peer and an encoded record ID only on a user action. Taskies uses `?task=<id>`. Habits uses `/habits/{id}`. Milestones uses `/#/tasks/{id}` for a task or subtask. The Milestones web app opens the item with its project and parent context after sign-in. Prefer a registered native app link where available. A missing web UI must never prevent API sync.
 
 | Question | Recommendation |
 | --- | --- |
-| Which planning URL opens a single item? | Confirm a stable task route with #128 before exposing it. Omit the action until supported |
 | What if a peer cannot represent a recurrence? | Explain the mismatch and keep that record independent. Never approximate dates |
 | Can encrypted accounts share a subset? | Keep linking off. Revisit only with a separate explicit disclosure design |

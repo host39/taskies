@@ -247,6 +247,22 @@ export class Links {
     }
   }
 
+  milestonesUrl(task: Task) {
+    const id = projectAccounts(this.workspace.snapshot().projects).get(task.projectId);
+    if (!id || !this.eligible(id)) return;
+    const pair = this.milestones.get(id);
+    if (
+      pair?.localId === task.id &&
+      !pair.pending &&
+      task.links?.some(
+        (link) =>
+          link.app === "milestones" && link.server === pair.server && link.id === pair.remoteId
+      )
+    ) {
+      return `${pair.server}/#/tasks/${encodeURIComponent(pair.remoteId)}`;
+    }
+  }
+
   complete(taskId: string, now: number, all: boolean) {
     const task = this.workspace.task(taskId);
     if (!task?.links?.length) return;
