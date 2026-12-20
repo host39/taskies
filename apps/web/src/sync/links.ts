@@ -35,6 +35,16 @@ import {
   restoreMilestonesPairs,
   storeMilestonesPairs,
 } from "@web/sync/milestones-pairing";
+import {
+  choosePlanning,
+  type PlanningDraft,
+  type PlanningField,
+  planningInput,
+  planningProjectionPatch,
+  planningPush,
+  planningView,
+  samePlanning,
+} from "@web/sync/milestones-planning";
 import { type MilestonesPreview, readMilestonesPreview } from "@web/sync/milestones-preview";
 import {
   type OccurrenceEdit,
@@ -517,6 +527,10 @@ export class Links {
       pending: pair.pending,
       detail,
       canSyncCompletion: !pair.pending && !!task && eligibleMilestonesCompletion(task),
+      planning: task && {
+        schedule: planningView("schedule", task, detail?.planning, pair.planning?.schedule),
+        priority: planningView("priority", task, detail?.planning, pair.planning?.priority),
+      },
       canSyncTitle:
         !!task && !!this.milestonesUrl(task) && !task.links?.some((link) => link.app === "habits"),
       titleChoice:
@@ -1021,15 +1035,13 @@ export class Links {
 
   syncMilestonesTitle(id: string, source?: TitleSource, scheduled = false, localId?: string) {
     return this.serialize(id, async (signal) => {
-      if (!scheduled) await waitForAccount(this.sync.idle(id), signal);
-      await this.requirePlain(id, signal, scheduled);
-      const pair = this.milestonesPair(id, localId);
-      if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
-      const peer = new Peer(pair.server, signal, undefined, "milestones");
-      const capability = await this.verifyMilestones(id, pair, peer, signal);
-      if (!capability.titleWrites)
-        throw new PeerError("This Milestones server does not allow title sync.", 403);
-      const { task, row, detail, base } = await this.readTitlePair(id, pair, peer);
+      const { pair, peer, task, row, detail, base } = await this.openMilestonesFieldPair(
+        id,
+        localId,
+        scheduled,
+        signal,
+        "title"
+      );
       const draft = chooseTitle(
         pair.title,
         { taskies: task.title, milestones: detail.title },
@@ -1049,7 +1061,25 @@ export class Links {
     });
   }
 
-  private async readTitlePair(id: string, pair: MilestonesPair, peer: Peer) {
+  private async openMilestonesFieldPair(
+    id: string,
+    localId: string | undefined,
+    scheduled: boolean,
+    signal: AbortSignal,
+    field: "title" | "planning"
+  ) {
+    if (!scheduled) await waitForAccount(this.sync.idle(id), signal);
+    await this.requirePlain(id, signal, scheduled);
+    const pair = this.milestonesPair(id, localId);
+    if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
+    const peer = new Peer(pair.server, signal, undefined, "milestones");
+    const capability = await this.verifyMilestones(id, pair, peer, signal);
+    if (!(field === "title" ? capability.titleWrites : capability.planningWrites))
+      throw new PeerError(`This Milestones server does not allow ${field} sync.`, 403);
+    return { pair, peer, ...(await this.readMilestonesFieldPair(id, pair, peer)) };
+  }
+
+  private async readMilestonesFieldPair(id: string, pair: MilestonesPair, peer: Peer) {
     const task = this.milestonesTask(id, pair.localId);
     const row = await readPairedTask(peer, pair);
     const detail = reciprocalChange(pair, row).detail;
@@ -1061,11 +1091,11 @@ export class Links {
       linkedToHabits(row.data) ||
       task.links?.some((link) => link.app === "habits")
     )
-      throw new PeerError("Title sync needs both task links and a task without a Habits link.");
+      throw new PeerError("Sync needs both task links and a task without a Habits link.");
     this.showMilestonesDetails(id, pair.localId, detail);
     this.notify();
     const base = this.sync.taskSequence(id, task.id);
-    if (!base) throw new PeerError("Sync the Taskies account before syncing its title.");
+    if (!base) throw new PeerError("Sync the Taskies account before editing the paired task.");
     return { task, row, detail, base };
   }
 
@@ -1108,6 +1138,102 @@ export class Links {
     await waitForAccount(this.sync.idle(id), signal);
     if ((this.sync.taskSequence(id, pair.localId) ?? 0) < sequence)
       throw new PeerError("The title was saved. Sync Taskies and retry to refresh it.");
+  }
+
+  syncMilestonesPlanning(
+    id: string,
+    field: PlanningField,
+    source?: TitleSource,
+    scheduled = false,
+    localId?: string
+  ) {
+    return this.serialize(id, async (signal) => {
+      const { pair, peer, task, row, detail, base } = await this.openMilestonesFieldPair(
+        id,
+        localId,
+        scheduled,
+        signal,
+        "planning"
+      );
+      const input = planningInput(field, task, detail.planning);
+      if (!input.values) throw new PeerError(input.unsupported);
+      const state = pair.planning?.[field];
+      const draft = choosePlanning(
+        state,
+        input.values,
+        { taskies: base, milestones: row.seq },
+        source
+      );
+      if (!draft && samePlanning(input.values.taskies, state?.agreed) && !state?.pending) return;
+      if (draft) {
+        await this.commitMilestones(id, {
+          ...pair,
+          planning: { ...pair.planning, [field]: { ...state, pending: draft } },
+        });
+        signal.throwIfAborted();
+        await this.applyPlanning(id, pair, row, peer, detail, input.values.taskies, draft, signal);
+      }
+      signal.throwIfAborted();
+      const agreed = draft?.value ?? input.values.taskies;
+      if (detail.planning)
+        this.showMilestonesDetails(id, pair.localId, {
+          ...detail,
+          planning: { ...detail.planning, ...planningProjectionPatch(agreed) },
+        });
+      await this.commitMilestones(id, {
+        ...pair,
+        planning: { ...pair.planning, [field]: { agreed } },
+      });
+    });
+  }
+
+  private async applyPlanning(
+    id: string,
+    pair: MilestonesPair,
+    row: SyncRecord,
+    peer: Peer,
+    detail: MilestonesDetails,
+    original: PlanningDraft["value"],
+    draft: PlanningDraft,
+    signal: AbortSignal
+  ) {
+    const task = this.milestonesTask(id, pair.localId);
+    const input = task && planningInput(original.field, task, detail.planning);
+    if (!input?.values || !samePlanning(input.values.taskies, original))
+      throw new PeerError("The Taskies planning fields changed during sync. Try again.");
+    if (draft.source === "taskies") {
+      const response = await peer.exchange(
+        pair.token,
+        row.seq,
+        [planningPush(pair, row, draft)],
+        pair.remoteId
+      );
+      if (response.accepted.length !== 1)
+        throw new PeerError(
+          "Milestones declined the planning edit. Refresh before trying again.",
+          409
+        );
+      return;
+    }
+    const token = this.sync.secret(id);
+    if (!token) throw inactive();
+    const sequence = await new Peer(pair.taskies, signal).mirrorPlanning(token, {
+      id: pair.localId,
+      base: draft.base,
+      server: pair.server,
+      remoteId: pair.remoteId,
+      planning: draft.value,
+    });
+    await waitForAccount(this.sync.run(id, true), signal);
+    await waitForAccount(this.sync.idle(id), signal);
+    const updated = this.milestonesTask(id, pair.localId);
+    const saved = updated && planningInput(original.field, updated, detail.planning);
+    if (
+      !saved?.values ||
+      !samePlanning(saved.values.taskies, draft.value) ||
+      (this.sync.taskSequence(id, pair.localId) ?? 0) < sequence
+    )
+      throw new PeerError("The planning edit was saved. Sync Taskies and retry to refresh it.");
   }
 
   syncMilestonesCompletion(id: string, source?: CompletionSource, localId?: string) {
@@ -1292,6 +1418,12 @@ export class Links {
       ).catch(() => undefined);
       if (pair.title?.agreed !== undefined)
         await this.syncMilestonesTitle(id, undefined, true, pair.localId).catch(() => undefined);
+      for (const field of ["schedule", "priority"] as const) {
+        if (pair.planning?.[field]?.agreed !== undefined)
+          await this.syncMilestonesPlanning(id, field, undefined, true, pair.localId).catch(
+            () => undefined
+          );
+      }
     }
     const link = this.data.get(id);
     if (link?.token && !link.paused) {

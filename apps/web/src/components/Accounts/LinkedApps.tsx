@@ -5,7 +5,9 @@ import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Sett
 import { useUi } from "@web/components/Shell/ui";
 import type { Sync } from "@web/sync/engine";
 import { STATUS_LABEL, useSync } from "@web/sync/hooks";
+import type { PlanningField, planningView } from "@web/sync/milestones-planning";
 import type { MilestonesPreview } from "@web/sync/milestones-preview";
+import type { TitleSource } from "@web/sync/milestones-title";
 import { projectAccounts } from "@web/sync/outbox";
 import { projectOptions } from "@web/views/projects";
 import { useWorkspaceState } from "@web/workspace/hooks";
@@ -489,6 +491,30 @@ function MilestonesConnection({
           />
         </>
       )}
+      {pairing.canSyncTitle && pairing.planning && (
+        <>
+          <MilestonesPlanningControl
+            field="schedule"
+            state={pairing.planning.schedule}
+            disabled={busy}
+            syncField={(source) =>
+              void perform(() =>
+                links.syncMilestonesPlanning(id, "schedule", source, false, localId)
+              )
+            }
+          />
+          <MilestonesPlanningControl
+            field="priority"
+            state={pairing.planning.priority}
+            disabled={busy}
+            syncField={(source) =>
+              void perform(() =>
+                links.syncMilestonesPlanning(id, "priority", source, false, localId)
+              )
+            }
+          />
+        </>
+      )}
       {pairing.canSyncCompletion && (
         <PrefButton
           title="Sync Completion"
@@ -535,6 +561,44 @@ function MilestonesConnection({
         disabled={busy}
         onClick={() => void perform(() => links.forgetMilestones(id, localId))}
       />
+    </>
+  );
+}
+
+function MilestonesPlanningControl({
+  field,
+  state,
+  disabled,
+  syncField,
+}: {
+  field: PlanningField;
+  state: ReturnType<typeof planningView>;
+  disabled: boolean;
+  syncField: (source?: TitleSource) => void;
+}) {
+  const name = field === "schedule" ? "Dates" : "Priority";
+  return (
+    <>
+      <PrefButton
+        title={`Sync ${name}`}
+        summary={state.unsupported}
+        disabled={disabled || !!state.unsupported}
+        onClick={() => syncField()}
+      />
+      {state.choice && (
+        <>
+          <PrefButton
+            title={`Use Taskies ${name}`}
+            disabled={disabled}
+            onClick={() => syncField("taskies")}
+          />
+          <PrefButton
+            title={`Use Milestones ${name}`}
+            disabled={disabled}
+            onClick={() => syncField("milestones")}
+          />
+        </>
+      )}
     </>
   );
 }

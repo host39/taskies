@@ -29,6 +29,9 @@ pub struct SyncRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub paired_link: Option<PairedTaskLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paired_planning: Option<PairedTaskPlanning>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
@@ -65,6 +68,37 @@ pub struct PairedTaskLink {
     pub remote_id: String,
     #[cfg_attr(test, ts(type = "number"))]
     pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairedTaskPlanning {
+    pub id: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub base: i64,
+    pub server: String,
+    pub remote_id: String,
+    pub planning: PairedPlanningFields,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(tag = "field", rename_all = "lowercase", deny_unknown_fields)]
+pub enum PairedPlanningFields {
+    Schedule {
+        #[serde(deserialize_with = "present_date")]
+        start: Option<String>,
+        #[serde(deserialize_with = "present_date")]
+        due: Option<String>,
+    },
+    Priority {
+        priority: u8,
+    },
+}
+
+fn present_date<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    Option::deserialize(input)
 }
 
 /// One pushed change. `data: null` deletes the record.
@@ -179,6 +213,9 @@ pub struct SyncStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub paired_task_link_writes: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paired_planning_writes: Option<bool>,
 }
 
 /// `DELETE /api/v1/records` request.

@@ -2,6 +2,7 @@ import {
   apiRoutes,
   type PairedTaskCreate,
   type PairedTaskLink,
+  type PairedTaskPlanning,
   type PairedTaskTitle,
   type PushChange,
   type SyncResponse,
@@ -10,6 +11,7 @@ import {
   syncStatusSchema,
 } from "@taskies/contracts";
 import { AuthError, isStep, setupStatus, signIn, wipe } from "@web/sync/auth";
+import type { PlanningField } from "@web/sync/milestones-planning";
 import { type OccurrenceEdit, occurrence } from "@web/sync/milestones-recurrence";
 import type { Fetch } from "@web/sync/types";
 import { z } from "zod";
@@ -52,6 +54,7 @@ export function peerBase(address: string): string {
 export type PeerPush = PushChange & {
   completionFor?: { server: string; id: string };
   titleFor?: { server: string; id: string };
+  planningFor?: { server: string; id: string; field: PlanningField };
 };
 export type MilestonesTaskCreate = {
   projectId: string;
@@ -73,6 +76,7 @@ const capability = z.discriminatedUnion("app", [
     completionWrites: z.boolean().optional(),
     recurrenceWrites: z.boolean().optional(),
     titleWrites: z.boolean().optional(),
+    planningWrites: z.boolean().optional(),
     pairedTaskCreates: z.boolean().optional(),
   }),
 ]);
@@ -277,6 +281,19 @@ export class Peer {
     return accepted.seq;
   }
 
+  async mirrorPlanning(token: string, selected: PairedTaskPlanning) {
+    const headers = { Authorization: `Bearer ${token}` };
+    const status = await this.accountRequest(apiRoutes.syncStatus, { headers });
+    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedPlanningWrites)
+      throw new PeerError("This Taskies server does not support paired planning edits.");
+    const response = await this.accountRequest(apiRoutes.sync, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ pairedPlanning: selected }),
+    });
+    return this.selectedTaskSequence(response, selected.id, "Taskies");
+  }
+
   async createPairedTask(token: string, expectedId: string, selected: PairedTaskCreate) {
     const auth = { Authorization: `Bearer ${token}` };
     const status = await this.json(apiRoutes.syncStatus, { headers: auth }).catch(
@@ -463,6 +480,7 @@ export class Peer {
           ...row,
           completionFor: push[index].completionFor,
           titleFor: push[index].titleFor,
+          planningFor: push[index].planningFor,
         })),
       }),
     });
