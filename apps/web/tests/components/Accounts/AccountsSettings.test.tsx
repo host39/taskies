@@ -12,6 +12,7 @@ import { AppRouter } from "@web/routes";
 import { MemoryStore } from "@web/store/memory";
 import { Sync } from "@web/sync/engine";
 import { SyncContext } from "@web/sync/hooks";
+import { milestonesPairPrefix } from "@web/sync/milestones-pairing";
 import { type RunInput, SyncError } from "@web/sync/types";
 import { keySupport } from "@web/sync/webauthn";
 import { WorkspaceContext } from "@web/workspace/hooks";
@@ -196,6 +197,66 @@ describe("accounts", () => {
     const project = await space.addProject("Local project");
     await space.addTask({ title: "Local task", projectId: project.id });
     expect(render("/inbox", false, undefined, space)).toContain(">Local</button>");
+  });
+
+  test("paired project status displays both project identities and the last confirmed sync", async () => {
+    const store = new MemoryStore();
+    const local = await Workspace.open(store);
+    const seed = await Sync.open(local, store, {});
+    const { id } = await seed.addAccount(
+      { kind: "taskies", name: "Team", url: "https://tasks.example.com", order: 0 },
+      "account"
+    );
+    const project = await local.addProject({ name: "Local work", account: id });
+    const remoteProject = "01934567-89ab-7cde-8fab-123456789ab1";
+    const saved = "2026-12-20T14:00:00.000Z";
+    await local.applyRemote(
+      {},
+      {
+        secrets: {
+          put: [
+            {
+              id: milestonesPairPrefix + id,
+              secret: JSON.stringify({
+                version: 2,
+                pairs: [],
+                binding: {
+                  taskies: "https://tasks.example.com",
+                  server: "https://plan.example.com",
+                  owner: "owner",
+                  userId: "planner",
+                  token: "secret-not-for-project-settings",
+                },
+                project: {
+                  localProjectId: project.id,
+                  remoteProjectId: remoteProject,
+                  remoteTitle: "Remote plan",
+                  lastTaskSyncAt: Date.parse(saved),
+                },
+              }),
+            },
+          ],
+        },
+      }
+    );
+    seed.stop();
+
+    const space = await Workspace.open(store);
+    const engine = await Sync.open(space, store, {});
+    try {
+      const html = detail(engine, space);
+      expect(html).toContain("Local work");
+      expect(html).toContain(project.id);
+      expect(html).toContain("Remote plan");
+      expect(html).toContain(remoteProject);
+      expect(html).toContain("https://plan.example.com");
+      expect(html).toContain("Last Confirmed Task Sync");
+      expect(html.toLowerCase()).toContain(`datetime="${saved.toLowerCase()}"`);
+      expect(html).toContain("Remove Project Pairing");
+      expect(html).not.toContain("secret-not-for-project-settings");
+    } finally {
+      engine.stop();
+    }
   });
 
   test("each Taskies account has an encryption section", () => {

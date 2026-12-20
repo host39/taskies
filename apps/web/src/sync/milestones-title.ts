@@ -11,28 +11,47 @@ export type TitleDraft = z.infer<typeof draft>;
 export const titleState = z.object({ agreed: z.string().optional(), pending: draft.optional() });
 type TitleState = z.infer<typeof titleState>;
 
-type Titles = { taskies: string; milestones: string };
+type Texts = { taskies: string; milestones: string };
 type Bases = { taskies: number; milestones: number };
 
 export function chooseTitle(
   state: TitleState | undefined,
-  titles: Titles,
+  titles: Texts,
   bases: Bases,
   source?: TitleSource
 ): TitleDraft | undefined {
-  if (titles.taskies === titles.milestones) return;
-  if (!source && state?.pending) {
-    const pending = state.pending;
-    if (pending.title === titles[pending.source] && pending.base === bases[other(pending.source)])
+  const pending = state?.pending;
+  const draft = chooseLinkedText(
+    pending && { ...pending, value: pending.title },
+    state?.agreed,
+    titles,
+    bases,
+    "title",
+    source
+  );
+  return draft && { source: draft.source, title: draft.value, base: draft.base };
+}
+
+export function chooseLinkedText(
+  pending: { source: TitleSource; value: string; base: number } | undefined,
+  agreed: string | undefined,
+  values: Texts,
+  bases: Bases,
+  field: "title" | "notes",
+  source?: TitleSource
+) {
+  if (values.taskies === values.milestones) return;
+  if (!source && pending) {
+    if (pending.value === values[pending.source] && pending.base === bases[other(pending.source)])
       return pending;
-    throw new Error("The task title changed during sync. Choose which app’s title to keep.");
+    throw new Error(`The task ${field} changed during sync. Choose which app’s ${field} to keep.`);
   }
   if (!source) {
-    if (titles.taskies === state?.agreed) source = "milestones";
-    else if (titles.milestones === state?.agreed) source = "taskies";
-    else throw new Error("Choose which app’s task title to keep.");
+    if (values.taskies === agreed) source = "milestones";
+    else if (values.milestones === agreed) source = "taskies";
+    else throw new Error(`Choose which app’s task ${field} to keep.`);
   }
-  return { source, title: titles[source], base: bases[other(source)] };
+  return { source, value: values[source], base: bases[other(source)] };
 }
 
 function other(source: TitleSource): TitleSource {

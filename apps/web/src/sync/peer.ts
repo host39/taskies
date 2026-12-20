@@ -1,8 +1,10 @@
 import {
   apiRoutes,
   type PairedDeletionTarget,
+  type PairedTaskCompletion,
   type PairedTaskCreate,
   type PairedTaskLink,
+  type PairedTaskNotes,
   type PairedTaskPlanning,
   type PairedTaskTitle,
   type PushChange,
@@ -55,6 +57,7 @@ export function peerBase(address: string): string {
 export type PeerPush = PushChange & {
   completionFor?: { server: string; id: string };
   titleFor?: { server: string; id: string };
+  notesFor?: { server: string; id: string };
   planningFor?: { server: string; id: string; field: PlanningField };
   deletionFor?: { server: string; id: string };
 };
@@ -76,8 +79,10 @@ const capability = z.discriminatedUnion("app", [
     mode: z.literal("pull"),
     referenceWrites: z.boolean().optional(),
     completionWrites: z.boolean().optional(),
+    leafCompletionWrites: z.boolean().optional(),
     recurrenceWrites: z.boolean().optional(),
     titleWrites: z.boolean().optional(),
+    notesWrites: z.boolean().optional(),
     planningWrites: z.boolean().optional(),
     deletionWrites: z.boolean().optional(),
     pairedTaskCreates: z.boolean().optional(),
@@ -301,6 +306,38 @@ export class Peer {
         409
       );
     return accepted.seq;
+  }
+
+  async mirrorNotes(token: string, selected: PairedTaskNotes) {
+    const headers = { Authorization: `Bearer ${token}` };
+    const status = await this.accountRequest(apiRoutes.syncStatus, { headers });
+    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedNotesWrites)
+      throw new PeerError("This Taskies server does not support paired notes edits.");
+    const response = await this.accountRequest(apiRoutes.sync, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ pairedNotes: selected }),
+    });
+    const sequence = this.selectedTaskSequence(response, selected.id, "Taskies");
+    if (sequence < selected.base)
+      throw new PeerError("Taskies did not confirm the notes edit.", 409);
+    return sequence;
+  }
+
+  async mirrorCompletion(token: string, selected: PairedTaskCompletion) {
+    const headers = { Authorization: `Bearer ${token}` };
+    const status = await this.accountRequest(apiRoutes.syncStatus, { headers });
+    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedCompletionWrites)
+      throw new PeerError("This Taskies server does not support paired completion edits.");
+    const response = await this.accountRequest(apiRoutes.sync, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ pairedCompletion: selected }),
+    });
+    const sequence = this.selectedTaskSequence(response, selected.id, "Taskies");
+    if (sequence < selected.base)
+      throw new PeerError("Taskies did not confirm the completion edit.", 409);
+    return sequence;
   }
 
   async mirrorPlanning(token: string, selected: PairedTaskPlanning) {
@@ -565,6 +602,7 @@ export class Peer {
           ...row,
           completionFor: push[index].completionFor,
           titleFor: push[index].titleFor,
+          notesFor: push[index].notesFor,
           planningFor: push[index].planningFor,
           deletionFor: push[index].deletionFor,
         })),

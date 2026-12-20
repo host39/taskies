@@ -11,8 +11,8 @@ use taskies_contracts::{
 use taskies_core::{
     Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Status, Synced,
     domains::sync::services::{
-        PairedDeletionTarget, PairedLinkEdit, PairedPlanningEdit, PairedTaskCreate,
-        PairedTitleEdit, PlanningFields,
+        PairedCompletionEdit, PairedDeletionTarget, PairedLinkEdit, PairedNotesEdit,
+        PairedPlanningEdit, PairedTaskCreate, PairedTitleEdit, PlanningFields,
     },
 };
 use taskies_middleware::{Caller, HttpError, JsonBody};
@@ -62,6 +62,61 @@ pub async fn sync(
             status: StatusCode::PAYLOAD_TOO_LARGE,
             body: Box::new(error),
         });
+    }
+    if let Some(completion) = body.paired_completion {
+        if !body.push.is_empty()
+            || body.cursor.is_some()
+            || body.paired_title.is_some()
+            || body.paired_notes.is_some()
+            || body.paired_create.is_some()
+            || body.paired_link.is_some()
+            || body.paired_planning.is_some()
+            || body.paired_deletion_state.is_some()
+            || body.paired_delete.is_some()
+        {
+            return Err(DomainError::validation("Send a paired completion edit by itself.").into());
+        }
+        let result = state
+            .sync
+            .update_paired_completion(
+                caller.user_id,
+                PairedCompletionEdit {
+                    id: completion.id,
+                    base: completion.base,
+                    server: completion.server,
+                    remote_id: completion.remote_id,
+                    done: completion.done,
+                },
+            )
+            .await?;
+        return Ok(Json(to_response(result)));
+    }
+    if let Some(notes) = body.paired_notes {
+        if !body.push.is_empty()
+            || body.cursor.is_some()
+            || body.paired_title.is_some()
+            || body.paired_create.is_some()
+            || body.paired_link.is_some()
+            || body.paired_planning.is_some()
+            || body.paired_deletion_state.is_some()
+            || body.paired_delete.is_some()
+        {
+            return Err(DomainError::validation("Send a paired notes edit by itself.").into());
+        }
+        let result = state
+            .sync
+            .update_paired_notes(
+                caller.user_id,
+                PairedNotesEdit {
+                    id: notes.id,
+                    base: notes.base,
+                    server: notes.server,
+                    remote_id: notes.remote_id,
+                    notes: notes.notes,
+                },
+            )
+            .await?;
+        return Ok(Json(to_response(result)));
     }
     let read_deletion = body.paired_deletion_state.is_some();
     let write_deletion = body.paired_delete.is_some();
@@ -287,6 +342,8 @@ fn to_record(record: Record) -> SyncRecord {
 fn to_status(status: Status) -> SyncStatus {
     SyncStatus {
         paired_title_writes: Some(true),
+        paired_notes_writes: Some(true),
+        paired_completion_writes: Some(true),
         paired_task_creates: Some(true),
         paired_task_link_writes: Some(true),
         paired_planning_writes: Some(true),

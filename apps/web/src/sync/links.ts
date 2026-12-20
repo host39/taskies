@@ -1,5 +1,5 @@
 import type { SyncRecord } from "@taskies/contracts";
-import { completeAll, completeTree, reopenTree, type Task } from "@taskies/wasm";
+import { completeAll, completeTree, type Task } from "@taskies/wasm";
 import type { Secret } from "@web/store/types";
 import type { Sync } from "@web/sync/engine";
 import { History, matches, taskId } from "@web/sync/habits";
@@ -23,6 +23,12 @@ import {
   type PendingCompletion,
 } from "@web/sync/milestones-completion";
 import { deletionDirection } from "@web/sync/milestones-deletion";
+import {
+  type NotesDraft,
+  notesPush,
+  supportsMilestonesNotes,
+  unsupportedNotes,
+} from "@web/sync/milestones-notes";
 import {
   createdTaskId,
   linkedToHabits,
@@ -56,6 +62,7 @@ import {
   recurringLink,
 } from "@web/sync/milestones-recurrence";
 import {
+  chooseLinkedText,
   chooseTitle,
   type TitleDraft,
   type TitleSource,
@@ -74,6 +81,11 @@ type MilestonesSelection = { owner: string; admitToProject?: boolean } & (
   | { projectId: string; remoteId: string }
   | { localId: string; remoteProjectId: string }
 );
+type MilestonesCommit = {
+  task?: Task;
+  removeLocalId?: string;
+  syncConfirmed?: boolean;
+};
 type Status = "synced" | "syncing" | "paused" | "error" | "signedOut";
 type Request =
   | { server: string; username: string; password: string }
@@ -82,6 +94,19 @@ type Request =
   | { disconnect: true };
 const inactive = () => new PeerError("Sync an unencrypted Taskies account first.");
 const different = () => new PeerError("Reconnect using the original server and account.", 403);
+
+function confirmsMilestonesCompletion(pair: MilestonesPair, done: boolean) {
+  const { incoming, pending } = pair.completion ?? {};
+  return incoming?.done === done || (pending !== undefined && (pending.localAt !== null) === done);
+}
+
+function notesUnsupported(taskies: string, milestones?: string) {
+  if (
+    !supportsMilestonesNotes(taskies) ||
+    (milestones !== undefined && !supportsMilestonesNotes(milestones))
+  )
+    return unsupportedNotes;
+}
 
 function milestoneProjectId(data: unknown) {
   const projection = z.object({ projectId: z.string() }).safeParse(data);
@@ -478,7 +503,11 @@ export class Links {
     if (response.accepted.length !== 1)
       throw new PeerError("Milestones declined the recurrence summary.");
     signal.throwIfAborted();
-    await this.commitMilestones(id, { ...pair, recurrenceVersion: summary.version });
+    await this.commitMilestones(
+      id,
+      { ...pair, recurrenceVersion: summary.version },
+      { syncConfirmed: true }
+    );
   }
 
   pair(id: string, server: string, username: string, password: string) {
@@ -581,6 +610,7 @@ export class Links {
               localProjectId: selection.localProjectId,
               remoteProjectId: remote.id,
               remoteTitle: remote.title,
+              lastTaskSyncAt: current?.project?.lastTaskSyncAt,
             },
           },
           []
@@ -600,13 +630,22 @@ export class Links {
       if (!link?.project || !this.ownership(id)(link.project.localProjectId))
         throw new PeerError("The paired Taskies project is unavailable.");
       const peer = new Peer(link.binding.server, signal, undefined, "milestones");
-      return this.readScopedMilestonesProject(
+      const preview = await this.readScopedMilestonesProject(
         id,
         link.binding,
         link.project.remoteProjectId,
         peer,
         signal
       );
+      const remote = preview.projectChoices[0];
+      if (remote.title !== link.project.remoteTitle) {
+        await this.persistMilestones(
+          id,
+          { ...link, project: { ...link.project, remoteTitle: remote.title } },
+          []
+        );
+      }
+      return preview;
     });
   }
 
@@ -731,6 +770,14 @@ export class Links {
       },
       canSyncTitle:
         !!task && !!this.milestonesUrl(task) && !task.links?.some((link) => link.app === "habits"),
+      notes: task && {
+        unsupported: notesUnsupported(task.notes, detail?.notes),
+        choice:
+          detail &&
+          task.notes !== detail.notes &&
+          (!!pair.notes?.pending ||
+            (pair.notes?.agreed !== task.notes && pair.notes?.agreed !== detail.notes)),
+      },
       titleChoice:
         task &&
         detail &&
@@ -741,7 +788,9 @@ export class Links {
         detail?.completedAt !== undefined &&
         task &&
         (detail.completedAt !== null) !== (task.completedAt !== null) &&
-        (pair.completion?.agreed === undefined || !!pair.completion.pending),
+        (pair.completion?.agreed === undefined ||
+          !!pair.completion.pending ||
+          !!pair.completion.incoming),
     };
   }
 
@@ -1079,7 +1128,7 @@ export class Links {
         throw new PeerError("Confirm both deletions before clearing the connection.");
     }
     signal.throwIfAborted();
-    await this.commitMilestones(id, undefined, undefined, pair.localId);
+    await this.commitMilestones(id, undefined, { removeLocalId: pair.localId });
     if (!this.milestones.has(id)) await peer.logout(pair.token).catch(() => undefined);
     return true;
   }
@@ -1251,7 +1300,7 @@ export class Links {
       reflectLocal(local, pair, true) !== local
     )
       throw new PeerError("Sync Taskies and retry to finish linking.");
-    await this.commitMilestones(id, next);
+    await this.commitMilestones(id, next, { syncConfirmed: true });
   }
 
   private async finishMilestonesCreation(
@@ -1331,21 +1380,20 @@ export class Links {
     if (active && !task) throw new PeerError("This Taskies task is unavailable.");
     const changed =
       existing && task && active !== undefined ? reflectLocal(task, existing, active) : task;
-    await this.commitMilestones(
-      id,
-      next,
-      changed && changed !== task
-        ? { ...changed, updatedAt: Math.max(changed.updatedAt, this.now()) }
-        : undefined,
-      existing?.localId
-    );
+    await this.commitMilestones(id, next, {
+      task:
+        changed && changed !== task
+          ? { ...changed, updatedAt: Math.max(changed.updatedAt, this.now()) }
+          : undefined,
+      removeLocalId: existing?.localId,
+      syncConfirmed: active === true && existing?.pending === "add",
+    });
   }
 
   private async commitMilestones(
     id: string,
     next: MilestonesPair | undefined,
-    task?: Task,
-    removeLocalId?: string
+    { task, removeLocalId, syncConfirmed }: MilestonesCommit = {}
   ) {
     const previous = this.milestones.get(id);
     const pairs = this.milestonesPairs(id).filter(
@@ -1359,10 +1407,16 @@ export class Links {
         : [...pairs.map((pair) => ({ ...pair, token: next.token })), next]
       : pairs;
     const binding = next ?? previous?.binding;
+    const previousProject = previous?.project;
+    const project =
+      previousProject && next?.admitted && syncConfirmed
+        ? {
+            ...previousProject,
+            lastTaskSyncAt: Math.max(previousProject.lastTaskSyncAt ?? 0, this.now()),
+          }
+        : previousProject;
     const state =
-      binding && (updated.length || previous?.project)
-        ? { binding, pairs: updated, project: previous?.project }
-        : undefined;
+      binding && (updated.length || project) ? { binding, pairs: updated, project } : undefined;
     await this.persistMilestones(id, state, task ? [task] : []);
   }
 
@@ -1413,7 +1467,13 @@ export class Links {
       signal.throwIfAborted();
       const agreed = draft?.title ?? task.title;
       this.showMilestonesDetails(id, pair.localId, { ...detail, title: agreed });
-      await this.commitMilestones(id, { ...pair, title: { agreed } });
+      await this.commitMilestones(
+        id,
+        { ...pair, title: { agreed } },
+        {
+          syncConfirmed: !!draft || pair.title?.pending?.title === agreed,
+        }
+      );
     });
   }
 
@@ -1422,7 +1482,7 @@ export class Links {
     localId: string | undefined,
     scheduled: boolean,
     signal: AbortSignal,
-    field: "title" | "planning"
+    field: "title" | "notes" | "planning"
   ) {
     if (!scheduled) await waitForAccount(this.sync.idle(id), signal);
     await this.requirePlain(id, signal, scheduled);
@@ -1430,7 +1490,12 @@ export class Links {
     if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
     const peer = new Peer(pair.server, signal, undefined, "milestones");
     const capability = await this.verifyMilestones(id, pair, peer, signal);
-    if (!(field === "title" ? capability.titleWrites : capability.planningWrites))
+    const permitted = {
+      title: capability.titleWrites,
+      notes: capability.notesWrites,
+      planning: capability.planningWrites,
+    };
+    if (!permitted[field])
       throw new PeerError(`This Milestones server does not allow ${field} sync.`, 403);
     return { pair, peer, ...(await this.readMilestonesFieldPair(id, pair, peer)) };
   }
@@ -1496,6 +1561,93 @@ export class Links {
       throw new PeerError("The title was saved. Sync Taskies and retry to refresh it.");
   }
 
+  syncMilestonesNotes(id: string, source?: TitleSource, scheduled = false, localId?: string) {
+    return this.serialize(id, async (signal) => {
+      const { pair, peer, task, row, detail, base } = await this.openMilestonesFieldPair(
+        id,
+        localId,
+        scheduled,
+        signal,
+        "notes"
+      );
+      const unsupported = notesUnsupported(task.notes, detail.notes);
+      if (unsupported) throw new PeerError(unsupported);
+      const state = pair.notes;
+      const draft = chooseLinkedText(
+        state?.pending,
+        state?.agreed,
+        { taskies: task.notes, milestones: detail.notes },
+        { taskies: base, milestones: row.seq },
+        "notes",
+        source
+      );
+      if (!draft && state?.agreed === task.notes && !state.pending) return;
+      if (draft) {
+        if (this.sync.taskHasPendingChange(id, pair.localId))
+          throw new PeerError("Sync the selected Taskies notes before editing the paired task.");
+        await this.commitMilestones(id, { ...pair, notes: { ...state, pending: draft } });
+        signal.throwIfAborted();
+        await this.applyNotes(id, pair, task.notes, row, peer, draft, signal);
+      }
+      signal.throwIfAborted();
+      const agreed = draft?.value ?? task.notes;
+      this.showMilestonesDetails(id, pair.localId, { ...detail, notes: agreed });
+      await this.commitMilestones(
+        id,
+        { ...pair, notes: { agreed } },
+        {
+          syncConfirmed: !!draft || state?.pending?.value === agreed,
+        }
+      );
+    });
+  }
+
+  private async applyNotes(
+    id: string,
+    pair: MilestonesPair,
+    before: string,
+    row: SyncRecord,
+    peer: Peer,
+    draft: NotesDraft,
+    signal: AbortSignal
+  ) {
+    if (
+      this.milestonesTask(id, pair.localId)?.notes !== before ||
+      this.sync.taskHasPendingChange(id, pair.localId)
+    )
+      throw new PeerError("Sync the selected Taskies notes before editing the paired task.");
+    if (draft.source === "taskies") {
+      const response = await peer.exchange(
+        pair.token,
+        row.seq,
+        [notesPush(pair, row, draft)],
+        pair.remoteId
+      );
+      if (response.accepted.length !== 1)
+        throw new PeerError(
+          "Milestones declined the notes edit. Check the linked notes before trying again.",
+          409
+        );
+      return;
+    }
+    const token = this.sync.secret(id);
+    if (!token) throw inactive();
+    const sequence = await new Peer(pair.taskies, signal).mirrorNotes(token, {
+      id: pair.localId,
+      base: draft.base,
+      notes: draft.value,
+      server: pair.server,
+      remoteId: pair.remoteId,
+    });
+    await waitForAccount(this.sync.run(id, true), signal);
+    await waitForAccount(this.sync.idle(id), signal);
+    if (
+      (this.sync.taskSequence(id, pair.localId) ?? 0) < sequence ||
+      this.milestonesTask(id, pair.localId)?.notes !== draft.value
+    )
+      throw new PeerError("The notes edit was saved. Sync Taskies and retry to refresh it.");
+  }
+
   syncMilestonesPlanning(
     id: string,
     field: PlanningField,
@@ -1536,10 +1688,11 @@ export class Links {
           ...detail,
           planning: { ...detail.planning, ...planningProjectionPatch(agreed) },
         });
-      await this.commitMilestones(id, {
-        ...pair,
-        planning: { ...pair.planning, [field]: { agreed } },
-      });
+      await this.commitMilestones(
+        id,
+        { ...pair, planning: { ...pair.planning, [field]: { agreed } } },
+        { syncConfirmed: !!draft || samePlanning(agreed, state?.pending?.value) }
+      );
     });
   }
 
@@ -1592,42 +1745,121 @@ export class Links {
       throw new PeerError("The planning edit was saved. Sync Taskies and retry to refresh it.");
   }
 
-  syncMilestonesCompletion(id: string, source?: CompletionSource, localId?: string) {
+  syncMilestonesCompletion(
+    id: string,
+    source?: CompletionSource,
+    localId?: string,
+    scheduled = false
+  ) {
     return this.serialize(id, async (signal) => {
-      await this.requirePlain(id, signal, false);
-      const pair = this.milestonesPair(id, localId);
-      if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
-      const peer = new Peer(pair.server, signal, undefined, "milestones");
-      const capability = await this.verifyMilestones(id, pair, peer, signal);
-      if (!capability.completionWrites)
-        throw new PeerError("This Milestones server does not allow completion sync.", 403);
-      const row = await this.readMilestonesPairTask(id, peer, pair);
-      const detail = reciprocalChange(pair, row).detail;
-      if (!row || detail?.completedAt === undefined)
-        throw new PeerError("Completion sync requires both reciprocal task links.");
-      const task = this.completionTask(id, pair);
-      this.showMilestonesDetails(id, pair.localId, detail);
-      this.notify();
+      const selected = await this.openMilestonesCompletion(id, localId, scheduled, signal);
+      if (!selected) return;
+      const { pair, peer, task, row, completedAt } = selected;
       const decision = decideCompletion(
         pair.completion,
         task.completedAt,
-        detail.completedAt !== null,
+        completedAt !== null,
         row.seq,
         source
       );
       if (decision.kind === "remote") {
+        if (scheduled && this.sync.taskHasPendingChange(id, pair.localId))
+          throw new PeerError("Sync the selected Taskies task first.");
         await this.sendMilestonesCompletion(id, pair, peer, row, decision.pending, signal);
         return;
       }
+      if (decision.kind === "local") {
+        await this.receiveMilestonesCompletion(id, pair, row, decision.done, source, signal);
+        return;
+      }
+      if (
+        !pair.completion?.incoming &&
+        !pair.completion?.pending &&
+        pair.completion?.agreed === decision.done
+      )
+        return;
       signal.throwIfAborted();
-      const changed =
-        decision.kind === "local" ? this.transitionCompletion(task, decision.done) : undefined;
       await this.commitMilestones(
         id,
         { ...pair, sequence: row.seq, completion: { agreed: decision.done } },
-        changed
+        { syncConfirmed: confirmsMilestonesCompletion(pair, decision.done) }
       );
     });
+  }
+
+  private async openMilestonesCompletion(
+    id: string,
+    localId: string | undefined,
+    scheduled: boolean,
+    signal: AbortSignal
+  ) {
+    if (!scheduled) await waitForAccount(this.sync.idle(id), signal);
+    await this.requirePlain(id, signal, scheduled);
+    const pair = this.milestonesPair(id, localId);
+    if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
+    if (scheduled && pair.completion?.agreed === undefined) return;
+    const peer = new Peer(pair.server, signal, undefined, "milestones");
+    const capability = await this.verifyMilestones(id, pair, peer, signal);
+    if (scheduled && !capability.leafCompletionWrites) return;
+    if (!capability.completionWrites)
+      throw new PeerError("This Milestones server does not allow completion sync.", 403);
+    const { task, row, detail } = await this.readMilestonesFieldPair(id, pair, peer);
+    this.requireCompletionLeaf(task);
+    if (detail.completedAt === undefined)
+      throw new PeerError("Completion sync needs a current Milestones status.");
+    return { pair, peer, task, row, completedAt: detail.completedAt };
+  }
+
+  private async receiveMilestonesCompletion(
+    id: string,
+    pair: MilestonesPair,
+    row: SyncRecord,
+    done: boolean,
+    source: CompletionSource | undefined,
+    signal: AbortSignal
+  ) {
+    const base = this.sync.taskSequence(id, pair.localId);
+    const token = this.sync.secret(id);
+    if (!base || !token || this.sync.taskHasPendingChange(id, pair.localId))
+      throw new PeerError("Sync the selected Taskies task first.");
+    const pending = pair.completion?.incoming;
+    if (
+      !source &&
+      pending &&
+      (pending.base !== base || pending.remoteSequence !== row.seq || pending.done !== done)
+    )
+      throw new PeerError("Completion changed during sync. Choose which app’s status to keep.");
+    const draft: MilestonesPair = {
+      ...pair,
+      completion: {
+        agreed: pair.completion?.agreed,
+        incoming: { base, remoteSequence: row.seq, done },
+      },
+    };
+    await this.commitMilestones(id, draft);
+    signal.throwIfAborted();
+    if (this.sync.taskHasPendingChange(id, pair.localId))
+      throw new PeerError(
+        "The Taskies status changed during sync. Choose which app’s status to keep."
+      );
+    const account = new Peer(pair.taskies, signal);
+    const sequence = await account.mirrorCompletion(token, {
+      id: pair.localId,
+      base,
+      done,
+      server: pair.server,
+      remoteId: pair.remoteId,
+    });
+    await waitForAccount(this.sync.run(id, true), signal);
+    await waitForAccount(this.sync.idle(id), signal);
+    const updated = this.completionTask(id, pair);
+    if (
+      (updated.completedAt !== null) !== done ||
+      (this.sync.taskSequence(id, pair.localId) ?? 0) < sequence
+    )
+      throw new PeerError("The completion edit was saved. Sync Taskies and retry to refresh it.");
+    const peer = new Peer(pair.server, signal, undefined, "milestones");
+    await this.finishMilestonesCompletion(id, draft, peer, signal);
   }
 
   private async sendMilestonesCompletion(
@@ -1638,7 +1870,7 @@ export class Links {
     pending: PendingCompletion,
     signal: AbortSignal
   ) {
-    const draft = { ...pair, completion: { ...pair.completion, pending: pending } };
+    const draft = { ...pair, completion: { agreed: pair.completion?.agreed, pending } };
     await this.commitMilestones(id, draft);
     signal.throwIfAborted();
     if (this.completionTask(id, draft).completedAt !== pending.localAt)
@@ -1665,20 +1897,16 @@ export class Links {
       )
     )
       throw new PeerError("Completion sync requires both reciprocal task links.");
-    if (!eligibleMilestonesCompletion(task))
-      throw new PeerError("Completion sync is available for one-off tasks.");
+    this.requireCompletionLeaf(task);
     return task;
   }
 
-  private transitionCompletion(task: Task, done: boolean): Task {
-    const now = Math.max(task.updatedAt, this.now());
-    const tasks = this.workspace.snapshot().tasks;
-    const result = done
-      ? completeTree(tasks, task.id, now, localDateTime(new Date(now))).changed
-      : reopenTree(tasks, task.id, now);
-    if (result.length !== 1 || result[0].id !== task.id)
-      throw new PeerError("This completion would change other tasks. Update it in Taskies first.");
-    return result[0];
+  private requireCompletionLeaf(task: Task) {
+    if (
+      !eligibleMilestonesCompletion(task) ||
+      this.workspace.snapshot().tasks.some(({ parentId }) => parentId === task.id)
+    )
+      throw new PeerError("Completion sync is available for one-off tasks without subtasks.");
   }
 
   private async finishMilestonesCompletion(
@@ -1691,8 +1919,8 @@ export class Links {
     const row = await this.readMilestonesPairTask(id, peer, pair);
     const detail = reciprocalChange(pair, row).detail;
     const task = this.completionTask(id, pair);
-    if (!row || detail?.completedAt === undefined)
-      throw new PeerError("The linked Milestones task is unavailable.");
+    if (!row || detail?.completedAt === undefined || linkedToHabits(row.data))
+      throw new PeerError("The linked Milestones task is unavailable for completion sync.");
     const decision = decideCompletion(
       pair.completion,
       task.completedAt,
@@ -1702,11 +1930,11 @@ export class Links {
     if (decision.kind !== "settled")
       throw new PeerError("Completion changed during sync. Choose which app’s status to keep.");
     signal.throwIfAborted();
-    await this.commitMilestones(id, {
-      ...pair,
-      sequence: row.seq,
-      completion: { agreed: decision.done },
-    });
+    await this.commitMilestones(
+      id,
+      { ...pair, sequence: row.seq, completion: { agreed: decision.done } },
+      { syncConfirmed: true }
+    );
     this.showMilestonesDetails(id, pair.localId, detail);
     this.notify();
   }
@@ -1786,6 +2014,10 @@ export class Links {
     ).catch(() => undefined);
     if (pair.title?.agreed !== undefined)
       await this.syncMilestonesTitle(id, undefined, true, pair.localId).catch(() => undefined);
+    if (pair.notes?.agreed !== undefined)
+      await this.syncMilestonesNotes(id, undefined, true, pair.localId).catch(() => undefined);
+    if (pair.completion?.agreed !== undefined)
+      await this.syncMilestonesCompletion(id, undefined, pair.localId, true).catch(() => undefined);
     for (const field of ["schedule", "priority"] as const) {
       if (pair.planning?.[field]?.agreed !== undefined)
         await this.syncMilestonesPlanning(id, field, undefined, true, pair.localId).catch(

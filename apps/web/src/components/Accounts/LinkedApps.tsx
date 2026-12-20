@@ -489,7 +489,26 @@ function MilestonesProjectConnection({
     <PrefBlock>
       <PrefItem
         title="Paired Projects"
-        summary={`${localTitle ?? "Unavailable Taskies project"} ↔ ${project.remoteTitle}`}
+        summary={
+          <span className="block space-y-2">
+            <span className="block">
+              <strong>Taskies</strong>
+              <span className="block">{localTitle ?? "Unavailable Taskies project"}</span>
+              <span className="block break-all">{project.localProjectId}</span>
+            </span>
+            <span className="block">
+              <strong>Milestones</strong>
+              <span className="block">{project.remoteTitle}</span>
+              <span className="block break-all">
+                {project.server} · {project.remoteProjectId}
+              </span>
+            </span>
+          </span>
+        }
+      />
+      <PrefItem
+        title="Last Confirmed Task Sync"
+        summary={<LastMilestonesProjectSync at={project.lastTaskSyncAt} />}
       />
       <PrefButton
         title="Review Project Tasks"
@@ -518,6 +537,12 @@ function MilestonesProjectConnection({
       />
     </PrefBlock>
   );
+}
+
+function LastMilestonesProjectSync({ at }: { at?: number }) {
+  if (at === undefined) return "No task updates confirmed on this device yet.";
+  const time = new Date(at);
+  return <time dateTime={time.toISOString()}>{time.toLocaleString()}</time>;
 }
 
 function milestonesLinkMethods({
@@ -666,6 +691,15 @@ function MilestonesConnection({
           />
         </>
       )}
+      {pairing.canSyncTitle && pairing.notes && (
+        <MilestonesNotesControl
+          notes={pairing.notes}
+          disabled={busy}
+          syncNotes={(source) =>
+            void perform(() => links.syncMilestonesNotes(id, source, false, localId))
+          }
+        />
+      )}
       {pairing.canSyncTitle && pairing.planning && (
         <>
           <MilestonesPlanningControl
@@ -761,6 +795,37 @@ function MilestonesConnection({
         disabled={busy}
         onClick={() => void perform(() => links.forgetMilestones(id, localId))}
       />
+    </>
+  );
+}
+
+function MilestonesNotesControl({
+  notes,
+  disabled,
+  syncNotes,
+}: {
+  notes: NonNullable<NonNullable<ReturnType<Sync["links"]["milestonesView"]>>["notes"]>;
+  disabled: boolean;
+  syncNotes: (source?: "taskies" | "milestones") => void;
+}) {
+  if (notes.unsupported) return <PrefItem title="Notes Stay Local" summary={notes.unsupported} />;
+  return (
+    <>
+      <PrefButton title="Sync Notes" disabled={disabled} onClick={() => syncNotes()} />
+      {notes.choice && (
+        <>
+          <PrefButton
+            title="Keep Taskies Notes"
+            disabled={disabled}
+            onClick={() => syncNotes("taskies")}
+          />
+          <PrefButton
+            title="Keep Milestones Notes"
+            disabled={disabled}
+            onClick={() => syncNotes("milestones")}
+          />
+        </>
+      )}
     </>
   );
 }
