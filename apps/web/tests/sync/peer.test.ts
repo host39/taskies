@@ -81,7 +81,11 @@ test("pairing uses OPAQUE and confines the session to explicit bearer requests",
     { data: USER },
     new Response(null, { status: 204 })
   );
-  expect(await peer.pair("sam", "secret")).toEqual({ token: "session", userId: "u1" });
+  expect(await peer.pair("sam", "secret")).toEqual({
+    token: "session",
+    userId: "u1",
+    createsTasks: false,
+  });
   expect(await peer.subject("session")).toBe("u1");
   await peer.logout("session");
   expect(calls.map((c) => c.url.slice(BASE.length))).toEqual([
