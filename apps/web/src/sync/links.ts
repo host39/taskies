@@ -126,6 +126,7 @@ export class Links {
   private readonly data = new Map<string, Connection>();
   private readonly milestones = new Map<string, MilestonesLinkState>();
   private readonly milestoneDetails = new Map<string, Map<string, MilestonesDetails>>();
+  private readonly timeWarnings = new Map<string, string>();
   private readonly deletionWarnings = new Map<string, string>();
   private readonly errors = new Map<string, string>();
   private readonly queue = new Map<string, Promise<unknown>>();
@@ -759,6 +760,8 @@ export class Links {
         !!this.milestones.get(id)?.project &&
         task?.projectId === this.milestones.get(id)?.project?.localProjectId,
       deletionEnabled: !pair.admitted && !!pair.deletion,
+      timeEnabled: !!pair.time,
+      timeWarning: this.timeWarnings.get(JSON.stringify([id, pair.localId])),
       deletionWarning: this.deletionWarnings.get(JSON.stringify([id, pair.localId])),
       title: task?.title ?? detail?.title ?? pair.creation?.title ?? pair.outbound?.title,
       pending: pair.pending,
@@ -1438,6 +1441,7 @@ export class Links {
       if (retained.has(localId)) continue;
       this.milestoneDetails.get(id)?.delete(localId);
       this.deletionWarnings.delete(JSON.stringify([id, localId]));
+      this.timeWarnings.delete(JSON.stringify([id, localId]));
     }
     if (!retained.size) this.milestoneDetails.delete(id);
     this.notify();
@@ -1559,6 +1563,80 @@ export class Links {
     await waitForAccount(this.sync.idle(id), signal);
     if ((this.sync.taskSequence(id, pair.localId) ?? 0) < sequence)
       throw new PeerError("The title was saved. Sync Taskies and retry to refresh it.");
+  }
+
+  syncMilestonesTime(id: string, localId: string, scheduled = false) {
+    return this.serialize(id, async (signal) => {
+      if (!scheduled) await waitForAccount(this.sync.run(id, true), signal);
+      await this.requirePlain(id, signal, scheduled);
+      const pair = this.milestonesPair(id, localId);
+      if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
+      if (scheduled && !pair.time) return;
+      try {
+        await this.importMilestonesTime(id, pair, signal);
+        this.setTimeWarning(id, localId);
+      } catch (error) {
+        if (!signal.aborted) this.setTimeWarning(id, localId, error);
+        throw error;
+      }
+    });
+  }
+
+  private setTimeWarning(id: string, localId: string, error?: unknown) {
+    const key = JSON.stringify([id, localId]);
+    if (error === undefined) {
+      if (this.timeWarnings.delete(key)) this.notify();
+      return;
+    }
+    this.timeWarnings.set(
+      key,
+      error instanceof Error ? error.message : "Could not sync time entries."
+    );
+    this.notify();
+  }
+
+  stopMilestonesTime(id: string, localId: string) {
+    return this.serialize(id, async () => {
+      const pair = this.milestonesPair(id, localId);
+      if (!pair?.time) return;
+      this.setTimeWarning(id, localId);
+      await this.commitMilestones(id, { ...pair, time: undefined });
+    });
+  }
+
+  private async importMilestonesTime(id: string, pair: MilestonesPair, signal: AbortSignal) {
+    const peer = new Peer(pair.server, signal, undefined, "milestones");
+    const feature = await this.verifyMilestones(id, pair, peer, signal);
+    const token = this.sync.secret(id);
+    if (!feature.timeWrites || !token)
+      throw new PeerError("This Milestones server does not support Taskies time imports.");
+    const { task, row } = await this.readMilestonesFieldPair(id, pair, peer);
+    const source = await new Peer(pair.taskies, signal).ownPairedTime(token, {
+      id: pair.localId,
+      server: pair.server,
+      remoteId: pair.remoteId,
+    });
+    if (source.sourceOwner !== pair.owner || source.taskCreatedAt !== task.createdAt)
+      throw new PeerError("The original Taskies task or account has changed.");
+    if (pair.time && source.generation < pair.time.generation)
+      throw new PeerError("The Taskies server returned an older time snapshot.");
+    if (source.generation === pair.time?.generation) return;
+    signal.throwIfAborted();
+    const sequence = await peer.importMilestonesTime(
+      pair.token,
+      {
+        taskId: pair.remoteId,
+        base: row.seq,
+        taskiesServer: pair.taskies,
+      },
+      source
+    );
+    await this.verifyMilestones(id, pair, peer, signal);
+    await this.commitMilestones(
+      id,
+      { ...pair, time: { generation: source.generation } },
+      { syncConfirmed: sequence > row.seq }
+    );
   }
 
   syncMilestonesNotes(id: string, source?: TitleSource, scheduled = false, localId?: string) {
@@ -2014,6 +2092,7 @@ export class Links {
     ).catch(() => undefined);
     if (pair.title?.agreed !== undefined)
       await this.syncMilestonesTitle(id, undefined, true, pair.localId).catch(() => undefined);
+    if (pair.time) await this.syncMilestonesTime(id, pair.localId, true).catch(() => undefined);
     if (pair.notes?.agreed !== undefined)
       await this.syncMilestonesNotes(id, undefined, true, pair.localId).catch(() => undefined);
     if (pair.completion?.agreed !== undefined)

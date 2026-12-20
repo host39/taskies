@@ -7,7 +7,10 @@ import {
   type PairedTaskNotes,
   type PairedTaskPlanning,
   type PairedTaskTitle,
+  type PairedTimeRequest,
+  type PairedTimeSnapshot,
   type PushChange,
+  pairedTimeSnapshotSchema,
   type SyncResponse,
   syncRequestSchema,
   syncResponseSchema,
@@ -83,6 +86,7 @@ const capability = z.discriminatedUnion("app", [
     recurrenceWrites: z.boolean().optional(),
     titleWrites: z.boolean().optional(),
     notesWrites: z.boolean().optional(),
+    timeWrites: z.boolean().optional(),
     planningWrites: z.boolean().optional(),
     deletionWrites: z.boolean().optional(),
     pairedTaskCreates: z.boolean().optional(),
@@ -306,6 +310,53 @@ export class Peer {
         409
       );
     return accepted.seq;
+  }
+
+  async ownPairedTime(token: string, target: PairedTimeRequest) {
+    const headers = { Authorization: `Bearer ${token}` };
+    const status = await this.accountRequest(apiRoutes.syncStatus, { headers });
+    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedTimeReads)
+      throw new PeerError("This Taskies server does not support paired time snapshots.");
+    const response = await this.json(apiRoutes.pairedTime, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(target),
+    }).catch((failure: unknown) => {
+      if (failure instanceof PeerError && failure.status === 422)
+        throw new PeerError(
+          "Time sync needs both task links and supports up to 250 entries per task.",
+          422
+        );
+      throw failure;
+    });
+    const { data } = z.object({ data: pairedTimeSnapshotSchema }).parse(response);
+    if (
+      data.taskId !== target.id ||
+      new Set(data.entries.map(({ id }) => id)).size !== data.entries.length
+    )
+      throw new PeerError("Taskies did not return a complete time snapshot.");
+    return data;
+  }
+
+  async importMilestonesTime(
+    token: string,
+    target: { taskId: string; base: number; taskiesServer: string },
+    source: PairedTimeSnapshot
+  ) {
+    const { taskId: taskiesId, ...snapshot } = source;
+    const response = await this.json(apiRoutes.sync, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "X-Taskies-Link": "1",
+      },
+      body: JSON.stringify({ pairedTime: { ...target, ...snapshot, taskiesId } }),
+    });
+    const seq = this.selectedTaskSequence(response, target.taskId, "Milestones");
+    if (seq < target.base)
+      throw new PeerError("Milestones did not confirm the time snapshot.", 409);
+    return seq;
   }
 
   async mirrorNotes(token: string, selected: PairedTaskNotes) {

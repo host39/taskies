@@ -155,6 +155,50 @@ pub struct PairedTaskDelete {
     pub base: i64,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairedTimeRequest {
+    pub id: String,
+    pub server: String,
+    pub remote_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairedTimeEntry {
+    pub id: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started_at: i64,
+    #[schema(required)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub ended_at: Option<i64>,
+    #[schema(required)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub paused_at: Option<i64>,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub paused_ms: i64,
+    pub note: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub created_at: i64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairedTimeSnapshot {
+    pub source_owner: String,
+    pub task_id: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub task_created_at: i64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub generation: i64,
+    pub entries: Vec<PairedTimeEntry>,
+}
+
 /// One pushed change. `data: null` deletes the record.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -279,6 +323,9 @@ pub struct SyncStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub paired_deletion_writes: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paired_time_reads: Option<bool>,
 }
 
 /// `DELETE /api/v1/records` request.

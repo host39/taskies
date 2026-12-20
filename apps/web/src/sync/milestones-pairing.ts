@@ -30,6 +30,7 @@ const fields = z.object({
   completion: milestoneCompletionState.optional(),
   recurrenceVersion: z.int().positive().optional(),
   title: titleState.optional(),
+  time: z.object({ generation: z.int().positive() }).optional(),
   notes: notesState.optional(),
   planning: planningState.optional(),
   deletion: z.object({ taskies: z.int().positive(), milestones: z.int().positive() }).optional(),

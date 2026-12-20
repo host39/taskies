@@ -758,6 +758,15 @@ function MilestonesConnection({
           links.pairMilestones(id, server, user, password, undefined, localId)
         }
       />
+      {!pairing.pending && pairing.canSyncTitle && (
+        <MilestonesTimeControl
+          id={id}
+          links={links}
+          pairing={pairing}
+          disabled={busy}
+          perform={perform}
+        />
+      )}
       <MilestonesAdmission
         id={id}
         links={links}
@@ -825,6 +834,40 @@ function MilestonesNotesControl({
             onClick={() => syncNotes("milestones")}
           />
         </>
+      )}
+    </>
+  );
+}
+
+function MilestonesTimeControl({
+  id,
+  links,
+  pairing,
+  disabled,
+  perform,
+}: {
+  id: string;
+  links: Sync["links"];
+  pairing: NonNullable<ReturnType<Sync["links"]["milestonesView"]>>;
+  disabled: boolean;
+  perform: (action: () => Promise<void>) => Promise<void>;
+}) {
+  const { localId, timeEnabled, timeWarning } = pairing;
+  return (
+    <>
+      <PrefButton
+        title={timeEnabled ? "Sync Time Entries Now" : "Enable Time Sync"}
+        summary={timeWarning ?? "Share this task’s time entries and their notes with Milestones."}
+        disabled={disabled}
+        onClick={() => void perform(() => links.syncMilestonesTime(id, localId))}
+      />
+      {timeEnabled && (
+        <PrefButton
+          title="Stop Time Sync"
+          summary="Milestones keeps its latest imported entries until you unlink the task."
+          disabled={disabled}
+          onClick={() => void perform(() => links.stopMilestonesTime(id, localId))}
+        />
       )}
     </>
   );

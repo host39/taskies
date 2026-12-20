@@ -14,6 +14,7 @@ import type { PairedTaskCompletion } from "@contracts/generated/PairedTaskComple
 import type { PairedTaskCreate } from "@contracts/generated/PairedTaskCreate";
 import type { PairedTaskNotes } from "@contracts/generated/PairedTaskNotes";
 import type { PairedTaskTitle } from "@contracts/generated/PairedTaskTitle";
+import type { PairedTimeSnapshot } from "@contracts/generated/PairedTimeSnapshot";
 import type { PushChange } from "@contracts/generated/PushChange";
 import type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 import type { RecordVersion } from "@contracts/generated/RecordVersion";
@@ -47,6 +48,8 @@ export type { PairedTaskCompletion } from "@contracts/generated/PairedTaskComple
 export type { PairedTaskCreate } from "@contracts/generated/PairedTaskCreate";
 export type { PairedTaskNotes } from "@contracts/generated/PairedTaskNotes";
 export type { PairedTaskTitle } from "@contracts/generated/PairedTaskTitle";
+export type { PairedTimeRequest } from "@contracts/generated/PairedTimeRequest";
+export type { PairedTimeSnapshot } from "@contracts/generated/PairedTimeSnapshot";
 export type { PushChange } from "@contracts/generated/PushChange";
 export type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 export type { RecordVersion } from "@contracts/generated/RecordVersion";
@@ -157,6 +160,7 @@ export const apiRoutes = {
   passkeyFinish: "/api/auth/passkey/finish",
   sync: "/api/v1/sync",
   syncStatus: "/api/v1/sync/status",
+  pairedTime: "/api/v1/sync/paired-time",
   records: "/api/v1/records",
   attachments: "/api/v1/attachments",
   /** Server backups (`docs/backup.md`, "Server Backups"). */
@@ -201,6 +205,28 @@ export const pairedTaskTitleSchema = z.strictObject({
   server: z.string().min(1).max(2048),
   remoteId: z.string().min(1).max(200),
 }) satisfies z.ZodType<PairedTaskTitle>;
+
+const timeMillis = z.int().min(0).max(253_402_300_799_999);
+export const pairedTimeSnapshotSchema = z.strictObject({
+  sourceOwner: z.uuid(),
+  taskId: z.string().min(1).max(200),
+  taskCreatedAt: timeMillis,
+  generation: z.int().positive(),
+  entries: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1).max(200),
+        startedAt: timeMillis,
+        endedAt: timeMillis.nullable(),
+        pausedAt: timeMillis.nullable(),
+        pausedMs: z.int().nonnegative(),
+        note: z.string().max(2000),
+        createdAt: timeMillis,
+        updatedAt: timeMillis,
+      })
+    )
+    .max(250),
+}) satisfies z.ZodType<PairedTimeSnapshot>;
 
 const pairedTaskNotesSchema = z.strictObject({
   id: z.string().min(1).max(200),
@@ -328,6 +354,7 @@ export const syncStatusSchema = z.object({
   pairedTaskLinkWrites: z.boolean().optional(),
   pairedPlanningWrites: z.boolean().optional(),
   pairedDeletionWrites: z.boolean().optional(),
+  pairedTimeReads: z.boolean().optional(),
 }) satisfies z.ZodType<SyncStatus>;
 
 export const clearRecordsRequestSchema = z.object({
