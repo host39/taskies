@@ -1,6 +1,11 @@
 import type { PushChange, SyncRecord } from "@taskies/contracts";
 import type { Link, Task } from "@taskies/wasm";
 import { milestoneCompletionState } from "@web/sync/milestones-completion";
+import {
+  type PlanningProjection,
+  planningProjection,
+  planningState,
+} from "@web/sync/milestones-planning";
 import { titleState } from "@web/sync/milestones-title";
 import type { Peer } from "@web/sync/peer";
 import { z } from "zod";
@@ -23,6 +28,7 @@ const fields = z.object({
   completion: milestoneCompletionState.optional(),
   recurrenceVersion: z.int().positive().optional(),
   title: titleState.optional(),
+  planning: planningState.optional(),
   creation: z.object({ projectId: z.string().min(1), title: z.string().min(1) }).optional(),
   outbound: z
     .object({
@@ -83,7 +89,9 @@ const details = z.object({
   completedAt: z.int().nullable().optional(),
   links: z.array(z.object({ app: z.string(), server: z.string(), id: z.string() })).max(32),
 });
-export type MilestonesDetails = Pick<z.infer<typeof details>, "title" | "notes" | "completedAt">;
+export type MilestonesDetails = Pick<z.infer<typeof details>, "title" | "notes" | "completedAt"> & {
+  planning?: PlanningProjection;
+};
 
 export function linkedToHabits(data: unknown) {
   const parsed = details.safeParse(data);
@@ -156,6 +164,11 @@ export async function readPairedTask(
   return response.pull[0];
 }
 
+function withPlanning(details: MilestonesDetails, data: unknown): MilestonesDetails {
+  const planning = planningProjection.safeParse(data);
+  return planning.success ? { ...details, planning: planning.data } : details;
+}
+
 export function reciprocalChange(
   pair: MilestonesPair,
   row: SyncRecord | undefined
@@ -166,7 +179,10 @@ export function reciprocalChange(
   const { title, notes, links, completedAt } = parsed.data;
   const reference: Link = { app: "taskies", server: pair.taskies, id: pair.localId };
   const present = links.some((link) => same(link, reference));
-  const detail = completedAt === undefined ? { title, notes } : { title, notes, completedAt };
+  const detail = withPlanning(
+    completedAt === undefined ? { title, notes } : { title, notes, completedAt },
+    row.data
+  );
   if (pair.pending === undefined) return { detail: present ? detail : undefined };
   const adding = pair.pending === "add";
   if (present === adding) return { detail };

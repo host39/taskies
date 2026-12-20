@@ -73,6 +73,8 @@ If the Milestones server enables task creation, preview its projects, select a s
 
 For a selected pair without a Habits link, use **Sync Title** from Taskies to agree on the first shared title. Later one-sided edits carry to the other app at the next account sync. If both titles change to different values, open the link and choose which one to keep. Each app checks the selected record's current sequence and preserves its other fields. A disconnected device can recover an accepted edit after reconnecting.
 
+For a selected task without a Habits link, **Sync Dates** and **Sync Priority** establish independent planning baselines. Later one-sided changes sync automatically, with an explicit choice after divergent edits. A date pair can be synced when the Taskies dates are date-only and the task does not repeat. Taskies times and recurring schedules remain local. Milestones Urgent, High and Medium map to Taskies 1, 2 and 3. Milestones Low and Taskies No Priority stay in their respective apps and are shown as unsupported.
+
 For a selected recurring task without subtasks or a Habits link, Taskies records completions and the latest undo while connected to its account. Its `POST /api/v1/tasks/{id}/occurrence` takes the current task sequence and one operation ID. The account commits the new dates and receipt together. A retried operation returns its accepted receipt or the current sequence and summary. Once the device verifies both accounts and references, it forwards the summary with an exact Milestones base. Milestones displays the next day, last completion and total in the task's Taskies section. It stores the latest summary and keeps the plan's own dates.
 
 ## Navigation and Open Questions

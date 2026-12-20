@@ -25,7 +25,9 @@ import type { SyncResponse } from "@contracts/generated/SyncResponse";
 import type { SyncStatus } from "@contracts/generated/SyncStatus";
 import type { UploadedAttachment } from "@contracts/generated/UploadedAttachment";
 import { z } from "zod";
+import type { PairedPlanningFields } from "./generated/PairedPlanningFields";
 import type { PairedTaskLink } from "./generated/PairedTaskLink";
+import type { PairedTaskPlanning } from "./generated/PairedTaskPlanning";
 
 export type { AcceptedChange } from "@contracts/generated/AcceptedChange";
 export type { BackupInfo } from "@contracts/generated/BackupInfo";
@@ -51,7 +53,9 @@ export type { SyncRequest } from "@contracts/generated/SyncRequest";
 export type { SyncResponse } from "@contracts/generated/SyncResponse";
 export type { SyncStatus } from "@contracts/generated/SyncStatus";
 export type { UploadedAttachment } from "@contracts/generated/UploadedAttachment";
+export type { PairedPlanningFields } from "./generated/PairedPlanningFields";
 export type { PairedTaskLink } from "./generated/PairedTaskLink";
+export type { PairedTaskPlanning } from "./generated/PairedTaskPlanning";
 
 export const REQUEST_ID_HEADER = "X-Request-Id";
 
@@ -206,12 +210,35 @@ export const pairedTaskLinkSchema = z.strictObject({
   createdAt: z.int().min(0).max(253_402_300_799_999),
 }) satisfies z.ZodType<PairedTaskLink>;
 
+export const planningDateSchema = z.iso.date().refine((value) => !value.startsWith("0000"));
+
+export const pairedPlanningFieldsSchema = z.discriminatedUnion("field", [
+  z.strictObject({
+    field: z.literal("schedule"),
+    start: planningDateSchema.nullable(),
+    due: planningDateSchema.nullable(),
+  }),
+  z.strictObject({
+    field: z.literal("priority"),
+    priority: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  }),
+]) satisfies z.ZodType<PairedPlanningFields>;
+
+export const pairedTaskPlanningSchema = z.strictObject({
+  id: z.string().min(1).max(200),
+  base: seqSchema.positive(),
+  server: z.string().min(1).max(2048),
+  remoteId: z.uuidv7(),
+  planning: pairedPlanningFieldsSchema,
+}) satisfies z.ZodType<PairedTaskPlanning>;
+
 export const syncRequestSchema = z.object({
   cursor: seqSchema.optional(),
   push: z.array(pushChangeSchema).max(MAX_PUSH).optional(),
   pairedTitle: pairedTaskTitleSchema.optional(),
   pairedCreate: pairedTaskCreateSchema.optional(),
   pairedLink: pairedTaskLinkSchema.optional(),
+  pairedPlanning: pairedTaskPlanningSchema.optional(),
 }) satisfies z.ZodType<SyncRequest>;
 
 export const acceptedChangeSchema = z.object({
@@ -258,6 +285,7 @@ export const syncStatusSchema = z.object({
   pairedTitleWrites: z.boolean().optional(),
   pairedTaskCreates: z.boolean().optional(),
   pairedTaskLinkWrites: z.boolean().optional(),
+  pairedPlanningWrites: z.boolean().optional(),
 }) satisfies z.ZodType<SyncStatus>;
 
 export const clearRecordsRequestSchema = z.object({

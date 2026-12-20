@@ -5,12 +5,14 @@ use axum::Json;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use taskies_contracts::{
-    AcceptedChange, ClearRecordsRequest, DetailsResponse, ErrorResponse, PushChange, RecordVersion,
-    RejectedChange, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
+    AcceptedChange, ClearRecordsRequest, DetailsResponse, ErrorResponse, PairedPlanningFields,
+    PushChange, RecordVersion, RejectedChange, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
 };
 use taskies_core::{
     Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Status, Synced,
-    domains::sync::services::{PairedLinkEdit, PairedTaskCreate, PairedTitleEdit},
+    domains::sync::services::{
+        PairedLinkEdit, PairedPlanningEdit, PairedTaskCreate, PairedTitleEdit, PlanningFields,
+    },
 };
 use taskies_middleware::{Caller, HttpError, JsonBody};
 use utoipa_axum::router::OpenApiRouter;
@@ -59,6 +61,34 @@ pub async fn sync(
             status: StatusCode::PAYLOAD_TOO_LARGE,
             body: Box::new(error),
         });
+    }
+    if let Some(planning) = body.paired_planning {
+        if !body.push.is_empty()
+            || body.cursor.is_some()
+            || body.paired_title.is_some()
+            || body.paired_link.is_some()
+            || body.paired_create.is_some()
+        {
+            return Err(DomainError::validation("Send a paired planning edit by itself.").into());
+        }
+        let fields = match planning.planning {
+            PairedPlanningFields::Schedule { start, due } => {
+                PlanningFields::Schedule { start, due }
+            }
+            PairedPlanningFields::Priority { priority } => PlanningFields::Priority(priority),
+        };
+        let edit = PairedPlanningEdit {
+            id: planning.id,
+            base: planning.base,
+            server: planning.server,
+            remote_id: planning.remote_id,
+            fields,
+        };
+        let result = state
+            .sync
+            .update_paired_planning(caller.user_id, edit)
+            .await?;
+        return Ok(Json(to_response(result)));
     }
     if let Some(create) = body.paired_create {
         if !body.push.is_empty()
@@ -221,6 +251,7 @@ fn to_status(status: Status) -> SyncStatus {
         paired_title_writes: Some(true),
         paired_task_creates: Some(true),
         paired_task_link_writes: Some(true),
+        paired_planning_writes: Some(true),
         seq: status.seq,
         counts: status
             .counts
