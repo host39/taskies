@@ -183,17 +183,26 @@ function Editor({ task, onClose, onAsk }: Omit<TaskDetailProps, "taskId"> & { ta
       </DetailGroup>
       <TimeSection task={task} />
       <AttachmentSection task={task} attach={attach} />
-      <HabitLink task={task} />
+      <TaskLinks task={task} />
     </TaskPanel>
   );
 }
 
-function HabitLink({ task }: { task: Task }) {
+function TaskLinks({ task }: { task: Task }) {
   const sync = useSync();
   useSyncState();
+  const habits = sync?.links.url(task);
+  const milestones = sync?.links.milestonesUrl(task);
+  return (
+    <>
+      {habits && <PeerLink url={habits} title="Open in Habits" />}
+      {milestones && <PeerLink url={milestones} title="Open in Milestones" />}
+    </>
+  );
+}
+
+function PeerLink({ url, title }: { url: string; title: string }) {
   const { run } = useUi();
-  const url = sync?.links.url(task);
-  if (!url) return null;
 
   return (
     <a
@@ -208,7 +217,7 @@ function HabitLink({ task }: { task: Task }) {
       }}
     >
       <LuExternalLink aria-hidden size={13} />
-      Open in Habits
+      {title}
     </a>
   );
 }

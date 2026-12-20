@@ -461,12 +461,17 @@ test("a lost Milestones response recovers the exact reciprocal link once after r
     notes: task.notes,
     links: [...(task.links ?? []), { app: "milestones", server: MILESTONES, id: remoteId }],
   });
+  const paired = resumed.workspace.task(task.id);
+  expect(paired && resumed.sync.links.milestonesUrl(paired)).toBe(
+    `${MILESTONES}/#/tasks/${remoteId}`
+  );
   expect(resumed.workspace.snapshot().tasks).toHaveLength(1);
 
   await resumed.sync.links.refreshMilestones(id, true);
   expect(pushes).toBe(2);
   expect(remote).toEqual(original);
   expect(resumed.workspace.task(task.id)?.links).toEqual(task.links);
+  if (paired) expect(resumed.sync.links.milestonesUrl(paired)).toBeUndefined();
   expect(
     (await resumed.workspace.deviceSecrets()).some((entry) => entry.id.includes("milestones"))
   ).toBe(false);
