@@ -67,6 +67,10 @@ These mappings reserve the interface for #128. They do not enable a Milestones c
 
 A Milestones client with a separately enabled Habits link reads total and last completion directly from Habits. Dates, frequency, streaks and history stay in Habits. Without that link, use only the last completion and count from Taskies.
 
+For a selected pair without a Habits link, use **Sync Title** from Taskies to agree on the first shared title. Later one-sided edits carry to the other app at the next account sync. If both titles change to different values, open the link and choose which one to keep. Each app checks the selected record's current sequence and preserves its other fields. A disconnected device can recover an accepted edit after reconnecting.
+
+For a selected recurring task without subtasks or a Habits link, Taskies records completions and the latest undo while connected to its account. Its `POST /api/v1/tasks/{id}/occurrence` takes the current task sequence and one operation ID. The account commits the new dates and receipt together. A retried operation returns its accepted receipt or the current sequence and summary. Once the device verifies both accounts and references, it forwards the summary with an exact Milestones base. Milestones displays the next day, last completion and total in the task's Taskies section. It stores the latest summary and keeps the plan's own dates.
+
 ## Navigation and Open Questions
 
 Build navigation from the configured peer and an encoded record ID only on a user action. Taskies uses `?task=<id>`. Habits uses `/habits/{id}`. Milestones uses `/#/tasks/{id}` for a task or subtask. The Milestones web app opens the item with its project and parent context after sign-in. Prefer a registered native app link where available. A missing web UI must never prevent API sync.

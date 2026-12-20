@@ -44,6 +44,8 @@ pub trait RecordTransaction: Send {
     /// The stored records among `keys`, locked until the transaction ends.
     async fn lock(&mut self, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>>;
 
+    async fn has_task_children(&mut self, task: &str) -> DomainResult<bool>;
+
     /// Stores each write (a tombstone when `data` is `None`) with a new `seq` from the global
     /// sequence, and returns the new seqs in the order of `writes`.
     async fn write(&mut self, writes: &[Write]) -> DomainResult<Vec<i64>>;

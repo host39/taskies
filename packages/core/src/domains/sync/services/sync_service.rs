@@ -70,7 +70,7 @@ pub struct Synced {
 }
 
 pub struct SyncService {
-    records: Arc<dyn RecordRepository>,
+    pub(super) records: Arc<dyn RecordRepository>,
     vaults: Option<Arc<dyn Vaults>>,
 }
 
@@ -138,7 +138,7 @@ impl SyncService {
         // record (a sealed "off" for a key id) decides nothing here; it is never deleted, so
         // devices that hold the key can always find it.
         let mut writes = Vec::new();
-        for (kind, change) in valid {
+        for (kind, mut change) in valid {
             let current = stored.get(&(kind, change.id.clone()));
             let refusal = if kind == Kind::Keyring {
                 change.data.is_none().then_some(KEYRING_KEPT)
@@ -166,7 +166,14 @@ impl SyncService {
                 });
                 continue;
             }
-            match judge(&change, current) {
+            let exact = super::occurrences::preserve_receipt(kind, &mut change.data, current);
+            let verdict = if exact && current.is_some_and(|record| change.base != Some(record.seq))
+            {
+                Verdict::Conflict
+            } else {
+                judge(&change, current)
+            };
+            match verdict {
                 Verdict::Accept => {
                     writes.push(Write {
                         kind,

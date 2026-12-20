@@ -23,6 +23,7 @@ import {
   type PendingCompletion,
 } from "@web/sync/milestones-completion";
 import {
+  linkedToHabits,
   type MilestonesDetails,
   type MilestonesPair,
   milestonesPairPrefix,
@@ -32,6 +33,18 @@ import {
   restoreMilestonesPair,
 } from "@web/sync/milestones-pairing";
 import { type MilestonesPreview, readMilestonesPreview } from "@web/sync/milestones-preview";
+import {
+  type OccurrenceEdit,
+  pendingOccurrence,
+  recurrencePush,
+  recurringLink,
+} from "@web/sync/milestones-recurrence";
+import {
+  chooseTitle,
+  type TitleDraft,
+  type TitleSource,
+  titlePush,
+} from "@web/sync/milestones-title";
 import { projectAccounts } from "@web/sync/outbox";
 import { Peer, PeerError, peerBase } from "@web/sync/peer";
 import { readState } from "@web/sync/taskies";
@@ -267,7 +280,7 @@ export class Links {
     const task = this.workspace.task(taskId);
     if (!task?.links?.length) return;
     const owner = this.owner(task);
-    if (!owner) return;
+    if (!owner) return this.completeOccurrence(task, now);
     if (
       owner.link.paused ||
       !owner.link.token ||
@@ -303,6 +316,114 @@ export class Links {
       if (!projected) throw new Error("This habit is unavailable.");
       await this.save(id, next, [projected, ...children]);
     }).then(() => true);
+  }
+
+  private completeOccurrence(task: Task, now: number) {
+    if (!recurringLink(task)) return;
+    const { projects, tasks } = this.workspace.snapshot();
+    const id = projectAccounts(projects).get(task.projectId);
+    if (!id) return;
+    if (tasks.some((child) => child.parentId === task.id))
+      throw new PeerError("A recurring Milestones link needs a task without subtasks.");
+    return this.updateOccurrence(id, task, { local: localDateTime(new Date(now)) }).then(
+      (receipt) => {
+        this.workspace.rememberUndo({
+          label: "Recurring task completed",
+          change: {},
+          reverse: async () => {
+            const current = this.workspace.task(task.id);
+            if (!current) throw new PeerError("This Taskies task is unavailable.");
+            await this.updateOccurrence(id, current, { undo: receipt });
+          },
+        });
+        return true;
+      }
+    );
+  }
+
+  private updateOccurrence(id: string, task: Task, action: { local: string } | { undo: string }) {
+    return this.serialize(id, async (signal) => {
+      await waitForAccount(this.sync.idle(id), signal);
+      await this.requirePlain(id, signal, false);
+      const { taskies, owner } = await this.identify(id, signal);
+      const token = this.sync.secret(id);
+      if (!token) throw inactive();
+      const peer = new Peer(taskies, signal);
+      const key = `link:occurrence:${id}`;
+      const edit = await this.occurrenceDraft(id, key, task, action, owner, token, peer);
+      signal.throwIfAborted();
+      const clear = () => this.workspace.applyRemote({}, { secrets: { delete: [key] } });
+      const accepted = await peer.occurrence(token, task.id, edit).catch(async (error: unknown) => {
+        if (error instanceof PeerError && [400, 404, 422].includes(error.status)) await clear();
+        throw error;
+      });
+      await waitForAccount(this.sync.run(id, true), signal);
+      await waitForAccount(this.sync.idle(id), signal);
+      if (accepted.summary?.id !== edit.id) {
+        await clear();
+        throw new PeerError("The recurring task changed. Review its date and try again.");
+      }
+      if ((this.sync.taskSequence(id, task.id) ?? 0) < accepted.seq)
+        throw new PeerError(
+          "The occurrence was saved. Sync Taskies and retry to refresh the task."
+        );
+      await clear();
+      await this.pushMilestonesRecurrence(id, signal).catch(() => undefined);
+      return edit.id;
+    });
+  }
+
+  private async occurrenceDraft(
+    id: string,
+    key: string,
+    task: Task,
+    action: { local: string } | { undo: string },
+    owner: string,
+    token: string,
+    peer: Peer
+  ): Promise<OccurrenceEdit> {
+    const pending = (await this.workspace.deviceSecrets()).find((secret) => secret.id === key);
+    if (pending) {
+      const draft = pendingOccurrence.parse(JSON.parse(pending.secret));
+      const undo = "undo" in action ? action.undo : undefined;
+      if (draft.owner !== owner || draft.task !== task.id || draft.edit.undo !== undo)
+        throw new PeerError("Finish the previous recurring task update first.");
+      return draft.edit;
+    }
+    const current = this.milestonesTask(id, task.id);
+    if (!current || current.due?.date !== task.due?.date || current.due?.time !== task.due?.time)
+      throw new PeerError("The recurring task changed. Review its date before completing it.");
+    const { seq } = await peer.occurrence(token, task.id);
+    if (seq !== this.sync.taskSequence(id, task.id))
+      throw new PeerError("The recurring task changed. Sync the account and try again.");
+    const edit = { id: crypto.randomUUID(), base: seq, ...action };
+    const secret = JSON.stringify({ owner, task: task.id, edit });
+    await this.workspace.applyRemote({}, { secrets: { put: [{ id: key, secret }] } });
+    return edit;
+  }
+
+  private async pushMilestonesRecurrence(id: string, signal: AbortSignal) {
+    const pair = this.milestones.get(id);
+    const task = pair && this.milestonesTask(id, pair.localId);
+    const token = this.sync.secret(id);
+    if (!pair || pair.pending || !task || !recurringLink(task) || !token) return;
+    const peer = new Peer(pair.server, signal, undefined, "milestones");
+    const capability = await this.verifyMilestones(id, pair, peer, signal);
+    if (!capability.recurrenceWrites) return;
+    const { summary } = await new Peer(pair.taskies, signal).occurrence(token, pair.localId);
+    if (!summary || summary.version <= (pair.recurrenceVersion ?? 0)) return;
+    const row = await readPairedTask(peer, pair);
+    if (!row || !reciprocalChange(pair, row).detail || linkedToHabits(row.data)) return;
+    const response = await peer.exchange(
+      pair.token,
+      0,
+      [recurrencePush(pair, row, summary)],
+      pair.remoteId
+    );
+    if (response.accepted.length !== 1)
+      throw new PeerError("Milestones declined the recurrence summary.");
+    signal.throwIfAborted();
+    await this.commitMilestones(id, { ...pair, recurrenceVersion: summary.version });
   }
 
   pair(id: string, server: string, username: string, password: string) {
@@ -351,6 +472,14 @@ export class Links {
       pending: pair.pending,
       detail,
       canSyncCompletion: !pair.pending && !!task && eligibleMilestonesCompletion(task),
+      canSyncTitle:
+        !!task && !!this.milestonesUrl(task) && !task.links?.some((link) => link.app === "habits"),
+      titleChoice:
+        task &&
+        detail &&
+        task.title !== detail.title &&
+        (!!pair.title?.pending ||
+          (pair.title?.agreed !== task.title && pair.title?.agreed !== detail.title)),
       completionChoice:
         detail?.completedAt !== undefined &&
         task &&
@@ -465,6 +594,7 @@ export class Links {
         await this.finishMilestones(id, removing, peer, signal);
       } else {
         await this.finishMilestones(id, pair, peer, signal);
+        await this.pushMilestonesRecurrence(id, signal);
       }
     });
   }
@@ -577,6 +707,97 @@ export class Links {
       this.milestoneDetails.delete(id);
     }
     this.notify();
+  }
+
+  syncMilestonesTitle(id: string, source?: TitleSource, scheduled = false) {
+    return this.serialize(id, async (signal) => {
+      if (!scheduled) await waitForAccount(this.sync.idle(id), signal);
+      await this.requirePlain(id, signal, scheduled);
+      const pair = this.milestones.get(id);
+      if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
+      const peer = new Peer(pair.server, signal, undefined, "milestones");
+      const capability = await this.verifyMilestones(id, pair, peer, signal);
+      if (!capability.titleWrites)
+        throw new PeerError("This Milestones server does not allow title sync.", 403);
+      const { task, row, detail, base } = await this.readTitlePair(id, pair, peer);
+      const draft = chooseTitle(
+        pair.title,
+        { taskies: task.title, milestones: detail.title },
+        { taskies: base, milestones: row.seq },
+        source
+      );
+      if (!draft && pair.title?.agreed === task.title && !pair.title.pending) return;
+      if (draft) {
+        await this.commitMilestones(id, { ...pair, title: { ...pair.title, pending: draft } });
+        signal.throwIfAborted();
+        await this.applyTitle(id, pair, task.title, row, peer, draft, signal);
+      }
+      signal.throwIfAborted();
+      const agreed = draft?.title ?? task.title;
+      this.milestoneDetails.set(id, { ...detail, title: agreed });
+      await this.commitMilestones(id, { ...pair, title: { agreed } });
+    });
+  }
+
+  private async readTitlePair(id: string, pair: MilestonesPair, peer: Peer) {
+    const task = this.milestonesTask(id, pair.localId);
+    const row = await readPairedTask(peer, pair);
+    const detail = reciprocalChange(pair, row).detail;
+    if (
+      !task ||
+      !row ||
+      !detail ||
+      !this.milestonesUrl(task) ||
+      linkedToHabits(row.data) ||
+      task.links?.some((link) => link.app === "habits")
+    )
+      throw new PeerError("Title sync needs both task links and a task without a Habits link.");
+    this.milestoneDetails.set(id, detail);
+    this.notify();
+    const base = this.sync.taskSequence(id, task.id);
+    if (!base) throw new PeerError("Sync the Taskies account before syncing its title.");
+    return { task, row, detail, base };
+  }
+
+  private async applyTitle(
+    id: string,
+    pair: MilestonesPair,
+    localTitle: string,
+    row: SyncRecord,
+    peer: Peer,
+    draft: TitleDraft,
+    signal: AbortSignal
+  ) {
+    if (this.milestonesTask(id, pair.localId)?.title !== localTitle)
+      throw new PeerError("The Taskies title changed during sync. Try again.");
+    if (draft.source === "taskies") {
+      const response = await peer.exchange(
+        pair.token,
+        row.seq,
+        [titlePush(pair, row, draft)],
+        pair.remoteId
+      );
+      if (response.accepted.length !== 1)
+        throw new PeerError(
+          "The Milestones title could not be saved. Check it and try again.",
+          409
+        );
+      return;
+    }
+    const token = this.sync.secret(id);
+    if (!token) throw inactive();
+    const local = new Peer(pair.taskies, signal);
+    const sequence = await local.mirrorTitle(token, {
+      id: pair.localId,
+      title: draft.title,
+      base: draft.base,
+      server: pair.server,
+      remoteId: pair.remoteId,
+    });
+    await waitForAccount(this.sync.run(id, true), signal);
+    await waitForAccount(this.sync.idle(id), signal);
+    if ((this.sync.taskSequence(id, pair.localId) ?? 0) < sequence)
+      throw new PeerError("The title was saved. Sync Taskies and retry to refresh it.");
   }
 
   syncMilestonesCompletion(id: string, source?: CompletionSource) {
@@ -751,11 +972,18 @@ export class Links {
   }
 
   async scheduled(id: string) {
+    if (this.queue.has(id) || !this.eligible(id) || this.stopped || !this.plain.has(id)) return;
+    if (this.milestones.has(id)) {
+      await this.serialize(id, (signal) => this.pushMilestonesRecurrence(id, signal)).catch(
+        () => undefined
+      );
+    }
+    if (this.milestones.get(id)?.title?.agreed !== undefined)
+      await this.syncMilestonesTitle(id, undefined, true).catch(() => undefined);
     const link = this.data.get(id);
-    if (!link?.token || link.paused || this.queue.has(id) || !this.eligible(id) || this.stopped)
-      return;
-    if (!this.plain.has(id)) return;
-    await this.run(id, undefined, true).catch(() => this.local(id));
+    if (link?.token && !link.paused) {
+      await this.run(id, undefined, true).catch(() => this.local(id));
+    }
   }
 
   private async requirePlain(id: string, signal: AbortSignal, scheduled: boolean) {

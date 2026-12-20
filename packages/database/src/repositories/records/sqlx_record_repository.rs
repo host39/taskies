@@ -195,6 +195,18 @@ impl RecordTransaction for SqlxRecordTransaction {
         to_records(rows)
     }
 
+    async fn has_task_children(&mut self, task: &str) -> DomainResult<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM records
+             WHERE user_id = $1 AND kind = 'tasks' AND data ->> 'parentId' = $2)",
+        )
+        .bind(self.user)
+        .bind(task)
+        .fetch_one(&mut *self.transaction)
+        .await
+        .map_err(|error| DomainError::internal("database.records.children.failed", error))
+    }
+
     async fn write(&mut self, writes: &[Write]) -> DomainResult<Vec<i64>> {
         let kinds: Vec<&str> = writes.iter().map(|write| write.kind.as_str()).collect();
         let ids: Vec<&str> = writes.iter().map(|write| write.id.as_str()).collect();

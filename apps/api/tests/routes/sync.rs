@@ -136,7 +136,7 @@ async fn reports_status_and_clears_records() {
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(
         response.body,
-        json!({ "data": { "seq": 2, "counts": { "labels": 2 } } })
+        json!({ "data": { "seq": 2, "counts": { "labels": 2 }, "pairedTitleWrites": true } })
     );
 
     let refused = json!({ "confirm": false });
@@ -162,7 +162,10 @@ async fn reports_status_and_clears_records() {
     .await;
     assert_eq!(response.status, StatusCode::NO_CONTENT);
     let response = call(&app, "GET", "/api/v1/sync/status", Some(&token), None).await;
-    assert_eq!(response.body, json!({ "data": { "seq": 0, "counts": {} } }));
+    assert_eq!(
+        response.body,
+        json!({ "data": { "seq": 0, "counts": {}, "pairedTitleWrites": true } })
+    );
 }
 
 #[tokio::test]
@@ -384,4 +387,46 @@ async fn every_kind_syncs_alike_with_and_without_encryption() {
     assert_eq!(seen[0], seen[1]);
     assert_eq!(seen[0]["tasks"], Value::Null, "the only task was deleted");
     assert_eq!(seen[0]["projects"], 1);
+}
+
+#[tokio::test]
+async fn paired_title_updates_only_the_selected_task_on_an_exact_base() {
+    let app = app().await;
+    let owner = sign_up(&app, "owner").await;
+    let other = sign_up(&app, "other").await;
+    let sync = "/api/v1/sync";
+    let record = json!({
+        "id":"exercise", "projectId":"health", "title":"Exercise", "createdAt":10, "updatedAt":10,
+        "notes":"**Keep**", "thirdParty": { "keep": true },
+        "links":[{"app":"milestones", "server":"https://plan.example", "id":"exercise"}]
+    });
+    let seeded = call(
+        &app,
+        "POST",
+        sync,
+        Some(&owner),
+        Some(json!({ "push": [{
+        "kind": "tasks", "id":"exercise", "updatedAt":10, "data":record,
+    }] })),
+    )
+    .await;
+    let base = seeded.body["accepted"][0]["seq"].clone();
+    assert!(base.is_i64());
+    let edit = json!({"pairedTitle":{"id":"exercise","base":base,"title":"Cycle","server":"https://plan.example","remoteId":"exercise"}});
+    let foreign = call(&app, "POST", sync, Some(&other), Some(edit.clone())).await;
+    assert_eq!(foreign.status, StatusCode::NOT_FOUND);
+    let mut wrong = edit.clone();
+    wrong["pairedTitle"]["remoteId"] = json!("other");
+    let wrong = call(&app, "POST", sync, Some(&owner), Some(wrong)).await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let first = call(&app, "POST", sync, Some(&owner), Some(edit.clone())).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(first.body["accepted"][0]["id"], "exercise");
+    let stale = call(&app, "POST", sync, Some(&owner), Some(edit)).await;
+    assert_eq!(stale.body["rejected"][0]["reason"], "conflict");
+    let current = &stale.body["rejected"][0]["current"]["data"];
+    assert_eq!(current["title"], "Cycle");
+    assert_eq!(current["notes"], record["notes"]);
+    assert_eq!(current["thirdParty"], record["thirdParty"]);
+    assert_eq!(current["links"], record["links"]);
 }

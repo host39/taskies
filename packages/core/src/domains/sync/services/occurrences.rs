@@ -1,0 +1,293 @@
+//! A paired recurrence advances with its receipt in the same Taskies record transaction.
+
+use jiff::{Timestamp, civil::DateTime};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use taskies_domain::model::{Due, LinkApp, Recurrence, Task};
+use uuid::Uuid;
+
+use crate::{DomainError, DomainResult, ENCRYPTION_ON, Kind, Record, SyncService, Write};
+
+const RECEIPT: &str = "occurrenceReceipt";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OccurrenceSummary {
+    pub id: Uuid,
+    pub version: u32,
+    pub next_occurrence: Option<Due>,
+    pub last_completed_at: Option<i64>,
+    pub total: u32,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Receipt {
+    summary: OccurrenceSummary,
+    before: Option<BeforeCompletion>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct BeforeCompletion {
+    due: Option<Due>,
+    start: Option<Due>,
+    recurrence: Recurrence,
+    last_completed_at: Option<i64>,
+    total: u32,
+}
+
+pub enum OccurrenceAction {
+    Complete(String),
+    Undo(Uuid),
+}
+
+pub struct OccurrenceEdit {
+    pub id: Uuid,
+    pub base: i64,
+    pub action: OccurrenceAction,
+}
+
+pub struct OccurrenceResult {
+    pub seq: i64,
+    pub summary: Option<OccurrenceSummary>,
+}
+
+impl SyncService {
+    pub async fn occurrence(&self, user: Uuid, task: &str) -> DomainResult<OccurrenceResult> {
+        self.require_plain_occurrence(user).await?;
+        let record = self.occurrence_record(user, task).await?;
+        let (_, receipt) = paired_task(&record)?;
+        Ok(result(record.seq, receipt))
+    }
+
+    pub async fn change_occurrence(
+        &self,
+        user: Uuid,
+        task: &str,
+        edit: OccurrenceEdit,
+    ) -> DomainResult<OccurrenceResult> {
+        self.require_plain_occurrence(user).await?;
+        let mut transaction = self.records.begin(user).await?;
+        let record = transaction
+            .lock(&[(Kind::Tasks, task.to_owned())])
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| DomainError::not_found("Task", task))?;
+        let (mut current, receipt) = paired_task(&record)?;
+        if receipt
+            .as_ref()
+            .is_some_and(|receipt| receipt.summary.id == edit.id)
+            || record.seq != edit.base
+        {
+            transaction.commit().await?;
+            return Ok(result(record.seq, receipt));
+        }
+        if transaction.has_task_children(task).await? {
+            return Err(DomainError::validation(
+                "A paired occurrence can be recorded only on a task without subtasks.",
+            ));
+        }
+        let now = Timestamp::now().as_millisecond();
+        let updated_at = now.max(current.updated_at);
+        let next = match edit.action {
+            OccurrenceAction::Complete(local) => complete(
+                &mut current,
+                receipt,
+                edit.id,
+                now,
+                local.parse().map_err(|_| {
+                    DomainError::validation("Use a local completion date and time.")
+                })?,
+            )?,
+            OccurrenceAction::Undo(id) => undo(&mut current, receipt, id, edit.id, now)?,
+        };
+        let Some(Value::Object(mut data)) = record.data else {
+            return Err(DomainError::not_found("Task", task));
+        };
+        data.insert("due".to_owned(), json!(current.due));
+        data.insert("start".to_owned(), json!(current.start));
+        data.insert("recurrence".to_owned(), json!(current.recurrence));
+        data.insert("completedAt".to_owned(), json!(current.completed_at));
+        data.insert("updatedAt".to_owned(), json!(updated_at));
+        data.insert(RECEIPT.to_owned(), json!(next));
+        let seq = transaction
+            .write(&[Write {
+                kind: Kind::Tasks,
+                id: task.to_owned(),
+                data: Some(Value::Object(data)),
+                updated_at,
+            }])
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                DomainError::internal("occurrence.write.failed", "Missing task sequence")
+            })?;
+        transaction.commit().await?;
+        Ok(result(seq, Some(next)))
+    }
+
+    async fn require_plain_occurrence(&self, user: Uuid) -> DomainResult<()> {
+        if self.vault(user).await?.is_some() {
+            return Err(DomainError::business_rule(
+                ENCRYPTION_ON,
+                "OCCURRENCE_UNAVAILABLE",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn occurrence_record(&self, user: Uuid, task: &str) -> DomainResult<Record> {
+        self.records
+            .find(user, Kind::Tasks, task)
+            .await?
+            .ok_or_else(|| DomainError::not_found("Task", task))
+    }
+}
+
+fn result(seq: i64, receipt: Option<Receipt>) -> OccurrenceResult {
+    OccurrenceResult {
+        seq,
+        summary: receipt.map(|receipt| receipt.summary),
+    }
+}
+
+fn paired_task(record: &Record) -> DomainResult<(Task, Option<Receipt>)> {
+    let Some(data) = record.data.as_ref() else {
+        return Err(DomainError::not_found("Task", &record.id));
+    };
+    if crate::domains::sync::encrypted(data) {
+        return Err(DomainError::business_rule(
+            ENCRYPTION_ON,
+            "OCCURRENCE_UNAVAILABLE",
+        ));
+    }
+    let task: Task = serde_json::from_value(data.clone())
+        .map_err(|error| DomainError::internal("occurrence.task.invalid", error))?;
+    if !task
+        .links
+        .iter()
+        .any(|link| link.app == LinkApp::Milestones)
+        || task.links.iter().any(|link| link.app == LinkApp::Habits)
+    {
+        return Err(DomainError::business_rule(
+            "Select a recurring Milestones task without a Habits link.",
+            "OCCURRENCE_UNAVAILABLE",
+        ));
+    }
+    let receipt = data
+        .get(RECEIPT)
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|error| DomainError::internal("occurrence.receipt.invalid", error))?;
+    Ok((task, receipt))
+}
+
+fn complete(
+    task: &mut Task,
+    receipt: Option<Receipt>,
+    id: Uuid,
+    now: i64,
+    local: DateTime,
+) -> DomainResult<Receipt> {
+    let recurrence = task
+        .recurrence
+        .clone()
+        .filter(|_| task.completed_at.is_none())
+        .ok_or_else(|| DomainError::validation("Select an open recurring task."))?;
+    let previous = receipt.as_ref().map(|receipt| &receipt.summary);
+    let before = BeforeCompletion {
+        due: task.due,
+        start: task.start,
+        recurrence,
+        last_completed_at: previous.and_then(|previous| previous.last_completed_at),
+        total: previous.map_or(0, |previous| previous.total),
+    };
+    let next_occurrence = match task.roll(now, local) {
+        Some(next) => {
+            *task = next;
+            task.due
+        }
+        None => {
+            task.complete(now);
+            None
+        }
+    };
+    Ok(Receipt {
+        summary: OccurrenceSummary {
+            id,
+            version: increment(previous.map_or(0, |previous| previous.version))?,
+            total: increment(before.total)?,
+            last_completed_at: Some(now),
+            next_occurrence,
+        },
+        before: Some(before),
+    })
+}
+
+fn undo(
+    task: &mut Task,
+    receipt: Option<Receipt>,
+    completion: Uuid,
+    id: Uuid,
+    now: i64,
+) -> DomainResult<Receipt> {
+    let Some(Receipt {
+        summary,
+        before: Some(before),
+    }) = receipt.filter(|receipt| receipt.summary.id == completion)
+    else {
+        return Err(DomainError::validation(
+            "Undo the latest recurring completion.",
+        ));
+    };
+    task.completed_at = None;
+    task.updated_at = now;
+    task.due = before.due;
+    task.start = before.start;
+    task.recurrence = Some(before.recurrence);
+    Ok(Receipt {
+        summary: OccurrenceSummary {
+            id,
+            version: increment(summary.version)?,
+            total: before.total,
+            last_completed_at: before.last_completed_at,
+            next_occurrence: before.due,
+        },
+        before: None,
+    })
+}
+
+fn increment(value: u32) -> DomainResult<u32> {
+    value
+        .checked_add(1)
+        .ok_or_else(|| DomainError::validation("The recurrence limit was reached."))
+}
+
+// A normal client can edit its task, but cannot supply or remove any receipt. The account
+// sync path also refuses a stale full snapshot that would undo an accepted schedule change.
+pub(super) fn preserve_receipt(
+    kind: Kind,
+    data: &mut Option<Value>,
+    current: Option<&Record>,
+) -> bool {
+    if kind != Kind::Tasks {
+        return false;
+    }
+    let stored = current.and_then(|record| record.data.as_ref());
+    let receipt = stored.and_then(|value| value.get(RECEIPT));
+    if data.as_ref().is_some_and(crate::domains::sync::encrypted) {
+        return false;
+    }
+    let Some(Value::Object(desired)) = data else {
+        return receipt.is_some();
+    };
+    desired.remove(RECEIPT);
+    let (Some(stored), Some(receipt)) = (stored, receipt) else {
+        return false;
+    };
+    desired.insert(RECEIPT.to_owned(), receipt.clone());
+    ["start", "due", "recurrence", "completedAt"]
+        .into_iter()
+        .any(|field| desired.get(field) != stored.get(field))
+}

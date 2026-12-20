@@ -1,6 +1,12 @@
+mod occurrences;
+mod paired_title;
 mod sync_service;
 
 pub use crate::domains::sync::services::sync_service::{
     Accepted, ENCRYPTION_OFF, ENCRYPTION_ON, KEYRING_KEPT, OTHER_KEY, Reason, Rejected,
     SyncService, Synced,
 };
+
+pub use occurrences::{OccurrenceAction, OccurrenceEdit, OccurrenceResult};
+
+pub use paired_title::PairedTitleEdit;

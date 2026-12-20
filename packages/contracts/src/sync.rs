@@ -20,6 +20,21 @@ pub struct SyncRequest {
     #[serde(default)]
     #[cfg_attr(test, ts(optional, as = "Option<Vec<PushChange>>"))]
     pub push: Vec<PushChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paired_title: Option<PairedTaskTitle>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairedTaskTitle {
+    pub id: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub base: i64,
+    pub title: String,
+    pub server: String,
+    pub remote_id: String,
 }
 
 /// One pushed change. `data: null` deletes the record.
@@ -125,6 +140,9 @@ pub struct SyncStatus {
     /// Live records (not deletions) per kind; kinds without any are left out.
     #[cfg_attr(test, ts(type = "Record<string, number>"))]
     pub counts: BTreeMap<String, i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paired_title_writes: Option<bool>,
 }
 
 /// `DELETE /api/v1/records` request.

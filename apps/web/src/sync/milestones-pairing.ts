@@ -1,6 +1,7 @@
 import type { PushChange, SyncRecord } from "@taskies/contracts";
 import type { Link, Task } from "@taskies/wasm";
 import { milestoneCompletionState } from "@web/sync/milestones-completion";
+import { titleState } from "@web/sync/milestones-title";
 import type { Peer } from "@web/sync/peer";
 import { z } from "zod";
 
@@ -17,6 +18,8 @@ const state = z.object({
   sequence: z.int().nonnegative(),
   pending: z.enum(["add", "remove"]).optional(),
   completion: milestoneCompletionState.optional(),
+  recurrenceVersion: z.int().positive().optional(),
+  title: titleState.optional(),
 });
 export type MilestonesPair = z.infer<typeof state>;
 
@@ -40,6 +43,11 @@ const details = z.object({
   links: z.array(z.object({ app: z.string(), server: z.string(), id: z.string() })).max(32),
 });
 export type MilestonesDetails = Pick<z.infer<typeof details>, "title" | "notes" | "completedAt">;
+
+export function linkedToHabits(data: unknown) {
+  const parsed = details.safeParse(data);
+  return parsed.success && parsed.data.links.some((link) => link.app === "habits");
+}
 
 function same(left: { app: string; server: string; id: string }, right: Link) {
   return left.app === right.app && left.server === right.server && left.id === right.id;
