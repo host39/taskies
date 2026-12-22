@@ -93,12 +93,15 @@ fn is_unique(error: &sqlx::Error) -> bool {
 impl ShareRepository for SqlxShareRepository {
     async fn access(&self, user: Uuid, list: &str) -> DomainResult<Option<Access>> {
         let row: Option<(Uuid, String, bool)> = sqlx::query_as(
-            "SELECT user_id, 'owner', COALESCE((data ->> 'inbox')::boolean, false) FROM records
-             WHERE user_id = $1 AND kind = 'projects' AND id = $2 AND list_id IS NOT NULL
-             UNION ALL
-             SELECT owner_id, role, false FROM list_members
-             WHERE user_id = $1 AND list_id = $2 AND accepted_at IS NOT NULL
-             LIMIT 1",
+            "SELECT owner, role, inbox FROM (
+               SELECT user_id AS owner, 'owner' AS role,
+                      COALESCE((data ->> 'inbox')::boolean, false) AS inbox
+               FROM records
+               WHERE user_id = $1 AND kind = 'projects' AND id = $2 AND list_id IS NOT NULL
+               UNION ALL
+               SELECT owner_id, role, false FROM list_members
+               WHERE user_id = $1 AND list_id = $2 AND accepted_at IS NOT NULL
+             ) AS access ORDER BY role = 'owner' DESC LIMIT 1",
         )
         .bind(user)
         .bind(list)

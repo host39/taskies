@@ -116,8 +116,10 @@ impl State {
             .is_some_and(|record| record.data.is_some())
     }
 
-    /// The records of the lists the user joined, with their owners.
+    /// The records of the lists the user joined, with their owners. Of two with the same id, the
+    /// one in the first list.
     fn reached(&self, user: Uuid) -> Vec<(Uuid, Record)> {
+        let mut found = BTreeSet::new();
         self.members
             .iter()
             .filter(|member| member.joined && member.user == user)
@@ -127,6 +129,7 @@ impl State {
                     .filter_map(|(kind, id)| self.rows.get(&(member.owner, kind, id)))
                     .map(|record| (member.owner, record.clone()))
             })
+            .filter(|(_, record)| found.insert((record.kind, record.id.clone())))
             .collect()
     }
 }
@@ -414,7 +417,11 @@ impl RecordTransaction for MemoryTransaction {
             .state
             .members
             .iter()
-            .filter(|member| member.joined && member.user == user)
+            .filter(|member| {
+                member.joined
+                    && member.user == user
+                    && !self.state.live(user, Kind::Projects, &member.list)
+            })
             .map(|member| (member.owner, member.list.clone(), member.role));
         let owned: BTreeSet<&String> = self
             .state
@@ -456,10 +463,10 @@ impl RecordTransaction for MemoryTransaction {
             .collect())
     }
 
-    async fn leave_lists(&mut self) -> DomainResult<()> {
+    async fn end_sharing(&mut self) -> DomainResult<()> {
         let user = self.user;
         self.state
-            .leave(|member| member.joined && member.user == user);
+            .leave(|member| member.owner == user || (member.joined && member.user == user));
         Ok(())
     }
 

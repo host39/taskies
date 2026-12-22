@@ -53,11 +53,13 @@ pub fn member_view(kind: Kind, data: &Value) -> Option<Value> {
     view.ok()
 }
 
-/// Puts the owner's private fields back into a member's change, so a member can neither read,
-/// change nor clear them.
-pub fn keep_private(kind: Kind, data: &mut Value, current: Option<&Value>) {
-    let (Kind::Tasks, Value::Object(fields)) = (kind, data) else {
-        return;
+/// What the owner's account stores of a member's change: the known fields, with the owner's
+/// private ones as they were, so a member can neither read, change nor clear them. `None` for data
+/// that is not a record of a list.
+pub fn member_change(kind: Kind, sent: &Value, current: Option<&Value>) -> Option<Value> {
+    let mut data = member_view(kind, sent)?;
+    let (Kind::Tasks, Value::Object(fields)) = (kind, &mut data) else {
+        return Some(data);
     };
     for field in PRIVATE {
         match current.and_then(|current| current.get(field)) {
@@ -66,6 +68,7 @@ pub fn keep_private(kind: Kind, data: &mut Value, current: Option<&Value>) {
         };
     }
     fields.entry("labels").or_insert_with(|| json!([]));
+    Some(data)
 }
 
 fn parse<T: DeserializeOwned>(data: &Value) -> Option<T> {
@@ -110,15 +113,21 @@ mod tests {
 
     #[test]
     fn a_member_cannot_change_private_fields() {
-        let mut change = json!({ "id": "t1", "title": "New", "labels": ["mine"], "links": [] });
-        keep_private(Kind::Tasks, &mut change, Some(&task()));
+        let mut sent = task();
+        sent["title"] = json!("New");
+        sent["labels"] = json!(["mine"]);
+        sent["links"] = json!([]);
+        sent["unknown"] = json!("x");
+        sent.as_object_mut().expect("object").remove("reminders");
+        let change = member_change(Kind::Tasks, &sent, Some(&task())).expect("task");
         assert_eq!(change["title"], "New");
+        assert!(change.get("unknown").is_none());
         for field in ["labels", "reminders", "links"] {
             assert_eq!(change[field], task()[field], "{field}");
         }
-        let mut created = json!({ "id": "t2", "labels": ["mine"], "reminders": [1], "links": [1] });
-        keep_private(Kind::Tasks, &mut created, None);
-        assert_eq!(created, json!({ "id": "t2", "labels": [] }));
+        let created = member_change(Kind::Tasks, &sent, None).expect("task");
+        assert_eq!(created["labels"], json!([]));
+        assert!(created.get("reminders").is_none() && created.get("links").is_none());
     }
 
     #[test]

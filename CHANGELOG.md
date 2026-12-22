@@ -31,6 +31,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Changed
 
+- **Shared lists**: turning on end-to-end encryption ends all sharing with the account's next sync, before its records are encrypted. Upgrade notes: the baseline migration gains an index, so start from a new database.
 - **Start screen**: while Taskies opens, a short list of tasks gets checked off in a loop. With reduced motion on, the list stands still.
 - **Migrations at startup** ([ADR-002](./docs/adr/002-database-migrations-and-seed.md)): the API applies rsauth's `auth` migrations and then its own before it listens. Upgrade notes: set `AUTO_MIGRATE=false` to keep applying them yourself with `server migrate`; the database user of the API otherwise needs schema privileges.
 - **Static server image** ([deployment-container.md](./docs/deployment-container.md)): a `scratch` image with `/server` and `/taskies-mcp` as UID `10001`. Upgrade notes: run migrations with `taskies-api migrate` as before, run the MCP server with `--entrypoint /taskies-mcp taskies-api http`, and mount attachment and backup volumes at `/data`.

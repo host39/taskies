@@ -4,9 +4,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde_json::Value;
 use uuid::Uuid;
 
-use crate::domains::sharing::{Role, Share, keep_private, list_of, member_view, shareable};
+use crate::domains::sharing::{Role, Share, list_of, member_change, member_view, shareable};
 use crate::domains::sync::entities::{Change, Kind, Record, Verdict, Write, encrypted, judge};
 use crate::domains::sync::repositories::RecordTransaction;
 use crate::domains::sync::services::occurrences::preserve_receipt;
@@ -227,8 +228,8 @@ impl Route {
             && *owner == target
         {
             let sent = change.data.clone();
-            if let Some(data) = &mut change.data {
-                keep_private(kind, data, record.data.as_ref());
+            if let Some(sent) = &sent {
+                change.data = Some(stored_change(kind, sent, record.data.as_ref())?);
             }
             let exact = preserve_receipt(kind, &mut change.data, Some(record));
             if exact && change.base != Some(record.seq) {
@@ -280,7 +281,7 @@ impl Route {
         };
         let sent = data.clone();
         if into.is_some() {
-            keep_private(kind, &mut data, None);
+            data = stored_change(kind, &sent, None)?;
         }
         let mut data = Some(data);
         preserve_receipt(kind, &mut data, None);
@@ -290,9 +291,15 @@ impl Route {
     }
 }
 
+fn stored_change(kind: Kind, sent: &Value, current: Option<&Value>) -> DomainResult<Value> {
+    // `Change::check` parsed the data as this kind before.
+    member_change(kind, sent, current)
+        .ok_or_else(|| DomainError::internal("sync.shared.change.unreadable", kind.as_str()))
+}
+
 /// Whether the device that sent `sent` holds what members now get of `stored`. When it does not
 /// (it sent a label, say), it pulls the record like everyone else.
-fn held(kind: Kind, sent: &serde_json::Value, stored: Option<&serde_json::Value>) -> bool {
+fn held(kind: Kind, sent: &Value, stored: Option<&Value>) -> bool {
     stored.and_then(|data| member_view(kind, data)).as_ref() == Some(sent)
 }
 
@@ -301,7 +308,7 @@ async fn write(
     owner: Option<Uuid>,
     kind: Kind,
     change: &Change,
-    data: Option<serde_json::Value>,
+    data: Option<Value>,
 ) -> DomainResult<i64> {
     let writes = [Write {
         kind,

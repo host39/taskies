@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use crate::domains::sharing::{Role, Share};
+use crate::domains::sharing::Share;
 use crate::domains::sync::entities::{
     Change, Kind, MAX_PUSH, PULL_LIMIT, Record, Verdict, Write, encrypted, judge, key_id,
 };
@@ -130,10 +130,11 @@ impl SyncService {
         let vault = self.vault(user).await?;
         let mut transaction = self.records.begin_shared(user).await?;
         let mut shares = transaction.shares().await?;
-        if vault.is_some() && shares.iter().any(|share| share.role != Role::Owner) {
-            // An encrypted account must not send plaintext, which shared lists need.
-            transaction.leave_lists().await?;
-            shares.retain(|share| share.role == Role::Owner);
+        if vault.is_some() && !shares.is_empty() {
+            // An encrypted account must not send plaintext, which shared lists need, nor get any
+            // from the members of its own lists.
+            transaction.end_sharing().await?;
+            shares.clear();
         }
         let keys: Vec<(Kind, String)> = valid
             .iter()

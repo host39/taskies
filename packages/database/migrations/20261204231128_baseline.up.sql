@@ -64,6 +64,7 @@ CREATE TABLE list_members (
 -- Lists are found by project id alone, so an account never joins two with the same one.
 CREATE UNIQUE INDEX list_members_joined_idx ON list_members (user_id, list_id)
   WHERE accepted_at IS NOT NULL;
+CREATE INDEX list_members_user_id_idx ON list_members (user_id);
 
 COMMENT ON COLUMN list_members.accepted_at IS 'When the account joined; null for an open invitation, which gives no access';
 COMMENT ON COLUMN list_members.invited_as IS 'The username or email address the owner typed';

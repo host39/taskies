@@ -10,7 +10,9 @@ use taskies_domain::model::Task;
 use uuid::Uuid;
 
 use crate::domains::sharing::{Member, NewMember, Role, ShareRepository, SharingService};
-use crate::domains::sync::{Change, Kind, Reason, RecordRepository, SyncService, Synced, Vaults};
+use crate::domains::sync::{
+    Change, Kind, Reason, RecordRepository, SyncService, Synced, Vaults, Write,
+};
 use crate::shared::errors::{DomainError, DomainResult};
 use crate::testing::e2ee;
 
@@ -29,6 +31,7 @@ impl Vaults for SomeVaults {
 /// Four accounts of one server. The owner has two lists, `home` (with a section, a task and its
 /// subtask) and `secret` (with a task), an Inbox and a label.
 pub struct World {
+    records: Arc<dyn RecordRepository>,
     sync: SyncService,
     sharing: SharingService,
     vaults: Arc<SomeVaults>,
@@ -202,6 +205,7 @@ impl World {
     ) -> Self {
         let vaults = Arc::new(SomeVaults::default());
         let world = Self {
+            records: Arc::clone(&records),
             sync: SyncService::new(records).vaults(Arc::clone(&vaults) as Arc<dyn Vaults>),
             sharing: SharingService::new(shares, Arc::clone(&vaults) as Arc<dyn Vaults>),
             vaults,
@@ -245,6 +249,25 @@ impl World {
             invited_as: "someone".to_owned(),
         };
         self.sharing.invite(self.owner, "home", member).await
+    }
+
+    /// The stranger shares the list `club`, with a task named like the owner's `milk`.
+    async fn join_club(&self, user: Uuid) {
+        let push = vec![
+            list("club", "Club"),
+            task("milk", "club", &json!({ "title": "Twin" }), 1),
+        ];
+        let synced = self.sync.sync(self.stranger, 0, push).await;
+        assert_eq!(synced.expect("synced").accepted.len(), 2);
+        let member = NewMember {
+            user,
+            role: Role::Editor,
+            invited_as: "someone".to_owned(),
+        };
+        let invited = self.sharing.invite(self.stranger, "club", member).await;
+        invited.expect("invited");
+        let open = self.sharing.invitations(user).await.expect("invitations");
+        self.sharing.accept(user, open[0].id).await.expect("joined");
     }
 
     async fn join(&self, user: Uuid, role: Role) {
@@ -500,8 +523,10 @@ impl World {
         }
 
         // An editor adds and changes tasks, for everyone.
+        let mut eggs = task("eggs", "home", &json!({ "labels": ["mine"] }), 5);
+        eggs.data.as_mut().expect("data")["unknown"] = json!("x");
         let push = vec![
-            task("eggs", "home", &json!({ "labels": ["mine"] }), 5),
+            eggs,
             editor.edit(
                 Kind::Tasks,
                 "milk",
@@ -523,6 +548,7 @@ impl World {
         for device in [&*owner, &*editor, &*viewer] {
             let eggs = device.get(Kind::Tasks, "eggs").expect("eggs");
             assert_eq!(eggs["labels"], json!([]), "a member's labels stay out");
+            assert!(eggs.get("unknown").is_none(), "only known fields are kept");
         }
     }
 
@@ -666,6 +692,49 @@ impl World {
         );
     }
 
+    /// Two owners have a record with the same id: a member of both lists keeps the one of the list
+    /// joined first, and edits that one.
+    pub async fn checks_same_ids(&self) {
+        let [mut owner, mut editor, _] = self.shared().await;
+        self.join_club(self.editor).await;
+        editor.sync(self, Vec::new()).await;
+        assert!(editor.has("club"));
+        let milk = editor.get(Kind::Tasks, "milk").expect("milk");
+        assert_eq!(milk["title"], "milk");
+        let push = editor.edit(Kind::Tasks, "milk", &json!({ "title": "Mine" }), 20);
+        assert_eq!(editor.sync(self, vec![push]).await.accepted.len(), 1);
+        owner.sync(self, Vec::new()).await;
+        let milk = owner.get(Kind::Tasks, "milk").expect("milk");
+        assert_eq!(milk["title"], "Mine");
+        let mut stranger = Device::new(self.stranger);
+        stranger.sync(self, Vec::new()).await;
+        let milk = stranger.get(Kind::Tasks, "milk").expect("milk");
+        assert_eq!(milk["title"], "Twin");
+    }
+
+    /// A restored backup can bring back a list of the account's own with the id of one it joined:
+    /// what the account adds to its list stays its own.
+    pub async fn checks_restored_list(&self) {
+        let [mut owner, _, _] = self.shared().await;
+        let restored = list("home", "My home");
+        let mut transaction = self.records.begin(self.editor).await.expect("begun");
+        let write = Write {
+            kind: Kind::Projects,
+            id: restored.id,
+            data: restored.data,
+            updated_at: 30,
+        };
+        transaction.write(&[write]).await.expect("written");
+        transaction.commit().await.expect("committed");
+
+        let push = vec![task("diary", "home", &json!({}), 31)];
+        let synced = self.sync.sync(self.editor, 0, push).await.expect("synced");
+        assert_eq!(synced.accepted.len(), 1);
+        assert_eq!(synced.shares, Some(Vec::new()));
+        owner.sync(self, Vec::new()).await;
+        assert!(!owner.has("diary"));
+    }
+
     /// Leaving, being removed, and the end of a list.
     pub async fn checks_leaving(&self) {
         let [mut owner, mut editor, mut viewer] = self.shared().await;
@@ -732,24 +801,24 @@ impl World {
             "ENCRYPTION_ON"
         );
 
-        // An owner who turns it on stops sharing as soon as the list is encrypted.
+        // An owner who turns it on stops sharing with their next sync, before any record is
+        // encrypted, so no member adds readable records to the account.
         encrypt(self.owner);
         assert_eq!(
             code(self.sharing.check_invite(self.owner, "home").await),
             "ENCRYPTION_ON"
         );
-        let data = e2ee::envelope("projects", "home", &json!({ "id": "home" }), None);
-        let push = Change {
-            kind: "projects".to_owned(),
-            id: "home".to_owned(),
-            data: Some(data),
-            updated_at: 80,
-            base: None,
-        };
-        let synced = self.sync.sync(self.owner, 0, vec![push]).await;
-        assert_eq!(synced.expect("synced").accepted.len(), 1);
-        let synced = viewer.sync(self, Vec::new()).await;
+        let mut owner = Device::new(self.owner);
+        let synced = owner.sync(self, Vec::new()).await;
         assert_eq!(synced.shares, Some(Vec::new()));
+        assert!(owner.has("milk"));
+        let late = viewer
+            .sync(self, vec![task("late", "home", &json!({}), 80)])
+            .await;
+        assert_eq!(refusal(&late), "This list is no longer shared with you.");
+        assert_eq!(late.shares, Some(Vec::new()));
         assert!(viewer.records.is_empty());
+        let open = self.sharing.invitations(self.stranger).await.expect("open");
+        assert!(open.is_empty(), "open invitations end too");
     }
 }
