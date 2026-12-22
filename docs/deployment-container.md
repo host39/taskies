@@ -1,28 +1,20 @@
 # Container Deployment
 
-[`apps/api/Dockerfile`](../apps/api/Dockerfile) builds a small Debian image with three binaries: `server` (the API), `migrate` (migrations + readonly grants), and `taskies-mcp` (the MCP server, see [MCP](#mcp)). The web app is a static bundle served separately.
+The [API image](../apps/api/Dockerfile) runs a static Rust server as UID and GID `10001`. The `scratch` image contains `/server`, `/taskies-mcp` (the MCP server, see [MCP](#mcp)) and a CA bundle. It needs PostgreSQL and an external reverse proxy for HTTPS. Serve the web bundle separately.
 
-## Build
+## Build and Run
 
-From the repository root:
+Build from the repository root after reviewing the embedded SQL in `packages/database/migrations/`.
 
 ```bash
 docker build -f apps/api/Dockerfile -t taskies-api .
 ```
 
-## Run
+Create the PostgreSQL database first. Store the [API environment](./env.md) outside the repository, for example in a protected `/etc/taskies/api.env` file. Set `ENVIRONMENT=production`, set up sign-in (below) and supply `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. Use a hostname reachable from the container. PostgreSQL TLS verification defaults to on in production. For a private CA, mount its certificate read-only and set `DB_SSL_ROOT_CERT` to the path inside the container.
 
-Apply migrations first, as a one-off task (rsauth's `auth` schema, then Taskies' tables), then start the API. The API refuses to start against a database whose `auth` schema is out of date:
+### Sign-In
 
-```bash
-docker run --rm --env-file api.env taskies-api migrate
-```
-
-```bash
-docker run -d --env-file api.env -p 3000:3000 taskies-api
-```
-
-The image sets `HOST=0.0.0.0` and `PORT=3000`. Provide the remaining variables from [env.md](./env.md); in production set `ENVIRONMENT=production` and inject `DB_PASSWORD` from your secret store. For sign-in set `AUTH_METHODS` (`password`, `oidc`, `email`, `passkey`, `forward`, comma-separated), with `password` also `AUTH_OPAQUE_SETUP` from your secret store (generate it once, [env.md](./env.md#passwords)), set `AUTH_ENCRYPTION_KEY` (`openssl rand -base64 32 | tr '+/' '-_'`, from your secret store, with a copy kept apart from the database backups), set `AUTH_SETUP_TOKEN` (or copy the generated one from the log, `rsauth.setup.token-issued`) to create the first administrator, decide on `AUTH_REGISTRATION` (`off`, `pending` or `open`), and list the reverse proxy in `AUTH_TRUSTED_PROXIES`.
+For sign-in set `AUTH_METHODS` (`password`, `oidc`, `email`, `passkey`, `forward`, comma-separated), with `password` also `AUTH_OPAQUE_SETUP` from your secret store (generate it once, [env.md](./env.md#passwords)), set `AUTH_ENCRYPTION_KEY` (`openssl rand -base64 32 | tr '+/' '-_'`, from your secret store, with a copy kept apart from the database backups), set `AUTH_SETUP_TOKEN` (or copy the generated one from the log, `rsauth.setup.token-issued`) to create the first administrator, decide on `AUTH_REGISTRATION` (`off`, `pending` or `open`), and list the reverse proxy in `AUTH_TRUSTED_PROXIES`.
 
 - **OpenID Connect (Authelia):** register a public client with PKCE `S256` whose redirect URI is the web app's `https://<web app>/auth/callback`, allow the web app's origin to call the token endpoint (CORS), and set `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_ID` and `AUTH_OIDC_NAME`. The API needs outbound HTTPS to the provider. Example in [env.md](./env.md#openid-connect).
 - **Forward auth:** a portal such as Authelia at the reverse proxy can sign people in to the web app without a second login. The API must then be reachable only through that proxy. Caddy example and rules in [env.md](./env.md#forward-auth).
@@ -31,29 +23,58 @@ The image sets `HOST=0.0.0.0` and `PORT=3000`. Provide the remaining variables f
 - Serve the web app with `index.html` for `/auth/callback` and `/auth/email` like for its other routes.
 - **TLS:** the API's own connections (Postgres, S3, SMTP) prefer the hybrid post-quantum key exchange X25519MLKEM768. Inbound HTTPS is the reverse proxy's job: let it offer X25519MLKEM768 too (Caddy 2.10 or later, nginx with OpenSSL 3.5 or later), and run Postgres on OpenSSL 3.5 or later to agree on it. See [privacy.md](./privacy.md#transport-security).
 
-Health checks:
+For a reverse proxy running on the host, publish the HTTP port on loopback.
+
+```bash
+docker run -d --name taskies-api --read-only \
+  --env-file /etc/taskies/api.env \
+  -p 127.0.0.1:3000:3000 taskies-api
+curl --fail http://127.0.0.1:3000/health/ready
+```
+
+Run the probe once the server logs `api.server.listening`. Terminate TLS at the proxy and forward requests to `http://127.0.0.1:3000`. For a proxy in Docker, use a shared private network and forward to `http://taskies-api:3000` without publishing the port. Keep the API off the public network.
+
+The server closes a connection that has not sent its request headers within 10 seconds and holds at most 1,024 connections at once (more wait to be accepted). A request, including reading its body, that takes longer than 30 seconds, or 10 minutes for the signed-in routes under `/api/v1` (uploads, first syncs, restores), gets `408 REQUEST_TIMEOUT`. The proxy's own timeouts should not be shorter. The limits are `Limits` in `apps/api/src/helpers/serve.rs` and the timeouts in `packages/middleware/src/deadline.rs`.
+
+## Migrations
+
+By default (`AUTO_MIGRATE=true`), startup applies pending [migrations](./adr/002-database-migrations-and-seed.md), rsauth's `auth` schema before Taskies' tables, under a PostgreSQL advisory lock before binding the HTTP port. The database account needs schema migration privileges. Back up persistent data before upgrading. Startup never seeds data or changes roles.
+
+To use an API account without schema privileges, run a one-off command with separate migration credentials before starting each release.
+
+```bash
+docker run --rm --read-only --env-file /etc/taskies/migrate.env taskies-api migrate
+```
+
+This invokes `/server migrate` and exits. Supply the same database and environment settings as the API with a user allowed to apply SQL. Only set `DB_READONLY_USER` and `DB_READONLY_PASSWORD` on this command if you also want to manage the readonly role.
+
+Set `AUTO_MIGRATE=false` in the API environment and grant the runtime user `SELECT` on `_sqlx_migrations` alongside its application permissions. This mode requires an exact match between successful migration records and the embedded versions and checksums. The same command applies rsauth's `auth` migrations first, and rsauth refuses to start against an `auth` schema that is out of date. Missing history, a mismatch or a database failure stops startup before the server listens.
+
+## Files
+
+Attachment files go to `ATTACHMENTS_DIR` by default: mount a volume there and back it up with the database. To keep them out of the container, set `ATTACHMENTS_STORAGE=s3` and the `S3_*` variables (AWS S3, MinIO, or another S3-compatible service; [env.md](./env.md#attachments)), and inject `S3_SECRET_ACCESS_KEY` from your secret store. The container is read-only, so without S3 add `-v taskies-data:/data` to the run command: the defaults (`data/attachments`, and `data/backups` when [backups](./env.md#backups) are on) resolve to `/data`, which UID `10001` can write.
+
+## Health Checks
+
+Probe the server from the host or proxy. The runtime image has no shell or HTTP client.
 
 | Probe | Path |
 | --- | --- |
 | Liveness | `GET /health` |
-| Readiness | `GET /health/ready` or `GET /api/health` (`503` while Postgres is unreachable) |
+| Readiness | `GET /health/ready` or `GET /api/health` returns `503` if PostgreSQL becomes unreachable after startup |
 
-Attachment files go to `ATTACHMENTS_DIR` by default: mount a volume there and back it up with the database. To keep them out of the container, set `ATTACHMENTS_STORAGE=s3` and the `S3_*` variables (AWS S3, MinIO, or another S3-compatible service; [env.md](./env.md#attachments)), and inject `S3_SECRET_ACCESS_KEY` from your secret store.
-
-The server closes a connection that has not sent its request headers within 10 seconds and holds at most 1,024 connections at once (more wait to be accepted). A request, including reading its body, that takes longer than 30 seconds, or 10 minutes for the signed-in routes under `/api/v1` (uploads, first syncs, restores), gets `408 REQUEST_TIMEOUT`. The proxy's own timeouts should not be shorter.
-
-The server stops accepting connections on `SIGTERM`, finishes in-flight requests, then closes the pool. It purges expired sessions every hour.
+On `SIGTERM` the server stops accepting connections, finishes in-flight requests and closes the pool. It purges expired sessions every hour.
 
 ## MCP
 
 The API serves no MCP tools ([mcp.md](./mcp.md)). For AI clients that need a URL, run the HTTP transport of `taskies-mcp` from the same image as its own container, here or on another machine (a Raspberry Pi in front of a larger API server works). It is a sync client of the API and its own OAuth server: it needs no database, no secrets, and no variables of the API, only the API's address and its own public address.
 
 ```bash
-docker run -d --name taskies-mcp -p 3100:3100 \
+docker run -d --name taskies-mcp --read-only -p 3100:3100 \
   -e TASKIES_MCP_SERVER=https://api.example.com \
   -e TASKIES_MCP_URL=https://mcp.example.com \
   -e TASKIES_MCP_LISTEN=0.0.0.0:3100 \
-  taskies-api taskies-mcp http
+  --entrypoint /taskies-mcp taskies-api http
 ```
 
 - Publish the whole host through the reverse proxy over HTTPS (`https://mcp.example.com`): `/mcp`, the sign-in routes `/authorize`, `/callback`, `/unlock`, `/token`, `/register`, and `/.well-known/oauth-*`. `TASKIES_MCP_URL` is that address; AI clients add `https://mcp.example.com/mcp`.
@@ -68,7 +89,8 @@ docker run -d --name taskies-mcp -p 3100:3100 \
 
 ```bash
 pnpm install --frozen-lockfile
+make wasm
 PUBLIC_API_URL=https://api.example.com pnpm --filter @taskies/web build
 ```
 
-Serve `apps/web/dist` from any static host or CDN with a fallback to `index.html` for client-side routes, and list the web origin (`https://tasks.example.com`) in the API's `CORS_ALLOWED_ORIGINS`.
+Serve `apps/web/dist` from a static host with a fallback to `index.html` for client-side routes. Add the web origin (`https://app.example.com`) to the API's `CORS_ALLOWED_ORIGINS`.

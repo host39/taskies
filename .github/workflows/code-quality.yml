@@ -290,7 +290,7 @@ jobs:
       - name: Run sync tests against the API
         run: make test-sync
 
-      - name: Verify the container and manual migration command
+      - name: Verify the static container and manual migration command
         if: needs.scope.outputs.image == 'true' && github.event_name != 'push'
         run: |
           docker build -f apps/api/Dockerfile -t taskies-api:ci .
