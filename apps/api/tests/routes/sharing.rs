@@ -101,6 +101,18 @@ async fn a_list_is_shared_from_invitation_to_leaving() {
 }
 
 #[tokio::test]
+async fn an_owner_cannot_try_out_many_accounts() {
+    let (app, [owner, ..]) = accounts().await;
+    for _ in 0..20 {
+        let missing = invite(&app, &owner, "nobody", "editor").await;
+        assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let refused = invite(&app, &owner, "mara", "editor").await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.body["code"], "INVITE_RATE_LIMITED");
+}
+
+#[tokio::test]
 async fn invitations_are_refused_with_a_reason() {
     let (app, [owner, member, stranger]) = accounts().await;
     let missing = invite(&app, &owner, "nobody", "editor").await;
