@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 script="$(cd "$(dirname "$0")" && pwd)/ci-scope.sh"
+if [[ $# == 0 ]]; then
+  bash "$0" sha1
+  bash "$0" sha256
+  exit
+fi
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 cd "$fixture"
-git init -q
+git init -q --object-format="$1"
 git config user.name 'Scope test'
 git config user.email 'scope@example.test'
 git config commit.gpgsign false
@@ -33,6 +38,10 @@ expect pull_request "$base" "$full"
 touch apps/api/server.rs
 commit
 expect pull_request "$base" 'true false false false'
+expect pull_request "${base:0:32}" "$full"
+if [[ "$1" == sha256 ]]; then
+  expect pull_request "${base:0:40}" "$full"
+fi
 git mv apps/api/server.rs apps/web/src/page.tsx
 commit
 expect push HEAD "$full"

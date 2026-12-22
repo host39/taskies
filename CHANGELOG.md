@@ -30,6 +30,10 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Changed
 
+- **Migrations at startup** ([ADR-002](./docs/adr/002-database-migrations-and-seed.md)): the API applies rsauth's `auth` migrations and then its own before it listens. Upgrade notes: set `AUTO_MIGRATE=false` to keep applying them yourself with `server migrate`; the database user of the API otherwise needs schema privileges.
+- **Static server image** ([deployment-container.md](./docs/deployment-container.md)): a `scratch` image with `/server` and `/taskies-mcp` as UID `10001`. Upgrade notes: run migrations with `taskies-api migrate` as before, run the MCP server with `--entrypoint /taskies-mcp taskies-api http`, and mount attachment and backup volumes at `/data`.
+- **Swagger UI in local development** ([openapi.md](./docs/openapi.md)): `/ui` shows the OpenAPI document from assets compiled into the server. Published builds still leave both out.
+- **Make targets**: `make desktop`, `make apk` and `make dev-desktop` replace `native`, `android` and `dev-native`.
 - **Dependencies**: Biome 2.6 (its Markdown formatter stays off), Rsbuild 2.3.10, the Anthropic SDK 1.21, `sha2` 0.11, `rusqlite` 0.44 and Mailpit 1.35. `jni` stays at 0.21, the version Tauri uses.
 - **Only the current formats, everywhere** ([#185](https://github.com/host39/taskies/issues/185)): the database schema is one baseline migration again, the native apps' SQLite store opens only its own schema version, saved Milestones links have one format, and saved view options always carry their layout and board. `GET /api/v1/sync/status` drops the `paired*` flags, which were always `true`.
 - **API hardening** ([#217](https://github.com/host39/taskies/issues/217)): `CORS_ALLOWED_ORIGINS` takes exact origins, `/doc` exists only in `local` and not in published builds, `GET /` no longer names the environment, the request log leaves out query strings, every response sends `Strict-Transport-Security`, a logged database config hides its password, and every client error body carries `code` (and `details` when there is context).

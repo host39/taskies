@@ -14,7 +14,7 @@ The template keeps the layout and tooling of our TypeScript starter (Hono API, R
 | --- | --- | --- |
 | HTTP framework | Hono | axum on Tokio |
 | Middleware | Hono middleware | axum `from_fn` middleware + `tower-http` CORS |
-| OpenAPI | `@hono/zod-openapi` + Swagger UI | `utoipa` + `utoipa-axum`; the document only, no Swagger UI page (it would load from a CDN) |
+| OpenAPI | `@hono/zod-openapi` + Swagger UI | `utoipa` + `utoipa-axum`; Swagger UI compiled in with `utoipa-swagger-ui` (`vendored`), served only in `local` |
 | Database | Drizzle + `pg` | sqlx (Postgres, runtime-checked queries, embedded migrations) |
 | Logging | `Logger` port + console / pino | `tracing` facade + `tracing-subscriber` (readable locally, JSON elsewhere) |
 | Errors | `DomainError` subclasses | `DomainError` enum (`thiserror`) mapped by `HttpError` |
@@ -27,7 +27,8 @@ The template keeps the layout and tooling of our TypeScript starter (Hono API, R
 Further choices:
 
 - **Runtime-checked queries** (`sqlx::query_as`) rather than compile-time macros, so builds and CI never need a live database or an offline query cache.
-- **Lazy connection pool**: the API starts while Postgres is down and reports it through `/health/ready`.
+- The server [prepares the PostgreSQL schema](./002-database-migrations-and-seed.md) before binding the HTTP port. If PostgreSQL later goes down, `/health/ready` reports the outage.
+- The [container](../deployment-container.md) runs a static server as a non-root user in `scratch`. A reverse proxy terminates TLS and forwards HTTP on a private network.
 - **Request context** (request id) uses a Tokio task-local, the counterpart of `AsyncLocalStorage`, so error bodies and log lines carry the id without threading it through handlers.
 - **Workspace lints** forbid `unsafe` and deny `println!`, `eprintln!`, and `dbg!` so all output goes through the logger.
 
@@ -36,7 +37,7 @@ Further choices:
 ### Positive
 
 - Same layering, commands, and AI rules as the TypeScript starter; projects can move between the two.
-- One static binary per entrypoint, small container images, and predictable latency.
+- One server binary handles both HTTP and manual migrations.
 
 ### Negative
 
@@ -53,7 +54,7 @@ Further choices:
 | --- | --- |
 | actix-web | Mature, but its own actor-based ecosystem; axum composes with `tower` middleware used across Tokio projects |
 | Diesel | See [ADR-002](./002-database-migrations-and-seed.md) |
-| `utoipa-swagger-ui` | Downloads Swagger UI during the build, which breaks offline and locked-down builds |
+| Swagger UI from a CDN | A third-party request from the docs page; `utoipa-swagger-ui` with `vendored` embeds the assets and downloads nothing during the build |
 | Compile-time checked sqlx macros | Need `DATABASE_URL` or a committed `.sqlx` cache for every build |
 
 ## References

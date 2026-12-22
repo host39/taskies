@@ -31,10 +31,10 @@ help:
 	@echo "  audit          Dependency advisories, licenses, and sources (needs cargo-deny and the network)"
 	@echo "  check          Format, lint, type-check, test, and check dependency boundaries"
 	@echo "  build          Release API binaries + production web bundle"
-	@echo "  native         Build the Linux desktop app (.deb, AppImage) into packages/native/target"
-	@echo "  android        Build the Android debug APK (needs the Android SDK and NDK, apps/apk/README.md)"
-	@echo "  native-check   rustfmt, clippy, and tests of the Tauri apps (needs WebKitGTK, apps/dap/README.md)"
-	@echo "  dev-native     Run the desktop app against the web dev server (:4000)"
+	@echo "  desktop        Build the Linux desktop app (.deb, AppImage) into packages/native/target"
+	@echo "  apk            Build the Android debug APK (needs the Android SDK and NDK, apps/apk/README.md)"
+	@echo "  native-check   rustfmt, clippy, and tests of the Tauri apps (needs WebKitGTK)"
+	@echo "  dev-desktop    Run the desktop app against the web dev server (:4000)"
 	@echo "  clean          Wipe build output, dependencies, and the database volume"
 
 install:

@@ -58,9 +58,9 @@ make dev-web        # web only on :4000
 | `bash scripts/with-env.sh apps/api/.env.local cargo test --workspace -- --ignored --skip write_fixture` | Tests that need Postgres |
 | `make build` | Release binaries + production web bundle |
 | `make clean` | Wipe build output, dependencies, and the database volume |
-| `make native` / `make android` | Build the desktop packages or the Android debug APK (`native.mk`) |
+| `make desktop` / `make apk` | Build the desktop packages or the Android debug APK (`native.mk`) |
 | `make native-check` | rustfmt, Clippy, and tests of the Tauri apps (needs WebKitGTK) |
-| `make dev-native` | Run the desktop app against the web dev server |
+| `make dev-desktop` | Run the desktop app against the web dev server |
 
 After `make update` or `make update-latest`, run `make check` to catch breaking changes.
 

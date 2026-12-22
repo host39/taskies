@@ -17,7 +17,7 @@ The Tauri 2 app for Android ([ADR 005](../../docs/adr/005-cross-platform-stack.m
 
 | Command | Does |
 | --- | --- |
-| `make android` | Builds a debug APK for 64-bit ARM phones into `gen/android/app/build/outputs/apk/` (needs the Android SDK, the NDK in `NDK_HOME`, and Java 21) |
+| `make apk` | Builds a debug APK for 64-bit ARM phones into `gen/android/app/build/outputs/apk/` (needs the Android SDK, the NDK in `NDK_HOME`, and Java 21) |
 | `pnpm --filter @taskies/apk tauri android dev` | Runs the app on a connected phone or emulator |
 
 CI builds the debug APK on every run that touches the apps (download it from the run's artifacts and install it by hand; Android asks to allow installs from that source). It is signed with a debug key: fine for trying the app, not for the Play Store.

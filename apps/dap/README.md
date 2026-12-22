@@ -27,9 +27,9 @@ Then, from the repository root:
 
 | Command | Does |
 | --- | --- |
-| `make dev-native` | Runs the web dev server (:4000) and the app around it, with hot reload |
+| `make dev-desktop` | Runs the web dev server (:4000) and the app around it, with hot reload |
 | `make native-check` | rustfmt, Clippy, and the tests of every Tauri app and `packages/native` |
-| `make native` | Builds the `.deb` and the AppImage into `packages/native/target/release/bundle/` |
+| `make desktop` | Builds the `.deb` and the AppImage into `packages/native/target/release/bundle/` |
 
 CI (`.github/workflows/native.yml`) checks the apps on pull requests that touch them, the web app, or the domain, and builds both packages on the default branch; download them from the workflow run's artifacts. The packages are not signed yet.
 
