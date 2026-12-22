@@ -107,11 +107,12 @@ Both read the `DB_*` variables above, plus:
 
 ## Authentication
 
-Sign-in is [rsauth](https://github.com/atb00ker/rsauth) with passwords, OpenID Connect (for example Authelia), and email codes and links, as `AUTH_METHODS` picks. Its routes are mounted at `/api/auth` (and `/api/admin` for administrators); every `/api/v1` route needs `Authorization: Bearer <token>`, the session token any of the methods returns. rsauth reads these variables (blank counts as unset):
+Sign-in is [rsauth](https://github.com/atb00ker/rsauth) with passwords, OpenID Connect (for example Authelia), email codes and links, passkeys, and forward auth behind a reverse proxy, as `AUTH_METHODS` picks. Its routes are mounted at `/api/auth` (and `/api/admin` for administrators); every `/api/v1` route needs `Authorization: Bearer <token>`, the session token any of the methods returns. rsauth reads these variables (blank counts as unset):
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email`, `passkey` (for example `password,oidc,email`). `passkey` needs `AUTH_MFA=true` and `AUTH_MFA_WEBAUTHN=true` ([Passkey Sign-In](#passkey-sign-in)). The web app shows the ones `GET /api/auth/setup` reports |
+| `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email`, `passkey`, `forward` (for example `password,oidc,email`). `passkey` needs `AUTH_MFA=true` and `AUTH_MFA_WEBAUTHN=true` ([Passkey Sign-In](#passkey-sign-in)), `forward` a reverse proxy ([Forward Auth](#forward-auth)). The web app shows the ones `GET /api/auth/setup` reports |
+| `AUTH_ENCRYPTION_KEY` | required | 32 random bytes as base64url (`openssl rand -base64 32 \| tr '+/' '-_'`), the key that seals display names in the database (rsauth ADR-020). Without it the API does not start; staging and production refuse the sample's value. The same on every instance, from the secret store. Keep a copy apart from the database for as long as any database backup made under it: a restored backup needs the same key |
 | `AUTH_OPAQUE_SETUP` | required while `password` is in `AUTH_METHODS` | The OPAQUE server setup of password sign-in (`opaque-v1:` and 128 bytes as base64url; see [Passwords](#passwords)). Without it the API does not start. A long-lived secret: the same on every instance, from the secret store, and backed up |
 | `AUTH_OPAQUE_SETUP_PREVIOUS` | unset | The setup `AUTH_OPAQUE_SETUP` replaced, while a rotation moves records off it ([Rotate the Setup](#rotate-the-setup)). The API does not start when it is unreadable, equals the current setup, or is set without `password` in `AUTH_METHODS`; staging and production refuse the sample's value. A secret like the current setup |
 | `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment token from an administrator (an invited or reset account) stays valid, 1 to 720 hours |
@@ -158,7 +159,7 @@ A rekey gives the password a new export key, so the app wraps the vault's passwo
 
 ### Two-Factor Authentication
 
-Off by default. Set `AUTH_MFA=true` and `AUTH_MFA_KEY` (32 random bytes as base64url, `openssl rand -base64 32 | tr '+/' '-_'`, from the secret store) to ask for a second step after password and email sign-in: an authenticator app code or a recovery code. Add `AUTH_MFA_WEBAUTHN=true` with `AUTH_WEBAUTHN_RP_ID` (the web app's host name) and `AUTH_WEBAUTHN_ORIGINS` for security keys and passkeys. The other `AUTH_MFA_*` settings (required roles, lockout) are in the [rsauth integration guide](https://github.com/atb00ker/rsauth/blob/main/docs/integration.md#two-factor-authentication). The web app shows the second step; `taskies-mcp` cannot, so accounts with two-factor sign-in use `--token` there.
+Off by default. Set `AUTH_MFA=true` and `AUTH_MFA_KEY` (32 random bytes as base64url, `openssl rand -base64 32 | tr '+/' '-_'`, from the secret store) to ask for a second step after password and email sign-in: an authenticator app code or a recovery code. Add `AUTH_MFA_WEBAUTHN=true` with `AUTH_WEBAUTHN_RP_ID` (the web app's host name) and `AUTH_WEBAUTHN_ORIGINS` for security keys and passkeys. The other `AUTH_MFA_*` settings (required roles, lockout) are in the [rsauth integration guide](https://github.com/atb00ker/rsauth/blob/main/docs/integration.md#two-factor-authentication). The web app shows the second step; `taskies-mcp` cannot, so accounts with two-factor sign-in use `--token` there (or sign in at the OpenID Connect provider over [HTTP](./mcp.md#openid-connect)).
 
 ### Passkey Sign-In
 
@@ -178,7 +179,7 @@ Add `oidc` to `AUTH_METHODS`. The web app runs the authorization code flow with 
 | `AUTH_OIDC_KEYS_URL` | empty | Only for providers whose keys live on another origin than the issuer |
 | `AUTH_OIDC_NEW_ACCOUNTS` | `pending` | `pending`: a first sign-in creates an account that waits for approval; `active`: usable at once |
 
-The API fetches the provider's discovery document and keys over HTTPS (it honours `HTTPS_PROXY`). Register a **public** client (no secret) with three kinds of redirect URI: the web app's `/auth/callback`, the desktop apps' loopback `http://127.0.0.1/callback` (any port), and the API's `/api/oidc/app` for Android and iOS. For example in Authelia's configuration (check the keys against your Authelia version):
+The API fetches the provider's discovery document and keys over HTTPS (it honours `HTTPS_PROXY`). Register a **public** client (no secret) with a redirect URI for each app in use: the web app's `/auth/callback`, the desktop apps' loopback `http://127.0.0.1/callback` (any port), the API's `/api/oidc/app` for Android and iOS, and the [HTTP MCP server](./mcp.md#openid-connect)'s `/callback`. For example in Authelia's configuration (check the keys against your Authelia version):
 
 ```yaml
 identity_providers:
@@ -202,6 +203,8 @@ identity_providers:
           - 'http://127.0.0.1/callback'
           # Android and iOS: the API's page that opens the app (`app.taskies:/oidc`).
           - 'https://api.tasks.example.com/api/oidc/app'
+          # AI clients: the sign-in page of `taskies-mcp http` (docs/mcp.md).
+          - 'https://mcp.tasks.example.com/callback'
         scopes: ['openid', 'profile', 'email']
         response_types: ['code']
         grant_types: ['authorization_code']
@@ -219,6 +222,64 @@ Every release also carries `taskies-server-authelia-<version>-x86_64-linux-gnu.t
 - Set `AUTH_METHODS=oidc` and the `AUTH_OIDC_*` settings above; the bundled `env.sample` already says `oidc`. Any other method in `AUTH_METHODS` stops the API at startup (`rsauth.config.invalid AUTH_METHODS`), and so does `AUTH_MFA_WEBAUTHN=true`. `AUTH_OPAQUE_SETUP` and the `AUTH_EMAIL_*` settings are not read.
 - The first administrator signs in with Authelia on the first run and gives the setup token (`AUTH_SETUP_TOKEN`, or the one logged as `rsauth.setup.token-issued`), as with the regular build.
 - Build it yourself with `cargo build --release -p taskies-api --no-default-features --features oidc,smtp --bin server`. `scripts/check-authelia.sh` lints that build without warnings and fails when its dependency graph holds a crate of another method (OPAQUE, WebAuthn, Microsoft); CI and the release job run it.
+
+### Forward Auth
+
+For the web app only, when a single sign-on portal such as Authelia already guards it at the reverse proxy (rsauth ADR-021). The proxy asks the portal who is signed in and passes the answer in `Remote-User`; the client trades that once for a Taskies session at `POST /api/auth/forward/session` (no body) and then sends the session token like after any other sign-in. The desktop and phone apps and AI clients do not pass a portal: they keep another method, best [OpenID Connect](#openid-connect) at the same Authelia. An account made through forward auth and one made through OpenID Connect are two accounts.
+
+The API side is ready; the web app has no button for it yet, so for now it is of use to clients that call the route themselves.
+
+Add `forward` to `AUTH_METHODS` (for example `oidc,forward`).
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AUTH_FORWARD_PROVIDER` | required | The name accounts are linked under, for example `authelia` (lowercase letters, digits, `.`, `_`, `-`); changing it later gives everyone new accounts |
+| `AUTH_FORWARD_PROXIES` | required | The address or range of the reverse proxy as the API sees it, 1 to 16 entries, never `/0`. Only a connection from one of them may name a user. Separate from `AUTH_TRUSTED_PROXIES` |
+| `AUTH_FORWARD_USER_HEADER` | `Remote-User` | The header with the signed-in user, which accounts are linked by |
+| `AUTH_FORWARD_NAME_HEADER` | `Remote-Name` | The header with the display name, which a new account starts with |
+| `AUTH_FORWARD_NEW_ACCOUNTS` | `pending` | `pending`: a first sign-in creates an account that waits for approval; `active`: usable at once |
+
+The API can check only which machine a connection comes from, so the deployment must hold the rest:
+
+- **Only the proxy reaches the API**: no published port, a private network or a firewall. Anyone who reaches it from an address in `AUTH_FORWARD_PROXIES` can sign in as anyone.
+- **The proxy removes `Remote-User` and `Remote-Name` from every request** and sets them only from the portal's answer.
+- **The web app and the API share a host**, so the browser's portal cookie goes along with the exchange. Guard the web app and `/api/auth/forward/*`; leave the other `/api` paths to the API's own session check, or the apps, sync and AI clients meet the portal's login page.
+
+With Caddy (Authelia's [proxy guides](https://www.authelia.com/integration/proxies/introduction/) have the portal's side). The `route` block matters: it runs the lines in this order, while Caddy's default order would remove the headers after the portal set them.
+
+```caddyfile
+tasks.example.com {
+  route {
+    # Never pass identity headers that a client wrote.
+    request_header -Remote-User
+    request_header -Remote-Name
+
+    @web not path /api/* /health /health/*
+    forward_auth @web authelia:9091 {
+      uri /api/authz/forward-auth
+    }
+    @exchange path /api/auth/forward/*
+    forward_auth @exchange authelia:9091 {
+      uri /api/authz/forward-auth
+      copy_headers Remote-User Remote-Name
+    }
+
+    @api path /api/* /health /health/*
+    reverse_proxy @api api:3000
+    root * /srv/web
+    try_files {path} /index.html
+    file_server
+  }
+}
+```
+
+```sh
+AUTH_METHODS=oidc,forward
+AUTH_FORWARD_PROVIDER=authelia
+AUTH_FORWARD_PROXIES=172.18.0.2   # Caddy's address on the API's network
+```
+
+The first administrator signs in through the proxy and sends the setup token to `POST /api/auth/forward/setup` (`{ "setupToken": "..." }`). Groups are not read: roles stay in Taskies. Signing out of the portal does not end Taskies sessions; disable the account in Taskies too. On Lambda the API sees no connection address, so every exchange answers `401`.
 
 ### Email
 

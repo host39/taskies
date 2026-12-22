@@ -68,7 +68,7 @@ pub async fn login(store: &Store, name: &str, options: Login) -> BridgeResult<()
             }
             other => other?,
         };
-        signed.token
+        signed.session.token
     };
     // What this device knew of the account's vault survives a new sign-in to the same server.
     let previous = store

@@ -242,7 +242,7 @@ impl BackupRepository for SqlxBackupRepository {
 #[cfg(test)]
 mod tests {
     use rsauth::opaque::{Registration, generate_setup};
-    use rsauth::{AuthConfig, ClientInfo, RsAuth};
+    use rsauth::{AuthConfig, ClientInfo, EncryptionConfig, RsAuth};
     use sqlx::PgPool;
     use taskies_core::Schedule;
 
@@ -256,6 +256,10 @@ mod tests {
         let config = AuthConfig::builder()
             .setup_token("a-long-enough-setup-token")
             .opaque_setup(generate_setup())
+            .encryption(
+                EncryptionConfig::new("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
+                    .expect("valid key"),
+            )
             .registration(rsauth::Signups::Open)
             .build()
             .expect("valid config");

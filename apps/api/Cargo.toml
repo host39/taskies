@@ -18,9 +18,11 @@ docs = []
 # `--no-default-features --features oidc,smtp` is the Authelia-only build (docs/env.md,
 # "Authelia-Only Build"): the other methods' code, routes, and crates are not in it, and
 # `AUTH_METHODS` can name only `oidc`.
-methods = ["email", "oidc", "passkey", "password", "smtp", "webauthn"]
+methods = ["email", "forward", "oidc", "passkey", "password", "smtp", "webauthn"]
 # Sign-in methods, one each (rsauth's features of the same names).
 email = ["rsauth/email"]
+# Forward auth behind a trusted reverse proxy, web app only (rsauth ADR-021).
+forward = ["rsauth/forward"]
 oidc = ["rsauth/oidc"]
 passkey = ["rsauth/passkey", "webauthn"]
 password = ["rsauth/password"]
@@ -82,6 +84,7 @@ age = { workspace = true }
 rsauth = { workspace = true, features = [
   "axum",
   "email",
+  "forward",
   "oidc",
   "passkey",
   "password",

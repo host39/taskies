@@ -19,6 +19,9 @@ input[type=text],input[type=password]{box-sizing:border-box;width:100%;padding:.
 .error{padding:.75rem;border:1px solid #c0392b;border-radius:.5rem}\
 button{margin-top:1.5rem;width:100%;padding:.75rem;font-size:1rem;font-weight:600}";
 
+/// Who can read the data, on every page that connects a client.
+const NOTE: &str = r#"<p class="note">Whoever runs this MCP server can read the tasks of everyone who signs in here, encrypted or not, while they are connected. Only sign in to a server you trust.</p>"#;
+
 /// The Content Security Policy of every page: the inline style by its hash, nothing else.
 pub static POLICY: LazyLock<String> = LazyLock::new(|| {
     let hash = encode(&Sha256::digest(STYLE.as_bytes()))
@@ -43,6 +46,10 @@ pub struct Request<'a> {
     pub host: &'a str,
     /// The Taskies server the account lives on.
     pub server: &'a str,
+    /// The server accepts passwords.
+    pub password: bool,
+    /// The name of the server's OpenID Connect provider, when it has one.
+    pub provider: Option<&'a str>,
 }
 
 /// The sign-in form, with an error from the last try and the username typed then.
@@ -67,30 +74,81 @@ pub fn authorize(request: &Request<'_>, error: Option<&str>, username: &str) -> 
         })
     })
     .collect::<String>();
-    let error = error
-        .map(|message| format!(r#"<p class="error" role="alert">{}</p>"#, escape(message)))
-        .unwrap_or_default();
-    let body = format!(
-        r#"<h1>Connect to Taskies</h1>
-<p><strong>{name}</strong> ({host}) asks to use your Taskies account at {server}. After you sign in, it can read and change your tasks (or only read them, with Read only below) until you sign its session out in Taskies, Settings, Accounts.</p>
-{error}<form method="post" action="/authorize">{hidden}
+    let error = alert(error);
+    let password = if request.password {
+        format!(
+            r#"
 <label for="username">Username</label>
-<input type="text" id="username" name="username" autocomplete="username" required value="{username}">
+<input type="text" id="username" name="username" autocomplete="username" required value="{}">
 <label for="password">Password</label>
 <input type="password" id="password" name="password" autocomplete="current-password" required>
 <label for="secret">Encryption passphrase or recovery key</label>
 <input type="password" id="secret" name="secret" autocomplete="off">
-<p class="hint">Only for an account with end-to-end encryption that the sign-in password does not unlock.</p>
+<p class="hint">Only for an account with end-to-end encryption that the sign-in password does not unlock.</p>"#,
+            escape(username)
+        )
+    } else {
+        String::new()
+    };
+    // The password's button comes first, so the Enter key in its fields presses it.
+    let submit = if request.password {
+        r#"<button type="submit">Sign in and allow</button>"#
+    } else {
+        ""
+    };
+    let provider = request
+        .provider
+        .map(|name| {
+            format!(
+                r#"<button type="submit" name="method" value="provider" formnovalidate>Sign in with {} and allow</button>"#,
+                escape(name)
+            )
+        })
+        .unwrap_or_default();
+    let fields = if request.password || request.provider.is_some() {
+        format!(
+            r#"<form method="post" action="/authorize">{hidden}{password}
 <label class="check"><input type="checkbox" name="read_only" value="on"> Read only: it can look at tasks but not change them</label>
-<button type="submit">Sign in and allow</button>
-</form>
-<p class="note">Whoever runs this MCP server can read the tasks of everyone who signs in here, encrypted or not, while they are connected. Only sign in to a server you trust.</p>"#,
+{submit}{provider}
+</form>"#
+        )
+    } else {
+        r#"<p class="error" role="alert">This page offers none of the sign-in methods of this Taskies server. Use taskies-mcp on your own device with a session token instead.</p>"#.to_owned()
+    };
+    let body = format!(
+        r#"<h1>Connect to Taskies</h1>
+<p><strong>{name}</strong> ({host}) asks to use your Taskies account at {server}. After you sign in, it can read and change your tasks (or only read them, with Read only below) until you sign its session out in Taskies, Settings, Accounts.</p>
+{error}{fields}
+{NOTE}"#,
         name = escape(request.client_name),
         host = escape(request.host),
         server = escape(request.server),
-        username = escape(username),
     );
     page("Taskies | Connect", &body)
+}
+
+/// Asks for the passphrase of an encrypted account after a sign-in at the provider.
+pub fn unlock(client: &str, server: &str, error: Option<&str>) -> String {
+    let body = format!(
+        r#"<h1>Unlock your tasks</h1>
+<p>Your account at {server} is end-to-end encrypted. Enter its encryption passphrase or a recovery key to connect <strong>{client}</strong>.</p>
+{error}<form method="post" action="/unlock">
+<label for="secret">Encryption passphrase or recovery key</label>
+<input type="password" id="secret" name="secret" autocomplete="off" required autofocus>
+<button type="submit">Unlock and allow</button>
+</form>
+{NOTE}"#,
+        client = escape(client),
+        server = escape(server),
+        error = alert(error),
+    );
+    page("Taskies | Unlock", &body)
+}
+
+fn alert(error: Option<&str>) -> String {
+    error
+        .map(|message| format!(r#"<p class="error" role="alert">{}</p>"#, escape(message)))
+        .unwrap_or_default()
 }
 
 /// A page for a request that cannot go back to the client (an unknown client, a redirect URI
@@ -149,11 +207,14 @@ mod tests {
             scope: None,
             host: "a.example",
             server: "https://tasks.example.com",
+            password: true,
+            provider: Some("<b>SSO</b>"),
         };
         let html = authorize(&request, Some("<i>bad</i>"), "\"name");
         assert!(!html.contains("<script>"));
         assert!(!html.contains("\"><b>"));
         assert!(!html.contains("<i>bad"));
+        assert!(!html.contains("<b>SSO"));
         assert!(html.contains("&lt;script&gt;"));
         assert!(html.contains("value=\"&quot;name\""));
     }

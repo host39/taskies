@@ -9,16 +9,43 @@ use rsauth::opaque::{ClientError, Login, Registration};
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use crate::client::Server;
+use crate::client::{Answer, Server};
 use crate::error::{BridgeError, BridgeResult};
 
 /// The user agent of `taskies-mcp login`, as the account's session list shows it.
 pub const AGENT: &str = concat!("taskies-mcp/", env!("CARGO_PKG_VERSION"));
 
-/// A finished sign-in.
-pub struct SignedIn {
+/// The session a sign-in opened.
+pub struct Session {
     /// The rsauth session token.
     pub token: Zeroizing<String>,
+    /// The account's id.
+    pub account: String,
+    /// The account waits for an administrator's approval, so it cannot sync yet.
+    pub pending: bool,
+}
+
+impl Session {
+    /// Reads rsauth's sign-in answer.
+    pub fn read(answer: &Answer) -> BridgeResult<Self> {
+        let data = &answer.body["data"];
+        let (Some(token), Some(account)) = (data["token"].as_str(), data["user"]["id"].as_str())
+        else {
+            return Err(BridgeError::Internal(
+                "the sign-in answer has no session".into(),
+            ));
+        };
+        Ok(Self {
+            token: Zeroizing::new(token.to_owned()),
+            account: account.to_owned(),
+            pending: data["user"]["pending"].as_bool().unwrap_or_default(),
+        })
+    }
+}
+
+/// A finished password sign-in.
+pub struct SignedIn {
+    pub session: Session,
     /// OPAQUE's export key (64 bytes): the key of the vault's password slot (rsauth ADR-016).
     /// Never sent, logged or stored.
     pub export_key: Zeroizing<Vec<u8>>,
@@ -80,12 +107,8 @@ pub async fn password(
             other => other,
         });
     }
-    let token = answer.body["data"]["token"]
-        .as_str()
-        .map(|token| Zeroizing::new(token.to_owned()))
-        .ok_or_else(|| BridgeError::Internal("the sign-in answer has no token".into()))?;
     Ok(SignedIn {
-        token,
+        session: Session::read(&answer)?,
         export_key: finished.export_key,
         rekey: answer.body["data"]["rekey"].as_str().map(str::to_owned),
     })
@@ -103,7 +126,7 @@ pub async fn moving(
 ) -> BridgeResult<SignedIn> {
     let signed = crate::signin::password(server, username, password, agent).await?;
     if let Some(grant) = &signed.rekey
-        && let Err(error) = rekey(server, &signed.token, grant, password).await
+        && let Err(error) = rekey(server, &signed.session.token, grant, password).await
     {
         tracing::warn!(error = %error, "mcp.opaque.rekey-failed");
     }

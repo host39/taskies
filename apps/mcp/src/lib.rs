@@ -8,14 +8,15 @@
 //!   records in memory, and seals every write before it leaves, so the server keeps seeing
 //!   ciphertext only.
 //! - **HTTP** (`http`), hosted on any machine for many people at once. It is its own OAuth
-//!   authorization server: its sign-in page signs in to the API over OPAQUE and unlocks the
-//!   vault, and the data keys stay in memory.
+//!   authorization server: its sign-in page signs in to the API over OPAQUE or at the API's
+//!   OpenID Connect provider and unlocks the vault, and the data keys stay in memory.
 
 pub mod client;
 pub mod commands;
 pub mod error;
 pub mod http;
 pub mod oauth;
+pub mod oidc;
 pub mod pages;
 pub mod profile;
 pub mod records;

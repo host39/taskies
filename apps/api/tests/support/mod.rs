@@ -12,8 +12,8 @@ use rsauth::base64url::encode;
 use rsauth::opaque::{Registration, Server, generate_setup};
 use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes};
 use rsauth::{
-    AuthConfig, AuthMethod, Email, EmailConfig, MfaConfig, OidcConfig, RsAuth, SignupConfig,
-    Signups, WebAuthnConfig,
+    AuthConfig, AuthMethod, Email, EmailConfig, ForwardConfig, MfaConfig, NewAccounts, OidcConfig,
+    RsAuth, SignupConfig, Signups, WebAuthnConfig,
 };
 use serde_json::{Value, json};
 use taskies_core::Ports;
@@ -98,6 +98,12 @@ pub async fn auth() -> RsAuth {
 /// app's pages (`/auth/email`, `/auth/recover`, `/auth/signup`). The fakes keep the mail and
 /// accept the ID tokens a test registers.
 pub async fn signin_app() -> (Router, Fakes) {
+    signin_app_at(FAKE_ISSUER, NewAccounts::Pending).await
+}
+
+/// [`signin_app`] whose OpenID Connect provider is at `issuer`, with `new_accounts` for first
+/// sign-ins there.
+pub async fn signin_app_at(issuer: &str, new_accounts: NewAccounts) -> (Router, Fakes) {
     let fakes = Fakes::new();
     let settings = AuthConfig::builder()
         .methods(vec![
@@ -116,8 +122,9 @@ pub async fn signin_app() -> (Router, Fakes) {
         )
         .vault(true)
         .oidc(
-            OidcConfig::builder(FAKE_ISSUER, "taskies")
+            OidcConfig::builder(issuer, "taskies")
                 .name("Authelia")
+                .new_accounts(new_accounts)
                 .build()
                 .expect("valid oidc config"),
         )
@@ -141,6 +148,35 @@ pub async fn signin_app() -> (Router, Fakes) {
         .await
         .expect("built");
     (app_on(config(), auth), fakes)
+}
+
+/// The app with passwords, and forward auth (rsauth ADR-021) from the reverse proxy at `proxy`.
+/// `forward` off leaves its routes unmounted.
+pub async fn forward_app(proxy: &str, forward: bool) -> Router {
+    let mut methods = vec![AuthMethod::Password];
+    if forward {
+        methods.push(AuthMethod::Forward);
+    }
+    let settings = AuthConfig::builder()
+        .methods(methods)
+        .setup_token(SETUP)
+        .opaque_setup(Fakes::SETUP)
+        .vault(true)
+        .trusted_proxies(vec!["10.0.0.9".parse().expect("valid address")])
+        .forward(
+            ForwardConfig::builder("authelia", vec![proxy.parse().expect("valid address")])
+                .build()
+                .expect("valid forward config"),
+        )
+        .build()
+        .expect("valid auth config");
+    let auth = RsAuth::builder()
+        .ports(Fakes::new().ports())
+        .config(settings)
+        .build()
+        .await
+        .expect("built");
+    app_on(config(), auth)
 }
 
 /// The app with passwords and passkey sign-in (rsauth ADR-015), which needs two-factor

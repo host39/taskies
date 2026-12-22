@@ -8,6 +8,9 @@ pub mod assistant;
 pub mod attachments;
 pub mod backups;
 pub mod docs;
+#[cfg(test)]
+#[path = "../../tests/routes/forward.rs"]
+mod forward;
 pub mod health;
 #[cfg(test)]
 #[path = "../../tests/routes/mcp.rs"]

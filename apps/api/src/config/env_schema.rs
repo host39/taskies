@@ -129,11 +129,14 @@ const MIB: u64 = 1024 * 1024;
 /// The `AUTH_OPAQUE_SETUP` committed in `.env.sample`, which staging and production refuse.
 const SAMPLE_OPAQUE_SETUP: &str = "opaque-v1:WSw6lCyyEEoHyikgt6hWSW033-5axKpy4QWJ1qzT1a5bCf5kzdEXv0u7a6vjDeCTLe49zMWiX5eRwSX0gw7ttvORLrbRslVGBMpL4pa36zFGaCeT5N3KEMiE0BZQCtMB_kVfN2y4Cv2Y__Bh7NAEhfM30T20zxf4f4xF8OODS1w";
 
-/// Whether `value` is the sample setup: it names its suite (`opaque-v1:`, rsauth ADR-018), and rsauth
-/// also accepts padded base64url, so trailing `=` and surrounding whitespace do not make it
-/// another setup.
+/// The `AUTH_ENCRYPTION_KEY` committed in `.env.sample`, refused in the same places.
+const SAMPLE_ENCRYPTION_KEY: &str = "toVH6mF5tLh_wEFpIkuN6xDUtFLanWvwqoTCtDy-Jv4";
+
+/// Whether `value` is one of the sample's secrets. rsauth also accepts padded base64url, so
+/// trailing `=` and surrounding whitespace do not make it another value.
 fn is_sample(value: &str) -> bool {
-    value.trim().trim_end_matches('=') == SAMPLE_OPAQUE_SETUP
+    let value = value.trim().trim_end_matches('=');
+    value == SAMPLE_OPAQUE_SETUP || value == SAMPLE_ENCRYPTION_KEY
 }
 
 impl AppConfig {
@@ -170,10 +173,14 @@ impl AppConfig {
         if cors_allowed_origins.len() != cors_entries.len() {
             parser.reject("CORS_ALLOWED_ORIGINS");
         }
-        // The sample's OPAQUE server setup is public: refuse it outside local development, also as
-        // the setup a rotation keeps answering (rsauth ADR-017).
+        // The sample's secrets are public: refuse them outside local development, the OPAQUE setup
+        // also as the one a rotation keeps answering (rsauth ADR-017).
         if matches!(environment, Environment::Staging | Environment::Production) {
-            for name in ["AUTH_OPAQUE_SETUP", "AUTH_OPAQUE_SETUP_PREVIOUS"] {
+            for name in [
+                "AUTH_ENCRYPTION_KEY",
+                "AUTH_OPAQUE_SETUP",
+                "AUTH_OPAQUE_SETUP_PREVIOUS",
+            ] {
                 if parser.optional(name).is_some_and(|value| is_sample(&value)) {
                     parser.reject(name);
                 }

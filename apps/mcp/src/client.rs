@@ -1,7 +1,8 @@
 //! The Taskies server, over HTTPS with hyper and rustls (aws-lc-rs with the hybrid post-quantum
 //! key exchange X25519MLKEM768 first, Mozilla's root certificates).
 //!
-//! It talks only to the server the person signed in to. Plain HTTP is allowed for `localhost`
+//! It talks only to the server the person signed in to, and on the HTTP transport's sign-in page
+//! to the OpenID Connect provider that server names. Plain HTTP is allowed for `localhost`
 //! and loopback addresses only, so a token never crosses a network in the clear, unless the
 //! operator of the HTTP transport allows it for a private network (`Server::internal`). Errors never
 //! carry the token.
@@ -30,6 +31,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// The largest answer read: a sync page of 1,000 records of at most 256 KiB each.
 const LIMIT: usize = 300 * 1024 * 1024;
+/// The largest answer read from a sign-in provider.
+const PROVIDER_LIMIT: usize = 1024 * 1024;
+/// Longest wait for a sign-in provider's answer.
+const PROVIDER_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// An answer: the status and the JSON body (`Null` when empty or not JSON).
 #[derive(Debug)]
@@ -158,6 +163,34 @@ impl Server {
         let request = request
             .body(Full::new(bytes))
             .map_err(|error| BridgeError::Internal(error.to_string()))?;
+        self.exchange(request, LIMIT, TIMEOUT).await
+    }
+
+    /// Asks the API's sign-in provider at `url`: a `GET`, or a `POST` of the encoded `form`.
+    /// Redirects are not followed, and nothing of the person's session goes along.
+    pub async fn fetch(&self, url: &Url, form: Option<String>) -> BridgeResult<Answer> {
+        let request = Request::builder()
+            .uri(url.as_str())
+            .header(USER_AGENT, AGENT)
+            .header("accept", "application/json");
+        let request = match form {
+            Some(form) => request
+                .method(Method::POST)
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Full::new(Bytes::from(form))),
+            None => request.body(Full::default()),
+        }
+        .map_err(|error| BridgeError::Internal(error.to_string()))?;
+        self.exchange(request, PROVIDER_LIMIT, PROVIDER_TIMEOUT)
+            .await
+    }
+
+    async fn exchange(
+        &self,
+        request: Request<Full<Bytes>>,
+        limit: usize,
+        timeout: Duration,
+    ) -> BridgeResult<Answer> {
         let exchange = async {
             let response = self
                 .client
@@ -165,7 +198,7 @@ impl Server {
                 .await
                 .map_err(|error| BridgeError::Network(error.to_string()))?;
             let status = response.status().as_u16();
-            let bytes = Limited::new(response.into_body(), LIMIT)
+            let bytes = Limited::new(response.into_body(), limit)
                 .collect()
                 .await
                 .map_err(|error| BridgeError::Network(error.to_string()))?
@@ -173,7 +206,7 @@ impl Server {
             let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             Ok(Answer { status, body })
         };
-        tokio::time::timeout(TIMEOUT, exchange)
+        tokio::time::timeout(timeout, exchange)
             .await
             .map_err(|_| BridgeError::Network("the server did not answer in time".into()))?
     }
