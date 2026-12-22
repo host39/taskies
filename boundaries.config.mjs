@@ -23,7 +23,6 @@ export default {
         "taskies-storage",
         "axum",
         "hyper",
-        "lambda_http",
         "sqlx",
         "tower",
         "tower-http",
