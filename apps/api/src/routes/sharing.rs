@@ -4,14 +4,14 @@
 use std::collections::HashMap;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use rsauth::UserId;
 use taskies_contracts::{
     ErrorResponse, InviteMemberRequest, ListInvitation, ListMember, ListResponse, MemberRoleRequest,
 };
 use taskies_core::{DomainError, NewMember, Role};
-use taskies_middleware::{Caller, HttpError, JsonBody};
+use taskies_middleware::{Caller, HttpError, JsonBody, PathParams};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
@@ -47,7 +47,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 async fn members(
     State(state): State<AppState>,
     caller: Caller,
-    Path(list): Path<String>,
+    PathParams(list): PathParams<String>,
 ) -> Result<Json<ListResponse<ListMember>>, HttpError> {
     let members = state.sharing.members(caller.user_id, &list).await?;
     let mut names = names(&state, members.iter().map(|member| member.user)).await?;
@@ -89,7 +89,7 @@ async fn members(
 async fn invite(
     State(state): State<AppState>,
     caller: Caller,
-    Path(list): Path<String>,
+    PathParams(list): PathParams<String>,
     JsonBody(body): JsonBody<InviteMemberRequest>,
 ) -> Result<StatusCode, HttpError> {
     let role = role(&body.role)?;
@@ -141,7 +141,7 @@ async fn invite(
 async fn set_role(
     State(state): State<AppState>,
     caller: Caller,
-    Path((list, account)): Path<(String, Uuid)>,
+    PathParams((list, account)): PathParams<(String, Uuid)>,
     JsonBody(body): JsonBody<MemberRoleRequest>,
 ) -> Result<StatusCode, HttpError> {
     let role = role(&body.role)?;
@@ -175,7 +175,7 @@ async fn set_role(
 async fn remove(
     State(state): State<AppState>,
     caller: Caller,
-    Path((list, account)): Path<(String, Uuid)>,
+    PathParams((list, account)): PathParams<(String, Uuid)>,
 ) -> Result<StatusCode, HttpError> {
     state.sharing.remove(caller.user_id, &list, account).await?;
     tracing::info!(user_id = %caller.user_id, member_id = %account, "api.sharing.removed");
@@ -233,7 +233,7 @@ async fn invitations(
 async fn accept(
     State(state): State<AppState>,
     caller: Caller,
-    Path(id): Path<Uuid>,
+    PathParams(id): PathParams<Uuid>,
 ) -> Result<StatusCode, HttpError> {
     state.sharing.accept(caller.user_id, id).await?;
     tracing::info!(user_id = %caller.user_id, invitation = %id, "api.sharing.accepted");
@@ -257,7 +257,7 @@ async fn accept(
 async fn decline(
     State(state): State<AppState>,
     caller: Caller,
-    Path(id): Path<Uuid>,
+    PathParams(id): PathParams<Uuid>,
 ) -> Result<StatusCode, HttpError> {
     state.sharing.decline(caller.user_id, id).await?;
     Ok(StatusCode::NO_CONTENT)

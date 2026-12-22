@@ -1,4 +1,5 @@
 import { checkSyncRecord } from "@taskies/wasm";
+import { newId } from "@web/ids";
 import { KINDS, syncKey } from "@web/store/types";
 import { basic, DavClient } from "@web/sync/dav";
 import { accountsFor } from "@web/sync/outbox";
@@ -195,11 +196,7 @@ async function open(client: Client): Promise<Stored> {
         "Restore the missing WebDAV sync file from your server backup before connecting."
       );
     }
-    await save(
-      client,
-      { format: FORMAT, dataset: crypto.randomUUID(), revision: 0, records: [] },
-      token
-    );
+    await save(client, { format: FORMAT, dataset: newId(), revision: 0, records: [] }, token);
     const created = await read(client);
     if (!created) throw failure("The WebDAV sync file could not be created.");
     return created;

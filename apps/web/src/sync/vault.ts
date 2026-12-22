@@ -3,7 +3,7 @@
 // the server never sees the key. Change and disable bodies hold the proof of key possession, so
 // nothing here logs a body.
 
-import { errorResponseSchema, REQUEST_ID_HEADER } from "@taskies/contracts";
+import { errorResponseSchema } from "@taskies/contracts";
 import type { NewVault, VaultChange, VaultDisable, VaultHeader } from "@taskies/wasm/crypto";
 import { baseUrl } from "@web/sync/auth";
 import { type Fetch, SyncError, type Vault, type VaultInput } from "@web/sync/types";
@@ -94,7 +94,6 @@ export class TaskiesVault implements Vault {
     if (!secret) throw new SyncError("Sign in to sync this account.", "signedOut");
     const headers: Record<string, string> = {
       authorization: `Bearer ${secret}`,
-      [REQUEST_ID_HEADER]: crypto.randomUUID(),
     };
     if (body !== undefined) headers["content-type"] = "application/json";
     try {

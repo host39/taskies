@@ -96,3 +96,31 @@ async fn allows_the_web_dev_origin_with_a_bearer_token() {
         .expect("ascii");
     assert!(allowed.contains("authorization"), "{allowed}");
 }
+
+#[tokio::test]
+async fn other_methods_return_the_error_envelope() {
+    for (uri, status, code) in [
+        (
+            "/health",
+            StatusCode::METHOD_NOT_ALLOWED,
+            "METHOD_NOT_ALLOWED",
+        ),
+        (
+            "/api/auth/me",
+            StatusCode::METHOD_NOT_ALLOWED,
+            "METHOD_NOT_ALLOWED",
+        ),
+        // Behind the guard, a caller without a token learns nothing about the methods.
+        ("/api/v1/sync", StatusCode::UNAUTHORIZED, "UNAUTHORIZED"),
+    ] {
+        let request = Request::builder()
+            .method("PUT")
+            .uri(uri)
+            .body(Body::empty())
+            .expect("request");
+        let response = send(app().await, request).await;
+        assert_eq!(response.status, status, "{uri}");
+        assert_eq!(response.body["code"], code, "{uri}");
+        assert!(response.body["requestId"].is_string(), "{uri}");
+    }
+}

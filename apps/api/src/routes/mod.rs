@@ -35,6 +35,7 @@ mod vault;
 
 use rsauth::RsAuth;
 use taskies_contracts::ErrorResponse;
+use taskies_middleware::method_not_allowed;
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 
@@ -72,12 +73,18 @@ pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
         .merge(occurrences::router())
         .merge(attachments::router())
         .merge(backups::router())
-        .merge(assistant::router())
+        .merge(assistant::router());
+    // The fallback goes in before the guard, so a wrong method needs a sign-in too.
+    let (v1, v1_docs) = v1.split_for_parts();
+    let v1 = v1
+        .method_not_allowed_fallback(method_not_allowed)
         .layer(auth.guard());
+    let mut api = auth.router().merge(OpenApiRouter::from(v1));
+    api.get_openapi_mut().merge(v1_docs);
     // utoipa fills `info.license` from the workspace `license` in Cargo.toml.
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .merge(health::router())
         .merge(oidc::router())
         .merge(assetlinks::router())
-        .nest("/api", auth.router().merge(v1))
+        .nest("/api", api)
 }

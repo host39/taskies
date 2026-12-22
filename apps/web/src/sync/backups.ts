@@ -13,7 +13,6 @@ import {
   backupPreviewSchema,
   detailsResponseSchema,
   errorResponseSchema,
-  REQUEST_ID_HEADER,
   type RestoreResult,
   restoreResultSchema,
 } from "@taskies/contracts";
@@ -38,7 +37,6 @@ async function request<T>(
       method: init.method ?? "GET",
       headers: {
         authorization: `Bearer ${token}`,
-        [REQUEST_ID_HEADER]: crypto.randomUUID(),
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
       },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),

@@ -12,7 +12,7 @@
 // `@rsauth/contracts` (rsauth `docs/integration.md`, section 10) the app reads; the package
 // itself is not a dependency yet, so these are kept to what is used.
 
-import { apiRoutes, errorResponseSchema, REQUEST_ID_HEADER } from "@taskies/contracts";
+import { apiRoutes, errorResponseSchema } from "@taskies/contracts";
 import { isOpaqueError, type OpaqueFinished } from "@taskies/wasm/crypto";
 import { log } from "@web/logging";
 import { type OpaqueFlow, opaqueFlow } from "@web/sync/opaque/flow";
@@ -243,7 +243,7 @@ async function call<T extends z.ZodType>(
     fetcher?: Fetch;
   } = {}
 ): Promise<z.output<T>> {
-  const headers: Record<string, string> = { [REQUEST_ID_HEADER]: crypto.randomUUID() };
+  const headers: Record<string, string> = {};
   if (options.body !== undefined) headers["content-type"] = "application/json";
   if (options.token) headers.authorization = `Bearer ${options.token}`;
   let response: Response;

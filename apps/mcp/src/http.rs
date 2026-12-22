@@ -14,6 +14,7 @@
 //! initialize-based protocol versions allow, so there is no GET stream: other methods get `405`.
 
 use std::collections::HashMap;
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -48,6 +49,10 @@ use crate::vault::{self, Unlock};
 
 /// The largest request body.
 const BODY_LIMIT: usize = 1024 * 1024;
+
+/// How long open requests have to finish once the server is asked to stop: below the 10 seconds
+/// `docker stop` waits before it kills the process.
+const SHUTDOWN: Duration = Duration::from_secs(8);
 
 /// The longest a sign-in waits for a free slot.
 const WAIT: Duration = Duration::from_secs(20);
@@ -180,10 +185,20 @@ pub async fn serve(options: Options) -> BridgeResult<()> {
         })?;
     let app = router(server, &options.url, options.origins)?;
     tracing::info!(listen = %options.listen, url = %options.url, "mcp.http.listening");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(stop())
-        .await
-        .map_err(|error| BridgeError::Internal(error.to_string()))
+    let server = axum::serve(listener, app).with_graceful_shutdown(stop());
+    let late = async {
+        stop().await;
+        tokio::time::sleep(SHUTDOWN).await;
+    };
+    tokio::select! {
+        served = server.into_future() => {
+            served.map_err(|error| BridgeError::Internal(error.to_string()))
+        }
+        () = late => {
+            tracing::warn!("mcp.http.shutdown.requests-dropped");
+            Ok(())
+        }
+    }
 }
 
 /// The routes, for `serve` and tests. `url` is the public address (see [`Options::url`]).

@@ -23,7 +23,7 @@ Dependencies point inward: adapters depend on the domain, never the reverse. See
 | `packages/core` (`taskies-core`) | Entities, services, repository traits (ports), `DomainError`, shared types | `axum`, `sqlx`, `utoipa`, `tower*`, `hyper`, database, contracts, middleware, logger, apps |
 | `packages/database` (`taskies-database`) | Postgres pool, env parsing, migrations, seed, sqlx repositories | apps, middleware, `axum`, `utoipa` |
 | `packages/contracts` (`taskies-contracts` + `@taskies/contracts`) | Request/response DTOs, OpenAPI schemas, TS bindings, Zod schemas | database, apps, `axum`, `sqlx` |
-| `packages/middleware` (`taskies-middleware`) | CORS, auth guard, error handler, request id, request logger, `JsonBody` | database, `sqlx` |
+| `packages/middleware` (`taskies-middleware`) | CORS, auth guard, error handler, request id, request logger, `JsonBody`, `PathParams` | database, `sqlx` |
 | `packages/logger` (`taskies-logger`) | tracing subscriber setup | database, `sqlx` |
 | `apps/api` (`taskies-api`) | Composition root, OpenAPI routes, entrypoints | (may use every crate above) |
 | `apps/web` (`@taskies/web`) | API clients, pages, components | anything but `@taskies/contracts` and `@taskies/wasm`; reaches the API over HTTP only |

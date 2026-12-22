@@ -79,8 +79,6 @@ export type { PairedTaskDelete } from "./generated/PairedTaskDelete";
 export type { PairedTaskLink } from "./generated/PairedTaskLink";
 export type { PairedTaskPlanning } from "./generated/PairedTaskPlanning";
 
-export const REQUEST_ID_HEADER = "X-Request-Id";
-
 export const rootResponseSchema = z.object({
   status: z.string(),
 }) satisfies z.ZodType<RootResponse>;

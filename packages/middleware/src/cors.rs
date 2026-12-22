@@ -53,8 +53,8 @@ fn is_localhost(origin: &str) -> bool {
 }
 
 /// A configured origin in the form browsers send: `scheme://host` or `scheme://host:port`, in
-/// lowercase, with no path, query, credentials, or wildcard. `None` for anything else, so a typo
-/// stops the server at startup instead of silently allowing nothing or too much.
+/// lowercase, with no path, query, credentials, wildcard, or default port. `None` for anything
+/// else, so a typo stops the server at startup instead of silently allowing nothing or too much.
 pub fn origin(entry: &str) -> Option<String> {
     let (scheme, authority) = entry.split_once("://")?;
     let (host, port) = match authority.rsplit_once(':') {
@@ -72,9 +72,22 @@ pub fn origin(entry: &str) -> Option<String> {
         .and_then(|rest| rest.strip_suffix(']'));
     let valid = named(scheme, "+-.")
         && address.map_or_else(|| named(host, "-."), |digits| named(digits, ":"))
-        && port.is_none_or(|digits| digits.parse::<u16>().is_ok())
+        && port.is_none_or(|digits| explicit_port(scheme, digits))
         && !entry.chars().any(|symbol| symbol.is_ascii_uppercase());
     valid.then(|| entry.to_owned())
+}
+
+/// Browsers leave the scheme's default port out, so an entry that names it would match nothing.
+fn explicit_port(scheme: &str, digits: &str) -> bool {
+    let default = match scheme {
+        "http" => "80",
+        "https" => "443",
+        _ => "",
+    };
+    digits != default
+        && digits
+            .parse::<u16>()
+            .is_ok_and(|port| port.to_string() == digits)
 }
 
 #[cfg(test)]
@@ -153,6 +166,10 @@ mod tests {
             "tauri://user@localhost",
             "https://APP.example.com",
             "https://app.example.com:port",
+            "https://app.example.com:443",
+            "http://app.example.com:80",
+            "https://app.example.com:+8443",
+            "https://app.example.com:08443",
             "https://",
             "*",
         ] {

@@ -4,6 +4,7 @@ import { describe } from "@web/components/Accounts/Field";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { message, useUi } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
+import { newId } from "@web/ids";
 import { type Setup, setupStatus, wipe } from "@web/sync/auth";
 import { CORS_HELP, calendarProjects, discover, startState } from "@web/sync/caldav";
 import { connect as connectEtesync, ETESYNC_HELP } from "@web/sync/etesync";
@@ -160,7 +161,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
       calendars.filter((calendar) => picked.has(calendar.href)),
       projects,
       Date.now(),
-      () => crypto.randomUUID()
+      newId
     );
     const state = startState(
       chosen.map(({ calendar, project }) => ({ calendar, projectId: project.id })),

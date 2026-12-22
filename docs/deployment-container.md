@@ -63,7 +63,7 @@ Probe the server from the host or proxy. The runtime image has no shell or HTTP 
 | Liveness | `GET /health` |
 | Readiness | `GET /health/ready` or `GET /api/health` returns `503` if PostgreSQL becomes unreachable after startup |
 
-On `SIGTERM` the server stops accepting connections, finishes in-flight requests and closes the pool. It purges expired sessions every hour.
+On `SIGTERM` the server stops accepting connections, gives in-flight requests 8 seconds to finish, drops the rest and closes the pool. `docker stop` kills a container after 10 seconds, so raise its `--time` together with `Limits::shutdown` in `apps/api/src/helpers/serve.rs`. It purges expired sessions every hour.
 
 ## MCP
 

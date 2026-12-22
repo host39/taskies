@@ -19,7 +19,7 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `HOST` | No | `127.0.0.1` | Bind address (`0.0.0.0` in containers) |
 | `PORT` | No | `3000` | HTTP port |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, or `error` |
-| `CORS_ALLOWED_ORIGINS` | No | none | Comma-separated exact origins (`https://app.example.com`, `tauri://localhost`) browsers may call from, without a path or wildcard; a malformed entry stops startup. Localhost over HTTP is always allowed in `local` |
+| `CORS_ALLOWED_ORIGINS` | No | none | Comma-separated exact origins (`https://app.example.com`, `tauri://localhost`) browsers may call from, without a path, wildcard or default port (`:443` for `https`); a malformed entry stops startup. Localhost over HTTP is always allowed in `local` |
 | `AUTO_MIGRATE` | No | `true` | Apply pending migrations before listening. `false` requires [manually applied migrations](./deployment-container.md#migrations) and only verifies their history |
 | `DB_HOST` | Yes | none | Postgres host |
 | `DB_PORT` | Yes | none | Postgres port |

@@ -1,5 +1,6 @@
 import type { SyncRecord } from "@taskies/contracts";
 import { completeAll, completeTree, type Task } from "@taskies/wasm";
+import { newId } from "@web/ids";
 import type { Secret } from "@web/store/types";
 import type { Sync } from "@web/sync/engine";
 import { History, matches, taskId } from "@web/sync/habits";
@@ -480,7 +481,7 @@ export class Links {
     const { seq } = await peer.occurrence(token, task.id);
     if (seq !== this.sync.taskSequence(id, task.id))
       throw new PeerError("The recurring task changed. Sync the account and try again.");
-    const edit = { id: crypto.randomUUID(), base: seq, ...action };
+    const edit = { id: newId(), base: seq, ...action };
     const secret = JSON.stringify({ owner, task: task.id, edit });
     await this.workspace.applyRemote({}, { secrets: { put: [{ id: key, secret }] } });
     return { key, edit };
