@@ -6,10 +6,12 @@
 
 use std::future::Future;
 use std::io;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::Request;
 use hyper::body::Incoming;
@@ -41,7 +43,7 @@ impl Default for Limits {
 }
 
 /// Serves `app` on `listener` until `shutdown` resolves, then waits for open requests to finish.
-/// Requests carry their peer address (`ConnectInfo`), which rsauth's per-IP limits and forward auth
+/// Each request carries its peer as `ConnectInfo<SocketAddr>`, which rsauth's limits per address
 /// read.
 pub async fn serve(
     listener: TcpListener,
@@ -74,12 +76,14 @@ pub async fn serve(
             },
             () = &mut shutdown => break,
         };
-        let service = TowerToHyperService::new(app.clone().map_request(
-            move |mut request: Request<Incoming>| {
-                request.extensions_mut().insert(ConnectInfo(peer));
-                request
-            },
-        ));
+        let service = app.clone().map_request(move |request: Request<Incoming>| {
+            let mut request = request.map(Body::new);
+            request
+                .extensions_mut()
+                .insert(ConnectInfo::<SocketAddr>(peer));
+            request
+        });
+        let service = TowerToHyperService::new(service);
         let connection = graceful.watch(builder.serve_connection(TokioIo::new(stream), service));
         tokio::spawn(async move {
             if let Err(error) = connection.await {
@@ -96,8 +100,6 @@ pub async fn serve(
 
 #[cfg(test)]
 mod tests {
-    use std::net::SocketAddr;
-
     use axum::routing::get;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
@@ -131,7 +133,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn answers_requests() {
+    async fn answers_requests_with_their_peer_known() {
         let (address, _stop) = start(Limits::default()).await;
         let response = get_root(address).await;
         assert!(response.starts_with("HTTP/1.1 200"), "{response}");

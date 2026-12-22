@@ -1,7 +1,8 @@
 //! HTTP cross-cutting concerns for axum apps.
 //!
 //! Layer order in `apps/api` (outermost first): [`cors()`], [`security_headers()`], [`request_id()`],
-//! [`request_logger()`], [`deadline()`], then rsauth's guard around the `/api/v1` routes, whose handlers take a [`Caller`]. Handlers return `Result<_, HttpError>` and let
+//! [`request_logger()`], [`deadline()`], then rsauth's guard
+//! around the `/api/v1` routes, whose handlers take a [`Caller`]. Handlers return `Result<_, HttpError>` and let
 //! [`HttpError`] map domain errors to status codes and the shared error body.
 //!
 //! This crate must not depend on `taskies-database`.
@@ -17,7 +18,7 @@ pub mod request_logger;
 
 pub use crate::auth::Caller;
 pub use crate::cors::{CorsOptions, cors, origin};
-pub use crate::deadline::deadline;
+pub use crate::deadline::{REQUEST_TIMEOUT, deadline};
 pub use crate::error_handler::{HttpError, not_found};
 pub use crate::extract::JsonBody;
 pub use crate::headers::security_headers;

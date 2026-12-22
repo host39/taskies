@@ -1,5 +1,5 @@
-//! Request deadline: a request whose handler, including reading its body, takes longer than its
-//! limit gets `408 Request Timeout` and its work is dropped.
+//! Request deadline: a request whose handler, including reading its body, takes longer than
+//! [`REQUEST_TIMEOUT`] ([`TRANSFER_TIMEOUT`] under `/api/v1`) gets `408 Request Timeout` and its work is dropped.
 //!
 //! The deadline ends when the response head is ready, so a streamed response body is not cut off.
 //! The server bounds the time to send headers itself (`apps/api` `helpers::serve`).
@@ -10,11 +10,9 @@ use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use taskies_contracts::ErrorResponse;
 
 use crate::error_handler::HttpError;
 
-/// The limit of a request anyone can send.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The limit of a request to `/api/v1`, which only signed-in people get to: attachment uploads of
@@ -32,13 +30,11 @@ fn limit(request: &Request) -> Duration {
 pub async fn deadline(request: Request, next: Next) -> Response {
     match tokio::time::timeout(limit(&request), next.run(request)).await {
         Ok(response) => response,
-        Err(_) => HttpError::Status {
-            status: StatusCode::REQUEST_TIMEOUT,
-            body: Box::new(ErrorResponse::new(
-                "The request took too long",
-                "REQUEST_TIMEOUT",
-            )),
-        }
+        Err(_) => HttpError::status(
+            StatusCode::REQUEST_TIMEOUT,
+            "The request took too long",
+            "REQUEST_TIMEOUT",
+        )
         .into_response(),
     }
 }

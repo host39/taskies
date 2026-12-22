@@ -14,7 +14,7 @@ rsauth = { workspace = true, features = ["axum"] }
 taskies-contracts = { workspace = true }
 taskies-core = { workspace = true }
 serde = { workspace = true }
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true }
 tower-http = { workspace = true, features = ["cors"] }
 tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
@@ -22,6 +22,7 @@ uuid = { workspace = true, features = ["v4"] }
 [dev-dependencies]
 http-body-util = { workspace = true }
 serde_json = { workspace = true }
+# `start_paused` for the deadline tests.
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true, features = ["util"] }
 
