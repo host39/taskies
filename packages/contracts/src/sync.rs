@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
+use crate::sharing::SharedList;
+
 /// `POST /api/v1/sync` request.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -254,6 +256,10 @@ pub struct SyncResponse {
     pub pull: Vec<SyncRecord>,
     /// `true`: call again with the returned `cursor` (and no push) for the rest.
     pub more: bool,
+    /// Every shared list the account can reach now. Only answers to paired edits leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub shares: Option<Vec<SharedList>>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]

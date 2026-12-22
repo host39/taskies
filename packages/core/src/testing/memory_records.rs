@@ -1,7 +1,8 @@
 //! In-memory [`RecordRepository`] for tests: one global sequence, rows keyed by user, kind and id.
-//! A transaction works on a copy and replaces the shared state on commit.
+//! A transaction works on a copy and replaces the shared state on commit. Members of shared lists
+//! are in `memory_shares`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
@@ -9,15 +10,21 @@ use serde_json::Value;
 use taskies_domain::model::{Link, LinkApp};
 use uuid::Uuid;
 
-use crate::domains::sync::{Kind, Record, RecordRepository, RecordTransaction, Status, Write};
+use crate::domains::sharing::{Role, Share, list_of};
+use crate::domains::sync::{
+    Kind, Record, RecordRepository, RecordTransaction, Status, Write, encrypted,
+};
 use crate::shared::errors::DomainResult;
 
 type Key = (Uuid, Kind, String);
 
 #[derive(Clone, Debug, Default)]
-struct State {
-    seq: i64,
-    rows: BTreeMap<Key, Record>,
+pub(super) struct State {
+    pub(super) seq: i64,
+    pub(super) rows: BTreeMap<Key, Record>,
+    /// In the order they were invited.
+    pub(super) members: Vec<MemberRow>,
+    exits: BTreeMap<Key, i64>,
     paired_deletions: BTreeMap<(Uuid, String), DeletionProof>,
 }
 
@@ -25,6 +32,103 @@ struct State {
 struct DeletionProof {
     links: Vec<Link>,
     parent_id: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct MemberRow {
+    pub(super) id: Uuid,
+    pub(super) owner: Uuid,
+    pub(super) list: String,
+    pub(super) user: Uuid,
+    pub(super) role: Role,
+    pub(super) invited_as: String,
+    pub(super) joined: bool,
+}
+
+/// The list a stored record is in.
+pub(super) fn listed(record: &Record) -> Option<&str> {
+    let data = record.data.as_ref().filter(|data| !encrypted(data))?;
+    list_of(record.kind, data)
+}
+
+impl State {
+    pub(super) fn next_seq(&mut self) -> i64 {
+        self.seq += 1;
+        self.seq
+    }
+
+    /// Stores a record, or removes it for `None`, and tells the members of a list it left.
+    fn put(&mut self, key: Key, record: Option<Record>) {
+        let into = record.as_ref().and_then(listed).map(str::to_owned);
+        let from = self.rows.get(&key).and_then(listed).map(str::to_owned);
+        match record {
+            Some(record) => self.rows.insert(key.clone(), record),
+            None => self.rows.remove(&key),
+        };
+        let Some(from) = from.filter(|from| Some(from) != into.as_ref()) else {
+            return;
+        };
+        let (owner, kind, id) = key;
+        for user in self.joined(owner, &from) {
+            let seq = self.next_seq();
+            self.exits.insert((user, kind, id.clone()), seq);
+        }
+        if kind == Kind::Projects {
+            self.leave(|member| member.owner == owner && member.list == from);
+        }
+    }
+
+    fn joined(&self, owner: Uuid, list: &str) -> Vec<Uuid> {
+        self.members
+            .iter()
+            .filter(|member| member.joined && member.owner == owner && member.list == list)
+            .map(|member| member.user)
+            .collect()
+    }
+
+    /// Takes these members out and returns how many there were. What is in the list leaves with
+    /// them.
+    pub(super) fn leave(&mut self, gone: impl Fn(&MemberRow) -> bool) -> usize {
+        let (left, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.members)
+            .into_iter()
+            .partition(gone);
+        self.members = kept;
+        for member in left.iter().filter(|member| member.joined) {
+            for (kind, id) in self.keys_in(member.owner, &member.list) {
+                let seq = self.next_seq();
+                self.exits.insert((member.user, kind, id), seq);
+            }
+        }
+        left.len()
+    }
+
+    pub(super) fn keys_in(&self, owner: Uuid, list: &str) -> Vec<(Kind, String)> {
+        self.rows
+            .iter()
+            .filter(|((user, _, _), record)| *user == owner && listed(record) == Some(list))
+            .map(|((_, kind, id), _)| (*kind, id.clone()))
+            .collect()
+    }
+
+    fn live(&self, user: Uuid, kind: Kind, id: &str) -> bool {
+        self.rows
+            .get(&(user, kind, id.to_owned()))
+            .is_some_and(|record| record.data.is_some())
+    }
+
+    /// The records of the lists the user joined, with their owners.
+    fn reached(&self, user: Uuid) -> Vec<(Uuid, Record)> {
+        self.members
+            .iter()
+            .filter(|member| member.joined && member.user == user)
+            .flat_map(|member| {
+                self.keys_in(member.owner, &member.list)
+                    .into_iter()
+                    .filter_map(|(kind, id)| self.rows.get(&(member.owner, kind, id)))
+                    .map(|record| (member.owner, record.clone()))
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -38,7 +142,7 @@ impl MemoryRecords {
         self.lock().rows.len()
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().expect("records lock is never poisoned")
     }
 }
@@ -51,6 +155,10 @@ impl RecordRepository for MemoryRecords {
             state: self.lock().clone(),
             user,
         }))
+    }
+
+    async fn begin_shared(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
+        self.begin(user).await
     }
 
     async fn status(&self, user: Uuid) -> DomainResult<Status> {
@@ -70,12 +178,19 @@ impl RecordRepository for MemoryRecords {
 
     async fn clear(&self, user: Uuid) -> DomainResult<u64> {
         let mut state = self.lock();
-        let before = state.rows.len();
-        state.rows.retain(|(owner, _, _), _| *owner != user);
+        let keys: Vec<Key> = state
+            .rows
+            .keys()
+            .filter(|(owner, _, _)| *owner == user)
+            .cloned()
+            .collect();
+        for key in &keys {
+            state.put(key.clone(), None);
+        }
         state
             .paired_deletions
             .retain(|(owner, _), _| *owner != user);
-        Ok(u64::try_from(before - state.rows.len()).unwrap_or(u64::MAX))
+        Ok(u64::try_from(keys.len()).unwrap_or(u64::MAX))
     }
 
     async fn find(&self, user: Uuid, kind: Kind, id: &str) -> DomainResult<Option<Record>> {
@@ -142,19 +257,16 @@ struct MemoryTransaction {
 }
 
 impl MemoryTransaction {
-    fn deletion_proof(&self, write: &Write, batch: &[Write]) -> Option<DeletionProof> {
+    fn deletion_proof(&self, user: Uuid, write: &Write, batch: &[Write]) -> Option<DeletionProof> {
         if write.kind != Kind::Tasks || write.data.is_some() {
             return None;
         }
-        let existing = self
-            .state
-            .paired_deletions
-            .get(&(self.user, write.id.clone()));
+        let existing = self.state.paired_deletions.get(&(user, write.id.clone()));
         if existing.is_some() {
             return existing.cloned();
         }
         if self.state.rows.iter().any(|((owner, kind, _), record)| {
-            *owner == self.user
+            *owner == user
                 && *kind == Kind::Tasks
                 && record
                     .data
@@ -167,7 +279,7 @@ impl MemoryTransaction {
         let current = self
             .state
             .rows
-            .get(&(self.user, Kind::Tasks, write.id.clone()))?;
+            .get(&(user, Kind::Tasks, write.id.clone()))?;
         let data = current.data.as_ref()?;
         let parent_id = data
             .get("parentId")
@@ -177,7 +289,7 @@ impl MemoryTransaction {
             && (!self
                 .state
                 .rows
-                .get(&(self.user, Kind::Tasks, parent.clone()))
+                .get(&(user, Kind::Tasks, parent.clone()))
                 .is_some_and(|row| row.data.is_some())
                 || batch
                     .iter()
@@ -197,9 +309,13 @@ impl MemoryTransaction {
 #[async_trait]
 impl RecordTransaction for MemoryTransaction {
     async fn lock(&mut self, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>> {
+        self.lock_in(self.user, keys).await
+    }
+
+    async fn lock_in(&mut self, owner: Uuid, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>> {
         Ok(keys
             .iter()
-            .filter_map(|(kind, id)| self.state.rows.get(&(self.user, *kind, id.clone())))
+            .filter_map(|(kind, id)| self.state.rows.get(&(owner, *kind, id.clone())))
             .cloned()
             .collect())
     }
@@ -244,32 +360,35 @@ impl RecordTransaction for MemoryTransaction {
     }
 
     async fn write(&mut self, writes: &[Write]) -> DomainResult<Vec<i64>> {
+        self.write_in(self.user, writes).await
+    }
+
+    async fn write_in(&mut self, owner: Uuid, writes: &[Write]) -> DomainResult<Vec<i64>> {
         let proofs: Vec<_> = writes
             .iter()
-            .map(|write| self.deletion_proof(write, writes))
+            .map(|write| self.deletion_proof(owner, write, writes))
             .collect();
         let mut seqs = Vec::with_capacity(writes.len());
         for (write, proof) in writes.iter().zip(proofs) {
             if write.kind == Kind::Tasks {
-                let key = (self.user, write.id.clone());
+                let key = (owner, write.id.clone());
                 if let Some(links) = proof {
                     self.state.paired_deletions.insert(key, links);
                 } else {
                     self.state.paired_deletions.remove(&key);
                 }
             }
-            self.state.seq += 1;
+            let seq = self.state.next_seq();
             let record = Record {
                 kind: write.kind,
                 id: write.id.clone(),
                 data: write.data.clone(),
-                seq: self.state.seq,
+                seq,
                 updated_at: write.updated_at,
             };
             self.state
-                .rows
-                .insert((self.user, write.kind, write.id.clone()), record);
-            seqs.push(self.state.seq);
+                .put((owner, write.kind, write.id.clone()), Some(record));
+            seqs.push(seq);
         }
         Ok(seqs)
     }
@@ -285,6 +404,111 @@ impl RecordTransaction for MemoryTransaction {
             .map(|(_, record)| record.clone())
             .collect();
         records.sort_by_key(|record| record.seq);
+        records.truncate(limit);
+        Ok(records)
+    }
+
+    async fn shares(&mut self) -> DomainResult<Vec<Share>> {
+        let user = self.user;
+        let joined = self
+            .state
+            .members
+            .iter()
+            .filter(|member| member.joined && member.user == user)
+            .map(|member| (member.owner, member.list.clone(), member.role));
+        let owned: BTreeSet<&String> = self
+            .state
+            .members
+            .iter()
+            .filter(|member| member.owner == user)
+            .map(|member| &member.list)
+            .collect();
+        let mut shares: Vec<Share> = joined
+            .chain(
+                owned
+                    .into_iter()
+                    .map(|list| (user, list.clone(), Role::Owner)),
+            )
+            .map(|(owner, list, role)| Share { owner, list, role })
+            .collect();
+        shares.sort_by(|first, second| first.list.cmp(&second.list));
+        Ok(shares)
+    }
+
+    async fn shared_records(
+        &mut self,
+        keys: &[(Kind, String)],
+    ) -> DomainResult<Vec<(Uuid, Record)>> {
+        let mut records = self.state.reached(self.user);
+        records.retain(|(_, record)| keys.contains(&(record.kind, record.id.clone())));
+        Ok(records)
+    }
+
+    async fn departed(&mut self, lists: &[String]) -> DomainResult<Vec<String>> {
+        Ok(lists
+            .iter()
+            .filter(|list| {
+                let key = (self.user, Kind::Projects, (*list).clone());
+                self.state.exits.contains_key(&key)
+                    && !self.state.live(self.user, Kind::Projects, list)
+            })
+            .cloned()
+            .collect())
+    }
+
+    async fn leave_lists(&mut self) -> DomainResult<()> {
+        let user = self.user;
+        self.state
+            .leave(|member| member.joined && member.user == user);
+        Ok(())
+    }
+
+    async fn pull_shared(
+        &mut self,
+        after: i64,
+        skip: &[i64],
+        limit: usize,
+    ) -> DomainResult<Vec<(bool, Record)>> {
+        let user = self.user;
+        let mut shared = self.state.reached(user);
+        shared.retain(|(_, record)| !self.state.live(user, record.kind, &record.id));
+        let reached: BTreeSet<(Kind, String)> = shared
+            .iter()
+            .map(|(_, record)| (record.kind, record.id.clone()))
+            .collect();
+        let own = self
+            .state
+            .rows
+            .iter()
+            .filter(|((owner, kind, id), record)| {
+                *owner == user && (record.data.is_some() || !reached.contains(&(*kind, id.clone())))
+            })
+            .map(|(_, record)| (false, record.clone()));
+        let gone = self
+            .state
+            .exits
+            .iter()
+            .filter(|((owner, kind, id), _)| {
+                *owner == user
+                    && !reached.contains(&(*kind, id.clone()))
+                    && !self.state.live(user, *kind, id)
+            })
+            .map(|((_, kind, id), seq)| {
+                let record = Record {
+                    kind: *kind,
+                    id: id.clone(),
+                    data: None,
+                    seq: *seq,
+                    updated_at: 0,
+                };
+                (false, record)
+            });
+        let mut records: Vec<(bool, Record)> = own
+            .chain(gone)
+            .chain(shared.into_iter().map(|(_, record)| (true, record)))
+            .filter(|(_, record)| record.seq > after && !skip.contains(&record.seq))
+            .collect();
+        records.sort_by_key(|(_, record)| record.seq);
         records.truncate(limit);
         Ok(records)
     }

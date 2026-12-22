@@ -269,6 +269,7 @@ fn app_on(config: AppConfig, auth: RsAuth) -> Router {
         config,
         db,
         auth,
+        shares: records.clone(),
         records,
         blobs,
         backups,

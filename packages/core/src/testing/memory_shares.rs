@@ -1,0 +1,159 @@
+//! [`ShareRepository`] of [`MemoryRecords`].
+
+use async_trait::async_trait;
+use uuid::Uuid;
+
+use crate::domains::sharing::{
+    Access, Invitation, Joined, Member, NewMember, Role, ShareRepository,
+};
+use crate::domains::sync::{Kind, Record};
+use crate::shared::errors::DomainResult;
+use crate::testing::memory_records::{MemberRow, MemoryRecords, State, listed};
+
+impl State {
+    /// The live project record of a list.
+    fn project(&self, owner: Uuid, list: &str) -> Option<&Record> {
+        self.rows
+            .get(&(owner, Kind::Projects, list.to_owned()))
+            .filter(|record| listed(record).is_some())
+    }
+
+    fn member(&mut self, owner: Uuid, list: &str, user: Uuid) -> Option<&mut MemberRow> {
+        self.members
+            .iter_mut()
+            .find(|member| member.owner == owner && member.list == list && member.user == user)
+    }
+}
+
+#[async_trait]
+impl ShareRepository for MemoryRecords {
+    async fn access(&self, user: Uuid, list: &str) -> DomainResult<Option<Access>> {
+        let state = self.lock();
+        if let Some(record) = state.project(user, list) {
+            let inbox = record
+                .data
+                .as_ref()
+                .is_some_and(|data| data["inbox"] == true);
+            return Ok(Some(Access {
+                owner: user,
+                role: Role::Owner,
+                inbox,
+            }));
+        }
+        Ok(state
+            .members
+            .iter()
+            .find(|member| member.joined && member.user == user && member.list == list)
+            .map(|member| Access {
+                owner: member.owner,
+                role: member.role,
+                inbox: false,
+            }))
+    }
+
+    async fn members(&self, owner: Uuid, list: &str) -> DomainResult<Vec<Member>> {
+        Ok(self
+            .lock()
+            .members
+            .iter()
+            .filter(|member| member.owner == owner && member.list == list)
+            .map(|member| Member {
+                user: member.user,
+                role: member.role,
+                invited_as: (!member.joined).then(|| member.invited_as.clone()),
+            })
+            .collect())
+    }
+
+    async fn invite(&self, owner: Uuid, list: &str, member: &NewMember) -> DomainResult<bool> {
+        let mut state = self.lock();
+        if state.project(owner, list).is_none() || state.member(owner, list, member.user).is_some()
+        {
+            return Ok(false);
+        }
+        state.members.push(MemberRow {
+            id: Uuid::new_v4(),
+            owner,
+            list: list.to_owned(),
+            user: member.user,
+            role: member.role,
+            invited_as: member.invited_as.clone(),
+            joined: false,
+        });
+        Ok(true)
+    }
+
+    async fn set_role(
+        &self,
+        owner: Uuid,
+        list: &str,
+        user: Uuid,
+        role: Role,
+    ) -> DomainResult<bool> {
+        let mut state = self.lock();
+        let member = state.member(owner, list, user);
+        Ok(member.map(|member| member.role = role).is_some())
+    }
+
+    async fn remove(&self, owner: Uuid, list: &str, user: Uuid) -> DomainResult<bool> {
+        let left = self
+            .lock()
+            .leave(|member| member.owner == owner && member.list == list && member.user == user);
+        Ok(left > 0)
+    }
+
+    async fn invitations(&self, user: Uuid) -> DomainResult<Vec<Invitation>> {
+        let state = self.lock();
+        Ok(state
+            .members
+            .iter()
+            .filter(|member| !member.joined && member.user == user)
+            .filter_map(|member| {
+                let project = state.project(member.owner, &member.list)?;
+                Some(Invitation {
+                    id: member.id,
+                    owner: member.owner,
+                    name: project.data.as_ref()?["name"].as_str()?.to_owned(),
+                    role: member.role,
+                })
+            })
+            .collect())
+    }
+
+    async fn accept(&self, user: Uuid, invitation: Uuid) -> DomainResult<Joined> {
+        let mut state = self.lock();
+        let Some((owner, list)) = state
+            .members
+            .iter()
+            .find(|member| member.id == invitation && member.user == user && !member.joined)
+            .map(|member| (member.owner, member.list.clone()))
+        else {
+            return Ok(Joined::Missing);
+        };
+        let clash = state.project(user, &list).is_some()
+            || state
+                .members
+                .iter()
+                .any(|member| member.joined && member.user == user && member.list == list);
+        if clash {
+            return Ok(Joined::Clash);
+        }
+        if let Some(member) = state.member(owner, &list, user) {
+            member.joined = true;
+        }
+        for (kind, id) in state.keys_in(owner, &list) {
+            let seq = state.next_seq();
+            if let Some(record) = state.rows.get_mut(&(owner, kind, id)) {
+                record.seq = seq;
+            }
+        }
+        Ok(Joined::Done)
+    }
+
+    async fn decline(&self, user: Uuid, invitation: Uuid) -> DomainResult<bool> {
+        let left = self
+            .lock()
+            .leave(|member| member.id == invitation && member.user == user && !member.joined);
+        Ok(left > 0)
+    }
+}

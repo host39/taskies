@@ -12,5 +12,5 @@ pub mod types;
 
 pub use crate::client::{create_pool, ping};
 pub use crate::env::{Env, EnvError, EnvParser};
-pub use crate::repositories::{SqlxBackupRepository, SqlxRecordRepository};
+pub use crate::repositories::{SqlxBackupRepository, SqlxRecordRepository, SqlxShareRepository};
 pub use crate::types::{DbConfig, DbPool, DbSsl, ReadonlyConfig};

@@ -5,6 +5,8 @@ pub mod e2ee;
 mod memory_backups;
 mod memory_blobs;
 mod memory_records;
+mod memory_shares;
+pub mod sharing;
 mod time;
 
 pub use crate::testing::memory_backups::MemoryBackups;

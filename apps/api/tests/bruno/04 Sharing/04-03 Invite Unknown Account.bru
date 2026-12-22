@@ -1,0 +1,30 @@
+meta {
+  name: 04-03 Invite Unknown Account
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/v1/lists/home/members
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+body:json {
+  { "account": "nobody-by-this-name", "role": "editor" }
+}
+
+assert {
+  res.status: eq 422
+  res.body.code: eq ACCOUNT_NOT_FOUND
+}
+
+docs {
+  **Endpoint:** `POST /api/v1/lists/{listId}/members`
+
+  **This test verifies:** an owner learns that there is no such account.
+}

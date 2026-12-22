@@ -1,0 +1,48 @@
+//! Sharing a list, on the in-memory storage. `taskies-database` runs the same checks on
+//! `PostgreSQL`.
+
+use std::sync::Arc;
+
+use taskies_core::testing::MemoryRecords;
+use taskies_core::testing::sharing::World;
+use uuid::Uuid;
+
+async fn world() -> World {
+    let records = Arc::new(MemoryRecords::default());
+    World::new(
+        records.clone(),
+        records,
+        std::array::from_fn(|_| Uuid::new_v4()),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn only_the_owner_manages_who_is_in_a_list() {
+    world().await.checks_membership().await;
+}
+
+#[tokio::test]
+async fn editors_change_tasks_for_everyone() {
+    world().await.checks_editing().await;
+}
+
+#[tokio::test]
+async fn viewers_change_nothing() {
+    world().await.checks_viewing().await;
+}
+
+#[tokio::test]
+async fn nothing_outside_the_list_can_be_reached() {
+    world().await.checks_isolation().await;
+}
+
+#[tokio::test]
+async fn people_who_leave_lose_the_list() {
+    world().await.checks_leaving().await;
+}
+
+#[tokio::test]
+async fn encryption_ends_sharing() {
+    world().await.checks_encryption().await;
+}

@@ -5,6 +5,8 @@
 
 pub mod backups;
 pub mod records;
+pub mod shares;
 
 pub use crate::repositories::backups::SqlxBackupRepository;
 pub use crate::repositories::records::SqlxRecordRepository;
+pub use crate::repositories::shares::SqlxShareRepository;

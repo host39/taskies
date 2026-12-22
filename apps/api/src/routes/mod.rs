@@ -24,6 +24,7 @@ mod passkey;
 #[cfg(test)]
 #[path = "../../tests/routes/rekey.rs"]
 mod rekey;
+pub mod sharing;
 #[cfg(test)]
 #[path = "../../tests/routes/signin.rs"]
 mod signin;
@@ -51,6 +52,7 @@ use crate::config::AppState;
         (name = "android", description = "Digital Asset Links of the Android app (docs/e2ee.md)"),
         (name = "oidc", description = "The phone apps' OpenID Connect return page (docs/sync.md)"),
         (name = "sync", description = "Record sync for the Taskies API (docs/sync.md)"),
+        (name = "sharing", description = "Who is in a shared list (docs/sync.md)"),
         (name = "attachments", description = "Attachment files of synced attachment records (docs/sync.md)")
     ),
     components(schemas(ErrorResponse))
@@ -66,6 +68,7 @@ pub struct ApiDoc;
 /// - `/api/v1/*`: behind rsauth's guard (`401` without a valid bearer token)
 pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
     let v1 = sync::router()
+        .merge(sharing::router())
         .merge(occurrences::router())
         .merge(attachments::router())
         .merge(backups::router())

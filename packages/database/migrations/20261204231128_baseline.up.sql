@@ -23,10 +23,16 @@ CREATE TABLE records (
     kind = 'tasks' AND data IS NULL
     AND jsonb_typeof(paired_deletion -> 'links') IS NOT DISTINCT FROM 'array'
   )),
+  list_id    text GENERATED ALWAYS AS (CASE kind
+    WHEN 'projects' THEN data ->> 'id'
+    WHEN 'sections' THEN data ->> 'projectId'
+    WHEN 'tasks'    THEN data ->> 'projectId'
+  END) STORED,
   PRIMARY KEY (user_id, kind, id)
 );
 
 CREATE INDEX records_user_id_seq_idx ON records (user_id, seq);
+CREATE INDEX records_list_idx ON records (user_id, list_id, seq) WHERE list_id IS NOT NULL;
 CREATE INDEX records_task_parent_idx ON records (user_id, (data ->> 'parentId'))
   WHERE kind = 'tasks' AND data ->> 'parentId' IS NOT NULL;
 CREATE INDEX records_time_entry_task_idx ON records (user_id, (data ->> 'taskId'), id COLLATE "C")
@@ -34,7 +40,106 @@ CREATE INDEX records_time_entry_task_idx ON records (user_id, (data ->> 'taskId'
 
 COMMENT ON COLUMN records.updated_at IS 'Client time of the change, in milliseconds since the epoch';
 COMMENT ON COLUMN records.data IS 'The record as the device stores it; null for a deletion';
+COMMENT ON COLUMN records.list_id IS 'The list (project id) of a live, unencrypted project, section or task; null otherwise';
 COMMENT ON COLUMN records.paired_deletion IS 'Private Milestones references and parent ID from the previous live leaf task; read-only grants omit it';
+
+-- Shared lists (docs/sync.md, "Shared Lists"). list_members holds who the owner of a list invited
+-- and who joined; the records of the list stay the owner's rows in records. record_exits holds
+-- what an account could reach through a list and no longer can, which its devices pull as
+-- deletions. The triggers write the exits, so no way of changing records or members skips them.
+
+CREATE TABLE list_members (
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  accepted_at timestamptz,
+  id          uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id    uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  user_id     uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  list_id     text        NOT NULL,
+  role        text        NOT NULL CHECK (role IN ('editor', 'viewer')),
+  invited_as  text        NOT NULL,
+  CHECK (owner_id <> user_id),
+  UNIQUE (owner_id, list_id, user_id)
+);
+
+-- Lists are found by project id alone, so an account never joins two with the same one.
+CREATE UNIQUE INDEX list_members_joined_idx ON list_members (user_id, list_id)
+  WHERE accepted_at IS NOT NULL;
+
+COMMENT ON COLUMN list_members.accepted_at IS 'When the account joined; null for an open invitation, which gives no access';
+COMMENT ON COLUMN list_members.invited_as IS 'The username or email address the owner typed';
+
+CREATE TABLE record_exits (
+  seq     bigint NOT NULL,
+  user_id uuid   NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  kind    text   NOT NULL,
+  id      text   NOT NULL,
+  PRIMARY KEY (user_id, kind, id)
+);
+
+CREATE INDEX record_exits_user_id_seq_idx ON record_exits (user_id, seq);
+
+-- Records left a list: deleted, moved to another one, or encrypted. A list whose project record
+-- goes is not shared any more. These run once per statement, over every row it changed, because a
+-- project and its tasks usually go together and the tasks still need the members then.
+CREATE FUNCTION leave_changed_lists() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO record_exits (user_id, kind, id, seq)
+  SELECT member.user_id, before.kind, before.id, after.seq
+  FROM before
+  JOIN after USING (user_id, kind, id)
+  JOIN list_members member ON member.owner_id = before.user_id AND member.list_id = before.list_id
+  WHERE member.accepted_at IS NOT NULL AND before.list_id IS DISTINCT FROM after.list_id
+  ON CONFLICT (user_id, kind, id) DO UPDATE SET seq = EXCLUDED.seq;
+  DELETE FROM list_members member USING before JOIN after USING (user_id, kind, id)
+  WHERE before.kind = 'projects' AND before.list_id IS DISTINCT FROM after.list_id
+    AND member.owner_id = before.user_id AND member.list_id = before.list_id;
+  RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER records_changed
+AFTER UPDATE ON records REFERENCING OLD TABLE AS before NEW TABLE AS after
+FOR EACH STATEMENT EXECUTE FUNCTION leave_changed_lists();
+
+-- Deletions run before each row, not after: deleting an account cascades to its records and its
+-- lists' members in one command, and either one still needs to see the other.
+CREATE FUNCTION leave_deleted_list() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO record_exits (user_id, kind, id, seq)
+  SELECT member.user_id, OLD.kind, OLD.id, nextval('records_seq')
+  FROM list_members member
+  JOIN auth.users account ON account.id = member.user_id
+  WHERE member.owner_id = OLD.user_id AND member.list_id = OLD.list_id
+    AND member.accepted_at IS NOT NULL
+  ON CONFLICT (user_id, kind, id) DO UPDATE SET seq = EXCLUDED.seq;
+  IF OLD.kind = 'projects' THEN
+    DELETE FROM list_members WHERE owner_id = OLD.user_id AND list_id = OLD.list_id;
+  END IF;
+  RETURN OLD;
+END;
+$$;
+
+CREATE TRIGGER records_deleted
+BEFORE DELETE ON records FOR EACH ROW WHEN (OLD.list_id IS NOT NULL)
+EXECUTE FUNCTION leave_deleted_list();
+
+-- A member left a list, or was removed: everything in it leaves with them. An account being
+-- deleted has nothing left to tell.
+CREATE FUNCTION leave_records() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO record_exits (user_id, kind, id, seq)
+  SELECT OLD.user_id, record.kind, record.id, nextval('records_seq')
+  FROM records record
+  WHERE record.user_id = OLD.owner_id AND record.list_id = OLD.list_id
+    AND EXISTS (SELECT 1 FROM auth.users WHERE id = OLD.user_id)
+  ON CONFLICT (user_id, kind, id) DO UPDATE SET seq = EXCLUDED.seq;
+  RETURN OLD;
+END;
+$$;
+
+CREATE TRIGGER list_members_left
+BEFORE DELETE ON list_members FOR EACH ROW WHEN (OLD.accepted_at IS NOT NULL)
+EXECUTE FUNCTION leave_records();
 
 -- Server backups (docs/backup.md, "Server Backups"). backup_settings holds each
 -- user's schedule and the state of its runs; backups lists the stored backups, whose files live

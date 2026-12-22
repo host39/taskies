@@ -6,9 +6,10 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 use taskies_core::{
-    DomainError, DomainResult, Kind, Record, RecordRepository, RecordTransaction, Status, Write,
+    DomainError, DomainResult, Kind, Record, RecordRepository, RecordTransaction, Role, Share,
+    Status, Write,
 };
 use uuid::Uuid;
 
@@ -38,14 +39,40 @@ impl SqlxRecordRepository {
             .begin()
             .await
             .map_err(|error| DomainError::internal(key, error))?;
-        sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))")
-            .bind(LOCK_CLASS)
-            .bind(user)
-            .execute(&mut *transaction)
+        lock_users(&mut transaction, &[user])
             .await
             .map_err(|error| DomainError::internal(key, error))?;
         Ok(transaction)
     }
+}
+
+/// Takes the sync locks of these users until the transaction ends, always in the same order, so
+/// transactions that need several never wait for each other in a circle.
+pub(crate) async fn lock_users(
+    connection: &mut PgConnection,
+    users: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock($1, key) FROM (
+           SELECT DISTINCT hashtext(id::text) AS key FROM UNNEST($2::uuid[]) AS id ORDER BY key
+         ) AS keys",
+    )
+    .bind(LOCK_CLASS)
+    .bind(users)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// The owners of the lists a user joined.
+async fn owners(connection: &mut PgConnection, user: Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT owner_id FROM list_members \
+         WHERE user_id = $1 AND accepted_at IS NOT NULL",
+    )
+    .bind(user)
+    .fetch_all(connection)
+    .await
 }
 
 #[derive(sqlx::FromRow)]
@@ -75,6 +102,27 @@ impl TryFrom<RecordRow> for Record {
     }
 }
 
+/// A record in the account of the owner of a shared list.
+#[derive(sqlx::FromRow)]
+struct SharedRow {
+    user_id: Uuid,
+    #[sqlx(flatten)]
+    record: RecordRow,
+}
+
+#[derive(sqlx::FromRow)]
+struct PulledRow {
+    shared: bool,
+    #[sqlx(flatten)]
+    record: RecordRow,
+}
+
+pub(crate) fn role_of(value: &str) -> DomainResult<Role> {
+    value
+        .parse()
+        .map_err(|role: String| DomainError::internal("database.shares.role.unknown", role))
+}
+
 fn to_records(rows: Vec<RecordRow>) -> DomainResult<Vec<Record>> {
     rows.into_iter().map(Record::try_from).collect()
 }
@@ -84,6 +132,26 @@ impl RecordRepository for SqlxRecordRepository {
     async fn begin(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
         let transaction = self.start(user, "database.records.begin.failed").await?;
         Ok(Box::new(SqlxRecordTransaction { transaction, user }))
+    }
+
+    async fn begin_shared(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
+        let failed = |error| DomainError::internal("database.records.begin.failed", error);
+        // Joining a list takes the user's lock, so the owners read under it are final. They are
+        // needed before it, though, to take every lock in one order.
+        let mut connection = self.pool.acquire().await.map_err(failed)?;
+        let mut known = owners(&mut connection, user).await.map_err(failed)?;
+        drop(connection);
+        loop {
+            let mut transaction = self.pool.begin().await.map_err(failed)?;
+            let mut users = known.clone();
+            users.push(user);
+            lock_users(&mut transaction, &users).await.map_err(failed)?;
+            let current = owners(&mut transaction, user).await.map_err(failed)?;
+            if current.iter().all(|owner| known.contains(owner)) {
+                return Ok(Box::new(SqlxRecordTransaction { transaction, user }));
+            }
+            known = current;
+        }
     }
 
     async fn status(&self, user: Uuid) -> DomainResult<Status> {
@@ -196,6 +264,10 @@ struct SqlxRecordTransaction {
 #[async_trait]
 impl RecordTransaction for SqlxRecordTransaction {
     async fn lock(&mut self, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>> {
+        self.lock_in(self.user, keys).await
+    }
+
+    async fn lock_in(&mut self, owner: Uuid, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>> {
         if keys.is_empty() {
             return Ok(Vec::new());
         }
@@ -209,7 +281,7 @@ impl RecordTransaction for SqlxRecordTransaction {
                AND (kind, id) IN (SELECT * FROM UNNEST($2::text[], $3::text[])) \
              FOR UPDATE",
         )
-        .bind(self.user)
+        .bind(owner)
         .bind(kinds)
         .bind(ids)
         .fetch_all(&mut *self.transaction)
@@ -250,6 +322,10 @@ impl RecordTransaction for SqlxRecordTransaction {
     }
 
     async fn write(&mut self, writes: &[Write]) -> DomainResult<Vec<i64>> {
+        self.write_in(self.user, writes).await
+    }
+
+    async fn write_in(&mut self, owner: Uuid, writes: &[Write]) -> DomainResult<Vec<i64>> {
         let kinds: Vec<&str> = writes.iter().map(|write| write.kind.as_str()).collect();
         let ids: Vec<&str> = writes.iter().map(|write| write.id.as_str()).collect();
         let data: Vec<Option<String>> = writes
@@ -300,7 +376,7 @@ impl RecordTransaction for SqlxRecordTransaction {
                  paired_deletion = EXCLUDED.paired_deletion
              RETURNING kind, id, seq",
         )
-        .bind(self.user)
+        .bind(owner)
         .bind(kinds)
         .bind(ids)
         .bind(data)
@@ -340,6 +416,128 @@ impl RecordTransaction for SqlxRecordTransaction {
         .await
         .map_err(|error| DomainError::internal("database.records.pull.failed", error))?;
         to_records(rows)
+    }
+
+    async fn shares(&mut self) -> DomainResult<Vec<Share>> {
+        let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT owner_id, list_id, role FROM list_members
+             WHERE user_id = $1 AND accepted_at IS NOT NULL
+             UNION
+             SELECT owner_id, list_id, 'owner' FROM list_members WHERE owner_id = $1
+             ORDER BY list_id",
+        )
+        .bind(self.user)
+        .fetch_all(&mut *self.transaction)
+        .await
+        .map_err(|error| DomainError::internal("database.shares.list.failed", error))?;
+        rows.into_iter()
+            .map(|(owner, list, role)| {
+                let role = role_of(&role)?;
+                Ok(Share { owner, list, role })
+            })
+            .collect()
+    }
+
+    async fn shared_records(
+        &mut self,
+        keys: &[(Kind, String)],
+    ) -> DomainResult<Vec<(Uuid, Record)>> {
+        let (kinds, ids): (Vec<&str>, Vec<&str>) = keys
+            .iter()
+            .map(|(kind, id)| (kind.as_str(), id.as_str()))
+            .unzip();
+        let rows: Vec<SharedRow> = sqlx::query_as(
+            "SELECT record.user_id, record.kind, record.id, record.data, record.seq,
+                    record.updated_at
+             FROM list_members member
+             JOIN records record ON record.user_id = member.owner_id
+              AND record.list_id = member.list_id
+             WHERE member.user_id = $1 AND member.accepted_at IS NOT NULL
+               AND (record.kind, record.id) IN (SELECT * FROM UNNEST($2::text[], $3::text[]))
+             FOR UPDATE OF record",
+        )
+        .bind(self.user)
+        .bind(kinds)
+        .bind(ids)
+        .fetch_all(&mut *self.transaction)
+        .await
+        .map_err(|error| DomainError::internal("database.shares.records.failed", error))?;
+        rows.into_iter()
+            .map(|row| Ok((row.user_id, row.record.try_into()?)))
+            .collect()
+    }
+
+    async fn departed(&mut self, lists: &[String]) -> DomainResult<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT id FROM record_exits gone
+             WHERE user_id = $1 AND kind = 'projects' AND id = ANY($2)
+               AND NOT EXISTS (SELECT 1 FROM records own
+                               WHERE own.user_id = $1 AND own.kind = 'projects'
+                                 AND own.id = gone.id AND own.data IS NOT NULL)",
+        )
+        .bind(self.user)
+        .bind(lists)
+        .fetch_all(&mut *self.transaction)
+        .await
+        .map_err(|error| DomainError::internal("database.shares.departed.failed", error))
+    }
+
+    async fn leave_lists(&mut self) -> DomainResult<()> {
+        sqlx::query("DELETE FROM list_members WHERE user_id = $1 AND accepted_at IS NOT NULL")
+            .bind(self.user)
+            .execute(&mut *self.transaction)
+            .await
+            .map_err(|error| DomainError::internal("database.shares.leave.failed", error))?;
+        Ok(())
+    }
+
+    async fn pull_shared(
+        &mut self,
+        after: i64,
+        skip: &[i64],
+        limit: usize,
+    ) -> DomainResult<Vec<(bool, Record)>> {
+        // What the user can reach has at most one live record per kind and id: their own, or
+        // else a shared one. A deletion is left out while there is one, since the record that
+        // replaced it (a move between lists) may be one the device just pushed.
+        let rows: Vec<PulledRow> = sqlx::query_as(
+            "WITH shared AS NOT MATERIALIZED (
+               SELECT record.kind, record.id, record.data, record.seq, record.updated_at
+               FROM list_members member
+               JOIN records record ON record.user_id = member.owner_id
+                AND record.list_id = member.list_id
+               WHERE member.user_id = $1 AND member.accepted_at IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM records own
+                                 WHERE own.user_id = $1 AND own.kind = record.kind
+                                   AND own.id = record.id AND own.data IS NOT NULL)
+             ), pulled AS (
+               SELECT false AS shared, kind, id, data, seq, updated_at FROM records own
+               WHERE user_id = $1 AND seq > $2
+                 AND (data IS NOT NULL OR NOT EXISTS (
+                   SELECT 1 FROM shared WHERE shared.kind = own.kind AND shared.id = own.id))
+               UNION ALL
+               SELECT true, kind, id, data, seq, updated_at FROM shared WHERE seq > $2
+               UNION ALL
+               SELECT false, kind, id, NULL, seq, 0 FROM record_exits gone
+               WHERE user_id = $1 AND seq > $2
+                 AND NOT EXISTS (SELECT 1 FROM shared
+                                 WHERE shared.kind = gone.kind AND shared.id = gone.id)
+                 AND NOT EXISTS (SELECT 1 FROM records own
+                                 WHERE own.user_id = $1 AND own.kind = gone.kind
+                                   AND own.id = gone.id AND own.data IS NOT NULL)
+             )
+             SELECT * FROM pulled WHERE NOT (seq = ANY($3::bigint[])) ORDER BY seq LIMIT $4",
+        )
+        .bind(self.user)
+        .bind(after)
+        .bind(skip)
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .fetch_all(&mut *self.transaction)
+        .await
+        .map_err(|error| DomainError::internal("database.records.pull.failed", error))?;
+        rows.into_iter()
+            .map(|row| Ok((row.shared, row.record.try_into()?)))
+            .collect()
     }
 
     async fn commit(self: Box<Self>) -> DomainResult<()> {

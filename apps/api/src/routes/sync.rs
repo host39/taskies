@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use taskies_contracts::{
     AcceptedChange, ClearRecordsRequest, DetailsResponse, ErrorResponse, PairedLabelRequest,
     PairedPlanningFields, PairedTimeEntry, PairedTimeRequest, PairedTimeSnapshot, PushChange,
-    RecordVersion, RejectedChange, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
+    RecordVersion, RejectedChange, SharedList, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
 };
 use taskies_core::{
     Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Status, Synced,
@@ -404,6 +404,15 @@ pub(crate) fn to_response(synced: Synced) -> SyncResponse {
         rejected: synced.rejected.into_iter().map(to_rejected).collect(),
         pull: synced.pull.into_iter().map(to_record).collect(),
         more: synced.more,
+        shares: synced.shares.map(|shares| {
+            shares
+                .into_iter()
+                .map(|share| SharedList {
+                    id: share.list,
+                    role: share.role.to_string(),
+                })
+                .collect()
+        }),
     }
 }
 

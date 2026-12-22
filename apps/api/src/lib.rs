@@ -13,7 +13,8 @@ use axum::Router;
 use axum::middleware::from_fn;
 use rsauth::RsAuth;
 use taskies_core::{
-    AttachmentService, BackupService, BlobStore, Limits, Ports, RecordRepository, SyncService,
+    AttachmentService, BackupService, BlobStore, Limits, Ports, RecordRepository, ShareRepository,
+    SharingService, SyncService,
 };
 use taskies_database::DbPool;
 use taskies_middleware::{
@@ -33,6 +34,7 @@ pub struct AppDependencies {
     /// front of `/api/v1`.
     pub auth: RsAuth,
     pub records: Arc<dyn RecordRepository>,
+    pub shares: Arc<dyn ShareRepository>,
     /// Attachment files (local disk in production, memory in tests).
     pub blobs: Arc<dyn BlobStore>,
     /// Server backups, built by [`backup_service`] on the same records and files.
@@ -59,6 +61,7 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
         db,
         auth,
         records,
+        shares,
         blobs,
         backups,
     } = dependencies;
@@ -72,13 +75,17 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
         blobs,
         config.attachments.quota,
     ));
-    let sync = Arc::new(SyncService::new(records).vaults(Arc::new(AuthVaults::new(auth.clone()))));
+    let vaults = Arc::new(AuthVaults::new(auth.clone()));
+    let sharing = Arc::new(SharingService::new(shares, vaults.clone()));
+    let sync = Arc::new(SyncService::new(records).vaults(vaults));
     let state = AppState {
         attachments,
         backups,
         config: Arc::new(config),
         db,
+        auth: auth.clone(),
         sync,
+        sharing,
     };
 
     let (router, openapi) = routes::router(&auth).split_for_parts();
