@@ -30,6 +30,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Changed
 
+- **Dependencies**: Biome 2.6 (its Markdown formatter stays off), Rsbuild 2.3.10, the Anthropic SDK 1.21, `sha2` 0.11, `rusqlite` 0.44 and Mailpit 1.35. `jni` stays at 0.21, the version Tauri uses.
 - **Only the current formats, everywhere** ([#185](https://github.com/host39/taskies/issues/185)): the database schema is one baseline migration again, the native apps' SQLite store opens only its own schema version, saved Milestones links have one format, and saved view options always carry their layout and board. `GET /api/v1/sync/status` drops the `paired*` flags, which were always `true`.
 - **API hardening** ([#217](https://github.com/host39/taskies/issues/217)): `CORS_ALLOWED_ORIGINS` takes exact origins, `/doc` exists only in `local` and not in published builds, `GET /` no longer names the environment, the request log leaves out query strings, every response sends `Strict-Transport-Security`, a logged database config hides its password, and every client error body carries `code` (and `details` when there is context).
 - **Dependency audits** ([dependency-updates.md](./docs/dependency-updates.md)): `make audit` and a weekly Security workflow check advisories, licenses, sources and workflows. The Compose and API images are pinned by digest, and Postgres moves to 18.6.

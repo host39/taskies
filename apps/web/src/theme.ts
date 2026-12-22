@@ -73,14 +73,7 @@ export function followTheme(): () => void {
 
 /** The accent colour: rose by default (stored as `red`), like the app icon. `main.css` maps each to its colours. */
 export type Accent =
-  | "red"
-  | "orange"
-  | "green"
-  | "blue"
-  | "indigo"
-  | "purple"
-  | "pink"
-  | "graphite";
+  "red" | "orange" | "green" | "blue" | "indigo" | "purple" | "pink" | "graphite";
 
 export const ACCENTS: readonly Accent[] = [
   "red",

@@ -148,9 +148,7 @@ export function minutes(time: string): number {
 
 /** What a key press on the calendar page does, if anything. */
 export type CalendarKey =
-  | { kind: "step"; direction: -1 | 1 }
-  | { kind: "today" }
-  | { kind: "view"; view: CalendarView };
+  { kind: "step"; direction: -1 | 1 } | { kind: "today" } | { kind: "view"; view: CalendarView };
 
 /** Reads a key press that no text field, modifier or other handler took. */
 export function calendarKey(key: string): CalendarKey | null {

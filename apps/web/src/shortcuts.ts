@@ -3,15 +3,7 @@
 // check every rule without a browser.
 
 export type Action =
-  | "quickAdd"
-  | "help"
-  | "inbox"
-  | "today"
-  | "upcoming"
-  | "calendar"
-  | "undo"
-  | "sidebar"
-  | "search";
+  "quickAdd" | "help" | "inbox" | "today" | "upcoming" | "calendar" | "undo" | "sidebar" | "search";
 
 export type Shortcut = {
   action: Action;
