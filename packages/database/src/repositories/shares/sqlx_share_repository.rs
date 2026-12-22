@@ -1,0 +1,246 @@
+//! `sqlx` implementation of the core [`ShareRepository`]. Changes take the sync locks of the
+//! accounts they touch, so a device sees a list and its records change in one step.
+
+use async_trait::async_trait;
+use sqlx::{Postgres, Transaction};
+use taskies_core::{
+    Access, DomainError, DomainResult, Invitation, Joined, Member, NewMember, Role, ShareRepository,
+};
+use uuid::Uuid;
+
+use crate::repositories::records::{lock_users, role_of};
+use crate::types::DbPool;
+
+#[derive(Clone, Debug)]
+pub struct SqlxShareRepository {
+    pool: DbPool,
+}
+
+impl SqlxShareRepository {
+    pub fn new(pool: DbPool) -> Self {
+        Self { pool }
+    }
+
+    async fn start(&self, users: &[Uuid]) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+        let mut transaction = self.pool.begin().await?;
+        lock_users(&mut transaction, users).await?;
+        Ok(transaction)
+    }
+
+    async fn join(&self, user: Uuid, invitation: Uuid) -> Result<Joined, sqlx::Error> {
+        let owner: Option<Uuid> = sqlx::query_scalar(
+            "SELECT owner_id FROM list_members
+             WHERE id = $1 AND user_id = $2 AND accepted_at IS NULL",
+        )
+        .bind(invitation)
+        .bind(user)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(owner) = owner else {
+            return Ok(Joined::Missing);
+        };
+        let mut transaction = self.start(&[owner, user]).await?;
+        let joined: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(
+            "UPDATE list_members SET accepted_at = now()
+             WHERE id = $1 AND user_id = $2 AND accepted_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM records own
+                               WHERE own.user_id = $2 AND own.kind = 'projects'
+                                 AND own.id = list_members.list_id AND own.data IS NOT NULL)
+             RETURNING list_id",
+        )
+        .bind(invitation)
+        .bind(user)
+        .fetch_optional(&mut *transaction)
+        .await;
+        let list = match joined {
+            Ok(Some(list)) => list,
+            // The row was there a moment ago: either it was withdrawn, or the caller owns the id.
+            Ok(None) => {
+                let open: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM list_members
+                                    WHERE id = $1 AND user_id = $2 AND accepted_at IS NULL)",
+                )
+                .bind(invitation)
+                .bind(user)
+                .fetch_one(&mut *transaction)
+                .await?;
+                return Ok(if open { Joined::Clash } else { Joined::Missing });
+            }
+            Err(error) if is_unique(&error) => return Ok(Joined::Clash),
+            Err(error) => return Err(error),
+        };
+        // The new member's devices pull what is above their cursor, so the list's records move
+        // there. The owner's devices pull them again and find nothing new.
+        sqlx::query(
+            "UPDATE records SET seq = nextval('records_seq') WHERE user_id = $1 AND list_id = $2",
+        )
+        .bind(owner)
+        .bind(&list)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(Joined::Done)
+    }
+}
+
+fn is_unique(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .is_some_and(|error| error.is_unique_violation())
+}
+
+#[async_trait]
+impl ShareRepository for SqlxShareRepository {
+    async fn access(&self, user: Uuid, list: &str) -> DomainResult<Option<Access>> {
+        let row: Option<(Uuid, String, bool)> = sqlx::query_as(
+            "SELECT user_id, 'owner', COALESCE((data ->> 'inbox')::boolean, false) FROM records
+             WHERE user_id = $1 AND kind = 'projects' AND id = $2 AND list_id IS NOT NULL
+             UNION ALL
+             SELECT owner_id, role, false FROM list_members
+             WHERE user_id = $1 AND list_id = $2 AND accepted_at IS NOT NULL
+             LIMIT 1",
+        )
+        .bind(user)
+        .bind(list)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| DomainError::internal("database.shares.access.failed", error))?;
+        row.map(|(owner, role, inbox)| {
+            let role = role_of(&role)?;
+            Ok(Access { owner, role, inbox })
+        })
+        .transpose()
+    }
+
+    async fn members(&self, owner: Uuid, list: &str) -> DomainResult<Vec<Member>> {
+        let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+            "SELECT user_id, role, CASE WHEN accepted_at IS NULL THEN invited_as END
+             FROM list_members WHERE owner_id = $1 AND list_id = $2 ORDER BY created_at, id",
+        )
+        .bind(owner)
+        .bind(list)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| DomainError::internal("database.shares.members.failed", error))?;
+        rows.into_iter()
+            .map(|(user, role, invited_as)| {
+                let role = role_of(&role)?;
+                Ok(Member {
+                    user,
+                    role,
+                    invited_as,
+                })
+            })
+            .collect()
+    }
+
+    async fn invite(&self, owner: Uuid, list: &str, member: &NewMember) -> DomainResult<bool> {
+        let failed = |error| DomainError::internal("database.shares.invite.failed", error);
+        let mut transaction = self.start(&[owner]).await.map_err(failed)?;
+        let added = sqlx::query(
+            "INSERT INTO list_members (owner_id, list_id, user_id, role, invited_as)
+             SELECT user_id, id, $3, $4, $5 FROM records
+             WHERE user_id = $1 AND kind = 'projects' AND id = $2 AND list_id IS NOT NULL
+             ON CONFLICT (owner_id, list_id, user_id) DO NOTHING",
+        )
+        .bind(owner)
+        .bind(list)
+        .bind(member.user)
+        .bind(member.role.as_str())
+        .bind(&member.invited_as)
+        .execute(&mut *transaction)
+        .await
+        .map_err(failed)?
+        .rows_affected();
+        transaction.commit().await.map_err(failed)?;
+        Ok(added > 0)
+    }
+
+    async fn set_role(
+        &self,
+        owner: Uuid,
+        list: &str,
+        user: Uuid,
+        role: Role,
+    ) -> DomainResult<bool> {
+        let failed = |error| DomainError::internal("database.shares.role.failed", error);
+        // Under the member's lock too: a push of theirs in flight ends under the old role first.
+        let mut transaction = self.start(&[owner, user]).await.map_err(failed)?;
+        let changed = sqlx::query(
+            "UPDATE list_members SET role = $4
+             WHERE owner_id = $1 AND list_id = $2 AND user_id = $3",
+        )
+        .bind(owner)
+        .bind(list)
+        .bind(user)
+        .bind(role.as_str())
+        .execute(&mut *transaction)
+        .await
+        .map_err(failed)?
+        .rows_affected();
+        transaction.commit().await.map_err(failed)?;
+        Ok(changed > 0)
+    }
+
+    async fn remove(&self, owner: Uuid, list: &str, user: Uuid) -> DomainResult<bool> {
+        let failed = |error| DomainError::internal("database.shares.remove.failed", error);
+        let mut transaction = self.start(&[owner, user]).await.map_err(failed)?;
+        let removed = sqlx::query(
+            "DELETE FROM list_members WHERE owner_id = $1 AND list_id = $2 AND user_id = $3",
+        )
+        .bind(owner)
+        .bind(list)
+        .bind(user)
+        .execute(&mut *transaction)
+        .await
+        .map_err(failed)?
+        .rows_affected();
+        transaction.commit().await.map_err(failed)?;
+        Ok(removed > 0)
+    }
+
+    async fn invitations(&self, user: Uuid) -> DomainResult<Vec<Invitation>> {
+        let rows: Vec<(Uuid, Uuid, String, String)> = sqlx::query_as(
+            "SELECT member.id, member.owner_id, list.data ->> 'name', member.role
+             FROM list_members member
+             JOIN records list ON list.user_id = member.owner_id AND list.kind = 'projects'
+              AND list.id = member.list_id AND list.list_id IS NOT NULL
+             WHERE member.user_id = $1 AND member.accepted_at IS NULL
+             ORDER BY member.created_at, member.id",
+        )
+        .bind(user)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| DomainError::internal("database.shares.invitations.failed", error))?;
+        rows.into_iter()
+            .map(|(id, owner, name, role)| {
+                let role = role_of(&role)?;
+                Ok(Invitation {
+                    id,
+                    owner,
+                    name,
+                    role,
+                })
+            })
+            .collect()
+    }
+
+    async fn accept(&self, user: Uuid, invitation: Uuid) -> DomainResult<Joined> {
+        self.join(user, invitation)
+            .await
+            .map_err(|error| DomainError::internal("database.shares.accept.failed", error))
+    }
+
+    async fn decline(&self, user: Uuid, invitation: Uuid) -> DomainResult<bool> {
+        let declined = sqlx::query(
+            "DELETE FROM list_members WHERE id = $1 AND user_id = $2 AND accepted_at IS NULL",
+        )
+        .bind(invitation)
+        .bind(user)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| DomainError::internal("database.shares.decline.failed", error))?
+        .rows_affected();
+        Ok(declined > 0)
+    }
+}

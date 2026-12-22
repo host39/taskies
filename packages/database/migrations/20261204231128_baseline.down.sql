@@ -2,5 +2,10 @@
 
 DROP TABLE backups;
 DROP TABLE backup_settings;
+DROP TABLE record_exits;
+DROP TABLE list_members;
 DROP TABLE records;
+DROP FUNCTION leave_records;
+DROP FUNCTION leave_changed_lists;
+DROP FUNCTION leave_deleted_list;
 DROP SEQUENCE records_seq;

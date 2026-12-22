@@ -7,6 +7,7 @@ mod paired_link;
 mod paired_planning;
 mod paired_time;
 mod paired_title;
+mod shared_lists;
 mod sync_service;
 
 pub use crate::domains::sync::services::sync_service::{

@@ -10,7 +10,9 @@ use rsauth::smtp::{SmtpConfig, SmtpMailer};
 use rsauth::{AuthConfig, RsAuth};
 use taskies_core::{AttachmentService, BackupService, BlobStore, BoxError, Clock, Ports};
 use taskies_database::operations::migrate;
-use taskies_database::{DbPool, Env, SqlxBackupRepository, SqlxRecordRepository};
+use taskies_database::{
+    DbPool, Env, SqlxBackupRepository, SqlxRecordRepository, SqlxShareRepository,
+};
 use taskies_logger::LoggerOptions;
 use taskies_storage::{LocalBlobs, S3Blobs};
 
@@ -111,6 +113,7 @@ impl ApiContext {
             db: db.clone(),
             auth: auth.clone(),
             records,
+            shares: Arc::new(SqlxShareRepository::new(db.clone())),
             blobs,
             backups: backups.clone(),
         });

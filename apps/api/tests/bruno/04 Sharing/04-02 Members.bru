@@ -1,0 +1,28 @@
+meta {
+  name: 04-02 Members
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/lists/home/members
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.items.length: eq 1
+  res.body.items[0].role: eq owner
+  res.body.items[0].you: eq true
+}
+
+docs {
+  **Endpoint:** `GET /api/v1/lists/{listId}/members`
+
+  **This test verifies:** a list starts with its owner alone.
+}

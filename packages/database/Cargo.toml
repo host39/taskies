@@ -35,7 +35,7 @@ uuid = { workspace = true }
 [dev-dependencies]
 # A local TLS server for the post-quantum key exchange test of the Postgres connection.
 rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
 tokio-rustls = { workspace = true }
 # Registers the accounts that own records in the Postgres tests.
 rsauth = { workspace = true, features = ["migrate", "password", "postgres"] }

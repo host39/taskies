@@ -12,6 +12,7 @@ pub mod backups;
 pub mod envelopes;
 pub mod error;
 pub mod health;
+pub mod sharing;
 pub mod sync;
 
 pub use crate::attachments::{CHECKSUM_HEADER, UploadedAttachment};
@@ -21,6 +22,9 @@ pub use crate::backups::{
 pub use crate::envelopes::{DetailsResponse, ListResponse};
 pub use crate::error::ErrorResponse;
 pub use crate::health::{HealthResponse, ReadyResponse, RootResponse};
+pub use crate::sharing::{
+    InviteMemberRequest, ListInvitation, ListMember, MemberRoleRequest, SharedList,
+};
 pub use crate::sync::{
     AcceptedChange, ClearRecordsRequest, PairedDeletionTarget, PairedLabelRequest,
     PairedPlanningFields, PairedTaskCompletion, PairedTaskCreate, PairedTaskDelete, PairedTaskLink,

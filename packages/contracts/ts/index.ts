@@ -10,6 +10,10 @@ import type { BackupSettings } from "@contracts/generated/BackupSettings";
 import type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 import type { ErrorResponse } from "@contracts/generated/ErrorResponse";
 import type { HealthResponse } from "@contracts/generated/HealthResponse";
+import type { InviteMemberRequest } from "@contracts/generated/InviteMemberRequest";
+import type { ListInvitation } from "@contracts/generated/ListInvitation";
+import type { ListMember } from "@contracts/generated/ListMember";
+import type { MemberRoleRequest } from "@contracts/generated/MemberRoleRequest";
 import type { PairedTaskCompletion } from "@contracts/generated/PairedTaskCompletion";
 import type { PairedTaskCreate } from "@contracts/generated/PairedTaskCreate";
 import type { PairedTaskNotes } from "@contracts/generated/PairedTaskNotes";
@@ -22,6 +26,7 @@ import type { RejectedChange } from "@contracts/generated/RejectedChange";
 import type { RestoreRequest } from "@contracts/generated/RestoreRequest";
 import type { RestoreResult } from "@contracts/generated/RestoreResult";
 import type { RootResponse } from "@contracts/generated/RootResponse";
+import type { SharedList } from "@contracts/generated/SharedList";
 import type { SyncRecord } from "@contracts/generated/SyncRecord";
 import type { SyncRequest } from "@contracts/generated/SyncRequest";
 import type { SyncResponse } from "@contracts/generated/SyncResponse";
@@ -43,7 +48,11 @@ export type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsReque
 export type { DetailsResponse } from "@contracts/generated/DetailsResponse";
 export type { ErrorResponse } from "@contracts/generated/ErrorResponse";
 export type { HealthResponse } from "@contracts/generated/HealthResponse";
+export type { InviteMemberRequest } from "@contracts/generated/InviteMemberRequest";
+export type { ListInvitation } from "@contracts/generated/ListInvitation";
+export type { ListMember } from "@contracts/generated/ListMember";
 export type { ListResponse } from "@contracts/generated/ListResponse";
+export type { MemberRoleRequest } from "@contracts/generated/MemberRoleRequest";
 export type { PairedLabelRequest } from "@contracts/generated/PairedLabelRequest";
 export type { PairedTaskCompletion } from "@contracts/generated/PairedTaskCompletion";
 export type { PairedTaskCreate } from "@contracts/generated/PairedTaskCreate";
@@ -58,6 +67,7 @@ export type { RejectedChange } from "@contracts/generated/RejectedChange";
 export type { RestoreRequest } from "@contracts/generated/RestoreRequest";
 export type { RestoreResult } from "@contracts/generated/RestoreResult";
 export type { RootResponse } from "@contracts/generated/RootResponse";
+export type { SharedList } from "@contracts/generated/SharedList";
 export type { SyncRecord } from "@contracts/generated/SyncRecord";
 export type { SyncRequest } from "@contracts/generated/SyncRequest";
 export type { SyncResponse } from "@contracts/generated/SyncResponse";
@@ -163,6 +173,9 @@ export const apiRoutes = {
   pairedTime: "/api/v1/sync/paired-time",
   pairedLabel: "/api/v1/sync/paired-label",
   records: "/api/v1/records",
+  /** People in shared lists (`docs/sync.md`, "Shared Lists"): `{lists}/{listId}/members`. */
+  lists: "/api/v1/lists",
+  invitations: "/api/v1/invitations",
   attachments: "/api/v1/attachments",
   /** Server backups (`docs/backup.md`, "Server Backups"). */
   backups: "/api/v1/backups",
@@ -337,12 +350,48 @@ export const syncRecordSchema = z.object({
 }) satisfies z.ZodType<SyncRecord>;
 
 /** `POST /api/v1/sync`: not wrapped in `{ data }` (`docs/sync.md`). */
+/** What an account may do in a shared list. */
+export const listRoleSchema = z.enum(["owner", "editor", "viewer"]);
+export type ListRole = z.infer<typeof listRoleSchema>;
+
+export const sharedListSchema = z.object({
+  id: z.string(),
+  role: listRoleSchema,
+}) satisfies z.ZodType<SharedList>;
+
+/** `GET /api/v1/lists/{listId}/members` item. */
+export const listMemberSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  role: listRoleSchema,
+  joined: z.boolean(),
+  you: z.boolean(),
+}) satisfies z.ZodType<ListMember>;
+
+/** `GET /api/v1/invitations` item. */
+export const listInvitationSchema = z.object({
+  id: z.string(),
+  list: z.string(),
+  owner: z.string(),
+  role: listRoleSchema,
+}) satisfies z.ZodType<ListInvitation>;
+
+export const inviteMemberRequestSchema = z.object({
+  account: z.string(),
+  role: listRoleSchema,
+}) satisfies z.ZodType<InviteMemberRequest>;
+
+export const memberRoleRequestSchema = z.object({
+  role: listRoleSchema,
+}) satisfies z.ZodType<MemberRoleRequest>;
+
 export const syncResponseSchema = z.object({
   cursor: seqSchema,
   accepted: z.array(acceptedChangeSchema),
   rejected: z.array(rejectedChangeSchema),
   pull: z.array(syncRecordSchema),
   more: z.boolean(),
+  shares: z.array(sharedListSchema).optional(),
 }) satisfies z.ZodType<SyncResponse>;
 
 /** `GET /api/v1/sync/status`, inside `{ data }`. */

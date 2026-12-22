@@ -113,6 +113,7 @@ impl SyncService {
             rejected: Vec::new(),
             pull: Vec::new(),
             more: false,
+            shares: None,
         })
     }
 }

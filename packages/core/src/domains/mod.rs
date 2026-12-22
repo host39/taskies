@@ -5,4 +5,5 @@
 
 pub mod attachments;
 pub mod backups;
+pub mod sharing;
 pub mod sync;

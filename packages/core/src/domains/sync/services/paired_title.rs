@@ -158,6 +158,7 @@ impl SyncService {
                 accepted: vec![],
                 pull: vec![],
                 more: false,
+                shares: None,
                 rejected: vec![Rejected {
                     kind: "tasks".to_owned(),
                     id,
@@ -231,6 +232,7 @@ impl SyncService {
             rejected: vec![],
             pull: vec![],
             more: false,
+            shares: None,
         })
     }
 }

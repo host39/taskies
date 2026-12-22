@@ -1,0 +1,30 @@
+meta {
+  name: 04-04 Invite To Unknown List
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/v1/lists/missing/members
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+body:json {
+  { "account": "nobody-by-this-name", "role": "editor" }
+}
+
+assert {
+  res.status: eq 404
+  res.body.code: eq ENTITY_NOT_FOUND
+}
+
+docs {
+  **Endpoint:** `POST /api/v1/lists/missing/members`
+
+  **This test verifies:** without the list, the answer says nothing about the account.
+}

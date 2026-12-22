@@ -138,6 +138,7 @@ impl SyncService {
             rejected: vec![],
             pull: vec![],
             more: false,
+            shares: None,
         })
     }
 }

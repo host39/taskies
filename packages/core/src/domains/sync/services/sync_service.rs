@@ -6,10 +6,12 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
+use crate::domains::sharing::{Role, Share};
 use crate::domains::sync::entities::{
     Change, Kind, MAX_PUSH, PULL_LIMIT, Record, Verdict, Write, encrypted, judge, key_id,
 };
 use crate::domains::sync::repositories::{RecordRepository, Status, Vaults};
+use crate::domains::sync::services::shared_lists::{Outcome, SharedLists, seen};
 use crate::shared::errors::{DomainError, DomainResult};
 
 /// Why plaintext is refused while end-to-end encryption is on.
@@ -56,7 +58,7 @@ pub struct Rejected {
     pub kind: String,
     pub id: String,
     pub reason: Reason,
-    /// What was wrong, for [`Reason::Invalid`].
+    /// What was wrong, for [`Reason::Invalid`] and for a change the caller's role does not allow.
     pub message: Option<String>,
     /// The server's copy, for [`Reason::Conflict`].
     pub current: Option<Record>,
@@ -70,6 +72,8 @@ pub struct Synced {
     pub rejected: Vec<Rejected>,
     pub pull: Vec<Record>,
     pub more: bool,
+    /// The shared lists the account can reach now; `None` for a paired edit, which does not look.
+    pub shares: Option<Vec<Share>>,
 }
 
 pub struct SyncService {
@@ -124,7 +128,13 @@ impl SyncService {
         // removed during this request is seen by the next one (devices change it before or
         // after the rewrite, never in the middle of a push).
         let vault = self.vault(user).await?;
-        let mut transaction = self.records.begin(user).await?;
+        let mut transaction = self.records.begin_shared(user).await?;
+        let mut shares = transaction.shares().await?;
+        if vault.is_some() && shares.iter().any(|share| share.role != Role::Owner) {
+            // An encrypted account must not send plaintext, which shared lists need.
+            transaction.leave_lists().await?;
+            shares.retain(|share| share.role == Role::Owner);
+        }
         let keys: Vec<(Kind, String)> = valid
             .iter()
             .map(|(kind, change)| (*kind, change.id.clone()))
@@ -136,12 +146,17 @@ impl SyncService {
             .map(|record| ((record.kind, record.id.clone()), record))
             .collect();
 
+        let lists = SharedLists::load(transaction.as_mut(), &shares, &valid, &stored).await?;
+
         // The vault decides whether content must be encrypted, and with which key: with one,
         // only envelopes of its key id are accepted; without one, only plaintext. The keyring
         // record (a sealed "off" for a key id) decides nothing here; it is never deleted, so
         // devices that hold the key can always find it.
         let mut writes = Vec::new();
         let mut revived = Vec::new();
+        let mut accepted = Vec::new();
+        // Seqs the device need not pull: it holds what they stand for.
+        let mut known = Vec::new();
         for (kind, mut change) in valid {
             let current = stored.get(&(kind, change.id.clone()));
             let refusal = if kind == Kind::Keyring {
@@ -168,6 +183,16 @@ impl SyncService {
                     message: Some(message.to_owned()),
                     current: None,
                 });
+                continue;
+            }
+            if let Some(route) = lists.route(kind, &change, current) {
+                match route.apply(transaction.as_mut(), change).await? {
+                    Outcome::Accepted { change, seqs } => {
+                        accepted.push(change);
+                        known.extend(seqs);
+                    }
+                    Outcome::Rejected(refused) => rejected.push(refused),
+                }
                 continue;
             }
             crate::domains::sync::services::paired_label::preserve_links(
@@ -212,28 +237,36 @@ impl SyncService {
         } else {
             transaction.write(&writes).await?
         };
-        let accepted: Vec<Accepted> = writes
-            .into_iter()
-            .zip(&seqs)
-            .zip(revived)
-            .map(|((write, seq), revived)| Accepted {
+        accepted.extend(writes.into_iter().zip(&seqs).zip(revived).map(
+            |((write, seq), revived)| Accepted {
                 kind: write.kind,
                 id: write.id,
                 seq: *seq,
                 revived,
-            })
-            .collect();
+            },
+        ));
+        known.extend(&seqs);
 
-        let mut pull = transaction.pull(cursor, &seqs, PULL_LIMIT + 1).await?;
-        let more = pull.len() > PULL_LIMIT;
-        pull.truncate(PULL_LIMIT);
+        let mut rows = transaction
+            .pull_shared(cursor, &known, PULL_LIMIT + 1)
+            .await?;
+        let more = rows.len() > PULL_LIMIT;
+        rows.truncate(PULL_LIMIT);
         transaction.commit().await?;
+        let pull: Vec<Record> = rows
+            .into_iter()
+            .map(|(shared, record)| if shared { seen(record) } else { record })
+            .collect();
 
         let pulled = pull.last().map(|record| record.seq);
         let cursor = if more {
             pulled.unwrap_or(cursor)
         } else {
-            seqs.iter().copied().chain(pulled).fold(cursor, i64::max)
+            accepted
+                .iter()
+                .map(|accepted| accepted.seq)
+                .chain(pulled)
+                .fold(cursor, i64::max)
         };
         Ok(Synced {
             cursor,
@@ -241,6 +274,7 @@ impl SyncService {
             rejected,
             pull,
             more,
+            shares: Some(shares),
         })
     }
 

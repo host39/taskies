@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use uuid::Uuid;
 
+use crate::domains::sharing::Share;
 use crate::domains::sync::entities::{Kind, Record, Write};
 use crate::shared::errors::DomainResult;
 
@@ -21,6 +22,11 @@ pub trait RecordRepository: Send + Sync {
     /// Starts the transaction of one sync request. Sync requests of the same user run one at a
     /// time, so `seq` grows in commit order for every user and no pull misses a record.
     async fn begin(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>>;
+
+    /// Like [`RecordRepository::begin`], for a sync request that also reaches the lists others
+    /// share with the user. It holds the locks of their owners as well, so `seq` grows in commit
+    /// order over everything the user can see.
+    async fn begin_shared(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>>;
 
     async fn status(&self, user: Uuid) -> DomainResult<Status>;
 
@@ -64,6 +70,36 @@ pub trait RecordTransaction: Send {
 
     /// At most `limit` records with `seq > after`, oldest first, leaving out the seqs in `skip`.
     async fn pull(&mut self, after: i64, skip: &[i64], limit: usize) -> DomainResult<Vec<Record>>;
+
+    /// Like [`RecordTransaction::lock`], in the account that owns a list shared with the user.
+    async fn lock_in(&mut self, owner: Uuid, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>>;
+
+    /// Like [`RecordTransaction::write`], in the account that owns a list shared with the user.
+    async fn write_in(&mut self, owner: Uuid, writes: &[Write]) -> DomainResult<Vec<i64>>;
+
+    /// The lists the user joined, and the user's own lists that others are in or invited to.
+    async fn shares(&mut self) -> DomainResult<Vec<Share>>;
+
+    /// The live records among `keys` in lists the user joined, with their owners, locked.
+    async fn shared_records(
+        &mut self,
+        keys: &[(Kind, String)],
+    ) -> DomainResult<Vec<(Uuid, Record)>>;
+
+    /// Those of `lists` the user was in once and can no longer reach.
+    async fn departed(&mut self, lists: &[String]) -> DomainResult<Vec<String>>;
+
+    /// Takes the user out of every list others share with them.
+    async fn leave_lists(&mut self) -> DomainResult<()>;
+
+    /// Like [`RecordTransaction::pull`], with the records of the lists the user joined (`true`
+    /// next to each) and a deletion for every record that left them.
+    async fn pull_shared(
+        &mut self,
+        after: i64,
+        skip: &[i64],
+        limit: usize,
+    ) -> DomainResult<Vec<(bool, Record)>>;
 
     async fn commit(self: Box<Self>) -> DomainResult<()>;
 }

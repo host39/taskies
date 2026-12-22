@@ -33,6 +33,19 @@ pub const SCHEMA_TABLES: &[TableDoc] = &[
         ],
     },
     TableDoc {
+        name: "list_members",
+        summary: "Who each shared list is shared with (docs/sync.md): owner, list id, account, role",
+        omitted_columns: &[OmittedColumn {
+            name: "invited_as",
+            reason: "the username or email address of an invited person",
+        }],
+    },
+    TableDoc {
+        name: "record_exits",
+        summary: "Records an account can no longer reach through a shared list: kind, id, seq",
+        omitted_columns: &[],
+    },
+    TableDoc {
         name: "backup_settings",
         summary: "Server backup schedule of each user (docs/backup.md) and the state of its runs",
         omitted_columns: &[],
