@@ -1,34 +1,36 @@
-# syntax=docker/dockerfile:1
-#
-# API image with the `server` and `migrate` binaries, and `taskies-mcp` (the MCP server's HTTP
-# transport, run as its own container). Build from the repository root:
-#   docker build -f apps/api/Dockerfile -t taskies-api .
-# See docs/deployment-container.md.
+# syntax=docker/dockerfile:1.21@sha256:27f9262d43452075f3c410287a2c43f5ef1bf7ec2bb06e8c9eeb1b8d453087bc
+# Build from the repository root. See docs/deployment-container.md.
 
-FROM rust:1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a AS build
+# The pinned Rust image brings the C compiler, linker, and CA bundle, so nothing is installed here.
+FROM rust:1.100.1-alpine@sha256:68c96a48cf7f805dc474b7f73379b03b79753d9894bf35d2fbdfa5c59b06e8b0 AS build
+SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 WORKDIR /app
 
-COPY . .
+COPY .cargo/config.toml .cargo/config.toml
+COPY Cargo.toml Cargo.lock ./
+COPY apps/api/ apps/api/
+COPY apps/mcp/ apps/mcp/
+COPY packages/ packages/
+# `taskies-mcp` ships in the same image and runs as its own container (docs/deployment-container.md).
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \
-    cargo build --release --locked --no-default-features --features taskies-api/methods \
-      -p taskies-api -p taskies-database -p taskies-mcp \
-    && mkdir -p /out \
-    && cp target/release/server target/release/migrate target/release/taskies-mcp /out/
+    target="$(rustc -vV | sed -n 's/^host: //p')" \
+    && RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --locked \
+        --target "$target" -p taskies-api -p taskies-mcp --no-default-features \
+        --features taskies-api/methods --bin server --bin taskies-mcp \
+    && mkdir -p /out/data/attachments /out/data/backups \
+    && cp "target/$target/release/server" "target/$target/release/taskies-mcp" /out/ \
+    && readelf -l -d /out/server /out/taskies-mcp > /out.elf \
+    && ! grep -Eq 'INTERP|NEEDED' /out.elf
 
-FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
+FROM scratch
+COPY --from=build --chmod=0555 /out/server /server
+COPY --from=build --chmod=0555 /out/taskies-mcp /taskies-mcp
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+# The default `ATTACHMENTS_DIR` and `BACKUP_DIR`: a named volume on `/data` starts writable.
+COPY --from=build --chown=10001:10001 --chmod=0700 /out/data /data
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --no-create-home app
-
-COPY --from=build /out/ /usr/local/bin/
-
-USER app
-ENV HOST=0.0.0.0 \
-    PORT=3000
+USER 10001:10001
+ENV HOST=0.0.0.0 PORT=3000
 EXPOSE 3000
-
-# Run `migrate` as a one-off task before rolling out a new version.
-CMD ["server"]
+ENTRYPOINT ["/server"]
