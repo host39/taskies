@@ -1,0 +1,86 @@
+//! Request deadline: a request whose handler, including reading its body, takes longer than its
+//! limit gets `408 Request Timeout` and its work is dropped.
+//!
+//! The deadline ends when the response head is ready, so a streamed response body is not cut off.
+//! The server bounds the time to send headers itself (`apps/api` `helpers::serve`).
+
+use std::time::Duration;
+
+use axum::extract::Request;
+use axum::http::StatusCode;
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use taskies_contracts::ErrorResponse;
+
+use crate::error_handler::HttpError;
+
+/// The limit of a request anyone can send.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The limit of a request to `/api/v1`, which only signed-in people get to: attachment uploads of
+/// 25 MiB on a slow line, a first sync, a restore of a large backup.
+pub const TRANSFER_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+fn limit(request: &Request) -> Duration {
+    if request.uri().path().starts_with("/api/v1/") {
+        TRANSFER_TIMEOUT
+    } else {
+        REQUEST_TIMEOUT
+    }
+}
+
+pub async fn deadline(request: Request, next: Next) -> Response {
+    match tokio::time::timeout(limit(&request), next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => HttpError::Status {
+            status: StatusCode::REQUEST_TIMEOUT,
+            body: Box::new(ErrorResponse::new(
+                "The request took too long",
+                "REQUEST_TIMEOUT",
+            )),
+        }
+        .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::Router;
+    use axum::body::Body;
+    use axum::routing::get;
+    use tower::ServiceExt;
+
+    use super::*;
+
+    async fn slow() -> &'static str {
+        tokio::time::sleep(REQUEST_TIMEOUT * 2).await;
+        "late"
+    }
+
+    fn app() -> Router {
+        Router::new()
+            .route("/fast", get(|| async { "ok" }))
+            .route("/slow", get(slow))
+            .route("/api/v1/slow", get(slow))
+            .layer(axum::middleware::from_fn(deadline))
+    }
+
+    async fn status(path: &str) -> StatusCode {
+        let request = Request::builder()
+            .uri(path)
+            .body(Body::empty())
+            .expect("request");
+        app().oneshot(request).await.expect("response").status()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn answers_408_after_the_deadline() {
+        assert_eq!(status("/slow").await, StatusCode::REQUEST_TIMEOUT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leaves_fast_requests_and_transfers_alone() {
+        assert_eq!(status("/fast").await, StatusCode::OK);
+        assert_eq!(status("/api/v1/slow").await, StatusCode::OK);
+    }
+}

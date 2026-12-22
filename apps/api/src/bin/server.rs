@@ -1,9 +1,9 @@
 //! Long-running HTTP server (the default entrypoint).
 
-use std::net::SocketAddr;
 use std::process::ExitCode;
 
 use taskies_api::helpers::bootstrap::ApiContext;
+use taskies_api::helpers::serve::{Limits, serve as serve_app};
 use taskies_core::BoxError;
 use tokio::net::TcpListener;
 
@@ -44,14 +44,7 @@ async fn serve(context: ApiContext) -> Result<(), BoxError> {
     context.purge_hourly();
     context.clean_hourly();
     context.back_up_on_schedule();
-    // The peer address feeds rsauth's per-IP limits (`AUTH_TRUSTED_PROXIES` behind a proxy).
-    let app = context
-        .app
-        .clone()
-        .into_make_service_with_connect_info::<SocketAddr>();
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown())
-        .await?;
+    serve_app(listener, context.app.clone(), Limits::default(), shutdown()).await?;
 
     context.db.close().await;
     tracing::info!("api.server.stopped");

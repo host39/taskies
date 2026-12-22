@@ -18,7 +18,7 @@ use taskies_core::{
 };
 use taskies_database::DbPool;
 use taskies_middleware::{
-    CorsOptions, cors, not_found, request_id, request_logger, security_headers,
+    CorsOptions, cors, deadline, not_found, request_id, request_logger, security_headers,
 };
 
 use crate::helpers::vaults::AuthVaults;
@@ -97,6 +97,7 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
     // runs outside the auth router and the guard, which read it from the request header.
     router
         .fallback(not_found)
+        .layer(from_fn(deadline))
         .layer(from_fn(request_logger))
         .layer(from_fn(request_id))
         .layer(from_fn(security_headers))
