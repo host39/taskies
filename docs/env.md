@@ -20,6 +20,7 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `PORT` | No | `3000` | HTTP port |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, or `error` |
 | `CORS_ALLOWED_ORIGINS` | No | none | Comma-separated exact origins (`https://app.example.com`, `tauri://localhost`) browsers may call from, without a path or wildcard; a malformed entry stops startup. Localhost over HTTP is always allowed in `local` |
+| `AUTO_MIGRATE` | No | `true` | Apply pending migrations before listening. `false` requires [manually applied migrations](./deployment-container.md#migrations) and only verifies their history |
 | `DB_HOST` | Yes | none | Postgres host |
 | `DB_PORT` | Yes | none | Postgres port |
 | `DB_NAME` | Yes | none | Postgres database name |
@@ -27,7 +28,7 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `DB_PASSWORD` | Yes | none | Postgres password (inject from your secret store outside `local`) |
 | `DB_SSL` | No | off for `local`, on elsewhere | `true` or `false`; overrides the default. With TLS the API offers the hybrid post-quantum key exchange X25519MLKEM768 first; the Postgres server needs OpenSSL 3.5 or later to agree on it ([privacy.md](./privacy.md#transport-security)) |
 | `DB_SSL_ROOT_CERT` | No | bundled Mozilla roots | PEM file with the CA that signed the server certificate (for example a cloud provider bundle) |
-| `DB_READONLY_USER` | No | none | Must be `readonly` when set; used by `make migrate` to create the role |
+| `DB_READONLY_USER` | No | none | Must be `readonly` when set; used by `make migrate` and `server migrate` to manage the role |
 | `DB_READONLY_PASSWORD` | No | none | Password for the readonly role; `make migrate` skips the role when both readonly variables are unset |
 | `DATABASE_URL` | No | none | Only for the ignored Postgres tests: the server where `#[sqlx::test]` makes a throwaway database per test (`postgres://postgres:postgres@localhost:5432/postgres` locally) |
 | `ATTACHMENTS_STORAGE` | No | `local` | Where attachment files live: `local` (the folder `ATTACHMENTS_DIR`) or `s3` (an S3-compatible bucket, the `S3_*` variables below) ([Attachments](#attachments)) |
@@ -95,7 +96,9 @@ The file must be reachable at `https://<host>/.well-known/assetlinks.json` of th
 
 ## Migrate and Seed Binaries
 
-Both read the `DB_*` variables above, plus:
+The local `migrate` binary and `server migrate` apply migrations even when `AUTO_MIGRATE=false`. Only these manual commands use the optional `DB_READONLY_*` pair. Avoid passing those credentials to the running API.
+
+The manual commands and `seed` use the database connection settings above. Only `seed` reads `SEED_*` variables.
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
@@ -128,9 +131,9 @@ Sign-in is [rsauth](https://github.com/atb00ker/rsauth) with passwords, OpenID C
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP per minute to the public auth routes |
 | `AUTH_VAULT` | `true` (Taskies turns it on when unset) | rsauth's key vault at `/api/auth/vault`, where end-to-end encryption keeps each account's wrapped keys ([e2ee.md](./e2ee.md)). The API refuses to start with `false` |
 
-The API checks the `auth` schema at startup, so it needs a reachable, migrated database (`make migrate` runs rsauth's migrations before Taskies' own).
+Startup prepares the schema before rsauth is built: rsauth's `auth` migrations, then Taskies' own. With `AUTO_MIGRATE=false` run `server migrate` first.
 
-Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc` (only in `local`), and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/opaque/register/start` and `/finish`, `POST /api/auth/opaque/login/start` and `/finish`, `POST /api/auth/opaque/enroll/start` and `/finish`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`, `POST /api/auth/passkey/begin` and `/finish`, `POST /api/auth/password/forgot` and `/reset`, `POST /api/auth/signup/review` and `/decide`), each only while its method or feature is on.
+Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc` and `/ui` (only in `local`), and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/opaque/register/start` and `/finish`, `POST /api/auth/opaque/login/start` and `/finish`, `POST /api/auth/opaque/enroll/start` and `/finish`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`, `POST /api/auth/passkey/begin` and `/finish`, `POST /api/auth/password/forgot` and `/reset`, `POST /api/auth/signup/review` and `/decide`), each only while its method or feature is on.
 
 New OpenID Connect and email accounts wait for an administrator's approval by default (`pending`): they can sign in, and the web app keeps their session, but sync answers `403` until an administrator approves them, from the mailed link ([Signup Approval](#signup-approval)) or `POST /api/admin/users/{id}/approve`. On a first run without passwords, the web app asks for the setup token and, after the person signs in with the provider or an email code, calls `POST /api/auth/oidc/setup` or `/api/auth/email/setup`, which makes that account the approved administrator.
 

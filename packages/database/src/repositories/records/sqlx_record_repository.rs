@@ -371,7 +371,7 @@ mod tests {
     }
 
     async fn register(pool: &PgPool, username: &str) -> (RsAuth, SignedIn) {
-        crate::operations::migrate::run(pool)
+        crate::operations::migrate::prepare(pool, true)
             .await
             .expect("migrated");
         let config = AuthConfig::builder()

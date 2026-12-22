@@ -250,7 +250,7 @@ mod tests {
 
     /// Migrates the throwaway database and registers an account to own the backups.
     async fn setup(pool: &PgPool) -> Uuid {
-        crate::operations::migrate::run(pool)
+        crate::operations::migrate::prepare(pool, true)
             .await
             .expect("migrated");
         let config = AuthConfig::builder()

@@ -21,10 +21,27 @@ fn applies_defaults() {
     assert_eq!(config.host, "127.0.0.1");
     assert_eq!(config.port, 3000);
     assert_eq!(config.log_level, LogLevel::Info);
+    assert!(config.auto_migrate);
     assert!(config.cors_allowed_origins.is_empty());
     assert_eq!(config.attachments, AttachmentConfig::default());
     assert_eq!(config.backups, BackupConfig::default());
     assert_eq!(config.android, AndroidConfig::default());
+}
+
+#[test]
+fn parses_auto_migrate() {
+    let parse = |value| {
+        AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "production"),
+            ("AUTO_MIGRATE", value),
+        ]))
+    };
+    assert!(parse("true").expect("enabled").auto_migrate);
+    assert!(!parse("false").expect("manual mode").auto_migrate);
+    assert_eq!(
+        parse("never").expect_err("invalid").fields,
+        ["AUTO_MIGRATE"]
+    );
 }
 
 #[test]

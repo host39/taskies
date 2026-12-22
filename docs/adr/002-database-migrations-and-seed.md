@@ -6,48 +6,49 @@ Accepted
 
 ## Context
 
-Schema changes must be versioned and applied the same way locally, in CI, and on every release. The API must not own migrate or seed logic. Local development needs repeatable fixtures, and a read-only database role should exist for reporting or assistant tooling without access to secrets.
-
-With sqlx there is no schema DSL to generate migrations from: the migration SQL is the schema change.
+The database package owns schema changes, seed data and optional reporting grants. A single-server deployment should be able to apply reviewed migrations at startup. Operators who separate deployment credentials from application credentials need a read-only startup check.
 
 ## Decision
 
 ### Migrations
 
-- Migrations are reversible SQL pairs (`<timestamp>_<name>.up.sql` / `.down.sql`) in the database package, scaffolded with `make migrations name=<name>` and embedded into the `migrate` binary at compile time.
+- rsauth owns the `auth` schema and its history. It is applied before the application's own migrations, which reference `auth.users`; with `AUTO_MIGRATE=false` rsauth checks it when it is built.
+- Scaffold a reversible SQL pair (`<timestamp>_<name>.up.sql` and `.down.sql`) with `make migrations name=<name>`. Cargo watches the migrations directory and embeds the SQL in both `server` and `migrate`.
 - **Until `1.0.0` there is one baseline migration** and schema changes edit it. sqlx checksums every applied migration, so a database from an earlier baseline is recreated, not upgraded.
 - **From `1.0.0` on committed migrations are append-only**: mistakes are fixed with a new migration. A Claude Code pre-tool hook, paused until then, enforces this.
-- A person applies migrations; AI assistants never do.
-- `make migrate` (the `migrate` binary) applies migrations, then creates or updates the `readonly` role: it may connect, has `default_transaction_read_only` and a statement timeout, and gets `SELECT` only on tables registered in the schema registry (optionally excluding sensitive columns).
-- The API runtime reads and writes data only; it never runs migrations. Deployments run `migrate` as a one-off step before rolling out new code.
+- A person applies migrations to configured databases; AI assistants never do.
+- Startup defaults to `AUTO_MIGRATE=true`. sqlx takes a PostgreSQL advisory lock, checks history and applies pending migrations before the server listens. No seed or role changes run at startup.
+- With `AUTO_MIGRATE=false`, run `server migrate` before deployment. Startup only reads `_sqlx_migrations` and requires exactly the successful versions and checksums of the embedded up migrations. The manual step creates the history table even for an empty schema.
+- `make migrate` and `server migrate` share one command. It applies migrations regardless of `AUTO_MIGRATE`. Supplying both `DB_READONLY_USER=readonly` and `DB_READONLY_PASSWORD` also creates or updates the reporting role, sets read-only transactions by default and limits statement time.
+- Register tables and sensitive column exclusions in `packages/database/src/operations/describe/mod.rs`. The manual command grants table access explicitly. Rerun it after changing the registry to refresh those grants.
 
 ### Local Seed (SQL)
 
 - Seed data lives in the database package under `seed/<folder>/` (`local/` for `make seed`, `dev/` for a shared development database), applied in byte-wise filename order.
-- The `seed` binary refuses to run when `ENVIRONMENT=production`. Optional skip: `SEED_SKIP_IF_POPULATED=1` plus `SEED_SKIP_QUERY`.
+- The `seed` binary refuses to run when `ENVIRONMENT=production`. To skip populated databases, set `SEED_SKIP_IF_POPULATED=1` and `SEED_SKIP_QUERY`.
 - `make setup` runs migrate, then seed. Seed files are idempotent.
 
 ### Code Boundaries
 
 | Concern | Consumed by |
 | --- | --- |
-| Migrations | `migrate` binary (local, CI, deploy task) |
-| Readonly grants and schema registry | `migrate` binary |
+| Migrations | Server startup, `server migrate` and the local `migrate` binary |
+| Readonly grants and schema registry | Manual commands only |
 | Seed SQL | `seed` binary (`make seed`) |
-| API runtime | Reads and writes through repositories only |
+| Request handlers | Read and write through services and repositories |
 
 ## Consequences
 
 ### Positive
 
 - Clear split between schema (migrations), fixtures (seed), and runtime (repositories).
-- From `1.0.0` on applied history never changes, and a person applies every migration.
-- No `psql` or sqlx CLI needed on developer machines; the binaries share the API's `DB_*` variables.
+- Operators can deploy a single image with or without schema privileges for the API account.
+- The binaries share the API's `DB_*` variables and work without `psql` or the sqlx CLI.
 
 ### Negative
 
 - Migration SQL is written by hand, so column order and reversibility depend on review (see the `postgres-column-alignment` rule).
-- Deploys depend on running `migrate` before the new API version.
+- PostgreSQL must be reachable before the HTTP listener starts. Automatic migration requires an account allowed to change the schema.
 
 ### Neutral
 
@@ -59,10 +60,11 @@ With sqlx there is no schema DSL to generate migrations from: the migration SQL 
 | --- | --- |
 | Diesel with schema-diff generation | Closest to a generated workflow, but sync-first, heavier compile times, and the CLI needs `libpq` |
 | SeaORM migrations in Rust code | Migrations as code are still hand-written and add an ORM layer the template does not need |
-| Run migrations at API startup | Couples runtime to schema changes; unsafe with several instances starting at once |
+| Always require a separate migration job | Adds an extra step for a single-server deployment |
 
 ## References
 
+- [Container deployment](../deployment-container.md)
 - [env.md](../env.md)
 - [ADR-001: Domain-Driven Design](./001-domain-driven-design.md)
 - [sqlx migrations](https://docs.rs/sqlx/latest/sqlx/macro.migrate.html)

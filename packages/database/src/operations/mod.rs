@@ -1,4 +1,4 @@
-//! Operational tasks run by the `migrate` and `seed` binaries. The API does not use these.
+//! Database operations for API startup and the one-shot migration and seed commands.
 
 pub mod describe;
 pub mod migrate;
