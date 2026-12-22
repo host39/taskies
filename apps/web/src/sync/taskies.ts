@@ -26,7 +26,7 @@ import {
   sharedListSchema,
   syncResponseSchema,
 } from "@taskies/contracts";
-import { type Attachment, joinShared, listOf, splitShared } from "@taskies/wasm";
+import { type Attachment, joinShared, listOf, type Project, splitShared } from "@taskies/wasm";
 import {
   disableVault,
   fileProbeBytes,
@@ -295,7 +295,9 @@ class TaskiesFiles implements Files {
     const opens = (keys: DataKey) => opensFile(keys, attachment.id, head, size);
     const owner = opens(key) ? key : olderKeys(key, await this.vault.retired(input)).find(opens);
     try {
-      if (owner) return await openFile(owner, attachment.id, file);
+      const opened = owner && (await openFile(owner, attachment.id, file));
+      // Whoever has a replaced key can make such a file, but not its record.
+      if (opened && (await digest(opened)) === attachment.sha256.toLowerCase()) return opened;
     } catch {
       // A later chunk was changed or cut off.
     }
@@ -354,14 +356,20 @@ class Run {
   regrouped = false;
   /** The account's sharing keys, once the run needs them. */
   groups: Groups | undefined;
+  /** Lists that are the account's own, whatever the server says about them. */
+  private readonly mine: Set<string>;
   /** What members see of a record this run sent to somebody else's list, by outbox key. */
   private readonly views = new Map<string, unknown>();
 
   constructor(
     readonly account: string,
     readonly state: TaskiesState,
-    readonly key: DataKey | undefined
-  ) {}
+    readonly key: DataKey | undefined,
+    projects: Project[] = []
+  ) {
+    const own = projects.filter((project) => project.account === account);
+    this.mine = new Set(own.map(({ id }) => id).filter((id) => !this.joined(id)));
+  }
 
   /** Encryption is on and this device lacks its key: it must wait for the passphrase. */
   get locked(): boolean {
@@ -371,6 +379,14 @@ class Run {
   /** The key everything is written under, `undefined` for plaintext. */
   get target(): DataKey | undefined {
     return this.standing === "unlocked" && !this.state.leaving ? this.key : undefined;
+  }
+
+  /**
+   * This device found everything in the current form before. A record in another form is then not
+   * a leftover: somebody without the current key made it, so it is refused.
+   */
+  get settled(): boolean {
+    return this.target !== undefined && this.state.form === this.target.kid;
   }
 
   /** Every key this device can open records with. */
@@ -386,7 +402,9 @@ class Run {
     if (data === null || !CONTENT.has(kind)) return { data, current: true };
     if (typeof data !== "object") return undefined;
     if (!("sealed" in data) && !("shared" in data)) {
-      return { data, current: !this.target || this.joined(listOf(kind, data)) };
+      if (!this.target) return { data, current: true };
+      if (this.settled || this.joined(listOf(kind, data))) return this.foreign(kind);
+      return { data, current: false };
     }
     await loadCrypto();
     if (isShared(data)) return this.openShared(kind, id, data);
@@ -396,10 +414,29 @@ class Run {
     try {
       const opened = openRecord(key, kind, id, data);
       const list = listOf(kind, opened as object);
+      if (list !== undefined) this.claim(list);
       return { data: opened, current: key === this.target && !this.groupOf(list) };
     } catch {
       return this.damaged(kind);
     }
+  }
+
+  /** Leaves out a record that anybody could have written. */
+  private foreign(kind: string): undefined {
+    this.warn(`A ${kind} record that is not encrypted with this account's key was refused.`);
+  }
+
+  /**
+   * Notes a list as the account's own. The server cannot give it to somebody else, which would
+   * encrypt it for their group.
+   */
+  private claim(list: string): void {
+    this.mine.add(list);
+    const { shares } = this.state;
+    if (!this.target || !shares || !this.joined(list)) return;
+    const { [list]: _, ...rest } = shares;
+    this.state.shares = rest;
+    this.warn("The server said that a list of yours belongs to somebody else, which was ignored.");
   }
 
   /** The key of the account with that id; without one the vault is read again, or it is skipped. */
@@ -462,7 +499,7 @@ class Run {
       if (kind === "projects" && group === data.group) this.regroup(id, data.group);
       return {
         data: joinShared({ shared, own: mine }),
-        current: this.settled(data, own),
+        current: this.inForm(data, own),
       };
     } catch {
       return this.damaged(kind);
@@ -470,7 +507,7 @@ class Run {
   }
 
   /** Whether a shared list's record is in the form this device would write. */
-  private settled({ list, group }: SharedEnvelope, own: DataKey | undefined): boolean {
+  private inForm({ list, group }: SharedEnvelope, own: DataKey | undefined): boolean {
     // Its owner's devices take care of a list somebody else shares.
     if (this.joined(list)) return true;
     if (!this.target || this.state.groups?.[list] !== group) return false;
@@ -503,6 +540,7 @@ class Run {
       this.state.shares = Object.fromEntries(
         response.shares.map(({ id, ...share }) => [id, shareSchema.parse(share)])
       );
+      for (const list of this.mine) this.claim(list);
     }
     for (const accepted of response.accepted) this.accept(accepted);
     for (const rejected of response.rejected) await this.reject(rejected);
@@ -671,7 +709,7 @@ export class TaskiesAdapter implements Adapter {
   async run(input: RunInput): Promise<RunOutput> {
     const { account, secret, key } = input;
     if (!secret) throw new SyncError("Sign in to sync this account.", "signedOut");
-    const run = new Run(account.id, readState(account.state), key);
+    const run = new Run(account.id, readState(account.state), key, input.snapshot.projects);
     await this.readVault(input, run);
     // Never push plaintext, never store what cannot be read: wait for the passphrase.
     if (run.locked) return run.output();
@@ -776,11 +814,10 @@ export class TaskiesAdapter implements Adapter {
       return;
     }
     await loadCrypto();
-    const settled = header?.kid === key?.kid && state.form === header?.kid && !again;
-    const retired = key && !settled ? await this.vault.retired(input) : [];
+    const known = header?.kid === key?.kid && state.form === header?.kid && !again;
+    const retired = key && !known ? await this.vault.retired(input) : [];
     try {
       run.standing = standing(key, state.vaultEpoch ?? 0, header, retired);
-      run.older = key && retired.length ? olderKeys(key, retired) : [];
     } catch (error) {
       if (isVaultError(error, "Unproven")) throw new UnprovenError(UNPROVEN);
       throw new SyncError(FORGED, "error");
@@ -799,6 +836,10 @@ export class TaskiesAdapter implements Adapter {
       if (end) state.vaultEpoch = Math.max(state.vaultEpoch ?? 0, end.epoch + 1);
     }
     if (state.form !== state.vault) delete state.form;
+    // Once everything is under the current key, a replaced one opens nothing any more.
+    run.older = key && retired.length && !run.settled ? olderKeys(key, retired) : [];
+    // This device refused what others wrote back in plaintext before the vault went.
+    if (!header) state.cursor = 0;
   }
 
   /**

@@ -187,7 +187,7 @@ A record of such a list has another form:
 
 - `shared` is what members see, under the group's key (label `taskies/shared/v1`). `own` holds the owner's private fields (labels, reminders, app links, the list's place), under the owner's account key (label `taskies/own/v1`). The server leaves `own` out for members, and keeps the stored one when a member changes the record.
 - The project's `own` names its group. The owner's devices take a list's group only from there, so the server cannot pick one.
-- The server reads `list` and `group` to route the record and to check the key. The device refuses a record whose content names another list than `list`.
+- The server reads `list` and `group` to route the record and to check the key. The device refuses a record whose content names another list than `list`, and any record of somebody else's list that is not encrypted.
 
 **Sharing a list:**
 
@@ -226,8 +226,10 @@ A record of such a list has another form:
 
 - The adapter keeps in the account's `state`: `cursor`; `vault`, the vault's `kid`; `vaultEpoch`; `form`, the `kid` under which this device found every record and file; `leaving` while this device turns encryption off.
 - Push: while unlocked, every outgoing record is encrypted with the vault's key. A **locked** device pushes nothing, stores nothing and shows "Locked: enter your encryption passphrase". It never pushes plaintext.
-- Pull: records are decrypted before they reach the store, with the vault's key or one it replaced (opened from the retired entries).
-- **Writing back.** A record or file in another form than the current one (plaintext, or under a replaced key) is stored and then written back in the current form, by whichever unlocked device finds it. It keeps its `updatedAt` and goes out on the `seq` it was read at, so an edit made meanwhile on another device wins.
+- Pull: records are decrypted before they reach the store, with the vault's key or, until everything was found under it, one it replaced (opened from the retired entries).
+- **Writing back.** A record or file in another form than the current one (plaintext, or under a replaced key) is stored and then written back in the current form, by whichever unlocked device finds it while it reads everything. It keeps its `updatedAt` and goes out on the `seq` it was read at, so an edit made meanwhile on another device wins.
+- **Refusing the rest.** Once `form` is the vault's `kid`, nothing honest is left in another form. The device then refuses plaintext and records of a replaced key, with a warning, so neither the server nor the finder of a lost device can add any. It reads the account from the start after encryption was turned off elsewhere with proof, and after the person restored a server backup.
+- **Whose list it is.** A list with a record under the account's own key is the account's own. When the server says that it belongs to somebody else, the device ignores that, because it would encrypt the list for their group.
 - **Reading everything.** While `form` is not the vault's `kid`, a run reads the account from the start and looks at every file, so it finds all that is left. `form` is set only when nothing was. That is why any device can finish what another began, and an interruption needs no record of its progress.
 - A record of a key the device does not know makes it read the vault again (encryption may have been turned on, or its key replaced, during the run) and lock if it lacks the key. What stays unknown is skipped with a warning, and so is a record that does not decrypt (damaged or changed on the server).
 - A change the server refused because the vault changed since the run read it stays in the outbox and goes out again, in the new form, on the next run.
@@ -288,7 +290,7 @@ A rewrite takes about one sync request per 500 records, plus, for each attachmen
 - **Members see each other.** A group's member list names every account in it, and new members can read what the list held before they joined.
 - **Metadata.** See [What the Server Sees](#what-the-server-sees).
 - **CalDAV on another device.** The either-or rule is checked when encryption is turned on and when a CalDAV account is added, on the device that does it. A device that already has a CalDAV account and learns from the server that another device turned encryption on keeps both; its CalDAV projects never reach the Taskies account, so nothing crosses over, but the settings page should be used to remove one of them.
-- **Added records.** Devices take an unencrypted record in an encrypted account as one that was not rewritten yet, and encrypt it. So a malicious server can add records of its own, or replace a record by an unencrypted one, though it cannot read any.
+- **Added records.** Until a device has found everything under the current key once, it takes an unencrypted record, or one under a replaced key, as one that was not rewritten yet, and encrypts it. So a malicious server can add records of its own on a device that was just unlocked, while encryption or a new key is being rolled out, and after the person restored a server backup. `taskies-mcp` never takes unencrypted records, but opens those under a replaced key.
 - **Devices without the key.** A device that has never held the vault's key cannot tell a hidden vault from encryption turned off (trust on first use).
 - **Vault read outside the sync transaction.** The server reads the vault before each sync request's transaction, so a push that races the creation of a vault can still store plaintext; the device that turns encryption on rewrites every record afterwards.
 - **The proof of key possession does not change** while the key stays the same (rsauth ADR-007): anyone who copies one change or removal request can replay its proof. The apps never log these bodies; replacing the key ends it.

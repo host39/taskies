@@ -187,7 +187,7 @@ export function ServerBackups({ account }: { account: Account }) {
           run(async () => {
             await client.restore(chosen.backup.id);
             await load();
-            await sync?.run(account.id, true);
+            await sync?.readRestored(account.id);
           });
         }}
       >
