@@ -52,20 +52,6 @@ pub fn open(header: &Header, secret: &Unlock<'_>, seen: i64) -> BridgeResult<(Ke
     Err(last)
 }
 
-/// The key id of `keys`, as the vault and the record envelopes write it.
-pub fn kid(keys: &Keys) -> String {
-    let export = keys.export();
-    export
-        .split_once('.')
-        .map(|(kid, _)| kid.to_owned())
-        .unwrap_or_default()
-}
-
-/// The record key of `keys`: the same 32 bytes as the vault's data key.
-pub fn record_key(keys: &Keys) -> taskies_crypto::DataKey {
-    taskies_crypto::DataKey::new(*keys.key().bytes())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,7 +84,7 @@ mod tests {
         let (keys, recovery, header) = vault();
         let (opened, _) = open(&header, &Unlock::Recovery(&recovery.format()), 0).expect("unlock");
         assert_eq!(opened.key().bytes(), keys.key().bytes());
-        assert_eq!(kid(&opened), header.kid);
+        assert_eq!(opened.kid().to_string(), header.kid);
     }
 
     #[test]

@@ -160,7 +160,7 @@ impl SharingService {
     /// The server cannot tell which list an encrypted record belongs to, and an encrypted
     /// account must not send plaintext, so encryption and sharing exclude each other.
     async fn require_plaintext(&self, user: Uuid) -> DomainResult<()> {
-        if self.vaults.kid(user).await?.is_some() {
+        if self.vaults.status(user).await?.is_some() {
             return Err(refused(
                 "End-to-end encryption is on for this account, so it cannot use shared lists.",
                 "ENCRYPTION_ON",

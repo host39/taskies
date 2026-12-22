@@ -3,9 +3,7 @@ use serde_json::{Value, json};
 use taskies_domain::model::{Link, LinkApp, Task};
 use uuid::{Uuid, Variant, Version};
 
-use crate::{
-    Accepted, DomainError, DomainResult, ENCRYPTION_ON, Kind, MAX_ID, SyncService, Synced, Write,
-};
+use crate::{Accepted, DomainError, DomainResult, Kind, MAX_ID, SyncService, Synced, Write};
 
 pub struct PairedCompletionEdit {
     pub id: String,
@@ -35,12 +33,8 @@ impl SyncService {
                 "Use the selected task and its current sync sequence.",
             ));
         }
-        if self.vault(user).await?.is_some() {
-            return Err(DomainError::business_rule(
-                ENCRYPTION_ON,
-                "COMPLETION_SYNC_UNAVAILABLE",
-            ));
-        }
+        self.require_plaintext(user, "COMPLETION_SYNC_UNAVAILABLE")
+            .await?;
         let mut transaction = self.records.begin(user).await?;
         let current = transaction
             .lock(&[(Kind::Tasks, edit.id.clone())])

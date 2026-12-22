@@ -1,10 +1,17 @@
 // The account's key vault on a Taskies server (rsauth, mounted at `/api/auth/vault`;
 // `docs/e2ee.md`, "Key Vault"). It reads the header and sends what `@taskies/wasm/crypto` makes;
-// the server never sees the key. Change and disable bodies hold the proof of key possession, so
+// the server never sees the key. Change, rotate and disable bodies hold the proof of key possession, so
 // nothing here logs a body.
 
 import { errorResponseSchema } from "@taskies/contracts";
-import type { NewVault, VaultChange, VaultDisable, VaultHeader } from "@taskies/wasm/crypto";
+import type {
+  NewVault,
+  RetiredKey,
+  VaultChange,
+  VaultDisable,
+  VaultHeader,
+  VaultRotation,
+} from "@taskies/wasm/crypto";
 import { baseUrl } from "@web/sync/auth";
 import { type Fetch, SyncError, type Vault, type VaultInput } from "@web/sync/types";
 import { z } from "zod";
@@ -31,6 +38,18 @@ const headerSchema = z.object({
     seal: z.string(),
     slots: z.array(slotSchema),
   }),
+});
+
+const retiredSchema = z.object({
+  items: z.array(
+    z.object({
+      kid: z.string(),
+      epoch: z.number().int(),
+      nextKid: z.string().optional(),
+      seal: z.string(),
+      wrap: z.string().optional(),
+    })
+  ),
 });
 
 const nextSchema = z.object({ data: z.object({ epoch: z.number().int().min(1) }) });
@@ -115,6 +134,16 @@ export class TaskiesVault implements Vault {
     return header(response);
   }
 
+  async retired(input: VaultInput): Promise<RetiredKey[]> {
+    const response = await this.send(input, `${VAULT}/retired`, "GET");
+    if (!response.ok) throw await failure(response);
+    const parsed = retiredSchema.safeParse(await response.json().catch(() => undefined));
+    if (!parsed.success) {
+      throw new SyncError("The server sent an answer this app does not understand.", "error");
+    }
+    return parsed.data.items;
+  }
+
   async next(input: VaultInput): Promise<number> {
     const response = await this.send(input, `${VAULT}/next`, "GET");
     if (!response.ok) throw await failure(response);
@@ -134,6 +163,12 @@ export class TaskiesVault implements Vault {
 
   async change(input: VaultInput, change: VaultChange): Promise<VaultHeader> {
     const response = await this.send(input, VAULT, "PATCH", change);
+    if (!response.ok) throw await failure(response);
+    return header(response);
+  }
+
+  async rotate(input: VaultInput, rotation: VaultRotation): Promise<VaultHeader> {
+    const response = await this.send(input, `${VAULT}/rotate`, "POST", rotation);
     if (!response.ok) throw await failure(response);
     return header(response);
   }

@@ -72,7 +72,7 @@ import {
 import { projectAccounts } from "@web/sync/outbox";
 import { Peer, PeerError, peerBase } from "@web/sync/peer";
 import { isJoined } from "@web/sync/shares";
-import { readState } from "@web/sync/taskies";
+import { encrypted, readState } from "@web/sync/taskies";
 import { localDateTime } from "@web/views/dates";
 import type { Workspace } from "@web/workspace/workspace";
 import { z } from "zod";
@@ -255,8 +255,7 @@ export class Links {
     const account = this.sync.account(id);
     if (account?.kind !== "taskies" || this.encrypting.has(id) || !this.sync.secret(id))
       return false;
-    const state = readState(account.state);
-    return !(state.vault || state.off || state.pending || state.rewrite);
+    return !encrypted(account.state);
   }
 
   requireDisconnected(id: string) {

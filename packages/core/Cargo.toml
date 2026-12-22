@@ -9,7 +9,7 @@ license.workspace = true
 
 [features]
 # In-memory fakes of the repository ports (`taskies_core::testing`), for tests in other crates.
-testing = []
+testing = ["dep:rsauth"]
 
 [dependencies]
 async-trait = { workspace = true }
@@ -17,6 +17,7 @@ bytes = { workspace = true }
 futures-core = { workspace = true }
 # The time zone database is bundled, so schedules work on any host.
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+rsauth = { workspace = true, features = ["vault"], optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -28,6 +29,7 @@ uuid = { workspace = true, features = ["v4", "serde"] }
 
 [dev-dependencies]
 age = { workspace = true }
+rsauth = { workspace = true, features = ["vault"] }
 tokio = { workspace = true }
 
 [lints]

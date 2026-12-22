@@ -6,20 +6,23 @@ import { createProject } from "@taskies/wasm";
 import {
   createVault,
   isEnvelope,
-  type Keyring,
-  keyringOff,
+  isSealedFile,
   type NewVault,
+  type RetiredKey,
   sealFile,
   sealRecord,
   type VaultChange,
   type VaultDisable,
   type VaultHeader,
+  type VaultKeys,
+  type VaultRotation,
   type VaultSlot,
 } from "@taskies/wasm/crypto";
 import { type FakeBrowser, FakeKey, fakeBrowser } from "@test/authenticator";
 import { loadTestCrypto, loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
-import { keyId, ONLY_PASSWORD, Sync } from "@web/sync/engine";
+import { keyId, Sync } from "@web/sync/engine";
+import type { KeyStore } from "@web/sync/keys";
 import { readState, TaskiesAdapter } from "@web/sync/taskies";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -56,8 +59,10 @@ class Server {
   seq = 0;
   pushes: Push[] = [];
   vault: VaultHeader | undefined;
-  /** The epoch of the last disabled vault: a new one starts above it, as rsauth keeps it. */
-  retired = 0;
+  /** The account's ended keys; a new vault starts above their epochs. */
+  retired: RetiredKey[] = [];
+  /** Requests that fail as if the connection broke, once each: a path, and how many to let pass. */
+  breaks: { path: string; after: number } | undefined;
   /** The sign-in is too old to create a vault (`REAUTH_REQUIRED`). */
   reauth = false;
   /** Another device changes the vault before each change (`VAULT_CONFLICT`). */
@@ -75,17 +80,28 @@ class Server {
 
   fetch = async (url: string, init: RequestInit = {}): Promise<Response> => {
     const path = new URL(url).pathname;
+    if (this.breaks && path.startsWith(this.breaks.path) && this.breaks.after-- === 0) {
+      this.breaks = undefined;
+      throw new TypeError("network");
+    }
     if (typeof init.body === "string") this.sent.push(init.body);
     if (path.startsWith("/api/auth/vault")) return this.keys(path, init);
-    if (path === "/api/v1/sync") return this.sync(JSON.parse(String(init.body)));
+    if (path === "/api/v1/sync") return this.sync(JSON.parse(String(init.body)), this.vault);
+    if (path === "/api/v1/sync/plaintext") return this.sync(JSON.parse(String(init.body)));
     const id = decodeURIComponent(path.split("/").pop() ?? "");
     if (init.method === "PUT") {
-      if (!this.record("attachments", id)?.data) return new Response("{}", { status: 404 });
-      this.files.set(id, new Uint8Array(init.body as ArrayBuffer));
+      const data = this.record("attachments", id)?.data;
+      if (!data) return new Response("{}", { status: 404 });
+      const bytes = new Uint8Array(await (init.body as Blob).arrayBuffer());
+      if (isEnvelope(data) !== isSealedFile(bytes, bytes.length)) {
+        return new Response("{}", { status: 400 });
+      }
+      this.files.set(id, bytes);
       return new Response("{}", { status: 200 });
     }
     const bytes = this.files.get(id);
-    return bytes ? new Response(bytes.slice()) : new Response("{}", { status: 404 });
+    const headers = { "content-length": String(bytes?.length) };
+    return bytes ? new Response(bytes.slice(), { headers }) : new Response("{}", { status: 404 });
   };
 
   /** `/api/auth/vault`: the slot rules, the epoch and the proof, as rsauth checks them. */
@@ -95,8 +111,10 @@ class Server {
     if (path === "/api/auth/vault" && method === "GET") {
       return this.vault ? Response.json({ data: this.vault }) : refusal(404, "VAULT_MISSING");
     }
+    if (path === "/api/auth/vault/retired") return Response.json({ items: this.retired });
+    const ended = Math.max(0, ...this.retired.map((retired) => retired.epoch));
     if (path === "/api/auth/vault/next" && method === "GET") {
-      const epoch = Math.max(this.vault?.epoch ?? 0, this.retired) + 1;
+      const epoch = Math.max(this.vault?.epoch ?? 0, ended) + 1;
       return Response.json({ data: { epoch } });
     }
     if (path === "/api/auth/vault" && method === "POST") {
@@ -104,7 +122,7 @@ class Server {
       if (this.vault) return refusal(409, "VAULT_EXISTS");
       const created = body as NewVault;
       const epoch = created.epoch ?? 1;
-      if (created.epoch !== undefined && epoch <= this.retired) {
+      if (created.epoch !== undefined && epoch <= ended) {
         return refusal(409, "VAULT_CONFLICT");
       }
       const slots = created.slots.map((slot) => ({ ...slot, lastUsedAt: null }));
@@ -124,9 +142,21 @@ class Server {
     if ((await digest(request.proof)) !== vault.verifier) return refusal(403, "PROOF_INVALID");
     if (this.conflict || request.epoch !== vault.epoch) return refusal(409, "VAULT_CONFLICT");
     if (path === "/api/auth/vault/disable") {
-      this.retired = Math.max(this.retired, vault.epoch);
+      this.retired.unshift({ kid: vault.kid, epoch: vault.epoch, seal: request.retiredSeal });
       this.vault = undefined;
       return new Response(null, { status: 204 });
+    }
+    if (path === "/api/auth/vault/rotate") {
+      const { retiredSeal, retiredWrap, proof: _, ...next } = body as VaultRotation;
+      this.retired.unshift({
+        kid: vault.kid,
+        epoch: vault.epoch,
+        nextKid: next.kid,
+        seal: retiredSeal,
+        wrap: retiredWrap,
+      });
+      this.vault = { ...next, epoch: vault.epoch + 1 };
+      return Response.json({ data: this.vault });
     }
     const change = body as VaultChange;
     const stored = (slot: VaultSlot) => ({ ...slot, lastUsedAt: null });
@@ -143,23 +173,26 @@ class Server {
     return Response.json({ data: this.vault });
   }
 
-  private sync(body: { cursor?: number; push?: Push[] }): Response {
+  private sync(body: { cursor?: number; push?: Push[] }, vault?: VaultHeader): Response {
     const push = body.push ?? [];
     this.pushes.push(...push);
     const accepted: { kind: string; id: string; seq: number }[] = [];
     const rejected: unknown[] = [];
     for (const change of push) {
-      // The keyring is never deleted.
-      if (change.kind === "keyring" && change.data === null) {
-        rejected.push({ kind: change.kind, id: change.id, reason: "invalid", message: "keyring" });
-        continue;
-      }
-      if (
-        change.kind !== "keyring" &&
-        change.data !== null &&
-        isEnvelope(change.data) !== this.enabled
-      ) {
-        rejected.push({ kind: change.kind, id: change.id, reason: "invalid", message: "form" });
+      const kid = isEnvelope(change.data) ? change.data.kid : undefined;
+      if (change.data !== null && kid !== vault?.kid) {
+        const code = !vault
+          ? "ENCRYPTION_OFF"
+          : kid
+            ? "ENCRYPTION_KEY_REPLACED"
+            : "ENCRYPTION_REQUIRED";
+        rejected.push({
+          kind: change.kind,
+          id: change.id,
+          reason: "invalid",
+          message: "form",
+          code,
+        });
         continue;
       }
       const current = this.record(change.kind, change.id);
@@ -184,7 +217,7 @@ class Server {
 const PASSPHRASE = "correct horse battery";
 
 /** A device: its own store, workspace and engine, one Taskies account on `server`. */
-async function device(server: Server) {
+async function device(server: Server, keys?: KeyStore) {
   const store = new MemoryStore();
   let clock = 10_000;
   let next = 0;
@@ -200,6 +233,7 @@ async function device(server: Server) {
     {
       now: () => clock++,
       id: () => `acc-${++next}`,
+      keys,
     }
   );
   const account = await sync.addAccount(
@@ -228,12 +262,37 @@ async function enable(phone: Device): Promise<string> {
 }
 
 function contents(server: Server): Stored[] {
-  return [...server.records.values()].filter((row) => row.kind !== "keyring" && row.data !== null);
+  return [...server.records.values()].filter((row) => row.data !== null);
 }
 
-/** The "off" keyring of a key nobody here holds, sealed with it. */
-function foreignOff(updatedAt: number): Keyring {
-  return keyringOff(createVault("some other passphrase", 1).keys, updatedAt);
+/** A device's key, as a browser that keeps it stores it. */
+async function keyOf(phone: Device): Promise<VaultKeys> {
+  await phone.sync.rememberKey(phone.id, true);
+  const { secrets } = await phone.store.loadDevice();
+  return JSON.parse(secrets.find((row) => row.id === keyId(phone.id))?.secret ?? "{}");
+}
+
+/** The device after a restart: the same storage, a new engine. */
+async function restart(phone: Device, server: Server, keys?: KeyStore): Promise<Device> {
+  let clock = 1_000_000;
+  const now = () => clock++;
+  const workspace = await Workspace.open(phone.store, now);
+  const adapters = { taskies: new TaskiesAdapter(server.fetch) };
+  const sync = await Sync.open(workspace, phone.store, adapters, { now, keys });
+  await sync.run(phone.id);
+  return { store: phone.store, workspace, sync, id: phone.id };
+}
+
+/** The key ids the server's records are encrypted with; `plain` for plaintext. */
+function forms(server: Server): string[] {
+  const kid = (data: unknown) => (isEnvelope(data) ? data.kid : "plain");
+  return [...new Set(contents(server).map((row) => kid(row.data)))];
+}
+
+async function replace(phone: Device, passphrase: string): Promise<string> {
+  const made = await phone.sync.prepareKey(phone.id, passphrase);
+  await phone.sync.replaceKey(phone.id, made);
+  return made.recovery;
 }
 
 function titles(phone: Device): string[] {
@@ -261,9 +320,9 @@ describe("end-to-end encryption", () => {
     expect(contents(server).length).toBeGreaterThan(1);
     expect(contents(server).every((row) => isEnvelope(row.data))).toBe(true);
     expect(JSON.stringify([...server.records.values()])).not.toContain("Buy a boat");
-    expect(laptop.sync.encryption(laptop.id)).toEqual({ enabled: true, unlocked: true });
+    expect(laptop.sync.encryption(laptop.id)).toMatchObject({ enabled: true, unlocked: true });
     expect(laptop.sync.getState().status[laptop.id]?.status).toBe("synced");
-    expect(readState(laptop.sync.account(laptop.id)?.state).rewrite).toBeUndefined();
+    expect(laptop.sync.encryption(laptop.id).pending).toBe(false);
 
     // Edits after that go out encrypted.
     await laptop.workspace.addTask({ title: "Paint it", projectId: project.id });
@@ -295,7 +354,6 @@ describe("end-to-end encryption", () => {
     const slots = phone.sync.vault(phone.id)?.slots ?? [];
     expect(slots.map((slot) => slot.kind).sort()).toEqual(["passphrase", "recovery_key"]);
     expect(slots.find((slot) => slot.kind === "passphrase")?.lastUsedAt).toBeTruthy();
-    expect(server.record("keyring", "keyring")).toBeUndefined();
     expect(phone.workspace.snapshot().projects.find((row) => row.id === project.id)?.name).toBe(
       "Secret plans"
     );
@@ -317,14 +375,13 @@ describe("end-to-end encryption", () => {
     await laptop.sync.disableEncryption(laptop.id);
     expect(server.vault).toBeUndefined();
     expect(server.enabled).toBe(false);
-    // The keyring says off for the vault's key, so devices that hold it can tell.
-    const off = server.record("keyring", "keyring")?.data as Keyring | undefined;
-    expect(off).toMatchObject({ kid });
+    // The ended key's proof stays, so devices that hold it can tell.
+    expect(server.retired).toMatchObject([{ kid }]);
     expect(contents(server).length).toBeGreaterThan(0);
     expect(contents(server).some((row) => isEnvelope(row.data))).toBe(false);
     expect(laptop.sync.encryption(laptop.id).enabled).toBe(false);
 
-    // No vault: the phone checks the seal of the "off" keyring with its key, then goes on in
+    // No vault: the phone checks the proof with its key, then goes on in
     // plaintext.
     await phone.sync.run(phone.id);
     expect(phone.sync.getState().status[phone.id]?.status).toBe("synced");
@@ -347,52 +404,24 @@ describe("end-to-end encryption", () => {
     expect(phone.workspace.snapshot().tasks.map((task) => task.title)).toContain("Shared later");
   });
 
-  test("plaintext the server slips in below the cursor is ignored", async () => {
+  test("plaintext on the server of an encrypted account is encrypted by the device that finds it", async () => {
     const server = new Server();
     const laptop = await device(server);
     await enable(laptop);
+    const label = { id: "l9", name: "Straggler", order: 0, createdAt: 1, updatedAt: 1 };
+    const row = { kind: "labels", id: "l9", data: label, seq: ++server.seq, updatedAt: 1 };
+    server.records.set("labels|l9", row);
     await laptop.sync.run(laptop.id);
-    // A record the device never pushed, with a seq the device has already pulled past.
-    server.records.set("labels|planted", {
-      kind: "labels",
-      id: "planted",
-      data: { id: "planted", name: "Planted", order: 0, updatedAt: 1 },
-      seq: server.seq,
-      updatedAt: 1,
-    });
-    // An honest server never sends what is at or below the cursor; this one does.
-    const honest = server.fetch;
-    server.fetch = async (url, init = {}) => {
-      const response = await honest(url, init);
-      if (!url.endsWith("/sync")) return response;
-      const body = await response.json();
-      body.pull.unshift(server.record("labels", "planted"));
-      return Response.json(body);
-    };
-    const adapter = new TaskiesAdapter((url, init) => server.fetch(String(url), init));
-    const account = laptop.sync.account(laptop.id);
-    if (!account) throw new Error("no account");
-    const output = await adapter.run({
-      account,
-      secret: "token",
-      key: JSON.parse(
-        (await laptop.store.loadDevice()).secrets.find((row) => row.id === keyId(laptop.id))
-          ?.secret ?? "{}"
-      ),
-      changes: [],
-      meta: new Map(),
-      snapshot: laptop.workspace.snapshot(),
-      now: 1,
-    });
-    expect(JSON.stringify(output.remote)).not.toContain("Planted");
-    expect(output.warnings.join(" ")).toContain("unencrypted labels record was ignored");
+    expect(laptop.workspace.snapshot().labels.map((other) => other.name)).toContain("Straggler");
+    expect(forms(server)).toEqual([server.vault?.kid]);
+    expect(server.record("labels", "l9")?.updatedAt).toBe(1);
   });
 
   test("a record of a key this device does not know is skipped, not a lock", async () => {
     const server = new Server();
     const laptop = await device(server);
     await enable(laptop);
-    const stray = sealRecord("Q".repeat(43), "BBBBBBBBBBBBBBBBBBBBBA", "labels", "stray", {
+    const stray = sealRecord(createVault(PASSPHRASE, 1).keys, "labels", "stray", {
       id: "stray",
       name: "Stray",
       order: 0,
@@ -411,7 +440,7 @@ describe("end-to-end encryption", () => {
     expect(server.record("labels", laptop.workspace.snapshot().labels[0]?.id ?? "")).toBeDefined();
   });
 
-  test("a decrypted file must match its attachment's SHA-256", async () => {
+  test("a file that was changed, cut off or swapped for plaintext is refused", async () => {
     const server = new Server();
     const laptop = await device(server);
     await enable(laptop);
@@ -419,18 +448,22 @@ describe("end-to-end encryption", () => {
     const attachment = await laptop.workspace.addAttachment(task.id, {
       name: "notes.txt",
       type: "text/plain",
-      bytes: new TextEncoder().encode("the real contents").buffer,
+      bytes: new Uint8Array(100_000).fill(7).buffer,
     });
     await laptop.sync.run(laptop.id);
-    const key = JSON.parse(
-      (await laptop.store.loadDevice()).secrets.find((row) => row.id === keyId(laptop.id))
-        ?.secret ?? "{}"
-    ) as { kid: string; key: string };
-    const other = new TextEncoder().encode("other contents!!!");
-    server.files.set(attachment.id, sealFile(key.key, key.kid, attachment.id, other));
+    const stored = server.files.get(attachment.id) ?? new Uint8Array();
     const phone = await device(server);
     await phone.sync.unlock(phone.id, PASSPHRASE);
+    server.files.set(attachment.id, stored.slice(0, 70_000));
+    await expect(phone.sync.download(attachment.id)).rejects.toThrow("could not be decrypted");
+    server.files.set(attachment.id, new Uint8Array(100_000).fill(8));
     await expect(phone.sync.download(attachment.id)).rejects.toThrow("does not match");
+    const other = new Blob([new Uint8Array(100_000).fill(8)]);
+    const sealed = await sealFile(await keyOf(phone), "another-id", other);
+    server.files.set(attachment.id, new Uint8Array(await sealed.arrayBuffer()));
+    await expect(phone.sync.download(attachment.id)).rejects.toThrow("could not be decrypted");
+    server.files.set(attachment.id, stored);
+    expect((await phone.sync.download(attachment.id))?.size).toBe(100_000);
   });
 
   // Five passphrase stretches (Argon2id, about a second each on a CI runner): more than the
@@ -471,15 +504,13 @@ describe("end-to-end encryption", () => {
     });
     await laptop.sync.run(laptop.id);
     const stored = server.files.get(attachment.id);
-    expect(stored?.length).toBe(bytes.byteLength + 44);
+    expect(stored?.length).toBe(bytes.byteLength + 36 + 16);
     expect(new TextDecoder().decode(stored)).not.toContain("secret contents");
-    const record = server.record("attachments", attachment.id)?.data as { size?: number };
-    expect(record.size).toBe(bytes.byteLength + 44);
 
     const phone = await device(server);
     await phone.sync.unlock(phone.id, PASSPHRASE);
     const downloaded = await phone.sync.download(attachment.id);
-    expect(new TextDecoder().decode(downloaded)).toBe("the file's secret contents");
+    expect(await downloaded?.text()).toBe("the file's secret contents");
   });
 
   test("files uploaded before encryption are rewritten when it is turned on", async () => {
@@ -507,7 +538,7 @@ describe("key vault", () => {
     await enable(laptop);
     expect(server.vault?.epoch).toBe(1);
     await laptop.sync.disableEncryption(laptop.id);
-    expect(server.retired).toBe(1);
+    expect(server.retired).toMatchObject([{ epoch: 1 }]);
     await laptop.sync.run(laptop.id);
     await enable(laptop);
     expect(server.vault?.epoch).toBe(2);
@@ -515,7 +546,7 @@ describe("key vault", () => {
     expect(status(laptop)).toBe("synced");
   });
 
-  test("a device that held the old key follows a new vault after the sealed off, and never an older epoch", async () => {
+  test("a device that held the old key follows a new vault after the proof, and never an older epoch", async () => {
     const server = new Server();
     const laptop = await device(server);
     await laptop.workspace.addTask({ title: "Across keys", projectId: "shared" });
@@ -527,16 +558,15 @@ describe("key vault", () => {
     await enable(laptop);
     expect(server.vault?.epoch).toBe(2);
     expect(server.vault?.kid).not.toBe(first?.kid);
-    // The keyring still says off for the phone's key: it follows the new vault, locked.
+    // The proof still says off for the phone's key: it follows the new vault, locked.
     await phone.sync.run(phone.id);
     expect(status(phone)).toBe("locked");
     expect(readState(phone.sync.account(phone.id)?.state)).toMatchObject({
       vault: server.vault?.kid,
       vaultEpoch: 2,
-      released: first?.kid,
     });
     // The first vault again, whose seal the phone's key verifies: its epoch is below what the
-    // phone saw for the account, so it is refused, though its key id is another.
+    // key's proof says ended it, so it is refused.
     const current = server.vault;
     server.vault = first;
     await phone.sync.run(phone.id);
@@ -552,31 +582,10 @@ describe("key vault", () => {
     const laptop = await device(server);
     const prepared = await laptop.sync.prepareEncryption(laptop.id, PASSPHRASE);
     await expect(laptop.sync.enableEncryption(laptop.id, prepared)).rejects.toThrow(
-      "Sign in to this account again to turn on encryption."
+      "Sign in to this account again first."
     );
     expect(server.vault).toBeUndefined();
     expect(laptop.sync.encryption(laptop.id).enabled).toBe(false);
-  });
-
-  test("the vault decides over the keyring", async () => {
-    const server = new Server();
-    const laptop = await device(server);
-    await enable(laptop);
-    // A keyring that says off, under a key nobody has: it decides nothing while a vault exists.
-    server.records.set("keyring|keyring", {
-      kind: "keyring",
-      id: "keyring",
-      data: foreignOff(2),
-      seq: ++server.seq,
-      updatedAt: 2,
-    });
-    await laptop.workspace.addTask({ title: "Still secret", projectId: "shared" });
-    await laptop.sync.run(laptop.id);
-    expect(status(laptop)).toBe("synced");
-    expect(laptop.sync.encryption(laptop.id)).toEqual({ enabled: true, unlocked: true });
-    expect(contents(server).every((row) => isEnvelope(row.data))).toBe(true);
-    const phone = await device(server);
-    expect(status(phone)).toBe("locked");
   });
 
   test("an older vault (a lower epoch) stops sync", async () => {
@@ -609,7 +618,7 @@ describe("key vault", () => {
     expect(server.pushes).toEqual([]);
   });
 
-  test("a hidden vault without a sealed off keyring stops sync", async () => {
+  test("a hidden vault without proof stops sync until the person confirms", async () => {
     const server = new Server();
     const laptop = await device(server);
     await laptop.workspace.addTask({ title: "Private", projectId: "shared" });
@@ -620,23 +629,22 @@ describe("key vault", () => {
     await laptop.workspace.addTask({ title: "Must stay secret", projectId: "shared" });
     await laptop.sync.run(laptop.id);
     expect(status(laptop)).toBe("error");
-    expect(JSON.stringify(server.pushes)).not.toContain("Must stay secret");
+    expect(laptop.sync.getState().status[laptop.id]?.unproven).toBe(true);
 
-    // An "off" keyring the server made up does not do either.
-    server.records.set("keyring|keyring", {
-      kind: "keyring",
-      id: "keyring",
-      data: { ...foreignOff(2), kid: vault?.kid },
-      seq: ++server.seq,
-      updatedAt: 2,
-    });
+    // A proof the server made up does not do either.
+    const forged = createVault("some other passphrase", 1).vault.seal;
+    server.retired = [{ kid: vault?.kid ?? "", epoch: 1, seal: forged }];
     await laptop.sync.run(laptop.id);
     expect(status(laptop)).toBe("error");
-    expect(JSON.stringify(server.pushes)).not.toContain("Must stay secret");
-    expect(laptop.sync.encryption(laptop.id)).toEqual({ enabled: true, unlocked: true });
+    expect(server.pushes).toEqual([]);
+    expect(laptop.sync.encryption(laptop.id)).toMatchObject({ enabled: true, unlocked: true });
+
+    await laptop.sync.confirmEnded(laptop.id);
+    expect(status(laptop)).toBe("synced");
+    expect(laptop.sync.encryption(laptop.id)).toMatchObject({ enabled: false, unlocked: false });
   });
 
-  test("a new recovery key replaces the old one; the last way to unlock stays", async () => {
+  test("a new recovery key replaces the old one; the last one stays", async () => {
     const server = new Server();
     const laptop = await device(server);
     await laptop.workspace.addTask({ title: "Recoverable", projectId: "shared" });
@@ -656,13 +664,12 @@ describe("key vault", () => {
     await phone.sync.recover(phone.id, second, "the passphrase after loss");
     expect(titles(phone)).toContain("Recoverable");
 
-    const recovery = server.vault?.slots.find((slot) => slot.kind === "recovery_key");
-    await laptop.sync.removeSlot(laptop.id, recovery?.id ?? "");
-    expect(laptop.sync.vault(laptop.id)?.slots.map((slot) => slot.kind)).toEqual(["passphrase"]);
-    const passphrase = server.vault?.slots[0]?.id ?? "";
-    await expect(laptop.sync.removeSlot(laptop.id, passphrase)).rejects.toThrow(
-      "The last way to unlock cannot be removed."
+    const slot = (kind: string) => server.vault?.slots.find((other) => other.kind === kind)?.id;
+    await expect(laptop.sync.removeSlot(laptop.id, slot("recovery_key") ?? "")).rejects.toThrow(
+      "always has a recovery key"
     );
+    await laptop.sync.removeSlot(laptop.id, slot("passphrase") ?? "");
+    expect(server.vault?.slots.map((other) => other.kind)).toEqual(["recovery_key"]);
     expect(status(laptop)).toBe("synced");
   });
 
@@ -731,7 +738,7 @@ describe("security keys", () => {
     expect(server.vault?.slots.every((slot) => !slot.lastUsedAt)).toBe(true);
   });
 
-  test("keys and the passphrase can be swapped; only the last way to unlock stays", async () => {
+  test("keys and the passphrase can be swapped; the recovery key stays", async () => {
     const server = new Server();
     const laptop = await device(server);
     await laptop.workspace.addTask({ title: "Kept through swaps", projectId: "shared" });
@@ -739,26 +746,16 @@ describe("security keys", () => {
     browser = fakeBrowser(new FakeKey("blue"));
     await laptop.sync.addKey(laptop.id, "Blue");
     const kid = server.vault?.kid;
-    const without = (kind: string) =>
-      (server.vault?.slots ?? []).filter((slot) => slot.kind !== kind).map((slot) => slot.id);
-    const only = (kind: string) =>
-      (server.vault?.slots ?? []).filter((slot) => slot.kind === kind).map((slot) => slot.id);
+    const slot = (label: string) =>
+      server.vault?.slots.find((other) => other.label === label)?.id ?? "";
+    const labels = () => server.vault?.slots.map((other) => other.label).sort();
 
-    // Drop the passphrase and the recovery key: the key alone unlocks.
-    for (const slot of [...only("passphrase"), ...only("recovery_key")]) {
-      await laptop.sync.removeSlot(laptop.id, slot);
-    }
-    expect(server.vault?.slots.map((slot) => slot.kind)).toEqual(["security_key"]);
-    await expect(laptop.sync.removeSlot(laptop.id, only("security_key")[0] ?? "")).rejects.toThrow(
-      "The last way to unlock cannot be removed."
-    );
-
+    await laptop.sync.removeSlot(laptop.id, slot("Passphrase"));
     // A new key replaces the old one; the vault key, and so the data, stays the same.
     browser.key = new FakeKey("green");
     await laptop.sync.addKey(laptop.id, "Green");
-    const blue = server.vault?.slots.find((slot) => slot.label === "Blue");
-    await laptop.sync.removeSlot(laptop.id, blue?.id ?? "");
-    expect(server.vault?.slots.map((slot) => slot.label)).toEqual(["Green"]);
+    await laptop.sync.removeSlot(laptop.id, slot("Blue"));
+    expect(labels()).toEqual(["Green", "Recovery key"]);
     expect(server.vault?.kid).toBe(kid);
     const phone = await device(server);
     await phone.sync.unlockKey(phone.id);
@@ -766,8 +763,8 @@ describe("security keys", () => {
 
     // A passphrase can be added back, then the key removed.
     await laptop.sync.changePassphrase(laptop.id, "a passphrase added later");
-    for (const slot of without("passphrase")) await laptop.sync.removeSlot(laptop.id, slot);
-    expect(server.vault?.slots.map((slot) => slot.kind)).toEqual(["passphrase"]);
+    await laptop.sync.removeSlot(laptop.id, slot("Green"));
+    expect(labels()).toEqual(["Passphrase", "Recovery key"]);
     const tablet = await device(server);
     await tablet.sync.unlock(tablet.id, "a passphrase added later");
     expect(titles(tablet)).toContain("Kept through swaps");
@@ -1051,24 +1048,6 @@ describe("password slot", () => {
     expect(phone.sync.passwordStale(phone.id)).toBe(false);
     expect(await phone.sync.unlockPassword(phone.id, exportKey(7))).toBe("unlocked");
   });
-
-  test("the password is never the only way to unlock", async () => {
-    const server = new Server();
-    const laptop = await withPassword(server, 5);
-    const passphrase = server.vault?.slots.find((slot) => slot.kind === "passphrase")?.id ?? "";
-    await laptop.sync.removeSlot(laptop.id, passphrase);
-    const recovery = server.vault?.slots.find((slot) => slot.kind === "recovery_key")?.id ?? "";
-    const epoch = server.vault?.epoch;
-    await expect(laptop.sync.removeSlot(laptop.id, recovery)).rejects.toThrow(ONLY_PASSWORD);
-    expect(server.vault?.epoch).toBe(epoch);
-    expect(server.vault?.slots.map((slot) => slot.kind).sort()).toEqual([
-      "password",
-      "recovery_key",
-    ]);
-    // The password slot itself can go while another way stays.
-    await laptop.sync.removeSlot(laptop.id, passwordSlot(server)?.id ?? "");
-    expect(server.vault?.slots.map((slot) => slot.kind)).toEqual(["recovery_key"]);
-  });
 });
 
 describe("switching rules", () => {
@@ -1116,10 +1095,227 @@ describe("switching rules", () => {
     const server = new Server();
     const laptop = await device(server);
     await enable(laptop);
-    expect((await laptop.store.loadDevice()).secrets.map((row) => row.id)).toContain(
-      keyId(laptop.id)
-    );
+    await laptop.sync.rememberKey(laptop.id, true);
+    const secrets = async () => (await laptop.store.loadDevice()).secrets.map((row) => row.id);
+    expect(await secrets()).toContain(keyId(laptop.id));
     await laptop.sync.removeAccount(laptop.id, true);
-    expect((await laptop.store.loadDevice()).secrets).toEqual([]);
+    expect(await secrets()).toEqual([]);
+  });
+});
+
+describe("replacing the key", () => {
+  const NEW = "a passphrase for the new key";
+
+  test("everything is encrypted again, and other devices unlock with the new passphrase", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    const task = await laptop.workspace.addTask({ title: "Rotated", projectId: "shared" });
+    const attachment = await laptop.workspace.addAttachment(task.id, {
+      name: "a.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("file contents").buffer,
+    });
+    await enable(laptop);
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    const old = server.vault?.kid;
+    const before = server.files.get(attachment.id);
+
+    const recovery = await replace(laptop, NEW);
+    expect(server.vault?.kid).not.toBe(old);
+    expect(forms(server)).toEqual([server.vault?.kid]);
+    expect(server.files.get(attachment.id)).not.toEqual(before);
+    expect(laptop.sync.encryption(laptop.id).pending).toBe(false);
+
+    await phone.workspace.addLabel("while-away");
+    await phone.sync.run(phone.id);
+    expect(status(phone)).toBe("locked");
+    await expect(phone.sync.unlock(phone.id, PASSPHRASE)).rejects.toThrow();
+    await phone.sync.unlock(phone.id, NEW);
+    expect(status(phone)).toBe("synced");
+    expect(forms(server)).toEqual([server.vault?.kid]);
+    expect(await (await phone.sync.download(attachment.id))?.text()).toBe("file contents");
+
+    const tablet = await device(server);
+    await tablet.sync.recover(tablet.id, recovery, "the passphrase after loss");
+    expect(titles(tablet)).toContain("Rotated");
+  }, 20_000);
+
+  test("one device is interrupted, another finishes", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    const task = await laptop.workspace.addTask({ title: "Half way", projectId: "shared" });
+    const attachment = await laptop.workspace.addAttachment(task.id, {
+      name: "a.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("file contents").buffer,
+    });
+    await enable(laptop);
+    const old = server.vault?.kid;
+    // The connection breaks after the vault changed, before a record is written.
+    server.breaks = { path: "/api/v1/sync", after: 1 };
+    await replace(laptop, NEW);
+    expect(status(laptop)).toBe("offline");
+    expect(laptop.sync.encryption(laptop.id).pending).toBe(true);
+    expect(forms(server)).toEqual([old]);
+
+    // The phone reads everything through the new key, and writes it back.
+    const phone = await device(server);
+    server.breaks = { path: "/api/v1/attachments", after: 0 };
+    await phone.sync.unlock(phone.id, NEW);
+    expect(status(phone)).toBe("offline");
+    await phone.sync.run(phone.id);
+    expect(status(phone)).toBe("synced");
+    expect(titles(phone)).toContain("Half way");
+    expect(await (await phone.sync.download(attachment.id))?.text()).toBe("file contents");
+    expect(forms(server)).toEqual([server.vault?.kid]);
+    expect(phone.sync.encryption(phone.id).pending).toBe(false);
+
+    await laptop.sync.run(laptop.id);
+    expect(laptop.sync.encryption(laptop.id).pending).toBe(false);
+    expect(status(laptop)).toBe("synced");
+  }, 20_000);
+
+  test("two replacements in a row still open the first key's records", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await laptop.workspace.addTask({ title: "Two keys ago", projectId: "shared" });
+    await enable(laptop);
+    const first = structuredClone([...server.records]);
+    await replace(laptop, NEW);
+    await replace(laptop, "and one more passphrase");
+    // As if neither had written anything back.
+    server.records = new Map(first.map(([key, row]) => [key, { ...row, seq: ++server.seq }]));
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, "and one more passphrase");
+    expect(titles(phone)).toContain("Two keys ago");
+    expect(forms(server)).toEqual([server.vault?.kid]);
+  }, 20_000);
+});
+
+describe("turning off", () => {
+  test("an interruption keeps the vault, and the next sync finishes", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await laptop.workspace.addTask({ title: "Halfway out", projectId: "shared" });
+    await enable(laptop);
+    server.breaks = { path: "/api/v1/sync/plaintext", after: 1 };
+    await expect(laptop.sync.disableEncryption(laptop.id)).rejects.toThrow("not off yet");
+    expect(server.vault).toBeDefined();
+    expect(laptop.sync.encryption(laptop.id)).toMatchObject({ enabled: true, leaving: true });
+    await laptop.sync.run(laptop.id);
+    expect(server.vault).toBeUndefined();
+    expect(forms(server)).toEqual(["plain"]);
+    expect(laptop.sync.encryption(laptop.id)).toMatchObject({ enabled: false, leaving: false });
+  });
+
+  test("it can be stopped, which encrypts again what was written back", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await laptop.workspace.addTask({ title: "Changed my mind", projectId: "shared" });
+    await enable(laptop);
+    server.breaks = { path: "/api/auth/vault/disable", after: 0 };
+    await expect(laptop.sync.disableEncryption(laptop.id)).rejects.toThrow("not off yet");
+    expect(forms(server)).toEqual(["plain"]);
+    await laptop.sync.keepEncryption(laptop.id);
+    expect(forms(server)).toEqual([server.vault?.kid]);
+    expect(laptop.sync.encryption(laptop.id)).toMatchObject({ leaving: false, pending: false });
+  });
+
+  test("records another device encrypted meanwhile are written back", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await laptop.workspace.addTask({ title: "Mine", projectId: "shared" });
+    await enable(laptop);
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    await phone.workspace.addLabel("straggler");
+    // The phone syncs in the moment before the vault goes.
+    const honest = server.fetch;
+    server.fetch = async (url, init) => {
+      if (url.endsWith("/vault/disable")) {
+        server.fetch = honest;
+        await phone.sync.run(phone.id);
+        expect(forms(server)).toEqual([server.vault?.kid]);
+      }
+      return honest(url, init);
+    };
+    const late = await restart(laptop, { fetch: (url, init) => server.fetch(url, init) } as Server);
+    await late.sync.unlock(late.id, PASSPHRASE);
+    await late.sync.disableEncryption(late.id);
+    expect(forms(server)).toEqual(["plain"]);
+    expect(late.workspace.snapshot().labels.map((label) => label.name)).toContain("straggler");
+    await phone.sync.run(phone.id);
+    expect(status(phone)).toBe("synced");
+    expect(forms(server)).toEqual(["plain"]);
+  });
+
+  test("a device that was away while it was turned off and on again works after unlocking", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    await phone.workspace.addLabel("written-while-away");
+    await laptop.sync.disableEncryption(laptop.id);
+    await laptop.workspace.addTask({ title: "In between", projectId: "shared" });
+    await laptop.sync.run(laptop.id);
+    await enable(laptop);
+    await phone.sync.run(phone.id);
+    expect(status(phone)).toBe("locked");
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    expect(status(phone)).toBe("synced");
+    expect(titles(phone)).toContain("In between");
+    expect(forms(server)).toEqual([server.vault?.kid]);
+    await laptop.sync.run(laptop.id);
+    expect(laptop.workspace.snapshot().labels.map((label) => label.name)).toContain(
+      "written-while-away"
+    );
+  }, 20_000);
+});
+
+describe("where the key stays", () => {
+  test("a browser forgets it at a reload unless the person keeps it there", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    expect(laptop.sync.encryption(laptop.id)).toMatchObject({ kept: false, optional: true });
+    expect(JSON.stringify(await laptop.store.loadDevice())).not.toContain('"key"');
+    const again = await restart(laptop, server);
+    expect(status(again)).toBe("locked");
+    await again.sync.unlock(again.id, PASSPHRASE);
+    await again.sync.rememberKey(again.id, true);
+    const kept = await restart(again, server);
+    expect(status(kept)).toBe("synced");
+    expect(kept.sync.encryption(kept.id)).toMatchObject({ unlocked: true, kept: true });
+    // Signing out removes it.
+    await kept.sync.setSecret(kept.id, undefined);
+    expect((await kept.store.loadDevice()).secrets).toEqual([]);
+  });
+
+  test("the apps use the system's secret store, and only memory without one", async () => {
+    const server = new Server();
+    const entries = new Map<string, string>();
+    const vault: KeyStore = {
+      load: async (account) => entries.get(account.id),
+      save: async (account, key) => void entries.set(account.id, key),
+      remove: async (account) => void entries.delete(account.id),
+    };
+    const laptop = await device(server, vault);
+    await enable(laptop);
+    expect(entries.size).toBe(1);
+    expect(laptop.sync.encryption(laptop.id)).toMatchObject({ kept: true, optional: false });
+    expect(JSON.stringify(await laptop.store.loadDevice())).not.toContain('"key"');
+    const again = await restart(laptop, server, vault);
+    expect(status(again)).toBe("synced");
+    await again.sync.removeAccount(again.id, true);
+    expect(entries.size).toBe(0);
+
+    const refuse = async () => Promise.reject(new Error("no secret service"));
+    const phone = await device(server, { load: refuse, save: refuse, remove: refuse });
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    expect(status(phone)).toBe("synced");
+    expect(phone.sync.encryption(phone.id)).toMatchObject({ kept: false, optional: false });
+    expect(JSON.stringify(await phone.store.loadDevice())).not.toContain('"key"');
   });
 });

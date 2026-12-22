@@ -19,6 +19,7 @@ import type { PairedTaskCreate } from "@contracts/generated/PairedTaskCreate";
 import type { PairedTaskNotes } from "@contracts/generated/PairedTaskNotes";
 import type { PairedTaskTitle } from "@contracts/generated/PairedTaskTitle";
 import type { PairedTimeSnapshot } from "@contracts/generated/PairedTimeSnapshot";
+import type { PlaintextSyncRequest } from "@contracts/generated/PlaintextSyncRequest";
 import type { PushChange } from "@contracts/generated/PushChange";
 import type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 import type { RecordVersion } from "@contracts/generated/RecordVersion";
@@ -60,6 +61,7 @@ export type { PairedTaskNotes } from "@contracts/generated/PairedTaskNotes";
 export type { PairedTaskTitle } from "@contracts/generated/PairedTaskTitle";
 export type { PairedTimeRequest } from "@contracts/generated/PairedTimeRequest";
 export type { PairedTimeSnapshot } from "@contracts/generated/PairedTimeSnapshot";
+export type { PlaintextSyncRequest } from "@contracts/generated/PlaintextSyncRequest";
 export type { PushChange } from "@contracts/generated/PushChange";
 export type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 export type { RecordVersion } from "@contracts/generated/RecordVersion";
@@ -167,6 +169,7 @@ export const apiRoutes = {
   passkeyBegin: "/api/auth/passkey/begin",
   passkeyFinish: "/api/auth/passkey/finish",
   sync: "/api/v1/sync",
+  syncPlaintext: "/api/v1/sync/plaintext",
   syncStatus: "/api/v1/sync/status",
   pairedTime: "/api/v1/sync/paired-time",
   pairedLabel: "/api/v1/sync/paired-label",
@@ -194,7 +197,6 @@ export const SYNC_KINDS = [
   "settings",
   "timeEntries",
   "attachments",
-  "keyring",
 ] as const;
 
 /** Most changes one sync request may push. */
@@ -318,6 +320,12 @@ export const syncRequestSchema = z.object({
   pairedDelete: pairedTaskDeleteSchema.optional(),
 }) satisfies z.ZodType<SyncRequest>;
 
+/** `POST /api/v1/sync/plaintext`: the sync of a device that turns encryption off. */
+export const plaintextSyncRequestSchema = z.object({
+  cursor: seqSchema.optional(),
+  push: z.array(pushChangeSchema).max(MAX_PUSH).optional(),
+}) satisfies z.ZodType<PlaintextSyncRequest>;
+
 export const acceptedChangeSchema = z.object({
   kind: z.string(),
   id: z.string(),
@@ -336,6 +344,7 @@ export const rejectedChangeSchema = z.object({
   id: z.string(),
   reason: z.string(),
   message: z.string().optional(),
+  code: z.string().optional(),
   current: recordVersionSchema.optional(),
 }) satisfies z.ZodType<RejectedChange>;
 

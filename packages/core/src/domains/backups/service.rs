@@ -165,7 +165,7 @@ impl BackupService {
             DomainError::internal("core.backups.key.invalid", "BACKUP_KEY is not an age key")
         })?;
         let records = self.records.snapshot(user).await?;
-        let kid = self.vaults.kid(user).await?;
+        let kid = self.kid(user).await?;
 
         let mut counts: BTreeMap<String, u64> = BTreeMap::new();
         let mut collections: Map<String, Value> = Map::new();
@@ -225,6 +225,12 @@ impl BackupService {
         let keep = self.state(user).await?.settings.keep;
         self.prune(user, keep).await?;
         Ok(snapshot)
+    }
+
+    /// The key id of the user's vault, if there is one.
+    async fn kid(&self, user: Uuid) -> DomainResult<Option<String>> {
+        let status = self.vaults.status(user).await?;
+        Ok(status.map(|status| status.kid.as_str().to_owned()))
     }
 
     /// An attachment's file for the archive: by its id for a readable record, by its storage
@@ -293,7 +299,7 @@ impl BackupService {
     pub async fn preview(&self, user: Uuid, id: Uuid) -> DomainResult<Preview> {
         let snapshot = self.find(user, id).await?;
         let status = self.records.status(user).await?;
-        let kid = self.vaults.kid(user).await?;
+        let kid = self.kid(user).await?;
         Ok(Preview {
             key_changed: snapshot.kid != kid,
             current: status
@@ -309,7 +315,8 @@ impl BackupService {
     /// Returns the account to exactly the backup's version (replace, not merge). The current
     /// state is backed up first, so the restore can be undone. Records that differ get new
     /// `seq` values and records the backup lacks are deleted, all in one transaction, so every
-    /// device syncs to the restored state. The keyring is left as it is: it lives in the vault.
+    /// device syncs to the restored state. Encrypted records come back
+    /// under the key of their time; the devices encrypt them under the current one.
     pub async fn restore(&self, user: Uuid, id: Uuid, now: i64) -> DomainResult<Restored> {
         let key = self.key()?;
         self.find(user, id).await?;
@@ -379,10 +386,7 @@ impl BackupService {
         }
         let written = writes.len();
         for ((kind, id), data) in &current {
-            if data.is_some()
-                && *kind != Kind::Keyring
-                && !wanted.contains_key(&(*kind, id.clone()))
-            {
+            if data.is_some() && !wanted.contains_key(&(*kind, id.clone())) {
                 writes.push(Write {
                     kind: *kind,
                     id: id.clone(),
@@ -450,8 +454,8 @@ async fn read(mut body: BlobStream) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// The records a backup holds, by kind and id, as the server stores them. The keyring is left
-/// out, and collections that are not record kinds are ignored.
+/// The records a backup holds, by kind and id, as the server stores them. Collections
+/// that are not record kinds are ignored.
 fn wanted(backup: &Backup) -> DomainResult<BTreeMap<(Kind, String), Value>> {
     let value = serde_json::to_value(&backup.data)
         .map_err(|error| DomainError::internal("core.backups.data.invalid", error))?;
@@ -484,9 +488,7 @@ fn wanted(backup: &Backup) -> DomainResult<BTreeMap<(Kind, String), Value>> {
                 };
                 (kind, id, row)
             };
-            if kind != Kind::Keyring {
-                records.insert((kind, id), data);
-            }
+            records.insert((kind, id), data);
         }
     }
     Ok(records)

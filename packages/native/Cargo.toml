@@ -84,6 +84,14 @@ thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+# The system's secret store for encryption keys (`src/keys.rs`).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+keyring = "4.2.0"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2.0.0"
+keyring-core = "1.1.0"
+
 [dev-dependencies]
 # A local TLS server for the post-quantum key exchange test (`src/tls.rs`).
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }

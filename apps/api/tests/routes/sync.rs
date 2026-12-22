@@ -196,17 +196,24 @@ async fn a_vault_turns_encryption_on() {
     let data = json!({ "id": "l2", "name": "Home", "createdAt": 1, "updatedAt": 1 });
     let push = json!({ "push": [
         label("l1", "Home", 1, Value::Null),
-        { "kind": "labels", "id": "l2", "data": envelope("labels", "l2", &data, None),
+        { "kind": "labels", "id": "l2", "data": envelope("labels", "l2", &data),
           "updatedAt": 1, "base": null },
     ] });
     let response = call(&app, "POST", "/api/v1/sync", Some(&token), Some(push)).await;
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(response.body["accepted"][0]["id"], "l2");
     assert_eq!(response.body["rejected"][0]["id"], "l1");
-    assert_eq!(
-        response.body["rejected"][0]["message"],
-        taskies_core::ENCRYPTION_ON
-    );
+    assert_eq!(response.body["rejected"][0]["code"], "ENCRYPTION_REQUIRED");
+
+    // Turning off: plaintext goes in through its own route while the vault still exists.
+    let plain =
+        json!({ "push": [label("l2", "Home", 1, response.body["accepted"][0]["seq"].clone())] });
+    let route = "/api/v1/sync/plaintext";
+    let response = call(&app, "POST", route, Some(&token), Some(plain)).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.body["accepted"][0]["id"], "l2");
+    let pull = call(&app, "POST", "/api/v1/sync", Some(&token), Some(json!({}))).await;
+    assert_eq!(pull.body["pull"][0]["data"]["name"], "Home");
 }
 
 /// A record of every content kind, as the web store keeps it.
@@ -288,7 +295,7 @@ async fn every_kind_syncs_alike_with_and_without_encryption() {
 
     let form = |encrypted: bool, kind: &str, id: &str, data: &Value| {
         if encrypted {
-            envelope(kind, id, data, None)
+            envelope(kind, id, data)
         } else {
             data.clone()
         }
@@ -376,7 +383,7 @@ async fn every_kind_syncs_alike_with_and_without_encryption() {
             if record["id"] == "t1" {
                 assert!(data.is_null());
             } else {
-                assert_eq!(data["e2ee"] == 1, encrypted, "{record}");
+                assert_eq!(data["sealed"].is_string(), encrypted, "{record}");
             }
         }
         let status = call(&app, "GET", "/api/v1/sync/status", Some(token), None).await;

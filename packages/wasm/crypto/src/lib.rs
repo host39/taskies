@@ -5,18 +5,18 @@
 //! A module of its own: Argon2 and the cipher are only needed by Taskies accounts (password
 //! sign-in and end-to-end encryption), so the web app loads it on demand. The typed wrapper is `ts/crypto.ts`
 //! (`@taskies/wasm/crypto`). Keys cross the boundary as base64url strings; errors are thrown
-//! as `Error`s whose `name` is the [`CryptoError`] variant, so the app can tell a wrong
+//! as `Error`s whose `name` is the [`VaultError`] variant, so the app can tell a wrong
 //! passphrase from damaged data.
 
+mod data;
 mod opaque;
 mod qr;
 mod vault;
 
 use js_sys::Error;
+use rsauth::vault::VaultError;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
-use taskies_crypto::{CryptoError, DataKey, Envelope, Keyring, blob};
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
 /// Randomness from the platform (`crypto.getRandomValues` in the browser).
@@ -25,12 +25,24 @@ fn system(bytes: &mut [u8]) {
     getrandom::fill(bytes).expect("the platform has a secure random generator");
 }
 
-fn fail(error: CryptoError) -> JsValue {
+/// The [`VaultError`] as a JavaScript `Error` with the variant as its `name`.
+fn thrown(error: VaultError) -> JsValue {
     let name = match &error {
-        CryptoError::Damaged => "Damaged",
-        CryptoError::OtherKey => "OtherKey",
-        CryptoError::Forged => "Forged",
-        CryptoError::Invalid(_) => "Invalid",
+        VaultError::WeakPassphrase(_) => "WeakPassphrase",
+        VaultError::RecoveryTypo => "RecoveryTypo",
+        VaultError::WrongSecret => "WrongSecret",
+        VaultError::Seal => "Forged",
+        VaultError::Rollback => "Rollback",
+        VaultError::Unproven => "Unproven",
+        VaultError::OtherKey => "OtherKey",
+        VaultError::UnknownScheme(_) => "UnknownScheme",
+        VaultError::UnknownVaultScheme(_) => "UnknownVaultScheme",
+        VaultError::UnknownAlgorithm(_) => "UnknownAlgorithm",
+        VaultError::MissingSlot => "MissingSlot",
+        VaultError::Damaged => "Damaged",
+        VaultError::NoPrf => "NoPrf",
+        VaultError::StalePassword => "StalePassword",
+        _ => "Invalid",
     };
     let thrown = Error::new(&error.to_string());
     thrown.set_name(name);
@@ -38,7 +50,7 @@ fn fail(error: CryptoError) -> JsValue {
 }
 
 fn invalid(message: impl std::fmt::Display) -> JsValue {
-    fail(CryptoError::Invalid(message.to_string()))
+    thrown(VaultError::Invalid(message.to_string()))
 }
 
 fn read<T: DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
@@ -48,88 +60,6 @@ fn read<T: DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
 fn write<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
     let serializer = serde_wasm_bindgen::Serializer::json_compatible();
     value.serialize(&serializer).map_err(invalid)
-}
-
-fn key(value: &str) -> Result<DataKey, JsValue> {
-    DataKey::import(value).map_err(fail)
-}
-
-/// Checks a keyring's shape; throws `Invalid` with the reason.
-#[wasm_bindgen(js_name = checkKeyring)]
-pub fn check_keyring(keyring: JsValue) -> Result<(), JsValue> {
-    read::<Keyring>(keyring)?.check().map_err(fail)
-}
-
-/// True when the keyring's seal verifies with `key`.
-#[wasm_bindgen(js_name = verifyKeyring)]
-pub fn verify_keyring(keyring: JsValue, data_key: &str) -> Result<bool, JsValue> {
-    let keyring: Keyring = read(keyring)?;
-    Ok(keyring.verify(&key(data_key)?).is_ok())
-}
-
-/// True when a record's data is an envelope (has an `e2ee` field).
-#[wasm_bindgen(js_name = isEnvelope)]
-pub fn is_envelope(data: JsValue) -> bool {
-    read::<Value>(data).is_ok_and(|value| Envelope::claims(&value))
-}
-
-/// Encrypts a record's data; `size` is the encrypted file's size, for attachments.
-#[wasm_bindgen(js_name = sealRecord)]
-pub fn seal_record(
-    data_key: &str,
-    kid: &str,
-    kind: &str,
-    id: &str,
-    data: JsValue,
-    size: Option<f64>,
-) -> Result<JsValue, JsValue> {
-    let data: Value = read(data)?;
-    let envelope = Envelope::seal(
-        &key(data_key)?,
-        kid,
-        kind,
-        id,
-        &data,
-        size.map(|size| size as u64),
-        &mut system,
-    )
-    .map_err(fail)?;
-    write(&envelope)
-}
-
-/// Decrypts a record's envelope. Throws `OtherKey`, `Damaged` or `Invalid`.
-#[wasm_bindgen(js_name = openRecord)]
-pub fn open_record(
-    data_key: &str,
-    kid: &str,
-    kind: &str,
-    id: &str,
-    envelope: JsValue,
-) -> Result<JsValue, JsValue> {
-    let value: Value = read(envelope)?;
-    let envelope = Envelope::parse(kind, &value).map_err(fail)?;
-    let data = envelope
-        .open(&key(data_key)?, kid, kind, id)
-        .map_err(fail)?;
-    write(&data)
-}
-
-/// The size of a file once encrypted.
-#[wasm_bindgen(js_name = sealedSize)]
-pub fn sealed_size(size: f64) -> f64 {
-    blob::sealed_size(size as u64) as f64
-}
-
-/// Encrypts the bytes of attachment `id`.
-#[wasm_bindgen(js_name = sealFile)]
-pub fn seal_file(data_key: &str, kid: &str, id: &str, bytes: &[u8]) -> Result<Vec<u8>, JsValue> {
-    Ok(blob::seal(&key(data_key)?, kid, id, bytes, &mut system))
-}
-
-/// Decrypts the bytes of attachment `id`. Throws `Damaged`.
-#[wasm_bindgen(js_name = openFile)]
-pub fn open_file(data_key: &str, kid: &str, id: &str, bytes: &[u8]) -> Result<Vec<u8>, JsValue> {
-    blob::open(&key(data_key)?, kid, id, bytes).map_err(fail)
 }
 
 /// The shortest passphrase of a vault slot, in characters: rsauth's minimum, which its client

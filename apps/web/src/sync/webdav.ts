@@ -2,6 +2,7 @@ import { checkSyncRecord } from "@taskies/wasm";
 import { newId } from "@web/ids";
 import { KINDS, syncKey } from "@web/store/types";
 import { basic, DavClient } from "@web/sync/dav";
+import { digest } from "@web/sync/digest";
 import { accountsFor } from "@web/sync/outbox";
 import {
   type Adapter,
@@ -351,15 +352,12 @@ export class WebdavAdapter implements Adapter {
       const client = this.client(input);
       const path = fileName(input.account, input.attachment.id);
       const response = await client.send("PUT", path, {
-        body: input.bytes,
+        body: await input.file.arrayBuffer(),
         type: "application/octet-stream",
         headers: { "if-none-match": "*" },
       });
       if (response.status === 412) {
-        const existing = await this.files.download({ ...input, id: input.attachment.id });
-        const checksum = new Uint8Array(await crypto.subtle.digest("SHA-256", existing));
-        const hex = Array.from(checksum, (byte) => byte.toString(16).padStart(2, "0")).join("");
-        if (hex !== input.attachment.sha256)
+        if ((await digest(await this.files.download(input))) !== input.attachment.sha256)
           throw failure("A different WebDAV file already uses this attachment ID.");
       } else {
         requireStatus(response, "upload the attachment");
@@ -367,9 +365,12 @@ export class WebdavAdapter implements Adapter {
       return true;
     },
     download: async (input) => {
-      const response = await this.client(input).send("GET", fileName(input.account, input.id));
+      const response = await this.client(input).send(
+        "GET",
+        fileName(input.account, input.attachment.id)
+      );
       requireStatus(response, "download the attachment");
-      return response.arrayBuffer();
+      return response.blob();
     },
   };
 }

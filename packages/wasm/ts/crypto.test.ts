@@ -2,28 +2,33 @@ import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import {
   changeVault,
-  checkKeyring,
   createVault,
+  disableVault,
+  fileProbeBytes,
   isCryptoError,
   isEnvelope,
   isOpaqueError,
+  isSealedFile,
   isVaultError,
-  keyringOff,
   loadCrypto,
+  newKeys,
+  olderKeys,
   opaqueLogin,
   opaqueRegistration,
   openFile,
   openRecord,
+  opensFile,
   passphraseMin,
   passwordSlot,
   qrCode,
-  sealedSize,
+  type RetiredKey,
+  rotateVault,
   sealFile,
   sealRecord,
+  standing,
   unlockPassphrase,
   unlockPassword,
   type VaultHeader,
-  verifyKeyring,
   wrapPassword,
 } from "#ts/crypto";
 
@@ -35,10 +40,10 @@ beforeAll(async () => {
 });
 
 const PASSPHRASE = "correct horse battery";
-/** A new vault's key, as `{ keyring: { kid }, key }` for the record and file tests. */
-const created = () => {
-  const { keys } = createVault(PASSPHRASE, 1);
-  return { keyring: { kid: keys.kid }, key: keys.key };
+/** A new vault of epoch 1, as the server would store it, and its key. */
+const vault = () => {
+  const made = createVault(PASSPHRASE, 1);
+  return { header: { ...made.vault, epoch: 1 } as VaultHeader, keys: made.keys };
 };
 
 function thrown(run: () => unknown): unknown {
@@ -50,16 +55,39 @@ function thrown(run: () => unknown): unknown {
   throw new Error("did not throw");
 }
 
-describe("keyring", () => {
-  test("says off for the key, sealed with it", () => {
-    const { keys } = createVault(PASSPHRASE, 1);
-    const off = keyringOff(keys, 3000);
-    checkKeyring(off);
-    expect(off).toMatchObject({ id: "keyring", v: 1, kid: keys.kid, updatedAt: 3000 });
-    expect(verifyKeyring(off, keys.key)).toBe(true);
-    expect(verifyKeyring({ ...off, updatedAt: 3001 }, keys.key)).toBe(false);
-    const other = createVault(PASSPHRASE, 1).keys;
-    expect(verifyKeyring(off, other.key)).toBe(false);
+describe("standing", () => {
+  const name = (run: () => unknown) => (thrown(run) as Error).name;
+
+  test("an ended key needs proof from a holder of it", () => {
+    const { header, keys } = vault();
+    expect(standing(undefined, 0, undefined, [])).toBe("off");
+    expect(standing(undefined, 0, header, [])).toBe("locked");
+    expect(standing(keys, 1, header, [])).toBe("unlocked");
+    expect(name(() => standing(keys, 2, header, []))).toBe("Rollback");
+    expect(name(() => standing(keys, 1, undefined, []))).toBe("Unproven");
+    const { epoch, retiredSeal } = disableVault(header, keys, 1);
+    const off: RetiredKey = { kid: keys.kid, epoch, seal: retiredSeal };
+    expect(standing(keys, 1, undefined, [off])).toBe("off");
+    expect(name(() => standing(keys, 1, undefined, [{ ...off, epoch: 2 }]))).toBe("Unproven");
+  });
+
+  test("a replaced key still opens through the new one", () => {
+    const { header, keys } = vault();
+    const { replacement, recovery } = newKeys("another long passphrase");
+    expect(recovery.split("-")).toHaveLength(11);
+    const { rotation, header: next } = rotateVault(header, keys, replacement, 1);
+    expect(next.epoch).toBe(2);
+    const retired: RetiredKey = {
+      kid: keys.kid,
+      epoch: rotation.epoch,
+      nextKid: rotation.kid,
+      seal: rotation.retiredSeal,
+      wrap: rotation.retiredWrap,
+    };
+    expect(standing(keys, 1, next, [retired])).toBe("locked");
+    expect(standing(replacement.keys, 2, next, [])).toBe("unlocked");
+    expect(olderKeys(replacement.keys, [retired])).toEqual([keys]);
+    expect(olderKeys(keys, [retired])).toEqual([]);
   });
 
   test("refuses short passphrases", () => {
@@ -71,28 +99,37 @@ describe("keyring", () => {
 
 describe("records and files", () => {
   test("round trip and stay bound to their record", () => {
-    const { keyring, key } = created();
+    const { keys } = vault();
     const task = { id: "t1", title: "Pay rent" };
-    const envelope = sealRecord(key, keyring.kid, "tasks", "t1", task);
+    const envelope = sealRecord(keys, "tasks", "t1", task);
     expect(isEnvelope(envelope)).toBe(true);
     expect(isEnvelope(task)).toBe(false);
     expect(JSON.stringify(envelope)).not.toContain("Pay rent");
-    expect(openRecord(key, keyring.kid, "tasks", "t1", envelope)).toEqual(task);
-    expect(
-      isCryptoError(
-        thrown(() => openRecord(key, keyring.kid, "tasks", "t2", envelope)),
-        "Damaged"
-      )
-    ).toBe(true);
+    expect(openRecord(keys, "tasks", "t1", envelope)).toEqual(task);
+    const moved = thrown(() => openRecord(keys, "tasks", "t2", envelope));
+    expect(isCryptoError(moved, "Damaged")).toBe(true);
+    const other = thrown(() => openRecord(vault().keys, "tasks", "t1", envelope));
+    expect(isCryptoError(other, "OtherKey")).toBe(true);
   });
 
-  test("files are 44 bytes larger once encrypted", () => {
-    const { keyring, key } = created();
-    const bytes = new TextEncoder().encode("hello");
-    const sealed = sealFile(key, keyring.kid, "a1", bytes);
-    expect(sealed.length).toBe(sealedSize(bytes.length));
-    expect(sealedSize(5)).toBe(49);
-    expect(openFile(key, keyring.kid, "a1", sealed)).toEqual(bytes);
+  test("files are encrypted in chunks and refuse a missing end", async () => {
+    const { keys } = vault();
+    for (const size of [0, 5, 64 * 1024, 64 * 1024 + 1, 200_000]) {
+      const bytes = new Uint8Array(size).map((_, index) => index % 251);
+      const sealed = await sealFile(keys, "a1", new Blob([bytes]));
+      const chunks = Math.max(1, Math.ceil(size / (64 * 1024)));
+      expect(sealed.size).toBe(size + 36 + chunks * 16);
+      const opened = await openFile(keys, "a1", sealed);
+      expect(new Uint8Array(await opened.arrayBuffer())).toEqual(bytes);
+      const head = new Uint8Array(await sealed.slice(0, fileProbeBytes()).arrayBuffer());
+      expect(isSealedFile(head, sealed.size)).toBe(true);
+      expect(opensFile(keys, "a1", head, sealed.size)).toBe(true);
+      expect(opensFile(keys, "a2", head, sealed.size)).toBe(false);
+      expect(opensFile(vault().keys, "a1", head, sealed.size)).toBe(false);
+      await expect(openFile(keys, "a1", sealed.slice(0, sealed.size - 1))).rejects.toThrow();
+    }
+    const plain = new TextEncoder().encode("RSF hello");
+    expect(isSealedFile(plain, plain.length)).toBe(false);
   });
 });
 
@@ -147,10 +184,6 @@ describe("opaque", () => {
 // The sign-in password as a vault slot (rsauth ADR-016): any 64 bytes stand in for an export key.
 describe("password slots", () => {
   const exportKey = (fill: number) => new Uint8Array(64).fill(fill);
-  const vault = () => {
-    const made = createVault(PASSPHRASE, 1);
-    return { header: { ...made.vault, epoch: 1 } as VaultHeader, keys: made.keys };
-  };
 
   test("the export key wraps the data key and unlocks it, and every call zeroes it", () => {
     const { header, keys } = vault();

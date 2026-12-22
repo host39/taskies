@@ -53,16 +53,17 @@ export class NativeStore implements Store {
     await this.invoke("store_write", { change: parts });
   }
 
-  async getBlob(id: string): Promise<ArrayBuffer | undefined> {
+  async getBlob(id: string): Promise<Blob | undefined> {
     // One flag byte, then the bytes: 1 when the blob is on this device, 0 when it is not.
     const answer = await this.invoke<ArrayBuffer>("blob_get", { id });
     const bytes = new Uint8Array(answer);
     if (bytes[0] !== 1) return undefined;
-    return bytes.slice(1).buffer;
+    return new Blob([bytes.subarray(1)]);
   }
 
   async putBlob(row: BlobRow): Promise<void> {
-    await this.invoke("blob_put", new Uint8Array(row.bytes), { headers: { "x-blob-id": row.id } });
+    const bytes = new Uint8Array(await row.bytes.arrayBuffer());
+    await this.invoke("blob_put", bytes, { headers: { "x-blob-id": row.id } });
   }
 
   async deleteBlobs(ids: string[]): Promise<void> {

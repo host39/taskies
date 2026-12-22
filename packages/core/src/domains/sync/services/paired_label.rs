@@ -3,9 +3,7 @@ use serde_json::{Value, json};
 use taskies_domain::model::{Label, Link, LinkApp, Task};
 use uuid::{Uuid, Variant, Version};
 
-use crate::{
-    Accepted, DomainError, DomainResult, ENCRYPTION_ON, Kind, MAX_ID, SyncService, Synced, Write,
-};
+use crate::{Accepted, DomainError, DomainResult, Kind, MAX_ID, SyncService, Synced, Write};
 
 pub struct PairedLabelEdit {
     pub id: String,
@@ -56,12 +54,8 @@ impl SyncService {
                 "Use the existing label and linked task at their current revisions.",
             ));
         }
-        if self.vault(user).await?.is_some() {
-            return Err(DomainError::business_rule(
-                ENCRYPTION_ON,
-                "PAIRED_LABEL_UNAVAILABLE",
-            ));
-        }
+        self.require_plaintext(user, "PAIRED_LABEL_UNAVAILABLE")
+            .await?;
         let mut tx = self.records.begin(user).await?;
         let rows = tx
             .lock(&[

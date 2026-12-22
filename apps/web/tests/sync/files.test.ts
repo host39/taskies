@@ -48,18 +48,18 @@ describe("Taskies attachment files", () => {
     return { calls, files: adapter.files };
   }
 
-  const bytes = new TextEncoder().encode("hello").buffer;
+  const file = new Blob(["hello"]);
 
   test("uploads raw bytes with the checksum header", async () => {
     const { calls, files } = server(new Response("{}", { status: 200 }));
-    const done = await files.upload({ account: ACCOUNT, secret: "tok", attachment: RECORD, bytes });
+    const done = await files.upload({ account: ACCOUNT, secret: "tok", attachment: RECORD, file });
     expect(done).toBe(true);
     expect(calls[0]?.url).toBe("https://tasks.example.com/api/v1/attachments/f1");
     expect(calls[0]?.init.method).toBe("PUT");
     const headers = calls[0]?.init.headers as Record<string, string>;
     expect(headers.authorization).toBe("Bearer tok");
     expect(headers["X-Content-SHA256"]).toBe(RECORD.sha256);
-    expect(calls[0]?.init.body).toBe(bytes);
+    expect(calls[0]?.init.body).toBe(file);
   });
 
   test("waits for the record on 404 and reports refusals", async () => {
@@ -68,7 +68,7 @@ describe("Taskies attachment files", () => {
       { status: 507 }
     );
     const { files } = server(new Response("", { status: 404 }), refused);
-    const input = { account: ACCOUNT, secret: "tok", attachment: RECORD, bytes };
+    const input = { account: ACCOUNT, secret: "tok", attachment: RECORD, file };
     expect(await files.upload(input)).toBe(false);
     await expect(files.upload(input)).rejects.toThrow("Your storage is full.");
   });
@@ -78,11 +78,15 @@ describe("Taskies attachment files", () => {
       new Response("hello", { status: 200 }),
       new Response("{}", { status: 401 })
     );
-    const data = await files.download({ account: ACCOUNT, secret: "tok", id: "a/b" });
-    expect(new TextDecoder().decode(data)).toBe("hello");
+    const data = await files.download({
+      account: ACCOUNT,
+      secret: "tok",
+      attachment: { ...RECORD, id: "a/b" },
+    });
+    expect(await data.text()).toBe("hello");
     expect(calls[0]?.url).toBe("https://tasks.example.com/api/v1/attachments/a%2Fb");
     const error = await files
-      .download({ account: ACCOUNT, secret: "tok", id: "f1" })
+      .download({ account: ACCOUNT, secret: "tok", attachment: RECORD })
       .catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(SyncError);
     expect((error as SyncError).status).toBe("signedOut");
@@ -91,22 +95,22 @@ describe("Taskies attachment files", () => {
 
 class FakeFiles implements Files {
   uploads: string[] = [];
-  stored = new Map<string, ArrayBuffer>();
+  stored = new Map<string, Blob>();
   known = true;
   failure: Error | undefined;
 
-  async upload({ attachment, bytes }: { attachment: Attachment; bytes: ArrayBuffer }) {
+  async upload({ attachment, file }: { attachment: Attachment; file: Blob }) {
     if (this.failure) throw this.failure;
     if (!this.known) return false;
     this.uploads.push(attachment.id);
-    this.stored.set(attachment.id, bytes);
+    this.stored.set(attachment.id, file);
     return true;
   }
 
-  async download({ id }: { id: string }) {
-    const bytes = this.stored.get(id);
-    if (!bytes) throw new SyncError("Not found", "error");
-    return bytes;
+  async download({ attachment }: { attachment: Attachment }) {
+    const file = this.stored.get(attachment.id);
+    if (!file) throw new SyncError("Not found", "error");
+    return file;
   }
 }
 
@@ -204,8 +208,8 @@ describe("sync engine and attachment files", () => {
     await sync.run(account);
     await store.deleteBlobs([attachment.id]);
     const bytes = await sync.download(attachment.id);
-    expect(new TextDecoder().decode(bytes)).toBe("hello");
-    expect(new TextDecoder().decode(await workspace.blob(attachment.id))).toBe("hello");
+    expect(await bytes?.text()).toBe("hello");
+    expect(await (await workspace.blob(attachment.id))?.text()).toBe("hello");
     expect(await sync.download("unknown")).toBeUndefined();
   });
 
@@ -214,7 +218,7 @@ describe("sync engine and attachment files", () => {
     await sync.run(account);
     await store.deleteBlobs([attachment.id]);
     const bytes = await sync.download(attachment.id, { cache: false });
-    expect(new TextDecoder().decode(bytes)).toBe("hello");
+    expect(await bytes?.text()).toBe("hello");
     expect(await workspace.blob(attachment.id)).toBeUndefined();
   });
 

@@ -333,7 +333,7 @@ async fn encrypted_accounts_back_up_ciphertext_only() {
         &setup,
         "tasks",
         "t1",
-        Some(envelope("tasks", "t1", &secret_task, None)),
+        Some(envelope("tasks", "t1", &secret_task)),
         1,
     )
     .await;
@@ -361,7 +361,7 @@ async fn encrypted_accounts_back_up_ciphertext_only() {
     assert!(!String::from_utf8_lossy(&zip).contains("Secret plan"));
 
     push(&setup, "tasks", "t1", None, 5).await;
-    setup.vault.set(Some("other-key".to_owned()));
+    setup.vault.set(Some("AQEBAQEBAQEBAQEBAQEBAQ".to_owned()));
     let preview = setup
         .service
         .preview(user(), snapshot.id)

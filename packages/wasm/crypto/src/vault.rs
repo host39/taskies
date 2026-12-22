@@ -15,14 +15,16 @@
 use js_sys::Error;
 use rsauth::vault::encoding::{decode, encode};
 use rsauth::vault::prf::{self, Credential, Setup, Target};
-use rsauth::vault::{Header, Keys, RecoveryKey, Secret, Slot, SlotKind, VaultError, check_rp_id};
+use rsauth::vault::{
+    Header, Keys, RecoveryKey, RetiredKey, Secret, Slot, SlotKind, Standing, VaultError,
+    check_rp_id,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use taskies_crypto::Keyring;
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{fail, read, system, write};
+use crate::{invalid, read, system, thrown, write};
 
 /// The label of a new passphrase slot.
 const PASSPHRASE_LABEL: &str = "Passphrase";
@@ -30,27 +32,6 @@ const PASSPHRASE_LABEL: &str = "Passphrase";
 const RECOVERY_LABEL: &str = "Recovery key";
 /// The label of a new password slot.
 const PASSWORD_LABEL: &str = "Password";
-
-fn thrown(error: VaultError) -> JsValue {
-    let name = match &error {
-        VaultError::WeakPassphrase(_) => "WeakPassphrase",
-        VaultError::RecoveryTypo => "RecoveryTypo",
-        VaultError::WrongSecret => "WrongSecret",
-        VaultError::Seal => "Forged",
-        VaultError::Rollback => "Rollback",
-        VaultError::UnknownScheme(_) => "UnknownScheme",
-        VaultError::UnknownVaultScheme(_) => "UnknownVaultScheme",
-        VaultError::UnknownAlgorithm(_) => "UnknownAlgorithm",
-        VaultError::MissingSlot => "MissingSlot",
-        VaultError::Damaged => "Damaged",
-        VaultError::NoPrf => "NoPrf",
-        VaultError::StalePassword => "StalePassword",
-        _ => "Invalid",
-    };
-    let error = Error::new(&error.to_string());
-    error.set_name(name);
-    error.into()
-}
 
 /// The vault refuses a slot set of password slots only (rsauth ADR-016). rsauth reports it as a
 /// plain `Invalid` message, so the check is made here, where it gets a name of its own.
@@ -61,18 +42,14 @@ fn only_password() -> JsValue {
     error.into()
 }
 
-fn invalid(message: &str) -> JsValue {
-    thrown(VaultError::Invalid(message.to_owned()))
-}
-
 /// The data key as the app caches it.
 #[derive(Deserialize, Serialize)]
-struct Cached {
+pub(crate) struct Cached {
     kid: String,
     key: String,
 }
 
-fn cached(keys: &Keys) -> Result<Cached, JsValue> {
+pub(crate) fn cached(keys: &Keys) -> Result<Cached, JsValue> {
     let export = keys.export();
     let (kid, key) = export.split_once('.').ok_or_else(|| invalid("keys"))?;
     Ok(Cached {
@@ -81,8 +58,11 @@ fn cached(keys: &Keys) -> Result<Cached, JsValue> {
     })
 }
 
-fn keys(value: JsValue) -> Result<Keys, JsValue> {
-    let cached: Cached = read(value)?;
+pub(crate) fn keys(value: JsValue) -> Result<Keys, JsValue> {
+    import(&read(value)?)
+}
+
+fn import(cached: &Cached) -> Result<Keys, JsValue> {
     let text = Zeroizing::new(format!("{}.{}", cached.kid, cached.key));
     Keys::import(&text).map_err(thrown)
 }
@@ -397,13 +377,87 @@ pub fn disable_vault(value: JsValue, held: JsValue, seen: Option<f64>) -> Result
     )
 }
 
-/// The keyring record that says "off" for the cached key, pushed after the vault is removed.
-#[wasm_bindgen(js_name = keyringOff)]
-pub fn keyring_off(held: JsValue, now: f64) -> Result<JsValue, JsValue> {
-    let cached = cached(&keys(held)?)?;
-    let key = taskies_crypto::DataKey::import(&cached.key).map_err(fail)?;
-    let keyring = Keyring::off(&key, &cached.kid, now as i64, &mut system).map_err(fail)?;
-    write(&keyring)
+/// What the vault the device just read means for it: `off`, `locked` or `unlocked`
+/// ([`rsauth::vault::standing`]). `held` is the key it keeps, if any, `seen` the highest epoch it
+/// stored (0 for none), `value` the vault, if any, and `retired` the account's retired keys.
+/// Throws `Rollback`, `Forged` or `Unproven`: the device must send nothing.
+#[wasm_bindgen]
+pub fn standing(
+    held: JsValue,
+    seen: f64,
+    value: JsValue,
+    retired: JsValue,
+) -> Result<String, JsValue> {
+    let held = (!held.is_undefined()).then(|| keys(held)).transpose()?;
+    let header = (!value.is_undefined()).then(|| header(value)).transpose()?;
+    let retired: Vec<RetiredKey> = read(retired)?;
+    let seen = epoch(Some(seen))?.unwrap_or_default();
+    let standing =
+        rsauth::vault::standing(held.as_ref(), seen, header.as_ref(), &retired).map_err(thrown)?;
+    Ok(match standing {
+        Standing::Off => "off",
+        Standing::Locked => "locked",
+        Standing::Unlocked => "unlocked",
+    }
+    .to_owned())
+}
+
+/// A key made to replace the account's, with its slots, before the vault changes.
+#[derive(Deserialize, Serialize)]
+struct Replacement {
+    keys: Cached,
+    slots: Vec<Slot>,
+}
+
+#[derive(Serialize)]
+struct NewKeys {
+    replacement: Replacement,
+    recovery: String,
+}
+
+/// A new key with a passphrase slot and a recovery key slot (about a second of work), and the
+/// recovery key to show once. Changes nothing until [`rotate_vault`].
+#[wasm_bindgen(js_name = newKeys)]
+pub fn new_keys(passphrase: &str) -> Result<JsValue, JsValue> {
+    let keys = Keys::generate(&mut system);
+    let recovery = RecoveryKey::generate(&mut system);
+    write(&NewKeys {
+        replacement: Replacement {
+            slots: vec![
+                passphrase_slot(&keys, &new_id(), passphrase)?,
+                recovery_slot(&keys, &new_id(), &recovery)?,
+            ],
+            keys: cached(&keys)?,
+        },
+        recovery: recovery.format(),
+    })
+}
+
+#[derive(Serialize)]
+struct Rotated {
+    /// The `POST /auth/vault/rotate` body; it holds the proof, so keep it out of logs.
+    rotation: rsauth::vault::Rotation,
+    /// The header the server will store, to check the answer against.
+    header: Header,
+}
+
+/// The request that replaces the vault's key `held` with `replacement` ([`new_keys`]), after
+/// checking `value`. The old key goes along wrapped under the new one, so records that are not
+/// encrypted again yet still open.
+#[wasm_bindgen(js_name = rotateVault)]
+pub fn rotate_vault(
+    value: JsValue,
+    held: JsValue,
+    replacement: JsValue,
+    seen: Option<f64>,
+) -> Result<JsValue, JsValue> {
+    let header = header(value)?;
+    let old = keys(held)?;
+    let Replacement { keys: new, slots } = read(replacement)?;
+    let (rotation, header) = import(&new)?
+        .rotate(&mut system, &old, &header, slots, epoch(seen)?)
+        .map_err(thrown)?;
+    write(&Rotated { rotation, header })
 }
 
 /// The security key slot of `key`, wrapped with the PRF output of its creation (or of the fresh

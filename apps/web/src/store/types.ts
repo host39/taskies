@@ -131,7 +131,7 @@ export function emptyDevice(): Device {
  * snapshots, the outbox or undo. A blob outlives its record until `Workspace.open` drops blobs
  * without one, so undoing a delete brings the file back.
  */
-export type BlobRow = { id: string; bytes: ArrayBuffer };
+export type BlobRow = { id: string; bytes: Blob };
 
 /** The sync meta key that says an account's server has an attachment's file. */
 export function blobKey(account: string, id: string): string {
@@ -151,7 +151,7 @@ export interface Store {
    */
   write(change: Change, device?: DeviceChange, expectedTasks?: Rows<Task>): Promise<void>;
   /** An attachment's bytes, or `undefined` when they are not on this device. */
-  getBlob(id: string): Promise<ArrayBuffer | undefined>;
+  getBlob(id: string): Promise<Blob | undefined>;
   putBlob(row: BlobRow): Promise<void>;
   deleteBlobs(ids: string[]): Promise<void>;
   /** The ids of every stored blob, without reading the bytes. */

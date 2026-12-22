@@ -546,7 +546,7 @@ export class Workspace {
       this.id(),
       this.now()
     );
-    await this.store.putBlob({ id: attachment.id, bytes: file.bytes });
+    await this.store.putBlob({ id: attachment.id, bytes: new Blob([file.bytes]) });
     await this.commit("File attached", { attachments: { put: [attachment] } });
     return attachment;
   }
@@ -560,12 +560,12 @@ export class Workspace {
   }
 
   /** An attachment's bytes, or `undefined` when they are not on this device. */
-  blob(id: string): Promise<ArrayBuffer | undefined> {
+  blob(id: string): Promise<Blob | undefined> {
     return this.store.getBlob(id);
   }
 
   /** Keeps bytes fetched from a sync account (or a backup) on this device. */
-  saveBlob(id: string, bytes: ArrayBuffer): Promise<void> {
+  saveBlob(id: string, bytes: Blob): Promise<void> {
     return this.store.putBlob({ id, bytes });
   }
 
@@ -910,7 +910,9 @@ export class Workspace {
     }
     const wanted = new Set((change.attachments?.put ?? []).map((attachment) => attachment.id));
     for (const file of files) {
-      if (wanted.has(file.id)) await this.store.putBlob(file);
+      if (wanted.has(file.id)) {
+        await this.store.putBlob({ id: file.id, bytes: new Blob([file.bytes]) });
+      }
     }
     await this.commit("Backup imported", change);
   }

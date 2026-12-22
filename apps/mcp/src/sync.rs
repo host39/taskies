@@ -6,6 +6,7 @@
 //! caller's. Neither reads the database or the API's services.
 
 use hyper::Method;
+use rsauth::vault::{Header, Keys, RetiredKey, Standing};
 use serde_json::{Value, json};
 use taskies_tools::rpc::{Call, Outcome};
 
@@ -16,9 +17,9 @@ use crate::records::{BATCH, Cache, brief};
 /// The most pull rounds in one go: a million records at 1,000 a page.
 const ROUNDS: usize = 1_000;
 
-/// The key id of the account's vault, `None` when the account has none. An expired session is
+/// The account's vault, `None` when the account has none. An expired session is
 /// [`BridgeError::Expired`].
-pub async fn vault(server: &Server, token: &str) -> BridgeResult<Option<String>> {
+pub async fn vault(server: &Server, token: &str) -> BridgeResult<Option<Header>> {
     let answer = server
         .send(Method::GET, "api/auth/vault", Some(token), None)
         .await?;
@@ -28,10 +29,44 @@ pub async fn vault(server: &Server, token: &str) -> BridgeResult<Option<String>>
     if !answer.ok() {
         return Err(answer.error());
     }
-    match answer.body["data"]["kid"].as_str() {
-        Some(kid) => Ok(Some(kid.to_owned())),
-        None => Err(BridgeError::Tampered),
+    serde_json::from_value(answer.body["data"].clone())
+        .map(Some)
+        .map_err(|_| BridgeError::Tampered)
+}
+
+/// The keys the account replaced or gave up.
+pub async fn retired(server: &Server, token: &str) -> BridgeResult<Vec<RetiredKey>> {
+    let answer = server
+        .send(Method::GET, "api/auth/vault/retired", Some(token), None)
+        .await?;
+    if !answer.ok() {
+        return Err(answer.error());
     }
+    serde_json::from_value(answer.body["items"].clone()).map_err(|_| BridgeError::Tampered)
+}
+
+/// What the account's vault means to a device that holds `held` and saw epoch `seen` (rsauth's
+/// `standing`). Only a device that held the key can prove its end: `VaultError::Unproven`
+/// comes back as [`BridgeError::KeyChanged`].
+pub async fn standing(
+    server: &Server,
+    token: &str,
+    held: Option<&Keys>,
+    seen: i64,
+    header: Option<&Header>,
+) -> BridgeResult<Standing> {
+    let current = |keys: &Keys| header.is_some_and(|header| header.kid == keys.kid().to_string());
+    let retired = match held {
+        Some(keys) if !current(keys) => retired(server, token).await?,
+        _ => Vec::new(),
+    };
+    Ok(rsauth::vault::standing(held, seen, header, &retired)?)
+}
+
+/// A cache under the account's current key, which also opens what earlier keys sealed.
+pub async fn sealed(server: &Server, token: &str, keys: Keys) -> BridgeResult<Cache> {
+    let older = taskies_crypto::older(&keys, &retired(server, token).await?);
+    Ok(Cache::sealed(keys, older))
 }
 
 /// Runs `call` on the cached records after pulling what is new, and pushes its writes. The

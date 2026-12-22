@@ -15,7 +15,7 @@ function file(name: string, text = "hello", type = "text/plain") {
 }
 
 async function text(id: string): Promise<string> {
-  return new TextDecoder().decode(await workspace.blob(id));
+  return (await workspace.blob(id))?.text() ?? "";
 }
 
 beforeEach(async () => {

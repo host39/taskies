@@ -40,7 +40,7 @@ tokio-rustls = { workspace = true }
 # Registers the accounts that own records in the Postgres tests.
 rsauth = { workspace = true, features = ["migrate", "password", "postgres"] }
 uuid = { workspace = true, features = ["v4"] }
-# Encrypted records and keyrings for the end-to-end encryption tests.
+# Encrypted records for the end-to-end encryption tests.
 taskies-core = { workspace = true, features = ["testing"] }
 
 [lints]

@@ -17,7 +17,7 @@ mod davx;
 mod widgets;
 
 use taskies_native::backups::{commands as backup_commands, run as backup_run};
-use taskies_native::commands;
+use taskies_native::{commands, keys};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -56,6 +56,9 @@ pub fn run() {
             commands::blob_put,
             commands::blob_delete,
             commands::blob_ids,
+            keys::key_load,
+            keys::key_save,
+            keys::key_remove,
             #[cfg(target_os = "android")]
             attachment::open_attachment,
             backup_commands::backup_folder,

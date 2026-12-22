@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use taskies_crypto::VaultStatus;
 use taskies_domain::model::Task;
 use uuid::Uuid;
 
@@ -22,9 +23,9 @@ struct SomeVaults(Mutex<HashSet<Uuid>>);
 
 #[async_trait]
 impl Vaults for SomeVaults {
-    async fn kid(&self, user: Uuid) -> DomainResult<Option<String>> {
+    async fn status(&self, user: Uuid) -> DomainResult<Option<VaultStatus>> {
         let encrypted = self.0.lock().expect("vault lock").contains(&user);
-        Ok(encrypted.then(e2ee::kid))
+        Ok(encrypted.then(|| e2ee::status(&e2ee::kid())))
     }
 }
 

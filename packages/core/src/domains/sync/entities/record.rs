@@ -1,13 +1,8 @@
 //! Records the Taskies API stores for each user: one JSON document per record of the web store,
 //! the same shape `taskies-domain` serializes. See `docs/sync.md` ("Taskies API").
 
-use std::fmt;
-use std::str::FromStr;
-
-use serde::Deserialize;
 use serde_json::Value;
-use taskies_crypto::{Envelope, Keyring, blob};
-use taskies_domain::{attachment, sync};
+pub use taskies_domain::sync::Kind;
 
 /// Most changes one sync request may push.
 pub const MAX_PUSH: usize = 500;
@@ -21,111 +16,28 @@ pub const MAX_ID: usize = 200;
 /// change from further ahead would win every conflict for good.
 pub const MAX_TIME: i64 = 253_402_300_799_999;
 
-/// The kind of a record: the store it lives in on the device.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum Kind {
-    Projects,
-    Sections,
-    Labels,
-    Tasks,
-    Filters,
-    Views,
-    Settings,
-    TimeEntries,
-    Attachments,
-    /// The sealed "off" of the account's last end-to-end encryption key (`docs/e2ee.md`): one
-    /// record, never encrypted itself.
-    Keyring,
-}
-
-impl Kind {
-    pub const ALL: [Self; 10] = [
-        Self::Projects,
-        Self::Sections,
-        Self::Labels,
-        Self::Tasks,
-        Self::Filters,
-        Self::Views,
-        Self::Settings,
-        Self::TimeEntries,
-        Self::Attachments,
-        Self::Keyring,
-    ];
-
-    /// The wire and storage name (`timeEntries`).
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Projects => "projects",
-            Self::Sections => "sections",
-            Self::Labels => "labels",
-            Self::Tasks => "tasks",
-            Self::Filters => "filters",
-            Self::Views => "views",
-            Self::Settings => "settings",
-            Self::TimeEntries => "timeEntries",
-            Self::Attachments => "attachments",
-            Self::Keyring => "keyring",
-        }
+/// Checks the data of a record of `kind` with the domain's rules (`Kind::check`). An envelope
+/// (`docs/e2ee.md`) only gets structural checks: the server cannot read it.
+fn check_data(kind: Kind, data: &Value) -> Result<(), String> {
+    if encrypted(data) {
+        return taskies_crypto::parse(data)
+            .map(|_| ())
+            .map_err(|error| format!("The encrypted {kind} record is invalid: {error}."));
     }
-
-    /// The domain's kind, none for the keyring (which only the Taskies API keeps).
-    fn domain(self) -> Option<sync::Kind> {
-        sync::Kind::parse(self.as_str())
-    }
-
-    /// True for the kinds whose records hold the user's data, which E2EE encrypts.
-    pub fn content(self) -> bool {
-        self != Self::Keyring
-    }
-
-    /// Checks `data` against this kind with the domain's rules (`sync::Kind::check`). The keyring and envelopes (encrypted content, `docs/e2ee.md`) only
-    /// get structural checks: the server cannot read an envelope.
-    fn accepts(self, data: &Value) -> Result<(), String> {
-        if self.content() && Envelope::claims(data) {
-            return self.accepts_envelope(data);
-        }
-        let parsed = match self.domain() {
-            Some(kind) => kind.check(data),
-            None => Keyring::deserialize(data)
-                .map_err(|error| error.to_string())
-                .and_then(|keyring| keyring.check().map_err(|error| error.to_string())),
-        };
-        parsed.map_err(|reason| format!("The {} record is invalid: {reason}.", self.as_str()))
-    }
-
-    /// An encrypted record: a well-formed envelope, and for attachments an encrypted file size
-    /// within the limit.
-    fn accepts_envelope(self, data: &Value) -> Result<(), String> {
-        let envelope = Envelope::parse(self.as_str(), data).map_err(|error| {
-            format!(
-                "The encrypted {} record is invalid: {error}.",
-                self.as_str()
-            )
-        })?;
-        match envelope.size {
-            // An encrypted file has its header and tag around at least one byte.
-            Some(size)
-                if size <= blob::OVERHEAD || size > blob::sealed_size(attachment::MAX_SIZE) =>
-            {
-                Err(format!(
-                    "The encrypted attachments record is invalid: the file must be 1 byte to {} MiB.",
-                    attachment::MAX_SIZE / (1024 * 1024)
-                ))
-            }
-            _ => Ok(()),
-        }
-    }
+    kind.check(data)
+        .map_err(|reason| format!("The {kind} record is invalid: {reason}."))
 }
 
 /// True when a record's data is encrypted (an envelope, `docs/e2ee.md`).
 pub fn encrypted(data: &Value) -> bool {
-    Envelope::claims(data)
+    taskies_crypto::claims(data)
 }
 
-/// The key id of an envelope (`kid`), if the data has one.
-pub fn key_id(data: Option<&Value>) -> Option<&str> {
-    data.and_then(|data| data.get("kid"))
-        .and_then(Value::as_str)
+/// The key id of an envelope, `None` for plaintext.
+pub fn key_id(data: &Value) -> Option<&str> {
+    encrypted(data)
+        .then(|| data.get("kid").and_then(Value::as_str))
+        .flatten()
 }
 
 /// True when a key or string anywhere in `value` holds U+0000.
@@ -137,23 +49,6 @@ fn has_nul(value: &Value) -> bool {
             .iter()
             .any(|(key, item)| key.contains('\0') || has_nul(item)),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
-    }
-}
-
-impl fmt::Display for Kind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-impl FromStr for Kind {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.as_str() == value)
-            .ok_or_else(|| value.to_owned())
     }
 }
 
@@ -202,11 +97,9 @@ impl Change {
         if has_nul(data) {
             return Err("The record cannot contain the NUL character (U+0000).".to_owned());
         }
-        kind.accepts(data)?;
+        check_data(kind, data)?;
         // An envelope has no readable id; the encryption binds it to `id` instead.
-        if !(kind.content() && encrypted(data))
-            && data.get("id").and_then(Value::as_str) != Some(self.id.as_str())
-        {
+        if !encrypted(data) && data.get("id").and_then(Value::as_str) != Some(self.id.as_str()) {
             return Err("The record's data.id must equal its id.".to_owned());
         }
         Ok(kind)
@@ -523,47 +416,17 @@ mod tests {
     }
 
     #[test]
-    fn keyrings_get_structural_checks() {
-        use crate::testing::e2ee::keyring;
-        assert_eq!(
-            change("keyring", "keyring", Some(keyring(1))).check(),
-            Ok(Kind::Keyring)
-        );
-        let mut short = keyring(1);
-        short["kid"] = json!("short");
-        let error = change("keyring", "keyring", Some(short))
-            .check()
-            .expect_err("short kid");
-        assert!(
-            error.starts_with("The keyring record is invalid:"),
-            "{error}"
-        );
-        let mut unsealed = keyring(1);
-        unsealed["seal"] = json!(null);
-        assert!(
-            change("keyring", "keyring", Some(unsealed))
-                .check()
-                .is_err()
-        );
-        let mut extra = keyring(1);
-        extra["enabled"] = json!(true);
-        assert!(change("keyring", "keyring", Some(extra)).check().is_err());
-        let mut other = keyring(1);
-        other["id"] = json!("other");
-        assert!(change("keyring", "other", Some(other)).check().is_err());
-        assert!(!Kind::Keyring.content());
-    }
-
-    #[test]
     fn envelopes_skip_the_domain_checks() {
         use crate::testing::e2ee::envelope;
-        let sealed = envelope("tasks", "t1", &task("t1"), None);
+        let sealed = envelope("tasks", "t1", &task("t1"));
         assert_eq!(
             change("tasks", "t1", Some(sealed.clone())).check(),
             Ok(Kind::Tasks)
         );
         assert!(encrypted(&sealed));
         assert!(!encrypted(&task("t1")));
+        assert_eq!(key_id(&sealed), Some(crate::testing::e2ee::kid().as_str()));
+        assert_eq!(key_id(&task("t1")), None);
         let mut leaky = sealed.clone();
         leaky["title"] = json!("Buy milk");
         let error = change("tasks", "t1", Some(leaky))
@@ -574,30 +437,8 @@ mod tests {
             "{error}"
         );
         let mut broken = sealed;
-        broken["nonce"] = json!("short");
+        broken["sealed"] = json!("short");
         assert!(change("tasks", "t1", Some(broken)).check().is_err());
-    }
-
-    #[test]
-    fn encrypted_attachments_carry_the_file_size() {
-        use crate::testing::e2ee::envelope;
-        let meta = json!({ "id": "a1" });
-        let max = blob::sealed_size(attachment::MAX_SIZE);
-        let ok = envelope("attachments", "a1", &meta, Some(max));
-        assert_eq!(
-            change("attachments", "a1", Some(ok)).check(),
-            Ok(Kind::Attachments)
-        );
-        let large = envelope("attachments", "a1", &meta, Some(max + 1));
-        assert!(change("attachments", "a1", Some(large)).check().is_err());
-        let empty = envelope("attachments", "a1", &meta, Some(0));
-        assert!(change("attachments", "a1", Some(empty)).check().is_err());
-        let header = envelope("attachments", "a1", &meta, Some(blob::OVERHEAD));
-        assert!(change("attachments", "a1", Some(header)).check().is_err());
-        let one = envelope("attachments", "a1", &meta, Some(blob::OVERHEAD + 1));
-        assert!(change("attachments", "a1", Some(one)).check().is_ok());
-        let missing = envelope("attachments", "a1", &meta, None);
-        assert!(change("attachments", "a1", Some(missing)).check().is_err());
     }
 
     #[test]

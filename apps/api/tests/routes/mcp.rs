@@ -94,7 +94,6 @@ async fn the_bridge_serves_encrypted_and_plain_accounts() {
         server: format!("http://{address}/"),
         token: token.clone(),
         keys: Some(keys.export().to_string()),
-        kid: Some(taskies_mcp::vault::kid(&keys)),
         epoch: 1,
     };
     Store::File(path.clone()).save(&profile).expect("profile");
@@ -122,7 +121,9 @@ async fn the_bridge_serves_encrypted_and_plain_accounts() {
     let records = pulled.body["pull"].as_array().expect("pull");
     assert!(!records.is_empty());
     assert!(
-        records.iter().all(|record| record["data"]["e2ee"] == 1),
+        records
+            .iter()
+            .all(|record| record["data"]["sealed"].is_string()),
         "{}",
         pulled.body
     );
@@ -152,7 +153,7 @@ async fn the_bridge_serves_encrypted_and_plain_accounts() {
     assert!(text(&answer).contains("locked"));
 
     // A device that never unlocked finds the vault and refuses: also "locked".
-    locked.kid = None;
+    locked.epoch = 0;
     Store::File(path.clone()).save(&locked).expect("profile");
     let answer = Bridge::new(Store::File(path.clone()))
         .line(&add.to_string())
@@ -166,7 +167,7 @@ async fn the_bridge_serves_encrypted_and_plain_accounts() {
     let mut plain = profile.clone();
     plain.token = bob.clone();
     plain.keys = None;
-    plain.kid = None;
+    plain.epoch = 0;
     Store::File(path.clone()).save(&plain).expect("profile");
     let mut bridge = Bridge::new(Store::File(path.clone()));
     let answer = bridge.line(&add.to_string()).await.expect("answer");
@@ -178,7 +179,7 @@ async fn the_bridge_serves_encrypted_and_plain_accounts() {
 
     // ...but a device that holds a key refuses a server that says there is no vault.
     plain.keys = profile.keys.clone();
-    plain.kid = profile.kid.clone();
+    plain.epoch = profile.epoch;
     Store::File(path.clone()).save(&plain).expect("profile");
     let answer = Bridge::new(Store::File(path.clone()))
         .line(&add.to_string())
@@ -228,8 +229,7 @@ async fn every_tool_answers_alike_with_and_without_encryption() {
             server: format!("http://{address}/"),
             token: token.clone(),
             keys: keys.map(|keys| keys.export().to_string()),
-            kid: keys.map(taskies_mcp::vault::kid),
-            epoch: 1,
+            epoch: i64::from(keys.is_some()),
         };
         Store::File(path.clone()).save(&profile).expect("profile");
         bridges.push(Bridge::new(Store::File(path)));
@@ -301,7 +301,7 @@ async fn every_tool_answers_alike_with_and_without_encryption() {
     assert!(
         records
             .iter()
-            .all(|record| record["data"].is_null() || record["data"]["e2ee"] == 1)
+            .all(|record| record["data"].is_null() || record["data"]["sealed"].is_string())
     );
     assert!(!pulled.body.to_string().contains("plumber"));
     let pulled = call(&app, "POST", "/api/v1/sync", Some(&plain), Some(json!({}))).await;
@@ -963,7 +963,9 @@ async fn the_http_transport_serves_encrypted_accounts() {
     }
     assert!(!records.is_empty());
     assert!(
-        records.iter().all(|record| record["data"]["e2ee"] == 1),
+        records
+            .iter()
+            .all(|record| record["data"]["sealed"].is_string()),
         "{}",
         pulled.body
     );

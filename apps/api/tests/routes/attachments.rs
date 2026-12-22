@@ -210,7 +210,7 @@ async fn answers_quota_and_size_limits() {
         .method("PUT")
         .uri("/api/v1/attachments/b2")
         .header("authorization", format!("Bearer {token}"))
-        .header("content-length", (MAX_SIZE + 1).to_string())
+        .header("content-length", (max_upload() + 1).to_string())
         .body(Body::empty())
         .expect("request");
     let response = app.clone().oneshot(request).await.expect("infallible");

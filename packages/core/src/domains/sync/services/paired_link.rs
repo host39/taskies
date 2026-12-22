@@ -4,8 +4,7 @@ use taskies_domain::model::{Link, LinkApp, Task};
 use uuid::{Uuid, Variant, Version};
 
 use crate::{
-    Accepted, Change, DomainError, DomainResult, ENCRYPTION_ON, Kind, MAX_ID, SyncService, Synced,
-    Write,
+    Accepted, Change, DomainError, DomainResult, Kind, MAX_ID, SyncService, Synced, Write,
 };
 
 pub struct PairedLinkEdit {
@@ -33,12 +32,8 @@ impl SyncService {
                 "Use the selected task and its current sync sequence.",
             ));
         }
-        if self.vault(user).await?.is_some() {
-            return Err(DomainError::business_rule(
-                ENCRYPTION_ON,
-                "PAIRED_LINK_UNAVAILABLE",
-            ));
-        }
+        self.require_plaintext(user, "PAIRED_LINK_UNAVAILABLE")
+            .await?;
         let mut transaction = self.records.begin(user).await?;
         let current = transaction
             .lock(&[(Kind::Tasks, edit.id.clone())])

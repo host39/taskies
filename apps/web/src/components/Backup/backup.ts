@@ -46,13 +46,13 @@ export async function attachmentFiles(
   const files: BackupFile[] = [];
   let missing = 0;
   for (const attachment of workspace.snapshot().attachments) {
-    const bytes = await workspace.blob(attachment.id);
-    if (!bytes) {
+    const file = await workspace.blob(attachment.id);
+    if (!file) {
       missing++;
       continue;
     }
     const { id, name, mimeType } = attachment;
-    files.push({ id, name, mimeType, bytes: new Uint8Array(bytes) });
+    files.push({ id, name, mimeType, bytes: new Uint8Array(await file.arrayBuffer()) });
   }
   return { files, missing };
 }

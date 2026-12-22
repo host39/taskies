@@ -10,7 +10,4 @@ pub use crate::domains::sync::entities::{
     key_id,
 };
 pub use crate::domains::sync::repositories::{RecordRepository, RecordTransaction, Status, Vaults};
-pub use crate::domains::sync::services::{
-    Accepted, ENCRYPTION_OFF, ENCRYPTION_ON, KEYRING_KEPT, OTHER_KEY, Reason, Rejected,
-    SyncService, Synced,
-};
+pub use crate::domains::sync::services::{Accepted, Reason, Rejected, SyncService, Synced};

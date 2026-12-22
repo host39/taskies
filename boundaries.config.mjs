@@ -339,7 +339,7 @@ export default {
       name: "crypto-pure",
       severity: "error",
       comment:
-        "packages/crypto is end-to-end encryption shared by every app and the server: formats and RustCrypto primitives only, randomness passed in, no IO, builds for WebAssembly; no other workspace crate",
+        "packages/crypto names what belongs to Taskies on rsauth's encryption, for every app and the server: randomness passed in, no IO, builds for WebAssembly; no other workspace crate",
       from: "taskies-crypto",
       to: [
         "taskies-api",

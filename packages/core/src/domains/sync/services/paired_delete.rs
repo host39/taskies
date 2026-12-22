@@ -2,9 +2,7 @@ use jiff::Timestamp;
 use taskies_domain::model::{Link, LinkApp, Task};
 use uuid::{Uuid, Variant, Version};
 
-use crate::{
-    Accepted, DomainError, DomainResult, ENCRYPTION_ON, Kind, MAX_ID, SyncService, Synced, Write,
-};
+use crate::{Accepted, DomainError, DomainResult, Kind, MAX_ID, SyncService, Synced, Write};
 
 pub struct PairedDeletionTarget {
     pub id: String,
@@ -45,7 +43,8 @@ impl SyncService {
         target: PairedDeletionTarget,
     ) -> DomainResult<Synced> {
         let (id, reference) = target.reference()?;
-        self.require_paired_deletion(user).await?;
+        self.require_plaintext(user, "PAIRED_DELETE_UNAVAILABLE")
+            .await?;
         let mut transaction = self.records.begin(user).await?;
         let current = transaction
             .lock(&[(Kind::Tasks, id.clone())])
@@ -84,7 +83,8 @@ impl SyncService {
                 "Use the reviewed Taskies task revision.",
             ));
         }
-        self.require_paired_deletion(user).await?;
+        self.require_plaintext(user, "PAIRED_DELETE_UNAVAILABLE")
+            .await?;
         let mut transaction = self.records.begin(user).await?;
         let current = transaction
             .lock(&[(Kind::Tasks, id.clone())])
@@ -134,16 +134,6 @@ impl SyncService {
             }],
             ..Synced::default()
         })
-    }
-
-    async fn require_paired_deletion(&self, user: Uuid) -> DomainResult<()> {
-        if self.vault(user).await?.is_some() {
-            return Err(DomainError::business_rule(
-                ENCRYPTION_ON,
-                "PAIRED_DELETE_UNAVAILABLE",
-            ));
-        }
-        Ok(())
     }
 }
 

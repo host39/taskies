@@ -9,6 +9,9 @@ mod revive;
 
 use std::collections::{HashMap, HashSet};
 
+use std::fmt;
+use std::str::FromStr;
+
 use serde::{Deserialize, Serialize};
 
 pub use self::revive::{Revival, Revived, revive};
@@ -89,6 +92,21 @@ impl Kind {
                 }
             }
         }
+    }
+}
+
+impl fmt::Display for Kind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Kind {
+    type Err = String;
+
+    /// The kind of a store name; an unknown name comes back as the error.
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::parse(name).ok_or_else(|| name.to_owned())
     }
 }
 

@@ -1,7 +1,7 @@
 use taskies_domain::model::{Link, LinkApp, Task, TimeEntry};
 use uuid::{Uuid, Variant, Version};
 
-use crate::{DomainError, DomainResult, ENCRYPTION_ON, Kind, MAX_ID, SyncService};
+use crate::{DomainError, DomainResult, Kind, MAX_ID, SyncService};
 
 const MAX_ENTRIES: usize = 250;
 
@@ -37,12 +37,8 @@ impl SyncService {
                 "Use the selected task and its reciprocal link.",
             ));
         }
-        if self.vault(user).await?.is_some() {
-            return Err(DomainError::business_rule(
-                ENCRYPTION_ON,
-                "PAIRED_TIME_UNAVAILABLE",
-            ));
-        }
+        self.require_plaintext(user, "PAIRED_TIME_UNAVAILABLE")
+            .await?;
         let mut transaction = self.records.begin(user).await?;
         let task = transaction
             .lock(&[(Kind::Tasks, target.id.clone())])

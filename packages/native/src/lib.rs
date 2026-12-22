@@ -5,6 +5,8 @@
 pub mod attachment;
 pub mod backups;
 pub mod commands;
+#[cfg(not(target_os = "ios"))]
+pub mod keys;
 pub mod store;
 pub mod tls;
 

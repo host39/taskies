@@ -8,8 +8,7 @@ use taskies_domain::{
 use uuid::{Uuid, Version};
 
 use crate::{
-    Accepted, Change, DomainError, DomainResult, ENCRYPTION_ON, Kind, MAX_ID, SyncService, Synced,
-    Write,
+    Accepted, Change, DomainError, DomainResult, Kind, MAX_ID, SyncService, Synced, Write,
     domains::{attachments::hex, sync::encrypted},
 };
 
@@ -51,12 +50,8 @@ impl SyncService {
                 "Use a valid task title, project, and account binding.",
             ));
         }
-        if self.vault(user).await?.is_some() {
-            return Err(DomainError::business_rule(
-                ENCRYPTION_ON,
-                "PAIRED_CREATE_UNAVAILABLE",
-            ));
-        }
+        self.require_plaintext(user, "PAIRED_CREATE_UNAVAILABLE")
+            .await?;
         // Keep this tuple in step with the Taskies client, which stores the intended id
         // before making the first request. The project is excluded so a retry never
         // creates a second copy in a different project.
