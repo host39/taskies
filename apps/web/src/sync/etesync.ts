@@ -44,6 +44,7 @@ import {
   type Upload,
   updateList,
 } from "@taskies/wasm/etesync";
+import { newId } from "@web/ids";
 import { log } from "@web/logging";
 import { type Change, syncKey } from "@web/store/types";
 import { etesyncKey } from "@web/sync/passphrase/stretch";
@@ -322,7 +323,7 @@ function take(pulled: Pulled, context: Run): void {
 export class EtesyncAdapter implements Adapter {
   constructor(
     private readonly fetcher: Fetch = (input, init) => fetch(input, init),
-    private readonly id: () => string = () => crypto.randomUUID()
+    private readonly id: () => string = newId
   ) {}
 
   async run({ account, secret, changes, snapshot, now }: RunInput): Promise<RunOutput> {

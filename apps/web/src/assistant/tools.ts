@@ -3,6 +3,7 @@
 // wait for the person to confirm, and every applied change is one undo step.
 
 import type { ToolCall, ToolResult, ToolSpec } from "@web/assistant/types";
+import { newId } from "@web/ids";
 import { KINDS, type Snapshot } from "@web/store/types";
 import type { Workspace } from "@web/workspace/workspace";
 
@@ -117,7 +118,7 @@ export class Toolbox {
       method: "tools/call",
       params: { name: call.name, arguments: call.input ?? {} },
     });
-    const ids = Array.from({ length: IDS }, () => crypto.randomUUID());
+    const ids = Array.from({ length: IDS }, newId);
     const { reply, puts } = this.answer(body, this.records(), this.now(), ids);
     const rpc = reply as Rpc & { error?: { message?: string } };
     const text =

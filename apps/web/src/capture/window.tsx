@@ -9,6 +9,7 @@ import {
   MAIN_WINDOW,
   OPEN_EVENT,
 } from "@web/capture/desktop";
+import { newId } from "@web/ids";
 import { log } from "@web/logging";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
@@ -19,7 +20,7 @@ const ANSWER_WAIT = 5_000;
 /** Sends the text to the main window; resolves to whether it became a task. */
 async function send(text: string): Promise<boolean> {
   const { emitTo, listen } = await import("@tauri-apps/api/event");
-  const request: CaptureRequest = { id: crypto.randomUUID(), text, at: Date.now() };
+  const request: CaptureRequest = { id: newId(), text, at: Date.now() };
   let answer: (saved: boolean) => void = () => undefined;
   const answered = new Promise<boolean>((resolve) => {
     answer = resolve;

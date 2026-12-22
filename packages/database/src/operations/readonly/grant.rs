@@ -8,6 +8,11 @@ use crate::types::DbPool;
 pub const READONLY_ROLE: &str = "readonly";
 const STATEMENT_TIMEOUT: &str = "30s";
 
+/// Hands the password to the server as a bound value, readable until the transaction ends. sqlx
+/// logs the text of every statement at `debug`, and of slow ones at `warn`, but never the bound
+/// values.
+const SET_PASSWORD: &str = "SELECT set_config('migrate.readonly_password', $1, true)";
+
 #[derive(Debug, thiserror::Error)]
 pub enum GrantError {
     #[error("database.readonly.invalid-identifier")]
@@ -55,14 +60,9 @@ fn select_grant(
     ))
 }
 
-/// Statements that create or update the role. `table_grants` sit between the blanket revoke and
-/// the default privileges.
-fn statements(
-    database: &str,
-    password: &str,
-    table_grants: Vec<String>,
-) -> Result<Vec<String>, GrantError> {
-    let escaped_password = password.replace('\'', "''");
+/// Statements that create or update the role, run after [`SET_PASSWORD`] in one transaction.
+/// `table_grants` sit between the blanket revoke and the default privileges.
+fn statements(database: &str, table_grants: Vec<String>) -> Result<Vec<String>, GrantError> {
     let quoted_database = quote(database)?;
     let role = READONLY_ROLE;
 
@@ -70,7 +70,9 @@ fn statements(
         format!(
             "DO $$\nBEGIN\n  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '{role}') THEN\n    CREATE USER {role}\n      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;\n  END IF;\nEND\n$$;"
         ),
-        format!("ALTER USER {role} WITH PASSWORD '{escaped_password}';"),
+        format!(
+            "DO $$\nBEGIN\n  EXECUTE format('ALTER USER {role} WITH PASSWORD %L', current_setting('migrate.readonly_password'));\nEND\n$$;"
+        ),
         format!("GRANT CONNECT ON DATABASE {quoted_database} TO {role};"),
         format!("GRANT USAGE ON SCHEMA public TO {role};"),
         format!("REVOKE SELECT ON ALL TABLES IN SCHEMA public FROM {role};"),
@@ -110,7 +112,11 @@ pub async fn grant(pool: &DbPool, database: &str, password: &str) -> Result<(), 
     }
 
     let mut transaction = pool.begin().await?;
-    for statement in statements(database, password, table_grants)? {
+    sqlx::query(SET_PASSWORD)
+        .bind(password)
+        .execute(&mut *transaction)
+        .await?;
+    for statement in statements(database, table_grants)? {
         sqlx::raw_sql(AssertSqlSafe(statement))
             .execute(&mut *transaction)
             .await?;
@@ -144,12 +150,13 @@ fn quote(identifier: &str) -> Result<String, GrantError> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use sqlx::{ConnectOptions, Connection};
 
-    fn sql(password: &str) -> String {
-        statements("taskies", password, Vec::new())
-            .expect("valid")
-            .join("\n")
+    use super::*;
+    use crate::{Env, ReadonlyConfig};
+
+    fn sql() -> String {
+        statements("taskies", Vec::new()).expect("valid").join("\n")
     }
 
     fn names(columns: &[&str]) -> Vec<String> {
@@ -157,20 +164,45 @@ mod tests {
     }
 
     #[test]
-    fn creates_readonly_user_with_password_auth() {
-        let sql = sql("secret-pass");
-        assert!(sql.contains("CREATE USER readonly"));
-        assert!(sql.contains("ALTER USER readonly WITH PASSWORD 'secret-pass'"));
+    fn creates_readonly_user() {
+        assert!(sql().contains("CREATE USER readonly"));
     }
 
-    #[test]
-    fn escapes_single_quotes_in_passwords() {
-        assert!(sql("pa'ss").contains("ALTER USER readonly WITH PASSWORD 'pa''ss'"));
+    #[sqlx::test(migrations = false)]
+    #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+    async fn sets_a_password_with_quotes(pool: DbPool) {
+        crate::operations::migrate::prepare(&pool, true)
+            .await
+            .expect("migrated");
+        let options = pool.connect_options();
+        let database = options.get_database().expect("database");
+        let password = r"pa'ss\'$$";
+        grant(&pool, database, password).await.expect("granted");
+
+        let readonly = options
+            .as_ref()
+            .clone()
+            .username(READONLY_ROLE)
+            .password(password);
+        let mut connection = readonly.connect().await.expect("signed in");
+        let user: String = sqlx::query_scalar("SELECT current_user::text")
+            .fetch_one(&mut connection)
+            .await
+            .expect("read");
+        assert_eq!(user, READONLY_ROLE);
+        connection.close().await.expect("closed");
+
+        // The role belongs to the whole server: give it its configured password back.
+        if let Some(config) = ReadonlyConfig::parse(&Env::load()).expect("valid") {
+            grant(&pool, database, &config.password)
+                .await
+                .expect("granted");
+        }
     }
 
     #[test]
     fn includes_read_only_grants_and_session_limits() {
-        let sql = sql("secret-pass");
+        let sql = sql();
         assert!(sql.contains("GRANT CONNECT ON DATABASE \"taskies\" TO readonly"));
         assert!(sql.contains("REVOKE SELECT ON ALL TABLES IN SCHEMA public FROM readonly"));
         assert!(!sql.contains("GRANT SELECT ON TABLES"));

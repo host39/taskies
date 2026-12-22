@@ -10,14 +10,14 @@ use std::error::Error as _;
 
 use axum::Json;
 use axum::body::{Body, to_bytes};
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use http_body_util::LengthLimitError;
 use taskies_contracts::{CHECKSUM_HEADER, DetailsResponse, ErrorResponse, UploadedAttachment};
 use taskies_core::{DomainError, TOO_LARGE};
 use taskies_domain::attachment::{MAX_SIZE, UNKNOWN_MIME};
-use taskies_middleware::{Caller, HttpError};
+use taskies_middleware::{Caller, HttpError, PathParams};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -51,7 +51,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 pub async fn upload(
     State(state): State<AppState>,
     caller: Caller,
-    Path(id): Path<String>,
+    PathParams(id): PathParams<String>,
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<DetailsResponse<UploadedAttachment>>, HttpError> {
@@ -105,7 +105,7 @@ pub async fn upload(
 pub async fn download(
     State(state): State<AppState>,
     caller: Caller,
-    Path(id): Path<String>,
+    PathParams(id): PathParams<String>,
 ) -> Result<Response, HttpError> {
     let (attachment, blob) = state.attachments.download(caller.user_id, &id).await?;
     let mut response = Body::from_stream(blob.body).into_response();
@@ -144,7 +144,7 @@ pub async fn download(
 pub async fn delete(
     State(state): State<AppState>,
     caller: Caller,
-    Path(id): Path<String>,
+    PathParams(id): PathParams<String>,
 ) -> Result<StatusCode, HttpError> {
     state.attachments.delete(caller.user_id, &id).await?;
     Ok(StatusCode::NO_CONTENT)

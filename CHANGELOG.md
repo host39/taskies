@@ -31,6 +31,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Changed
 
+- **Server hardening, second pass** ([deployment-container.md](./docs/deployment-container.md#health-checks)): `migrate` no longer prints `DB_READONLY_PASSWORD` with `LOG_LEVEL=debug`. The API and `taskies-mcp http` stop within 8 seconds of `SIGTERM` even while a request hangs. A crashed handler, a wrong method and a malformed id in a path answer the standard error body. `CORS_ALLOWED_ORIGINS` refuses default ports (`https://app.example.com:443`), which no browser sends. The web app can add tasks and reach the server on plain HTTP outside localhost, where browsers have no `crypto.randomUUID`. Upgrade notes: remove default ports from `CORS_ALLOWED_ORIGINS`, and change the readonly password if a debug log with it was kept.
 - **Shared lists**: turning on end-to-end encryption ends all sharing with the account's next sync, before its records are encrypted. Upgrade notes: the baseline migration gains an index, so start from a new database.
 - **Start screen**: while Taskies opens, a short list of tasks gets checked off in a loop. With reduced motion on, the list stands still.
 - **Migrations at startup** ([ADR-002](./docs/adr/002-database-migrations-and-seed.md)): the API applies rsauth's `auth` migrations and then its own before it listens. Upgrade notes: set `AUTO_MIGRATE=false` to keep applying them yourself with `server migrate`; the database user of the API otherwise needs schema privileges.

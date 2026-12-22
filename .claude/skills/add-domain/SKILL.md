@@ -95,7 +95,7 @@ Core must **not** depend on contracts; map between entity and DTO in the API.
 `apps/api/src/routes/<name>s.rs` (or a folder with `mod.rs` and `serializer.rs` once it grows)
 
 - Annotate each handler with `#[utoipa::path(...)]` using contract types for `body`, register with `OpenApiRouter::new().routes(routes!(list, create))`, and merge it in `apps/api/src/routes/mod.rs`.
-- Read bodies with `taskies_middleware::JsonBody<T>` (not `axum::Json`) so malformed JSON gets the shared `400` body.
+- Read bodies with `taskies_middleware::JsonBody<T>` (not `axum::Json`) and path parameters with `PathParams<T>` (not axum's `Path`), so malformed input gets the shared `400` body.
 - Return `Result<Json<DetailsResponse<WidgetDto>>, HttpError>`; `?` converts `DomainError`. Deletes return `StatusCode::NO_CONTENT`.
 - Authenticated callers: take `taskies_middleware::Caller` (the rsauth user id) and mount the router behind `auth.guard()` in `apps/api/src/routes/mod.rs`, as `/api/v1` does. Routes outside the guard are public.
 - Wire the service in the composition root: add a field to `AppState` (`apps/api/src/config/state.rs`) built in `create_app` / `ApiContext::create` from `SqlxWidgetRepository::new(db.clone())`. Handlers never construct repositories.

@@ -89,7 +89,7 @@ After `make update` or `make update-latest`, run `make check` to catch breaking 
 | `packages/core` | Server services, repository traits (ports), `DomainError` |
 | `packages/database` | Postgres pool, env parsing, sqlx migrations, seed, repository implementations, `migrate` and `seed` binaries |
 | `packages/contracts` | Shared DTOs: Rust structs (source of truth, OpenAPI schemas) + generated TS types + Zod schemas |
-| `packages/middleware` | CORS, the `Caller` extractor for RSAuth's guard, error handler, request id, request logger, `JsonBody` extractor |
+| `packages/middleware` | CORS, the `Caller` extractor for RSAuth's guard, error handler, request id, request logger, `JsonBody` and `PathParams` extractors |
 | `packages/logger` | tracing subscriber setup |
 
 ## Environment Variables

@@ -1,9 +1,6 @@
 //! Account-owned recurrence receipts for tasks already paired to Milestones.
 
-use axum::{
-    Json,
-    extract::{Path, State},
-};
+use axum::{Json, extract::State};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use taskies_contracts::ErrorResponse;
@@ -11,7 +8,7 @@ use taskies_core::{
     DomainError, MAX_ID,
     domains::sync::services::{OccurrenceAction, OccurrenceEdit},
 };
-use taskies_middleware::{Caller, HttpError, JsonBody};
+use taskies_middleware::{Caller, HttpError, JsonBody, PathParams};
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
@@ -48,7 +45,7 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
 async fn read(
     State(state): State<AppState>,
     caller: Caller,
-    Path(id): Path<String>,
+    PathParams(id): PathParams<String>,
 ) -> Result<Json<Value>, HttpError> {
     validate_id(&id)?;
     let result = state.sync.occurrence(caller.user_id, &id).await?;
@@ -72,7 +69,7 @@ async fn read(
 async fn write(
     State(state): State<AppState>,
     caller: Caller,
-    Path(id): Path<String>,
+    PathParams(id): PathParams<String>,
     JsonBody(input): JsonBody<Edit>,
 ) -> Result<Json<Value>, HttpError> {
     validate_id(&id)?;

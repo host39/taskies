@@ -62,6 +62,7 @@ import {
   updateTask,
   type ViewOptions,
 } from "@taskies/wasm";
+import { newId } from "@web/ids";
 import { log } from "@web/logging";
 import {
   type Change,
@@ -178,11 +179,7 @@ export class Workspace {
   }
 
   /** Loads the store and creates the Inbox on first run. */
-  static async open(
-    store: Store,
-    now: Clock = Date.now,
-    id: Ids = () => crypto.randomUUID()
-  ): Promise<Workspace> {
+  static async open(store: Store, now: Clock = Date.now, id: Ids = newId): Promise<Workspace> {
     const snapshot = await store.load();
     if (!snapshot.projects.some((project) => project.inbox)) {
       const inbox = createInbox(INBOX, now());

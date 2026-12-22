@@ -36,6 +36,7 @@ import {
   type VaultKeys,
   wrapPassword,
 } from "@taskies/wasm/crypto";
+import { newId } from "@web/ids";
 import { log } from "@web/logging";
 import {
   blobKey,
@@ -245,7 +246,7 @@ export class Sync {
     options: Options = {}
   ) {
     this.now = options.now ?? Date.now;
-    this.id = options.id ?? (() => crypto.randomUUID());
+    this.id = options.id ?? newId;
     this.secrets = new Map(
       device.secrets
         .filter((entry) => !entry.id.startsWith("link:"))

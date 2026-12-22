@@ -16,7 +16,6 @@ import {
   listRoleSchema,
   MAX_PUSH,
   type PushChange,
-  REQUEST_ID_HEADER,
   type SyncRecord,
   type SyncResponse,
   syncResponseSchema,
@@ -209,7 +208,6 @@ class TaskiesFiles implements Files {
         authorization: `Bearer ${secret}`,
         "content-type": "application/octet-stream",
         [CHECKSUM_HEADER]: checksum,
-        [REQUEST_ID_HEADER]: crypto.randomUUID(),
       },
       body: bytes as BodyInit,
     });
@@ -222,7 +220,7 @@ class TaskiesFiles implements Files {
   async get({ account, secret }: FileInput, id: string): Promise<Uint8Array | undefined> {
     if (!secret) throw new SyncError("Sign in to sync this account.", "signedOut");
     const response = await this.send(this.url(account, id), {
-      headers: { authorization: `Bearer ${secret}`, [REQUEST_ID_HEADER]: crypto.randomUUID() },
+      headers: { authorization: `Bearer ${secret}` },
     });
     if (response.status === 404) return undefined;
     if (!response.ok) throw await failure(response);
@@ -819,7 +817,6 @@ export class TaskiesAdapter implements Adapter {
         headers: {
           authorization: `Bearer ${token}`,
           "content-type": "application/json",
-          [REQUEST_ID_HEADER]: crypto.randomUUID(),
         },
         body: JSON.stringify(push.length ? { cursor, push } : { cursor }),
       });

@@ -10,7 +10,6 @@ import {
   listMemberSchema,
   listResponseSchema,
   type MemberRoleRequest,
-  REQUEST_ID_HEADER,
 } from "@taskies/contracts";
 import type { Account, Project } from "@taskies/wasm";
 import type { Change, Kind, Rows, Snapshot } from "@web/store/types";
@@ -146,7 +145,6 @@ export class Sharing {
         method,
         headers: {
           authorization: `Bearer ${this.token}`,
-          [REQUEST_ID_HEADER]: crypto.randomUUID(),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),

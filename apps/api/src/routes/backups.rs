@@ -2,14 +2,14 @@
 //! rsauth's guard. Every call works on the caller's own backups only.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use taskies_contracts::{
     BackupInfo, BackupOverview, BackupPreview, BackupSettings, DetailsResponse, ErrorResponse,
     RestoreRequest, RestoreResult,
 };
 use taskies_core::{Clock, DomainError, Overview, Restored, Settings, Snapshot};
-use taskies_middleware::{Caller, HttpError, JsonBody};
+use taskies_middleware::{Caller, HttpError, JsonBody, PathParams};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
@@ -120,7 +120,7 @@ pub async fn back_up(
 pub async fn preview(
     State(state): State<AppState>,
     caller: Caller,
-    Path(id): Path<String>,
+    PathParams(id): PathParams<String>,
 ) -> Result<Json<DetailsResponse<BackupPreview>>, HttpError> {
     let preview = state.backups.preview(caller.user_id, parse(&id)?).await?;
     Ok(Json(DetailsResponse {
@@ -152,7 +152,7 @@ pub async fn preview(
 pub async fn restore(
     State(state): State<AppState>,
     caller: Caller,
-    Path(id): Path<String>,
+    PathParams(id): PathParams<String>,
     JsonBody(body): JsonBody<RestoreRequest>,
 ) -> Result<Json<DetailsResponse<RestoreResult>>, HttpError> {
     if !body.confirm {

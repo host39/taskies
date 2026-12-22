@@ -1,6 +1,7 @@
 import { createProject } from "@taskies/wasm";
 import { message } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
+import { newId } from "@web/ids";
 import {
   davxConnected,
   davxLists,
@@ -58,7 +59,7 @@ export function AddDavx({ onDone }: { onDone: (connected?: string) => void }) {
     setError("");
     try {
       const name = list.name || "DAVx⁵";
-      const project = createProject({ name, order: Date.now() }, crypto.randomUUID(), Date.now());
+      const project = createProject({ name, order: Date.now() }, newId(), Date.now());
       await sync.addAccount(
         { kind: "davx", name, url: "", username: list.account, order: 0 },
         undefined,
