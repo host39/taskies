@@ -71,6 +71,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Fixed
 
+- Opening an attachment in another app works on Android. It used to fail with "Expected attachment bytes."
 - "Go Home" on the error page leaves the error. It used to change the address and keep showing it.
 - A task deleted offline no longer beats an edit another device made after the deletion: a Taskies account now judges a deletion by when it was made, not by when it was synced ([sync.md](./docs/sync.md#retention-and-recovery)).
 - An attachment that comes back after its deletion was synced (undo, a restored backup) uploads its file again. Before, the server could have cleaned the file up already, and other devices then found none.

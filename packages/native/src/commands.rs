@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use serde::Deserialize;
 use tauri::State;
 use tauri::ipc::{InvokeBody, Request, Response};
 
@@ -15,7 +16,7 @@ const BLOB_ID: &str = "x-blob-id";
 pub fn bytes<'a>(body: &'a InvokeBody, what: &str) -> Result<Cow<'a, [u8]>, String> {
     match body {
         InvokeBody::Raw(bytes) => Ok(Cow::Borrowed(bytes)),
-        InvokeBody::Json(value) => serde_json::from_value::<Vec<u8>>(value.clone())
+        InvokeBody::Json(value) => Vec::<u8>::deserialize(value)
             .map(Cow::Owned)
             .map_err(|_| format!("Send the {what} as bytes.")),
     }
