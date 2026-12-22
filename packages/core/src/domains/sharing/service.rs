@@ -9,6 +9,7 @@ use crate::domains::sharing::entities::{
     Access, Invitation, MAX_INVITED_AS, MAX_MEMBERS, Member, Role,
 };
 use crate::domains::sharing::limit::InviteLimit;
+use crate::domains::sharing::private::group_of;
 use crate::domains::sharing::repository::{Joined, NewMember, ShareRepository};
 use crate::domains::sync::Vaults;
 use crate::shared::errors::{DomainError, DomainResult};
@@ -53,16 +54,26 @@ impl SharingService {
         self.lookups.count(caller, Instant::now())
     }
 
-    async fn may_invite(&self, caller: Uuid, list: &str) -> DomainResult<()> {
+    async fn may_invite(&self, caller: Uuid, list: &str) -> DomainResult<Access> {
         let access = self.owned(caller, list).await?;
         if access.inbox {
             return Err(refused("The Inbox cannot be shared.", "INBOX_NOT_SHARED"));
         }
-        self.require_plaintext(caller).await
+        if access.group.is_none() && self.encrypted(caller).await? {
+            return Err(refused(
+                "This list is not encrypted for sharing yet.",
+                "LIST_NOT_ENCRYPTED",
+            ));
+        }
+        Ok(access)
+    }
+
+    async fn encrypted(&self, user: Uuid) -> DomainResult<bool> {
+        Ok(self.vaults.status(user).await?.is_some())
     }
 
     pub async fn invite(&self, caller: Uuid, list: &str, member: NewMember) -> DomainResult<()> {
-        self.may_invite(caller, list).await?;
+        let access = self.may_invite(caller, list).await?;
         grantable(member.role)?;
         let length = member.invited_as.chars().count();
         if length == 0 || length > MAX_INVITED_AS {
@@ -73,6 +84,23 @@ impl SharingService {
         }
         if member.user == caller {
             return Err(DomainError::validation("You own this list already.").with_field("account"));
+        }
+        // Everybody in a list is encrypted, or nobody is: the server must not get in plaintext
+        // what one of them keeps from it.
+        match (access.group.is_some(), self.encrypted(member.user).await?) {
+            (true, false) => {
+                return Err(refused(
+                    "This list is end-to-end encrypted, and this person has not turned encryption on.",
+                    "MEMBER_NOT_ENCRYPTED",
+                ));
+            }
+            (false, true) => {
+                return Err(refused(
+                    "This person uses end-to-end encryption. Turn it on for your account to share lists with them.",
+                    "MEMBER_ENCRYPTED",
+                ));
+            }
+            _ => {}
         }
         if self.shares.members(caller, list).await?.len() >= MAX_MEMBERS {
             return Err(refused(
@@ -117,12 +145,36 @@ impl SharingService {
         found(self.shares.remove(access.owner, list, user).await?, user)
     }
 
+    /// The caller's open invitations. One to an encrypted list shows once the owner's device gave
+    /// the caller its key, since nothing about it is readable before.
     pub async fn invitations(&self, caller: Uuid) -> DomainResult<Vec<Invitation>> {
-        self.shares.invitations(caller).await
+        let mut open = Vec::new();
+        for invitation in self.shares.invitations(caller).await? {
+            let ready = match group_of(&invitation.project) {
+                Some(group) => self.vaults.group(caller, group).await?.is_some(),
+                None => true,
+            };
+            if ready {
+                open.push(invitation);
+            }
+        }
+        Ok(open)
     }
 
     pub async fn accept(&self, caller: Uuid, invitation: Uuid) -> DomainResult<()> {
-        self.require_plaintext(caller).await?;
+        let open = self.invitations(caller).await?;
+        let project = open
+            .into_iter()
+            .find(|open| open.id == invitation)
+            .map(|open| open.project)
+            .ok_or_else(|| no_invitation(invitation))?;
+        // Being in the group takes a vault, so only a readable list needs a check.
+        if group_of(&project).is_none() && self.encrypted(caller).await? {
+            return Err(refused(
+                "End-to-end encryption is on for this account, so it can only join encrypted lists.",
+                "ENCRYPTION_ON",
+            ));
+        }
         match self.shares.accept(caller, invitation).await? {
             Joined::Done => Ok(()),
             Joined::Missing => Err(no_invitation(invitation)),
@@ -155,18 +207,6 @@ impl SharingService {
         } else {
             Err(owner_only())
         }
-    }
-
-    /// The server cannot tell which list an encrypted record belongs to, and an encrypted
-    /// account must not send plaintext, so encryption and sharing exclude each other.
-    async fn require_plaintext(&self, user: Uuid) -> DomainResult<()> {
-        if self.vaults.status(user).await?.is_some() {
-            return Err(refused(
-                "End-to-end encryption is on for this account, so it cannot use shared lists.",
-                "ENCRYPTION_ON",
-            ));
-        }
-        Ok(())
     }
 }
 

@@ -419,24 +419,39 @@ impl RecordTransaction for SqlxRecordTransaction {
     }
 
     async fn shares(&mut self) -> DomainResult<Vec<Share>> {
-        let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
-            "SELECT owner_id, list_id, role FROM list_members member
-             WHERE user_id = $1 AND accepted_at IS NOT NULL
+        let rows: Vec<(Uuid, String, String, Option<String>, Vec<Uuid>)> = sqlx::query_as(
+            "SELECT member.owner_id, member.list_id, member.role, list.group_id, '{}'::uuid[]
+             FROM list_members member
+             JOIN records list ON list.user_id = member.owner_id AND list.kind = 'projects'
+              AND list.id = member.list_id
+             WHERE member.user_id = $1 AND member.accepted_at IS NOT NULL
                AND NOT EXISTS (SELECT 1 FROM records own
                                WHERE own.user_id = $1 AND own.kind = 'projects'
                                  AND own.id = member.list_id AND own.data IS NOT NULL)
-             UNION
-             SELECT owner_id, list_id, 'owner' FROM list_members WHERE owner_id = $1
-             ORDER BY list_id",
+             UNION ALL
+             SELECT list.user_id, list.id, 'owner', list.group_id, people.ids
+             FROM records list
+             CROSS JOIN LATERAL (
+               SELECT COALESCE(array_agg(user_id ORDER BY created_at, id), '{}') AS ids
+               FROM list_members WHERE owner_id = list.user_id AND list_id = list.id
+             ) people
+             WHERE list.user_id = $1 AND list.kind = 'projects' AND list.list_id IS NOT NULL
+               AND (list.group_id IS NOT NULL OR people.ids <> '{}')
+             ORDER BY 2",
         )
         .bind(self.user)
         .fetch_all(&mut *self.transaction)
         .await
         .map_err(|error| DomainError::internal("database.shares.list.failed", error))?;
         rows.into_iter()
-            .map(|(owner, list, role)| {
-                let role = role_of(&role)?;
-                Ok(Share { owner, list, role })
+            .map(|(owner, list, role, group, people)| {
+                Ok(Share {
+                    owner,
+                    list,
+                    role: role_of(&role)?,
+                    group,
+                    people,
+                })
             })
             .collect()
     }
@@ -488,12 +503,17 @@ impl RecordTransaction for SqlxRecordTransaction {
         .map_err(|error| DomainError::internal("database.shares.departed.failed", error))
     }
 
-    async fn end_sharing(&mut self) -> DomainResult<()> {
+    async fn end_sharing(&mut self, encrypted: bool) -> DomainResult<()> {
         sqlx::query(
-            "DELETE FROM list_members
-             WHERE owner_id = $1 OR (user_id = $1 AND accepted_at IS NOT NULL)",
+            "DELETE FROM list_members member
+             WHERE (owner_id = $1 OR (user_id = $1 AND accepted_at IS NOT NULL))
+               AND ($2 OR NOT EXISTS (
+                 SELECT 1 FROM records list
+                 WHERE list.user_id = member.owner_id AND list.kind = 'projects'
+                   AND list.id = member.list_id AND list.group_id IS NOT NULL))",
         )
         .bind(self.user)
+        .bind(encrypted)
         .execute(&mut *self.transaction)
         .await
         .map_err(|error| DomainError::internal("database.shares.end.failed", error))?;

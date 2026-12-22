@@ -1,11 +1,13 @@
 import type { Account, Project } from "@taskies/wasm";
 import { Dialog } from "@web/components/Dialog/Dialog";
+import { KeyCheck, KeyCode } from "@web/components/Sharing/KeyCheck";
 import { RoleSelect } from "@web/components/Sharing/RoleSelect";
 import { useSharing } from "@web/components/Sharing/useSharing";
 import { message } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
+import type { PersonKey } from "@web/sync/groups";
 import { useRole, useSync } from "@web/sync/hooks";
-import { isJoined, type ListMember, type ListRole } from "@web/sync/shares";
+import { groupOf, isJoined, type ListMember, type ListRole } from "@web/sync/shares";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { LuUserMinus } from "react-icons/lu";
 
@@ -38,11 +40,18 @@ const ROLE_NAME: Record<ListRole, string> = {
   viewer: "Can view",
 };
 
+/** What the keys of an encrypted list say about its people. */
+type Keys = { code: string; lacking: string[] };
+
 function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "open">) {
   const sync = useSync();
   const client = useSharing(account);
   const joined = isJoined(useRole(project.id));
-  const encrypted = sync?.encryption(account.id).enabled ?? false;
+  const encryption = sync?.encryption(account.id);
+  const encrypted = encryption?.enabled ?? false;
+  const locked = encrypted && !encryption?.unlocked;
+  const [keys, setKeys] = useState<Keys>();
+  const [asking, setAsking] = useState<{ member: ListMember; person: PersonKey }>();
   const [members, setMembers] = useState<ListMember[]>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -61,20 +70,65 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
     }
   }, []);
 
+  const load = useCallback(async () => {
+    if (!client) return;
+    if (!sync || !encrypted) {
+      setMembers(await client.members(project.id));
+      return;
+    }
+    const groups = await sync.groups(account.id);
+    const current = sync.getState().accounts.find((other) => other.id === account.id);
+    const group = current && groupOf(current, project.id);
+    // Before it has a group, the server cannot tell the list from any other record.
+    const people = group ? await client.members(project.id) : [];
+    const others = people.filter((member) => !member.you).map((member) => member.id);
+    const lacking = group && !joined ? await groups.lacking(group, others) : [];
+    setKeys({ code: groups.code, lacking });
+    setMembers(people);
+  }, [client, encrypted, joined, sync, account.id, project.id]);
+
   useEffect(() => {
-    if (!client || encrypted) return;
+    if (!client || locked) return;
     void attempt(async () => {
       // The server only knows a new list once it is synced.
       if (sync?.pending(account.id)) await sync.runAccount(account.id);
-      setMembers(await client.members(project.id));
+      await load();
     });
-  }, [client, encrypted, sync, account.id, project.id, attempt]);
+  }, [client, locked, sync, account.id, load, attempt]);
 
   const change = (action: () => Promise<void>) =>
     attempt(async () => {
-      await action();
-      if (client) setMembers(await client.members(project.id));
+      try {
+        await action();
+      } finally {
+        await load();
+      }
       void sync?.runAccount(account.id);
+    });
+
+  /** Gives a person the key of an encrypted list, once their own key is a known one. */
+  const admit = async (member: ListMember, accepted?: { person: PersonKey; verified: boolean }) => {
+    if (!sync) return;
+    const groups = await sync.groups(account.id);
+    if (accepted) await groups.accept(accepted.person, accepted.verified);
+    const person = await groups.person(member.id);
+    if (!person) throw new Error(`${member.name} has to open Taskies once to get a key.`);
+    if (person.familiarity === "new" || person.familiarity === "changed") {
+      setAsking({ member, person });
+      return;
+    }
+    const current = sync.getState().accounts.find((other) => other.id === account.id);
+    const group = current && groupOf(current, project.id);
+    if (group) await groups.admit(group, member.id);
+    setAsking(undefined);
+  };
+
+  const invite = (name: string, role: ListRole) =>
+    change(async () => {
+      if (!client) return;
+      if (encrypted) await sync?.encryptList(account.id, project.id);
+      const member = await client.invite(project.id, { account: name, role });
+      if (encrypted) await admit(member);
     });
 
   const leave = async (you: ListMember) => {
@@ -90,23 +144,29 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
       <h2 className="text-base font-bold">
         {joined ? `People in ${project.name}` : `Share ${project.name}`}
       </h2>
-      {encrypted ? (
+      {locked ? (
         <p className="text-sm text-muted">
-          End-to-end encryption is on for this account, so its lists cannot be shared.
+          Unlock encryption for this account in Settings to share its lists.
         </p>
       ) : !client ? (
         <p className="text-sm text-muted">Sign in to this account to share its lists.</p>
       ) : (
         <>
-          {!joined && (
-            <Invite
+          {!joined && !asking && <Invite busy={busy} onInvite={invite} />}
+          {asking && (
+            <KeyCheck
+              key={asking.person.code}
+              name={asking.member.name}
+              person={asking.person}
+              confirm={`Share with ${asking.member.name}`}
               busy={busy}
-              onInvite={(name, role) =>
-                change(() => client.invite(project.id, { account: name, role }))
+              onAccept={(verified) =>
+                change(() => admit(asking.member, { person: asking.person, verified }))
               }
+              onCancel={() => setAsking(undefined)}
             />
           )}
-          {members && (
+          {members && members.length > 0 && (
             <ul aria-label="People" className="divide-y divide-line border-y border-line">
               {members.map((member) => (
                 <li key={member.id} className="flex min-h-12 items-center gap-3 py-1.5 text-sm">
@@ -119,6 +179,16 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
                     <span className="text-muted">{ROLE_NAME[member.role]}</span>
                   ) : (
                     <>
+                      {keys?.lacking.includes(member.id) && asking?.member.id !== member.id && (
+                        <button
+                          type="button"
+                          className="outline-button h-8 px-3 pointer-coarse:h-11"
+                          disabled={busy}
+                          onClick={() => change(() => admit(member))}
+                        >
+                          Check Code
+                        </button>
+                      )}
                       <RoleSelect
                         label={`What ${member.name} can do`}
                         value={member.role}
@@ -133,7 +203,10 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
                         aria-label={`Remove ${member.name}`}
                         title="Remove"
                         disabled={busy}
-                        onClick={() => change(() => client.remove(project.id, member.id))}
+                        onClick={() => {
+                          setAsking(undefined);
+                          void change(() => client.remove(project.id, member.id));
+                        }}
                       >
                         <LuUserMinus aria-hidden size={16} />
                       </button>
@@ -147,7 +220,15 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
           <p className="text-xs text-muted">
             Everyone sees the list with its sections, tasks and subtasks. Labels and reminders stay
             with the owner; files and tracked time stay with whoever added them.
+            {encrypted &&
+              " The list is encrypted for the people in it. Someone you remove keeps what they already have, but gets nothing new."}
           </p>
+          {keys && (
+            <div className="space-y-1 text-xs text-muted">
+              <p>Your code, for others to compare:</p>
+              <KeyCode code={keys.code} />
+            </div>
+          )}
         </>
       )}
       {problem && (

@@ -1,56 +1,42 @@
-//! What stays with the owner when a list is shared.
+//! What stays with the owner when a list is shared. The server splits readable records itself
+//! (`taskies_domain::sync::member_view`); encrypted ones come in two parts already.
 
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use taskies_domain::model::{Project, Section, Task};
+use taskies_domain::sync::{self, Kind};
 
-use crate::domains::sync::Kind;
-
-/// The fields of a task that belong to its owner alone: labels are the owner's records,
-/// reminders ring for one person, and links name other servers.
+/// The fields of a task that belong to its owner alone.
 const PRIVATE: [&str; 4] = ["labels", "reminders", "reminderMode", "links"];
+/// The owner's part of an encrypted record.
+const OWN: &str = "own";
 
-/// The kinds a shared list holds. Everything else, time entries and attachments included, stays
-/// in the account that made it.
-pub fn shareable(kind: Kind) -> bool {
-    matches!(kind, Kind::Projects | Kind::Sections | Kind::Tasks)
-}
-
-/// The list a plaintext record belongs to.
+/// The list a record belongs to, as far as the server can tell: one that is encrypted for the
+/// account alone names none.
 pub fn list_of(kind: Kind, data: &Value) -> Option<&str> {
-    let field = match kind {
-        Kind::Projects => "id",
-        Kind::Sections | Kind::Tasks => "projectId",
-        _ => return None,
-    };
-    data.get(field).and_then(Value::as_str)
+    if !taskies_crypto::claims_shared(data) {
+        return sync::list_of(kind, data);
+    }
+    if !sync::shareable(kind) {
+        return None;
+    }
+    data.get("list").and_then(Value::as_str)
 }
 
-/// A record of a shared list as its members get it: the known fields without the owner's private
-/// ones. `None` for a record that is not one of a list.
+/// The group whose key encrypts a record of a shared list; `None` for any other record.
+pub fn group_of(data: &Value) -> Option<&str> {
+    taskies_crypto::claims_shared(data)
+        .then(|| data.get("group").and_then(Value::as_str))
+        .flatten()
+}
+
+/// A record of a shared list as its members get it. `None` for a record that is not one of a
+/// list.
 pub fn member_view(kind: Kind, data: &Value) -> Option<Value> {
-    let view = match kind {
-        Kind::Tasks => {
-            let mut task = parse::<Task>(data)?;
-            task.labels.clear();
-            task.reminders.clear();
-            task.reminder_mode = Default::default();
-            task.links.clear();
-            serde_json::to_value(task)
-        }
-        Kind::Sections => serde_json::to_value(parse::<Section>(data)?),
-        Kind::Projects => {
-            let mut project = parse::<Project>(data)?;
-            project.parent_id = None;
-            project.inbox = false;
-            project.defaults = None;
-            project.account = None;
-            project.links.clear();
-            serde_json::to_value(project)
-        }
-        _ => return None,
-    };
-    view.ok()
+    if !taskies_crypto::claims_shared(data) {
+        return sync::member_view(kind, data);
+    }
+    let mut data = data.clone();
+    data.as_object_mut()?.remove(OWN);
+    Some(data)
 }
 
 /// What the owner's account stores of a member's change: the known fields, with the owner's
@@ -58,6 +44,12 @@ pub fn member_view(kind: Kind, data: &Value) -> Option<Value> {
 /// that is not a record of a list.
 pub fn member_change(kind: Kind, sent: &Value, current: Option<&Value>) -> Option<Value> {
     let mut data = member_view(kind, sent)?;
+    if taskies_crypto::claims_shared(sent) {
+        if let Some(own) = current.and_then(|current| current.get(OWN)) {
+            data[OWN] = own.clone();
+        }
+        return Some(data);
+    }
     let (Kind::Tasks, Value::Object(fields)) = (kind, &mut data) else {
         return Some(data);
     };
@@ -71,10 +63,6 @@ pub fn member_change(kind: Kind, sent: &Value, current: Option<&Value>) -> Optio
     Some(data)
 }
 
-fn parse<T: DeserializeOwned>(data: &Value) -> Option<T> {
-    serde_json::from_value(data.clone()).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,33 +70,10 @@ mod tests {
     fn task() -> Value {
         json!({
             "id": "t1", "projectId": "p1", "title": "Buy milk", "labels": ["private"],
-            "reminders": [{ "kind": "before", "minutes": 5 }],
+            "reminders": [{ "kind": "beforeDue", "minutes": 5 }],
             "links": [{ "app": "habits", "server": "https://habits.example.com", "id": "h1" }],
-            "occurrenceReceipt": { "secret": true }, "createdAt": 1, "updatedAt": 2,
-        })
-    }
-
-    #[test]
-    fn members_get_a_task_without_the_owners_private_fields() {
-        let mut data = task();
-        data.as_object_mut().expect("object").remove("reminders");
-        let view = member_view(Kind::Tasks, &data).expect("task");
-        assert_eq!(view["title"], "Buy milk");
-        assert_eq!(view["labels"], json!([]));
-        for field in ["reminders", "reminderMode", "links", "occurrenceReceipt"] {
-            assert!(view.get(field).is_none(), "{field}");
-        }
-    }
-
-    #[test]
-    fn members_get_a_list_without_its_place_among_the_owners_lists() {
-        let project = json!({
-            "id": "p1", "name": "Groceries", "parentId": "home", "color": "red",
             "createdAt": 1, "updatedAt": 2,
-        });
-        let view = member_view(Kind::Projects, &project).expect("project");
-        assert_eq!(view["parentId"], Value::Null);
-        assert_eq!(view["name"], "Groceries");
+        })
     }
 
     #[test]
@@ -131,12 +96,25 @@ mod tests {
     }
 
     #[test]
-    fn other_kinds_are_never_shared() {
-        for kind in Kind::ALL {
-            let shared = matches!(kind, Kind::Projects | Kind::Sections | Kind::Tasks);
-            assert_eq!(shareable(kind), shared);
-            let data = json!({ "id": "x", "projectId": "p1", "taskId": "t1" });
-            assert_eq!(list_of(kind, &data).is_some(), shared);
-        }
+    fn the_owners_part_of_an_encrypted_record_never_reaches_members() {
+        let sealed = |shared: &str, own: Option<&str>| {
+            let mut data = json!({ "list": "p1", "group": "g1", "shared": shared });
+            if let Some(own) = own {
+                data[OWN] = json!(own);
+            }
+            data
+        };
+        let stored = sealed("a", Some("mine"));
+        assert_eq!(list_of(Kind::Tasks, &stored), Some("p1"));
+        assert_eq!(list_of(Kind::Labels, &stored), None);
+        assert_eq!(group_of(&stored), Some("g1"));
+        assert_eq!(member_view(Kind::Tasks, &stored), Some(sealed("a", None)));
+        let change = |sent: &Value, current| member_change(Kind::Tasks, sent, current);
+        let forged = sealed("b", Some("forged"));
+        assert_eq!(
+            change(&forged, Some(&stored)),
+            Some(sealed("b", Some("mine")))
+        );
+        assert_eq!(change(&forged, None), Some(sealed("b", None)));
     }
 }

@@ -22,10 +22,14 @@ CREATE TABLE records (
     kind = 'tasks' AND data IS NULL
     AND jsonb_typeof(paired_deletion -> 'links') IS NOT DISTINCT FROM 'array'
   )),
-  list_id    text GENERATED ALWAYS AS (CASE kind
-    WHEN 'projects' THEN data ->> 'id'
-    WHEN 'sections' THEN data ->> 'projectId'
-    WHEN 'tasks'    THEN data ->> 'projectId'
+  list_id    text GENERATED ALWAYS AS (CASE
+    WHEN kind NOT IN ('projects', 'sections', 'tasks') THEN NULL
+    WHEN data ? 'shared'                               THEN data ->> 'list'
+    WHEN kind = 'projects'                             THEN data ->> 'id'
+    ELSE data ->> 'projectId'
+  END) STORED,
+  group_id   text GENERATED ALWAYS AS (CASE
+    WHEN kind = 'projects' AND data ? 'shared' THEN data ->> 'group'
   END) STORED,
   PRIMARY KEY (user_id, kind, id)
 );
@@ -39,7 +43,8 @@ CREATE INDEX records_time_entry_task_idx ON records (user_id, (data ->> 'taskId'
 
 COMMENT ON COLUMN records.updated_at IS 'Client time of the change, in milliseconds since the epoch';
 COMMENT ON COLUMN records.data IS 'The record as the device stores it; null for a deletion';
-COMMENT ON COLUMN records.list_id IS 'The list (project id) of a live, unencrypted project, section or task; null otherwise';
+COMMENT ON COLUMN records.list_id IS 'The list (project id) of a live project, section or task; null for one that is encrypted for its account alone';
+COMMENT ON COLUMN records.group_id IS 'The rsauth group whose key encrypts the list, on its project; null for a list the server can read';
 COMMENT ON COLUMN records.paired_deletion IS 'Private Milestones references and parent ID from the previous live leaf task; read-only grants omit it';
 
 -- Shared lists (docs/sync.md, "Shared Lists"). list_members holds who the owner of a list invited
@@ -78,7 +83,7 @@ CREATE TABLE record_exits (
 
 CREATE INDEX record_exits_user_id_seq_idx ON record_exits (user_id, seq);
 
--- Records left a list: deleted, moved to another one, or encrypted. A list whose project record
+-- Records left a list: deleted, moved to another one, or encrypted for the account alone. A list whose project record
 -- goes is not shared any more. These run once per statement, over every row it changed, because a
 -- project and its tasks usually go together and the tasks still need the members then.
 CREATE FUNCTION leave_changed_lists() RETURNS trigger LANGUAGE plpgsql AS $$

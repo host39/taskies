@@ -1,0 +1,449 @@
+// The keys of shared lists on encrypted accounts (`docs/e2ee.md`, "Shared Lists"; rsauth ADR-024).
+// Every encrypted account has a sharing key, and every shared list a group with a key of its own
+// that is encrypted for each member. This keeps what an account has open in memory, reads the
+// server's groups, and changes them. The cryptography is `@taskies/wasm/crypto`.
+
+import type { Project } from "@taskies/wasm";
+import {
+  acceptKey,
+  type ChangedGroup,
+  changeGroup,
+  createGroup,
+  type Familiarity,
+  familiarity,
+  type Group,
+  type GroupChange,
+  type GroupState,
+  generateIdentity,
+  groupKeys,
+  isShared,
+  isVaultError,
+  keyCode,
+  openGroup,
+  openPart,
+  openSharing,
+  type PublicKey,
+  publicKey,
+  replaceIdentity,
+  type Seat,
+  type SharingState,
+  type SharingUpdate,
+  saveSharing,
+  type Trust,
+} from "@taskies/wasm/crypto";
+import type { ListInvitation } from "@web/sync/shares";
+import { type DataKey, SyncError, type VaultInput } from "@web/sync/types";
+import { AuthRoutes, parsed, refused } from "@web/sync/vault";
+import { z } from "zod";
+
+const SHARING = "/api/auth/sharing";
+const GROUPS = `${SHARING}/groups`;
+
+const publicKeySchema = z.object({
+  scheme: z.string(),
+  encryption: z.string(),
+  signing: z.string(),
+});
+const personSchema = z.object({ data: publicKeySchema });
+const sharingSchema = z.object({
+  data: z.object({
+    revision: z.number().int(),
+    kid: z.string(),
+    publicKey: publicKeySchema,
+    sealed: z.string(),
+    trust: z.string(),
+  }),
+});
+const placeSchema = z.object({ id: z.string(), epoch: z.number().int(), manager: z.boolean() });
+const placesSchema = z.object({ items: z.array(placeSchema) });
+const groupSchema = z.object({ data: z.record(z.string(), z.unknown()) });
+const meSchema = z.object({ data: z.object({ id: z.string() }) });
+
+/** The account's place in a group, as the server says. */
+type Place = z.infer<typeof placeSchema>;
+
+/** `/api/auth/sharing` of a Taskies server. */
+export class SharingRoutes extends AuthRoutes {
+  /** The account's id on the server. */
+  async me(input: VaultInput): Promise<string> {
+    return (await parsed(await this.send(input, "/api/auth/me", "GET"), meSchema)).data.id;
+  }
+
+  /** The sealed sharing key, `undefined` before the account has one. */
+  async get(input: VaultInput): Promise<SharingState | undefined> {
+    const response = await this.send(input, SHARING, "GET");
+    return response.status === 404 ? undefined : (await parsed(response, sharingSchema)).data;
+  }
+
+  async save(input: VaultInput, update: SharingUpdate): Promise<SharingState> {
+    return (await parsed(await this.send(input, SHARING, "PUT", update), sharingSchema)).data;
+  }
+
+  /** Another account's public key, `undefined` when it has none. */
+  async person(input: VaultInput, id: string): Promise<PublicKey | undefined> {
+    const path = `${SHARING}/people/${encodeURIComponent(id)}`;
+    const response = await this.send(input, path, "GET");
+    return response.status === 404 ? undefined : (await parsed(response, personSchema)).data;
+  }
+
+  async places(input: VaultInput): Promise<Place[]> {
+    return (await parsed(await this.send(input, GROUPS, "GET"), placesSchema)).items;
+  }
+
+  /** What opens a group, with its headers from epoch `from` on. */
+  async group(input: VaultInput, id: string, from?: number): Promise<GroupState> {
+    const query = from === undefined ? "" : `?from=${from}`;
+    const response = await this.send(input, `${this.path(id)}${query}`, "GET");
+    return (await parsed(response, groupSchema)).data;
+  }
+
+  create(input: VaultInput, change: GroupChange): Promise<void> {
+    return this.tell(input, GROUPS, "POST", change);
+  }
+
+  change(input: VaultInput, id: string, change: GroupChange): Promise<void> {
+    return this.tell(input, this.path(id), "PUT", change);
+  }
+
+  /** Takes the account out of a group, or deletes one it manages. */
+  end(input: VaultInput, { id, manager }: Place): Promise<void> {
+    return manager
+      ? this.tell(input, this.path(id), "DELETE")
+      : this.tell(input, `${this.path(id)}/leave`, "POST");
+  }
+
+  private path(id: string): string {
+    return `${GROUPS}/${encodeURIComponent(id)}`;
+  }
+}
+
+/** Why a list's key cannot be used now. */
+export class GroupError extends Error {
+  constructor(
+    message: string,
+    /** The person whose key has to be checked first. */
+    readonly person?: string
+  ) {
+    super(message);
+    this.name = "GroupError";
+  }
+}
+
+/** A person's key, for the screen that asks about it. */
+export type PersonKey = {
+  id: string;
+  key: PublicKey;
+  /** Six groups of five digits, the same on the person's own devices. */
+  code: string;
+  familiarity: Familiarity;
+};
+
+/** The highest revision of the sharing key this device saw, and the data key it was under. */
+export type SharingSeen = { kid: string; revision: number };
+
+const CONFLICT = "SHARING_CONFLICT";
+
+/** An account's sharing key, what it knows about others, and the groups it opened. */
+export class Groups {
+  /** The account's id on the server. */
+  user = "";
+  private identity = "";
+  private trust: Trust = {};
+  private revision = 0;
+  private readonly opened = new Map<string, Group>();
+  /** Keys of groups that were missing after reading the group again. */
+  private readonly asked = new Set<string>();
+  private listed: Map<string, Place> | undefined;
+  /** The last operation: a sync and a dialog use the same keys, one after the other. */
+  private last: Promise<unknown> = Promise.resolve();
+
+  private constructor(
+    private readonly routes: SharingRoutes,
+    private input: VaultInput,
+    readonly key: DataKey,
+    private readonly older: DataKey[]
+  ) {}
+
+  /**
+   * Opens the account's sharing key, and makes one when it has none. `older` are the keys that
+   * `key` replaced: a sharing key sealed under one of them is replaced as well, since whoever
+   * made the person replace the first one may hold both.
+   */
+  static async load(
+    routes: SharingRoutes,
+    input: VaultInput,
+    key: DataKey,
+    older: DataKey[],
+    seen?: SharingSeen
+  ): Promise<Groups> {
+    const groups = new Groups(routes, input, key, older);
+    groups.user = await routes.me(input);
+    if (seen && [key, ...older].some((held) => held.kid === seen.kid)) {
+      groups.revision = seen.revision;
+    }
+    await groups.read();
+    return groups;
+  }
+
+  /** Starts over with what the server says now; `input` has the current session. */
+  refresh(input: VaultInput): void {
+    this.input = input;
+    this.listed = undefined;
+    this.asked.clear();
+  }
+
+  get seen(): SharingSeen {
+    return { kid: this.key.kid, revision: this.revision };
+  }
+
+  private async read(): Promise<void> {
+    const stored = await this.routes.get(this.input);
+    if (!stored) {
+      if (this.revision) throw new GroupError(FORGED);
+      await this.save(generateIdentity(this.user), {});
+      return;
+    }
+    const holder = [this.key, ...this.older].find((held) => held.kid === stored.kid);
+    if (!holder) throw new GroupError("Sync this account first, then try again.");
+    let open: { identity: string; trust: Trust };
+    try {
+      open = openSharing(stored, holder, this.user, this.revision);
+    } catch {
+      throw new GroupError(FORGED);
+    }
+    this.revision = stored.revision;
+    if (holder === this.key) {
+      this.identity = open.identity;
+      this.trust = open.trust;
+      return;
+    }
+    try {
+      const next = replaceIdentity(open.trust, open.identity);
+      await this.save(next.identity, next.trust);
+    } catch (error) {
+      // A new sharing key takes a recent second step, which a sync cannot ask for.
+      if (!refused(error, "STEP_UP_REQUIRED")) throw error;
+      await this.save(open.identity, open.trust);
+    }
+  }
+
+  /** Stores the sharing key and trust, and keeps them once the server took them. */
+  private async save(identity: string, trust: Trust): Promise<void> {
+    const update = saveSharing(identity, this.key, trust, this.revision);
+    const stored = await this.routes.save(this.input, update);
+    this.revision = stored.revision;
+    this.identity = identity;
+    this.trust = trust;
+  }
+
+  /** Runs `action` after the operations before it. */
+  private current<T>(action: () => Promise<T>): Promise<T> {
+    const result = this.last.then(() => this.retried(action));
+    this.last = result.catch(() => undefined);
+    return result;
+  }
+
+  /** Runs `action` again on what the server has when another device was faster. */
+  private async retried<T>(action: () => Promise<T>): Promise<T> {
+    try {
+      return await action();
+    } catch (error) {
+      if (!refused(error, CONFLICT)) throw error;
+      this.opened.clear();
+      this.listed = undefined;
+      await this.read();
+      return action();
+    }
+  }
+
+  private async places(): Promise<Map<string, Place>> {
+    this.listed ??= new Map(
+      (await this.routes.places(this.input)).map((place) => [place.id, place])
+    );
+    return this.listed;
+  }
+
+  /** Opens a group, after checking everything the server says about it. Throws `GroupError`. */
+  open(id: string): Promise<Group> {
+    return this.current(() => this.openNow(id));
+  }
+
+  private async openNow(id: string): Promise<Group> {
+    const place = (await this.places()).get(id);
+    if (!place) throw new GroupError("This account has no key for a shared list.");
+    const held = this.opened.get(id);
+    if (held && held.header.epoch === place.epoch) return held;
+    const state = await this.routes.group(this.input, id, this.trust.groups?.[id]?.epoch);
+    const { group, trust } = guarded(() => openGroup(this.identity, this.trust, id, state));
+    if (this.trust.groups?.[id]?.epoch !== group.header.epoch) {
+      await this.save(this.identity, trust);
+    }
+    this.opened.set(id, group);
+    place.epoch = group.header.epoch;
+    return group;
+  }
+
+  /** The key everything new in a group is encrypted with, or its earlier one `kid`. */
+  async keys(id: string, kid?: string): Promise<DataKey> {
+    const group = await this.open(id);
+    try {
+      return groupKeys(group, kid);
+    } catch {
+      const wanted = `${id} ${kid}`;
+      if (this.asked.has(wanted)) throw new GroupError(FORGED);
+      this.asked.add(wanted);
+    }
+    // The owner may have replaced the key since this run read the groups.
+    this.listed = undefined;
+    const renewed = await this.open(id);
+    return guarded(() => groupKeys(renewed, kid));
+  }
+
+  /** The name of an encrypted list somebody invites this account to. */
+  async invited({ list, project }: Pick<ListInvitation, "list" | "project">): Promise<string> {
+    const problem = new GroupError("This invitation cannot be read.");
+    if (!isShared(project) || project.list !== list) throw problem;
+    const key = await this.keys(project.group, project.shared.kid);
+    try {
+      const { name } = openPart(key, "shared", "projects", list, project.shared) as Project;
+      return name;
+    } catch {
+      throw problem;
+    }
+  }
+
+  /** Who of `people` cannot open what a group encrypts: never let in, or with another key now. */
+  async lacking(id: string, people: string[]): Promise<string[]> {
+    const { header, members } = await this.open(id);
+    const keys = await Promise.all(people.map((person) => this.routes.person(this.input, person)));
+    return people.filter((person, index) => {
+      const seat = header.members.find((member) => member.account === person);
+      return !members.includes(person) || seat?.signing !== keys[index]?.signing;
+    });
+  }
+
+  /** A new group with this account alone in it, and its id. */
+  async create(): Promise<string> {
+    return this.current(async () => {
+      const made = createGroup(this.identity, this.trust);
+      await this.routes.create(this.input, made.change);
+      return this.keep(made);
+    });
+  }
+
+  private async keep({ group, trust }: ChangedGroup): Promise<string> {
+    const { group: id, epoch } = group.header;
+    this.opened.set(id, group);
+    this.listed?.set(id, { id, epoch, manager: true });
+    await this.save(this.identity, trust);
+    return id;
+  }
+
+  /** A person's key and what this account knows about it; `undefined` when they have none. */
+  async person(id: string): Promise<PersonKey | undefined> {
+    const key = await this.routes.person(this.input, id);
+    if (!key) return undefined;
+    return { id, key, code: keyCode(id, key), familiarity: familiarity(this.trust, id, key) };
+  }
+
+  /** This account's own code, for others to compare. */
+  get code(): string {
+    return keyCode(this.user, publicKey(this.identity));
+  }
+
+  /** Accepts a person's key: `verified` when somebody compared the code. */
+  async accept({ id, key }: PersonKey, verified: boolean): Promise<void> {
+    await this.current(() => this.save(this.identity, acceptKey(this.trust, id, key, verified)));
+  }
+
+  /** Gives a person whose key was accepted the key of a group. */
+  async admit(id: string, person: string): Promise<void> {
+    await this.current(async () => {
+      const group = await this.openNow(id);
+      const known = (await this.person(person))?.familiarity;
+      if (known !== "accepted" && known !== "verified") {
+        throw new GroupError("Check this person's key first.", person);
+      }
+      const others = group.members.filter((member) => member !== person);
+      await this.change(group, [...others, person], false);
+    });
+  }
+
+  /**
+   * Makes the members of a group this account manages the ones of `people` who are in it: whoever
+   * left or was removed no longer gets its key. Also renews it once this account has another
+   * sharing key. Returns whether anything changed.
+   */
+  async settle(id: string, people: string[]): Promise<boolean> {
+    return this.current(async () => {
+      const group = await this.openNow(id);
+      const { members } = group.header;
+      const own = members.find((member) => member.account === this.user);
+      const renew = own?.signing !== publicKey(this.identity).signing;
+      const allowed = new Set([this.user, ...people]);
+      const present = group.members.filter((member) => allowed.has(member));
+      if (!renew && present.length === members.length) return false;
+      await this.change(group, present, renew);
+      return true;
+    });
+  }
+
+  /** Changes a group to `members`, without those whose key is not the accepted one any more. */
+  private async change(group: Group, members: string[], renew: boolean): Promise<void> {
+    const people = members.filter((member) => member !== this.user);
+    const keys = await Promise.all(
+      people.map(async (account) => ({
+        account,
+        key: await this.routes.person(this.input, account),
+      }))
+    );
+    let seats: Seat[] = [{ account: this.user, key: publicKey(this.identity), manager: true }];
+    for (const { account, key } of keys) if (key) seats.push({ account, key, manager: false });
+    let made: ChangedGroup | undefined;
+    while (!made) {
+      try {
+        made = changeGroup(group, this.identity, this.trust, seats, renew);
+      } catch (error) {
+        const person = stranger(error);
+        if (!person || !seats.some((seat) => seat.account === person)) throw error;
+        seats = seats.filter((seat) => seat.account !== person);
+      }
+    }
+    await this.routes.change(this.input, group.header.group, made.change);
+    await this.keep(made);
+  }
+
+  /** Leaves every group, and deletes the ones this account manages: encryption is going off. */
+  async end(): Promise<void> {
+    for (const place of (await this.places()).values()) await this.routes.end(this.input, place);
+    this.listed = undefined;
+    this.opened.clear();
+  }
+}
+
+const FORGED =
+  "The sharing keys on the server are older than, or do not match, what this device knows.";
+
+/** The account whose key a call refused. */
+function stranger(error: unknown): string | undefined {
+  if (!isVaultError(error, "Untrusted") && !isVaultError(error, "KeyChanged")) return undefined;
+  return (error as Error & { account?: string }).account;
+}
+
+/** Runs a check of what the server said, with a message for the person when it fails. */
+function guarded<T>(check: () => T): T {
+  try {
+    return check();
+  } catch (error) {
+    const person = stranger(error);
+    if (person) {
+      throw new GroupError("Check the key of the owner of a shared list first.", person);
+    }
+    throw new GroupError(FORGED);
+  }
+}
+
+/** True when sharing keys are out of reach for a reason that does not concern other records. */
+export function isGroupProblem(error: unknown): boolean {
+  return error instanceof GroupError || (error instanceof SyncError && error.status === "error");
+}

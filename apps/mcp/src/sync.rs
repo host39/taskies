@@ -12,6 +12,7 @@ use taskies_tools::rpc::{Call, Outcome};
 
 use crate::client::Server;
 use crate::error::{BridgeError, BridgeResult};
+use crate::lists;
 use crate::records::{BATCH, Cache, brief};
 
 /// The most pull rounds in one go: a million records at 1,000 a page.
@@ -78,7 +79,8 @@ pub async fn run(
     call: &Call,
 ) -> BridgeResult<Outcome> {
     pull(server, token, cache).await?;
-    let skipped = cache.take_skipped();
+    lists::open(server, token, cache, cache.wanted()).await?;
+    let skipped = cache.take_skipped() + cache.waiting();
     let records = cache.records();
     let now = jiff::Timestamp::now().as_millisecond();
     let mut ids = || uuid::Uuid::new_v4().to_string();
@@ -89,6 +91,8 @@ pub async fn run(
         ));
     };
     let mut refused = Vec::new();
+    // A key that was replaced since would be refused.
+    lists::open(server, token, cache, cache.written(&puts)).await?;
     for chunk in puts.chunks(BATCH) {
         let mut random = |bytes: &mut [u8]| {
             getrandom::fill(bytes).expect("the platform has a secure random generator");

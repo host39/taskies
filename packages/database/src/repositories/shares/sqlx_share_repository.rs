@@ -2,9 +2,11 @@
 //! accounts they touch, so a device sees a list and its records change in one step.
 
 use async_trait::async_trait;
+use serde_json::Value;
 use sqlx::{Postgres, Transaction};
 use taskies_core::{
-    Access, DomainError, DomainResult, Invitation, Joined, Member, NewMember, Role, ShareRepository,
+    Access, DomainError, DomainResult, Invitation, Joined, Kind, Member, NewMember, Role,
+    ShareRepository, member_view,
 };
 use uuid::Uuid;
 
@@ -92,15 +94,20 @@ fn is_unique(error: &sqlx::Error) -> bool {
 #[async_trait]
 impl ShareRepository for SqlxShareRepository {
     async fn access(&self, user: Uuid, list: &str) -> DomainResult<Option<Access>> {
-        let row: Option<(Uuid, String, bool)> = sqlx::query_as(
-            "SELECT owner, role, inbox FROM (
+        let row: Option<(Uuid, String, bool, Option<String>)> = sqlx::query_as(
+            "SELECT owner, role, inbox, group_id FROM (
                SELECT user_id AS owner, 'owner' AS role,
-                      COALESCE((data ->> 'inbox')::boolean, false) AS inbox
+                      COALESCE((data ->> 'inbox')::boolean, false) AS inbox,
+                      group_id
                FROM records
                WHERE user_id = $1 AND kind = 'projects' AND id = $2 AND list_id IS NOT NULL
                UNION ALL
-               SELECT owner_id, role, false FROM list_members
-               WHERE user_id = $1 AND list_id = $2 AND accepted_at IS NOT NULL
+               SELECT member.owner_id, member.role, false, list.group_id
+               FROM list_members member
+               JOIN records list ON list.user_id = member.owner_id AND list.kind = 'projects'
+                AND list.id = member.list_id
+               WHERE member.user_id = $1 AND member.list_id = $2
+                 AND member.accepted_at IS NOT NULL
              ) AS access ORDER BY role = 'owner' DESC LIMIT 1",
         )
         .bind(user)
@@ -108,9 +115,13 @@ impl ShareRepository for SqlxShareRepository {
         .fetch_optional(&self.pool)
         .await
         .map_err(|error| DomainError::internal("database.shares.access.failed", error))?;
-        row.map(|(owner, role, inbox)| {
-            let role = role_of(&role)?;
-            Ok(Access { owner, role, inbox })
+        row.map(|(owner, role, inbox, group)| {
+            Ok(Access {
+                owner,
+                role: role_of(&role)?,
+                inbox,
+                group,
+            })
         })
         .transpose()
     }
@@ -203,8 +214,8 @@ impl ShareRepository for SqlxShareRepository {
     }
 
     async fn invitations(&self, user: Uuid) -> DomainResult<Vec<Invitation>> {
-        let rows: Vec<(Uuid, Uuid, String, String)> = sqlx::query_as(
-            "SELECT member.id, member.owner_id, list.data ->> 'name', member.role
+        let rows: Vec<(Uuid, Uuid, String, Value, String)> = sqlx::query_as(
+            "SELECT member.id, member.owner_id, member.list_id, list.data, member.role
              FROM list_members member
              JOIN records list ON list.user_id = member.owner_id AND list.kind = 'projects'
               AND list.id = member.list_id AND list.list_id IS NOT NULL
@@ -216,13 +227,16 @@ impl ShareRepository for SqlxShareRepository {
         .await
         .map_err(|error| DomainError::internal("database.shares.invitations.failed", error))?;
         rows.into_iter()
-            .map(|(id, owner, name, role)| {
-                let role = role_of(&role)?;
+            .map(|(id, owner, list, project, role)| {
+                let project = member_view(Kind::Projects, &project).ok_or_else(|| {
+                    DomainError::internal("database.shares.invitations.unreadable", id.to_string())
+                })?;
                 Ok(Invitation {
                     id,
                     owner,
-                    name,
-                    role,
+                    list,
+                    project,
+                    role: role_of(&role)?,
                 })
             })
             .collect()

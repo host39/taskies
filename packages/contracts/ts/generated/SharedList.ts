@@ -2,7 +2,7 @@
 
 /**
  * A shared list in a sync answer: one the caller joined, or one of their own with other people
- * in it or invited to it.
+ * in it or invited to it, or encrypted for a group.
  */
 export type SharedList = { 
 /**
@@ -12,4 +12,16 @@ id: string,
 /**
  * The caller's own: `owner`, `editor` or `viewer`.
  */
-role: string, };
+role: string, 
+/**
+ * The account id of its owner.
+ */
+owner: string, 
+/**
+ * The rsauth group whose key encrypts the list. Missing for one the server can read.
+ */
+group?: string, 
+/**
+ * The account ids of the people in it or invited to it, for its owner.
+ */
+people?: Array<string>, };

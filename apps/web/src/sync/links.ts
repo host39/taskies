@@ -2350,7 +2350,7 @@ export class Links {
     const accounts = projectAccounts(projects);
     const state = this.sync.account(id)?.state;
     const shares = readState(state).shares ?? {};
-    return (project: string) => accounts.get(project) === id && !isJoined(shares[project]);
+    return (project: string) => accounts.get(project) === id && !isJoined(shares[project]?.role);
   }
 
   private async action(

@@ -13,6 +13,7 @@ import type {
   VaultRotation,
 } from "@taskies/wasm/crypto";
 import type { Change, OutboxEntry, Snapshot, SyncMeta } from "@web/store/types";
+import type { Groups } from "@web/sync/groups";
 
 /** What the UI shows for an account. */
 export type Status = "synced" | "syncing" | "offline" | "error" | "signedOut" | "locked";
@@ -88,6 +89,10 @@ export interface Adapter {
   files?: Files;
   /** The account's key vault, for backends that keep one (Taskies). */
   vault?: Vault;
+  /** The account's keys for shared lists (Taskies), opened with its data key. */
+  groups?(input: VaultInput, key: DataKey): Promise<Groups>;
+  /** Forgets the open keys of an account that this device locks or removes. */
+  forget?(account: string): void;
 }
 
 /** Whose key vault a request is for. */

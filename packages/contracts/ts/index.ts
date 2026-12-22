@@ -364,6 +364,9 @@ export type ListRole = z.infer<typeof listRoleSchema>;
 export const sharedListSchema = z.object({
   id: z.string(),
   role: listRoleSchema,
+  owner: z.string(),
+  group: z.string().optional(),
+  people: z.array(z.string()).optional(),
 }) satisfies z.ZodType<SharedList>;
 
 /** `GET /api/v1/lists/{listId}/members` item. */
@@ -379,7 +382,10 @@ export const listMemberSchema = z.object({
 export const listInvitationSchema = z.object({
   id: z.string(),
   list: z.string(),
+  name: z.string().optional(),
+  project: z.unknown().optional(),
   owner: z.string(),
+  ownerName: z.string(),
   role: listRoleSchema,
 }) satisfies z.ZodType<ListInvitation>;
 

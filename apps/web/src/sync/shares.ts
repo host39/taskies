@@ -28,7 +28,15 @@ const OWNER_ONLY = "Only the owner can change a shared list.";
 export function roleOf(accounts: Account[], project: Project | undefined): ListRole | undefined {
   const account = accounts.find((item) => item.id === project?.account);
   if (!project || account?.kind !== "taskies") return undefined;
-  return readState(account.state).shares?.[project.id];
+  return readState(account.state).shares?.[project.id]?.role;
+}
+
+/** The group that encrypts a list of the account, once it has one. */
+export function groupOf(account: Account, list: string): string | undefined {
+  const { groups, shares } = readState(account.state);
+  const share = shares?.[list];
+  // The server does not get to say which group an own list is encrypted for.
+  return groups?.[list] ?? (isJoined(share?.role) ? share?.group : undefined);
 }
 
 /** Whether someone else owns the project. */
@@ -100,8 +108,9 @@ export class Sharing {
     return (await this.get(this.people(list), listResponseSchema(listMemberSchema))).items;
   }
 
-  invite(list: string, body: InviteMemberRequest): Promise<void> {
-    return this.send("POST", this.people(list), body);
+  async invite(list: string, body: InviteMemberRequest): Promise<ListMember> {
+    const response = await this.request("POST", this.people(list), body);
+    return listMemberSchema.parse(await response.json());
   }
 
   setRole(list: string, member: string, body: MemberRoleRequest): Promise<void> {

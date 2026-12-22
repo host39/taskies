@@ -78,6 +78,9 @@ function withVault(vault: FakeVault, ...responses: (Response | Error)[]) {
       if (method === "POST" && vault.create) return vault.create(body as NewVault);
       return json({ error: "Not found", code: "ENTITY_NOT_FOUND" }, 404);
     }
+    if (new URL(url).pathname.startsWith("/api/auth/")) {
+      return json({ error: "Not found", code: "ENTITY_NOT_FOUND" }, 404);
+    }
     calls.push({ url, init, body: JSON.parse(String(init.body)) });
     const next = responses.shift();
     if (!next || next instanceof Error) throw next ?? new Error("no response");

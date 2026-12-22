@@ -77,8 +77,8 @@ pub trait RecordTransaction: Send {
     /// Like [`RecordTransaction::write`], in the account that owns a list shared with the user.
     async fn write_in(&mut self, owner: Uuid, writes: &[Write]) -> DomainResult<Vec<i64>>;
 
-    /// The lists the user joined, and the user's own lists that others are in or invited to. A
-    /// joined list with the id of a live list of the user's own is left out.
+    /// The lists the user joined, and the user's own lists that others are in or invited to or
+    /// that are encrypted for a group. A joined list with the id of a live list of the user's own is left out.
     async fn shares(&mut self) -> DomainResult<Vec<Share>>;
 
     /// The live records among `keys` in lists the user joined, with their owners, locked. When
@@ -92,8 +92,9 @@ pub trait RecordTransaction: Send {
     async fn departed(&mut self, lists: &[String]) -> DomainResult<Vec<String>>;
 
     /// Takes the user out of every list others share with them, and everyone else out of the
-    /// user's own lists, open invitations to them included.
-    async fn end_sharing(&mut self) -> DomainResult<()>;
+    /// user's own lists, open invitations to them included. `encrypted` lists stay unless it is
+    /// `true`.
+    async fn end_sharing(&mut self, encrypted: bool) -> DomainResult<()>;
 
     /// Like [`RecordTransaction::pull`], with the records of the lists the user joined (`true`
     /// next to each) and a deletion for every record that left them. The same shared record wins

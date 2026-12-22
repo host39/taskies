@@ -123,6 +123,12 @@ async fn encryption_ends_sharing(pool: PgPool) {
     world(pool).await.checks_encryption().await;
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn encrypted_accounts_share_through_a_group(pool: PgPool) {
+    world(pool).await.checks_encrypted_lists().await;
+}
+
 /// Deleting an account takes its lists from the members, and it out of the lists it joined.
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]

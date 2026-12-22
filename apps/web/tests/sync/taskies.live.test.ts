@@ -4,14 +4,14 @@
 // its own. Every test registers its own user.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
-import type { Task } from "@taskies/wasm";
+import type { Account, Task } from "@taskies/wasm";
 import { exportBackup, openBackup, planImport } from "@taskies/wasm/backup";
 import { loadTestBackup, loadTestCrypto, loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import { KINDS } from "@web/store/types";
 import { register, wipe } from "@web/sync/auth";
 import { Sync } from "@web/sync/engine";
-import { Sharing } from "@web/sync/shares";
+import { groupOf, Sharing } from "@web/sync/shares";
 import { TaskiesAdapter } from "@web/sync/taskies";
 import type { Fetch } from "@web/sync/types";
 import { INBOX, Workspace } from "@web/workspace/workspace";
@@ -97,6 +97,11 @@ class Device {
 
   get status() {
     return this.sync.getState().status[this.account];
+  }
+
+  /** The account as this device stores it. */
+  get row(): Account {
+    return this.sync.getState().accounts.find(({ id }) => id === this.account) as Account;
   }
 
   /** Syncs and expects a clean result with nothing left to push. */
@@ -212,7 +217,7 @@ async function sharing(role: "editor" | "viewer") {
   const own = new Sharing(SERVER, memberToken);
   await people.invite(list.id, { account: name, role });
   const [invitation] = await own.invitations();
-  expect(invitation).toMatchObject({ list: "Home", role });
+  expect(invitation).toMatchObject({ list: list.id, name: "Home", role });
   await own.accept(invitation.id);
   const member = await Device.open(memberToken);
   await member.synced();
@@ -267,6 +272,119 @@ async function sharing(role: "editor" | "viewer") {
     await owner.synced();
     expect(owner.task(milk.id)?.title).toBe("Oat milk");
   });
+
+  test("an encrypted list is shared with the people whose key its owner accepted", async () => {
+    const [ownerToken, name] = [await user(), newName()];
+    const memberToken = await user(NO_SETUP, name);
+    const [owner, member] = [await Device.open(ownerToken), await Device.open(memberToken)];
+    for (const device of [owner, member]) {
+      await device.sync.enableEncryption(
+        device.account,
+        await device.sync.prepareEncryption(device.account, PASSPHRASE)
+      );
+    }
+    const list = await owner.workspace.addProject({ name: "Home", account: owner.account });
+    const label = await owner.workspace.addLabel("private");
+    const milk = await owner.workspace.addTask({
+      projectId: list.id,
+      title: "Milk",
+      labels: [label.id],
+    });
+    await owner.synced();
+    const [people, own] = [new Sharing(SERVER, ownerToken), new Sharing(SERVER, memberToken)];
+    const invite = () => people.invite(list.id, { account: name, role: "editor" });
+    await expect(invite()).rejects.toThrow();
+
+    // The list gets a key of its own, and the invitation shows once the member has it.
+    await owner.sync.encryptList(owner.account, list.id);
+    const joining = await invite();
+    expect(await own.invitations()).toEqual([]);
+    const group = groupOf(owner.row, list.id) as string;
+    const keys = await owner.sync.groups(owner.account);
+    await expect(keys.admit(group, joining.id)).rejects.toThrow("Check this person's key");
+    const theirs = await member.sync.groups(member.account);
+    const person = await keys.person(joining.id);
+    expect(person).toMatchObject({ code: theirs.code, familiarity: "new" });
+    if (!person) return;
+    await keys.accept(person, true);
+    await keys.admit(group, joining.id);
+    expect(await keys.lacking(group, [joining.id])).toEqual([]);
+
+    const [invitation] = await own.invitations();
+    expect(invitation.name).toBeUndefined();
+    expect(JSON.stringify(invitation)).not.toContain("Home");
+    const reader = await member.sync.groups(member.account);
+    await expect(reader.invited(invitation)).rejects.toMatchObject({ person: invitation.owner });
+    const inviter = await reader.person(invitation.owner);
+    expect(inviter?.code).toBe(keys.code);
+    if (inviter) await reader.accept(inviter, true);
+    expect(await reader.invited(invitation)).toBe("Home");
+    await own.accept(invitation.id);
+    await member.synced();
+    expect(member.task(milk.id)).toMatchObject({ title: "Milk", labels: [] });
+
+    // Edits travel both ways, and the owner's private fields survive the member's.
+    const eggs = await member.workspace.addTask({ projectId: list.id, title: "Eggs" });
+    await member.workspace.updateTask(milk.id, { title: "Oat milk" });
+    await member.synced();
+    await owner.synced();
+    expect(owner.task(eggs.id)?.title).toBe("Eggs");
+    expect(owner.task(milk.id)).toMatchObject({ title: "Oat milk", labels: milk.labels });
+
+    // Another device of the owner finds the list's key by itself.
+    const second = await Device.open(ownerToken);
+    await second.sync.unlock(second.account, PASSPHRASE);
+    await second.synced();
+    expect(second.records()).toEqual(owner.records());
+
+    // A member who replaces their account key gets a new sharing key, so both check again.
+    const next = await member.sync.prepareKey(member.account, "another passphrase for all");
+    await member.sync.replaceKey(member.account, next);
+    await owner.synced();
+    const renewed = await owner.sync.groups(owner.account);
+    expect(await renewed.lacking(group, [joining.id])).toEqual([joining.id]);
+    const changed = await renewed.person(joining.id);
+    expect(changed?.familiarity).toBe("changed");
+    expect(changed?.code).toBe((await member.sync.groups(member.account)).code);
+    if (changed) await renewed.accept(changed, true);
+    await renewed.admit(group, joining.id);
+    await owner.workspace.updateTask(milk.id, { title: "Rice milk" });
+    await owner.synced();
+    await member.synced();
+    expect(member.task(milk.id)?.title).toBe("Rice milk");
+
+    // The owner's old key signed the group's new one, so the member reads on.
+    const replaced = await owner.sync.prepareKey(owner.account, "another passphrase for all");
+    await owner.sync.replaceKey(owner.account, replaced);
+    await owner.workspace.updateTask(milk.id, { title: "Hemp milk" });
+    await owner.synced();
+    expect((await owner.sync.groups(owner.account)).code).not.toBe(inviter?.code);
+    await member.synced();
+    expect(member.task(milk.id)?.title).toBe("Hemp milk");
+    await second.sync.runAll(true);
+    await second.sync.unlock(second.account, "another passphrase for all");
+    await second.synced();
+    expect(second.records()).toEqual(owner.records());
+
+    // Removing the member changes the key; what comes after is sealed with the new one.
+    await people.remove(list.id, joining.id);
+    await owner.synced();
+    const after = await owner.sync.groups(owner.account);
+    expect((await after.open(group)).members).toHaveLength(1);
+    await owner.workspace.updateTask(milk.id, { title: "Soy milk" });
+    await owner.synced();
+    await member.synced();
+    expect(member.task(milk.id)).toBeUndefined();
+    await second.synced();
+    expect(second.task(milk.id)?.title).toBe("Soy milk");
+
+    // Turning encryption off ends the group and gives everything back.
+    await second.sync.disableEncryption(second.account);
+    await second.synced();
+    const plain = await Device.open(ownerToken);
+    await plain.synced();
+    expect(plain.records()).toEqual(second.records());
+  }, 40_000);
 
   test("a viewer's device changes nothing in a shared list", async () => {
     const { owner, member, list, milk, people, joined } = await sharing("viewer");

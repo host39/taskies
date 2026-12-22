@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 pub use taskies_domain::sync::Kind;
+use taskies_domain::sync::shareable;
 
 /// Most changes one sync request may push.
 pub const MAX_PUSH: usize = 500;
@@ -18,11 +19,27 @@ pub const MAX_TIME: i64 = 253_402_300_799_999;
 
 /// Checks the data of a record of `kind` with the domain's rules (`Kind::check`). An envelope
 /// (`docs/e2ee.md`) only gets structural checks: the server cannot read it.
-fn check_data(kind: Kind, data: &Value) -> Result<(), String> {
+fn check_data(kind: Kind, id: &str, data: &Value) -> Result<(), String> {
+    let invalid = |error| format!("The encrypted {kind} record is invalid: {error}.");
+    if taskies_crypto::claims_shared(data) {
+        if !shareable(kind) {
+            return Err(format!("A {kind} record cannot be in a shared list."));
+        }
+        let shared = taskies_crypto::parse_shared(data).map_err(invalid)?;
+        // A project record is the list, and the only one that says which group it has.
+        let listed = if kind == Kind::Projects {
+            shared.list == id
+        } else {
+            !shared.list.is_empty() && shared.list.chars().count() <= MAX_ID
+        };
+        return if listed {
+            Ok(())
+        } else {
+            Err(format!("The encrypted {kind} record names no list."))
+        };
+    }
     if encrypted(data) {
-        return taskies_crypto::parse(data)
-            .map(|_| ())
-            .map_err(|error| format!("The encrypted {kind} record is invalid: {error}."));
+        return taskies_crypto::parse(data).map(|_| ()).map_err(invalid);
     }
     kind.check(data)
         .map_err(|reason| format!("The {kind} record is invalid: {reason}."))
@@ -33,10 +50,12 @@ pub fn encrypted(data: &Value) -> bool {
     taskies_crypto::claims(data)
 }
 
-/// The key id of an envelope, `None` for plaintext.
+/// The key id a record is encrypted under, the group's for a record of a shared list; `None` for
+/// plaintext.
 pub fn key_id(data: &Value) -> Option<&str> {
+    let envelope = data.get("shared").unwrap_or(data);
     encrypted(data)
-        .then(|| data.get("kid").and_then(Value::as_str))
+        .then(|| envelope.get("kid").and_then(Value::as_str))
         .flatten()
 }
 
@@ -97,7 +116,7 @@ impl Change {
         if has_nul(data) {
             return Err("The record cannot contain the NUL character (U+0000).".to_owned());
         }
-        check_data(kind, data)?;
+        check_data(kind, &self.id, data)?;
         // An envelope has no readable id; the encryption binds it to `id` instead.
         if !encrypted(data) && data.get("id").and_then(Value::as_str) != Some(self.id.as_str()) {
             return Err("The record's data.id must equal its id.".to_owned());

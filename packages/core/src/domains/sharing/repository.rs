@@ -25,8 +25,8 @@ pub enum Joined {
 }
 
 /// Every change holds the sync locks of the accounts it touches, so their devices see it as one
-/// step (`RecordRepository::begin_shared`). A list exists while its owner has a live, unencrypted
-/// project record with its id; when that goes, its members go with it.
+/// step (`RecordRepository::begin_shared`). A list exists while its owner has a live project record
+/// with its id that is readable or encrypted for a group; when that goes, its members go with it.
 #[async_trait]
 pub trait ShareRepository: Send + Sync {
     /// The account's access to a list: its own, or one it joined. Open invitations give none.

@@ -63,6 +63,7 @@ import {
   unsynced,
 } from "@web/sync/caldav";
 import { digest } from "@web/sync/digest";
+import type { Groups } from "@web/sync/groups";
 import type { KeyStore } from "@web/sync/keys";
 import { Links } from "@web/sync/links";
 import { accountsFor, outboxEntries } from "@web/sync/outbox";
@@ -157,6 +158,7 @@ export const STALE_PASSWORD =
 export const ONLY_PASSWORD =
   "Your password cannot be the only way to unlock: a password reset would make it stop working, and nobody could decrypt your data. Keep a passphrase, recovery key, or security key next to it.";
 const REAUTH = "Sign in to this account again first.";
+const FRESH = "Sign out of this account and in again, then share.";
 const CONFLICT = "Another device changed this account's encryption keys. Try again.";
 const LAST_SLOT = "The last way to unlock cannot be removed.";
 const LAST_RECOVERY =
@@ -1073,6 +1075,7 @@ export class Sync {
   /** Forgets an account's key, also where this device kept it. */
   private async drop(account: Account): Promise<void> {
     this.held.delete(account.id);
+    this.adapters[account.kind]?.forget?.(account.id);
     if (!this.kept.delete(account.id)) return;
     if (!this.keys) return this.storeKey(account.id, undefined);
     await this.keys.remove(account).catch((error: unknown) => {
@@ -1171,6 +1174,41 @@ export class Sync {
       throw new Error("Unlock encryption on this device first.");
     }
     return { account, state, key };
+  }
+
+  /** The account's keys for shared lists, while it is unlocked here. */
+  async groups(id: string): Promise<Groups> {
+    await this.idle(id);
+    const { account, key } = this.unlocked(id);
+    const groups = this.adapters[account.kind]?.groups;
+    if (!groups) throw new Error("This account has no shared lists.");
+    try {
+      const input = { account, secret: this.secrets.get(id) };
+      return await groups.call(this.adapters[account.kind], input, key);
+    } catch (error) {
+      if (refused(error, "STEP_UP_REQUIRED")) throw new Error(FRESH);
+      throw error;
+    }
+  }
+
+  /**
+   * Encrypts a list of an encrypted account with a key of its own, so its owner can give that
+   * key to others. Nobody else gets it here.
+   */
+  async encryptList(id: string, list: string): Promise<void> {
+    const groups = await this.groups(id);
+    const made = readState(this.account(id)?.state);
+    if (made.groups?.[list] && made.form) return;
+    const group = made.groups?.[list] ?? (await groups.create());
+    await this.idle(id);
+    const { account, state } = this.unlocked(id);
+    // Without `form` the next run looks at every record, and writes the list's ones again.
+    const { form: _, ...rest } = state;
+    const next = { ...rest, groups: { ...state.groups, [list]: group } };
+    await this.saveKeys(account, next, undefined);
+    if (readState(this.account(id)?.state).form) return;
+    const reason = this.state.status[id]?.message ?? "";
+    throw new Error(`The list is not ready to share yet. ${reason}`.trim());
   }
 
   /** The vault routes of an account's backend, and who asks. */

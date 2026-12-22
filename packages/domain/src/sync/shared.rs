@@ -1,0 +1,156 @@
+//! What the members of a shared list see of its records, and what stays with its owner
+//! (`docs/sync.md`, "Shared Lists"). The server splits plaintext records with this, and the apps
+//! the encrypted ones, which the server cannot read.
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::model::{Project, Section, Task};
+use crate::sync::Kind;
+
+/// The kinds a shared list holds. Everything else, time entries and attachments included, stays
+/// in the account that made it.
+pub fn shareable(kind: Kind) -> bool {
+    matches!(kind, Kind::Projects | Kind::Sections | Kind::Tasks)
+}
+
+/// The list a readable record belongs to.
+pub fn list_of(kind: Kind, data: &Value) -> Option<&str> {
+    let field = match kind {
+        Kind::Projects => "id",
+        Kind::Sections | Kind::Tasks => "projectId",
+        _ => return None,
+    };
+    data.get(field).and_then(Value::as_str)
+}
+
+/// A record of a shared list as its members get it: the known fields without the owner's private
+/// ones. Labels are the owner's records, reminders ring for one person, and links name other
+/// servers. `None` for a record that is not one of a list.
+pub fn member_view(kind: Kind, data: &Value) -> Option<Value> {
+    let view = match kind {
+        Kind::Tasks => {
+            let mut task = parse::<Task>(data)?;
+            task.labels.clear();
+            task.reminders.clear();
+            task.reminder_mode = Default::default();
+            task.links.clear();
+            serde_json::to_value(task)
+        }
+        Kind::Sections => serde_json::to_value(parse::<Section>(data)?),
+        Kind::Projects => {
+            let mut project = parse::<Project>(data)?;
+            project.parent_id = None;
+            project.inbox = false;
+            project.defaults = None;
+            project.account = None;
+            project.links.clear();
+            serde_json::to_value(project)
+        }
+        _ => return None,
+    };
+    view.ok()
+}
+
+/// A record of a shared list in two parts.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Parts {
+    /// What the members see ([`member_view`]).
+    pub shared: Value,
+    /// The fields whose values only the owner sees.
+    pub own: Map<String, Value>,
+}
+
+/// Splits a record of a shared list; `None` for a record that is not one of a list.
+pub fn split(kind: Kind, data: &Value) -> Option<Parts> {
+    let shared = member_view(kind, data)?;
+    let own = data
+        .as_object()?
+        .iter()
+        .filter(|(field, value)| shared.get(*field) != Some(value))
+        .map(|(field, value)| (field.clone(), value.clone()))
+        .collect();
+    Some(Parts { shared, own })
+}
+
+/// The record that [`split`] took apart.
+pub fn join(parts: Parts) -> Value {
+    let Parts { mut shared, own } = parts;
+    if let Value::Object(fields) = &mut shared {
+        fields.extend(own);
+    }
+    shared
+}
+
+fn parse<T: DeserializeOwned>(data: &Value) -> Option<T> {
+    serde_json::from_value(data.clone()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn task() -> Value {
+        json!({
+            "id": "t1", "projectId": "p1", "title": "Buy milk", "labels": ["private"],
+            "reminders": [{ "kind": "beforeDue", "minutes": 5 }],
+            "links": [{ "app": "habits", "server": "https://habits.example.com", "id": "h1" }],
+            "occurrenceReceipt": { "secret": true }, "createdAt": 1, "updatedAt": 2,
+        })
+    }
+
+    #[test]
+    fn members_get_a_task_without_the_owners_private_fields() {
+        let mut data = task();
+        data.as_object_mut().expect("object").remove("reminders");
+        let view = member_view(Kind::Tasks, &data).expect("task");
+        assert_eq!(view["title"], "Buy milk");
+        assert_eq!(view["labels"], json!([]));
+        for field in ["reminders", "reminderMode", "links", "occurrenceReceipt"] {
+            assert!(view.get(field).is_none(), "{field}");
+        }
+    }
+
+    #[test]
+    fn members_get_a_list_without_its_place_among_the_owners_lists() {
+        let project = json!({
+            "id": "p1", "name": "Groceries", "parentId": "home", "color": "red",
+            "createdAt": 1, "updatedAt": 2,
+        });
+        let view = member_view(Kind::Projects, &project).expect("project");
+        assert_eq!(view["parentId"], Value::Null);
+        assert_eq!(view["name"], "Groceries");
+    }
+
+    #[test]
+    fn the_parts_make_the_whole_record_again() {
+        let parts = split(Kind::Tasks, &task()).expect("task");
+        assert_eq!(
+            parts.shared,
+            member_view(Kind::Tasks, &task()).expect("task")
+        );
+        let fields: Vec<&str> = parts.own.keys().map(String::as_str).collect();
+        assert_eq!(
+            fields,
+            ["labels", "links", "occurrenceReceipt", "reminders"]
+        );
+        let joined = join(parts);
+        for (field, value) in task().as_object().expect("object") {
+            assert_eq!(&joined[field], value, "{field}");
+        }
+        assert!(split(Kind::Labels, &json!({ "id": "l1" })).is_none());
+    }
+
+    #[test]
+    fn other_kinds_are_never_shared() {
+        for kind in Kind::ALL {
+            let shared = matches!(kind, Kind::Projects | Kind::Sections | Kind::Tasks);
+            assert_eq!(shareable(kind), shared);
+            let data = json!({ "id": "x", "projectId": "p1", "taskId": "t1" });
+            assert_eq!(list_of(kind, &data).is_some(), shared);
+        }
+    }
+}

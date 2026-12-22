@@ -17,15 +17,21 @@ use crate::domains::sync::{
 use crate::shared::errors::{DomainError, DomainResult};
 use crate::testing::e2ee;
 
-/// Accounts with encryption on.
+/// Accounts with encryption on, and the groups they are in.
 #[derive(Default)]
-struct SomeVaults(Mutex<HashSet<Uuid>>);
+struct SomeVaults(Mutex<HashSet<Uuid>>, Mutex<HashSet<(Uuid, String)>>);
 
 #[async_trait]
 impl Vaults for SomeVaults {
     async fn status(&self, user: Uuid) -> DomainResult<Option<VaultStatus>> {
         let encrypted = self.0.lock().expect("vault lock").contains(&user);
         Ok(encrypted.then(|| e2ee::status(&e2ee::kid())))
+    }
+
+    async fn group(&self, user: Uuid, group: &str) -> DomainResult<Option<VaultStatus>> {
+        let groups = self.1.lock().expect("group lock");
+        let inside = groups.contains(&(user, group.to_owned()));
+        Ok(inside.then(|| e2ee::status(&e2ee::group_kid())))
     }
 }
 
@@ -312,8 +318,8 @@ impl World {
         self.invite(editor, Role::Editor).await.expect("invited");
         let open = sharing.invitations(editor).await.expect("invitations");
         assert_eq!(
-            (open.len(), open[0].name.as_str(), open[0].owner),
-            (1, "Home", owner)
+            (open.len(), &open[0].project["name"], open[0].owner),
+            (1, &json!("Home"), owner)
         );
         assert_eq!(
             code(sharing.members(editor, "home").await.map(drop)),
@@ -793,6 +799,10 @@ impl World {
         // A member who turns it on leaves, and cannot join.
         encrypt(self.editor);
         encrypt(self.stranger);
+        assert_eq!(
+            code(self.invite(self.editor, Role::Editor).await),
+            "MEMBER_ENCRYPTED"
+        );
         let synced = editor.sync(self, Vec::new()).await;
         assert_eq!(synced.shares, Some(Vec::new()));
         assert!(editor.records.is_empty());
@@ -807,7 +817,7 @@ impl World {
         encrypt(self.owner);
         assert_eq!(
             code(self.sharing.check_invite(self.owner, "home").await),
-            "ENCRYPTION_ON"
+            "LIST_NOT_ENCRYPTED"
         );
         let mut owner = Device::new(self.owner);
         let synced = owner.sync(self, Vec::new()).await;
@@ -821,5 +831,154 @@ impl World {
         assert!(viewer.records.is_empty());
         let open = self.sharing.invitations(self.stranger).await.expect("open");
         assert!(open.is_empty(), "open invitations end too");
+    }
+
+    /// Lists between encrypted accounts: the server only reads the list, the group and the key id.
+    pub async fn checks_encrypted_lists(&self) {
+        for user in [self.owner, self.editor, self.viewer] {
+            self.vaults.0.lock().expect("vault lock").insert(user);
+        }
+        let mut owner = Device::new(self.owner);
+        self.list_gets_a_group(&mut owner).await;
+        self.group_comes_before_the_list().await;
+        let mut editor = Device::new(self.editor);
+        editor.sync(self, Vec::new()).await;
+        self.members_see_only_their_part(&mut owner, &mut editor)
+            .await;
+        self.list_keeps_its_group(&mut owner, &mut editor).await;
+        self.turning_off_ends_encrypted_lists(&mut owner, &mut editor)
+            .await;
+    }
+
+    fn enter(&self, user: Uuid, group: &str) {
+        let mut groups = self.vaults.1.lock().expect("group lock");
+        groups.insert((user, group.to_owned()));
+    }
+
+    async fn list_gets_a_group(&self, owner: &mut Device) {
+        let project = || {
+            vec![
+                sealed(Kind::Projects, "home", "home", "Home", Some("private")),
+                sealed(Kind::Tasks, "milk", "home", "Milk", Some("private")),
+            ]
+        };
+        owner.sync(self, Vec::new()).await;
+        assert_eq!(rule(&owner.sync(self, project()).await), REPLACED);
+        self.enter(self.owner, "g");
+        let synced = owner.sync(self, project()).await;
+        assert_eq!(synced.accepted.len(), 2, "{:?}", synced.rejected);
+        let synced = owner.sync(self, Vec::new()).await;
+        let shares = synced.shares.expect("shares");
+        assert_eq!(shares.len(), 1);
+        assert_eq!(shares[0].group.as_deref(), Some("g"));
+        assert!(shares[0].people.is_empty());
+    }
+
+    async fn group_comes_before_the_list(&self) {
+        assert_eq!(
+            code(self.invite(self.stranger, Role::Editor).await),
+            "MEMBER_NOT_ENCRYPTED"
+        );
+        self.invite(self.editor, Role::Editor)
+            .await
+            .expect("invited");
+        let sharing = &self.sharing;
+        let open = sharing.invitations(self.editor).await.expect("open");
+        assert!(open.is_empty(), "nothing before the owner gave the key");
+        self.enter(self.editor, "g");
+        let open = sharing.invitations(self.editor).await.expect("open");
+        assert_eq!((open.len(), open[0].list.as_str()), (1, "home"));
+        assert!(open[0].project.get("own").is_none());
+        let joined = sharing.accept(self.editor, open[0].id).await;
+        joined.expect("joined");
+    }
+
+    async fn members_see_only_their_part(&self, owner: &mut Device, editor: &mut Device) {
+        assert_eq!(editor.records.len(), 4, "the list, its section and tasks");
+        let milk = editor.get(Kind::Tasks, "milk").expect("milk");
+        assert!(milk.get("own").is_none());
+        assert!(!editor.has("gift"));
+
+        // What a member sends for the owner alone is dropped.
+        let edit = sealed(Kind::Tasks, "milk", "home", "Oat milk", Some("forged"));
+        let sent = edit.data.clone().expect("data");
+        let synced = editor.sync(self, vec![at(edit, 20)]).await;
+        assert_eq!(synced.accepted.len(), 1, "{:?}", synced.rejected);
+        let before = owner.get(Kind::Tasks, "milk").expect("milk").clone();
+        owner.sync(self, Vec::new()).await;
+        let after = owner.get(Kind::Tasks, "milk").expect("milk");
+        assert_eq!(after["shared"], sent["shared"]);
+        assert_eq!(after["own"], before["own"]);
+    }
+
+    async fn list_keeps_its_group(&self, owner: &mut Device, editor: &mut Device) {
+        // A device that has not seen the group yet cannot end the sharing.
+        let mut unaware = sealed(Kind::Projects, "home", "home", "Home", None);
+        unaware.data = Some(e2ee::envelope("projects", "home", &json!({ "id": "home" })));
+        let synced = owner.sync(self, vec![at(unaware, 30)]).await;
+        assert_eq!(rule(&synced), REPLACED);
+
+        self.enter(self.editor, "other");
+        for (group, kid) in [("other", None), ("g", Some(e2ee::kid()))] {
+            let mut stray = sealed(Kind::Tasks, "new", "home", "New", None);
+            let data = stray.data.as_mut().expect("data");
+            data["group"] = json!(group);
+            if let Some(kid) = kid {
+                data["shared"]["kid"] = json!(kid);
+            }
+            let synced = editor.sync(self, vec![stray]).await;
+            assert_eq!(rule(&synced), REPLACED, "{group}");
+        }
+        let plain = task("new", "home", &json!({}), 30);
+        let synced = editor.sync(self, vec![plain]).await;
+        assert_eq!(rule(&synced), "ENCRYPTION_REQUIRED");
+    }
+
+    async fn turning_off_ends_encrypted_lists(&self, owner: &mut Device, editor: &mut Device) {
+        let plain = task("milk", "home", &json!({ "title": "Milk" }), 40);
+        let synced = self.sync.sync_plaintext(self.owner, 0, vec![plain]).await;
+        let synced = synced.expect("synced");
+        assert_eq!(synced.accepted.len(), 1, "{:?}", synced.rejected);
+        assert_eq!(synced.shares, Some(Vec::new()));
+        let gone = editor.sync(self, Vec::new()).await;
+        assert_eq!(gone.shares, Some(Vec::new()));
+        assert!(editor.records.is_empty());
+        owner.sync(self, Vec::new()).await;
+        assert_eq!(
+            owner.get(Kind::Tasks, "milk").expect("milk")["title"],
+            "Milk"
+        );
+    }
+}
+
+/// The code of a record under a key that is not the current one.
+const REPLACED: &str = "ENCRYPTION_KEY_REPLACED";
+
+/// The code all refused changes have.
+fn rule(synced: &Synced) -> &'static str {
+    assert!(synced.accepted.is_empty(), "nothing is accepted");
+    let codes: HashSet<_> = synced.rejected.iter().map(|change| change.code).collect();
+    assert_eq!(codes.len(), 1, "{:?}", synced.rejected);
+    codes.into_iter().next().flatten().unwrap_or_default()
+}
+
+/// A record of `list` under the key of the group `g`, with `own` for the owner alone.
+fn sealed(kind: Kind, id: &str, list: &str, text: &str, own: Option<&str>) -> Change {
+    let own = own.map(|own| json!({ "own": own }));
+    let names = [kind.as_str(), id];
+    let data = e2ee::shared(names, [list, "g"], &json!({ "text": text }), own.as_ref());
+    Change {
+        kind: kind.as_str().to_owned(),
+        id: id.to_owned(),
+        data: Some(data),
+        updated_at: 10,
+        base: None,
+    }
+}
+
+fn at(change: Change, updated_at: i64) -> Change {
+    Change {
+        updated_at,
+        ..change
     }
 }

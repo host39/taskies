@@ -44,12 +44,15 @@ async fn accounts() -> (Router, [String; 3]) {
 async fn a_list_is_shared_from_invitation_to_leaving() {
     let (app, [owner, member, _]) = accounts().await;
     let invited = invite(&app, &owner, " mara ", "editor").await;
-    assert_eq!(invited.status, StatusCode::NO_CONTENT, "{}", invited.body);
+    assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
+    let mara = invited.body["id"].clone();
+    assert_eq!(invited.body["name"], "mara", "what the owner typed");
 
     let members = get(&app, &owner, MEMBERS).await.body;
     assert_eq!(members["total"], 2);
     assert_eq!(members["items"][0]["name"], "olive");
     assert_eq!(members["items"][0]["you"], true);
+    let olive = &members["items"][0]["id"];
     let open = &members["items"][1];
     assert_eq!(open["name"], "mara", "what the owner typed");
     assert_eq!(open["joined"], false);
@@ -59,7 +62,10 @@ async fn a_list_is_shared_from_invitation_to_leaving() {
     let id = invitation["id"].as_str().expect("id").to_owned();
     assert_eq!(
         *invitation,
-        json!({ "id": id, "list": "Home", "owner": "olive", "role": "editor" })
+        json!({
+            "id": id, "list": "home", "name": "Home", "owner": olive, "ownerName": "olive",
+            "role": "editor",
+        })
     );
     let accept = format!("{INVITATIONS}/{id}/accept");
     let accepted = call(&app, "POST", &accept, Some(&member), None).await;
@@ -73,10 +79,13 @@ async fn a_list_is_shared_from_invitation_to_leaving() {
     let synced = sync(&app, &member, milk).await;
     assert_eq!(
         synced["shares"],
-        json!([{ "id": "home", "role": "editor" }])
+        json!([{ "id": "home", "owner": olive, "role": "editor" }])
     );
     let synced = sync(&app, &owner, json!([])).await;
-    assert_eq!(synced["shares"], json!([{ "id": "home", "role": "owner" }]));
+    assert_eq!(
+        synced["shares"],
+        json!([{ "id": "home", "owner": olive, "people": [mara], "role": "owner" }])
+    );
     assert!(synced["pull"].to_string().contains("Milk"));
 
     // The member sees who is in the list, and leaves it.

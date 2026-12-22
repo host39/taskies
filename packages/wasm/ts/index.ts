@@ -775,6 +775,24 @@ export function moveToAccount(
   return wasm.moveToAccount(projects, id, account ?? undefined, now);
 }
 
+/** The list a record belongs to: a project's own id, or the project of a section or task. */
+export function listOf(kind: RecordKind, data: object): string | undefined {
+  return wasm.listOf(kind, defined(data));
+}
+
+/** A record of a shared list: what its members see, and the fields only its owner sees. */
+export type SharedParts = { shared: object; own: Record<string, unknown> };
+
+/** Splits a project, section or task; throws for any other record. */
+export function splitShared(kind: RecordKind, data: object): SharedParts {
+  return wasm.splitShared(kind, defined(data));
+}
+
+/** The record `splitShared` took apart. */
+export function joinShared(parts: SharedParts): Record<string, unknown> {
+  return wasm.joinShared(parts);
+}
+
 // Attachments (issue #5).
 
 /**

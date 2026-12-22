@@ -11,7 +11,7 @@ use taskies_contracts::{
     SyncRequest, SyncResponse, SyncStatus,
 };
 use taskies_core::{
-    Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Status, Synced,
+    Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Role, Status, Synced,
     domains::sync::services::{
         PairedCompletionEdit, PairedDeletionTarget, PairedLabelEdit, PairedLinkEdit,
         PairedNotesEdit, PairedPlanningEdit, PairedTaskCreate, PairedTimeTarget, PairedTitleEdit,
@@ -447,6 +447,10 @@ pub(crate) fn to_response(synced: Synced) -> SyncResponse {
                 .into_iter()
                 .map(|share| SharedList {
                     id: share.list,
+                    owner: share.owner.to_string(),
+                    group: share.group,
+                    people: (share.role == Role::Owner)
+                        .then(|| share.people.iter().map(ToString::to_string).collect()),
                     role: share.role.to_string(),
                 })
                 .collect()

@@ -1,6 +1,6 @@
 # End-to-End Encryption
 
-Optional end-to-end encryption (E2EE) for Taskies API accounts (issue #5, roadmap A4). With E2EE on, the web, desktop and mobile apps encrypt every record and attachment file before it leaves the device, and the Taskies server stores ciphertext it cannot read. The keys, the formats and the rules of what a device may trust are rsauth's, shared by every app of the family ([rsauth ADR-007](https://github.com/atb00ker/rsauth/blob/main/docs/adr/007-e2ee-vault.md) and [ADR-023](https://github.com/atb00ker/rsauth/blob/main/docs/adr/023-shared-record-encryption.md)); Taskies writes no cryptography of its own. This page says how Taskies uses them.
+Optional end-to-end encryption (E2EE) for Taskies API accounts (issue #5, roadmap A4). With E2EE on, the web, desktop and mobile apps encrypt every record and attachment file before it leaves the device, and the Taskies server stores ciphertext it cannot read. The keys, the formats and the rules of what a device may trust are rsauth's, shared by every app of the family ([rsauth ADR-007](https://github.com/atb00ker/rsauth/blob/main/docs/adr/007-e2ee-vault.md) and [ADR-023](https://github.com/atb00ker/rsauth/blob/main/docs/adr/023-shared-record-encryption.md), and [ADR-024](https://github.com/atb00ker/rsauth/blob/main/docs/adr/024-sharing-between-encrypted-accounts.md) for sharing); Taskies writes no cryptography of its own. This page says how Taskies uses them.
 
 [Optional app links](integrations.md) require a plaintext Taskies account. Disconnect them before enabling encryption.
 
@@ -8,7 +8,7 @@ Optional end-to-end encryption (E2EE) for Taskies API accounts (issue #5, roadma
 
 - E2EE is per **Taskies account** and only for Taskies accounts. The app prevents connecting plaintext CalDAV, WebDAV and DAVx⁵ accounts while Taskies E2EE is enabled (see [Switching Rules](#switching-rules)). EteSync accounts encrypt on their own and are not affected.
 - Data on the device stays plaintext: search, filters, the calendar, boards and reminders work as before. Protecting the device (disk encryption, screen lock) is the operating system's job.
-- An encrypted account cannot use [shared lists](./sync.md#shared-lists): the server checks who may change a record, which it cannot do for records it cannot read. Turning encryption on stops sharing the account's lists and leaves the lists of others; the app says so before.
+- Encrypted accounts [share lists](#shared-lists) with other encrypted accounts. Everybody in a list has encryption on, or nobody has: turning it on or off stops sharing the account's lists and leaves the lists of others. The app says so before.
 - Backups are local exports and stay plaintext unless the user sets a backup password, which encrypts the whole archive with age ([backup.md](./backup.md)). E2EE does not change backups.
 - The server never needs to read a record to answer a request: the client holds all of an account's data and runs search, filters and paging on it ([sync.md](./sync.md#the-client-holds-the-data)), so an encrypted account uses the same endpoints and the same client code path as a plaintext one.
 - The API serves no MCP tools. `taskies-mcp` serves AI clients for E2EE accounts on both transports: over stdio on the user's device, and over HTTP on a separate MCP server whose sign-in page unlocks the vault with the sign-in password's [password slot](#password-slot) (or the passphrase or a recovery key) and keeps the DEK in memory while connected ([mcp.md](./mcp.md#sign-in)). Either way the API server sees ciphertext only, but the HTTP MCP server's operator can read the tasks of everyone connected there ([mcp.md](./mcp.md#trust)).
@@ -26,7 +26,7 @@ The sign-in password and the encryption passphrase are separate. Password sign-i
 
 ## What the Server Sees
 
-For every record: `kind`, `id`, `seq`, `updatedAt`, whether it is deleted, and the size of its ciphertext (padded, see [Records](#records)). For attachment files: the size of the encrypted file, which gives away the exact size of the file. Ids are random on the devices that make them, but a few are fixed (`inbox`, `settings`, the `today` view), and a CalDAV-made label id contains its name (`caldav-<name>`), which then stays visible. The server also sees when the user syncs, from where, and how many records of each kind exist.
+For every record: `kind`, `id`, `seq`, `updatedAt`, whether it is deleted, and the size of its ciphertext (padded, see [Records](#records)). For attachment files: the size of the encrypted file, which gives away the exact size of the file. Ids are random on the devices that make them, but a few are fixed (`inbox`, `settings`, the `today` view), and a CalDAV-made label id contains its name (`caldav-<name>`), which then stays visible. The server also sees when the user syncs, from where, and how many records of each kind exist. For a [shared list](#shared-lists) it also sees the list each record belongs to, who is in it and with which role.
 
 ## Key Hierarchy
 
@@ -170,6 +170,43 @@ The record inside the envelope keeps the real name, type, size and SHA-256. An e
 
 Where a whole file (at most 25 MiB) still passes through memory: picking one and taking its SHA-256, and in the Tauri apps the HTTP plugin and the commands of the local store.
 
+## Shared Lists
+
+Every encrypted account has a **sharing key** of its own, made at its first unlocked sync and stored on the server encrypted under the account's key. A shared list has an rsauth **group** with a key of its own, which the owner's device encrypts for each member's sharing key. So several people can decrypt the same records, and nobody gets anybody's account key. The groups, their signed member lists and the codes are rsauth's; who may do what stays Taskies' ([sync.md](./sync.md#shared-lists)).
+
+A record of such a list has another form:
+
+```json
+{
+  "list": "<project id>",
+  "group": "<group id>",
+  "shared": { "kid": "...", "sealed": "..." },
+  "own": { "kid": "...", "sealed": "..." }
+}
+```
+
+- `shared` is what members see, under the group's key (label `taskies/shared/v1`). `own` holds the owner's private fields (labels, reminders, app links, the list's place), under the owner's account key (label `taskies/own/v1`). The server leaves `own` out for members, and keeps the stored one when a member changes the record.
+- The project's `own` names its group. The owner's devices take a list's group only from there, so the server cannot pick one.
+- The server reads `list` and `group` to route the record and to check the key. The device refuses a record whose content names another list than `list`.
+
+**Sharing a list:**
+
+1. The first invitation makes the group and writes the list's records back in this form.
+2. The owner sees the invited person's code (six groups of five digits, also in that person's Settings) and compares it with them. "Share" accepts the key, with a note whether the codes were compared, and gives the person the group's key. Until then the invitation does not show up for them.
+3. The invited person checks the owner's code the same way, once per person. Then the invitation shows the list's name, and they can join.
+
+**After that:**
+
+- **Leaving and removing.** The owner's next sync replaces the group's key. What the person had stays readable to them; what changes later does not. Records under the earlier key stay as they are until they change.
+- **A replaced account key** brings a new sharing key. When a member replaced theirs, the owner is warned and checks the code again before the member gets the group's next key. When the owner did, the group's old key signs the new one, so members read on.
+- **A key that cannot be used** (the server withholds or changes something) leaves out that list only, with a warning. Its changes wait in the outbox, and everything else syncs.
+
+| `code` | When |
+| --- | --- |
+| `LIST_NOT_ENCRYPTED` | An encrypted account invites somebody to a list that has no group yet |
+| `MEMBER_NOT_ENCRYPTED`, `MEMBER_ENCRYPTED` | The other person does not have encryption on, or has it on while the owner does not |
+| `ENCRYPTION_KEY_REPLACED` | The record names another group than its list's, an earlier key of it, or a group the account is not in |
+
 ## Server Rules
 
 - The account's key vault decides what is accepted. The API reads it (`kid` only, `Vaults`) before each sync request's transaction and asks rsauth's `admit`. A refused change comes back in `rejected` with reason `invalid`, a message and a `code`:
@@ -246,6 +283,9 @@ A rewrite takes about one sync request per 500 records, plus, for each attachmen
 
 - **Trust on first use.** A device that has never held the DEK cannot tell a genuine vault from one the server made up, or "E2EE off" from the truth. The settings page shows the state of each account, so the user can notice.
 - **Rollback and deletion.** A malicious server can serve an older version of a record, hide a record, or mark it deleted. E2EE protects what records say, not which version a device gets.
+- **Codes that nobody compared.** Accepting a key without comparing the code trusts the server to have sent the right one. A hostile server could then put a key of its own in the middle and read that list.
+- **Which group a joined list has** comes from the server. A member's device only uses groups whose manager's key the person accepted, but a server that works with one of those people could point a joined list at a group of theirs, and what the member writes would then be readable to them.
+- **Members see each other.** A group's member list names every account in it, and new members can read what the list held before they joined.
 - **Metadata.** See [What the Server Sees](#what-the-server-sees).
 - **CalDAV on another device.** The either-or rule is checked when encryption is turned on and when a CalDAV account is added, on the device that does it. A device that already has a CalDAV account and learns from the server that another device turned encryption on keeps both; its CalDAV projects never reach the Taskies account, so nothing crosses over, but the settings page should be used to remove one of them.
 - **Added records.** Devices take an unencrypted record in an encrypted account as one that was not rewritten yet, and encrypt it. So a malicious server can add records of its own, or replace a record by an unencrypted one, though it cannot read any.
@@ -269,6 +309,8 @@ Server backups ([backup.md](./backup.md#server-backups)) copy an encrypted accou
 | `packages/core` (`domains/sync`) | Checks of envelopes and the vault rule of each sync request (`admit`) |
 | `packages/native/src/keys.rs`, `apps/web/src/sync/keys.ts` | The system's secret store and its commands |
 | `apps/web/src/sync/vault.ts` | The vault routes (`GET`, `POST`, `PATCH /api/auth/vault`, `GET /api/auth/vault/next`, `GET /api/auth/vault/retired`, `POST /api/auth/vault/rotate`, `POST /api/auth/vault/disable`, a slot's last use) and their error codes |
+| `apps/web/src/sync/groups.ts` | The sharing key and the groups of shared lists: open, create, admit, replace a key (`settle`) |
+| `apps/web/src/components/Sharing` | Inviting, comparing codes, and joining |
 | `apps/web/src/sync/taskies.ts` | Each run: `standing`, encrypt on push, decrypt on pull, write back what has another form, turn off, encrypted files |
 | `apps/web/src/sync/engine.ts` | Enable (`createVault`), disable (`leaving`), replace the key (`prepareKey`, `replaceKey`), where the key stays (`hold`, `rememberKey`), change passphrase, new recovery key, remove a slot (`changeVault`), unlock and recover (`unlockPassphrase`, `unlockRecovery`), add and unlock with a security key (`addKey`, `unlockKey`), the password slot (`unlockPassword`, `addPassword`, `rewrapPassword`, `passwordStale`) |
 | `apps/web/src/sync/opaque` | The OPAQUE worker, which returns the export key with each finish |
