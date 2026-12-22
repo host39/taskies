@@ -427,7 +427,7 @@ mod tests {
     /// Two devices push the same new record at once: the per-user lock serializes them, so one
     /// write lands and the other is judged against it (a tie keeps the stored copy).
     #[sqlx::test(migrations = false)]
-    #[ignore = "requires Postgres: run `make test-db`"]
+    #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
     async fn concurrent_pushes_of_one_record_keep_one_winner(pool: PgPool) {
         let user = setup(&pool, "alice").await;
         let service = Arc::new(SyncService::new(Arc::new(SqlxRecordRepository::new(
@@ -465,7 +465,7 @@ mod tests {
     /// Concurrent pushes of different records each get their own `seq`, and a device that pulls
     /// afterwards sees every one of them exactly once.
     #[sqlx::test(migrations = false)]
-    #[ignore = "requires Postgres: run `make test-db`"]
+    #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
     async fn concurrent_pushes_never_lose_or_repeat_records(pool: PgPool) {
         let user = setup(&pool, "alice").await;
         let service = Arc::new(SyncService::new(Arc::new(SqlxRecordRepository::new(
@@ -504,7 +504,7 @@ mod tests {
     /// Text Postgres cannot store is rejected per change, before it reaches the database, so
     /// the rest of the push still applies.
     #[sqlx::test(migrations = false)]
-    #[ignore = "requires Postgres: run `make test-db`"]
+    #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
     async fn nul_characters_are_rejected_not_failed(pool: PgPool) {
         let user = setup(&pool, "alice").await;
         let service = SyncService::new(Arc::new(SqlxRecordRepository::new(pool.clone())));
@@ -541,7 +541,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    #[ignore = "requires Postgres: run `make test-db`"]
+    #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
     async fn pushes_pulls_and_resolves_conflicts(pool: PgPool) {
         let user = setup(&pool, "alice").await;
         let service = SyncService::new(Arc::new(SqlxRecordRepository::new(pool.clone())));
@@ -599,7 +599,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    #[ignore = "requires Postgres: run `make test-db`"]
+    #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
     async fn scopes_records_to_their_user_and_clears_them(pool: PgPool) {
         let alice = setup(&pool, "alice").await;
         let bob = setup(&pool, "bob").await;
@@ -623,7 +623,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    #[ignore = "requires Postgres: run `make test-db`"]
+    #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
     async fn pages_long_pulls(pool: PgPool) {
         let user = setup(&pool, "alice").await;
         let service = SyncService::new(Arc::new(SqlxRecordRepository::new(pool.clone())));
@@ -646,7 +646,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    #[ignore = "requires Postgres: run `make test-db`"]
+    #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
     async fn deleting_the_account_deletes_its_records(pool: PgPool) {
         let (auth, root) = register(&pool, "root").await;
         let (_, alice) = register(&pool, "alice").await;
@@ -676,7 +676,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    #[ignore = "requires Postgres: run `make test-db`"]
+    #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
     async fn finds_records_and_lists_live_attachment_ids(pool: PgPool) {
         let user = setup(&pool, "alice").await;
         let other = setup(&pool, "bob").await;
@@ -732,7 +732,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    #[ignore = "requires Postgres: run `make test-db`"]
+    #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
     async fn stores_the_keyring_and_encrypted_records(pool: PgPool) {
         use taskies_core::testing::e2ee::{FixedVault, envelope, keyring, kid};
 

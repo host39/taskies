@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+script="$(cd "$(dirname "$0")" && pwd)/ci-scope.sh"
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+cd "$fixture"
+git init -q
+git config user.name 'Scope test'
+git config user.email 'scope@example.test'
+git config commit.gpgsign false
+
+commit() {
+  git add -A
+  git commit -qm fixture
+}
+expect() {
+  local actual
+  actual=$(bash "$script" "$1" "$2" | cut -d= -f2 | paste -sd ' ')
+  if [[ "$actual" != "$3" ]]; then
+    printf 'Expected rust, web, markdown and image flags %s, got %s\n' "$3" "$actual" >&2
+    exit 1
+  fi
+}
+
+mkdir -p apps/api apps/web/src packages/contracts
+touch README.md
+commit
+base=$(git rev-parse HEAD)
+full='true true true true'
+expect workflow_dispatch "$base" "$full"
+expect push invalid "$full"
+expect pull_request "$base" "$full"
+touch apps/api/server.rs
+commit
+expect pull_request "$base" 'true false false false'
+git mv apps/api/server.rs apps/web/src/page.tsx
+commit
+expect push HEAD "$full"
+expect push "$(git rev-parse HEAD^)" 'true true false false'
+git rm -q apps/web/src/page.tsx
+commit
+expect push "$(git rev-parse HEAD^)" 'true true false false'
+touch packages/contracts/schema.rs
+commit
+expect push "$(git rev-parse HEAD^)" 'true true false false'
+touch apps/api/Dockerfile
+commit
+expect push "$(git rev-parse HEAD^)" 'true false false true'
+touch 'new notes.md'
+commit
+expect push "$(git rev-parse HEAD^)" 'false false true false'
+# The WebAssembly modules are built from the same lock file.
+touch Cargo.lock
+commit
+expect push "$(git rev-parse HEAD^)" 'true true false true'
+# Crates the web app runs as WebAssembly select both; server-only crates select Rust.
+for crate in domain wasm/caldav backup caldav crypto etesync storage tools; do
+  mkdir -p "packages/$crate"
+  touch "packages/$crate/lib.rs"
+  commit
+  expect push "$(git rev-parse HEAD^)" 'true true false false'
+done
+mkdir -p apps/mcp
+touch apps/mcp/main.rs
+commit
+expect push "$(git rev-parse HEAD^)" 'true false false false'
+touch packages/domain/Cargo.toml
+commit
+expect push "$(git rev-parse HEAD^)" 'true true false true'
+touch unknown
+commit
+expect push "$(git rev-parse HEAD^)" "$full"

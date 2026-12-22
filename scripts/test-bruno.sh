@@ -5,7 +5,7 @@
 # (`apps/api/tests/support/opaque-session.rs`); the collection gets its username and session token.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 BASE_URL="${BASE_URL:-http://localhost:3000}"
@@ -24,8 +24,11 @@ cleanup() {
 trap cleanup EXIT
 
 if ! curl -sf "$BASE_URL/health" >/dev/null; then
-  cargo build -q -p taskies-api --bin server
-  bash scripts/with-env.sh apps/api/.env.local target/debug/server >"$RUN_DIR/api.log" 2>&1 &
+  if [[ -z "${BRUNO_API_EXECUTABLE:-}" ]]; then
+    cargo build -q -p taskies-api --bin server
+    BRUNO_API_EXECUTABLE="${CARGO_TARGET_DIR:-target}/debug/server"
+  fi
+  bash scripts/with-env.sh apps/api/.env.local "$BRUNO_API_EXECUTABLE" >"$RUN_DIR/api.log" 2>&1 &
   api_pid=$!
 
   for _ in $(seq 1 50); do

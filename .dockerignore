@@ -3,11 +3,15 @@
 .claude
 .husky
 .vscode
-target
+**/target
 **/node_modules
 **/dist
 **/.run
 **/.env
-**/.env*.local
+**/.env.*
+**/*.env
+**/*.key
+**/*.pem
 apps/web
+packages/native
 docs

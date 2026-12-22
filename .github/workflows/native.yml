@@ -14,6 +14,7 @@ on:
       - "apps/web/**"
       - "packages/domain/**"
       - "packages/wasm/**"
+      - "native.mk"
       - ".github/workflows/native.yml"
   push:
     branches: ["main"]
@@ -25,6 +26,7 @@ on:
       - "apps/web/**"
       - "packages/domain/**"
       - "packages/wasm/**"
+      - "native.mk"
       - ".github/workflows/native.yml"
   workflow_dispatch:
   release:
@@ -94,9 +96,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Check the app (rustfmt, Clippy, tests)
-        run: |
-          mkdir -p apps/web/dist
-          make native-check
+        run: make native-check
 
       - name: Build the .deb and the AppImage
         if: github.event_name != 'pull_request'
