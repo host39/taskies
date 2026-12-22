@@ -7,7 +7,7 @@
 # Taskies
 
 [![CI](https://github.com/host39/taskies/actions/workflows/code-quality.yml/badge.svg)](https://github.com/host39/taskies/actions/workflows/code-quality.yml)
-[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-E8344E)](LICENSE.md)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-E8344E)](LICENSE)
 ![Platforms: Web, Linux, Android](https://img.shields.io/badge/platforms-Web%20%7C%20Linux%20%7C%20Android-E8344E)
 
 </div>
@@ -70,9 +70,9 @@ The first account signs up with the setup token from `AUTH_SETUP_TOKEN` and beco
 
 ## License
 
-Taskies is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+Taskies is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE).
 
 - **Free for noncommercial use.** Use it, self-host it, change it and share it for personal, family, hobby, study and research use.
 - **Commercial use needs permission.** For example running it as a paid service, bundling it into a commercial product, or using it inside a business. Ask for a commercial license by opening an issue at <https://github.com/host39/taskies/issues>.
 
-When you share copies or changed versions, include the license and the `Required Notice` line at the top of [LICENSE.md](LICENSE.md).
+When you share copies or changed versions, include the license and the `Required Notice` line at the top of [LICENSE](LICENSE).

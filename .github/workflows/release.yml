@@ -92,8 +92,8 @@ jobs:
           # OpenID Connect is the only method this build has, and it has no password sign-in.
           sed -e 's/^AUTH_METHODS=.*/AUTH_METHODS=oidc/' -e 's/^AUTH_OPAQUE_SETUP=/# AUTH_OPAQUE_SETUP=/' \
             apps/api/.env.sample > "$authelia/env.sample"
-          cp LICENSE.md "$server/"
-          cp LICENSE.md "$authelia/"
+          cp LICENSE "$server/"
+          cp LICENSE "$authelia/"
           tar -czf "$server.tar.gz" "$server"
           tar -czf "$authelia.tar.gz" "$authelia"
           cp -r apps/web/dist "$web"
