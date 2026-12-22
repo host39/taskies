@@ -27,9 +27,9 @@ taskies-native = { path = "." }
 taskies-backup = { path = "../backup" }
 
 # Android calls the background backup run through JNI (`apps/apk/src/background.rs`).
-jni = "0.21.1"
+jni = "0.22.4"
 notify-rust = "4.19.0"
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 # The process default TLS provider, which the HTTP plugin's reqwest takes (`src/tls.rs`): aws-lc-rs
 # with the hybrid post-quantum key exchange X25519MLKEM768 first. Builds aws-lc-sys (a C compiler;
 # cmake on some targets).
