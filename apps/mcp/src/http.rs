@@ -30,7 +30,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use hyper::Method;
-use rsauth::vault::{Header, RecoveryKey};
+use rsauth::vault::RecoveryKey;
 use serde_json::{Value, json};
 use taskies_tools::rpc::{self, Call, MAX_BATCH, Outcome, Step, VERSIONS};
 use tokio::sync::Semaphore;
@@ -805,17 +805,9 @@ async fn unlock(
     export_key: Option<&[u8]>,
     secret: &str,
 ) -> BridgeResult<(Option<String>, Cache)> {
-    let answer = server
-        .send(Method::GET, "api/auth/vault", Some(token), None)
-        .await?;
-    if answer.status == 404 {
+    let Some(header) = sync::vault(server, token).await? else {
         return Ok((None, Cache::plain()));
-    }
-    if !answer.ok() {
-        return Err(answer.error());
-    }
-    let header: Header =
-        serde_json::from_value(answer.body["data"].clone()).map_err(|_| BridgeError::Tampered)?;
+    };
     let mut opened = None;
     if let Some(export_key) = export_key
         && header.password().is_some()
@@ -849,11 +841,8 @@ async fn unlock(
     // Lets the settings page show which slots are in use; failure changes nothing.
     let used = format!("api/auth/vault/slots/{slot}/used");
     let _ = server.send(Method::POST, &used, Some(token), None).await;
-    let kid = vault::kid(&keys);
-    Ok((
-        Some(kid.clone()),
-        Cache::sealed(vault::record_key(&keys), kid),
-    ))
+    let kid = keys.kid().to_string();
+    Ok((Some(kid), sync::sealed(server, token, keys).await?))
 }
 
 /// The token endpoint: the code exchange with PKCE and the refresh grant.
@@ -1050,7 +1039,7 @@ async fn tool(
             tracing::info!("mcp.oauth.session-ended");
             return Err(BridgeError::Expired);
         }
-        other => other?,
+        other => other?.map(|header| header.kid),
     };
     if kid != grant.kid {
         if let Some(ended) = hosted.authority.end(id) {

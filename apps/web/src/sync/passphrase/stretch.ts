@@ -63,6 +63,11 @@ export function createVault(passphrase: string, start: number): Promise<Results[
   return ask({ type: "create", passphrase, start });
 }
 
+/** A key to replace the account's, made in a worker, and the recovery key to show once. */
+export function newKeys(passphrase: string): Promise<Results["replace"]> {
+  return ask({ type: "replace", passphrase });
+}
+
 /**
  * A sealed change of the vault's slots. One that sets a passphrase runs in a worker; the others
  * (recovery keys, security keys, removals) take no stretching and run here.

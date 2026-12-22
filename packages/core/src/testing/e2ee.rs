@@ -1,26 +1,27 @@
-//! Encrypted records for tests (`docs/e2ee.md`). The server never decrypts or verifies seals, so
-//! a fixed key and a keyring with the right shape suffice.
+//! Encrypted records for tests (`docs/e2ee.md`). The server never decrypts, so a fixed key does.
 
-use serde_json::{Value, json};
-use taskies_crypto::encoding::encode;
-use taskies_crypto::{DataKey, Envelope};
+use rsauth::ports::Kid;
+use rsauth::vault::{self, DataKey, Keys};
+use serde_json::Value;
+use taskies_crypto::VaultStatus;
 
-/// The key id of [`keyring`] and [`envelope`].
+/// The key of [`envelope`] and [`status`].
+fn keys() -> Keys {
+    Keys::new(DataKey::new([9; 32]), vault::Kid::new([7; 16]))
+}
+
+/// The key id of [`envelope`] and [`status`].
 pub fn kid() -> String {
-    encode(&[7; 16])
+    keys().kid().to_string()
 }
 
-/// A keyring record's data ("off" for [`kid`]) with the shape the server checks.
-pub fn keyring(updated_at: i64) -> Value {
-    json!({
-        "id": "keyring", "v": 1, "kid": kid(),
-        "seal": { "nonce": encode(&[6; 24]), "tag": encode(&[8; 16]) },
-        "updatedAt": updated_at
-    })
+/// A vault whose key id is `kid`.
+pub fn status(kid: &str) -> VaultStatus {
+    VaultStatus::new(Kid::parse(kid, "kid").expect("key id"), 1)
 }
 
-/// `data` of record `kind` / `id` encrypted with a fixed key; `size` for attachments.
-pub fn envelope(kind: &str, id: &str, data: &Value, size: Option<u64>) -> Value {
+/// `data` of record `kind` / `id`, encrypted with a fixed key.
+pub fn envelope(kind: &str, id: &str, data: &Value) -> Value {
     let mut counter = 0u8;
     let mut source = |bytes: &mut [u8]| {
         for byte in bytes {
@@ -28,16 +29,7 @@ pub fn envelope(kind: &str, id: &str, data: &Value, size: Option<u64>) -> Value 
             *byte = counter;
         }
     };
-    let sealed = Envelope::seal(
-        &DataKey::new([9; 32]),
-        &kid(),
-        kind,
-        id,
-        data,
-        size,
-        &mut source,
-    )
-    .expect("sealed");
+    let sealed = taskies_crypto::seal(&keys(), &mut source, kind, id, data).expect("sealed");
     serde_json::to_value(sealed).expect("json")
 }
 
@@ -53,7 +45,10 @@ impl FixedVault {
 
 #[async_trait::async_trait]
 impl crate::domains::sync::Vaults for FixedVault {
-    async fn kid(&self, _user: uuid::Uuid) -> crate::shared::errors::DomainResult<Option<String>> {
-        Ok(self.0.lock().expect("vault lock").clone())
+    async fn status(
+        &self,
+        _user: uuid::Uuid,
+    ) -> crate::shared::errors::DomainResult<Option<VaultStatus>> {
+        Ok(self.0.lock().expect("vault lock").as_deref().map(status))
     }
 }

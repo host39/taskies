@@ -85,7 +85,9 @@ describe.skipIf(!base)("WebDAV with a real server", () => {
       const attachment = bob.workspace.snapshot().attachments[0];
       expect(attachment?.name).toBe("travel.txt");
       expect(
-        new Uint8Array((await bob.engine.download(attachment?.id ?? "")) ?? new ArrayBuffer(0))
+        new Uint8Array(
+          await new Blob([(await bob.engine.download(attachment?.id ?? "")) ?? ""]).arrayBuffer()
+        )
       ).toEqual(bytes);
 
       await bob.workspace.toggleTask(task.id);
@@ -216,7 +218,8 @@ describe.skipIf(!base)("WebDAV with a real server", () => {
       await bob.sync();
       expect((await alice.store.loadDevice()).outbox).toHaveLength(0);
       expect(bob.workspace.task(task.id)).toEqual(alice.workspace.task(task.id));
-      expect(new Uint8Array((await bob.engine.download(id)) ?? [])).toEqual(bytes);
+      const file = new Blob([(await bob.engine.download(id)) ?? ""]);
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
     });
   });
 

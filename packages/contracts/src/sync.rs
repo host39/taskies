@@ -9,6 +9,22 @@ use utoipa::ToSchema;
 
 use crate::sharing::SharedList;
 
+/// `POST /api/v1/sync/plaintext` request: the sync of a device that is turning end-to-end
+/// encryption off.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct PlaintextSyncRequest {
+    /// As in `POST /api/v1/sync`.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<f64>"))]
+    pub cursor: Option<i64>,
+    /// At most 500 changes, none of them encrypted.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<PushChange>>"))]
+    pub push: Vec<PushChange>,
+}
+
 /// `POST /api/v1/sync` request.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -285,6 +301,11 @@ pub struct RejectedChange {
     /// What was wrong with an invalid change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// Set when the change does not match the account's encryption: `ENCRYPTION_REQUIRED`,
+    /// `ENCRYPTION_KEY_REPLACED` or `ENCRYPTION_OFF`. Read the key vault again, then send the
+    /// change as it requires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     /// The server's copy of a conflicting record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<RecordVersion>,
@@ -369,6 +390,7 @@ mod tests {
             id: "l9".to_owned(),
             reason: "invalid".to_owned(),
             message: Some("Unknown".to_owned()),
+            code: None,
             current: None,
         };
         assert_eq!(

@@ -31,6 +31,7 @@ import { DavxAdapter, hasDavx } from "@web/sync/davx";
 import { Sync } from "@web/sync/engine";
 import { EtesyncAdapter } from "@web/sync/etesync";
 import { SyncContext } from "@web/sync/hooks";
+import { NativeKeys } from "@web/sync/keys";
 import { TaskiesAdapter } from "@web/sync/taskies";
 import { WebdavAdapter } from "@web/sync/webdav";
 import { applyTheme, readTheme } from "@web/theme";
@@ -108,7 +109,7 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
       webdav: new WebdavAdapter(),
       ...(hasDavx() ? { davx: new DavxAdapter() } : {}),
     },
-    { schedule: true }
+    { schedule: true, keys: isNative() ? await NativeKeys.open() : undefined }
   );
   const notices: Notices = { memory, persistence: await persistence(memory) };
   // Reminders (#7): the desktop app notifies from the app, phones get the coming week scheduled

@@ -202,7 +202,7 @@ A backup is a backup file in the format above, so the same code (`taskies_backup
 
 - The server reads all of the account's live records in one statement (sync is never blocked), puts readable records into their collections of `data.json`, adds the attachment files, and writes the ZIP with `export`.
 - The whole ZIP is then encrypted to the operator's age post-quantum key (`taskies_backup::seal`, ML-KEM-768 with X25519); `age -d -i <key file>` opens it.
-- End-to-end encrypted records ([e2ee.md](./e2ee.md#server-backups)) cannot go into their collections: they go as they are into a collection `sealed`, one row per record (`{ "id": "<kind>:<id>", "kind", "record", "updatedAt", "data": <envelope> }`), and their encrypted files are named by their storage name (`attachments/<sha256 of the id>.bin`). The keyring stays in the vault.
+- End-to-end encrypted records ([e2ee.md](./e2ee.md#server-backups)) cannot go into their collections: they go as they are into a collection `sealed`, one row per record (`{ "id": "<kind>:<id>", "kind", "record", "updatedAt", "data": <envelope> }`), and their encrypted files are named by their storage name (`attachments/<sha256 of the id>.bin`). The keys stay in the vault.
 - `backups` lists each one with its time, size, the number of live records per kind, the account's encryption key id (`kid`), and why it was taken (`manual`, `scheduled`, `restore`).
 
 Scheduled runs: the `server` binary checks every minute for accounts whose `next_at` has passed, takes their backups (at most 20 a minute), and plans the next slot after now, so a server that was down runs each account once, not once per missed slot. A failure keeps its time and reason for the settings page ("Last backup failed at ..."), is logged as `api.backups.scheduled-failed`, and is retried at the next slot.
@@ -214,7 +214,7 @@ Restore (`GET /api/v1/backups/{id}/preview`, then `POST /api/v1/backups/{id}/res
 3. It writes the missing attachment files, then, in one sync transaction, every record that differs from the backup (with a new `seq` and the restore time as `updatedAt`) and a deletion for every live record the backup lacks. Devices sync to that state without a reset; a device that was offline loses its older changes to the restore by the usual conflict rule.
 4. The preview compares counts then and now and warns when the account's encryption key changed since (`keyChanged`).
 
-The keyring record (the sealed "off" of [e2ee.md](./e2ee.md#keyring)) is never restored or deleted: keys live in the vault. Attachment files that still exist are kept as they are (a file never changes under one attachment id). Server backups cover the Taskies server's data only: CalDAV accounts keep their data on the CalDAV server and rely on app backups and that server's own backups; operator database backups (`pg_dump`) stay the operator's job.
+A restore never touches the vault. Records of a key that was replaced since open through the vault's retired keys, and the next sync encrypts them with the current one. Attachment files that still exist are kept as they are (a file never changes under one attachment id). Server backups cover the Taskies server's data only: CalDAV accounts keep their data on the CalDAV server and rely on app backups and that server's own backups; operator database backups (`pg_dump`) stay the operator's job.
 
 ## API
 

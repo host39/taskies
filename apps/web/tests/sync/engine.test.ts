@@ -23,7 +23,7 @@ class FakeAdapter implements Adapter {
     warnings: [],
   });
 
-  async run(input: RunInput): Promise<RunOutput> {
+  async run({ progress: _, ...input }: RunInput): Promise<RunOutput> {
     this.calls.push(structuredClone(input));
     return this.answer(input);
   }
@@ -284,7 +284,7 @@ describe("sync engine", () => {
       vault: header,
     });
     await sync.run(id);
-    expect(sync.encryption(id)).toEqual({ enabled: true, unlocked: false });
+    expect(sync.encryption(id)).toMatchObject({ enabled: true, unlocked: false });
     expect(sync.vault(id)).toEqual(header);
     expect(sync.plainBlocked("caldav")).toContain("End-to-end encryption is on for Server");
     adapter.answer = () => ({

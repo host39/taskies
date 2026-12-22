@@ -3,8 +3,7 @@
 -- records: the records the Taskies API syncs (docs/sync.md, "Taskies API"). Each row is one
 -- record of a device store as JSON; a deletion keeps its row as a tombstone (data null) so every
 -- device learns about it. `seq` comes from one global sequence and is set on every write.
--- Attachment metadata is its own kind (the file bytes live in the blob store), and so is the
--- end-to-end encryption keyring, a sealed "off" record without key material (docs/e2ee.md).
+-- Attachment metadata is its own kind (the file bytes live in the blob store).
 
 CREATE SEQUENCE records_seq AS bigint;
 
@@ -15,7 +14,7 @@ CREATE TABLE records (
   user_id    uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
   kind       text        NOT NULL CHECK (kind IN (
     'projects', 'sections', 'labels', 'tasks', 'filters', 'views', 'settings', 'timeEntries',
-    'attachments', 'keyring'
+    'attachments'
   )),
   id         text        NOT NULL CHECK (char_length(id) BETWEEN 1 AND 200),
   data       jsonb,

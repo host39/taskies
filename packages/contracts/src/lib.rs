@@ -29,6 +29,6 @@ pub use crate::sync::{
     AcceptedChange, ClearRecordsRequest, PairedDeletionTarget, PairedLabelRequest,
     PairedPlanningFields, PairedTaskCompletion, PairedTaskCreate, PairedTaskDelete, PairedTaskLink,
     PairedTaskNotes, PairedTaskPlanning, PairedTaskTitle, PairedTimeEntry, PairedTimeRequest,
-    PairedTimeSnapshot, PushChange, RecordVersion, RejectedChange, SyncRecord, SyncRequest,
-    SyncResponse, SyncStatus,
+    PairedTimeSnapshot, PlaintextSyncRequest, PushChange, RecordVersion, RejectedChange,
+    SyncRecord, SyncRequest, SyncResponse, SyncStatus,
 };

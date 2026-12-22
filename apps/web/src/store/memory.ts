@@ -56,14 +56,14 @@ export class MemoryStore implements Store {
     }
   }
 
-  private blobs = new Map<string, ArrayBuffer>();
+  private blobs = new Map<string, Blob>();
 
-  async getBlob(id: string): Promise<ArrayBuffer | undefined> {
-    return this.blobs.get(id)?.slice(0);
+  async getBlob(id: string): Promise<Blob | undefined> {
+    return this.blobs.get(id);
   }
 
   async putBlob(row: BlobRow): Promise<void> {
-    this.blobs.set(row.id, row.bytes.slice(0));
+    this.blobs.set(row.id, row.bytes);
   }
 
   async deleteBlobs(ids: string[]): Promise<void> {

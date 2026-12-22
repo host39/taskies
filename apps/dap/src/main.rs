@@ -14,7 +14,7 @@ mod oidc;
 mod tray;
 
 use taskies_native::backups::commands as backup_commands;
-use taskies_native::commands;
+use taskies_native::{commands, keys};
 use tauri::Manager;
 
 /// The argument start on login passes: the app starts in the tray, without a window.
@@ -70,6 +70,9 @@ fn main() {
             commands::blob_put,
             commands::blob_delete,
             commands::blob_ids,
+            keys::key_load,
+            keys::key_save,
+            keys::key_remove,
             attachment::open_attachment,
             notify::notify,
             tray::tray_timer,

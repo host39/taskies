@@ -11,6 +11,12 @@ reason: string,
  */
 message?: string, 
 /**
+ * Set when the change does not match the account's encryption: `ENCRYPTION_REQUIRED`,
+ * `ENCRYPTION_KEY_REPLACED` or `ENCRYPTION_OFF`. Read the key vault again, then send the
+ * change as it requires.
+ */
+code?: string, 
+/**
  * The server's copy of a conflicting record.
  */
 current?: RecordVersion, };

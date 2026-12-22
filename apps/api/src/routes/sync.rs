@@ -6,8 +6,9 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use taskies_contracts::{
     AcceptedChange, ClearRecordsRequest, DetailsResponse, ErrorResponse, PairedLabelRequest,
-    PairedPlanningFields, PairedTimeEntry, PairedTimeRequest, PairedTimeSnapshot, PushChange,
-    RecordVersion, RejectedChange, SharedList, SyncRecord, SyncRequest, SyncResponse, SyncStatus,
+    PairedPlanningFields, PairedTimeEntry, PairedTimeRequest, PairedTimeSnapshot,
+    PlaintextSyncRequest, PushChange, RecordVersion, RejectedChange, SharedList, SyncRecord,
+    SyncRequest, SyncResponse, SyncStatus,
 };
 use taskies_core::{
     Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Status, Synced,
@@ -30,6 +31,7 @@ pub const BODY_LIMIT: usize = 16 * 1024 * 1024;
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(sync))
+        .routes(routes!(plaintext))
         .routes(routes!(paired_time))
         .routes(routes!(paired_label))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
@@ -56,17 +58,7 @@ pub async fn sync(
     caller: Caller,
     JsonBody(body): JsonBody<SyncRequest>,
 ) -> Result<Json<SyncResponse>, HttpError> {
-    if body.push.len() > MAX_PUSH {
-        let mut error = ErrorResponse::new(
-            format!("A sync can push at most {MAX_PUSH} changes."),
-            "TOO_MANY_CHANGES",
-        );
-        error.details = Some([("limit".to_owned(), MAX_PUSH.into())].into());
-        return Err(HttpError::Status {
-            status: StatusCode::PAYLOAD_TOO_LARGE,
-            body: Box::new(error),
-        });
-    }
+    limit(&body.push)?;
     if let Some(completion) = body.paired_completion {
         if !body.push.is_empty()
             || body.cursor.is_some()
@@ -235,6 +227,52 @@ pub async fn sync(
         .sync(caller.user_id, body.cursor.unwrap_or(0), push)
         .await?;
     Ok(Json(to_response(synced)))
+}
+
+/// The sync of a device that is turning end-to-end encryption off: it takes only plaintext, also
+/// while the account still has its key vault. Every record goes back through here before the
+/// vault is disabled, so nothing is left that needs the key (`docs/e2ee.md`, "Turning Off").
+#[utoipa::path(
+    post,
+    path = "/v1/sync/plaintext",
+    tag = "sync",
+    security(("bearerAuth" = [])),
+    request_body = PlaintextSyncRequest,
+    responses(
+        (status = OK, description = "Accepted, rejected, and pulled records", body = SyncResponse),
+        (status = BAD_REQUEST, description = "Malformed body (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = UNAUTHORIZED, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = PAYLOAD_TOO_LARGE, description = "More than 500 changes (`TOO_MANY_CHANGES`) or a body over 16 MiB (`PAYLOAD_TOO_LARGE`)", body = ErrorResponse),
+    )
+)]
+async fn plaintext(
+    State(state): State<AppState>,
+    caller: Caller,
+    JsonBody(body): JsonBody<PlaintextSyncRequest>,
+) -> Result<Json<SyncResponse>, HttpError> {
+    limit(&body.push)?;
+    let push = body.push.into_iter().map(to_change).collect();
+    let synced = state
+        .sync
+        .sync_plaintext(caller.user_id, body.cursor.unwrap_or(0), push)
+        .await?;
+    Ok(Json(to_response(synced)))
+}
+
+/// Refuses more changes than one sync may push.
+fn limit(push: &[PushChange]) -> Result<(), HttpError> {
+    if push.len() <= MAX_PUSH {
+        return Ok(());
+    }
+    let mut error = ErrorResponse::new(
+        format!("A sync can push at most {MAX_PUSH} changes."),
+        "TOO_MANY_CHANGES",
+    );
+    error.details = Some([("limit".to_owned(), MAX_PUSH.into())].into());
+    Err(HttpError::Status {
+        status: StatusCode::PAYLOAD_TOO_LARGE,
+        body: Box::new(error),
+    })
 }
 
 /// Pair an existing owned label without changing its name or assignments.
@@ -431,6 +469,7 @@ fn to_rejected(rejected: Rejected) -> RejectedChange {
         id: rejected.id,
         reason: rejected.reason.as_str().to_owned(),
         message: rejected.message,
+        code: rejected.code.map(str::to_owned),
         current: rejected.current.map(|record| RecordVersion {
             data: record.data,
             seq: record.seq,

@@ -3,17 +3,25 @@
 // schedule, so adapters stay free of IndexedDB and React.
 
 import type { Account, Attachment } from "@taskies/wasm";
-import type { NewVault, VaultChange, VaultDisable, VaultHeader } from "@taskies/wasm/crypto";
+import type {
+  NewVault,
+  RetiredKey,
+  VaultChange,
+  VaultDisable,
+  VaultHeader,
+  VaultKeys,
+  VaultRotation,
+} from "@taskies/wasm/crypto";
 import type { Change, OutboxEntry, Snapshot, SyncMeta } from "@web/store/types";
 
 /** What the UI shows for an account. */
 export type Status = "synced" | "syncing" | "offline" | "error" | "signedOut" | "locked";
 
-/**
- * An account's data key for end-to-end encryption (`docs/e2ee.md`), cached in the secret store
- * after unlock: the key id and the key, both base64url.
- */
-export type DataKey = { kid: string; key: string };
+/** An account's data key for end-to-end encryption (`docs/e2ee.md`), held after unlock. */
+export type DataKey = VaultKeys;
+
+/** How many records and files were written back in the current form, of how many. */
+export type Progress = { done: number; total: number };
 
 export type AccountStatus = {
   status: Status;
@@ -21,6 +29,10 @@ export type AccountStatus = {
   message?: string;
   /** A page that explains the failure (CalDAV CORS). */
   help?: string;
+  /** Records and files being encrypted or decrypted again, while a run does that. */
+  progress?: Progress;
+  /** The server cannot prove that the account's key ended: ask the person (`UnprovenError`). */
+  unproven?: boolean;
   /** When the last run finished without error, in milliseconds. */
   syncedAt?: number;
 };
@@ -35,7 +47,7 @@ export type RunInput = {
   account: Account;
   /** The session token or password from the secret store. */
   secret: string | undefined;
-  /** The cached data key, for accounts with end-to-end encryption. */
+  /** The held data key, for accounts with end-to-end encryption. */
   key?: DataKey;
   changes: Outgoing[];
   /** Last seen `seq` by outbox key (`account|kind|id`). */
@@ -43,6 +55,8 @@ export type RunInput = {
   /** The device's data now (read-only). */
   snapshot: Snapshot;
   now: number;
+  /** Told while records and files are encrypted or decrypted again. */
+  progress?: (progress: Progress) => void;
 };
 
 export type RunOutput = {
@@ -86,21 +100,22 @@ export type VaultInput = { account: Account; secret: string | undefined };
 export interface Vault {
   /** The header, `undefined` while the account has no vault. */
   get(input: VaultInput): Promise<VaultHeader | undefined>;
-  /**
-   * The epoch a new vault starts at: above every vault the account had, so epochs never go
-   * back (1 on a server from before start epochs).
-   */
+  /** The account's ended keys, with the proof that a holder ended each. */
+  retired(input: VaultInput): Promise<RetiredKey[]>;
+  /** The epoch a new vault starts at: above every vault the account had. */
   next(input: VaultInput): Promise<number>;
   create(input: VaultInput, vault: NewVault): Promise<VaultHeader>;
   change(input: VaultInput, change: VaultChange): Promise<VaultHeader>;
+  /** Replaces the vault's key. */
+  rotate(input: VaultInput, rotation: VaultRotation): Promise<VaultHeader>;
   disable(input: VaultInput, request: VaultDisable): Promise<void>;
   /** Records that a slot unlocked, for its last use. */
   used(input: VaultInput, slot: string): Promise<void>;
 }
 
 /**
- * Where an attachment's file goes or comes from. `key` is set when the account encrypts its
- * files: they are encrypted before the upload and decrypted after the download.
+ * Where an attachment's file goes or comes from. With `key`, an upload is encrypted, and a
+ * download that is encrypted is decrypted.
  */
 export type FileInput = { account: Account; secret: string | undefined; key?: DataKey };
 
@@ -109,9 +124,9 @@ export interface Files {
    * Uploads the bytes of an attachment whose record the backend already has. Resolves `false`
    * when the backend does not know the record (yet), to try again on a later run.
    */
-  upload(input: FileInput & { attachment: Attachment; bytes: ArrayBuffer }): Promise<boolean>;
-  /** Downloads an attachment's bytes. */
-  download(input: FileInput & { id: string }): Promise<ArrayBuffer>;
+  upload(input: FileInput & { attachment: Attachment; file: Blob }): Promise<boolean>;
+  /** Downloads an attachment's file. */
+  download(input: FileInput & { attachment: Attachment }): Promise<Blob>;
 }
 
 /** A failed run. `retryAfter` (milliseconds) holds scheduled runs back, as after a 429. */
@@ -124,6 +139,14 @@ export class SyncError extends Error {
   ) {
     super(message);
     this.name = "SyncError";
+  }
+}
+
+/** The account's key ended by what the server says, without proof of it from a holder. */
+export class UnprovenError extends SyncError {
+  constructor(message: string) {
+    super(message, "error");
+    this.name = "UnprovenError";
   }
 }
 

@@ -948,8 +948,8 @@ mod tests {
 
     #[sqlx::test(migrations = false)]
     #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
-    async fn stores_the_keyring_and_encrypted_records(pool: PgPool) {
-        use taskies_core::testing::e2ee::{FixedVault, envelope, keyring, kid};
+    async fn stores_encrypted_records(pool: PgPool) {
+        use taskies_core::testing::e2ee::{FixedVault, envelope, kid};
 
         let user = setup(&pool, "alice").await;
         let records = Arc::new(SqlxRecordRepository::new(pool.clone()));
@@ -963,14 +963,13 @@ mod tests {
             updated_at: 1,
             base: None,
         };
-        let sealed = envelope("labels", "l1", &json!({ "id": "l1" }), None);
+        let sealed = envelope("labels", "l1", &json!({ "id": "l1" }));
         let synced = sync
             .sync(
                 user,
                 0,
                 vec![
                     change("labels", "l1", sealed.clone()),
-                    change("keyring", "keyring", keyring(1)),
                     label("l2", "Plain", 1, None),
                 ],
             )
@@ -981,7 +980,7 @@ mod tests {
             .iter()
             .map(|accepted| accepted.kind)
             .collect();
-        assert_eq!(accepted, vec![Kind::Labels, Kind::Keyring]);
+        assert_eq!(accepted, vec![Kind::Labels]);
         assert_eq!(synced.rejected.len(), 1);
         let stored = records
             .find(user, Kind::Labels, "l1")
@@ -989,7 +988,5 @@ mod tests {
             .expect("read")
             .expect("found");
         assert_eq!(stored.data, Some(sealed));
-        let status = sync.status(user).await.expect("status");
-        assert_eq!(status.counts.get(&Kind::Keyring), Some(&1));
     }
 }

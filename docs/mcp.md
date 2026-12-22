@@ -20,7 +20,7 @@ The tools and the JSON-RPC messages live in `taskies-tools` (`packages/tools`), 
 | `taskies_tools::rpc::handle` | Answers one JSON-RPC message (`initialize`, `ping`, `tools/list`, `resources/list`, notifications, errors); a `tools/call` or `resources/read` comes back as `Step::Call` for the caller to run |
 | `taskies_tools::rpc::answer` | The response to a `Step::Call`: a tool result, a result with `isError`, resource contents, or a JSON-RPC error |
 
-In `taskies-mcp`, `sync::run` pulls what is new after the cached cursor, runs the tool, and pushes each `Put` with the `seq` the record had when read as `base`, in batches of 500; a refused change (another device was faster) keeps the server's copy, and the answer names it. Records stay in memory and are never written to disk; tools never write attachments or keyrings. Text from the server reaches the model only as one short line (a refused change, an error), so an untrusted server cannot instruct the model that reads the tasks.
+In `taskies-mcp`, `sync::run` pulls what is new after the cached cursor, runs the tool, and pushes each `Put` with the `seq` the record had when read as `base`, in batches of 500; a refused change (another device was faster) keeps the server's copy, and the answer names it. Records stay in memory and are never written to disk; tools never write attachments. Text from the server reaches the model only as one short line (a refused change, an error), so an untrusted server cannot instruct the model that reads the tasks.
 
 Protocol: MCP `2025-11-25`, `2025-06-18` and `2025-03-26` (negotiated in `initialize`). The server answers `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/templates/list` and `resources/read`. The `2026-07-28` revision of the spec drops the `initialize` handshake; clients that speak it fall back to the earlier flow when the server does not know the revision.
 
@@ -156,7 +156,7 @@ A grant ends, and its tokens stop working at once, when:
 
 An account that still waits for an administrator's approval is told so and not connected. Accounts whose password sign-in needs a second step (two-factor authentication), and accounts that sign in with email or a passkey only, cannot use the page yet. They use the [stdio](#stdio) transport with `--token` on their own device.
 
-Writes follow the same rules as stdio: each is sealed under the vault's key id before it leaves, a pulled record that is not an envelope of that key is left out, and tools never write attachments or keyrings. The sign-in does not move a password record after a rotation of the server's OPAQUE setup (rsauth ADR-017); the person's next sign-in in the Taskies app does that and wraps the password slot again.
+Writes follow the same rules as stdio: each is sealed under the vault's key id before it leaves, a pulled record that is not an envelope of that key is left out (until an app has encrypted it again), and tools never write attachments. The sign-in does not move a password record after a rotation of the server's OPAQUE setup (rsauth ADR-017); the person's next sign-in in the Taskies app does that and wraps the password slot again.
 
 ### OpenID Connect
 

@@ -86,7 +86,9 @@ async function bytes(
   sync: Sync | null,
   cache = false
 ): Promise<ArrayBuffer | undefined> {
-  return (await workspace.blob(attachment.id)) ?? (await sync?.download(attachment.id, { cache }));
+  const file =
+    (await workspace.blob(attachment.id)) ?? (await sync?.download(attachment.id, { cache }));
+  return file?.arrayBuffer();
 }
 
 /** One attached file: its thumbnail or icon, name and size, download and delete. */

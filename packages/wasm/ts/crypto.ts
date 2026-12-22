@@ -8,12 +8,10 @@
 // Keys travel as base64url strings. Failures throw an `Error` whose `name` says what went wrong
 // (`CryptoErrorName`) and whose message can be shown to the user.
 
-import type { Envelope } from "#generated/Envelope";
-import type { Keyring } from "#generated/Keyring";
-import type { Seal } from "#generated/Seal";
 import init, * as wasm from "#pkg/taskies_crypto_wasm.js";
 
-export type { Envelope, Keyring, Seal };
+/** A record's data once encrypted (rsauth ADR-023): the id of its key, and the ciphertext. */
+export type Envelope = { kid: string; sealed: string };
 
 /** What `loadCrypto` accepts: nothing in the browser, or the module's bytes in tests. */
 export type CryptoSource = Parameters<typeof init>[0];
@@ -38,55 +36,97 @@ function normal(passphrase: string): string {
   return passphrase.normalize("NFC");
 }
 
-/** Throws `Invalid` when a keyring does not have the expected shape. */
-export function checkKeyring(keyring: Keyring): void {
-  wasm.checkKeyring(keyring);
-}
-
-/** True when the keyring's seal verifies with the data key. */
-export function verifyKeyring(keyring: Keyring, key: string): boolean {
-  return wasm.verifyKeyring(keyring, key);
-}
-
-/** True when a record's data is an envelope. */
+/** True when a record's data claims to be an envelope. */
 export function isEnvelope(data: unknown): data is Envelope {
   return typeof data === "object" && data !== null && wasm.isEnvelope(data);
 }
 
-/** Encrypts a record's data; attachments pass the encrypted file's `size`. */
-export function sealRecord(
-  key: string,
-  kid: string,
-  kind: string,
-  id: string,
-  data: unknown,
-  size?: number
-): Envelope {
-  return wasm.sealRecord(key, kid, kind, id, data, size);
+/** Encrypts a record's data. */
+export function sealRecord(keys: VaultKeys, kind: string, id: string, data: unknown): Envelope {
+  return wasm.sealRecord(keys, kind, id, data);
 }
 
-/** Decrypts a record's envelope. */
-export function openRecord(
-  key: string,
-  kid: string,
-  kind: string,
-  id: string,
-  envelope: Envelope
-): unknown {
-  return wasm.openRecord(key, kid, kind, id, envelope);
+/** Decrypts a record's envelope; `OtherKey` when `keys` did not encrypt it. */
+export function openRecord(keys: VaultKeys, kind: string, id: string, envelope: Envelope): unknown {
+  return wasm.openRecord(keys, kind, id, envelope);
 }
 
-/** The size of a file once encrypted. */
-export function sealedSize(size: number): number {
-  return wasm.sealedSize(size);
+/**
+ * The keys that `keys` replaced, newest first: records and files that were not encrypted again
+ * yet still open with them.
+ */
+export function olderKeys(keys: VaultKeys, retired: RetiredKey[]): VaultKeys[] {
+  return wasm.olderKeys(keys, retired);
 }
 
-export function sealFile(key: string, kid: string, id: string, bytes: Uint8Array): Uint8Array {
-  return wasm.sealFile(key, kid, id, bytes);
+// Attachment files: 64 KiB chunks, each encrypted on its own. A `Blob` is read and built one
+// chunk at a time, so the browser can keep it on disk and only a chunk is in memory.
+
+async function read(file: Blob, start: number, length: number): Promise<Uint8Array> {
+  return new Uint8Array(await file.slice(start, start + length).arrayBuffer());
 }
 
-export function openFile(key: string, kid: string, id: string, bytes: Uint8Array): Uint8Array {
-  return wasm.openFile(key, kid, id, bytes);
+/** Encrypts the file of attachment `id`. */
+export async function sealFile(keys: VaultKeys, id: string, file: Blob): Promise<Blob> {
+  const size = wasm.fileChunkBytes();
+  const sealer = new wasm.FileSealer(keys, id);
+  try {
+    const parts = [new Blob([sealer.header() as Uint8Array<ArrayBuffer>])];
+    const count = Math.max(1, Math.ceil(file.size / size));
+    for (let index = 0; index < count; index++) {
+      const chunk = await read(file, index * size, size);
+      parts.push(new Blob([sealer.seal(chunk, index + 1 === count) as Uint8Array<ArrayBuffer>]));
+    }
+    return new Blob(parts);
+  } finally {
+    sealer.free();
+  }
+}
+
+/** Decrypts the file of attachment `id`; `Damaged` when it was changed, cut off or of another key. */
+export async function openFile(keys: VaultKeys, id: string, file: Blob): Promise<Blob> {
+  const start = wasm.fileHeaderBytes();
+  const size = wasm.sealedChunkBytes();
+  const opener = new wasm.FileOpener(keys, id, await read(file, 0, start), file.size);
+  try {
+    const parts: Blob[] = [];
+    for (let index = 0; index < opener.chunks(); index++) {
+      const chunk = await read(file, start + index * size, size);
+      parts.push(new Blob([opener.open(index, chunk) as Uint8Array<ArrayBuffer>]));
+    }
+    return new Blob(parts);
+  } finally {
+    opener.free();
+  }
+}
+
+/** How many of a file's first bytes `opensFile` needs to tell its key. */
+export function fileProbeBytes(): number {
+  return wasm.fileHeaderBytes() + wasm.sealedChunkBytes();
+}
+
+/** True when a file of `size` bytes that starts with `head` looks encrypted. */
+export function isSealedFile(head: Uint8Array, size: number): boolean {
+  return wasm.isSealedFile(head, size);
+}
+
+/**
+ * True when `keys` encrypted the file of attachment `id`, from its first `fileProbeBytes` (all of
+ * a smaller file) and its size: its first chunk opens.
+ */
+export function opensFile(keys: VaultKeys, id: string, head: Uint8Array, size: number): boolean {
+  const start = wasm.fileHeaderBytes();
+  try {
+    const opener = new wasm.FileOpener(keys, id, head.subarray(0, start), size);
+    try {
+      opener.open(0, head.subarray(start, start + wasm.sealedChunkBytes()));
+      return true;
+    } finally {
+      opener.free();
+    }
+  } catch {
+    return false;
+  }
 }
 
 /** The shortest passphrase, in characters. */
@@ -161,7 +201,35 @@ export type VaultChange = {
 };
 
 /** The `POST /auth/vault/disable` body. Holds the proof: keep it out of logs. */
-export type VaultDisable = { epoch: number; proof: string };
+export type VaultDisable = { epoch: number; proof: string; retiredSeal: string };
+
+/** The `POST /auth/vault/rotate` body. Holds the proof: keep it out of logs. */
+export type VaultRotation = {
+  epoch: number;
+  proof: string;
+  scheme: string;
+  kid: string;
+  verifier: string;
+  seal: string;
+  slots: VaultSlot[];
+  retiredSeal: string;
+  retiredWrap: string;
+};
+
+/**
+ * A key the account no longer uses (`GET /auth/vault/retired`): proof that a holder of it ended
+ * it, and after a rotation the key itself, wrapped under the one that replaced it.
+ */
+export type RetiredKey = {
+  kid: string;
+  epoch: number;
+  nextKid?: string;
+  seal: string;
+  wrap?: string;
+};
+
+/** What the account's vault means for this device (`standing`). */
+export type Standing = "off" | "locked" | "unlocked";
 
 /** What `changeVault` changes. */
 export type VaultEdit = {
@@ -181,6 +249,7 @@ export type VaultErrorName =
   | "WeakPassphrase"
   | "RecoveryTypo"
   | "Rollback"
+  | "Unproven"
   | "UnknownScheme"
   | "UnknownVaultScheme"
   | "UnknownAlgorithm"
@@ -294,9 +363,41 @@ export function disableVault(
   return wasm.disableVault(header, keys, seen ?? undefined);
 }
 
-/** The keyring record saying "off" for the key, pushed after the vault is removed. */
-export function keyringOff(keys: VaultKeys, now: number): Keyring {
-  return wasm.keyringOff(keys, now);
+/**
+ * What the vault this device just read means for it. `held` is the key it keeps, `seen` the
+ * highest epoch it stored for the account (0 for none), and `retired` the account's retired keys,
+ * needed only when `held` is not the vault's key. Throws when the device must send nothing:
+ * `Rollback` or `Forged` when the server changed the vault, `Unproven` when nothing proves that
+ * the held key ended.
+ */
+export function standing(
+  held: VaultKeys | undefined,
+  seen: number,
+  header: VaultHeader | undefined,
+  retired: RetiredKey[]
+): Standing {
+  return wasm.standing(held, seen, header, retired) as Standing;
+}
+
+/** A key made to replace the account's, with the slots that open it. */
+export type Replacement = { keys: VaultKeys; slots: VaultSlot[] };
+
+/**
+ * A new key for `rotateVault`, opened by the passphrase and by the recovery key, which is shown
+ * once (about a second of work). Changes nothing by itself.
+ */
+export function newKeys(passphrase: string): { replacement: Replacement; recovery: string } {
+  return wasm.newKeys(normal(passphrase));
+}
+
+/** The request that replaces the vault's key, and the header the server will store. */
+export function rotateVault(
+  header: VaultHeader,
+  keys: VaultKeys,
+  replacement: Replacement,
+  seen: number | null
+): { rotation: VaultRotation; header: VaultHeader } {
+  return wasm.rotateVault(header, keys, replacement, seen ?? undefined);
 }
 
 // Security keys and passkeys as vault slots, through the WebAuthn PRF extension (rsauth ADR-012,

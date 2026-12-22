@@ -12,7 +12,7 @@ use bytes::Bytes;
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use taskies_crypto::{Envelope, blob};
+use taskies_crypto::{is_sealed_file, sealed_size};
 use taskies_domain::Attachment;
 use taskies_domain::attachment::MAX_SIZE;
 use uuid::Uuid;
@@ -35,27 +35,28 @@ pub struct AttachmentService {
     quota: u64,
 }
 
-/// What the server knows of an attachment's file. For an encrypted record (`docs/e2ee.md`)
-/// that is only the size of the encrypted file: no name, type or checksum.
+/// What the server knows of an attachment's file: next to nothing for an encrypted record
+/// (`docs/e2ee.md`), whose name and type below are made up.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileInfo {
     pub name: String,
     pub mime_type: String,
-    pub size: u64,
-    /// `None` for encrypted records.
-    pub sha256: Option<String>,
+    /// The size and SHA-256 the record names, `None` for encrypted records.
+    pub content: Option<(u64, String)>,
+}
+
+/// The largest file an upload may have: one of [`MAX_SIZE`], encrypted.
+pub fn max_upload() -> u64 {
+    sealed_size(MAX_SIZE)
 }
 
 impl FileInfo {
     fn read(id: &str, data: Value) -> DomainResult<Self> {
         if encrypted(&data) {
-            let envelope = Envelope::parse(Kind::Attachments.as_str(), &data)
-                .map_err(|error| DomainError::internal("core.attachments.record.invalid", error))?;
             return Ok(Self {
                 name: format!("{id}.bin"),
                 mime_type: "application/octet-stream".to_owned(),
-                size: envelope.size.unwrap_or_default(),
-                sha256: None,
+                content: None,
             });
         }
         let attachment = Attachment::deserialize(data)
@@ -63,18 +64,8 @@ impl FileInfo {
         Ok(Self {
             name: attachment.name,
             mime_type: attachment.mime_type,
-            size: attachment.size,
-            sha256: Some(attachment.sha256),
+            content: Some((attachment.size, attachment.sha256)),
         })
-    }
-
-    /// The largest file this record allows: encrypted files are a little larger.
-    fn limit(&self) -> u64 {
-        if self.sha256.is_some() {
-            MAX_SIZE
-        } else {
-            blob::sealed_size(MAX_SIZE)
-        }
     }
 }
 
@@ -105,7 +96,8 @@ impl AttachmentService {
     }
 
     /// Stores the file of a synced attachment record. The bytes must have the record's size and
-    /// SHA-256 (and `checksum`, when the client sends one), and fit the user's quota.
+    /// SHA-256, or be encrypted when the record is, match `checksum` when the client sends one,
+    /// and fit the user's quota.
     pub async fn upload(
         &self,
         user: Uuid,
@@ -114,40 +106,31 @@ impl AttachmentService {
         checksum: Option<&str>,
     ) -> DomainResult<Uploaded> {
         let size = bytes.len() as u64;
-        if size > blob::sealed_size(MAX_SIZE) {
+        if size > max_upload() {
             return Err(too_large());
         }
         let attachment = self.record(user, id).await?;
-        if size > attachment.limit() {
-            return Err(too_large());
-        }
-        if attachment.sha256.is_none() && !blob::is_sealed(&bytes) {
-            // An encrypted record's file must be encrypted too: never store plaintext next to it.
-            return Err(DomainError::new(
-                "The file of an encrypted attachment must be encrypted. Update the app and upload it again.",
-                CHECKSUM_MISMATCH,
-            ));
-        }
         let sha256 = hex(&Sha256::digest(&bytes));
-        if size != attachment.size {
-            return Err(DomainError::new(
-                format!(
-                    "The file has {size} bytes, but its attachment says {}.",
-                    attachment.size
-                ),
-                CHECKSUM_MISMATCH,
-            ));
+        match &attachment.content {
+            Some(_) if size > MAX_SIZE => return Err(too_large()),
+            Some((expected, _)) if *expected != size => {
+                return Err(DomainError::new(
+                    format!("The file has {size} bytes, but its attachment says {expected}."),
+                    CHECKSUM_MISMATCH,
+                ));
+            }
+            Some((_, expected)) if *expected != sha256 => return Err(mismatch()),
+            // An encrypted record's file must be encrypted too: never store plaintext next to it.
+            None if !is_sealed_file(&bytes, bytes.len() as u64) => {
+                return Err(DomainError::new(
+                    "The file of an encrypted attachment must be encrypted. Update the app and upload it again.",
+                    CHECKSUM_MISMATCH,
+                ));
+            }
+            _ => {}
         }
-        let claimed = checksum.map(|value| value.trim().to_ascii_lowercase());
-        let recorded = attachment
-            .sha256
-            .as_ref()
-            .is_some_and(|recorded| *recorded != sha256);
-        if recorded || claimed.is_some_and(|claimed| claimed != sha256) {
-            return Err(DomainError::new(
-                "The file's SHA-256 does not match its attachment. Upload it again.",
-                CHECKSUM_MISMATCH,
-            ));
+        if checksum.is_some_and(|claimed| !claimed.trim().eq_ignore_ascii_case(&sha256)) {
+            return Err(mismatch());
         }
         let key = BlobKey::new(user, id);
         let used: u64 = self
@@ -222,6 +205,13 @@ impl AttachmentService {
         }
         Ok(deleted)
     }
+}
+
+fn mismatch() -> DomainError {
+    DomainError::new(
+        "The file's SHA-256 does not match its attachment. Upload it again.",
+        CHECKSUM_MISMATCH,
+    )
 }
 
 fn too_large() -> DomainError {

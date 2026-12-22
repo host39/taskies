@@ -129,10 +129,10 @@ describe.each(implementations)("%s store", (_name, open) => {
 
   test("keeps attachment bytes apart from the records", async () => {
     const db = await store();
-    const bytes = new TextEncoder().encode("hello").buffer;
+    const bytes = new Blob(["hello"]);
     await db.putBlob({ id: "a1", bytes });
-    await db.putBlob({ id: "a2", bytes: new Uint8Array([1, 2]).buffer });
-    expect(new TextDecoder().decode(await db.getBlob("a1"))).toBe("hello");
+    await db.putBlob({ id: "a2", bytes: new Blob([new Uint8Array([1, 2])]) });
+    expect(await (await db.getBlob("a1"))?.text()).toBe("hello");
     expect((await db.blobIds()).sort()).toEqual(["a1", "a2"]);
     await db.deleteBlobs(["a1", "missing"]);
     expect(await db.getBlob("a1")).toBeUndefined();

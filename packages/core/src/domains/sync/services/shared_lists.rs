@@ -360,6 +360,7 @@ fn rejected(
         id: change.id.clone(),
         reason: Reason::Conflict,
         message: message.map(str::to_owned),
+        code: None,
         current: Some(current.unwrap_or(Record {
             kind,
             id: change.id.clone(),

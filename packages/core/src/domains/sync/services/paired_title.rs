@@ -139,12 +139,7 @@ impl SyncService {
             ));
         }
         change.validate()?;
-        if self.vault(user).await?.is_some() {
-            return Err(DomainError::business_rule(
-                crate::ENCRYPTION_ON,
-                unavailable,
-            ));
-        }
+        self.require_plaintext(user, unavailable).await?;
         let mut transaction = self.records.begin(user).await?;
         let current = transaction
             .lock(&[(Kind::Tasks, id.clone())])
@@ -164,6 +159,7 @@ impl SyncService {
                     id,
                     reason: Reason::Conflict,
                     message: None,
+                    code: None,
                     current: Some(current),
                 }],
             };

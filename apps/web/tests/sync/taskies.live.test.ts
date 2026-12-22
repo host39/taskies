@@ -137,7 +137,7 @@ class Device {
   async bytes(id: string): Promise<Uint8Array> {
     const file = (await this.workspace.blob(id)) ?? (await this.sync.download(id));
     if (!file) throw new Error("The file is on neither the device nor its server.");
-    return new Uint8Array(file);
+    return new Uint8Array(await file.arrayBuffer());
   }
 }
 
@@ -726,4 +726,41 @@ async function sharing(role: "editor" | "viewer") {
     expect(plain.records()).toEqual(one.records());
     expect(await plain.bytes(attachment.id)).toEqual(bytes);
   });
+
+  test("a key replaced on one device is finished on another", async () => {
+    const token = await user();
+    const one = await Device.open(token);
+    const { attachment, bytes } = await fill(one);
+    await one.sync.enableEncryption(
+      one.account,
+      await one.sync.prepareEncryption(one.account, PASSPHRASE)
+    );
+    await one.synced();
+    const two = await Device.open(token);
+    await two.sync.unlock(two.account, PASSPHRASE);
+    await two.synced();
+
+    // The first device goes offline right after it replaced the key; the second one finishes.
+    const next = await one.sync.prepareKey(one.account, "another passphrase for all");
+    const { network } = one;
+    network.lose = (url) => {
+      if (url.endsWith("/vault/rotate")) network.offline = true;
+      return false;
+    };
+    await one.sync.replaceKey(one.account, next);
+    expect(one.status.status).toBe("offline");
+    await two.sync.runAll(true);
+    expect(two.status.status).toBe("locked");
+    await two.sync.unlock(two.account, "another passphrase for all");
+    await two.synced();
+    expect(two.sync.encryption(two.account)).toMatchObject({ unlocked: true, pending: false });
+    network.offline = false;
+    await one.synced();
+    expect(one.records()).toEqual(two.records());
+    const fresh = await Device.open(token);
+    await fresh.sync.unlock(fresh.account, "another passphrase for all");
+    await fresh.synced();
+    expect(await fresh.bytes(attachment.id)).toEqual(bytes);
+    // Each passphrase takes a deliberately slow Argon2id run.
+  }, 20_000);
 });

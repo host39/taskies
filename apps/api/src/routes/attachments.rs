@@ -15,7 +15,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use http_body_util::LengthLimitError;
 use taskies_contracts::{CHECKSUM_HEADER, DetailsResponse, ErrorResponse, UploadedAttachment};
-use taskies_core::{DomainError, TOO_LARGE};
+use taskies_core::{DomainError, TOO_LARGE, max_upload};
 use taskies_domain::attachment::{MAX_SIZE, UNKNOWN_MIME};
 use taskies_middleware::{Caller, HttpError, PathParams};
 use utoipa_axum::router::OpenApiRouter;
@@ -28,7 +28,8 @@ pub fn router() -> OpenApiRouter<AppState> {
 }
 
 /// Stores the file of an attachment record the caller already synced. The body is the raw file;
-/// its size and SHA-256 must match the record (and `X-Content-SHA256`, when sent).
+/// its size and SHA-256 must match the record (and `X-Content-SHA256`, when sent). The file of an
+/// encrypted record must be encrypted, and may be larger by what the encryption adds.
 #[utoipa::path(
     put,
     path = "/v1/attachments/{id}",
@@ -55,11 +56,11 @@ pub async fn upload(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<DetailsResponse<UploadedAttachment>>, HttpError> {
-    let limit = usize::try_from(MAX_SIZE).unwrap_or(usize::MAX);
+    let limit = usize::try_from(max_upload()).unwrap_or(usize::MAX);
     let declared = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
-    if declared.is_some_and(|length| length > MAX_SIZE) {
+    if declared.is_some_and(|length| length > max_upload()) {
         return Err(too_large());
     }
     let bytes = to_bytes(body, limit).await.map_err(|error| {

@@ -67,6 +67,7 @@ impl From<rsauth::vault::VaultError> for BridgeError {
         match error {
             VaultError::WrongSecret => Self::WrongSecret,
             VaultError::RecoveryTypo => Self::RecoveryTypo,
+            VaultError::Unproven => Self::KeyChanged,
             VaultError::Seal | VaultError::Rollback | VaultError::Damaged => Self::Tampered,
             other => Self::Internal(other.to_string()),
         }

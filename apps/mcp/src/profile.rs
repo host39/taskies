@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rsauth::vault::Keys;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
@@ -26,22 +27,26 @@ pub struct Profile {
     /// `Keys::export` of the vault's data key (`kid.key`), when the account is encrypted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keys: Option<String>,
-    /// The key id of the vault this device unlocked, kept after `lock`: while it is set, the
-    /// account counts as encrypted, so nothing goes to the server in the clear, and a server
-    /// that reports no vault is refused until the person confirms.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kid: Option<String>,
-    /// The highest vault epoch seen for the account, so an older copy is noticed as a rollback.
-    /// Epochs rise for the life of the account, across vaults of new keys, so it stays when the
-    /// key changes or encryption is turned off.
+    /// The highest vault epoch a key of this device checked, kept after `lock`, so an older copy
+    /// is noticed as a rollback and a hidden vault as such. 0 when this device never unlocked,
+    /// or the person confirmed that encryption was turned off.
     #[serde(default)]
     pub epoch: i64,
 }
 
 impl Profile {
+    /// The data key this device keeps, unless it is locked.
+    pub fn held(&self) -> BridgeResult<Option<Keys>> {
+        self.keys
+            .as_deref()
+            .map(Keys::import)
+            .transpose()
+            .map_err(|_| BridgeError::Locked)
+    }
+
     /// True when this device unlocked a vault for the account, locked now or not.
     pub fn encrypted(&self) -> bool {
-        self.kid.is_some()
+        self.epoch > 0
     }
 }
 
@@ -50,7 +55,6 @@ impl std::fmt::Debug for Profile {
         formatter
             .debug_struct("Profile")
             .field("server", &self.server)
-            .field("kid", &self.kid)
             .field("unlocked", &self.keys.is_some())
             .field("epoch", &self.epoch)
             .finish_non_exhaustive()
@@ -203,7 +207,6 @@ mod tests {
             server: "https://example.com/".into(),
             token: "secret-token".into(),
             keys: Some("kid.key".into()),
-            kid: None,
             epoch: 3,
         };
         let text = format!("{profile:?}");
@@ -230,7 +233,6 @@ mod tests {
             server: "https://example.com/".into(),
             token: "t".into(),
             keys: None,
-            kid: None,
             epoch: 0,
         };
         store.save(&profile).expect("save");

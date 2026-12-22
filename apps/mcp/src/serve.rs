@@ -6,7 +6,7 @@
 //! key and seals every write, so the server only ever sees ciphertext. Nothing the client sends
 //! goes to the server as it is.
 
-use rsauth::vault::Keys;
+use rsauth::vault::{Keys, Standing};
 use serde_json::Value;
 use taskies_tools::rpc::{self, Access, Call, Outcome, Step};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -15,7 +15,7 @@ use crate::client::Server;
 use crate::error::{BridgeError, BridgeResult};
 use crate::profile::{Profile, Store};
 use crate::records::Cache;
-use crate::{sync, vault};
+use crate::sync;
 
 /// The records of one account: the server, the session and the key id they were pulled with.
 struct Held {
@@ -90,59 +90,59 @@ impl Bridge {
 
     /// Runs a tool for the signed-in account, after checking its vault against this device.
     async fn tool(&mut self, call: &Call) -> BridgeResult<Outcome> {
-        let profile = self.store.load()?.ok_or(BridgeError::SignedOut)?;
+        let mut profile = self.store.load()?.ok_or(BridgeError::SignedOut)?;
+        let held = profile.held()?;
         // A locked device answers without asking the server.
-        let keys = match (&profile.keys, profile.encrypted()) {
-            (Some(export), true) => {
-                Some(Keys::import(export.as_str()).map_err(|_| BridgeError::Locked)?)
-            }
-            (None, true) => {
-                self.held = None;
-                return Err(BridgeError::Locked);
-            }
-            (_, false) => None,
-        };
+        if held.is_none() && profile.encrypted() {
+            self.held = None;
+            return Err(BridgeError::Locked);
+        }
         let server = Server::new(&profile.server)?;
-        let kid = sync::vault(&server, &profile.token).await?;
-        let cache = match (keys, kid) {
-            // Only a device that holds the key can turn encryption off or change the key: a
-            // server that reports another key, or none, gets nothing from this device.
-            (Some(keys), kid) => {
-                let mine = vault::kid(&keys);
-                if kid.as_deref() != Some(mine.as_str()) {
-                    return Err(BridgeError::KeyChanged);
-                }
-                self.cache(&profile, Some(mine), || {
-                    Cache::sealed(vault::record_key(&keys), vault::kid(&keys))
-                })
-            }
-            // The account has a vault this device never unlocked.
-            (None, Some(_)) => return Err(BridgeError::Locked),
-            (None, None) => self.cache(&profile, None, Cache::plain),
+        let header = sync::vault(&server, &profile.token).await?;
+        let standing = sync::standing(
+            &server,
+            &profile.token,
+            held.as_ref(),
+            profile.epoch,
+            header.as_ref(),
+        )
+        .await?;
+        let keys = match (standing, held) {
+            (Standing::Off, _) => None,
+            (Standing::Unlocked, Some(keys)) => Some(keys),
+            // The key was replaced on another device, or this one never unlocked.
+            (_, Some(_)) => return Err(BridgeError::KeyChanged),
+            (_, None) => return Err(BridgeError::Locked),
         };
+        if let Some(header) = header.filter(|header| header.epoch > profile.epoch) {
+            profile.epoch = header.epoch;
+            self.store.save(&profile)?;
+        }
+        let cache = self.cache(&server, &profile, keys).await?;
         sync::run(&server, &profile.token, cache, call).await
     }
 
-    /// The cache for `profile` and `kid`, a new one when either changed.
-    fn cache(
+    /// The cache for `profile` and its account's key, a new one when either changed.
+    async fn cache(
         &mut self,
+        server: &Server,
         profile: &Profile,
-        kid: Option<String>,
-        new: impl FnOnce() -> Cache,
-    ) -> &mut Cache {
-        let same = self.held.as_ref().is_some_and(|held| {
-            held.server == profile.server
-                && held.token == profile.token
-                && held.cache.kid() == kid.as_deref()
-        });
-        if !same {
-            self.held = None;
-        }
-        let held = self.held.get_or_insert_with(|| Held {
-            server: profile.server.clone(),
-            token: profile.token.clone(),
-            cache: new(),
-        });
-        &mut held.cache
+        keys: Option<Keys>,
+    ) -> BridgeResult<&mut Cache> {
+        let kid = keys.as_ref().map(|keys| keys.kid().to_string());
+        let held = match self.held.take().filter(|held| {
+            held.server == profile.server && held.token == profile.token && held.cache.kid() == kid
+        }) {
+            Some(held) => held,
+            None => Held {
+                server: profile.server.clone(),
+                token: profile.token.clone(),
+                cache: match keys {
+                    Some(keys) => sync::sealed(server, &profile.token, keys).await?,
+                    None => Cache::plain(),
+                },
+            },
+        };
+        Ok(&mut self.held.insert(held).cache)
     }
 }

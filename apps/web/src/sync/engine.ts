@@ -15,15 +15,15 @@ import {
 import { type Collection, loadCaldav } from "@taskies/wasm/caldav";
 import {
   checkVault,
-  disableVault,
   evaluationOptions,
   isRpId,
   isVaultError,
-  keyringOff,
   loadCrypto,
   type NewVault,
   passwordSlot,
+  type Replacement,
   readCreated,
+  rotateVault,
   securityKeyOptions,
   type Unlocked,
   unlockOptions,
@@ -62,9 +62,11 @@ import {
   startCalendars,
   unsynced,
 } from "@web/sync/caldav";
+import { digest } from "@web/sync/digest";
+import type { KeyStore } from "@web/sync/keys";
 import { Links } from "@web/sync/links";
 import { accountsFor, outboxEntries } from "@web/sync/outbox";
-import { changeVault, createVault, unlockPassphrase } from "@web/sync/passphrase/stretch";
+import { changeVault, createVault, newKeys, unlockPassphrase } from "@web/sync/passphrase/stretch";
 import { refusals, roleOf, without } from "@web/sync/shares";
 import { encrypted, readState, type TaskiesState, usableKey } from "@web/sync/taskies";
 import {
@@ -75,6 +77,7 @@ import {
   type Outgoing,
   type Row,
   SyncError,
+  UnprovenError,
   type Vault,
   type VaultInput,
 } from "@web/sync/types";
@@ -98,19 +101,15 @@ export type Options = {
   id?: () => string;
   /** Timers and browser events; tests leave them out and call `run` themselves. */
   schedule?: boolean;
+  /** The system's secret store, in the Tauri apps. */
+  keys?: KeyStore;
 };
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Hex SHA-256 of a file. */
-async function digest(bytes: ArrayBuffer): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-/** The secret store id of an account's cached data key (`docs/e2ee.md`). */
+/** The row of an account's data key in a browser that keeps it (`docs/e2ee.md`). */
 export function keyId(account: string): string {
   return `e2ee:${account}`;
 }
@@ -122,10 +121,24 @@ const LOCKED: AccountStatus = {
 };
 
 /** What the settings page shows of an account's end-to-end encryption. */
-export type Encryption = { enabled: boolean; unlocked: boolean };
+export type Encryption = {
+  enabled: boolean;
+  unlocked: boolean;
+  /** The key stays on this device across restarts. */
+  kept: boolean;
+  /** Keeping it is the person's choice (browsers); the apps use the system's secret store. */
+  optional: boolean;
+  /** This device is turning encryption off. */
+  leaving: boolean;
+  /** Records or files may not be encrypted with the current key yet. */
+  pending: boolean;
+};
 
 /** Encryption made but not turned on yet: the vault to create, its key, and the recovery key. */
 export type Prepared = { vault: NewVault; keys: VaultKeys; recovery: string };
+
+/** A new key made but not in use yet, and its recovery key. */
+export type PreparedKey = { replacement: Replacement; recovery: string };
 
 /**
  * What a sign-in's export key did with the vault's password slot (`docs/e2ee.md`, "Password
@@ -143,9 +156,11 @@ export const STALE_PASSWORD =
 /** The vault refuses a slot set of password slots only (rsauth ADR-016). */
 export const ONLY_PASSWORD =
   "Your password cannot be the only way to unlock: a password reset would make it stop working, and nobody could decrypt your data. Keep a passphrase, recovery key, or security key next to it.";
-const REAUTH = "Sign in to this account again to turn on encryption.";
+const REAUTH = "Sign in to this account again first.";
 const CONFLICT = "Another device changed this account's encryption keys. Try again.";
 const LAST_SLOT = "The last way to unlock cannot be removed.";
+const LAST_RECOVERY =
+  "An encrypted account always has a recovery key. Make a new one to replace this one.";
 const NO_VAULT = "End-to-end encryption is off.";
 const MOVED = "This account's encryption keys changed on the server. Try again.";
 const NO_PRF = "This key can't unlock encryption. Try another key or a passkey.";
@@ -163,14 +178,6 @@ function keyProblem(error: unknown): Error {
   if (isVaultError(error, "WrongSecret"))
     return new Error("That key does not unlock this account.");
   return error instanceof Error ? error : new Error(String(error));
-}
-
-/** The state without the vault, once it is gone; the epoch stays, as the next vault starts above it. */
-function vaultless(state: TaskiesState): TaskiesState {
-  const next: TaskiesState = { ...state };
-  delete next.vault;
-  delete next.off;
-  return next;
 }
 
 function byOrder(accounts: Account[]): Account[] {
@@ -222,6 +229,10 @@ export class Sync {
   private readonly secrets: Map<string, string>;
   private readonly outbox: Map<string, OutboxEntry>;
   private readonly meta: Map<string, number>;
+  /** The data key of each account this device can read, after unlock. */
+  private readonly held = new Map<string, DataKey>();
+  /** Accounts whose key stays on this device across restarts. */
+  private readonly kept = new Set<string>();
   /** The last key vault header read per account (`docs/e2ee.md`, "Key Vault"). */
   private readonly headers = new Map<string, VaultHeader>();
   /**
@@ -238,6 +249,7 @@ export class Sync {
   private readonly cleanup: (() => void)[] = [];
   private readonly now: () => number;
   private readonly id: () => string;
+  private readonly keys: KeyStore | undefined;
 
   constructor(
     private readonly workspace: Workspace,
@@ -247,6 +259,7 @@ export class Sync {
   ) {
     this.now = options.now ?? Date.now;
     this.id = options.id ?? newId;
+    this.keys = options.keys;
     this.secrets = new Map(
       device.secrets
         .filter((entry) => !entry.id.startsWith("link:"))
@@ -277,6 +290,7 @@ export class Sync {
     options: Options = {}
   ): Promise<Sync> {
     const sync = new Sync(workspace, await store.loadDevice(), adapters, options);
+    await sync.loadKeys();
     if (options.schedule) sync.start();
     return sync;
   }
@@ -463,6 +477,12 @@ export class Sync {
         meta: this.meta,
         snapshot: this.workspace.snapshot(),
         now: this.now(),
+        progress: (progress) =>
+          this.setStatus(account.id, {
+            ...this.state.status[account.id],
+            status: "syncing",
+            progress,
+          }),
       });
       if (account.kind === "taskies") {
         if (secret !== this.secret(account.id)) return;
@@ -544,8 +564,9 @@ export class Sync {
   private async uploads(account: Account, files: Files): Promise<string[]> {
     const owned = this.attachments(account.id);
     if (!owned.size) return [];
-    const key = this.fileKey(account);
-    if (key === null) return [];
+    // Files wait while the device is locked, or writes everything back in plaintext.
+    if (encrypted(account.state) && !this.writing(account)) return [];
+    const key = this.writing(account);
     const local = new Set(await this.workspace.blobIds());
     const pending = [...owned.values()].filter(
       (attachment) =>
@@ -557,11 +578,11 @@ export class Sync {
     const uploaded: SyncMeta[] = [];
     try {
       for (const attachment of pending) {
-        const bytes = await this.workspace.blob(attachment.id);
-        if (!bytes) continue;
+        const file = await this.workspace.blob(attachment.id);
+        if (!file) continue;
         try {
           const secret = this.secrets.get(account.id);
-          if (await files.upload({ account, secret, key, attachment, bytes })) {
+          if (await files.upload({ account, secret, key, attachment, file })) {
             uploaded.push({ id: blobKey(account.id, attachment.id), seq: 1 });
           }
         } catch (error) {
@@ -592,30 +613,28 @@ export class Sync {
   }
 
   /**
-   * Fetches the bytes of an attachment that is not on this device from its account's server and
+   * Fetches the file of an attachment that is not on this device from its account's server and
    * optionally keeps them. Previews opt out to leave decrypted bytes in memory.
    */
-  async download(id: string, { cache = true } = {}): Promise<ArrayBuffer | undefined> {
+  async download(id: string, { cache = true } = {}): Promise<Blob | undefined> {
     for (const account of this.state.accounts) {
       const files = this.adapters[account.kind]?.files;
       const attachment = files ? this.attachments(account.id).get(id) : undefined;
       if (!files || !attachment) continue;
-      const key = this.fileKey(account);
-      if (key === null) throw new SyncError(LOCKED.message ?? "", "locked");
+      const key = this.key(account.id);
+      if (encrypted(account.state) && !usableKey(account.state, key)) {
+        throw new SyncError(LOCKED.message ?? "", "locked");
+      }
       const secret = this.secrets.get(account.id);
-      const bytes = await files.download({ account, secret, key, id });
-      if (
-        (key || account.kind === "webdav") &&
-        (await digest(bytes)) !== attachment.sha256.toLowerCase()
-      ) {
-        // The bytes must match the checksum in the attachment record.
+      const file = await files.download({ account, secret, key, attachment });
+      if (account.kind === "webdav" && (await digest(file)) !== attachment.sha256.toLowerCase()) {
         throw new SyncError("The file does not match its attachment: it was changed.", "error");
       }
       if (cache) {
-        await this.workspace.saveBlob(id, bytes);
+        await this.workspace.saveBlob(id, file);
         await this.markUploaded([{ id: blobKey(account.id, id), seq: 1 }]);
       }
-      return bytes;
+      return file;
     }
     return undefined;
   }
@@ -629,6 +648,8 @@ export class Sync {
         status: error.status,
         message: error.message,
         help: error.help,
+        progress: undefined,
+        unproven: error instanceof UnprovenError,
       });
       return;
     }
@@ -637,6 +658,7 @@ export class Sync {
       ...this.state.status[id],
       status: "error",
       message: `Sync failed: ${message(error)}`,
+      progress: undefined,
     });
   }
 
@@ -827,6 +849,8 @@ export class Sync {
       this.holdUntil.delete(id);
       await this.run(id, true);
     } else {
+      const account = this.account(id);
+      if (account) await this.drop(account);
       this.setStatus(id, { status: "signedOut", message: "Signed out." });
     }
   }
@@ -950,6 +974,8 @@ export class Sync {
    */
   async removeAccount(id: string, keep: boolean): Promise<void> {
     await this.links.disconnect(id, true);
+    const removed = this.account(id);
+    if (removed) await this.drop(removed);
     const owned = this.workspace.accountRecords(id);
     const projects = new Set(owned.projects?.delete ?? []);
     const change: Change = keep
@@ -977,14 +1003,13 @@ export class Sync {
     const meta = [...this.meta.keys()].filter((key) => key.startsWith(prefix));
     await this.workspace.applyRemote(change, {
       accounts: { delete: [id] },
-      secrets: { delete: [id, keyId(id)] },
+      secrets: { delete: [id] },
       outbox: { delete: outbox.map((entry) => entry.id) },
       meta: { delete: meta },
     });
     for (const entry of outbox) this.outbox.delete(entry.id);
     for (const key of meta) this.meta.delete(key);
     this.secrets.delete(id);
-    this.secrets.delete(keyId(id));
     this.headers.delete(id);
     this.stale.delete(id);
     const { [id]: _, ...status } = this.state.status;
@@ -993,27 +1018,82 @@ export class Sync {
 
   // End-to-end encryption (`docs/e2ee.md`)
 
-  /** The cached data key of an account. */
+  /** The data key of an account, while this device holds it. */
   private key(id: string): DataKey | undefined {
-    const stored = this.secrets.get(keyId(id));
-    if (!stored) return undefined;
-    try {
-      const key = JSON.parse(stored) as Partial<DataKey>;
-      return typeof key.kid === "string" && typeof key.key === "string"
-        ? { kid: key.kid, key: key.key }
-        : undefined;
-    } catch {
-      return undefined;
+    return this.held.get(id);
+  }
+
+  /** Reads the keys this device kept, at startup. */
+  private async loadKeys(): Promise<void> {
+    for (const account of this.state.accounts) {
+      if (account.kind !== "taskies") continue;
+      try {
+        const stored = this.keys
+          ? await this.keys.load(account)
+          : this.secrets.get(keyId(account.id));
+        this.secrets.delete(keyId(account.id));
+        if (!stored) continue;
+        const { kid, key } = JSON.parse(stored) as DataKey;
+        this.held.set(account.id, { kid, key });
+        this.kept.add(account.id);
+      } catch (error) {
+        // No secret store, or a locked one: the person unlocks the account again.
+        log("warn", "web.e2ee.key.load-failed", { error: message(error) });
+      }
     }
   }
 
   /**
-   * The key to encrypt and decrypt an account's files with: `undefined` for plaintext, `null`
-   * when encryption is on and this device is locked.
+   * Holds a key after unlock. The apps put it in the system's secret store; a browser only where
+   * the person chose it. Without a store it stays in memory, never in a file.
    */
-  private fileKey(account: Account): DataKey | undefined | null {
-    if (!encrypted(account.state)) return undefined;
-    return usableKey(account.state, this.key(account.id)) ?? null;
+  private async hold(account: Account, key: DataKey): Promise<void> {
+    this.held.set(account.id, key);
+    if (this.keys) {
+      try {
+        await this.keys.save(account, JSON.stringify(key));
+        this.kept.add(account.id);
+      } catch (error) {
+        log("warn", "web.e2ee.key.save-failed", { error: message(error) });
+        this.kept.delete(account.id);
+      }
+    } else if (this.kept.has(account.id)) {
+      await this.storeKey(account.id, key);
+    }
+  }
+
+  /** Writes a key to the browser's storage, or removes it. */
+  private async storeKey(id: string, key: DataKey | undefined): Promise<void> {
+    const secrets: Rows<Secret> = key
+      ? { put: [{ id: keyId(id), secret: JSON.stringify(key) }] }
+      : { delete: [keyId(id)] };
+    await this.workspace.applyRemote({}, { secrets });
+  }
+
+  /** Forgets an account's key, also where this device kept it. */
+  private async drop(account: Account): Promise<void> {
+    this.held.delete(account.id);
+    if (!this.kept.delete(account.id)) return;
+    if (!this.keys) return this.storeKey(account.id, undefined);
+    await this.keys.remove(account).catch((error: unknown) => {
+      log("warn", "web.e2ee.key.remove-failed", { error: message(error) });
+    });
+  }
+
+  /** In a browser: keeps the key in its storage, so the account stays unlocked, or stops that. */
+  async rememberKey(id: string, keep: boolean): Promise<void> {
+    if (this.keys) return;
+    const { key } = this.unlocked(id);
+    await this.storeKey(id, keep ? key : undefined);
+    if (keep) this.kept.add(id);
+    else this.kept.delete(id);
+    this.set({});
+  }
+
+  /** The key an account's files are uploaded under now; `undefined` for plaintext or none. */
+  private writing(account: Account): DataKey | undefined {
+    const { leaving } = readState(account.state);
+    return leaving ? undefined : usableKey(account.state, this.key(account.id));
   }
 
   /** A Taskies account with end-to-end encryption on, if any. */
@@ -1037,8 +1117,16 @@ export class Sync {
   /** Whether encryption is on for an account, and whether this device can read it. */
   encryption(id: string): Encryption {
     const account = this.account(id);
-    if (!account || !encrypted(account.state)) return { enabled: false, unlocked: false };
-    return { enabled: true, unlocked: usableKey(account.state, this.key(id)) !== undefined };
+    const state = readState(account?.state);
+    const enabled = state.vault !== undefined;
+    return {
+      enabled,
+      unlocked: usableKey(state, this.key(id)) !== undefined,
+      kept: this.kept.has(id),
+      optional: !this.keys,
+      leaving: state.leaving === true,
+      pending: enabled && state.form !== state.vault,
+    };
   }
 
   /**
@@ -1164,6 +1252,7 @@ export class Sync {
       await this.readVault(account).catch(() => undefined);
       return new Error(CONFLICT);
     }
+    if (refused(error, "REAUTH_REQUIRED")) return new Error(REAUTH);
     if (refused(error, "LAST_SLOT")) return new Error(LAST_SLOT);
     if (refused(error, "PROOF_INVALID")) {
       return new Error(
@@ -1201,11 +1290,8 @@ export class Sync {
     key: DataKey | undefined
   ): Promise<Account> {
     const next: Account = { ...account, state, updatedAt: this.now() };
-    const secrets: Rows<Secret> = key
-      ? { put: [{ id: keyId(account.id), secret: JSON.stringify(key) }] }
-      : {};
-    await this.workspace.applyRemote({}, { accounts: { put: [next] }, secrets });
-    if (key) this.secrets.set(keyId(account.id), JSON.stringify(key));
+    if (key) await this.hold(next, key);
+    await this.workspace.applyRemote({}, { accounts: { put: [next] } });
     this.replaceAccount(next);
     return next;
   }
@@ -1236,14 +1322,15 @@ export class Sync {
     }
     await loadCrypto();
     const { client, input } = this.vaultClient(account);
-    // Epochs rise for the life of the account: above the server's start and every one seen here.
+    // Epochs rise for the life of the account, so never start below one seen here.
     const seen = readState(account.state).vaultEpoch ?? 0;
-    return createVault(passphrase, Math.max(await client.next(input), seen + 1));
+    return createVault(passphrase, Math.max(await client.next(input), seen));
   }
 
   /**
-   * Step two, once the user saved the recovery key: creates the vault, keeps the key, and
-   * rewrites every record and file of the account encrypted.
+   * Step two, once the user saved the recovery key: creates the vault, holds the key, and
+   * encrypts every record and file of the account. An interruption goes on with the next sync,
+   * here or on another device.
    */
   async enableEncryption(id: string, prepared: Prepared): Promise<void> {
     this.links.lock(id);
@@ -1275,39 +1362,78 @@ export class Sync {
     this.remember(id, header);
     const current = this.taskies(id);
     const state = readState(current.state);
-    await this.saveKeys(
-      current,
-      { ...state, vault: header.kid, vaultEpoch: header.epoch, rewrite: true },
-      prepared.keys
-    );
+    await this.saveKeys(current, this.changed(state, header), prepared.keys);
   }
 
   /**
-   * Turns encryption off: removes the vault, pushes a keyring sealed with the key that says so,
-   * and rewrites every record and file in plaintext. The key stays cached to read records that
-   * were missed.
+   * Turns encryption off: a run writes every record and file back in plaintext and removes the
+   * vault last. An interruption goes on with the next sync of this device, unless
+   * `keepEncryption` stops it.
    */
   async disableEncryption(id: string): Promise<void> {
     await this.idle(id);
+    const { account, state } = this.unlocked(id);
+    await this.saveKeys(account, { ...state, leaving: true }, undefined);
+    if (!encrypted(this.account(id)?.state)) return;
+    const reason = this.state.status[id]?.message;
+    throw new Error(
+      `Encryption is not off yet. It goes on with the next sync.${reason ? ` ${reason}` : ""}`
+    );
+  }
+
+  /** Stops turning encryption off, and encrypts again what was written back already. */
+  async keepEncryption(id: string): Promise<void> {
+    await this.idle(id);
+    const { account, state } = this.unlocked(id);
+    const { leaving: _, form: __, ...rest } = state;
+    await this.saveKeys(account, rest, undefined);
+  }
+
+  /**
+   * Step one of replacing the key: a new key opened by `passphrase` and a new recovery key.
+   * Changes nothing, so the user can still cancel after seeing the recovery key.
+   */
+  async prepareKey(id: string, passphrase: string): Promise<PreparedKey> {
+    this.unlocked(id);
+    return newKeys(passphrase);
+  }
+
+  /**
+   * Step two, once the user saved the recovery key: puts the new key in the vault, then encrypts
+   * every record and file with it. An interruption goes on with the next sync, here or on another
+   * device that unlocks with the new passphrase; until then the old key still opens the rest,
+   * through the new one. Security keys and the password have to be added again.
+   */
+  async replaceKey(id: string, { replacement }: PreparedKey): Promise<void> {
+    await this.idle(id);
     const { account, state, key } = this.unlocked(id);
+    if (state.leaving) throw new Error("Encryption is being turned off for this account.");
     await loadCrypto();
     const header = await this.ownVault(account);
+    const { rotation, header: next } = rotateVault(header, key, replacement, seenEpoch(account));
     const { client, input } = this.vaultClient(account);
-    // Later than the keyring on the server, so it wins over an older "off".
-    const off = keyringOff(key, Math.max(this.now(), (state.keyring?.updatedAt ?? 0) + 1));
-    // Kept before the vault goes, so a lost answer still ends as "off" on the next sync.
-    const kept = await this.keep(account, { ...state, off }, undefined);
+    let stored: VaultHeader;
     try {
-      await client.disable(input, disableVault(header, key, seenEpoch(account)));
+      stored = await client.rotate(input, rotation);
     } catch (error) {
-      throw await this.vaultProblem(kept, error);
+      throw await this.vaultProblem(account, error);
     }
-    this.remember(id, undefined);
-    await this.saveKeys(
-      kept,
-      { ...vaultless(state), keyring: off, pending: true, rewrite: true },
-      undefined
-    );
+    checkVault(stored, replacement.keys, next.epoch);
+    this.remember(id, stored);
+    this.stale.delete(id);
+    await this.saveKeys(account, this.changed(state, stored), replacement.keys);
+  }
+
+  /**
+   * The person confirmed that encryption was turned off or got a new key, which this device could
+   * not check (`UnprovenError`): forgets the key and the epoch it held, and starts over.
+   */
+  async confirmEnded(id: string): Promise<void> {
+    await this.idle(id);
+    const account = this.taskies(id);
+    if (!this.state.status[id]?.unproven) return;
+    await this.drop(account);
+    await this.saveKeys(account, { cursor: 0 }, undefined);
   }
 
   /** Wraps the key under a new passphrase; the data stays as it is. */
@@ -1444,17 +1570,17 @@ export class Sync {
   }
 
   /**
-   * Removes a way to unlock (a slot) from the vault; the last one stays, and so does the last one
-   * next to a password slot, which may never be alone.
+   * Removes a way to unlock (a slot) from the vault. The last recovery key stays: it is the way
+   * back in when everything else is lost.
    */
   async removeSlot(id: string, slot: string): Promise<void> {
     await this.idle(id);
     const { account, state, key } = this.unlocked(id);
     await loadCrypto();
     const header = await this.ownVault(account);
-    const rest = header.slots.filter((other) => other.id !== slot);
-    if (rest.length === 0) throw new Error(LAST_SLOT);
-    if (rest.every((other) => other.kind === "password")) throw new Error(ONLY_PASSWORD);
+    if (!header.slots.some((other) => other.kind === "recovery_key" && other.id !== slot)) {
+      throw new Error(LAST_RECOVERY);
+    }
     const result = await this.changeKeys(account, header, key, { remove: [slot] });
     if (!passwordSlot(result.header)) this.stale.delete(id);
     await this.saveKeys(account, this.changed(state, result.header), undefined);

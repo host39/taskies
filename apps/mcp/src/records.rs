@@ -3,13 +3,13 @@
 //! For an account with end-to-end encryption (`docs/e2ee.md`) the cache holds the data key:
 //! pulled envelopes are opened with it, and every write is sealed before it goes out, so
 //! plaintext never touches the disk and is never pushed; a pulled record that is not an envelope
-//! of the vault's key (or does not open) is left out. For an account without one, records are
+//! of the vault's key or one it replaced (or does not open) is left out. For an account without one, records are
 //! kept as pulled, and an envelope is left out, so a tool never writes plaintext next to it.
 
 use std::collections::BTreeMap;
 
+use rsauth::vault::{Envelope, Keys, Random, VaultError};
 use serde_json::{Value, json};
-use taskies_crypto::{DataKey, Envelope, Random};
 use taskies_tools::{Put, Record};
 
 use crate::error::{BridgeError, BridgeResult};
@@ -17,18 +17,26 @@ use crate::error::{BridgeError, BridgeResult};
 /// The sync API's limit of changes per request.
 pub const BATCH: usize = 500;
 
-/// The sealed "off" record of end-to-end encryption (`docs/e2ee.md`); never handed to the tools.
-const KEYRING: &str = "keyring";
-
 struct Entry {
     seq: i64,
     data: Value,
 }
 
-/// The vault's data key and its key id.
+/// The account's current key, which seals every write, and the keys it replaced, which still
+/// open records that no device encrypted again yet.
 struct Sealer {
-    key: DataKey,
-    kid: String,
+    keys: Keys,
+    older: Vec<Keys>,
+}
+
+impl Sealer {
+    fn open(&self, kind: &str, id: &str, envelope: &Envelope) -> Result<Value, VaultError> {
+        std::iter::once(&self.keys)
+            .chain(&self.older)
+            .map(|keys| taskies_crypto::open(keys, kind, id, envelope))
+            .find(|opened| !matches!(opened, Err(VaultError::OtherKey)))
+            .unwrap_or(Err(VaultError::OtherKey))
+    }
 }
 
 pub struct Cache {
@@ -51,9 +59,10 @@ pub struct Pushed {
 }
 
 impl Cache {
-    /// A cache for an account with end-to-end encryption, under the vault's key.
-    pub fn sealed(key: DataKey, kid: String) -> Self {
-        Self::with(Some(Sealer { key, kid }))
+    /// A cache for an account with end-to-end encryption, under the vault's key and the ones
+    /// it replaced.
+    pub fn sealed(keys: Keys, older: Vec<Keys>) -> Self {
+        Self::with(Some(Sealer { keys, older }))
     }
 
     /// A cache for an account without end-to-end encryption.
@@ -71,8 +80,10 @@ impl Cache {
     }
 
     /// The vault's key id, `None` for an account without end-to-end encryption.
-    pub fn kid(&self) -> Option<&str> {
-        self.sealer.as_ref().map(|sealer| sealer.kid.as_str())
+    pub fn kid(&self) -> Option<String> {
+        self.sealer
+            .as_ref()
+            .map(|sealer| sealer.keys.kid().to_string())
     }
 
     /// Stores one page of a pull (`pull` of `POST /api/v1/sync`) and the response's cursor.
@@ -110,7 +121,7 @@ impl Cache {
             .map(|put| {
                 let data = match &put.data {
                     None => Value::Null,
-                    Some(_) if put.kind == "attachments" || put.kind == KEYRING => {
+                    Some(_) if put.kind == "attachments" => {
                         return Err(BridgeError::Internal(format!(
                             "a tool tried to write a {} record",
                             put.kind
@@ -119,14 +130,12 @@ impl Cache {
                     Some(data) => match &self.sealer {
                         None => data.clone(),
                         Some(sealer) => {
-                            let envelope = Envelope::seal(
-                                &sealer.key,
-                                &sealer.kid,
+                            let envelope = taskies_crypto::seal(
+                                &sealer.keys,
+                                random,
                                 &put.kind,
                                 &put.id,
                                 data,
-                                None,
-                                random,
                             )
                             .map_err(|error| BridgeError::Internal(error.to_string()))?;
                             serde_json::to_value(envelope)
@@ -221,17 +230,16 @@ impl Cache {
         let seq = item["seq"].as_i64().unwrap_or(0);
         let key = (kind.to_owned(), id.to_owned());
         let data = &item["data"];
-        if data.is_null() || kind == KEYRING {
+        if data.is_null() {
             self.records.remove(&key);
             return;
         }
-        let envelope = Envelope::parse(kind, data);
-        let opened = match (&self.sealer, envelope) {
-            (None, Err(_)) => Ok(data.clone()),
-            (None, Ok(_)) => Err("an envelope without a key"),
-            (Some(_), Err(_)) => Err("not an envelope"),
-            (Some(sealer), Ok(envelope)) => envelope
-                .open(&sealer.key, &sealer.kid, kind, id)
+        let opened = match (&self.sealer, taskies_crypto::claims(data)) {
+            (None, false) => Ok(data.clone()),
+            (None, true) => Err("an envelope without a key"),
+            (Some(_), false) => Err("not an envelope"),
+            (Some(sealer), true) => taskies_crypto::parse(data)
+                .and_then(|envelope| sealer.open(kind, id, &envelope))
                 .map_err(|_| "does not open"),
         };
         match opened {
@@ -239,7 +247,7 @@ impl Cache {
                 self.records.insert(key, Entry { seq, data });
             }
             Err(why) => {
-                // A plaintext leftover, a record of an older key, a damaged record, or an
+                // A plaintext leftover, a record of an unknown key, a damaged record, or an
                 // envelope in a plain account: the tools never see it, so they never write
                 // plaintext next to it.
                 tracing::warn!(kind, why, "mcp.records.skipped");
@@ -263,27 +271,27 @@ pub fn brief(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use rsauth::vault::{DataKey, Kid};
+
     use super::*;
 
-    const KID: &str = "BwcHBwcHBwcHBwcHBwcHBw";
+    fn keys(byte: u8) -> Keys {
+        Keys::new(DataKey::new([byte; 32]), Kid::new([byte; 16]))
+    }
 
     fn cache() -> Cache {
-        Cache::sealed(DataKey::new([9; 32]), KID.to_owned())
+        Cache::sealed(keys(9), vec![keys(8)])
+    }
+
+    fn sealed_with(byte: u8, kind: &str, id: &str, data: &Value) -> Value {
+        let mut random = |bytes: &mut [u8]| bytes.fill(1);
+        let envelope =
+            taskies_crypto::seal(&keys(byte), &mut random, kind, id, data).expect("seal");
+        serde_json::to_value(envelope).expect("json")
     }
 
     fn sealed(kind: &str, id: &str, data: &Value) -> Value {
-        let mut random = |bytes: &mut [u8]| bytes.fill(1);
-        let envelope = Envelope::seal(
-            &DataKey::new([9; 32]),
-            KID,
-            kind,
-            id,
-            data,
-            None,
-            &mut random,
-        )
-        .expect("seal");
-        serde_json::to_value(envelope).expect("json")
+        sealed_with(9, kind, id, data)
     }
 
     #[test]
@@ -298,17 +306,20 @@ mod tests {
                     { "kind": "labels", "id": "l1", "data": sealed("labels", "l1", &label), "seq": 3 },
                     { "kind": "labels", "id": "l2", "data": { "id": "l2", "name": "Plain" }, "seq": 4 },
                     { "kind": "labels", "id": "l3", "data": sealed("labels", "l1", &label), "seq": 5 },
-                    { "kind": "keyring", "id": "keyring", "data": { "id": "keyring", "v": 1 }, "seq": 6 },
+                    { "kind": "labels", "id": "l4", "data": sealed_with(8, "labels", "l4", &label), "seq": 6 },
+                    { "kind": "labels", "id": "l5", "data": sealed_with(7, "labels", "l5", &label), "seq": 7 },
                 ],
             }))
             .expect("pull");
         assert!(more);
         assert_eq!(cache.cursor, 9);
         let records = cache.records();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].data, Some(label));
-        // The plaintext record and the one moved from another id.
-        assert_eq!(cache.take_skipped(), 2);
+        // The current key's record, and one under the key it replaced.
+        let ids: Vec<_> = records.iter().map(|record| record.id.as_str()).collect();
+        assert_eq!(ids, vec!["l1", "l4"]);
+        assert_eq!(records[1].data, Some(label));
+        // The plaintext record, the one moved from another id, and the one of an unknown key.
+        assert_eq!(cache.take_skipped(), 3);
     }
 
     #[test]
@@ -340,12 +351,10 @@ mod tests {
         assert_eq!(changes[0]["base"], 3);
         assert_eq!(changes[1]["base"], Value::Null);
         assert_eq!(changes[1]["data"], Value::Null);
-        let envelope = Envelope::parse("labels", &changes[0]["data"]).expect("envelope");
+        let envelope = taskies_crypto::parse(&changes[0]["data"]).expect("envelope");
         assert!(!changes[0]["data"].to_string().contains("House"));
         assert_eq!(
-            envelope
-                .open(&DataKey::new([9; 32]), KID, "labels", "l1")
-                .expect("open"),
+            taskies_crypto::open(&keys(9), "labels", "l1", &envelope).expect("open"),
             renamed
         );
 
@@ -389,12 +398,10 @@ mod tests {
     fn a_plain_account_keeps_records_as_pulled_and_skips_envelopes() {
         let mut cache = Cache::plain();
         let label = json!({ "id": "l1", "name": "Home" });
-        let keyring = json!({ "id": "keyring", "v": 1 });
         cache
             .pull(&json!({ "cursor": 4, "pull": [
                 { "kind": "labels", "id": "l1", "data": label, "seq": 2 },
                 { "kind": "labels", "id": "l2", "data": sealed("labels", "l2", &label), "seq": 3 },
-                { "kind": "keyring", "id": "keyring", "data": keyring, "seq": 4 },
             ] }))
             .expect("pull");
         assert_eq!(cache.kid(), None);
@@ -417,18 +424,16 @@ mod tests {
     }
 
     #[test]
-    fn tools_never_write_attachments_or_keyrings() {
+    fn tools_never_write_attachments() {
         let mut random = |bytes: &mut [u8]| bytes.fill(2);
         for cache in [cache(), Cache::plain()] {
-            for kind in ["attachments", "keyring"] {
-                let put = Put {
-                    kind: kind.into(),
-                    id: "x".into(),
-                    data: Some(json!({ "id": "x" })),
-                    updated_at: 1,
-                };
-                assert!(cache.changes(&[put], &mut random).is_err());
-            }
+            let put = Put {
+                kind: "attachments".into(),
+                id: "x".into(),
+                data: Some(json!({ "id": "x" })),
+                updated_at: 1,
+            };
+            assert!(cache.changes(&[put], &mut random).is_err());
         }
     }
 }

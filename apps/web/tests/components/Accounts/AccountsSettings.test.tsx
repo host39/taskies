@@ -1,7 +1,7 @@
 // The accounts section and the sidebar's account groups render with a sync engine.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
-import { createProject } from "@taskies/wasm";
+import { type Account, createProject } from "@taskies/wasm";
 import { createVault } from "@taskies/wasm/crypto";
 import { FakeKey, fakeApp, fakeBrowser } from "@test/authenticator";
 import { loadTestCrypto, loadTestDomain } from "@test/domain";
@@ -80,6 +80,33 @@ function render(path: string, withSync = true, engine = sync, space = workspace)
         </SyncContext.Provider>
       </WorkspaceContext.Provider>
     </MemoryRouter>
+  );
+}
+
+/** An account of this browser whose key the person chose to keep (`e2ee:` plus the account id). */
+async function keepKey(space: Workspace, id: string) {
+  const account: Account = {
+    id,
+    kind: "taskies",
+    name: "Vault server",
+    url: "https://tasks.example.com",
+    username: "",
+    order: 0,
+    state: { cursor: 1, vault: "k1", vaultEpoch: 2 },
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  await space.applyRemote(
+    {},
+    {
+      accounts: { put: [account] },
+      secrets: {
+        put: [
+          { id, secret: "token" },
+          { id: `e2ee:${id}`, secret: JSON.stringify({ kid: "k1", key: "secret" }) },
+        ],
+      },
+    }
   );
 }
 
@@ -284,9 +311,7 @@ describe("accounts", () => {
   test("an unlocked account lists its key vault's slots", async () => {
     const store = new MemoryStore();
     const space = await Workspace.open(store);
-    // The data key this device cached after unlocking (`e2ee:` plus the account id).
-    const key = JSON.stringify({ kid: "k1", key: "secret" });
-    await space.applyRemote({}, { secrets: { put: [{ id: "e2ee:acc-1", secret: key }] } });
+    await keepKey(space, "acc-1");
     const passphrase = {
       id: "s1",
       kind: "passphrase" as const,
@@ -314,31 +339,28 @@ describe("accounts", () => {
       },
       { id: () => "acc-1" }
     );
-    await engine.addAccount(
-      { kind: "taskies", name: "Vault server", url: "https://tasks.example.com", order: 0 },
-      "token"
-    );
+    await engine.run("acc-1");
     let html = detail(engine, space);
     expect(html).toContain("Change Passphrase");
     expect(html).toContain("Spare");
     expect(html).toContain("Last used");
     expect(html).toContain("Make a New Recovery Key");
-    expect(html).toContain('aria-label="Remove Spare"');
-    expect(html).not.toContain("Only one way to unlock");
+    // The last recovery key stays.
+    expect(html).not.toContain('aria-label="Remove Spare"');
+    expect(html).toContain('aria-label="Remove Passphrase"');
 
-    slots = [passphrase];
+    slots = [recovery, { ...recovery, id: "s3", label: "Safe" }];
     await engine.run("acc-1");
     html = detail(engine, space);
-    expect(html).toContain("Only one way to unlock");
-    expect(html).not.toContain("Spare");
-    expect(html).not.toContain('aria-label="Remove Passphrase"');
+    expect(html).toContain('aria-label="Remove Spare"');
+    expect(html).toContain('aria-label="Remove Safe"');
+    expect(html).not.toContain("Change Passphrase");
   });
 
   test("security keys are listed, added, and offered at unlock where the browser can", async () => {
     const store = new MemoryStore();
     const space = await Workspace.open(store);
-    const key = JSON.stringify({ kid: "k1", key: "secret" });
-    await space.applyRemote({}, { secrets: { put: [{ id: "e2ee:acc-2", secret: key }] } });
+    await keepKey(space, "acc-2");
     const passphrase = {
       id: "s1",
       kind: "passphrase" as const,
@@ -347,6 +369,7 @@ describe("accounts", () => {
       wrap: "w",
       lastUsedAt: null,
     };
+    const recovery = { ...passphrase, id: "s2", kind: "recovery_key" as const, label: "Spare" };
     const blue = {
       ...passphrase,
       id: "s3",
@@ -373,17 +396,15 @@ describe("accounts", () => {
               epoch: 2,
               verifier: "v",
               seal: "s",
-              slots: [passphrase, blue],
+              slots: [passphrase, blue, recovery],
             },
           }),
         },
       },
       { id: () => "acc-2" }
     );
-    const account = await engine.addAccount(
-      { kind: "taskies", name: "Key server", url: "https://tasks.example.com", order: 0 },
-      "token"
-    );
+    await engine.run("acc-2");
+    const account = engine.account("acc-2") as Account;
     const unlock = () =>
       renderToString(
         <SyncContext.Provider value={engine}>
@@ -397,7 +418,7 @@ describe("accounts", () => {
     expect(html).toContain("Blue key");
     expect(html).toMatch(/Security key( for tasks\.example\.com)? · Never used/);
     expect(html).toContain('aria-label="Remove Blue key"');
-    // Any slot can go while another remains, the passphrase too.
+    // Any slot can go while a recovery key remains, the passphrase too.
     expect(html).toContain('aria-label="Remove Passphrase"');
     expect(html).not.toContain(">Add Security Key<");
     expect(unlock()).not.toContain("Use Security Key");

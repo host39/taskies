@@ -13,8 +13,9 @@ import { useUi } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isWindows } from "@web/native";
 import { latest, passwordKey, setupStatus } from "@web/sync/auth";
-import { type Prepared, STALE_PASSWORD } from "@web/sync/engine";
+import { type Prepared, type PreparedKey, STALE_PASSWORD } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
+import type { Progress } from "@web/sync/types";
 import { keyPath, keySupport, knownSupport, rpId } from "@web/sync/webauthn";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import {
@@ -25,7 +26,9 @@ import {
   LuLockOpen,
   LuLogIn,
   LuPlus,
+  LuRefreshCw,
   LuShieldCheck,
+  LuSmartphone,
   LuTrash2,
   LuTriangleAlert,
 } from "react-icons/lu";
@@ -33,7 +36,7 @@ import {
 /** Matches `kdf::MIN_PASSPHRASE` in `taskies-crypto`, which refuses shorter ones itself. */
 const MIN_LENGTH = 12;
 
-type Mode = "enable" | "disable" | "passphrase" | "unlock";
+type Mode = "enable" | "disable" | "passphrase" | "unlock" | "replace";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -47,7 +50,6 @@ const KIND: Record<VaultSlotKind, string> = {
   password: "Sign-in password",
 };
 
-/** Whether this device can add and use security keys; false until the check is done. */
 /** Whether the server offers password sign-in, which the password unlock needs (as `Password`). */
 function useOffered(url: string): boolean {
   const [offered, setOffered] = useState(false);
@@ -64,6 +66,7 @@ function useOffered(url: string): boolean {
   return offered;
 }
 
+/** Whether this device can add and use security keys; false until the check is done. */
 function useKeySupport(): boolean {
   const [supported, setSupported] = useState(knownSupport);
   useEffect(() => {
@@ -79,7 +82,6 @@ function useKeySupport(): boolean {
   return supported;
 }
 
-/** The icon of a slot's kind. */
 /**
  * A busy button's label with a spinner: stretching a passphrase takes a second or more (2 to 3 on
  * a phone), and runs in a worker, so the page keeps drawing it.
@@ -93,6 +95,7 @@ function Working({ label }: { label: string }) {
   );
 }
 
+/** The icon of a slot's kind. */
 function SlotIcon({ kind }: { kind: VaultSlotKind }) {
   if (kind === "passphrase") return <LuKeyRound aria-hidden size={24} />;
   if (kind === "security_key") return <LuFingerprint aria-hidden size={24} />;
@@ -114,13 +117,9 @@ function hasPassphrase(header: VaultHeader | undefined): boolean {
   return !header || header.slots.some((slot) => slot.kind === "passphrase");
 }
 
-/**
- * Whether removing `slot` leaves a way to unlock: never none, and never the password slot alone,
- * which a password reset would strand (rsauth ADR-016).
- */
+/** Whether a recovery key stays without `slot`: an encrypted account always has one. */
 function removable(header: VaultHeader, slot: VaultSlot): boolean {
-  const rest = header.slots.filter((other) => other.id !== slot.id);
-  return rest.some((other) => other.kind !== "password");
+  return header.slots.some((other) => other.id !== slot.id && other.kind === "recovery_key");
 }
 
 /** When a slot last unlocked, as a summary. */
@@ -144,24 +143,34 @@ export function Encryption({ account }: { account: Account }) {
   const { run } = useUi();
   const [mode, setMode] = useState<Mode | null>(null);
   if (!sync) return null;
-  const { enabled, unlocked } = sync.encryption(account.id);
+  const { enabled, unlocked, kept, optional, leaving, pending } = sync.encryption(account.id);
   const locked = enabled && (!unlocked || status[account.id]?.status === "locked");
   // Encryption waits until plaintext sync accounts are removed.
   const plain = accounts.find(
     (other) => other.kind === "caldav" || other.kind === "webdav" || other.kind === "davx"
   );
   const header = sync.vault(account.id);
+  const state = status[account.id];
   const close = () => setMode(null);
 
   return (
     <PrefGroup title="End-to-End Encryption">
       <PrefSwitch
         icon={enabled ? <LuLock aria-hidden size={24} /> : <LuLockOpen aria-hidden size={24} />}
-        title={!enabled ? "Off" : locked ? "On, locked on this device" : "On"}
-        checked={enabled}
+        title={
+          !enabled ? "Off" : locked ? "On, locked on this device" : leaving ? "Turning off" : "On"
+        }
+        checked={enabled && !leaving}
         disabled={locked}
-        onChange={(checked) => setMode(checked ? "enable" : "disable")}
+        onChange={(checked) => {
+          if (leaving) void run(() => sync.keepEncryption(account.id));
+          else setMode(checked ? "enable" : "disable");
+        }}
       />
+      {state?.unproven && <Unproven account={account} />}
+      {enabled && !locked && (pending || leaving) && (
+        <Rewriting leaving={leaving} progress={state?.progress} />
+      )}
       <Stale account={account} enabled={enabled} />
       {locked && (
         <PrefButton
@@ -172,7 +181,23 @@ export function Encryption({ account }: { account: Account }) {
           onClick={() => setMode("unlock")}
         />
       )}
-      {enabled && !locked && (
+      {enabled && !locked && optional && (
+        <PrefSwitch
+          icon={<LuSmartphone aria-hidden size={24} />}
+          title="Stay Unlocked in This Browser"
+          summary="Keeps the key in this browser's storage. Without it, you unlock after every reload."
+          checked={kept}
+          onChange={(checked) => run(() => sync.rememberKey(account.id, checked))}
+        />
+      )}
+      {enabled && !locked && !optional && !kept && (
+        <PrefItem
+          icon={<LuTriangleAlert aria-hidden size={24} />}
+          title="Unlock at every start"
+          summary="This device has no secret store that is open, so the app does not keep the key."
+        />
+      )}
+      {enabled && !locked && !leaving && (
         <>
           <PrefButton
             icon={<LuKeyRound aria-hidden size={24} />}
@@ -180,6 +205,12 @@ export function Encryption({ account }: { account: Account }) {
             onClick={() => setMode("passphrase")}
           />
           {header && <Slots account={account} header={header} offered={offered} />}
+          <PrefButton
+            icon={<LuRefreshCw aria-hidden size={24} />}
+            title="Replace Encryption Key"
+            summary="After a device was lost or stolen, or someone may have seen a passphrase or recovery key."
+            onClick={() => setMode("replace")}
+          />
         </>
       )}
       {plain && (
@@ -210,8 +241,72 @@ export function Encryption({ account }: { account: Account }) {
         adding={!hasPassphrase(header)}
         onClose={close}
       />
+      <ReplaceDialog open={mode === "replace"} account={account} onClose={close} />
       <UnlockDialog open={mode === "unlock"} account={account} onClose={close} />
     </PrefGroup>
+  );
+}
+
+/** How far encrypting or decrypting the account's records and files is. */
+function Rewriting({ leaving, progress }: { leaving: boolean; progress?: Progress }) {
+  const id = useId();
+  const label = leaving ? "Decrypting your records and files" : "Encrypting your records and files";
+  return (
+    <PrefItem
+      icon={<LuLoaderCircle aria-hidden size={24} className={progress ? "animate-spin" : ""} />}
+      title={<span id={id}>{label}</span>}
+      summary={
+        progress ? (
+          <>
+            {progress.done} of {progress.total}
+            <progress
+              aria-labelledby={id}
+              className="mt-1 block w-full"
+              value={progress.done}
+              max={Math.max(progress.total, 1)}
+            />
+          </>
+        ) : leaving ? (
+          "Goes on with the next sync of this device. Switch encryption on to stop."
+        ) : (
+          "Goes on with the next sync, here or on another unlocked device."
+        )
+      }
+    />
+  );
+}
+
+/** The key ended by what the server says, without proof: only the person can tell. */
+function Unproven({ account }: { account: Account }) {
+  const sync = useSync();
+  const { run } = useUi();
+  const [open, setOpen] = useState(false);
+  if (!sync) return null;
+  const confirm = () => {
+    setOpen(false);
+    void run(() => sync.confirmEnded(account.id));
+  };
+  return (
+    <>
+      <PrefButton
+        tone="danger"
+        icon={<LuTriangleAlert aria-hidden size={24} />}
+        title="Encryption Changed Elsewhere?"
+        summary="The server says encryption was turned off or has a new key. This device cannot check it, so nothing syncs until you confirm."
+        onClick={() => setOpen(true)}
+      />
+      <ConfirmDialog
+        open={open}
+        title="Did you change encryption on another device?"
+        confirm="Yes, I did"
+        onConfirm={confirm}
+        onCancel={() => setOpen(false)}
+      >
+        If you turned encryption off, or off and on again, confirm it. If you did not, do not: the
+        server may be trying to get your data unencrypted. After you confirm, this device forgets
+        its key and follows the server.
+      </ConfirmDialog>
+    </>
   );
 }
 
@@ -376,8 +471,8 @@ function Saved({ checked, onChange }: { checked: boolean; onChange: (checked: bo
 
 /**
  * The key vault's slots (`docs/e2ee.md`, "Vault Client Rules"): each way to unlock with its kind
- * and last use, a new recovery key, a new security key, removing any of them (the passphrase
- * too, but never the last slot), and a warning while only one is left.
+ * and last use, a new recovery key, a new security key, and removing any of them but the last
+ * recovery key.
  */
 export function Slots({
   account,
@@ -397,8 +492,6 @@ export function Slots({
   const [password, setPassword] = useState(false);
   const stale = sync?.passwordStale(account.id) ?? false;
   const hasPassword = passwordSlot(header) !== undefined;
-  // The password slot never counts: a reset strands it, so it may not be the only one left.
-  const last = header.slots.filter((slot) => slot.kind !== "password").length <= 1;
   const remove = async () => {
     const slot = removing;
     setRemoving(null);
@@ -433,18 +526,6 @@ export function Slots({
           />
         );
       })}
-      {last && (
-        <PrefItem
-          tone="danger"
-          icon={<LuTriangleAlert aria-hidden size={24} />}
-          title="Only one way to unlock"
-          summary={
-            hasPassword
-              ? "Besides your password, which a password reset makes stop working. Lose this one too and nobody can decrypt your data. Make a recovery key."
-              : "Lose it and nobody can decrypt your data. Make a recovery key."
-          }
-        />
-      )}
       {offered && (!hasPassword || stale) && (
         <PrefButton
           icon={<LuLogIn aria-hidden size={24} />}
@@ -875,11 +956,133 @@ function EnableDialog({
               Cancel
             </button>
             <button type="submit" className="primary-button" disabled={!saved || busy}>
-              {busy ? "Encrypting..." : "Turn on encryption"}
+              {busy ? <Working label="Encrypting..." /> : "Turn on encryption"}
             </button>
           </div>
         </form>
       )}
+    </Frame>
+  );
+}
+
+/**
+ * Replaces the account's key: a new passphrase, the new recovery key to save, then the change and
+ * the encryption of everything again, which goes on in the settings page if this is closed.
+ */
+function ReplaceDialog({
+  open,
+  account,
+  onClose,
+}: {
+  open: boolean;
+  account: Account;
+  onClose: () => void;
+}) {
+  const sync = useSync();
+  const [value, setValue] = useState("");
+  const [again, setAgain] = useState("");
+  const [made, setMade] = useState<PreparedKey | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const reset = () => {
+    setValue("");
+    setAgain("");
+    setMade(null);
+    setSaved(false);
+    setProblem(null);
+    onClose();
+  };
+
+  const attempt = async (step: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await step();
+      setProblem(null);
+    } catch (error) {
+      setProblem(message(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!sync) return;
+    if (made) {
+      if (!saved) return;
+      return attempt(async () => {
+        await sync.replaceKey(account.id, made);
+        reset();
+      });
+    }
+    const wrong = check(value, again);
+    if (wrong) return setProblem(wrong);
+    return attempt(async () => setMade(await sync.prepareKey(account.id, value)));
+  };
+
+  return (
+    <Frame
+      open={open}
+      label={`Replace the encryption key of ${account.name}`}
+      onClose={busy ? () => undefined : reset}
+    >
+      <form onSubmit={submit} className="space-y-3">
+        {!made ? (
+          <>
+            <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
+              <li>
+                Every record and file is encrypted again with a new key. You can close the app: it
+                goes on later, here or on another device.
+              </li>
+              <li>Your other devices lock until you enter the new passphrase there.</li>
+              <li>
+                The old passphrase, recovery keys, security keys and password unlock stop working.
+                Add security keys and your password again after.
+              </li>
+              <li>Someone who already had the old key can still read copies made before.</li>
+            </ul>
+            <NewPassphrase
+              label="New Passphrase"
+              value={value}
+              again={again}
+              onChange={(one, two) => {
+                setValue(one);
+                setAgain(two);
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <p className="text-sm">
+              This is your new recovery key. It is shown only now: print it, or keep it in a
+              password manager.
+            </p>
+            <RecoveryKey account={account} recovery={made.recovery} />
+            <Saved checked={saved} onChange={setSaved} />
+          </>
+        )}
+        <Problem text={problem} />
+        <div className="sheet-actions pt-1">
+          <button type="button" className="secondary-button" onClick={reset} disabled={busy}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="primary-button"
+            disabled={busy || (made !== null && !saved)}
+          >
+            {busy ? (
+              <Working label={made ? "Encrypting..." : "Making keys..."} />
+            ) : made ? (
+              "Replace key"
+            ) : (
+              "Continue"
+            )}
+          </button>
+        </div>
+      </form>
     </Frame>
   );
 }
@@ -942,7 +1145,7 @@ function DisableDialog({
             Cancel
           </button>
           <button type="submit" className="danger-button" disabled={!matches || busy}>
-            {busy ? "Decrypting..." : "Turn off encryption"}
+            {busy ? <Working label="Decrypting..." /> : "Turn off encryption"}
           </button>
         </div>
       </form>

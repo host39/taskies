@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use taskies_domain::model::{Due, LinkApp, Recurrence, Task};
 use uuid::Uuid;
 
-use crate::{DomainError, DomainResult, ENCRYPTION_ON, Kind, Record, SyncService, Write};
+use crate::{DomainError, DomainResult, Kind, Record, SyncService, Write};
 
 const RECEIPT: &str = "occurrenceReceipt";
 
@@ -53,7 +53,8 @@ pub struct OccurrenceResult {
 
 impl SyncService {
     pub async fn occurrence(&self, user: Uuid, task: &str) -> DomainResult<OccurrenceResult> {
-        self.require_plain_occurrence(user).await?;
+        self.require_plaintext(user, "OCCURRENCE_UNAVAILABLE")
+            .await?;
         let record = self.occurrence_record(user, task).await?;
         let (_, receipt) = paired_task(&record)?;
         Ok(result(record.seq, receipt))
@@ -65,7 +66,8 @@ impl SyncService {
         task: &str,
         edit: OccurrenceEdit,
     ) -> DomainResult<OccurrenceResult> {
-        self.require_plain_occurrence(user).await?;
+        self.require_plaintext(user, "OCCURRENCE_UNAVAILABLE")
+            .await?;
         let mut transaction = self.records.begin(user).await?;
         let record = transaction
             .lock(&[(Kind::Tasks, task.to_owned())])
@@ -127,16 +129,6 @@ impl SyncService {
         Ok(result(seq, Some(next)))
     }
 
-    async fn require_plain_occurrence(&self, user: Uuid) -> DomainResult<()> {
-        if self.vault(user).await?.is_some() {
-            return Err(DomainError::business_rule(
-                ENCRYPTION_ON,
-                "OCCURRENCE_UNAVAILABLE",
-            ));
-        }
-        Ok(())
-    }
-
     async fn occurrence_record(&self, user: Uuid, task: &str) -> DomainResult<Record> {
         self.records
             .find(user, Kind::Tasks, task)
@@ -157,8 +149,7 @@ fn paired_task(record: &Record) -> DomainResult<(Task, Option<Receipt>)> {
         return Err(DomainError::not_found("Task", &record.id));
     };
     if crate::domains::sync::encrypted(data) {
-        return Err(DomainError::business_rule(
-            ENCRYPTION_ON,
+        return Err(super::sync_service::encrypted_account(
             "OCCURRENCE_UNAVAILABLE",
         ));
     }

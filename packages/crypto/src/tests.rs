@@ -1,334 +1,111 @@
-use serde_json::{Value, json};
+use rsauth::vault::{FILE_HEADER_BYTES, Header, Keys, RecoveryKey, SEALED_CHUNK_BYTES, Slot};
+use serde_json::json;
 
-use crate::blob;
-use crate::encoding::encode;
-use crate::envelope::{Envelope, PADDING};
-use crate::error::CryptoError;
-use crate::key::DataKey;
-use crate::keyring::Keyring;
+use super::*;
 
-/// A fixed stream of bytes: distinct per call, the same every run.
+/// Deterministic bytes, so failures repeat.
 fn source() -> impl FnMut(&mut [u8]) {
-    let mut counter: u8 = 0;
+    let mut counter = 0u8;
     move |bytes: &mut [u8]| {
-        for byte in bytes.iter_mut() {
-            counter = counter.wrapping_add(37);
+        for byte in bytes {
+            counter = counter.wrapping_add(7);
             *byte = counter;
         }
     }
 }
 
-fn hex(value: &str) -> Vec<u8> {
-    (0..value.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(&value[index..index + 2], 16).expect("hex"))
-        .collect()
-}
-
-/// A data key and the "off" keyring of its key id.
-struct Created {
-    key: DataKey,
-    keyring: Keyring,
-}
-
-fn created() -> Created {
-    let mut source = source();
-    let key = DataKey::generate(&mut source);
-    let keyring = Keyring::off(&key, &encode(&[9; 16]), 1000, &mut source).expect("off");
-    Created { key, keyring }
-}
-
-fn task() -> Value {
-    json!({ "id": "t1", "projectId": "inbox", "title": "Pay rent", "createdAt": 1, "updatedAt": 2 })
-}
-
-// Known answers from the crates' specifications.
-
 #[test]
-fn xchacha20poly1305_matches_the_draft_vector() {
-    // draft-irtf-cfrg-xchacha-03, appendix A.3.1.
-    let key: [u8; 32] = hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
-        .try_into()
-        .expect("key");
-    let nonce: [u8; 24] = hex("404142434445464748494a4b4c4d4e4f5051525354555657")
-        .try_into()
-        .expect("nonce");
-    let aad = hex("50515253c0c1c2c3c4c5c6c7");
-    let message = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
-    let expected = hex(concat!(
-        "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb",
-        "731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b452",
-        "2f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff9",
-        "21f9664c97637da9768812f615c68b13b52e",
-        "c0875924c1c7987947deafd8780acf49"
-    ));
-    let mut fixed = |bytes: &mut [u8]| bytes.copy_from_slice(&nonce);
-    let (_, sealed) = DataKey::new(key).seal(&mut fixed, message, &aad);
-    assert_eq!(sealed, expected);
-    let opened = DataKey::new(key)
-        .open(&nonce, &expected, &aad)
-        .expect("opened");
-    assert_eq!(opened, message);
-}
-
-// Keyring
-
-#[test]
-fn an_off_keyring_verifies_with_its_key() {
-    let created = created();
-    created.keyring.check().expect("shape");
-    created.keyring.verify(&created.key).expect("sealed");
+fn a_record_opens_only_as_itself_and_with_its_key() {
+    let mut random = source();
+    let keys = Keys::generate(&mut random);
+    let task = json!({ "id": "t1", "title": "Pay rent" });
+    let envelope = seal(&keys, &mut random, "tasks", "t1", &task).expect("sealed");
+    let data = serde_json::to_value(&envelope).expect("json");
+    assert!(claims(&data) && !claims(&task));
+    assert_eq!(parse(&data).expect("envelope"), envelope);
+    assert_eq!(open(&keys, "tasks", "t1", &envelope), Ok(task));
+    for (kind, id) in [("tasks", "t2"), ("labels", "t1")] {
+        assert_eq!(open(&keys, kind, id, &envelope), Err(VaultError::Damaged));
+    }
+    let other = Keys::generate(&mut random);
     assert_eq!(
-        created.keyring.verify(&DataKey::new([7; 32])),
-        Err(CryptoError::Forged)
+        open(&other, "tasks", "t1", &envelope),
+        Err(VaultError::OtherKey)
     );
 }
 
 #[test]
-fn the_keyring_round_trips_as_json() {
-    let created = created();
-    let json = serde_json::to_value(&created.keyring).expect("json");
-    assert_eq!(json["updatedAt"], 1000);
-    assert_eq!(json["kid"], encode(&[9; 16]));
-    let back: Keyring = serde_json::from_value(json).expect("parsed");
-    assert_eq!(back, created.keyring);
-}
-
-#[test]
-fn the_seal_catches_any_change() {
-    let created = created();
-    let mut later = created.keyring.clone();
-    later.updated_at += 1;
-    assert_eq!(later.verify(&created.key), Err(CryptoError::Forged));
-    let mut other = created.keyring.clone();
-    other.kid = encode(&[8; 16]);
-    assert_eq!(other.verify(&created.key), Err(CryptoError::Forged));
-}
-
-#[test]
-fn check_refuses_malformed_keyrings() {
-    let created = created();
-    let broken = |change: fn(&mut Keyring)| {
-        let mut keyring = created.keyring.clone();
-        change(&mut keyring);
-        keyring.check().is_err()
+fn an_envelope_holds_nothing_else() {
+    let mut random = source();
+    let keys = Keys::generate(&mut random);
+    let envelope = seal(&keys, &mut random, "tasks", "t1", &json!({})).expect("sealed");
+    let data = serde_json::to_value(&envelope).expect("json");
+    let broken = |field: &str, value: serde_json::Value| {
+        let mut data = data.clone();
+        data[field] = value;
+        parse(&data).is_err()
     };
-    assert!(broken(|k| k.id = "other".to_owned()));
-    assert!(broken(|k| k.v = 2));
-    assert!(broken(|k| k.kid = "short".to_owned()));
-    assert!(broken(|k| k.seal.tag = "AAAA".to_owned()));
-    assert!(Keyring::off(&created.key, "short", 1, &mut source()).is_err());
-    let mut json = serde_json::to_value(&created.keyring).expect("json");
-    json["enabled"] = json!(false);
-    assert!(serde_json::from_value::<Keyring>(json).is_err());
-}
-
-// Records
-
-#[test]
-fn records_round_trip() {
-    let created = created();
-    let kid = &created.keyring.kid;
-    let envelope = Envelope::seal(
-        &created.key,
-        kid,
-        "tasks",
-        "t1",
-        &task(),
-        None,
-        &mut source(),
-    )
-    .expect("sealed");
-    let json = serde_json::to_value(&envelope).expect("json");
-    assert_eq!(json["e2ee"], 1);
-    assert!(json.get("size").is_none());
-    let parsed = Envelope::parse("tasks", &json).expect("parsed");
-    assert_eq!(
-        parsed
-            .open(&created.key, kid, "tasks", "t1")
-            .expect("opened"),
-        task()
-    );
+    assert!(broken("title", json!("Pay rent")));
+    assert!(broken("kid", json!("short")));
+    assert!(broken("sealed", json!("not base64url!")));
+    assert!(broken("sealed", json!("AAAA")));
 }
 
 #[test]
-fn ciphertexts_are_padded_and_do_not_contain_the_plaintext() {
-    let created = created();
-    let envelope = Envelope::seal(
-        &created.key,
-        &created.keyring.kid,
-        "tasks",
-        "t1",
-        &task(),
-        None,
-        &mut source(),
-    )
-    .expect("sealed");
-    let ct = crate::encoding::decode(&envelope.ct, "ct").expect("ct");
-    assert_eq!((ct.len() - 16) % PADDING, 0);
-    assert!(!String::from_utf8_lossy(&ct).contains("Pay rent"));
+fn a_file_is_bound_to_its_attachment() {
+    let mut random = source();
+    let keys = Keys::generate(&mut random);
+    let mut sealer = seal_file(&keys, &mut random, "a1");
+    let mut sealed = sealer.header().to_vec();
+    sealed.extend(sealer.seal(b"hello", true).expect("sealed"));
+    let size = sealed.len() as u64;
+    assert_eq!(size, sealed_size(5));
+    assert!(is_sealed_file(&sealed, sealed.len() as u64));
+    assert!(!is_sealed_file(b"hello", 500) && !is_sealed_file(b"RSF1", 4));
+
+    let (header, body) = sealed.split_at(FILE_HEADER_BYTES);
+    assert!(body.len() < SEALED_CHUNK_BYTES);
+    let opener = open_file(&keys, "a1", header, size).expect("opens");
+    assert_eq!(opener.open(0, body).expect("chunk").as_slice(), b"hello");
+    let other = open_file(&keys, "a2", header, size).expect("header");
+    assert!(other.open(0, body).is_err());
 }
 
 #[test]
-fn a_ciphertext_cannot_move_to_another_record() {
-    let created = created();
-    let kid = &created.keyring.kid;
-    let envelope = Envelope::seal(
-        &created.key,
-        kid,
-        "tasks",
-        "t1",
-        &task(),
-        None,
-        &mut source(),
-    )
-    .expect("sealed");
-    assert_eq!(
-        envelope.open(&created.key, kid, "tasks", "t2"),
-        Err(CryptoError::Damaged)
-    );
-    assert_eq!(
-        envelope.open(&created.key, kid, "labels", "t1"),
-        Err(CryptoError::Damaged)
-    );
-}
-
-#[test]
-fn records_need_the_right_key() {
-    let created = created();
-    let kid = &created.keyring.kid;
-    let envelope = Envelope::seal(
-        &created.key,
-        kid,
-        "tasks",
-        "t1",
-        &task(),
-        None,
-        &mut source(),
-    )
-    .expect("sealed");
-    assert_eq!(
-        envelope.open(&DataKey::new([5; 32]), kid, "tasks", "t1"),
-        Err(CryptoError::Damaged)
-    );
-    let other_kid = crate::encoding::encode(&[1; 16]);
-    assert_eq!(
-        envelope.open(&created.key, &other_kid, "tasks", "t1"),
-        Err(CryptoError::OtherKey)
-    );
-    let mut swapped = envelope.clone();
-    swapped.kid = other_kid.clone();
-    assert_eq!(
-        swapped.open(&created.key, &other_kid, "tasks", "t1"),
-        Err(CryptoError::Damaged)
-    );
-}
-
-#[test]
-fn tampered_records_fail() {
-    let created = created();
-    let kid = &created.keyring.kid;
-    let envelope = Envelope::seal(
-        &created.key,
-        kid,
-        "tasks",
-        "t1",
-        &task(),
-        None,
-        &mut source(),
-    )
-    .expect("sealed");
-    let mut ct = crate::encoding::decode(&envelope.ct, "ct").expect("ct");
-    ct[0] ^= 1;
-    let tampered = Envelope {
-        ct: crate::encoding::encode(&ct),
-        ..envelope.clone()
+fn a_new_key_leads_to_every_key_it_replaced() {
+    let mut random = source();
+    let mut slots = |keys: &Keys| -> Vec<Slot> {
+        let recovery = RecoveryKey::generate(&mut random);
+        let id = rsauth::vault::new_id(&mut random);
+        vec![
+            keys.recovery(&mut random, &id, "Recovery key", &recovery)
+                .expect("slot"),
+        ]
     };
-    assert_eq!(
-        tampered.open(&created.key, kid, "tasks", "t1"),
-        Err(CryptoError::Damaged)
-    );
-    let mut nonce = crate::encoding::decode(&envelope.nonce, "nonce").expect("nonce");
-    nonce[0] ^= 1;
-    let renonced = Envelope {
-        nonce: crate::encoding::encode(&nonce),
-        ..envelope
-    };
-    assert_eq!(
-        renonced.open(&created.key, kid, "tasks", "t1"),
-        Err(CryptoError::Damaged)
-    );
-}
+    let mut random = source();
+    let keys: Vec<Keys> = (0..3).map(|_| Keys::generate(&mut random)).collect();
+    let mut header: Header = keys[0].create(slots(&keys[0]), 1).expect("vault").header();
+    let mut retired = Vec::new();
+    for pair in keys.windows(2) {
+        let [old, new] = pair else { unreachable!() };
+        let (rotation, next) = new
+            .rotate(&mut random, old, &header, slots(new), Some(header.epoch))
+            .expect("rotated");
+        retired.push(RetiredKey {
+            kid: header.kid,
+            epoch: header.epoch,
+            next_kid: Some(next.kid.clone()),
+            seal: rotation.retired_seal,
+            wrap: Some(rotation.retired_wrap),
+        });
+        header = next;
+    }
+    let found = older(&keys[2], &retired);
+    let kids: Vec<_> = found.iter().map(|keys| *keys.kid().bytes()).collect();
+    assert_eq!(kids, vec![*keys[1].kid().bytes(), *keys[0].kid().bytes()]);
 
-#[test]
-fn envelope_shapes_are_checked() {
-    let created = created();
-    let kid = &created.keyring.kid;
-    let sealed = |kind: &str, size: Option<u64>| {
-        serde_json::to_value(
-            Envelope::seal(&created.key, kid, kind, "a1", &task(), size, &mut source())
-                .expect("sealed"),
-        )
-        .expect("json")
-    };
-    assert!(Envelope::parse("attachments", &sealed("attachments", Some(60))).is_ok());
-    assert!(Envelope::parse("attachments", &sealed("attachments", None)).is_err());
-    assert!(Envelope::parse("tasks", &sealed("tasks", Some(60))).is_err());
-    let mut extra = sealed("tasks", None);
-    extra["title"] = json!("leak");
-    assert!(Envelope::parse("tasks", &extra).is_err());
-    let mut version = sealed("tasks", None);
-    version["e2ee"] = json!(2);
-    assert!(Envelope::parse("tasks", &version).is_err());
-    let mut nonce = sealed("tasks", None);
-    nonce["nonce"] = json!("AAAA");
-    assert!(Envelope::parse("tasks", &nonce).is_err());
-    let mut padded = sealed("tasks", None);
-    padded["ct"] = json!("not base64url!");
-    assert!(Envelope::parse("tasks", &padded).is_err());
-    assert!(Envelope::claims(&sealed("tasks", None)));
-    assert!(!Envelope::claims(&task()));
-}
-
-// Files
-
-#[test]
-fn files_round_trip_and_bind_their_id() {
-    let created = created();
-    let kid = &created.keyring.kid;
-    let bytes = b"%PDF-1.7 a file".to_vec();
-    let sealed = blob::seal(&created.key, kid, "a1", &bytes, &mut source());
-    assert_eq!(sealed.len() as u64, blob::sealed_size(bytes.len() as u64));
-    assert!(blob::is_sealed(&sealed));
-    assert_eq!(
-        blob::open(&created.key, kid, "a1", &sealed).expect("opened"),
-        bytes
-    );
-    assert_eq!(
-        blob::open(&created.key, kid, "a2", &sealed),
-        Err(CryptoError::Damaged)
-    );
-    let mut tampered = sealed.clone();
-    let last = tampered.len() - 1;
-    tampered[last] ^= 1;
-    assert_eq!(
-        blob::open(&created.key, kid, "a1", &tampered),
-        Err(CryptoError::Damaged)
-    );
-    assert_eq!(
-        blob::open(&created.key, kid, "a1", &bytes),
-        Err(CryptoError::Damaged)
-    );
-}
-
-#[test]
-fn keys_export_and_import() {
-    let key = DataKey::new([4; 32]);
-    let text = key.export();
-    assert_eq!(
-        DataKey::import(&text).expect("imported").bytes(),
-        key.bytes()
-    );
-    assert!(DataKey::import("short").is_err());
-    assert_eq!(format!("{key:?}"), "DataKey(..)");
+    // A record that a server put in, or one of another key, leads nowhere.
+    retired[1].seal = retired[0].seal.clone();
+    assert!(older(&keys[2], &retired).is_empty());
+    assert!(older(&keys[0], &retired).is_empty());
 }

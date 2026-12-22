@@ -200,7 +200,7 @@ export class IndexedDbStore implements Store {
     }
   }
 
-  async getBlob(id: string): Promise<ArrayBuffer | undefined> {
+  async getBlob(id: string): Promise<Blob | undefined> {
     return (await this.database.get("blobs", id))?.bytes;
   }
 

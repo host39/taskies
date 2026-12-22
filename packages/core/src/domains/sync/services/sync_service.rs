@@ -4,25 +4,16 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use taskies_crypto::{VaultStatus, admit};
 use uuid::Uuid;
 
 use crate::domains::sharing::Share;
 use crate::domains::sync::entities::{
-    Change, Kind, MAX_PUSH, PULL_LIMIT, Record, Verdict, Write, encrypted, judge, key_id,
+    Change, Kind, MAX_PUSH, PULL_LIMIT, Record, Verdict, Write, judge, key_id,
 };
 use crate::domains::sync::repositories::{RecordRepository, Status, Vaults};
 use crate::domains::sync::services::shared_lists::{Outcome, SharedLists, seen};
 use crate::shared::errors::{DomainError, DomainResult};
-
-/// Why plaintext is refused while end-to-end encryption is on.
-pub const ENCRYPTION_ON: &str =
-    "End-to-end encryption is on for this account: unlock encryption to sync this change.";
-/// Why an envelope is refused while end-to-end encryption is off.
-pub const ENCRYPTION_OFF: &str = "End-to-end encryption is off for this account.";
-/// Why an envelope is refused when its key id is not the vault's.
-pub const OTHER_KEY: &str = "This record is encrypted with another key than the account's key vault: unlock encryption again to sync this change.";
-/// Why a keyring deletion is refused: devices that hold the key need it to tell a genuine "off".
-pub const KEYRING_KEPT: &str = "The keyring cannot be deleted.";
 
 /// Why a pushed change was not stored.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,6 +51,9 @@ pub struct Rejected {
     pub reason: Reason,
     /// What was wrong, for [`Reason::Invalid`] and for a change the caller's role does not allow.
     pub message: Option<String>,
+    /// Set when the record's encryption does not match the account's key vault
+    /// ([`taskies_crypto::Refusal::code`]): the device reads the vault again and sends the change as it requires.
+    pub code: Option<&'static str>,
     /// The server's copy, for [`Reason::Conflict`].
     pub current: Option<Record>,
 }
@@ -96,11 +90,23 @@ impl SyncService {
         self
     }
 
-    /// The key id of the user's vault, `None` without one (or without a vault port).
-    pub async fn vault(&self, user: Uuid) -> DomainResult<Option<String>> {
+    /// The current key of the user's vault, `None` without one (or without a vault port).
+    pub async fn vault(&self, user: Uuid) -> DomainResult<Option<VaultStatus>> {
         match &self.vaults {
-            Some(vaults) => vaults.kid(user).await,
+            Some(vaults) => vaults.status(user).await,
             None => Ok(None),
+        }
+    }
+
+    /// Refuses with rule code `code` what needs readable records while the user has a vault.
+    pub(super) async fn require_plaintext(
+        &self,
+        user: Uuid,
+        code: &'static str,
+    ) -> DomainResult<()> {
+        match self.vault(user).await? {
+            Some(_) => Err(encrypted_account(code)),
+            None => Ok(()),
         }
     }
 
@@ -110,6 +116,28 @@ impl SyncService {
     /// more records wait, it stops at the last pulled one, and the accepted changes come back in
     /// a later pull (their seqs are higher than every waiting record).
     pub async fn sync(&self, user: Uuid, cursor: i64, push: Vec<Change>) -> DomainResult<Synced> {
+        self.exchange(user, cursor, push, false).await
+    }
+
+    /// [`SyncService::sync`] for a device that is turning encryption off: it takes only
+    /// plaintext, also while the vault still exists, so every record is readable again before
+    /// the vault goes (`docs/e2ee.md`, "Turning Off").
+    pub async fn sync_plaintext(
+        &self,
+        user: Uuid,
+        cursor: i64,
+        push: Vec<Change>,
+    ) -> DomainResult<Synced> {
+        self.exchange(user, cursor, push, true).await
+    }
+
+    async fn exchange(
+        &self,
+        user: Uuid,
+        cursor: i64,
+        push: Vec<Change>,
+        leaving: bool,
+    ) -> DomainResult<Synced> {
         if push.len() > MAX_PUSH {
             return Err(DomainError::business_rule(
                 format!("A sync can push at most {MAX_PUSH} changes."),
@@ -124,9 +152,9 @@ impl SyncService {
         }
 
         let (valid, mut rejected) = sort(push);
-        // Read before the transaction: the vault lives in rsauth's tables, and a vault created or
-        // removed during this request is seen by the next one (devices change it before or
-        // after the rewrite, never in the middle of a push).
+        // Read before the transaction: the vault lives in rsauth's tables, and one that changes
+        // during this request is seen by the next one. A record that slips in under the form of
+        // a moment ago is sent again by the first device that pulls it.
         let vault = self.vault(user).await?;
         let mut transaction = self.records.begin_shared(user).await?;
         let mut shares = transaction.shares().await?;
@@ -149,10 +177,6 @@ impl SyncService {
 
         let lists = SharedLists::load(transaction.as_mut(), &shares, &valid, &stored).await?;
 
-        // The vault decides whether content must be encrypted, and with which key: with one,
-        // only envelopes of its key id are accepted; without one, only plaintext. The keyring
-        // record (a sealed "off" for a key id) decides nothing here; it is never deleted, so
-        // devices that hold the key can always find it.
         let mut writes = Vec::new();
         let mut revived = Vec::new();
         let mut accepted = Vec::new();
@@ -160,28 +184,19 @@ impl SyncService {
         let mut known = Vec::new();
         for (kind, mut change) in valid {
             let current = stored.get(&(kind, change.id.clone()));
-            let refusal = if kind == Kind::Keyring {
-                change.data.is_none().then_some(KEYRING_KEPT)
-            } else {
-                change
-                    .data
-                    .as_ref()
-                    .filter(|_| kind.content())
-                    .and_then(|data| match (encrypted(data), &vault) {
-                        (false, Some(_)) => Some(ENCRYPTION_ON),
-                        (true, None) => Some(ENCRYPTION_OFF),
-                        (true, Some(kid)) if key_id(Some(data)) != Some(kid.as_str()) => {
-                            Some(OTHER_KEY)
-                        }
-                        _ => None,
-                    })
+            // The vault decides whether data must be encrypted, and with which key.
+            let required = vault.as_ref().filter(|_| !leaving);
+            let admitted = match &change.data {
+                Some(data) => admit(required, key_id(data)),
+                None => Ok(()),
             };
-            if let Some(message) = refusal {
+            if let Err(refusal) = admitted {
                 rejected.push(Rejected {
                     kind: change.kind,
                     id: change.id,
                     reason: Reason::Invalid,
-                    message: Some(message.to_owned()),
+                    message: Some(refusal.to_string()),
+                    code: Some(refusal.code()),
                     current: None,
                 });
                 continue;
@@ -228,6 +243,7 @@ impl SyncService {
                     id: change.id,
                     reason: Reason::Conflict,
                     message: None,
+                    code: None,
                     current: current.cloned(),
                 }),
             }
@@ -336,6 +352,14 @@ impl SyncService {
     }
 }
 
+/// An account whose records the server cannot read, refused with rule code `code`.
+pub(super) fn encrypted_account(code: &'static str) -> DomainError {
+    DomainError::business_rule(
+        "End-to-end encryption is on for this account, so the server cannot read its records.",
+        code,
+    )
+}
+
 /// Splits pushed changes into valid ones (with their kind) and rejected ones. A record pushed
 /// twice in one request keeps its first change; the later ones are rejected.
 fn sort(push: Vec<Change>) -> (Vec<(Kind, Change)>, Vec<Rejected>) {
@@ -357,6 +381,7 @@ fn sort(push: Vec<Change>) -> (Vec<(Kind, Change)>, Vec<Rejected>) {
                 id: change.id,
                 reason: Reason::Invalid,
                 message: Some(message),
+                code: None,
                 current: None,
             }),
         }
@@ -578,28 +603,21 @@ mod tests {
 
     mod e2ee {
         use super::*;
-        use taskies_crypto::encoding::encode;
+        use crate::testing::e2ee::{FixedVault, envelope, kid};
 
-        use crate::testing::e2ee::{FixedVault, envelope, keyring, kid};
-
-        fn keyring_change(updated_at: i64) -> Change {
-            change("keyring", "keyring", Some(keyring(updated_at)), updated_at)
-        }
+        const OTHER: &str = "AQEBAQEBAQEBAQEBAQEBAQ";
 
         fn sealed(id: &str) -> Change {
-            change(
-                "labels",
-                id,
-                Some(envelope("labels", id, &label(id, "Home"), None)),
-                5,
-            )
+            let data = envelope("labels", id, &label(id, "Home"));
+            change("labels", id, Some(data), 5)
         }
 
-        fn reasons(synced: &Synced) -> Vec<(&str, Option<&str>)> {
+        /// The refused ids with the codes the device acts on.
+        fn refused(synced: &Synced) -> Vec<(&str, Option<&str>)> {
             synced
                 .rejected
                 .iter()
-                .map(|rejected| (rejected.id.as_str(), rejected.message.as_deref()))
+                .map(|rejected| (rejected.id.as_str(), rejected.code))
                 .collect()
         }
 
@@ -626,7 +644,7 @@ mod tests {
                 .await
                 .expect("synced");
             assert_eq!(synced.accepted.len(), 1);
-            assert_eq!(reasons(&synced), vec![("l2", Some(ENCRYPTION_OFF))]);
+            assert_eq!(refused(&synced), vec![("l2", Some("ENCRYPTION_OFF"))]);
             assert_eq!(synced.rejected[0].reason, Reason::Invalid);
         }
 
@@ -646,85 +664,41 @@ mod tests {
                 )
                 .await
                 .expect("synced");
-            assert_eq!(reasons(&synced), vec![("l1", Some(ENCRYPTION_ON))]);
+            assert_eq!(refused(&synced), vec![("l1", Some("ENCRYPTION_REQUIRED"))]);
             let accepted: Vec<&str> = synced.accepted.iter().map(|a| a.id.as_str()).collect();
             assert_eq!(accepted, vec!["l2", "l3"]);
 
-            vault.set(Some(encode(&[1; 16])));
+            vault.set(Some(OTHER.to_owned()));
             let synced = service
                 .sync(user(), 0, vec![sealed("l4")])
                 .await
                 .expect("synced");
-            assert_eq!(reasons(&synced), vec![("l4", Some(OTHER_KEY))]);
+            assert_eq!(
+                refused(&synced),
+                vec![("l4", Some("ENCRYPTION_KEY_REPLACED"))]
+            );
         }
 
         #[tokio::test]
-        async fn the_keyring_decides_nothing() {
+        async fn a_device_that_turns_encryption_off_writes_plaintext_before_the_vault_goes() {
             let (service, vault) = vaulted();
             vault.set(Some(kid()));
-            // An "off" keyring is accepted, never encrypted, while the vault keeps encryption on.
+            let first = service
+                .sync(user(), 0, vec![sealed("l1")])
+                .await
+                .expect("synced");
+            let plain = Change {
+                base: Some(first.cursor),
+                ..change("labels", "l1", Some(label("l1", "Home")), 5)
+            };
             let synced = service
-                .sync(
-                    user(),
-                    0,
-                    vec![
-                        keyring_change(1),
-                        change("labels", "l1", Some(label("l1", "Home")), 1),
-                    ],
-                )
+                .sync_plaintext(user(), first.cursor, vec![plain, sealed("l2")])
                 .await
                 .expect("synced");
             assert_eq!(synced.accepted.len(), 1);
-            assert_eq!(reasons(&synced), vec![("l1", Some(ENCRYPTION_ON))]);
-            // Without the vault, encryption is off, whatever the keyring says.
-            vault.set(None);
-            let synced = service
-                .sync(
-                    user(),
-                    0,
-                    vec![
-                        change("labels", "l1", Some(label("l1", "Home")), 2),
-                        sealed("l2"),
-                    ],
-                )
-                .await
-                .expect("synced");
-            assert_eq!(reasons(&synced), vec![("l2", Some(ENCRYPTION_OFF))]);
-        }
-
-        #[tokio::test]
-        async fn keyring_changes_are_judged_like_records() {
-            let (service, _) = vaulted();
-            service
-                .sync(user(), 0, vec![keyring_change(10)])
-                .await
-                .expect("off");
-            // An older keyring without a matching base loses, with the stored one as current.
-            let synced = service
-                .sync(user(), 0, vec![keyring_change(5)])
-                .await
-                .expect("synced");
-            assert_eq!(synced.rejected[0].reason, Reason::Conflict);
-            let current = synced.rejected[0].current.as_ref().expect("current");
-            assert_eq!(current.data, Some(keyring(10)));
-        }
-
-        #[tokio::test]
-        async fn the_keyring_cannot_be_deleted() {
-            let (service, vault) = vaulted();
-            service
-                .sync(user(), 0, vec![keyring_change(1)])
-                .await
-                .expect("off");
-            for kid in [None, Some(kid())] {
-                vault.set(kid);
-                let synced = service
-                    .sync(user(), 0, vec![change("keyring", "keyring", None, 2)])
-                    .await
-                    .expect("synced");
-                assert!(synced.accepted.is_empty());
-                assert_eq!(reasons(&synced), vec![("keyring", Some(KEYRING_KEPT))]);
-            }
+            assert_eq!(refused(&synced), vec![("l2", Some("ENCRYPTION_OFF"))]);
+            let records = service.load(user()).await.expect("records");
+            assert_eq!(records[0].data, Some(label("l1", "Home")));
         }
     }
 
