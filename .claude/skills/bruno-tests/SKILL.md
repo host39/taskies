@@ -73,7 +73,7 @@ Put helpers under `apps/api/tests/bruno/lib/` and require them from the collecti
 bash scripts/test-bruno.sh
 ```
 
-`scripts/test-bruno.sh` reuses a listening API or starts one with `apps/api/.env.local` and stops it afterwards, after registering a fresh account for the collection (`apps/api/tests/support/opaque-session.rs`). Verify the target and database are isolated before running. For readiness failures check PostgreSQL connectivity and migration history, then rerun.
+`scripts/test-bruno.sh` reuses a listening API or starts one with `apps/api/.env.local` and stops it afterwards, after registering a fresh account for the collection (`apps/api/tests/support/opaque-session.rs`). Verify the target and database are isolated before running. Startup can apply migrations. For readiness failures check PostgreSQL connectivity and migration history, then rerun.
 
 ## Related
 

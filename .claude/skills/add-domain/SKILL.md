@@ -47,7 +47,7 @@ pub trait WidgetRepository: Send + Sync {
 
 The server never pages, searches, filters, or sorts for the apps ([#64](https://github.com/host39/taskies/issues/64)): the client pulls all of a user's data and does that on the device through `taskies-domain`, so a `list` returns everything the caller owns.
 
-Method names follow the `code-quality` rule: the trait already says `Widget`, so `get`, `list`, `save`, `delete`, not `get_widget`. Add `uuid` / `chrono` to core's `Cargo.toml` as workspace dependencies when the entity needs them.
+Use the trait context for method names such as `get`, `list`, `save` and `delete`. Add `uuid` or `jiff` as workspace dependencies in core when needed.
 
 ### 3. Service
 
@@ -64,7 +64,7 @@ Method names follow the `code-quality` rule: the trait already says `Widget`, so
 
 Follow the [migration rule](../../rules/migrations.md) for the schema, rollback and readonly registry. For a new table, the scaffold command is `make migrations name=create_<name>s`.
 
-Review the SQL and exercise the change on a disposable database. Leave configured database changes under developer control.
+Review the SQL and exercise the change on a disposable database. Continue implementing against the reviewed schema. Leave configured database changes under developer control.
 
 ### 6. Repository Implementation
 

@@ -62,9 +62,9 @@ Status mapping lives in [`packages/middleware/src/error_handler.rs`](../../../pa
 
 | `DomainError` | Status | Body |
 | --- | --- | --- |
-| `Validation` | 400 | `error`, `code: VALIDATION_ERROR`, `field` |
+| `Validation` | 400 | `error`, `code: VALIDATION_ERROR`, `field`, `details` |
 | `Domain` | 400 | `error`, `code`, `details` |
-| `Forbidden` | 403 | `error` |
+| `Forbidden` | 403 | `error`, `code: FORBIDDEN`, `details` |
 | `EntityNotFound` | 404 | `error`, `code: ENTITY_NOT_FOUND`, `details.entityName`, `details.entityId` |
 | `BusinessRule` | 422 | `error`, `code` (the rule code), `details` |
 | `Internal` | 500 | `error: "An unexpected error occurred"`, `code: INTERNAL_ERROR` |

@@ -40,7 +40,7 @@ permissions:
   contents: read
 
 jobs:
-  linux:
+  desktop:
     name: Linux desktop
     permissions:
       contents: write
@@ -100,13 +100,13 @@ jobs:
 
       - name: Build the .deb and the AppImage
         if: github.event_name != 'pull_request'
-        run: make native
+        run: make desktop
 
       - name: Keep the packages
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: taskies-linux
+          name: linux
           path: |
             packages/native/target/release/bundle/deb/*.deb
             packages/native/target/release/bundle/appimage/*.AppImage
@@ -184,7 +184,7 @@ jobs:
       - name: Build the APK
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          make android
+          make apk
 
       - name: Check for DAVx⁵ changes
         id: davx
@@ -243,7 +243,7 @@ jobs:
       - name: Keep the APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: taskies-android
+          name: android
           path: |
             apps/apk/gen/android/app/build/outputs/apk/**/*.apk
             !apps/apk/gen/android/app/build/outputs/apk/androidTest/**
@@ -292,4 +292,4 @@ jobs:
       - name: Compile the app library for iOS
         run: |
           mkdir -p apps/web/dist
-          cargo build --manifest-path apps/ios/Cargo.toml --lib --target aarch64-apple-ios
+          cargo build --locked --manifest-path apps/ios/Cargo.toml --lib --target aarch64-apple-ios
