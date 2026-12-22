@@ -4,9 +4,11 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tauri::ipc::{InvokeBody, Request};
+use tauri::ipc::Request;
 use tauri::{AppHandle, Manager, Runtime};
 use tempfile::TempDir;
+
+use crate::commands::bytes;
 
 const FOLDER: &str = "opened-attachments";
 const LIFETIME: Duration = Duration::from_secs(10 * 60);
@@ -52,9 +54,7 @@ fn stage_file(cache: &Path, name: &str, data: &[u8]) -> Result<Opened, String> {
 }
 
 pub fn stage<R: Runtime>(app: &AppHandle<R>, request: Request<'_>) -> Result<Opened, String> {
-    let InvokeBody::Raw(data) = request.body() else {
-        return Err("Expected attachment bytes.".into());
-    };
+    let data = bytes(request.body(), "attachment")?;
     let encoded = request
         .headers()
         .get("x-attachment-name")
@@ -67,7 +67,7 @@ pub fn stage<R: Runtime>(app: &AppHandle<R>, request: Request<'_>) -> Result<Ope
         .path()
         .app_cache_dir()
         .map_err(|_| "Could not find the attachment cache.")?;
-    stage_file(&cache.join(FOLDER), &name, data)
+    stage_file(&cache.join(FOLDER), &name, &data)
 }
 
 /// Reclaim files left behind when the app exited before their timers fired.
