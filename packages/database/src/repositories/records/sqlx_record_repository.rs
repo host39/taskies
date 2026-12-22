@@ -355,7 +355,7 @@ mod tests {
     use std::sync::Arc;
 
     use rsauth::opaque::{Registration, generate_setup};
-    use rsauth::{AuthConfig, ClientInfo, RsAuth, SignedIn};
+    use rsauth::{AuthConfig, ClientInfo, EncryptionConfig, RsAuth, SignedIn};
     use serde_json::json;
     use sqlx::PgPool;
     use taskies_core::{Change, Reason, SyncService};
@@ -377,6 +377,10 @@ mod tests {
         let config = AuthConfig::builder()
             .setup_token(SETUP)
             .opaque_setup(generate_setup())
+            .encryption(
+                EncryptionConfig::new("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
+                    .expect("valid key"),
+            )
             .registration(rsauth::Signups::Open)
             .build()
             .expect("valid config");

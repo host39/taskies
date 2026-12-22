@@ -134,12 +134,13 @@ MCP's authorization flow ([MCP authorization](https://modelcontextprotocol.io/sp
 | `GET /.well-known/oauth-authorization-server` | Authorization server metadata (RFC 8414): `code` only, PKCE `S256` only, public clients only (`none`), the `iss` parameter (RFC 9207) |
 | `POST /register` | Dynamic client registration (RFC 7591), open to every client. Redirect URIs must be `https`, or `http` on a loopback address (any port, RFC 8252); at most 5. The client id is the registration itself, encoded, so clients stay registered across restarts with nothing stored |
 | `GET /authorize` | The sign-in page, after checking the client, the redirect URI, PKCE and `resource` (RFC 8707). Every refused request gets an error page, never a redirect, since anyone can register a client with any redirect URI |
-| `POST /authorize` | The page's form: signs in and redirects (`303`) to the client with `code`, `state` and `iss` |
+| `POST /authorize` | The page's form: signs in and redirects (`303`) to the client with `code`, `state` and `iss`, or sends the browser to the [OpenID Connect](#openid-connect) provider |
+| `GET /callback`, `POST /unlock` | The way back from the provider, and the passphrase page of an encrypted account after it |
 | `POST /token` | `authorization_code` with `code_verifier`, and `refresh_token`, which first checks the session with the API. Access tokens last an hour, and a grant holds one at a time; refresh tokens rotate on every use |
 
-The sign-in page asks for the Taskies username and password, and, for an account with end-to-end encryption that the password does not unlock, its encryption passphrase or a recovery key. It names the client and the host the code goes to, offers **Read only**, and says who can read the data ([Trust](#trust)). It is one HTML page with its style inline, no scripts and nothing from another host, under a Content Security Policy of that style's hash, `frame-ancestors 'none'` and `X-Frame-Options: DENY`; the form only accepts posts from its own origin.
+The sign-in page offers the methods the API accepts (`GET /api/auth/setup`, asked at most once a minute): **Sign in with** the OpenID Connect provider, and the Taskies username and password, and, for an account with end-to-end encryption that the password does not unlock, its encryption passphrase or a recovery key. It names the client and the host the code goes to, offers **Read only**, and says who can read the data ([Trust](#trust)). It is one HTML page with its style inline, no scripts and nothing from another host, under a Content Security Policy of that style's hash, `frame-ancestors 'none'` and `X-Frame-Options: DENY`; the form only accepts posts from its own origin.
 
-On submit `taskies-mcp`:
+On submit with a password `taskies-mcp`:
 
 1. Signs in to the API over OPAQUE with rsauth's client (the key stretching runs on this machine, at most two sign-ins at a time; others wait up to 20 seconds, then get "busy, try again"). The result is a normal rsauth session, which the account's session list (`GET /api/auth/sessions`, Settings, Accounts) shows as `taskies-mcp (<client name>)`.
 2. Reads the vault. Without one, the connection is plain. With one, the sign-in's OPAQUE export key opens the vault's [password slot](./e2ee.md#password-slot), with no other prompt; without a password slot (or a stale one), the passphrase or recovery key typed on the page opens it. A wrong or missing key signs the new session out again and shows the page with the error.
@@ -152,9 +153,20 @@ A grant ends, and its tokens stop working at once, when:
 - **`taskies-mcp` restarts**: grants, data keys and records live in memory only, so people sign in again.
 - It is unused for 30 days, or the same account signs in an eleventh time (each account keeps its 10 most recently used grants). One server holds at most 1,024 grants across everyone; past that, the page says it is full. A code that is never exchanged expires after 60 seconds and its session is signed out.
 
-Accounts whose sign-in needs a second step (two-factor authentication), and accounts that sign in with OpenID Connect or email only, cannot use the page yet: it says so. They use the [stdio](#stdio) transport with `--token` on their own device.
+An account that still waits for an administrator's approval is told so and not connected. Accounts whose password sign-in needs a second step (two-factor authentication), and accounts that sign in with email or a passkey only, cannot use the page yet. They use the [stdio](#stdio) transport with `--token` on their own device.
 
 Writes follow the same rules as stdio: each is sealed under the vault's key id before it leaves, a pulled record that is not an envelope of that key is left out, and tools never write attachments or keyrings. The sign-in does not move a password record after a rotation of the server's OPAQUE setup (rsauth ADR-017); the person's next sign-in in the Taskies app does that and wraps the password slot again.
+
+### OpenID Connect
+
+When the API has `oidc` on ([env.md](./env.md#openid-connect)), the page offers "Sign in with Authelia" (the provider's `AUTH_OIDC_NAME`) with no setting here. Operators add one redirect URI to the client the web app uses: `<url>/callback`, for example `https://mcp.tasks.example.com/callback`. The second factor, if any, happens at the provider.
+
+1. The button starts the authorization code flow with PKCE (`S256`), a `state` and a `nonce`, as that public client. The AI client's request waits in memory for at most 15 minutes under a random cookie of this browser (`HttpOnly`, `SameSite=Lax`, and `Secure` with the `__Host-` prefix over `https`).
+2. `GET /callback` takes an answer only from the browser that holds the cookie, once, with the right `state` and issuer (`iss`, RFC 9207, required when the provider promises it). Without the cookie, someone could start a connection for their own AI client, send another person the provider's address, and receive that person's tasks.
+3. `taskies-mcp` redeems the code at the provider and trades the ID token at `POST /api/auth/oidc/session`, where the API checks its signature, issuer, audience, expiry and nonce. Nothing of the provider's tokens is kept.
+4. An account with end-to-end encryption gets a second page for its encryption passphrase or a recovery key, since a provider sign-in opens no vault. Five wrong tries, or 15 minutes, end the sign-in and its session.
+
+From there the connection is the same as after a password. The provider must be `https` (`http` only on this machine).
 
 ### Read Only
 
@@ -162,7 +174,7 @@ With **Read only** on the page, `tools/list` lists only the tools that never cha
 
 ### Trust
 
-Whoever runs an HTTP `taskies-mcp` can read the data of everyone who signs in there: it sees the password on its page (OPAQUE keeps it from the API, not from the page that runs the client), holds the data keys of encrypted accounts in memory, and reads every record its tools touch. The API server still sees neither the password nor the data key. The AI provider sees what the tools return. People should connect only to an MCP server whose operator they trust, or run their own; the sign-in page says so.
+Whoever runs an HTTP `taskies-mcp` can read the data of everyone who signs in there: it sees a password typed on its page (OPAQUE keeps it from the API, not from the page that runs the client), holds the data keys of encrypted accounts in memory, and reads every record its tools touch. The API server still sees neither the password nor the data key. The AI provider sees what the tools return. People should connect only to an MCP server whose operator they trust, or run their own; the sign-in page says so.
 
 Anyone can register a client, so the page shows where the code goes (the redirect host): a person who did not start the connection from their AI app should not sign in.
 
@@ -178,4 +190,4 @@ then `/mcp` in Claude Code to sign in.
 
 ## Not Yet
 
-Attachment contents cannot be read, projects cannot be archived, and resources read in UTC. A confirmation by the server itself for deletes and large changes (MCP elicitation needs a server-sent event stream, which the HTTP transport does not keep) and an action log are still open; deletes rely on the client's confirmation of `destructiveHint`. The sign-in page offers no second sign-in step and no OpenID Connect or email sign-in.
+Attachment contents cannot be read, projects cannot be archived, and resources read in UTC. A confirmation by the server itself for deletes and large changes (MCP elicitation needs a server-sent event stream, which the HTTP transport does not keep) and an action log are still open; deletes rely on the client's confirmation of `destructiveHint`. The sign-in page offers no second sign-in step after a password and no email or passkey sign-in.

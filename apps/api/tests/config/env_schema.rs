@@ -197,6 +197,21 @@ fn production_refuses_the_sample_opaque_setup() {
 }
 
 #[test]
+fn production_refuses_the_sample_encryption_key() {
+    let error = AppConfig::parse(&env(&[
+        ("ENVIRONMENT", "production"),
+        ("AUTH_ENCRYPTION_KEY", SAMPLE_ENCRYPTION_KEY),
+    ]))
+    .expect_err("sample key");
+    assert_eq!(error.fields, vec!["AUTH_ENCRYPTION_KEY"]);
+    AppConfig::parse(&env(&[
+        ("ENVIRONMENT", "local"),
+        ("AUTH_ENCRYPTION_KEY", SAMPLE_ENCRYPTION_KEY),
+    ]))
+    .expect("local may use it");
+}
+
+#[test]
 fn production_refuses_the_sample_as_the_previous_opaque_setup() {
     let error = AppConfig::parse(&env(&[
         ("ENVIRONMENT", "staging"),

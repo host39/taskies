@@ -88,6 +88,7 @@ fn main() -> Result<(), Failure> {
         register(&server, &username, &password, &setup).await?;
         let token = taskies_mcp::signin::password(&server, &username, &password, "bruno")
             .await?
+            .session
             .token;
         Ok::<_, Failure>(token)
     })?;

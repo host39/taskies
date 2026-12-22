@@ -8,15 +8,16 @@ use std::path::PathBuf;
 
 use axum::Router;
 use axum::http::StatusCode;
+use rsauth::NewAccounts;
 use rsauth::opaque::generate_setup;
-use rsauth::testing::Fakes;
+use rsauth::testing::{FakeVerifier, Fakes};
 use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
 use serde_json::{Value, json};
 use taskies_mcp::client::Server;
 use taskies_mcp::{Bridge, Profile, Store};
 
 use crate::helpers::testing::{
-    PASSWORD, app, call, opaque_app, opaque_app_on, opaque_sign_up, sign_up,
+    PASSWORD, app, call, opaque_app, opaque_app_on, opaque_sign_up, sign_up, signin_app_at,
 };
 
 fn rpc(id: i64, method: &str, params: Value) -> Value {
@@ -320,6 +321,7 @@ async fn login_signs_in_over_opaque() {
     let token = taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
         .await
         .expect("signed in")
+        .session
         .token;
     let status = call(
         &app,
@@ -363,6 +365,7 @@ async fn login_moves_the_record_after_a_setup_rotation() {
     let token = taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
         .await
         .expect("signed in under the current setup")
+        .session
         .token;
     let status = call(
         &after,
@@ -396,6 +399,7 @@ async fn a_failed_rekey_keeps_the_mcp_sign_in() {
     let token = taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
         .await
         .expect("signed in")
+        .session
         .token;
     let status = call(
         &rotated,
@@ -1024,4 +1028,280 @@ async fn the_http_transport_serves_encrypted_accounts() {
     vault_with(&app, &erin, None).await;
     let response = call(&mcp, "POST", "/mcp", Some(&access), Some(search)).await;
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+}
+
+/// An OpenID Connect provider on a local socket: its discovery document, and a token endpoint that
+/// trades any code but `bad` (with the PKCE verifier) for the ID token `jwt.<code>`. Returns its
+/// issuer.
+async fn provider() -> String {
+    use axum::extract::Form;
+    use axum::routing::{get, post};
+    use axum::{Json, response::IntoResponse};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener");
+    let issuer = format!("http://{}", listener.local_addr().expect("address"));
+    let document = json!({
+        "issuer": issuer,
+        "authorization_endpoint": format!("{issuer}/authorization"),
+        "token_endpoint": format!("{issuer}/token"),
+        "authorization_response_iss_parameter_supported": true,
+    });
+    let token = async |Form(form): Form<HashMap<String, String>>| {
+        let good = form["code"] != "bad"
+            && form["client_id"] == "taskies"
+            && form["redirect_uri"] == format!("{URL}/callback")
+            && form["code_verifier"].len() == 43;
+        if good {
+            Json(json!({ "access_token": "unused", "id_token": format!("jwt.{}", form["code"]) }))
+                .into_response()
+        } else {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid_grant" })),
+            )
+                .into_response()
+        }
+    };
+    let router = Router::new()
+        .route(
+            "/.well-known/openid-configuration",
+            get(async || Json(document)),
+        )
+        .route("/token", post(token));
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    issuer
+}
+
+/// Lets the API accept the ID token `jwt.<nonce>` of Jane at `issuer`, once.
+fn accept(fakes: &Fakes, issuer: &str, nonce: &str) {
+    let mut identity = FakeVerifier::openid("sub-jane", Some("jane"), Some("Jane"), nonce);
+    issuer.clone_into(&mut identity.key.tenant);
+    fakes.oidc.accept(format!("jwt.{nonce}"), identity);
+}
+
+/// The browser's cookie from a page that set one.
+fn cookie(page: &Page) -> String {
+    let set = page.headers["set-cookie"].to_str().expect("cookie");
+    assert!(set.contains("HttpOnly") && set.contains("SameSite=Lax"));
+    set.split(';').next().expect("pair").to_owned()
+}
+
+/// Presses "Sign in with Authelia" and returns the browser's cookie and the query sent to the
+/// provider.
+async fn leave(mcp: &Router, client: &str) -> (String, HashMap<String, String>) {
+    let sent = authorize(mcp, client, &[("method", "provider"), ("read_only", "on")]).await;
+    assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.text);
+    let location = sent.headers["location"].to_str().expect("location");
+    let location = url::Url::parse(location).expect("url");
+    assert_eq!(location.path(), "/authorization");
+    (cookie(&sent), location.query_pairs().into_owned().collect())
+}
+
+/// The provider's redirect back, in the browser that holds `cookie`.
+async fn back(mcp: &Router, cookie: Option<&str>, query: &[(&str, &str)]) -> Page {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(query)
+        .finish();
+    let mut request = axum::http::Request::get(format!("/callback?{query}"));
+    if let Some(cookie) = cookie {
+        request = request.header("cookie", format!("other=1; {cookie}"));
+    }
+    page(
+        mcp,
+        request.body(axum::body::Body::empty()).expect("request"),
+    )
+    .await
+}
+
+/// Posts the passphrase page.
+async fn unlock(mcp: &Router, cookie: &str, secret: &str, origin: &str) -> Page {
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("secret", secret)
+        .finish();
+    let request = axum::http::Request::post("/unlock")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("origin", origin)
+        .header("cookie", cookie)
+        .body(body.into())
+        .expect("request");
+    page(mcp, request).await
+}
+
+/// Exchanges the code of a finished sign-in and returns the access token.
+async fn exchange(mcp: &Router, client: &str, signed: &Page) -> String {
+    assert_eq!(signed.status, StatusCode::SEE_OTHER, "{}", signed.text);
+    let location = signed.headers["location"].to_str().expect("location");
+    let location = url::Url::parse(location).expect("url");
+    let query: HashMap<String, String> = location.query_pairs().into_owned().collect();
+    assert_eq!(query["state"], "xyz");
+    let fields = [
+        ("grant_type", "authorization_code"),
+        ("code", &query["code"]),
+        ("client_id", client),
+        ("redirect_uri", REDIRECT),
+        ("code_verifier", VERIFIER),
+    ];
+    let tokens = form(mcp, "/token", &fields, None).await;
+    assert_eq!(tokens.status, StatusCode::OK, "{}", tokens.text);
+    let tokens: Value = serde_json::from_str(&tokens.text).expect("json");
+    tokens["access_token"].as_str().expect("access").to_owned()
+}
+
+/// Signing in at the API's OpenID Connect provider: the answer counts only in the browser that
+/// started it and only with its `state` and issuer, and an encrypted account is unlocked after.
+#[tokio::test]
+async fn the_http_transport_signs_people_in_at_the_provider() {
+    let issuer = provider().await;
+    let (app, fakes) = signin_app_at(&issuer, NewAccounts::Active).await;
+    sign_up(&app, "admin").await;
+    let address = listen(&app).await;
+    let server = Server::new(&format!("http://{address}/")).expect("server");
+    let mcp = taskies_mcp::http::router(server, URL, Vec::new()).expect("router");
+    let client = register(&mcp).await;
+    let shown = authorize(&mcp, &client, &[]).await;
+    assert!(
+        shown.text.contains("Sign in with Authelia"),
+        "{}",
+        shown.text
+    );
+
+    // Another browser (no cookie), a wrong state, a wrong or missing issuer, a refusal at the
+    // provider, and a code it does not redeem all sign nobody in.
+    let (jar, sent) = leave(&mcp, &client).await;
+    assert_eq!(sent["client_id"], "taskies");
+    assert_eq!(sent["redirect_uri"], format!("{URL}/callback"));
+    assert_eq!(sent["code_challenge_method"], "S256");
+    accept(&fakes, &issuer, &sent["nonce"]);
+    let good = [
+        ("code", sent["nonce"].as_str()),
+        ("state", &sent["state"]),
+        ("iss", &issuer),
+    ];
+    let refused = back(&mcp, None, &good).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(!refused.headers.contains_key("location"));
+    let wrong = [
+        ("code", sent["nonce"].as_str()),
+        ("state", "wrong"),
+        ("iss", &issuer),
+    ];
+    assert_eq!(
+        back(&mcp, Some(&jar), &wrong).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        back(&mcp, Some(&jar), &good).await.status,
+        StatusCode::BAD_REQUEST,
+        "a sign-in is good for one answer"
+    );
+    let elsewhere = "https://evil.example";
+    for (code, issued, error) in [
+        (None, None, None),
+        (None, Some(elsewhere), None),
+        (None, Some(issuer.as_str()), Some("access_denied")),
+        (Some("bad"), Some(issuer.as_str()), None),
+    ] {
+        let (jar, sent) = leave(&mcp, &client).await;
+        accept(&fakes, &issuer, &sent["nonce"]);
+        let mut answer = vec![
+            ("code", code.unwrap_or(&sent["nonce"])),
+            ("state", &sent["state"]),
+        ];
+        answer.extend(issued.map(|issuer| ("iss", issuer)));
+        answer.extend(error.map(|error| ("error", error)));
+        let refused = back(&mcp, Some(&jar), &answer).await;
+        assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{answer:?}");
+        assert!(!refused.headers.contains_key("location"));
+    }
+
+    // The right answer connects, read only as chosen before leaving.
+    let (jar, sent) = leave(&mcp, &client).await;
+    accept(&fakes, &issuer, &sent["nonce"]);
+    let answer = [
+        ("code", sent["nonce"].as_str()),
+        ("state", &sent["state"]),
+        ("iss", &issuer),
+    ];
+    let signed = back(&mcp, Some(&jar), &answer).await;
+    let access = exchange(&mcp, &client, &signed).await;
+    let list = rpc(1, "tools/list", json!({}));
+    let tools = call(&mcp, "POST", "/mcp", Some(&access), Some(list)).await;
+    assert!(!tools.body.to_string().contains("add_task"));
+    let search = tool(2, "search_tasks", json!({}));
+    let found = call(&mcp, "POST", "/mcp", Some(&access), Some(search.clone())).await;
+    assert_eq!(found.body["result"]["isError"], false, "{}", found.body);
+
+    // Jane turns encryption on: the next sign-in asks for the recovery key.
+    accept(&fakes, &issuer, "nonce-app");
+    let body = json!({ "idToken": "jwt.nonce-app", "nonce": "nonce-app" });
+    let jane = call(&app, "POST", "/api/auth/oidc/session", None, Some(body)).await;
+    let jane = jane.body["data"]["token"].as_str().expect("token");
+    let (_, recovery) = vault_with(&app, jane, None).await;
+    let recovery = recovery.format();
+    let locked = async || {
+        let (jar, sent) = leave(&mcp, &client).await;
+        accept(&fakes, &issuer, &sent["nonce"]);
+        let answer = [
+            ("code", sent["nonce"].as_str()),
+            ("state", &sent["state"]),
+            ("iss", &issuer),
+        ];
+        let asked = back(&mcp, Some(&jar), &answer).await;
+        assert_eq!(asked.status, StatusCode::OK, "{}", asked.text);
+        assert!(asked.text.contains("Unlock your tasks"), "{}", asked.text);
+        cookie(&asked)
+    };
+    let jar = locked().await;
+    let cross = unlock(&mcp, &jar, &recovery, "https://evil.example").await;
+    assert_eq!(cross.status, StatusCode::FORBIDDEN);
+    let wrong = unlock(&mcp, &jar, "", URL).await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    let signed = unlock(&mcp, &cookie(&wrong), &recovery, URL).await;
+    let access = exchange(&mcp, &client, &signed).await;
+    let found = call(&mcp, "POST", "/mcp", Some(&access), Some(search)).await;
+    assert_eq!(found.body["result"]["isError"], false, "{}", found.body);
+
+    // Too many wrong tries end the sign-in and its session.
+    let sessions = async || {
+        let list = call(&app, "GET", "/api/auth/sessions", Some(jane), None).await;
+        assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+        list.body.to_string().matches("userAgent").count()
+    };
+    let before = sessions().await;
+    let mut jar = locked().await;
+    assert_eq!(sessions().await, before + 1);
+    for _ in 1..taskies_mcp::oidc::TRIES {
+        jar = cookie(&unlock(&mcp, &jar, "", URL).await);
+    }
+    let ended = unlock(&mcp, &jar, "", URL).await;
+    assert!(!ended.headers.contains_key("set-cookie"));
+    assert_eq!(
+        unlock(&mcp, &jar, &recovery, URL).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(sessions().await, before);
+}
+
+/// A first sign-in at the provider that waits for approval does not connect anything.
+#[tokio::test]
+async fn an_account_that_waits_for_approval_does_not_connect() {
+    let issuer = provider().await;
+    let (app, fakes) = signin_app_at(&issuer, NewAccounts::Pending).await;
+    sign_up(&app, "admin").await;
+    let address = listen(&app).await;
+    let server = Server::new(&format!("http://{address}/")).expect("server");
+    let mcp = taskies_mcp::http::router(server, URL, Vec::new()).expect("router");
+    let client = register(&mcp).await;
+    let (jar, sent) = leave(&mcp, &client).await;
+    accept(&fakes, &issuer, &sent["nonce"]);
+    let answer = [
+        ("code", sent["nonce"].as_str()),
+        ("state", &sent["state"]),
+        ("iss", &issuer),
+    ];
+    let refused = back(&mcp, Some(&jar), &answer).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    assert!(refused.text.contains("approval"), "{}", refused.text);
 }

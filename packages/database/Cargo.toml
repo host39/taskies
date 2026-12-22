@@ -19,7 +19,6 @@ taskies-logger = { workspace = true }
 # install it as the process default (`operations::start`).
 rustls = { workspace = true, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 sqlx = { workspace = true, features = [
-  "chrono",
   "json",
   "macros",
   "migrate",

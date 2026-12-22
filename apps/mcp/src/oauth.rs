@@ -204,7 +204,7 @@ pub struct Grant {
     pub kid: Option<String>,
     pub access: Access,
     pub client: String,
-    /// The account's username as typed, lowercased: grants per account are bounded.
+    /// The account's id: grants per account are bounded.
     pub account: String,
     pub cache: tokio::sync::Mutex<Cache>,
 }
