@@ -5,6 +5,7 @@ use taskies_core::Environment;
 
 use crate::AppConfig;
 use crate::helpers::testing::{app, app_with, config, get};
+use crate::routes::docs::SWAGGER_UI_POLICY;
 
 #[tokio::test]
 async fn serves_the_openapi_document() {
@@ -32,7 +33,7 @@ async fn serves_the_openapi_document() {
 
 #[tokio::test]
 async fn json_routes_get_the_security_headers() {
-    let response = get(app().await, "/doc").await;
+    let response = get(app().await, "/health").await;
     assert_eq!(
         response.headers[CONTENT_SECURITY_POLICY],
         "default-src 'none'; frame-ancestors 'none'"
@@ -42,8 +43,12 @@ async fn json_routes_get_the_security_headers() {
 }
 
 #[tokio::test]
-async fn serves_no_swagger_ui() {
-    assert_eq!(get(app().await, "/ui").await.status, StatusCode::NOT_FOUND);
+async fn serves_swagger_ui_from_the_binary() {
+    for path in ["/ui/", "/ui/swagger-ui-bundle.js", "/ui/swagger-ui.css"] {
+        let response = get(app().await, path).await;
+        assert_eq!(response.status, StatusCode::OK, "{path}");
+        assert_eq!(response.headers[CONTENT_SECURITY_POLICY], SWAGGER_UI_POLICY);
+    }
 }
 
 #[tokio::test]
@@ -57,7 +62,10 @@ async fn stays_closed_outside_local() {
             environment,
             ..config()
         };
-        let response = get(app_with(settings).await, "/doc").await;
-        assert_eq!(response.status, StatusCode::NOT_FOUND);
+        let app = app_with(settings).await;
+        for path in ["/doc", "/ui", "/ui/"] {
+            let response = get(app.clone(), path).await;
+            assert_eq!(response.status, StatusCode::NOT_FOUND, "{path}");
+        }
     }
 }

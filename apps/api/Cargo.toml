@@ -12,8 +12,8 @@ default-run = "server"
 # Development and tests: every sign-in method plus the OpenAPI document. Published builds leave
 # `docs` out with `--no-default-features --features methods`.
 default = ["docs", "methods"]
-# Serves the OpenAPI document at `/doc`, in `ENVIRONMENT=local` only (docs/openapi.md).
-docs = []
+# The OpenAPI document and Swagger UI routes, in `ENVIRONMENT=local` only (docs/openapi.md).
+docs = ["dep:utoipa-swagger-ui"]
 # The regular build: every sign-in method Taskies offers, security keys, and the SMTP mailer.
 # `--no-default-features --features oidc,smtp` is the Authelia-only build (docs/env.md,
 # "Authelia-Only Build"): the other methods' code, routes, and crates are not in it, and
@@ -69,6 +69,7 @@ tracing = { workspace = true }
 url = { workspace = true }
 utoipa = { workspace = true }
 utoipa-axum = { workspace = true }
+utoipa-swagger-ui = { workspace = true, optional = true }
 uuid = { workspace = true, features = ["v4"] }
 webpki-roots = { workspace = true }
 

@@ -1,46 +1,39 @@
-//! OpenAPI document (`/doc`): compiled with the `docs` feature and served only in `local`. See
-//! `docs/openapi.md`.
-//!
-//! No Swagger UI page: it would load its assets from a CDN, and Taskies talks to no third party
-//! (`docs/privacy.md`). Open `/doc` in any local OpenAPI viewer, or use the Bruno collection.
+//! OpenAPI document (`/doc`) and Swagger UI (`/ui`): compiled with the `docs` feature and mounted
+//! only in `local`. See `docs/openapi.md`.
 
-use taskies_contracts::ErrorResponse;
-use utoipa::OpenApi;
+use axum::Router;
+use axum::http::HeaderValue;
+use axum::http::header::CONTENT_SECURITY_POLICY;
+use axum::middleware::map_response;
+use axum::response::Response;
+use utoipa::openapi::OpenApi as OpenApiDocument;
+use utoipa_swagger_ui::{Config, SwaggerUi};
 
-#[derive(OpenApi)]
-#[openapi(
-    info(
-        title = "Taskies API",
-        version = "0.0.0",
-        description = "The Taskies API: password sign-in over OPAQUE (rsauth, under /api/auth) and record sync (/api/v1)."
-    ),
-    tags(
-        (name = "health", description = "Liveness and readiness checks"),
-        (name = "android", description = "Digital Asset Links of the Android app (docs/e2ee.md)"),
-        (name = "oidc", description = "The phone apps' OpenID Connect return page (docs/sync.md)"),
-        (name = "sync", description = "Record sync for the Taskies API (docs/sync.md)"),
-        (name = "attachments", description = "Attachment files of synced attachment records (docs/sync.md)")
-    ),
-    components(schemas(ErrorResponse))
-)]
-pub struct ApiDoc;
+use crate::config::AppState;
 
-#[cfg(feature = "docs")]
-pub fn router(openapi: utoipa::openapi::OpenApi) -> axum::Router<crate::config::AppState> {
-    use std::sync::Arc;
+/// Swagger UI runs its own scripts and styles and calls the API; nothing comes from another host.
+/// It sets one inline style, which a browser blocks without `'unsafe-inline'`.
+const SWAGGER_UI_POLICY: &str = "default-src 'none'; script-src 'self'; \
+    style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; \
+    base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-    use axum::{Json, routing::get};
-
-    let openapi = Arc::new(openapi);
-    axum::Router::new().route(
-        "/doc",
-        get(move || {
-            let openapi = Arc::clone(&openapi);
-            async move { Json(openapi) }
-        }),
-    )
+/// Swagger UI is compiled into the binary, so the page makes no third-party request.
+/// `validator_url("none")` keeps it from sending the spec address to validator.swagger.io.
+pub fn router(openapi: OpenApiDocument) -> Router<AppState> {
+    let swagger = SwaggerUi::new("/ui")
+        .url("/doc", openapi)
+        .config(Config::from("/doc").validator_url("none"));
+    Router::from(swagger).layer(map_response(swagger_policy))
 }
 
-#[cfg(all(test, feature = "docs"))]
+async fn swagger_policy(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(SWAGGER_UI_POLICY),
+    );
+    response
+}
+
+#[cfg(test)]
 #[path = "../../tests/routes/docs.rs"]
 mod tests;

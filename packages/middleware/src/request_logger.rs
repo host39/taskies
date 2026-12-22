@@ -8,9 +8,9 @@ use axum::response::Response;
 
 use crate::request_id;
 
-#[allow(
+#[expect(
     clippy::cognitive_complexity,
-    reason = "each tracing macro expands into several branches; the match itself is flat"
+    reason = "each tracing macro expands into several branches here (tracing's `log` feature, through sqlx); the match itself is flat"
 )]
 pub async fn request_logger(request: Request, next: Next) -> Response {
     let method = request.method().to_string();

@@ -7,6 +7,7 @@ pub mod assetlinks;
 pub mod assistant;
 pub mod attachments;
 pub mod backups;
+#[cfg(feature = "docs")]
 pub mod docs;
 #[cfg(test)]
 #[path = "../../tests/routes/forward.rs"]
@@ -32,11 +33,29 @@ pub mod sync;
 mod vault;
 
 use rsauth::RsAuth;
+use taskies_contracts::ErrorResponse;
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::config::AppState;
-use crate::routes::docs::ApiDoc;
+
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Taskies API",
+        version = "0.0.0",
+        description = "The Taskies API: password sign-in over OPAQUE (rsauth, under /api/auth) and record sync (/api/v1)."
+    ),
+    tags(
+        (name = "health", description = "Liveness and readiness checks"),
+        (name = "android", description = "Digital Asset Links of the Android app (docs/e2ee.md)"),
+        (name = "oidc", description = "The phone apps' OpenID Connect return page (docs/sync.md)"),
+        (name = "sync", description = "Record sync for the Taskies API (docs/sync.md)"),
+        (name = "attachments", description = "Attachment files of synced attachment records (docs/sync.md)")
+    ),
+    components(schemas(ErrorResponse))
+)]
+pub struct ApiDoc;
 
 /// Every documented route, collected into one router plus the OpenAPI document:
 ///

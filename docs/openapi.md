@@ -4,12 +4,14 @@ The API uses [`utoipa`](https://docs.rs/utoipa) and [`utoipa-axum`](https://docs
 
 ## Viewing the Spec
 
-With the API running locally:
+With the API running locally (`ENVIRONMENT=local`):
 
 - **OpenAPI JSON**: <http://localhost:3000/doc>
-- No Swagger UI page: it would load its assets from a CDN, and Taskies talks to no third party ([privacy.md](./privacy.md)). Open `/doc` in a local OpenAPI viewer or use the Bruno collection.
+- **Swagger UI**: <http://localhost:3000/ui>
 
-`/doc` needs no token and exists only with `ENVIRONMENT=local`. The published builds leave it out: it sits behind the `docs` feature of `taskies-api`, and the image and release builds use `--no-default-features --features methods`.
+Both routes exist only in `local`, where they need no token. In every other environment they answer `404`, so a deployed API does not publish its route list. They belong to the `docs` feature of `taskies-api`, on by default; the [container image](./deployment-container.md) and the release builds use `--no-default-features --features methods`, so they carry neither the routes nor the Swagger UI assets.
+
+Swagger UI is compiled into the server by [`utoipa-swagger-ui`](https://docs.rs/utoipa-swagger-ui) with its `vendored` feature: the build downloads nothing, and the page loads every asset from the API under its own content security policy (`SWAGGER_UI_POLICY`), with no request to another host.
 
 ## Adding a Documented Route
 
@@ -49,8 +51,8 @@ With the API running locally:
    }
    ```
 
-3. Merge the router in `apps/api/src/routes/mod.rs` (`.merge(widgets::router())`) and add a tag to `ApiDoc` in `apps/api/src/routes/docs.rs`.
-4. Restart the API and check `/doc` for the new operation.
+3. Merge the router in `apps/api/src/routes/mod.rs` (`.merge(widgets::router())`) and add a tag to `ApiDoc` in the same file.
+4. Restart the API and refresh `/ui` to see the new operation.
 
 Routes registered with `routes!` share one handler function per path and method, and `split_for_parts` turns the collected router into the axum `Router` plus the OpenAPI document.
 
