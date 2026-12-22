@@ -236,7 +236,7 @@ describe("filters in WebAssembly", () => {
       [
         { key: "overdue", title: "Overdue", ids: ["late"] },
         { key: "today", title: "Today", ids: ["today"] },
-        { key: "next-7-days", title: "Next 7 days", ids: ["soon"] },
+        { key: "next-7-days", title: "Next 7 Days", ids: ["soon"] },
       ],
       [{ key: "today", title: "Today", ids: ["done"] }],
     ]);
