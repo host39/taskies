@@ -152,7 +152,7 @@ Importing into a chosen backend instance is not offered yet: only the local back
 
 ## Size
 
-The format adds ZIP, deflate, SHA-256 and age to the WebAssembly build. To keep app startup as it was, it is a separate module, `taskies_backup_wasm` (crate `taskies-backup-wasm` in `packages/wasm/backup`), which the settings page loads on first use (`loadBackupModule` in `apps/web/src/components/Backup/backup.ts`). The domain module does not depend on it (`make boundaries`).
+The format adds ZIP, deflate, SHA-256 and age to the WebAssembly build. To keep app startup as it was, it is a separate module, `taskies_backup_wasm` (crate `taskies-backup-wasm` in `packages/wasm/backup`), which the settings page loads on first use (`loadBackupModule` in `apps/web/src/components/Backup/backup.ts`). The domain module does not depend on it (`pnpm boundaries`).
 
 | Module | Release size | Gzip |
 | --- | --- | --- |

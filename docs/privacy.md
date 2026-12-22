@@ -28,7 +28,7 @@ Links to the source code and docs (Settings > About, the CalDAV and EteSync help
 - **Android.** The web view's Safe Browsing lookups and usage metrics are off, and no app data goes to a cloud backup (`AndroidManifest.xml`, `res/xml/data_extraction_rules.xml`). Tasks move to a new phone through sync or a backup file ([backup.md](./backup.md)).
 - **Security keys on Android.** Unlocking encryption with a security key or passkey goes through Android's Credential Manager only when the person taps "Use security key" or "Add security key" ([e2ee.md](./e2ee.md#android-app)). The system checks the server's Digital Asset Links (Google Play services fetches `/.well-known/assetlinks.json` of the server the person added) and hands the request to the passkey provider the person chose or to a security key; the app itself sends nothing anywhere, and the key's output stays on the phone.
 - **API docs.** In local development the API serves its OpenAPI document at `/doc` but no Swagger UI page, which would load from a CDN ([openapi.md](./openapi.md)).
-- **CI check.** `pnpm egress` (part of `make lint`, `scripts/check-egress.mjs`) fails when app code names a host outside its short list (this device, placeholders, XML namespaces, the AI provider preset, S3, links to GitHub), or when a manifest adds an analytics, tracking, or crash reporting library.
+- **CI check.** `pnpm egress` (part of `make check`, `scripts/check-egress.mjs`) fails when app code names a host outside its short list (this device, placeholders, XML namespaces, the AI provider preset, S3, links to GitHub), or when a manifest adds an analytics, tracking, or crash reporting library.
 
 ## Transport Security
 

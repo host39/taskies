@@ -79,14 +79,14 @@ undraw download <id> --color "#3b82f6"
 
 ### Manual Fallback
 
-1. Browse https://undraw.co/illustrations
+1. Browse [unDraw](https://undraw.co/illustrations)
 2. Download SVG
 3. Replace all `#6c63ff` with brand hex in a text editor
 4. Save to `apps/web/src/assets/images/<scenario>.svg`
 
 ### Mirror CDN (if User Provides)
 
-```
+```text
 https://undraw.oswaldlabs.com/<hex-without-hash>/<illustration-name>.svg
 ```
 
@@ -101,7 +101,6 @@ Example: `https://undraw.oswaldlabs.com/3b82f6/page-not-found.svg`
 | Generic error | `apps/web/src/components/Error/ErrorView.tsx` |
 | Error boundary | `apps/web/src/components/Error/ErrorBoundary.tsx` |
 | Global 404 | `apps/web/src/routes/not-found/page.tsx` |
-| Route error page | `apps/web/src/routes/error/page.tsx` |
 | Loading | `apps/web/src/components/Suspense/DefaultLoading.tsx` |
 | Type declarations | `apps/web/src/env.d.ts` (`*.svg` → URL string) |
 
@@ -118,7 +117,6 @@ Walk these files when running Mode B (repo scope):
 ### Error / Status Components
 
 - [ ] `apps/web/src/routes/not-found/page.tsx`: `404.svg`
-- [ ] `apps/web/src/routes/error/page.tsx`: uses `ErrorView` (inherits `generic_error.svg`)
 - [ ] `apps/web/src/components/Error/ErrorView.tsx`: `generic_error.svg`
 - [ ] `apps/web/src/components/Error/ErrorBoundary.tsx`: delegates to `ErrorView`
 - [ ] `apps/web/src/components/Suspense/DefaultLoading.tsx`: `loading.svg`

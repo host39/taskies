@@ -8,6 +8,6 @@ The axum HTTP server that signs people in and syncs their records. Clients pull 
 | Routes | `src/routes/`: OpenAPI routes ([docs/openapi.md](../../docs/openapi.md)) |
 | Binaries | `src/bin/server.rs` (default) and `src/bin/lambda.rs` (feature `lambda`, [docs/deployment-lambda.md](../../docs/deployment-lambda.md)) |
 | Container | `Dockerfile` ([docs/deployment-container.md](../../docs/deployment-container.md)) |
-| Tests | `tests/`, Bruno API tests in `tests/bruno` (`make test-bruno`) |
+| Tests | `tests/`, Bruno API tests in `tests/bruno` (`bash scripts/test-bruno.sh`) |
 
 Run it with `make dev-api` (port 3000, settings in `.env.local`, [docs/env.md](../../docs/env.md)).

@@ -26,9 +26,9 @@ Dependencies point inward: adapters depend on the domain, never the reverse. See
 | `packages/middleware` (`taskies-middleware`) | CORS, auth guard, error handler, request id, request logger, `JsonBody` | database, `sqlx` |
 | `packages/logger` (`taskies-logger`) | tracing subscriber setup | database, `sqlx` |
 | `apps/api` (`taskies-api`) | Composition root, OpenAPI routes, entrypoints | (may use every crate above) |
-| `apps/web` (`@taskies/web`) | API clients, pages, components | anything but `@taskies/contracts`; reaches the API over HTTP only |
+| `apps/web` (`@taskies/web`) | API clients, pages, components | anything but `@taskies/contracts` and `@taskies/wasm`; reaches the API over HTTP only |
 
-`boundaries.config.mjs` encodes these rules; `make boundaries` checks them against `cargo metadata`. Read each rule's `comment` when unsure.
+`boundaries.config.mjs` encodes these rules; `pnpm boundaries` checks them against `cargo metadata`. Read each rule's `comment` when unsure.
 
 ## Logging Port
 
@@ -53,5 +53,5 @@ Infrastructure failures use `DomainError::internal("<dotted.key>", error)` and b
 ## Verification
 
 ```bash
-make boundaries
+pnpm boundaries
 ```
