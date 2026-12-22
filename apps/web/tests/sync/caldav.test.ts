@@ -115,7 +115,14 @@ function snapshot(tasks: Task[] = []): Snapshot {
 
 function outgoing(task: Task | null, id = task?.id ?? "gone"): Outgoing {
   return {
-    entry: { id: syncKey("c1", "tasks", id), account: "c1", kind: "tasks", record: id, version: 1 },
+    entry: {
+      id: syncKey("c1", "tasks", id),
+      account: "c1",
+      kind: "tasks",
+      record: id,
+      version: 1,
+      at: 1,
+    },
     data: task as Outgoing["data"],
   };
 }

@@ -90,7 +90,7 @@ function sync(body: Partial<Record<string, unknown>> = {}): Response {
 
 function change(kind: "tasks" | "labels", id: string, data: object | null): Outgoing {
   return {
-    entry: { id: syncKey("a1", kind, id), account: "a1", kind, record: id, version: 1 },
+    entry: { id: syncKey("a1", kind, id), account: "a1", kind, record: id, version: 1, at: 4_000 },
     data: data ? { id, ...data } : null,
   };
 }
@@ -129,7 +129,7 @@ describe("Taskies adapter", () => {
           updatedAt: 9,
           base: 12,
         },
-        { kind: "labels", id: "l1", data: null, updatedAt: 5_000, base: null },
+        { kind: "labels", id: "l1", data: null, updatedAt: 4_000, base: null },
       ],
     });
     expect(output.state).toEqual({ cursor: 41 });

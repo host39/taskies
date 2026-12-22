@@ -170,6 +170,16 @@ describe("sync engine and attachment files", () => {
     expect(sync.synced(attachment.id)).toBe(true);
   });
 
+  test("uploads the file again when a deleted attachment comes back", async () => {
+    const { account, attachment } = await attached();
+    await sync.run(account);
+    await workspace.deleteAttachment(attachment.id);
+    await sync.run(account);
+    await workspace.undo();
+    await sync.run(account);
+    expect(adapter.files.uploads).toEqual([attachment.id, attachment.id]);
+  });
+
   test("tries again later while the server lacks the record", async () => {
     const { account, attachment } = await attached();
     adapter.files.known = false;

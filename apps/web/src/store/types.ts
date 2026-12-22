@@ -94,6 +94,8 @@ export type OutboxEntry = {
   kind: Kind;
   record: string;
   version: number;
+  /** When it was written: a deletion has no record left to carry its time (conflicts). */
+  at: number;
 };
 
 /** What an account last saw of a record: the Taskies API `seq` (`base` of the next push). */

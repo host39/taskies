@@ -54,6 +54,8 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Fixed
 
+- A task deleted offline no longer beats an edit another device made after the deletion: a Taskies account now judges a deletion by when it was made, not by when it was synced ([sync.md](./docs/sync.md#retention-and-recovery)).
+- An attachment that comes back after its deletion was synced (undo, a restored backup) uploads its file again. Before, the server could have cleaned the file up already, and other devices then found none.
 - A sync change whose text held the NUL character (U+0000) failed the whole request with a server error, as Postgres cannot store it. The API now rejects that change alone. It also rejects ids with control characters, `updatedAt` times outside 0 to the end of the year 9999 (a time far ahead would win every conflict), and negative `base` values ([sync.md](./docs/sync.md)).
 - The MCP server answers an empty batch, or one of more than 20 messages, with a JSON-RPC Invalid Request error instead of running it.
 - Unlocking, changing or turning off the key vault now also refuses an older copy of a vault this device knew (a server rolling back to an earlier set of slots), in the web and desktop apps and in `taskies-mcp`. Before, only syncs checked it.

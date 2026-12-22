@@ -58,7 +58,8 @@ export function outboxEntries(
   after: Snapshot,
   change: Change,
   accounts: ReadonlySet<string>,
-  version: number
+  version: number,
+  at: number
 ): OutboxEntry[] {
   if (!accounts.size) return [];
   const touched: [Kind, string][] = [];
@@ -93,7 +94,7 @@ export function outboxEntries(
     for (const account of [old[index], now[index]]) {
       if (!account || !accounts.has(account)) continue;
       const id = syncKey(account, kind, record);
-      entries.set(id, { id, account, kind, record, version });
+      entries.set(id, { id, account, kind, record, version, at });
     }
   });
   return [...entries.values()];

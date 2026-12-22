@@ -642,11 +642,11 @@ export class TaskiesAdapter implements Adapter {
   }
 
   /** The outbox changes, encrypted while encryption is on. */
-  private async changes({ changes, meta, now }: RunInput, run: Run): Promise<PushChange[]> {
+  private async changes({ changes, meta }: RunInput, run: Run): Promise<PushChange[]> {
     const push: PushChange[] = [];
     for (const { entry, data } of changes) {
       run.pushed.set(entry.id, data);
-      const updatedAt = data && typeof data.updatedAt === "number" ? data.updatedAt : now;
+      const updatedAt = data && typeof data.updatedAt === "number" ? data.updatedAt : entry.at;
       push.push({
         kind: entry.kind,
         id: entry.record,

@@ -1,4 +1,4 @@
-.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-db test-bruno test-caldav test-etesync audit native native-check dev-native native-window android lint format type-check boundaries check ci build clean
+.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-db test-bruno test-sync test-caldav test-etesync audit native native-check dev-native native-window android lint format type-check boundaries check ci build clean
 
 .DEFAULT_GOAL := help
 
@@ -27,6 +27,7 @@ help:
 	@echo "  test           Rust and TypeScript unit tests"
 	@echo "  test-db        Tests that need Postgres (ignored by default)"
 	@echo "  test-bruno     Bruno API tests (starts the API if needed)"
+	@echo "  test-sync      Two-device sync tests against this checkout's API on a database of its own (needs Postgres)"
 	@echo "  test-caldav    Live CalDAV tests against a server (CALDAV_TEST_URL, _USER, _PASSWORD)"
 	@echo "  test-etesync   Live EteSync tests against an Etebase server with open signup (ETESYNC_TEST_URL)"
 	@echo "  audit          Dependency advisories, licenses, and sources (needs cargo-deny and the network)"
@@ -135,6 +136,9 @@ test-db:
 
 test-bruno:
 	bash apps/api/tests/support/test-bruno.sh
+
+test-sync: wasm
+	bash apps/web/tests/support/taskies-server.sh
 
 test-caldav: wasm
 	@test -n "$$CALDAV_TEST_URL" -a -n "$$CALDAV_TEST_USER" -a -n "$$CALDAV_TEST_PASSWORD" || { echo "Set CALDAV_TEST_URL, CALDAV_TEST_USER and CALDAV_TEST_PASSWORD (see docs/sync.md, Testing Against a Server)"; exit 1; }

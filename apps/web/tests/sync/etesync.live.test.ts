@@ -2,7 +2,7 @@
 // They run only when ETESYNC_TEST_URL is set (`make test-etesync`; CI runs the
 // `etesync/test-server` image). Each test signs up a user of its own, so a server can be reused.
 
-import { beforeAll, describe, expect, test } from "@rstest/core";
+import { beforeAll, describe, expect, rstest, test } from "@rstest/core";
 import {
   type Account,
   createInbox,
@@ -15,11 +15,14 @@ import { mainKey, newSalt, readLogin, signupBody } from "@taskies/wasm/etesync";
 import { loadTestCaldav, loadTestDomain, loadTestEtesync } from "@test/domain";
 import { emptySnapshot, type Kind, type Snapshot, syncKey } from "@web/store/types";
 import { connect, EtesyncAdapter, readState } from "@web/sync/etesync";
-import type { Outgoing, RunOutput } from "@web/sync/types";
+import type { Fetch, Outgoing, RunOutput } from "@web/sync/types";
 
 const URL_ = (process.env.ETESYNC_TEST_URL ?? "").replace(/\/+$/, "");
 const live = Boolean(URL_);
 const PASSWORD = "a long test password";
+
+// Every sign-in stretches the password with 256 MiB of Argon2id.
+rstest.setConfig({ testTimeout: 30_000 });
 
 let clock = Date.UTC(2026, 11, 13, 9, 0);
 const tick = () => {
@@ -45,13 +48,16 @@ async function signup(): Promise<string> {
 /** One device: an adapter, its account state and secret, and its records. */
 class Device {
   state: unknown = null;
-  readonly adapter = new EtesyncAdapter();
+  readonly adapter: EtesyncAdapter;
   snapshot: Snapshot = { ...emptySnapshot(), projects: [createInbox("inbox", 1)] };
 
   constructor(
     readonly username: string,
-    public secret: string
-  ) {}
+    public secret: string,
+    fetcher?: Fetch
+  ) {
+    this.adapter = new EtesyncAdapter(fetcher);
+  }
 
   account(): Account {
     return {
@@ -69,7 +75,14 @@ class Device {
 
   async sync(changes: [Kind, string, unknown][] = []): Promise<RunOutput> {
     const outgoing: Outgoing[] = changes.map(([kind, id, data]) => ({
-      entry: { id: syncKey("live", kind, id), account: "live", kind, record: id, version: 1 },
+      entry: {
+        id: syncKey("live", kind, id),
+        account: "live",
+        kind,
+        record: id,
+        version: 1,
+        at: 1,
+      },
       data: data as Outgoing["data"],
     }));
     for (const [kind, id, data] of changes) this.store(kind, id, data);
@@ -232,6 +245,72 @@ const task = (projectId: string, id: string, title: string): Task =>
     expect(output.remote.tasks?.put?.map((row) => row.title)).toEqual(["Mow late"]);
     await two.sync();
     expect(two.snapshot.tasks.map((row) => row.title)).toEqual(["Mow late"]);
+  });
+
+  test("a delete and an edit at the same time keep the edit", async () => {
+    const username = await signup();
+    const one = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    const two = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    const garden = project("Garden");
+    const titles = ["Edited after the delete", "Deleted after the edit"];
+    await one.sync([
+      ["projects", garden.id, garden],
+      ["tasks", "t1", task(garden.id, "t1", "Mow")],
+      ["tasks", "t2", task(garden.id, "t2", "Rake")],
+    ]);
+    await two.sync();
+    const [mow, rake] = ["t1", "t2"].map((id) =>
+      two.snapshot.tasks.find((row) => row.id === id)
+    ) as [Task, Task];
+
+    await one.sync([["tasks", "t1", null]]);
+    await two.sync([["tasks", "t1", { ...mow, title: titles[0], updatedAt: tick() }]]);
+    await two.sync([["tasks", "t2", { ...rake, title: titles[1], updatedAt: tick() }]]);
+    await one.sync([["tasks", "t2", null]]);
+    for (const device of [two, one]) {
+      await device.sync();
+      expect(device.snapshot.tasks.map((row) => row.title).sort()).toEqual([...titles].sort());
+    }
+  });
+
+  test("undoing a synced delete brings the task back on every device", async () => {
+    const username = await signup();
+    const one = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    const garden = project("Garden");
+    const mow: Task = { ...task(garden.id, "t1", "Mow"), notes: "Edges too", priority: 2 };
+    await one.sync([
+      ["projects", garden.id, garden],
+      ["tasks", "t1", mow],
+    ]);
+    await one.sync([["tasks", "t1", null]]);
+    await one.sync([["tasks", "t1", mow]]);
+    const two = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    await two.sync();
+    expect(two.snapshot.tasks).toHaveLength(1);
+    expect(two.snapshot.tasks[0]).toMatchObject({ title: "Mow", notes: "Edges too", priority: 2 });
+  });
+
+  test("an upload whose answer was lost is retried without a duplicate", async () => {
+    const username = await signup();
+    const secret = JSON.stringify(await connect(URL_, username, PASSWORD));
+    let lose = false;
+    const one = new Device(username, secret, async (input, init) => {
+      const response = await fetch(input, init);
+      if (!lose || !String(input).includes("/item/transaction/")) return response;
+      lose = false;
+      throw new TypeError("Failed to fetch");
+    });
+    const garden = project("Garden");
+    await one.sync([["projects", garden.id, garden]]);
+    const mow = task(garden.id, "t1", "Mow");
+    lose = true;
+    await expect(one.sync([["tasks", "t1", mow]])).rejects.toThrow();
+    // The outbox still holds the task: the next run, after a restart, sends it again.
+    one.state = JSON.parse(JSON.stringify(one.state));
+    await one.sync([["tasks", "t1", mow]]);
+    const two = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
+    await two.sync();
+    expect(two.snapshot.tasks.map((row) => [row.id, row.title])).toEqual([["t1", "Mow"]]);
   });
 
   test("an expired session signs in again with the stored main key", async () => {
