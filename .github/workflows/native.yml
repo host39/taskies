@@ -264,9 +264,10 @@ jobs:
   # iOS needs Xcode, so it runs on macOS (billed at ten times the Linux rate): only on the default
   # branch and on demand, and only as a compile check, since an installable app needs an Apple
   # team to sign it.
+  # Off until work on the iOS app starts: set the repository variable `IOS_BUILDS` to `true` to turn it on.
   ios:
     name: iOS (compile)
-    if: github.event_name != 'pull_request'
+    if: vars.IOS_BUILDS == 'true' && github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
     env:
