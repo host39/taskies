@@ -84,6 +84,7 @@ async fn members(
         (status = FORBIDDEN, description = "The caller is not the owner", body = ErrorResponse),
         (status = NOT_FOUND, description = "No such list", body = ErrorResponse),
         (status = UNPROCESSABLE_ENTITY, description = "`ACCOUNT_NOT_FOUND`, `ALREADY_MEMBER`, `TOO_MANY_MEMBERS`, `INBOX_NOT_SHARED` or `ENCRYPTION_ON`", body = ErrorResponse),
+        (status = TOO_MANY_REQUESTS, description = "Too many invitations in a short time (`INVITE_RATE_LIMITED`)", body = ErrorResponse),
     )
 )]
 async fn invite(
@@ -101,7 +102,6 @@ async fn invite(
         .service()
         .find_user(handle)
         .await?
-        .filter(|user| !user.is_disabled() && !user.is_pending())
         .ok_or_else(|| {
             DomainError::business_rule(
                 "No account here has this username or email address.",

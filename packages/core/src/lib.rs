@@ -21,8 +21,8 @@ pub use crate::domains::backups::{
     Restored, Schedule, Settings, Snapshot, State, Trigger,
 };
 pub use crate::domains::sharing::{
-    Access, Invitation, Joined, MAX_INVITED_AS, MAX_MEMBERS, Member, NewMember, Role, Share,
-    ShareRepository, SharingService,
+    Access, INVITE_LIMITED, Invitation, Joined, MAX_INVITED_AS, MAX_MEMBERS, Member, NewMember,
+    Role, Share, ShareRepository, SharingService,
 };
 pub use crate::domains::sync::{
     Accepted, Change, ENCRYPTION_OFF, ENCRYPTION_ON, Kind, MAX_DATA, MAX_ID, MAX_PUSH, PULL_LIMIT,

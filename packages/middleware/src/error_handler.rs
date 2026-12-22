@@ -9,7 +9,7 @@
 //! | `Domain` | 400 |
 //! | `Forbidden` | 403 |
 //! | `EntityNotFound` | 404 |
-//! | `BusinessRule` | 422; `ATTACHMENT_TOO_LARGE` 413, `QUOTA_EXCEEDED` 507, `BACKUP_RATE_LIMITED` 429, `BACKUPS_OFF` 503 |
+//! | `BusinessRule` | 422; `ATTACHMENT_TOO_LARGE` 413, `QUOTA_EXCEEDED` 507, `BACKUP_RATE_LIMITED` and `INVITE_RATE_LIMITED` 429, `BACKUPS_OFF` 503 |
 //! | `Internal` | 500 (generic message; details only in logs) |
 //!
 //! rsauth's `AuthError` answers as rsauth's own routes do (status, body, `Retry-After`,
@@ -21,7 +21,9 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use taskies_contracts::ErrorResponse;
-use taskies_core::{BACKUPS_OFF, DomainError, QUOTA_EXCEEDED, RATE_LIMITED, TOO_LARGE};
+use taskies_core::{
+    BACKUPS_OFF, DomainError, INVITE_LIMITED, QUOTA_EXCEEDED, RATE_LIMITED, TOO_LARGE,
+};
 
 use crate::request_id;
 
@@ -95,7 +97,7 @@ fn status_code(error: &DomainError) -> StatusCode {
         DomainError::BusinessRule { rule_code, .. } => match rule_code.as_str() {
             TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
             QUOTA_EXCEEDED => StatusCode::INSUFFICIENT_STORAGE,
-            RATE_LIMITED => StatusCode::TOO_MANY_REQUESTS,
+            RATE_LIMITED | INVITE_LIMITED => StatusCode::TOO_MANY_REQUESTS,
             BACKUPS_OFF => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::UNPROCESSABLE_ENTITY,
         },

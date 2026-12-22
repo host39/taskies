@@ -1,12 +1,14 @@
 //! Who is in a list, and who may change that.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use uuid::Uuid;
 
 use crate::domains::sharing::entities::{
     Access, Invitation, MAX_INVITED_AS, MAX_MEMBERS, Member, Role,
 };
+use crate::domains::sharing::limit::InviteLimit;
 use crate::domains::sharing::repository::{Joined, NewMember, ShareRepository};
 use crate::domains::sync::Vaults;
 use crate::shared::errors::{DomainError, DomainResult};
@@ -14,11 +16,16 @@ use crate::shared::errors::{DomainError, DomainResult};
 pub struct SharingService {
     shares: Arc<dyn ShareRepository>,
     vaults: Arc<dyn Vaults>,
+    lookups: InviteLimit,
 }
 
 impl SharingService {
     pub fn new(shares: Arc<dyn ShareRepository>, vaults: Arc<dyn Vaults>) -> Self {
-        Self { shares, vaults }
+        Self {
+            shares,
+            vaults,
+            lookups: InviteLimit::default(),
+        }
     }
 
     /// Everyone in a list, its owner first. Only the owner sees open invitations.
@@ -40,8 +47,13 @@ impl SharingService {
     }
 
     /// Checks that the caller may invite people to a list. Call it before looking an account up,
-    /// so only the owner of a list learns whether an account exists.
+    /// so only the owner of a list learns whether an account exists, and only a few times.
     pub async fn check_invite(&self, caller: Uuid, list: &str) -> DomainResult<()> {
+        self.may_invite(caller, list).await?;
+        self.lookups.count(caller, Instant::now())
+    }
+
+    async fn may_invite(&self, caller: Uuid, list: &str) -> DomainResult<()> {
         let access = self.owned(caller, list).await?;
         if access.inbox {
             return Err(refused("The Inbox cannot be shared.", "INBOX_NOT_SHARED"));
@@ -50,7 +62,7 @@ impl SharingService {
     }
 
     pub async fn invite(&self, caller: Uuid, list: &str, member: NewMember) -> DomainResult<()> {
-        self.check_invite(caller, list).await?;
+        self.may_invite(caller, list).await?;
         grantable(member.role)?;
         let length = member.invited_as.chars().count();
         if length == 0 || length > MAX_INVITED_AS {
