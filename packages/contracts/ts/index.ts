@@ -311,6 +311,7 @@ export const acceptedChangeSchema = z.object({
   kind: z.string(),
   id: z.string(),
   seq: seqSchema,
+  revived: z.boolean().default(false),
 }) satisfies z.ZodType<AcceptedChange>;
 
 export const recordVersionSchema = z.object({

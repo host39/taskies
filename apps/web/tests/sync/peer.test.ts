@@ -14,7 +14,7 @@ const CHANGE: PushChange = {
   base: 2,
   updatedAt: 123,
 };
-const ACCEPTED = { kind: "habits", id: "walk", seq: 5 };
+const ACCEPTED = { kind: "habits", id: "walk", seq: 5, revived: false };
 const ROW = { kind: "completions", id: "event", seq: 4, updatedAt: 112, data: null };
 const PAGE = { cursor: 4, accepted: [ACCEPTED], rejected: [], pull: [ROW], more: true };
 

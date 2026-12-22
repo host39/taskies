@@ -5,7 +5,7 @@ const at = (place: Partial<Place>): Place => ({
   overlay: false,
   drawer: false,
   index: 0,
-  pathname: "/inbox",
+  pathname: "/today",
   ...place,
 });
 
@@ -24,6 +24,6 @@ describe("back button", () => {
 
   test("goes home from a screen opened with nothing behind it, as from a widget", () => {
     expect(step(at({ index: undefined, pathname: "/projects/abc" }))).toBe("home");
-    expect(step(at({ index: 0, pathname: "/today" }))).toBe("home");
+    expect(step(at({ index: 0, pathname: "/inbox" }))).toBe("home");
   });
 });

@@ -30,7 +30,7 @@ export function step(place: Place): Step {
   if (place.overlay) return "overlay";
   if (place.drawer) return "drawer";
   if ((place.index ?? 0) > 0) return "history";
-  if (place.pathname !== path.home && place.pathname !== path.inbox) return "home";
+  if (place.pathname !== path.home && place.pathname !== path.today) return "home";
   return "exit";
 }
 

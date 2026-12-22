@@ -67,3 +67,13 @@ export function filterCount(query: string, data: FilterData, options: FilterOpti
   );
   return ids.size;
 }
+
+/** `filterCount` of several saved filters, by id. */
+export function filterCounts(
+  filters: SavedFilter[],
+  data: FilterData,
+  today: string
+): Map<string, number> {
+  const options = runOptions(today);
+  return new Map(filters.map((filter) => [filter.id, filterCount(filter.query, data, options)]));
+}

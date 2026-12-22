@@ -44,12 +44,12 @@ pub enum Layout {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum Columns {
-    /// The project's sections, after "No section" (projects only).
+    /// The project's sections, after "No Section" (projects only).
     #[default]
     Section,
     /// p1 to p4.
     Priority,
-    /// One column per label, then "No label".
+    /// One column per label, then "No Label".
     Label,
     /// Overdue, today, this week, later, no date.
     Due,

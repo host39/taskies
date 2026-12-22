@@ -54,6 +54,8 @@ export type RunOutput = {
   meta: SyncMeta[];
   /** Outbox entry ids the backend confirmed (or that need no upload). */
   done: string[];
+  /** Tasks whose edit won over a deletion this device had not seen (Taskies only). */
+  revived?: string[];
   /** Changes the backend refused, shown with the account. */
   warnings: string[];
   /** The account's key vault needs a key this device does not have: sync paused. */

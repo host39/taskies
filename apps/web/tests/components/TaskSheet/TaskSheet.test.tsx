@@ -1,11 +1,14 @@
-// The phone task sheet: a new task saves with its name, priority and subtasks; nothing is written
-// before Save; an open task shows every field in its row; a blocked parent offers Complete all.
+// A new task saves with its name, priority and subtasks, and nothing is written before Add Task.
+// The phone task sheet: an open task shows every field in its row; a blocked parent offers Complete all.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
+import type { Task } from "@taskies/wasm";
 import { loadTestDomain } from "@test/domain";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
 import { type Draft, readDraft, saveDraft } from "@web/components/TaskEditor/draft";
-import { NewTaskSheet, TaskSheet } from "@web/components/TaskSheet/TaskSheet";
+import { TaskEditor } from "@web/components/TaskEditor/TaskEditor";
+import { taskActions } from "@web/components/TaskSheet/fields";
+import { TaskSheet } from "@web/components/TaskSheet/TaskSheet";
 import { MemoryStore } from "@web/store/memory";
 import { addDays, localDate } from "@web/views/dates";
 import { WorkspaceContext } from "@web/workspace/hooks";
@@ -20,6 +23,7 @@ const UI: Ui = {
   openTask: () => undefined,
   quickAdd: () => undefined,
   editFilter: () => undefined,
+  openSearch: () => undefined,
   showHelp: () => undefined,
   notify: () => undefined,
   run: async (action) => {
@@ -27,6 +31,11 @@ const UI: Ui = {
     return true;
   },
 };
+
+type Completion = Parameters<typeof taskActions>[0]["completion"];
+type TaskEdits = Parameters<typeof taskActions>[0]["edits"];
+
+const ACTIONS = { onCancel: () => undefined, onSaved: () => undefined };
 
 beforeAll(loadTestDomain);
 
@@ -83,40 +92,27 @@ describe("new task", () => {
     expect(task.priority).toBe(3);
   });
 
-  test("shows every row and writes nothing until Save, so Close discards the draft", async () => {
+  test("shows its pills and writes nothing until Add Task", async () => {
     const workspace = await Workspace.open(new MemoryStore());
-    const before = workspace.getState().tasks.length;
-    const html = render(workspace, <NewTaskSheet defaults={{}} onClose={() => undefined} />);
-    expect(html).toContain("Create Task");
-    expect(html).toContain('aria-label="Close new task"');
-    expect(html).toContain('placeholder="Task name"');
-    expect(html).toContain("No date");
+    const html = render(workspace, <TaskEditor defaults={{}} {...ACTIONS} />);
+    expect(html).toContain('aria-label="Task name"');
     expect(html).toContain('placeholder="Description"');
-    expect(html).toContain("Does not repeat");
-    expect(html).toContain('placeholder="Add Subtask"');
-    expect(html).toContain("Inbox");
-    expect(html).toContain("Add Tags");
-    expect(html).toMatch(/aria-label="No priority" name="[^"]*" checked=""/);
-    expect(html).toContain("No reminders");
-    expect(html).toContain("No start date");
+    expect(html).toContain("More");
+    expect(html).toContain('aria-label="Project: Inbox"');
+    expect(html).toContain("Add Task");
     // Files need a saved task.
     expect(html).not.toContain("Add Attachment");
-    expect(workspace.getState().tasks.length).toBe(before);
+    expect(workspace.getState().tasks).toHaveLength(0);
   });
 
   test("starts with the view's defaults", async () => {
     const workspace = await Workspace.open(new MemoryStore());
     const project = await workspace.addProject("Widgets");
-    const html = render(
-      workspace,
-      <NewTaskSheet
-        defaults={{ projectId: project.id, date: today, priority: 2 }}
-        onClose={() => undefined}
-      />
-    );
-    expect(html).toContain("Widgets");
+    const defaults = { projectId: project.id, date: today, priority: 2 } as const;
+    const html = render(workspace, <TaskEditor defaults={defaults} {...ACTIONS} />);
+    expect(html).toContain('aria-label="Project: Widgets"');
     expect(html).toContain("Today");
-    expect(html).toMatch(/aria-label="Medium priority" name="[^"]*" checked=""/);
+    expect(html).toContain("Priority 2");
   });
 });
 
@@ -156,16 +152,48 @@ describe("open task", () => {
     expect(html).toContain("Plan.pdf");
     expect(html).toMatch(/aria-label="High priority" name="[^"]*" checked=""/);
     expect(html).toContain("When due");
-    expect(html).toContain("No start date");
-    expect(html).toContain('aria-label="Start Timer"');
+    expect(html).toMatch(/Start<\/span>.*?None/);
+    expect(html).toContain("Start Timer");
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("0m");
     expect(html).not.toContain("Log Time");
-    expect(html).toContain("Complete Forever");
-    expect(html).toContain("Delete Task");
-    // The checkbox at the top completes the task; Ask AI shows only with a helper set up.
-    expect(html).not.toContain(">Complete<");
+    expect(html).toContain("Complete</button>");
+    // Ask AI shows only with a helper set up.
     expect(html).not.toContain("Ask AI");
+  });
+
+  test("its menu offers what fits the task", async () => {
+    const workspace = await Workspace.open(new MemoryStore());
+    const due = { date: today, time: null };
+    const once = await workspace.addTask({ title: "Once", due });
+    const weekly = await workspace.addTask({
+      title: "Weekly",
+      due,
+      recurrence: { rule: "FREQ=WEEKLY", fromCompletion: false },
+    });
+    const called: string[] = [];
+    const edits = {
+      completeForever: async () => called.push("forever"),
+      remove: async () => called.push("remove"),
+    } as unknown as TaskEdits;
+    const menu = (task: Task, blocked: number, onAsk?: () => void) =>
+      taskActions({
+        task,
+        edits,
+        completion: { blocked, completeAll: () => called.push("all") } as unknown as Completion,
+        onClose: () => called.push("close"),
+        onAsk,
+      });
+    const labels = (items: ReturnType<typeof menu>) => items.map((item) => item.label);
+    expect(labels(menu(once, 0))).toEqual(["Delete Task"]);
+    expect(labels(menu(weekly, 2, () => undefined))).toEqual([
+      "Ask AI",
+      "Complete All",
+      "Complete Forever",
+      "Delete Task",
+    ]);
+    menu(weekly, 0).at(-1)?.onSelect();
+    expect(called).toEqual(["close", "remove"]);
   });
 
   test("a parent held back by open subtasks gets a softer checkbox and Complete all", async () => {

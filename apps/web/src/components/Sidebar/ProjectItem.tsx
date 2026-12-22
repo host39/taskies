@@ -1,34 +1,18 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Project } from "@taskies/wasm";
-import { ProjectDefaultsDialog } from "@web/components/Defaults/ProjectDefaultsDialog";
-import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { useDragging } from "@web/components/Drag/useDragging";
-import { Menu } from "@web/components/Menu/Menu";
-import { ColorDialog } from "@web/components/Pickers/ColorDialog";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
-import { AccountDialog } from "@web/components/Sidebar/AccountDialog";
 import { AddProject } from "@web/components/Sidebar/AddProject";
-import { MoveDialog } from "@web/components/Sidebar/MoveDialog";
+import { ProjectMenu } from "@web/components/Sidebar/ProjectMenu";
 import { projectPath } from "@web/routes/path";
-import { useSyncState } from "@web/sync/hooks";
 import { colorHex } from "@web/views/colors";
 import { dragId } from "@web/views/drag";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type CSSProperties, type FormEvent, useState } from "react";
-import {
-  LuChevronDown,
-  LuCloud,
-  LuFolderInput,
-  LuFolderPlus,
-  LuGripVertical,
-  LuPalette,
-  LuPencil,
-  LuSlidersHorizontal,
-  LuTrash2,
-} from "react-icons/lu";
-import { NavLink, useMatch, useNavigate } from "react-router-dom";
+import { LuChevronDown, LuGripVertical } from "react-icons/lu";
+import { NavLink } from "react-router-dom";
 
 type ProjectItemProps = {
   project: Project;
@@ -39,8 +23,6 @@ type ProjectItemProps = {
   collapsed: boolean;
 };
 
-type Dialog = "delete" | "color" | "move" | "account" | "defaults" | null;
-
 /** Indentation per sub-project level, in pixels. */
 const INDENT = 16;
 
@@ -48,17 +30,10 @@ const INDENT = 16;
 export function ProjectItem({ project, count, depth, subprojects, collapsed }: ProjectItemProps) {
   const workspace = useWorkspace();
   const { run } = useUi();
-  const navigate = useNavigate();
   const dragging = useDragging();
-  const { accounts } = useSyncState();
-  const nativeList = accounts.some(
-    (account) => account.id === project.account && account.kind === "davx"
-  );
-  const here = useMatch(projectPath(project.id)) !== null;
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState(project.name);
-  const [dialog, setDialog] = useState<Dialog>(null);
   const sortable = useSortable({
     id: dragId("project", project.id),
     data: { type: "project", id: project.id, label: project.name },
@@ -72,12 +47,6 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
     if (name.trim() && name.trim() !== project.name) {
       await run(() => workspace.renameProject(project.id, name.trim()));
     }
-  };
-
-  const remove = async () => {
-    setDialog(null);
-    if (here) navigate("/inbox");
-    await run(() => workspace.deleteProject(project.id));
   };
 
   // The nesting depth sets the left padding (`.project-indent` in main.css); phones start wider.
@@ -128,21 +97,19 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
             to={projectPath(project.id)}
             style={indent}
             className={({ isActive }) =>
-              `nav-item project-indent ${subprojects ? "pr-16" : "pr-9"} ${target ? "bg-active ring-2 ring-accent ring-inset" : isActive ? "bg-active font-semibold text-accent-text" : "text-fg"}`
+              `nav-item project-indent ${subprojects ? "max-md:pr-22" : "max-md:pr-12"} ${target ? "bg-active ring-2 ring-accent ring-inset" : isActive ? "bg-active font-semibold text-accent-text" : "text-fg"}`
             }
           >
             <span
               aria-hidden
-              className="inline-flex size-[18px] shrink-0 items-center justify-center"
-            >
-              <span
-                className="size-2.5 rounded-full"
-                style={{ background: colorHex(project.color) }}
-              />
+              className="color-square mx-1"
+              style={{ background: colorHex(project.color) }}
+            />
+            <span className={`flex-1 truncate ${subprojects ? "md:pr-6" : ""}`}>
+              {project.name}
             </span>
-            <span className="flex-1 truncate">{project.name}</span>
             {count > 0 && (
-              <span className="nav-count">
+              <span className="nav-count md:group-focus-within:opacity-0 md:group-hover:opacity-0">
                 <span className="sr-only">, open tasks: </span>
                 {count}
               </span>
@@ -164,53 +131,17 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
             </button>
           )}
           <div className="absolute top-0.5 right-0.5 max-md:top-1/2 max-md:right-2 max-md:-translate-y-1/2">
-            <Menu
-              label={`Options for ${project.name}`}
-              className="md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:aria-expanded:opacity-100"
-              items={[
-                {
-                  label: "Rename",
-                  icon: LuPencil,
-                  onSelect: () => {
-                    setName(project.name);
-                    setRenaming(true);
-                  },
-                },
-                {
-                  label: "Add Sub-Project",
-                  icon: LuFolderPlus,
-                  onSelect: () => {
-                    toggleCollapsed(`project:${project.id}`, false);
-                    setAdding(true);
-                  },
-                },
-                { label: "Colour", icon: LuPalette, onSelect: () => setDialog("color") },
-                { label: "Move To", icon: LuFolderInput, onSelect: () => setDialog("move") },
-                ...(accounts.length > 0 && !project.parentId
-                  ? [
-                      {
-                        label: "Move to Account",
-                        icon: LuCloud,
-                        onSelect: () => setDialog("account"),
-                      },
-                    ]
-                  : []),
-                {
-                  label: "Defaults",
-                  icon: LuSlidersHorizontal,
-                  onSelect: () => setDialog("defaults"),
-                },
-                {
-                  label: "Delete",
-                  icon: LuTrash2,
-                  danger: true,
-                  onSelect: () => setDialog("delete"),
-                },
-              ].filter(
-                ({ label }) =>
-                  !nativeList ||
-                  !["Add Sub-Project", "Move To", "Move to Account", "Delete"].includes(label)
-              )}
+            <ProjectMenu
+              project={project}
+              className="md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:aria-expanded:opacity-100"
+              onRename={() => {
+                setName(project.name);
+                setRenaming(true);
+              }}
+              onAddSubproject={() => {
+                toggleCollapsed(`project:${project.id}`, false);
+                setAdding(true);
+              }}
             />
           </div>
         </div>
@@ -218,38 +149,6 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
       {adding && (
         <AddProject parentId={project.id} depth={depth + 1} onDone={() => setAdding(false)} />
       )}
-      <ColorDialog
-        open={dialog === "color"}
-        title={`Colour for ${project.name}`}
-        value={project.color}
-        onPick={(color) => run(() => workspace.updateProject(project.id, { color }))}
-        onClose={() => setDialog(null)}
-      />
-      <MoveDialog open={dialog === "move"} project={project} onClose={() => setDialog(null)} />
-      <AccountDialog
-        open={dialog === "account"}
-        project={project}
-        onClose={() => setDialog(null)}
-      />
-      <ProjectDefaultsDialog
-        open={dialog === "defaults"}
-        project={project}
-        onClose={() => setDialog(null)}
-      />
-      <ConfirmDialog
-        open={dialog === "delete"}
-        title="Delete project?"
-        confirm="Delete"
-        onConfirm={remove}
-        onCancel={() => setDialog(null)}
-      >
-        <p>
-          <strong className="text-fg">{project.name}</strong>
-          {subprojects > 0
-            ? ", its sub-projects, and all of their tasks will be deleted."
-            : " and all of its tasks will be deleted."}
-        </p>
-      </ConfirmDialog>
     </li>
   );
 }

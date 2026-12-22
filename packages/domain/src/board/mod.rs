@@ -8,7 +8,7 @@
 //! Rules:
 //!
 //! - Every column of the kind is shown, empty or not, in a fixed order, with the column for tasks
-//!   without a value ("No section", "No priority", "No label", "No date").
+//!   without a value ("No Section", "No Priority", "No Label", "No Date").
 //! - A subtask whose parent is also on the board rides on its parent's card; one whose parent is
 //!   not (a label board) gets its own card.
 //! - A recurring task has one card, on its current due date.
@@ -113,7 +113,7 @@ fn empty(key: &str, title: &str) -> Column {
 
 fn priority_title(level: u8) -> String {
     if level == NO_PRIORITY {
-        "No priority".to_owned()
+        "No Priority".to_owned()
     } else {
         format!("Priority {level}")
     }
@@ -122,7 +122,7 @@ fn priority_title(level: u8) -> String {
 /// The columns of a board, empty ones included, before any card is placed.
 fn frame(by: Columns, scope: &Scope) -> Vec<Column> {
     match by {
-        Columns::Section => std::iter::once(empty(NONE, "No section"))
+        Columns::Section => std::iter::once(empty(NONE, "No Section"))
             .chain(
                 scope
                     .sections()
@@ -137,14 +137,14 @@ fn frame(by: Columns, scope: &Scope) -> Vec<Column> {
             .labels()
             .into_iter()
             .map(|label| empty(&label.id, &label.name))
-            .chain(std::iter::once(empty(NONE, "No label")))
+            .chain(std::iter::once(empty(NONE, "No Label")))
             .collect(),
         Columns::Due => vec![
             empty(OVERDUE, "Overdue"),
             empty(TODAY, "Today"),
-            empty(THIS_WEEK, "This week"),
+            empty(THIS_WEEK, "This Week"),
             empty(LATER, "Later"),
-            empty(NO_DATE, "No date"),
+            empty(NO_DATE, "No Date"),
         ],
     }
 }
@@ -260,7 +260,7 @@ pub fn due(key: &str, current: Option<Due>, scope: &Scope) -> Result<Option<Due>
 }
 
 /// The labels after a card moves from label column `from` to `to`: `from` is replaced by `to`;
-/// "No label" clears them all.
+/// "No Label" clears them all.
 fn relabel(labels: &[String], from: &str, to: &str) -> Vec<String> {
     if to == NONE {
         return Vec::new();

@@ -1,8 +1,9 @@
 import type { ComponentProps, ReactNode } from "react";
 import { LuX } from "react-icons/lu";
 
+/** The frame of an open task: a bar with its place, menu and close button, and its fields. */
 export function TaskPanel({
-  title,
+  place,
   onClose,
   actions,
   footer,
@@ -10,7 +11,8 @@ export function TaskPanel({
   className,
   ...props
 }: ComponentProps<"div"> & {
-  title: string;
+  /** Where the task is: its project and section, or its parent. */
+  place: ReactNode;
   onClose: () => void;
   actions?: ReactNode;
   footer: ReactNode;
@@ -18,30 +20,19 @@ export function TaskPanel({
   return (
     <div className={`task-panel ${className ?? ""}`} {...props}>
       <header className="task-panel-bar">
-        <h2>{title}</h2>
-        <div className="flex items-center gap-2">
-          {actions}
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`Close ${title.toLowerCase()}`}
-            onClick={onClose}
-          >
-            <LuX aria-hidden size={19} />
-          </button>
-        </div>
+        <div className="min-w-0 flex-1 text-xs text-muted">{place}</div>
+        {actions}
+        <button
+          type="button"
+          className="square-button"
+          aria-label="Close Task Details"
+          onClick={onClose}
+        >
+          <LuX aria-hidden size={16} />
+        </button>
       </header>
       <div className="task-panel-body">{children}</div>
       <footer className="task-panel-footer">{footer}</footer>
     </div>
-  );
-}
-
-export function DetailGroup({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="task-panel-group" aria-label={title}>
-      <h3>{title}</h3>
-      <div className="task-panel-fields">{children}</div>
-    </section>
   );
 }

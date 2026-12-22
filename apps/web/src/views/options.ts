@@ -2,23 +2,23 @@
 // view, what the menu offers, and the hint a manual list shows once it is sorted. Sorting and
 // grouping themselves are the domain's `runFilter`.
 
-import type { Filter, GroupBy, SortKey, ViewOptions } from "@taskies/wasm";
+import type { Columns, Filter, GroupBy, SortKey, ViewOptions } from "@taskies/wasm";
 
 export const SORT_KEYS: readonly { key: SortKey; label: string }[] = [
-  { key: "due", label: "Due date" },
+  { key: "due", label: "Due Date" },
   { key: "priority", label: "Priority" },
   { key: "title", label: "Name" },
-  { key: "created", label: "Date added" },
-  { key: "modified", label: "Date changed" },
+  { key: "created", label: "Date Added" },
+  { key: "modified", label: "Date Changed" },
   { key: "project", label: "Project" },
-  { key: "spent", label: "Time spent" },
+  { key: "spent", label: "Time Spent" },
   { key: "estimate", label: "Estimate" },
-  { key: "order", label: "Manual order" },
+  { key: "order", label: "Manual Order" },
 ];
 
 export const GROUPS: readonly { value: GroupBy; label: string }[] = [
   { value: "none", label: "None" },
-  { value: "due", label: "Due date" },
+  { value: "due", label: "Due Date" },
   { value: "priority", label: "Priority" },
   { value: "project", label: "Project" },
   { value: "label", label: "Label" },
@@ -36,6 +36,13 @@ const NESTED = new Set(["inbox", "project"]);
 /** Lists that show where a task starts later (hide until). */
 export const HIDES_LATER = new Set(["inbox", "project", "label"]);
 
+/** What a view's board starts with as columns; the rest use the due date. */
+const BOARD_COLUMNS: Record<string, Columns> = {
+  project: "section",
+  inbox: "section",
+  today: "priority",
+};
+
 /** The options a view starts with. */
 export function defaultOptions(view: string): ViewOptions {
   const kind = viewKind(view);
@@ -46,7 +53,7 @@ export function defaultOptions(view: string): ViewOptions {
     flat: !NESTED.has(kind),
     compact: false,
     layout: "list",
-    board: { columns: kind === "project" || kind === "inbox" ? "section" : "due", collapsed: [] },
+    board: { columns: BOARD_COLUMNS[kind] ?? "due", collapsed: [] },
   };
 }
 

@@ -1,21 +1,22 @@
-import { Board } from "@web/components/Board/Board";
-import { useBoardTasks } from "@web/components/Board/useBoardTasks";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { useUi } from "@web/components/Shell/ui";
 import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
-import { FilterLists } from "@web/components/View/FilterLists";
+import { FilterBar } from "@web/components/View/FilterBar";
+import { NotFound } from "@web/components/View/NotFound";
+import { TaskViews } from "@web/components/View/TaskViews";
+import { LAYOUTS, useLayoutView } from "@web/components/View/useLayoutView";
+import { useScope } from "@web/components/View/useScope";
 import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
-import path from "@web/routes/path";
-import { isBoard } from "@web/views/board";
+import { ViewSwitch } from "@web/components/View/ViewSwitch";
 import { colorHex } from "@web/views/colors";
 import { tryParse } from "@web/views/filters";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo } from "react";
 import { LuPencil } from "react-icons/lu";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 
 export default function FilterPage() {
   const { id = "" } = useParams();
@@ -31,22 +32,12 @@ function FilterView({ id }: { id: string }) {
   const view = `filter:${id}`;
   const settings = useViewOptions(view, filter?.options);
   const { options } = settings;
+  const [layout, setLayout] = useLayoutView(view, settings);
+  const [scope, setScope] = useScope(settings);
   const filters = useMemo(() => (filter ? tryParse(filter.query) : null), [filter]);
-  const board = isBoard(view, options);
-  const cards = useBoardTasks(board ? filters : null, options);
 
   if (!filter) {
-    return (
-      <>
-        <PageTitle page="Filter Not Found" />
-        <EmptyState title="This filter does not exist">It may have been deleted.</EmptyState>
-        <p className="text-center">
-          <Link to={path.inbox} className="text-sm font-semibold text-accent-text hover:underline">
-            Go to Inbox
-          </Link>
-        </p>
-      </>
-    );
+    return <NotFound what="Filter" />;
   }
 
   return (
@@ -58,9 +49,10 @@ function FilterView({ id }: { id: string }) {
         subtitle={<code className="font-mono text-xs break-all">{filter.query}</code>}
         actions={
           <>
+            <ViewSwitch views={LAYOUTS} value={layout} onChange={setLayout} />
             <button
               type="button"
-              className="header-button"
+              className="outline-button"
               onClick={() => editFilter({ id: filter.id })}
             >
               <LuPencil aria-hidden size={13} />
@@ -70,13 +62,14 @@ function FilterView({ id }: { id: string }) {
           </>
         }
       />
-      {filters && board ? (
-        <Board view={view} settings={settings} tasks={cards} label={filter.name} mixed />
-      ) : filters ? (
-        <FilterLists
+      <FilterBar scope={scope} onChange={setScope} />
+      {filters ? (
+        <TaskViews
+          view={view}
+          layout={layout}
+          settings={settings}
+          scope={scope}
           filters={filters}
-          options={options}
-          list={view}
           label={filter.name}
           headings={filters.length > 1}
           empty={

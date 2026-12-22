@@ -95,7 +95,8 @@ describe("screens", () => {
     expect(render("/settings/assistant", providers)).not.toContain("Clear Action Log");
 
     const managed = await configured();
-    expect(render("/inbox", managed)).toContain('href="/assistant"');
+    expect(render("/search", providers)).not.toContain("Ask AI");
+    expect(render("/search", managed)).toContain("Ask AI");
     expect(render("/settings", managed)).toContain('href="/settings/assistant"');
   });
 

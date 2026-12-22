@@ -6,8 +6,8 @@ import EmailLinkPage from "@web/routes/auth/email";
 import RecoverPage from "@web/routes/auth/recover";
 import SignupPage from "@web/routes/auth/signup";
 import { AllTasksPage, CompletedPage, NoDatePage } from "@web/routes/builtin/page";
-import CalendarPage from "@web/routes/calendar/page";
 import FilterPage from "@web/routes/filter/page";
+import FiltersPage from "@web/routes/filters/page";
 import InboxPage from "@web/routes/inbox/page";
 import LabelPage from "@web/routes/label/page";
 import NotFoundPage from "@web/routes/not-found/page";
@@ -24,14 +24,14 @@ import { Navigate, Route, Routes } from "react-router-dom";
 export function AppRouter({ notices }: { notices: Notices }) {
   return (
     <Routes>
-      <Route path={path.home} element={<Navigate to={path.inbox} replace />} />
+      <Route path={path.home} element={<Navigate to={path.today} replace />} />
       <Route element={<Shell notices={notices} />}>
         <Route path={path.inbox} element={<InboxPage />} />
         <Route path={path.today} element={<TodayPage />} />
         <Route path={path.upcoming} element={<UpcomingPage />} />
-        <Route path={path.calendar} element={<CalendarPage />} />
         <Route path={path.project} element={<ProjectPage />} />
         <Route path={path.label} element={<LabelPage />} />
+        <Route path={path.filters} element={<FiltersPage />} />
         <Route path={path.filter} element={<FilterPage />} />
         <Route path={path.search} element={<SearchPage />} />
         <Route path={path.completed} element={<CompletedPage />} />

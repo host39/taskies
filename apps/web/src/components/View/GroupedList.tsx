@@ -1,10 +1,10 @@
 import type { Group, Task } from "@taskies/wasm";
-import { toggleCollapsed, useCollapsed } from "@web/components/Shell/collapsed";
+import { useCollapsed } from "@web/components/Shell/collapsed";
 import { TaskRows, treeRows } from "@web/components/TaskList/TaskList";
+import { TaskGroup } from "@web/components/View/TaskGroup";
 import type { Row } from "@web/views/tree";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo } from "react";
-import { LuChevronDown } from "react-icons/lu";
 
 type GroupedListProps = {
   /** The groups of one list, as `runFilter` returns them. */
@@ -41,42 +41,17 @@ export function GroupedList({ groups, list, label, flat, mixed = true }: Grouped
     );
   }
   return (
-    <div className="space-y-3">
-      {groups.map((group) => {
-        const key = `group:${list}:${group.key}`;
-        const collapsed = keys.has(key);
-        const id = `group-${list}-${group.key}`.replace(/[^\w-]/g, "-");
-        return (
-          <section key={group.key} aria-labelledby={`${id}-heading`}>
-            <h3 id={`${id}-heading`} className="group-heading">
-              <span className="truncate">{group.title}</span>
-              <span className="text-xs font-normal text-faint">
-                <span className="sr-only">, tasks: </span>
-                {group.ids.length}
-              </span>
-              <button
-                type="button"
-                className="group-toggle ml-auto"
-                aria-expanded={!collapsed}
-                aria-controls={id}
-                aria-label={`${collapsed ? "Expand" : "Collapse"} ${group.title}`}
-                onClick={() => toggleCollapsed(key)}
-              >
-                <LuChevronDown
-                  aria-hidden
-                  size={16}
-                  className={`transition-transform ${collapsed ? "" : "rotate-180"}`}
-                />
-              </button>
-            </h3>
-            {!collapsed && (
-              <div id={id}>
-                <TaskRows rows={rows(group.ids)} label={group.title} mixed={mixed} parents={flat} />
-              </div>
-            )}
-          </section>
-        );
-      })}
-    </div>
+    <>
+      {groups.map((group) => (
+        <TaskGroup
+          key={group.key}
+          name={`${list}:${group.key}`}
+          title={group.title}
+          count={group.ids.length}
+        >
+          <TaskRows rows={rows(group.ids)} label={group.title} mixed={mixed} parents={flat} />
+        </TaskGroup>
+      ))}
+    </>
   );
 }

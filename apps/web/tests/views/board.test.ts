@@ -34,13 +34,14 @@ beforeAll(() => {
 const columns = [column("p1", ["a", "b", "c"]), column("p2", [])];
 
 describe("board options", () => {
-  test("projects, the Inbox, labels and filters can be boards", () => {
+  test("Today, projects, the Inbox, labels and filters can be boards", () => {
     expect(hasBoard("project:1")).toBe(true);
     expect(hasBoard("inbox")).toBe(true);
     expect(hasBoard("label:1")).toBe(true);
     expect(hasBoard("filter:1")).toBe(true);
-    expect(hasBoard("today")).toBe(false);
-    expect(isBoard("today", { ...defaultOptions("today"), layout: "board" })).toBe(false);
+    expect(hasBoard("today")).toBe(true);
+    expect(hasBoard("completed")).toBe(false);
+    expect(isBoard("completed", { ...defaultOptions("completed"), layout: "board" })).toBe(false);
     expect(isBoard("project:1", { ...defaultOptions("project:1"), layout: "board" })).toBe(true);
   });
 

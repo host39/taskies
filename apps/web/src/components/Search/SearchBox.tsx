@@ -1,18 +1,11 @@
 import { searchPath } from "@web/routes/path";
 import { clearRecent, loadRecent, rememberSearch } from "@web/views/searches";
-import { type FormEvent, type Ref, useEffect, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import { LuHistory, LuSearch } from "react-icons/lu";
 import { useLocation, useNavigate } from "react-router-dom";
 
-type SearchBoxProps = {
-  /** The input, so `/` can focus it from anywhere. */
-  ref?: Ref<HTMLInputElement>;
-  /** The phone search page's box: full width, touch sized, focused on open. */
-  large?: boolean;
-};
-
-/** The search box in the top bar: Enter opens the search page; focus lists recent searches. */
-export function SearchBox({ ref, large = false }: SearchBoxProps) {
+/** The phone search page's field: Enter shows the results; focus lists recent searches. */
+export function SearchBox() {
   const navigate = useNavigate();
   const location = useLocation();
   const listId = useId();
@@ -42,21 +35,20 @@ export function SearchBox({ ref, large = false }: SearchBoxProps) {
     : [];
 
   return (
-    <search className={`relative w-full ${large ? "" : "max-w-72"}`}>
+    <search className="relative w-full">
       <form onSubmit={submit}>
         <LuSearch
           aria-hidden
-          size={large ? 18 : 15}
+          size={18}
           className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint"
         />
         <input
-          ref={ref}
           type="search"
           aria-label="Search tasks"
           placeholder="Search"
           // biome-ignore lint/a11y/noAutofocus: the phone search page exists to type a query
-          autoFocus={large && !current}
-          className={`text-field rounded-full bg-hover pr-8 focus:bg-canvas ${large ? "h-12 pl-10 text-base" : "h-8 py-1 pl-8"}`}
+          autoFocus={!current}
+          className="text-field h-12 rounded-xl pr-8 pl-10 text-base"
           value={text}
           onChange={(event) => setText(event.target.value)}
           onFocus={() => {
@@ -72,9 +64,6 @@ export function SearchBox({ ref, large = false }: SearchBoxProps) {
             }
           }}
         />
-        <kbd className="kbd pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 py-0 md:inline-flex">
-          /
-        </kbd>
         {shown.length > 0 && (
           <ul
             id={listId}

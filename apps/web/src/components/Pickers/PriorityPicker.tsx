@@ -1,42 +1,22 @@
 import { moveFocus } from "@web/components/Menu/Menu";
-import { Popover } from "@web/components/Popover/Popover";
-import {
-  PRIORITIES,
-  type Priority,
-  priorityColor,
-  priorityTag,
-  toPriority,
-} from "@web/views/priority";
+import { Popover, type TriggerProps } from "@web/components/Popover/Popover";
+import { PRIORITIES, type Priority, priorityColor, toPriority } from "@web/views/priority";
+import type { ReactNode } from "react";
 import { LuCheck, LuFlag } from "react-icons/lu";
 
 type PriorityPickerProps = {
   value: number;
   onChange: (priority: Priority) => void;
+  /** Draws the button that opens the menu. */
+  trigger: (props: TriggerProps) => ReactNode;
 };
 
-/** The flag button and its menu of the four priorities. */
-export function PriorityPicker({ value, onChange }: PriorityPickerProps) {
+/** The menu of the four priorities. */
+export function PriorityPicker({ value, onChange, trigger }: PriorityPickerProps) {
   const current = toPriority(value);
-  const name = PRIORITIES.find((item) => item.value === current)?.name ?? "Priority 4";
 
   return (
-    <Popover
-      role="menu"
-      label="Priority"
-      align="start"
-      className="min-w-44 py-1"
-      trigger={(props) => (
-        <button type="button" className="chip" aria-label={`Priority: ${name}`} {...props}>
-          <LuFlag
-            aria-hidden
-            size={14}
-            style={{ color: priorityColor(current) }}
-            fill={current === 4 ? "none" : "currentColor"}
-          />
-          {priorityTag(current) || "Priority"}
-        </button>
-      )}
-    >
+    <Popover role="menu" label="Priority" align="start" className="min-w-44 py-1" trigger={trigger}>
       {(close) => (
         // biome-ignore lint/a11y/noStaticElementInteractions: arrow keys move between the items
         <div onKeyDown={moveFocus}>

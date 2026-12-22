@@ -7,13 +7,13 @@ import {
   heat,
   loadView,
   minutes,
-  NO_FILTER,
   periodTitle,
   saveView,
   step,
   toOptions,
   weekdayNames,
 } from "@web/views/calendar";
+import { NO_SCOPE } from "@web/views/scope";
 
 function memory(): Pick<Storage, "getItem" | "setItem"> {
   const values = new Map<string, string>();
@@ -26,14 +26,15 @@ function memory(): Pick<Storage, "getItem" | "setItem"> {
 }
 
 describe("calendar view state", () => {
-  test("remembers the last view under a taskies key, month by default", () => {
+  test("remembers the last view under a taskies key, the page's own by default", () => {
     const storage = memory();
-    expect(loadView(storage)).toBe("month");
+    expect(loadView("month", storage)).toBe("month");
+    expect(loadView("list", storage)).toBe("list");
     saveView("year", storage);
-    expect(storage.getItem("taskies.calendar.view")).toBe("year");
-    expect(loadView(storage)).toBe("year");
-    storage.setItem("taskies.calendar.view", "decade");
-    expect(loadView(storage)).toBe("month");
+    expect(storage.getItem("taskies.upcoming.view")).toBe("year");
+    expect(loadView("month", storage)).toBe("year");
+    storage.setItem("taskies.upcoming.view", "decade");
+    expect(loadView("month", storage)).toBe("month");
   });
 
   test("previous and next move by a week, a month or a year", () => {
@@ -78,7 +79,6 @@ describe("calendar view state", () => {
     expect(calendarKey("n")).toEqual({ kind: "step", direction: 1 });
     expect(calendarKey("p")).toEqual({ kind: "step", direction: -1 });
     expect(calendarKey(".")).toEqual({ kind: "today" });
-    expect(calendarKey("3")).toEqual({ kind: "view", view: "year" });
     expect(calendarKey("x")).toBeNull();
     expect(arrowTarget("ArrowDown", "2026-12-28")).toBe("2027-01-04");
     expect(arrowTarget("ArrowLeft", "2026-12-01")).toBe("2026-11-30");
@@ -86,7 +86,7 @@ describe("calendar view state", () => {
   });
 
   test("turns filters into the domain's options, sub-projects included", () => {
-    expect(toOptions(NO_FILTER)).toEqual({
+    expect(toOptions(NO_SCOPE)).toEqual({
       completed: false,
       projects: [],
       labels: [],

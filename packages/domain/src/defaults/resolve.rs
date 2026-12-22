@@ -34,7 +34,7 @@ pub struct Context {
     #[cfg_attr(feature = "ts", ts(optional, type = "string"))]
     #[serde(default)]
     pub date: Option<Date>,
-    /// No due date, whatever the defaults say (a board's "No date" column).
+    /// No due date, whatever the defaults say (a board's "No Date" column).
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub undated: bool,

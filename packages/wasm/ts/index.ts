@@ -52,6 +52,8 @@ import type { Reminder } from "#generated/Reminder";
 import type { ReminderMode } from "#generated/ReminderMode";
 import type { ReminderOptions } from "#generated/ReminderOptions";
 import type { RepeatDefault } from "#generated/RepeatDefault";
+import type { Revival } from "#generated/Revival";
+import type { Revived } from "#generated/Revived";
 import type { SavedFilter } from "#generated/SavedFilter";
 import type { Section } from "#generated/Section";
 import type { Snooze } from "#generated/Snooze";
@@ -129,6 +131,8 @@ export type {
   ReminderMode,
   ReminderOptions,
   RepeatDefault,
+  Revival,
+  Revived,
   SavedFilter,
   Section,
   Snooze,
@@ -748,6 +752,14 @@ export function checkSyncRecord(kind: RecordKind, data: unknown): void {
  */
 export function recordAccounts(records: Member[], members: Members): (string | null)[] {
   return wasm.recordAccounts(records, defined(members));
+}
+
+/**
+ * What the tasks left after a sync run need again, because another device deleted it while they
+ * were edited: records to store and to push.
+ */
+export function revive(input: Revival, now: number): Revived {
+  return wasm.revive(defined(input), now);
 }
 
 /**

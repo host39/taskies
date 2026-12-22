@@ -4,7 +4,7 @@ import { dragId } from "@web/views/drag";
 type EmptyDropProps = {
   projectId: string;
   sectionId: string | null;
-  /** Where the task would go, for screen readers ("Later", "No section"). */
+  /** Where the task would go, for screen readers ("Later", "No Section"). */
   label: string;
 };
 

@@ -53,6 +53,13 @@ export function rescheduledLabel(due: Due, today: string): string {
   return `Rescheduled to ${shortDate(due.date, today)}${time}`;
 }
 
+/** "7 Dec", with the year when it is not `today`'s. */
+export function dayMonth(date: string, today: string): string {
+  const day = parse(date);
+  const text = `${day.getDate()} ${MONTHS[day.getMonth()]}`;
+  return date.slice(0, 4) === today.slice(0, 4) ? text : `${text} ${day.getFullYear()}`;
+}
+
 /** A day heading in Upcoming: "Today", "Tomorrow", or "Mon 7 Dec". */
 export function dayHeading(date: string, today: string): string {
   const offset = daysBetween(today, date);
@@ -77,11 +84,7 @@ export function dueLabel(due: Due, today: string): string {
   else if (offset === 1) text = "Tomorrow";
   else if (offset === -1) text = "Yesterday";
   else if (offset > 1 && offset < 7) text = WEEKDAYS[parse(due.date).getDay()] ?? due.date;
-  else {
-    const day = parse(due.date);
-    text = `${day.getDate()} ${MONTHS[day.getMonth()]}`;
-    if (due.date.slice(0, 4) !== today.slice(0, 4)) text += ` ${day.getFullYear()}`;
-  }
+  else text = dayMonth(due.date, today);
   return due.time ? `${text} ${shortTime(due.time)}` : text;
 }
 
@@ -93,4 +96,24 @@ export function localTime(date: Date): string {
 /** The local offset from UTC in minutes (east is positive). */
 export function utcOffset(date: Date): number {
   return -date.getTimezoneOffset();
+}
+
+/** How long ago a moment was: "Just Now", "4 Min Ago", "2 Hours Ago", "3 Days Ago". */
+export function agoLabel(then: number, now: number): string {
+  const minutes = Math.floor(Math.max(0, now - then) / 60_000);
+  if (minutes < 1) return "Just Now";
+  if (minutes < 60) return `${minutes} Min Ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours === 1 ? "1 Hour Ago" : `${hours} Hours Ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "1 Day Ago" : `${days} Days Ago`;
+}
+
+/** "Wednesday, 16 December". */
+export function longDate(date: string): string {
+  return parse(date).toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
 }

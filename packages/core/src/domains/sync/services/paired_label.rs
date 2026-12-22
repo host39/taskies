@@ -144,6 +144,7 @@ impl SyncService {
                 kind: Kind::Labels,
                 id: edit.id,
                 seq: sequence,
+                revived: false,
             }],
             ..Synced::default()
         })

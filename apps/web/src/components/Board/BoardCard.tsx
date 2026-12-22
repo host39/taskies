@@ -2,14 +2,16 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Task } from "@taskies/wasm";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
-import { useUi } from "@web/components/Shell/ui";
+import { OpenTaskContext, useUi } from "@web/components/Shell/ui";
 import { completeAllItems, useCompletion } from "@web/components/TaskRow/completion";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
 import { TaskMeta } from "@web/components/TaskRow/TaskRow";
+import { useTaskKeys } from "@web/components/TaskRow/useTaskKeys";
 import { timerItems } from "@web/components/Time/timerItems";
+import { colorHex } from "@web/views/colors";
 import { dueTone } from "@web/views/select";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
-import { type KeyboardEvent, memo } from "react";
+import { type KeyboardEvent, memo, useContext } from "react";
 import { LuArrowLeft, LuArrowRight, LuGripVertical, LuTrash2 } from "react-icons/lu";
 
 type BoardCardProps = {
@@ -46,13 +48,16 @@ export const BoardCard = memo(function BoardCard({
     id: `card:${column}:${task.id}`,
     data: { type: "card", id: task.id, column, label: task.title },
   });
+  const selected = useContext(OpenTaskContext) === task.id;
   const completion = useCompletion(task);
   const done = task.completedAt !== null;
   const overdue = !done && dueTone(task, today) === "overdue";
   const project = mixed ? projects.find((item) => item.id === task.projectId) : undefined;
 
+  const keys = useTaskKeys(task, () => void completion.toggle());
   const onKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
     drag.listeners?.onKeyDown?.(event);
+    keys.onKeyDown(event);
     if (event.defaultPrevented || event.altKey || !(event.ctrlKey || event.metaKey)) return;
     if (event.key === "ArrowLeft" && !first) {
       event.preventDefault();
@@ -96,6 +101,7 @@ export const BoardCard = memo(function BoardCard({
       data-card={task.id}
       data-column={column}
       data-overdue={overdue || undefined}
+      data-selected={selected || undefined}
       className={`board-card group/row ${drag.isDragging ? "opacity-40" : ""}`}
       {...drag.listeners}
       onKeyDown={onKeyDown}
@@ -116,25 +122,32 @@ export const BoardCard = memo(function BoardCard({
         blocked={completion.blocked}
         hasSubtasks={completion.hasSubtasks}
         onToggle={() => void completion.toggle()}
-        className="mt-[3px] pointer-coarse:mt-px"
+        className="mt-px"
       />
-      <button
-        type="button"
-        className="min-w-0 flex-1 rounded-sm text-left"
-        onClick={() => openTask(task.id)}
-      >
+      <button type="button" data-open-task className="task-open" onClick={() => openTask(task.id)}>
         <span
-          className={`block text-sm leading-6 break-words pointer-coarse:text-base ${done ? "text-muted line-through" : "text-fg"}`}
+          className={`block text-sm leading-5 break-words pointer-coarse:text-base ${done ? "text-muted line-through" : "text-fg"}`}
         >
           {task.title}
         </span>
-        <TaskMeta task={task} project={project} />
+        <TaskMeta task={task} />
+        {project && (
+          <span className="mt-1 flex items-center gap-1.5 text-xs text-muted">
+            <span
+              aria-hidden
+              className="color-square"
+              style={{ background: colorHex(project.color) }}
+            />
+            <span className="truncate">{project.name}</span>
+          </span>
+        )}
       </button>
       <Menu
         label={`Options for ${task.title}`}
         items={items}
         className="-my-0.5 md:opacity-0 md:group-hover/row:opacity-100 md:focus-visible:opacity-100 md:aria-expanded:opacity-100"
       />
+      {keys.dialogs}
     </li>
   );
 });

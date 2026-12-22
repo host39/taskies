@@ -1,6 +1,7 @@
 import { type Filter, searchTasks } from "@taskies/wasm";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { SearchBox } from "@web/components/Search/SearchBox";
+import { SearchTabs } from "@web/components/Search/SearchTabs";
 import { useUi } from "@web/components/Shell/ui";
 import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
@@ -19,7 +20,7 @@ import { Link, useSearchParams } from "react-router-dom";
 const VIEW = "search";
 const ALL: Filter[] = [{ kind: "all" }];
 
-/** Search results for `?q=`, with "Save as filter"; recent searches while the box is empty. */
+/** Search results for `?q=`, with "Save as Filter"; recent searches while the box is empty. */
 export default function SearchPage() {
   const [params] = useSearchParams();
   const query = (params.get("q") ?? "").trim();
@@ -56,15 +57,16 @@ export default function SearchPage() {
                 onClick={() => editFilter({ name: query, query: `search: ${query}` })}
               >
                 <LuSave aria-hidden size={13} />
-                Save as filter
+                Save as Filter
               </button>
               <ViewOptionsMenu settings={settings} />
             </>
           ) : undefined
         }
       />
-      <div className="mb-4 md:hidden">
-        <SearchBox large />
+      <div className="mb-4 space-y-1 md:hidden">
+        <SearchBox />
+        <SearchTabs />
       </div>
       {query ? (
         <FilterLists

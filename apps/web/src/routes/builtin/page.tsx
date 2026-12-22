@@ -2,7 +2,9 @@ import type { Filter } from "@taskies/wasm";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
-import { FilterLists } from "@web/components/View/FilterLists";
+import { FilterBar } from "@web/components/View/FilterBar";
+import { TaskViews } from "@web/components/View/TaskViews";
+import { useScope } from "@web/components/View/useScope";
 import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
@@ -35,14 +37,18 @@ export const BUILTINS = {
 export function BuiltinPage({ view, title, filters, empty }: Builtin) {
   const settings = useViewOptions(view);
   const { options } = settings;
+  const [scope, setScope] = useScope(settings);
   return (
     <DensityContext.Provider value={options.compact}>
       <PageTitle page={title} />
       <ViewHeader title={title} actions={<ViewOptionsMenu settings={settings} />} />
-      <FilterLists
+      <FilterBar scope={scope} onChange={setScope} />
+      <TaskViews
+        view={view}
+        layout="list"
+        settings={settings}
+        scope={scope}
         filters={filters}
-        options={options}
-        list={view}
         label={title}
         empty={<EmptyState title={empty[0]}>{empty[1]}</EmptyState>}
       />

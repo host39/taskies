@@ -1,9 +1,8 @@
 import { TimerPill } from "@web/components/Time/TimerPill";
-import { HelperLink } from "@web/components/TopBar/HelperLink";
-import { SyncIndicator } from "@web/components/TopBar/SyncIndicator";
 import path from "@web/routes/path";
-import { LuMenu, LuPlus, LuSearch } from "react-icons/lu";
-import { Link } from "react-router-dom";
+import type { IconType } from "react-icons";
+import { LuCalendar, LuCalendarCheck, LuMenu, LuPlus, LuSearch } from "react-icons/lu";
+import { Link, matchPath, useLocation } from "react-router-dom";
 
 type BottomBarProps = {
   sidebarOpen: boolean;
@@ -12,40 +11,52 @@ type BottomBarProps = {
   onQuickAdd?: () => void;
 };
 
+const TABS: readonly { label: string; to: string; also: string[]; icon: IconType }[] = [
+  { label: "Today", to: path.today, also: [], icon: LuCalendarCheck },
+  { label: "Upcoming", to: path.upcoming, also: [], icon: LuCalendar },
+  { label: "Search", to: path.search, also: [path.assistant], icon: LuSearch },
+];
+
 /**
- * The bar at the bottom of a phone screen, in reach of a thumb: the drawer, search, the AI helper
- * once it is set up, the running timer, a sync problem when there is one (a pull down syncs),
- * and the big add button.
+ * The bar at the bottom of a phone screen, in reach of a thumb: Today, Upcoming, Search, and
+ * Browse, which opens the drawer with everything else. The running timer sits above it, and the
+ * round add button floats over the page.
  */
 export function BottomBar({ sidebarOpen, onToggleSidebar, onQuickAdd }: BottomBarProps) {
+  const { pathname } = useLocation();
+  const on = TABS.find((tab) => [tab.to, ...tab.also].some((item) => matchPath(item, pathname)));
   return (
-    <nav
-      aria-label="Phone"
-      className="bottom-bar fixed inset-x-0 bottom-0 z-20 flex items-center gap-1 bg-sidebar pt-2 pr-[calc(1rem+var(--safe-right))] pb-[calc(0.5rem+var(--safe-bottom))] pl-[calc(0.5rem+var(--safe-left))] shadow-[0_-1px_0_var(--line)] md:hidden"
-    >
-      <button
-        type="button"
-        className="bar-button"
-        aria-label={sidebarOpen ? "Close menu" : "Open menu"}
-        aria-expanded={sidebarOpen}
-        aria-controls="sidebar"
-        onClick={onToggleSidebar}
-      >
-        <LuMenu aria-hidden size={24} />
-      </button>
-      <Link to={path.search} className="bar-button" aria-label="Search">
-        <LuSearch aria-hidden size={22} />
-      </Link>
-      <HelperLink className="bar-button" size={22} />
-      <div className="flex min-w-0 flex-1 items-center gap-2 px-1">
-        <TimerPill />
-        <SyncIndicator quiet />
-      </div>
+    <div className="bottom-bar">
       {onQuickAdd && (
         <button type="button" className="fab" aria-label="Quick Add" onClick={onQuickAdd}>
           <LuPlus aria-hidden size={28} />
         </button>
       )}
-    </nav>
+      <TimerPill />
+      <nav aria-label="Phone" className="grid grid-cols-4">
+        {TABS.map((tab) => (
+          <Link
+            key={tab.to}
+            to={tab.to}
+            className="bar-tab"
+            aria-current={tab === on ? "page" : undefined}
+          >
+            <tab.icon aria-hidden size={22} />
+            {tab.label}
+          </Link>
+        ))}
+        <button
+          type="button"
+          className="bar-tab"
+          data-active={on === undefined || undefined}
+          aria-expanded={sidebarOpen}
+          aria-controls="sidebar"
+          onClick={onToggleSidebar}
+        >
+          <LuMenu aria-hidden size={22} />
+          Browse
+        </button>
+      </nav>
+    </div>
   );
 }

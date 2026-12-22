@@ -38,6 +38,11 @@ export function inProject(tasks: Task[], projectId: string, completed = false): 
   return completed ? [...open, ...mine.filter((task) => task.completedAt !== null)] : open;
 }
 
+/** "8 Open": the open tasks of a project, for its heading. */
+export function openCount(tasks: Task[], projectId: string): string {
+  return `${inProject(tasks, projectId).length} Open`;
+}
+
 /** Today's page: overdue tasks, then the rest due today. */
 export function todaySections(tasks: Task[], today: string, completed = false) {
   const overdue = inView(tasks, { kind: "overdue" }, today, completed);
@@ -46,6 +51,18 @@ export function todaySections(tasks: Task[], today: string, completed = false) {
     (task) => !late.has(task.id)
   );
   return { overdue, today: due };
+}
+
+/** The tasks due after today, up to `days` days ahead, soonest first. */
+export function nextDays(tasks: Task[], today: string, days: number, completed = false): Task[] {
+  return inView(tasks, { kind: "upcoming", days }, today, completed)
+    .filter((task) => task.due !== null && task.due.date > today)
+    .sort((a, b) => dueKey(a).localeCompare(dueKey(b)));
+}
+
+/** Sorts by date, then time; a day's tasks without a time come first. */
+function dueKey(task: Task): string {
+  return `${task.due?.date ?? ""}T${task.due?.time ?? ""}`;
 }
 
 /** Upcoming's tasks by day, one entry for every day in the range (empty days included). */

@@ -384,6 +384,9 @@ class Run {
     }
   }
 
+  /** Tasks whose push won over a deletion made elsewhere. */
+  private readonly revived: string[] = [];
+
   /** Whether the last response said more records wait. */
   more = false;
 
@@ -420,6 +423,7 @@ class Run {
     const key = syncKey(this.account, accepted.kind as Kind, accepted.id);
     this.seqs.set(key, accepted.seq);
     this.done.push(key);
+    if (accepted.revived && accepted.kind === "tasks") this.revived.push(accepted.id);
   }
 
   private async reject(rejected: SyncResponse["rejected"][number]): Promise<void> {
@@ -500,6 +504,7 @@ class Run {
       remote: this.remote,
       meta,
       done,
+      revived: this.revived,
       warnings: this.warnings,
       ...(this.formChanged ? { formChanged: true } : {}),
       ...(this.locked ? { locked: true } : {}),

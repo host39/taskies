@@ -19,9 +19,3 @@ export function priorityColor(value: number): string {
   const priority = toPriority(value);
   return priority === 4 ? "var(--faint)" : `var(--p${priority})`;
 }
-
-/** The short tag a picker button shows ("P1"), or the empty string for none. */
-export function priorityTag(value: number): string {
-  const priority = toPriority(value);
-  return priority === 4 ? "" : `P${priority}`;
-}

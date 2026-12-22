@@ -21,11 +21,11 @@ export const COLUMN_KINDS: readonly { value: Columns; label: string }[] = [
   { value: "section", label: "Section" },
   { value: "priority", label: "Priority" },
   { value: "label", label: "Label" },
-  { value: "due", label: "Due date" },
+  { value: "due", label: "Due Date" },
 ];
 
 /** Views that can show a board. */
-const BOARDS = new Set(["inbox", "project", "label", "filter"]);
+const BOARDS = new Set(["today", "inbox", "project", "label", "filter"]);
 
 /** Whether a view can be shown as a board. */
 export function hasBoard(view: string): boolean {

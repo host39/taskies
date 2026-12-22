@@ -45,6 +45,9 @@ pub struct Accepted {
     pub kind: Kind,
     pub id: String,
     pub seq: i64,
+    /// The change won over a deletion its device had not seen: what was deleted with the record
+    /// is the device's to restore (`docs/sync.md`, "Edits That Win Over a Deletion").
+    pub revived: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,6 +141,7 @@ impl SyncService {
         // record (a sealed "off" for a key id) decides nothing here; it is never deleted, so
         // devices that hold the key can always find it.
         let mut writes = Vec::new();
+        let mut revived = Vec::new();
         for (kind, mut change) in valid {
             let current = stored.get(&(kind, change.id.clone()));
             let refusal = if kind == Kind::Keyring {
@@ -180,6 +184,12 @@ impl SyncService {
             };
             match verdict {
                 Verdict::Accept => {
+                    revived.push(
+                        change.data.is_some()
+                            && current.is_some_and(|record| {
+                                record.data.is_none() && change.base != Some(record.seq)
+                            }),
+                    );
                     writes.push(Write {
                         kind,
                         id: change.id,
@@ -205,10 +215,12 @@ impl SyncService {
         let accepted: Vec<Accepted> = writes
             .into_iter()
             .zip(&seqs)
-            .map(|(write, seq)| Accepted {
+            .zip(revived)
+            .map(|((write, seq), revived)| Accepted {
                 kind: write.kind,
                 id: write.id,
                 seq: *seq,
+                revived,
             })
             .collect();
 

@@ -796,9 +796,9 @@ fn groups_by_due_bucket() {
             "Overdue",
             "Today",
             "Tomorrow",
-            "Next 7 days",
+            "Next 7 Days",
             "Later",
-            "No date"
+            "No Date"
         ]
     );
     let mut past = due(task("past", "inbox"), date(2026, 12, 1));
@@ -845,7 +845,7 @@ fn groups_by_priority_project_label_and_section() {
             ("none", vec!["child", "home", "p1", "p3", "stuff"]),
         ]
     );
-    assert_eq!(labels[3].1, "No labels");
+    assert_eq!(labels[3].1, "No Labels");
     assert_eq!(
         keys(&grouped(&data, "all", GroupBy::Section)),
         vec![

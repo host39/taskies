@@ -9,26 +9,34 @@ type DateDialogProps = {
   /** The dialog's heading and name: "Due date", "Start date". */
   label: string;
   value: Due | null;
+  /** Leaves out the time and "No Date" (moving several tasks to a day). */
+  dateOnly?: boolean;
   /** The chosen date and time, or `null` for no date. */
   onSave: (value: Due | null) => void;
   onClose: () => void;
 };
 
-/** A date and time picker with shortcuts (Today, Tomorrow, Next week, No date). */
-export function DateDialog({ open, label, value, onSave, onClose }: DateDialogProps) {
+/** A date and time picker with shortcuts (Today, Tomorrow, Next Week, No Date). */
+export function DateDialog({ open, onClose, ...props }: DateDialogProps) {
   return (
     <Dialog
       open={open}
       onClose={onClose}
-      label={label}
+      label={props.label}
       className="md:w-[min(24rem,calc(100vw-2rem))]"
     >
-      <Fields label={label} value={value} onSave={onSave} onClose={onClose} />
+      <Fields {...props} onClose={onClose} />
     </Dialog>
   );
 }
 
-function Fields({ label, value, onSave, onClose }: Omit<DateDialogProps, "open">) {
+function Fields({
+  label,
+  value,
+  dateOnly = false,
+  onSave,
+  onClose,
+}: Omit<DateDialogProps, "open">) {
   const { today } = useUi();
   const [date, setDate] = useState(value?.date ?? "");
   const [time, setTime] = useState(value?.time ? shortTime(value.time) : "");
@@ -36,8 +44,8 @@ function Fields({ label, value, onSave, onClose }: Omit<DateDialogProps, "open">
   const choices = [
     { name: "Today", date: today },
     { name: "Tomorrow", date: addDays(today, 1) },
-    { name: "Next week", date: addDays(today, 7) },
-    { name: "No date", date: "" },
+    { name: "Next Week", date: addDays(today, 7) },
+    ...(dateOnly ? [] : [{ name: "No Date", date: "" }]),
   ];
 
   const submit = (event: FormEvent) => {
@@ -74,19 +82,21 @@ function Fields({ label, value, onSave, onClose }: Omit<DateDialogProps, "open">
             onChange={(event) => setDate(event.target.value)}
           />
         </div>
-        <div>
-          <label htmlFor={ids.time} className="field-label">
-            Time
-          </label>
-          <input
-            id={ids.time}
-            type="time"
-            className="text-field text-base"
-            disabled={!date}
-            value={time}
-            onChange={(event) => setTime(event.target.value)}
-          />
-        </div>
+        {!dateOnly && (
+          <div>
+            <label htmlFor={ids.time} className="field-label">
+              Time
+            </label>
+            <input
+              id={ids.time}
+              type="time"
+              className="text-field text-base"
+              disabled={!date}
+              value={time}
+              onChange={(event) => setTime(event.target.value)}
+            />
+          </div>
+        )}
       </div>
       <div className="sheet-actions px-5 pt-4">
         <button type="button" className="secondary-button" onClick={onClose}>

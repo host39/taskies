@@ -264,6 +264,8 @@ pub struct AcceptedChange {
     pub id: String,
     #[cfg_attr(test, ts(type = "number"))]
     pub seq: i64,
+    /// The change won over a deletion this device had not seen.
+    pub revived: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]

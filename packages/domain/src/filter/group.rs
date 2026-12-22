@@ -49,7 +49,7 @@ fn fixed(rank: usize, key: &str, title: &str) -> Slot {
 fn due_slot(task: &Task, context: &Context) -> Slot {
     let today = context.clock.today;
     let Some(due) = task.due else {
-        return fixed(6, "no-date", "No date");
+        return fixed(6, "no-date", "No Date");
     };
     let ahead = epoch_days(due.date) - epoch_days(today);
     if !task.is_completed() && due.is_overdue(today, context.clock.now) {
@@ -61,7 +61,7 @@ fn due_slot(task: &Task, context: &Context) -> Slot {
     } else if ahead == 1 {
         fixed(3, "tomorrow", "Tomorrow")
     } else if ahead <= 7 {
-        fixed(4, "next-7-days", "Next 7 days")
+        fixed(4, "next-7-days", "Next 7 Days")
     } else {
         fixed(5, "later", "Later")
     }
@@ -74,7 +74,7 @@ fn slots(task: &Task, by: GroupBy, context: &Context) -> Vec<Slot> {
         GroupBy::Priority => {
             let level = task.priority.clamp(1, NO_PRIORITY);
             let title = if level == NO_PRIORITY {
-                "No priority".to_owned()
+                "No Priority".to_owned()
             } else {
                 format!("Priority {level}")
             };
@@ -97,7 +97,7 @@ fn slots(task: &Task, by: GroupBy, context: &Context) -> Vec<Slot> {
                 }
             }
             if found.is_empty() {
-                found.push(fixed(usize::MAX, "none", "No labels"));
+                found.push(fixed(usize::MAX, "none", "No Labels"));
             }
             found
         }
@@ -108,7 +108,7 @@ fn slots(task: &Task, by: GroupBy, context: &Context) -> Vec<Slot> {
                 .and_then(|id| context.section(id));
             match section {
                 Some((section, rank)) => vec![(rank + 1, section.id.clone(), section.name.clone())],
-                None => vec![fixed(0, "none", "No section")],
+                None => vec![fixed(0, "none", "No Section")],
             }
         }
     }

@@ -8,39 +8,24 @@ type TitleFieldProps = {
   tokens: Token[];
   onChange: (text: string) => void;
   onIgnore: (token: Token) => void;
-  /** `compact` in the inline editor, `large` in the phone sheet. */
-  size?: "compact" | "large";
-  placeholder?: string;
 };
 
-/** The frame, and the text style the input and its highlighted copy share. */
-const SIZES = {
-  compact: { frame: "px-3 pt-2.5", copy: "inset-x-3 top-2.5", text: "text-sm font-semibold" },
-  large: { frame: "", copy: "inset-x-0 top-0", text: "text-xl leading-8 font-semibold" },
-} as const;
+/** The text style the input and its highlighted copy share. */
+const TEXT = "text-lg leading-7 font-medium";
 
 /**
  * The title input with the recognised tokens highlighted: the input's own text is transparent
  * and a copy drawn over it marks the tokens; a click on a mark keeps it as text.
  */
-export function TitleField({
-  ref,
-  text,
-  tokens,
-  onChange,
-  onIgnore,
-  size = "compact",
-  placeholder = "Task name, e.g. Call mom tomorrow 6pm #Home p1",
-}: TitleFieldProps) {
+export function TitleField({ ref, text, tokens, onChange, onIgnore }: TitleFieldProps) {
   const [scroll, setScroll] = useState(0);
   const describedId = useId();
-  const style = SIZES[size];
   const sync = (event: SyntheticEvent<HTMLInputElement>) => {
     const input = event.currentTarget;
     requestAnimationFrame(() => setScroll(input.scrollLeft));
   };
   return (
-    <div className={`relative ${style.frame}`}>
+    <div className="relative">
       <input
         ref={ref}
         // biome-ignore lint/a11y/noAutofocus: the editor opens because the user asked to add a task
@@ -48,8 +33,8 @@ export function TitleField({
         data-autofocus
         aria-label="Task name"
         aria-describedby={tokens.length ? describedId : undefined}
-        placeholder={placeholder}
-        className={`w-full bg-transparent ${style.text} text-transparent caret-[var(--fg)] placeholder:font-normal placeholder:text-faint focus-visible:outline-none`}
+        placeholder="Call mom tomorrow 6pm #Home p1"
+        className={`w-full bg-transparent ${TEXT} text-transparent caret-[var(--fg)] placeholder:font-normal placeholder:text-faint focus-visible:outline-none`}
         value={text}
         maxLength={500}
         spellCheck={false}
@@ -63,7 +48,7 @@ export function TitleField({
       />
       <div
         aria-hidden
-        className={`pointer-events-none absolute ${style.copy} overflow-hidden ${style.text} whitespace-pre`}
+        className={`pointer-events-none absolute inset-x-0 top-0 overflow-hidden ${TEXT} whitespace-pre`}
       >
         <div style={{ transform: `translateX(${-scroll}px)` }}>
           {pieces(text, tokens).map((piece) => {

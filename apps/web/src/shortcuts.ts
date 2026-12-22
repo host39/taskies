@@ -2,46 +2,89 @@
 // and draws the help dialog (`components/Shortcuts/ShortcutsDialog`). Pure functions, so tests
 // check every rule without a browser.
 
+/** The keys after `v`: the list, board or calendar of a page, and Upcoming's own views. */
+export type ViewKey = "list" | "board" | "calendar" | "week" | "month" | "year";
+
 export type Action =
-  "quickAdd" | "help" | "inbox" | "today" | "upcoming" | "calendar" | "undo" | "sidebar" | "search";
+  | "quickAdd"
+  | "help"
+  | "inbox"
+  | "today"
+  | "upcoming"
+  | "filters"
+  | "settings"
+  | "undo"
+  | "sidebar"
+  | "search"
+  | "ask"
+  | "nextTask"
+  | "previousTask"
+  | `view:${ViewKey}`;
 
 export type Shortcut = {
-  action: Action;
   /** The keys as the help dialog shows them, pressed in order ("g", "i"). */
   keys: string[];
   label: string;
+  /** The keys are choices ("J" or "K"), not a sequence. */
+  either?: boolean;
 };
 
-export const SHORTCUTS: readonly Shortcut[] = [
-  { action: "quickAdd", keys: ["q"], label: "Quick Add" },
-  { action: "inbox", keys: ["g", "i"], label: "Go to Inbox" },
-  { action: "today", keys: ["g", "t"], label: "Go to Today" },
-  { action: "upcoming", keys: ["g", "u"], label: "Go to Upcoming" },
-  { action: "calendar", keys: ["g", "c"], label: "Go to Calendar" },
-  { action: "search", keys: ["/"], label: "Search Tasks" },
-  { action: "sidebar", keys: ["m"], label: "Toggle Sidebar" },
-  { action: "undo", keys: ["Ctrl+Z"], label: "Undo Last Action" },
-  { action: "help", keys: ["?"], label: "Show Keyboard Shortcuts" },
-];
-
-/** Keys on a focused task row (`components/TaskRow`) or board card, listed in the help dialog. */
-export const ROW_SHORTCUTS: readonly { keys: string[]; label: string }[] = [
-  { keys: ["Ctrl+]"], label: "Make Subtask of Task Above" },
-  { keys: ["Ctrl+["], label: "Move Out of Parent" },
-  { keys: ["Space"], label: "Pick Up or Drop Row" },
-  { keys: ["Ctrl+←"], label: "Move Board Card Left" },
-  { keys: ["Ctrl+→"], label: "Move Board Card Right" },
-];
-
-/** Keys on the Calendar page (`routes/calendar`), listed in the help dialog. */
-export const CALENDAR_SHORTCUTS: readonly { keys: string[]; label: string }[] = [
-  { keys: ["n"], label: "Next Period" },
-  { keys: ["p"], label: "Previous Period" },
-  { keys: ["."], label: "Go to Today" },
-  { keys: ["1"], label: "Week View" },
-  { keys: ["2"], label: "Month View" },
-  { keys: ["3"], label: "Year View" },
-  { keys: ["Arrows"], label: "Move Between Days" },
+/** The help dialog's groups, in its reading order. */
+export const SHORTCUTS: readonly { title: string; shortcuts: readonly Shortcut[] }[] = [
+  {
+    title: "General",
+    shortcuts: [
+      { keys: ["Ctrl+K"], label: "Search" },
+      { keys: ["Ctrl+J"], label: "Ask AI" },
+      { keys: ["Q"], label: "Quick Add" },
+      { keys: ["Ctrl+Z"], label: "Undo" },
+      { keys: ["Ctrl+\\"], label: "Show or Hide Sidebar" },
+      { keys: ["?"], label: "Keyboard Shortcuts" },
+      { keys: ["Esc"], label: "Close Dialog or Panel" },
+    ],
+  },
+  {
+    title: "Go To",
+    shortcuts: [
+      { keys: ["G", "I"], label: "Inbox" },
+      { keys: ["G", "T"], label: "Today" },
+      { keys: ["G", "U"], label: "Upcoming" },
+      { keys: ["G", "F"], label: "Filters and Labels" },
+      { keys: ["G", "S"], label: "Settings" },
+    ],
+  },
+  {
+    title: "Task",
+    shortcuts: [
+      { keys: ["J", "K"], label: "Next or Previous Task", either: true },
+      { keys: ["Enter"], label: "Open Details" },
+      { keys: ["E"], label: "Complete" },
+      { keys: ["T"], label: "Set Date" },
+      { keys: ["1", "2", "3", "4"], label: "Priority 1 to 4", either: true },
+      { keys: ["L"], label: "Labels" },
+      { keys: ["M"], label: "Move to Project" },
+      { keys: ["S"], label: "Start or Stop Timer" },
+      { keys: ["Delete"], label: "Delete" },
+      { keys: ["Ctrl+]"], label: "Make Subtask of Task Above" },
+      { keys: ["Ctrl+["], label: "Move Out of Parent" },
+      { keys: ["Space"], label: "Pick Up or Drop Row" },
+      { keys: ["Ctrl+←", "Ctrl+→"], label: "Move Board Card", either: true },
+    ],
+  },
+  {
+    title: "View",
+    shortcuts: [
+      { keys: ["V", "L"], label: "List" },
+      { keys: ["V", "B"], label: "Board" },
+      { keys: ["V", "C"], label: "Calendar" },
+      { keys: ["V", "W"], label: "Week" },
+      { keys: ["V", "M"], label: "Month" },
+      { keys: ["V", "Y"], label: "Year" },
+      { keys: ["N", "P"], label: "Next or Previous Period", either: true },
+      { keys: ["."], label: "Back to Today" },
+      { keys: ["Arrows"], label: "Move Between Days" },
+    ],
+  },
 ];
 
 /** The part of a key press a shortcut reads. */
@@ -68,35 +111,81 @@ export function isTyping(target: Target | EventTarget | null): boolean {
   return tag === "INPUT" && !NOT_TEXT.has(element.type ?? "text");
 }
 
-const SEQUENCES: Record<string, Action> = {
-  i: "inbox",
-  t: "today",
-  u: "upcoming",
-  c: "calendar",
+/** The keys that start a sequence, with what each second key does. */
+const SEQUENCES: Record<string, Record<string, Action>> = {
+  g: { i: "inbox", t: "today", u: "upcoming", f: "filters", s: "settings" },
+  v: {
+    l: "view:list",
+    b: "view:board",
+    c: "view:calendar",
+    w: "view:week",
+    m: "view:month",
+    y: "view:year",
+  },
 };
 
 /** Keys that act on their own, by `KeyboardEvent.key` (letters in lower case). */
-const SINGLE: Record<string, Action> = { q: "quickAdd", m: "sidebar", "?": "help", "/": "search" };
+const SINGLE: Record<string, Action> = {
+  q: "quickAdd",
+  "?": "help",
+  "/": "search",
+  j: "nextTask",
+  k: "previousTask",
+};
 
-/** The result of a key press: the action it names, and whether it starts a `g` sequence. */
-export type Match = { action: Action | null; pending: boolean };
+/** Keys with Ctrl (Cmd on a Mac). `k` and `j` also work while typing. */
+const CONTROL: Record<string, Action> = {
+  z: "undo",
+  "\\": "sidebar",
+  k: "search",
+  j: "ask",
+};
+const WHILE_TYPING: ReadonlySet<Action> = new Set(["search", "ask"]);
+
+/** The result of a key press: the action it names, and the sequence it starts (`g`, `v`). */
+export type Match = { action: Action | null; pending: string | null };
 
 /**
- * What `press` does. `pending` is true when the previous press was a `g` that is still waiting
- * for its second key. Nothing fires while typing, while an input method composes, or once
- * something else took the key.
+ * What `press` does. `pending` is the `g` or `v` pressed just before that still waits for its
+ * second key. Nothing fires while typing (search and Ask AI excepted), while an input method
+ * composes, or once something else took the key.
  */
-export function match(press: KeyPress, pending: boolean, typing: boolean): Match {
-  const none = { action: null, pending: false };
-  if (press.defaultPrevented || press.isComposing || typing) return none;
+export function match(press: KeyPress, pending: string | null, typing: boolean): Match {
+  const none = { action: null, pending: null };
+  if (press.defaultPrevented || press.isComposing) return none;
   const key = press.key.toLowerCase();
   if ((press.ctrlKey || press.metaKey) && !press.altKey) {
-    return key === "z" ? { action: "undo", pending: false } : none;
+    const action = CONTROL[key] ?? null;
+    return action && typing && !WHILE_TYPING.has(action) ? none : { action, pending: null };
   }
-  if (press.ctrlKey || press.metaKey || press.altKey) return none;
-  if (pending) return { action: SEQUENCES[key] ?? null, pending: false };
-  if (key === "g") return { action: null, pending: true };
-  return { action: SINGLE[key] ?? null, pending: false };
+  if (typing || press.ctrlKey || press.metaKey || press.altKey) return none;
+  if (pending) return { action: SEQUENCES[pending]?.[key] ?? null, pending: null };
+  if (SEQUENCES[key]) return { action: null, pending: key };
+  return { action: SINGLE[key] ?? null, pending: null };
+}
+
+/** What a key does to the focused task row or board card. */
+export type TaskKey =
+  "complete" | "date" | "labels" | "move" | "timer" | "delete" | { priority: 1 | 2 | 3 | 4 };
+
+const TASK_KEYS: Record<string, TaskKey> = {
+  e: "complete",
+  t: "date",
+  l: "labels",
+  m: "move",
+  s: "timer",
+  delete: "delete",
+  1: { priority: 1 },
+  2: { priority: 2 },
+  3: { priority: 3 },
+  4: { priority: 4 },
+};
+
+/** The task action of a key press, or `null`. */
+export function taskKey(press: KeyPress): TaskKey | null {
+  if (press.defaultPrevented || press.isComposing) return null;
+  if (press.ctrlKey || press.metaKey || press.altKey) return null;
+  return TASK_KEYS[press.key.toLowerCase()] ?? null;
 }
 
 /** Whether the keyboard is a Mac's, where Cmd stands in for Ctrl. */

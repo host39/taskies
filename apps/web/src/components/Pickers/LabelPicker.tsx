@@ -1,7 +1,8 @@
+import { Dialog } from "@web/components/Dialog/Dialog";
 import { Popover, type TriggerProps } from "@web/components/Popover/Popover";
 import { useUi } from "@web/components/Shell/ui";
 import { colorHex } from "@web/views/colors";
-import { pickLabels, searchLabels } from "@web/views/labels";
+import { searchLabels } from "@web/views/labels";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type ReactNode, useId, useState } from "react";
 import { LuPlus, LuTag } from "react-icons/lu";
@@ -13,43 +14,34 @@ type LabelPickerProps = {
 };
 
 type PickerProps = LabelPickerProps & {
-  /** Draws another button that opens the list (the phone sheet's row); a chip otherwise. */
-  trigger?: (props: TriggerProps) => ReactNode;
+  /** Draws the button that opens the list. */
+  trigger: (props: TriggerProps) => ReactNode;
 };
 
-/** The labels button: a searchable list of checkboxes, and "Create" for a new name. */
+/** A searchable list of checkboxes, and "Create" for a new name. */
 export function LabelPicker({ selected, onChange, trigger }: PickerProps) {
-  const { labels } = useWorkspaceState();
-  const chosen = pickLabels(labels, selected);
-  const text =
-    chosen.length === 0
-      ? "Labels"
-      : chosen.length <= 2
-        ? chosen.map((label) => label.name).join(", ")
-        : `${chosen.length} labels`;
-
   return (
-    <Popover
-      label="Labels"
-      align="start"
-      className="w-64"
-      trigger={
-        trigger ??
-        ((props) => (
-          <button
-            type="button"
-            className="chip max-w-56"
-            aria-label={chosen.length ? `Labels: ${text}` : "Labels"}
-            {...props}
-          >
-            <LuTag aria-hidden size={14} className="text-muted" />
-            <span className="truncate">{text}</span>
-          </button>
-        ))
-      }
-    >
+    <Popover label="Labels" align="start" className="w-64" trigger={trigger}>
       {() => <Choices selected={selected} onChange={onChange} />}
     </Popover>
+  );
+}
+
+/** The same list in a dialog, for the keyboard ("L" on a task). */
+export function LabelsDialog({
+  open,
+  onClose,
+  ...props
+}: LabelPickerProps & { open: boolean; onClose: () => void }) {
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      label="Labels"
+      className="md:w-[min(20rem,calc(100vw-2rem))]"
+    >
+      <Choices {...props} />
+    </Dialog>
   );
 }
 

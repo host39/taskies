@@ -15,7 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { LuSend, LuSparkles, LuSquare, LuWrench, LuX } from "react-icons/lu";
+import { LuSend, LuSparkles, LuSquare, LuWrench } from "react-icons/lu";
 import { useLocation } from "react-router-dom";
 
 /** A change waiting in the confirm dialog, with the answer the helper waits for. */
@@ -36,11 +36,12 @@ const EMPTY: Conversation = { turns: [], actions: [] };
 export function Chat({
   draft: requested,
   view,
-  onClose,
+  embedded = false,
 }: {
   draft?: ChatState;
   view?: () => object | undefined;
-  onClose?: () => void;
+  /** In the search dialog, which names it already: a smaller head and no page heading. */
+  embedded?: boolean;
 } = {}) {
   const value = useAssistant();
   const workspace = useWorkspace();
@@ -154,13 +155,9 @@ export function Chat({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header
-        className={`flex flex-wrap items-center justify-between gap-2 ${onClose ? "border-b border-line py-3" : "pt-6 pb-3 md:pt-8"}`}
+        className={`flex flex-wrap items-center gap-2 ${embedded ? "justify-end pt-2" : "justify-between pt-6 pb-3 md:pt-8"}`}
       >
-        {onClose ? (
-          <h2 className="text-base font-semibold text-fg">AI Helper</h2>
-        ) : (
-          <h1 className="text-2xl font-bold tracking-tight text-fg">AI Helper</h1>
-        )}
+        {!embedded && <h1 className="text-2xl font-bold tracking-tight text-fg">AI Helper</h1>}
         <div className="flex items-center gap-1">
           <span className="max-w-44 truncate px-2 text-xs text-muted">{provider.name}</span>
           <button
@@ -171,19 +168,6 @@ export function Chat({
           >
             Clear Conversation
           </button>
-          {onClose && (
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Close AI Helper"
-              onClick={() => {
-                stop();
-                onClose();
-              }}
-            >
-              <LuX aria-hidden size={18} />
-            </button>
-          )}
         </div>
       </header>
 

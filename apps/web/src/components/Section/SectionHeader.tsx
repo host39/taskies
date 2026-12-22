@@ -5,10 +5,11 @@ import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Menu } from "@web/components/Menu/Menu";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
+import { GroupHeading } from "@web/components/View/GroupHeading";
 import { dragId } from "@web/views/drag";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type FormEvent, useState } from "react";
-import { LuChevronDown, LuGripVertical, LuPencil, LuTrash2 } from "react-icons/lu";
+import { LuGripVertical, LuPencil, LuTrash2 } from "react-icons/lu";
 
 type SectionHeaderProps = {
   section: Section;
@@ -50,6 +51,24 @@ export function SectionHeader({
     }
   };
 
+  const menu = (
+    <Menu
+      label={`Options for section ${section.name}`}
+      className="pointer-fine:opacity-0 pointer-fine:group-hover/section:opacity-100 pointer-fine:focus-visible:opacity-100 pointer-fine:aria-expanded:opacity-100"
+      items={[
+        {
+          label: "Rename",
+          icon: LuPencil,
+          onSelect: () => {
+            setName(section.name);
+            setRenaming(true);
+          },
+        },
+        { label: "Delete", icon: LuTrash2, danger: true, onSelect: () => setDeleting(true) },
+      ]}
+    />
+  );
+
   return (
     <>
       <div
@@ -58,13 +77,13 @@ export function SectionHeader({
           transform: CSS.Translate.toString(sortable.transform),
           transition: sortable.transition,
         }}
-        className={`group/section relative flex items-center gap-2 border-b pt-3 pb-1 ${sortable.isDragging ? "opacity-40" : ""} ${sortable.isOver ? "border-accent" : "border-transparent"}`}
+        className={`group/section relative flex items-center ${sortable.isDragging ? "opacity-40" : ""} ${sortable.isOver ? "outline-2 outline-accent" : ""}`}
         {...sortable.listeners}
       >
         <button
           ref={sortable.setActivatorNodeRef}
           type="button"
-          className="drag-handle absolute bottom-2 -left-[44px]"
+          className="drag-handle absolute top-3.5 -left-6"
           {...sortable.attributes}
           aria-label={`Move section ${section.name}`}
         >
@@ -92,43 +111,20 @@ export function SectionHeader({
             />
           </form>
         ) : (
-          <h2 id={headingId} className="group-heading min-w-0 flex-1 py-0">
-            <span className="truncate">{section.name}</span>
-            <span className="text-xs font-normal text-faint">
-              <span className="sr-only">, open tasks: </span>
-              {count}
-            </span>
-          </h2>
+          <div className="min-w-0 flex-1">
+            <GroupHeading
+              id={headingId}
+              title={section.name}
+              count={count}
+              counted="open tasks"
+              collapsed={collapsed}
+              onToggle={() => toggleCollapsed(`section:${section.id}`)}
+              controls={listId}
+            >
+              {menu}
+            </GroupHeading>
+          </div>
         )}
-        <Menu
-          label={`Options for section ${section.name}`}
-          className="pointer-fine:opacity-0 pointer-fine:group-hover/section:opacity-100 pointer-fine:focus-visible:opacity-100 pointer-fine:aria-expanded:opacity-100"
-          items={[
-            {
-              label: "Rename",
-              icon: LuPencil,
-              onSelect: () => {
-                setName(section.name);
-                setRenaming(true);
-              },
-            },
-            { label: "Delete", icon: LuTrash2, danger: true, onSelect: () => setDeleting(true) },
-          ]}
-        />
-        <button
-          type="button"
-          className="group-toggle"
-          aria-expanded={!collapsed}
-          aria-controls={listId}
-          aria-label={`${collapsed ? "Expand" : "Collapse"} ${section.name}`}
-          onClick={() => toggleCollapsed(`section:${section.id}`)}
-        >
-          <LuChevronDown
-            aria-hidden
-            size={16}
-            className={`transition-transform ${collapsed ? "" : "rotate-180"}`}
-          />
-        </button>
       </div>
       <ConfirmDialog
         open={deleting}

@@ -412,6 +412,7 @@ fn to_accepted(accepted: Accepted) -> AcceptedChange {
         kind: accepted.kind.to_string(),
         id: accepted.id,
         seq: accepted.seq,
+        revived: accepted.revived,
     }
 }
 

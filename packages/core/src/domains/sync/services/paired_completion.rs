@@ -106,6 +106,7 @@ impl SyncService {
                 kind: Kind::Tasks,
                 id: edit.id,
                 seq,
+                revived: false,
             }],
             ..Synced::default()
         })

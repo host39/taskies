@@ -302,6 +302,131 @@ async function fill(device: Device) {
     }
   });
 
+  // #227: both sync orders, without and with end-to-end encryption.
+  const CASES = [false, true].flatMap((sealed) =>
+    [false, true].map((editFirst) => ({
+      sealed,
+      editFirst,
+      label: `${editFirst ? "edit" : "deletion"} synced first${sealed ? ", encrypted" : ""}`,
+    }))
+  );
+  /** Deriving a key from the passphrase takes a device about a second. */
+  const SLOW = 30_000;
+
+  /** Two devices, unlocked when `sealed`; `settle` syncs them in the case's order until quiet. */
+  async function rivals({ sealed, editFirst }: (typeof CASES)[number]) {
+    const shared = await pair();
+    const { one, two } = shared;
+    if (sealed) {
+      await one.sync.enableEncryption(
+        one.account,
+        await one.sync.prepareEncryption(one.account, PASSPHRASE)
+      );
+      await one.synced();
+      await two.sync.runAll(true);
+      await two.sync.unlock(two.account, PASSPHRASE);
+      await two.synced();
+    }
+    const settle = async () => {
+      for (const device of editFirst ? [two, one, two, one] : [one, two, one]) {
+        await device.synced();
+      }
+      expect(two.records()).toEqual(one.records());
+      const fresh = await Device.open(shared.token);
+      if (sealed) await fresh.sync.unlock(fresh.account, PASSPHRASE);
+      await fresh.synced();
+      expect(fresh.records()).toEqual(one.records());
+    };
+    return { ...shared, settle };
+  }
+
+  test.each(CASES)(
+    "a task edited after its project was deleted comes back with the project: $label",
+    async (each) => {
+      const { one, two, project, task, settle } = await rivals(each);
+      const section = await one.workspace.addSection(project.id, "Roses");
+      await one.workspace.moveTask(task.id, { projectId: project.id, sectionId: section.id });
+      await one.workspace.addTask({ projectId: project.id, title: "Rake leaves" });
+      await one.synced();
+      await two.synced();
+      await one.workspace.deleteProject(project.id);
+      await two.workspace.updateTask(task.id, { title: "Still needed" });
+      await settle();
+      expect(one.task(task.id)?.title).toBe("Still needed");
+      expect(one.workspace.project(project.id)).toMatchObject({
+        name: "Garden",
+        account: one.account,
+      });
+      expect(one.records().sections).toHaveLength(1);
+      expect(one.records().tasks).toHaveLength(1);
+    },
+    SLOW
+  );
+
+  test.each(CASES)(
+    "a task edited after it was deleted comes back with its time and files: $label",
+    async (each) => {
+      const { one, two, task, settle } = await rivals(each);
+      const entry = await one.workspace.addEntry({
+        taskId: task.id,
+        startedAt: clock - 600_000,
+        minutes: 5,
+      });
+      const bytes = file(3_000);
+      const { id } = await one.workspace.addAttachment(task.id, {
+        name: "plan.txt",
+        type: "text/plain",
+        bytes,
+      });
+      await one.synced();
+      await two.synced();
+      await one.workspace.deleteTask(task.id);
+      await two.workspace.updateTask(task.id, { title: "Still needed" });
+      await settle();
+      expect(one.task(task.id)?.title).toBe("Still needed");
+      expect(one.records().timeEntries).toMatchObject([{ id: entry.id, taskId: task.id }]);
+      expect(one.records().attachments).toMatchObject([{ id, taskId: task.id }]);
+      expect(await two.bytes(id)).toEqual(new Uint8Array(bytes));
+    },
+    SLOW
+  );
+
+  test.each(CASES)(
+    "a subtask edited after its parent was deleted becomes a task of its own: $label",
+    async (each) => {
+      const { one, two, project, task, settle } = await rivals(each);
+      const input = { projectId: project.id, parentId: task.id, title: "Sharpen shears" };
+      const subtask = await one.workspace.addTask(input);
+      await one.synced();
+      await two.synced();
+      await one.workspace.deleteTask(task.id);
+      await two.workspace.updateTask(subtask.id, { title: "Buy new shears" });
+      await settle();
+      expect(one.task(task.id)).toBeUndefined();
+      expect(one.task(subtask.id)).toMatchObject({ title: "Buy new shears", parentId: null });
+    },
+    SLOW
+  );
+
+  test.each(CASES)(
+    "a time entry deleted on purpose stays deleted when its task is edited: $label",
+    async (each) => {
+      const { one, two, task, settle } = await rivals(each);
+      const entry = await one.workspace.addEntry({
+        taskId: task.id,
+        startedAt: clock - 600_000,
+        minutes: 5,
+      });
+      await one.synced();
+      await two.synced();
+      await one.workspace.deleteEntry(entry.id);
+      await two.workspace.updateTask(task.id, { title: "Still needed" });
+      await settle();
+      expect(one.records().timeEntries).toEqual([]);
+    },
+    SLOW
+  );
+
   test("undoing a synced delete brings the task and its file back everywhere", async () => {
     const { token, one, two, task } = await pair();
     const { id } = await one.workspace.addAttachment(task.id, {

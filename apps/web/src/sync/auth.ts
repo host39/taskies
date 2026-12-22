@@ -210,7 +210,7 @@ export type Review = z.output<typeof reviewSchema>["data"];
 export type Decision = z.output<typeof decisionSchema>["data"];
 export type Verdict = z.output<typeof verdictSchema>;
 /** A sign-in method a server may offer. */
-export type Method = "password" | "oidc" | "email";
+export type Method = "password" | "oidc" | "email" | "forward";
 
 /** A failed auth call, with what a form shows. */
 export class AuthError extends Error {
@@ -607,6 +607,32 @@ export async function oidcSession(
 ): Promise<SignIn> {
   return (await call(signInSchema, url, apiRoutes.oidcSession, { method: "POST", body, fetcher }))
     .data;
+}
+
+/**
+ * Whether this page can sign in through the portal in front of the server (rsauth ADR-021): the
+ * portal's cookie goes along only from a web page on the server's own address.
+ */
+export function offersForward(setup: Setup, url: string, page: string | undefined): boolean {
+  return setup.methods.includes("forward") && page !== undefined && new URL(url).origin === page;
+}
+
+/** Trades the portal's sign-in for a session; a first run gives the setup token along. */
+export async function forwardSession(
+  url: string,
+  setupToken?: string,
+  fetcher?: Fetch
+): Promise<SignIn> {
+  const path = setupToken === undefined ? "session" : "setup";
+  const body = setupToken === undefined ? undefined : { setupToken };
+  try {
+    const options = { method: "POST", body, fetcher };
+    return (await call(signInSchema, url, `/api/auth/forward/${path}`, options)).data;
+  } catch (error) {
+    // The portal answers an ended session with its own page, on another address.
+    if (!(error instanceof AuthError) || error.status !== 0) throw error;
+    throw new AuthError("Your single sign-on may have ended. Reload this page, then try again.", 0);
+  }
 }
 
 /**

@@ -114,6 +114,7 @@ impl SyncService {
                 kind: Kind::Tasks,
                 id: edit.id,
                 seq,
+                revived: false,
             }],
             rejected: vec![],
             pull: vec![],

@@ -1,7 +1,5 @@
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import type { Filter, Project, Task, ViewOptions } from "@taskies/wasm";
-import { Board } from "@web/components/Board/Board";
-import { useBoardTasks } from "@web/components/Board/useBoardTasks";
 import { useDragging } from "@web/components/Drag/useDragging";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { AddTask } from "@web/components/QuickAdd/AddTask";
@@ -10,26 +8,30 @@ import { EmptyDrop } from "@web/components/Section/EmptyDrop";
 import { SectionHeader } from "@web/components/Section/SectionHeader";
 import { useCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
+import { ProjectMenu } from "@web/components/Sidebar/ProjectMenu";
 import { groupStrategy, rowIds, TaskRows, treeRows } from "@web/components/TaskList/TaskList";
 import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
-import { FilterLists } from "@web/components/View/FilterLists";
+import { FilterBar } from "@web/components/View/FilterBar";
 import { setShowLater, useShowLater } from "@web/components/View/later";
+import { NotFound } from "@web/components/View/NotFound";
+import { TaskViews } from "@web/components/View/TaskViews";
+import { LAYOUTS, useLayoutView } from "@web/components/View/useLayoutView";
+import { useScope } from "@web/components/View/useScope";
 import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
+import { ViewSwitch } from "@web/components/View/ViewSwitch";
 import path from "@web/routes/path";
-import { isBoard } from "@web/views/board";
 import { colorHex } from "@web/views/colors";
 import { dragId } from "@web/views/drag";
-import { isManual } from "@web/views/options";
 import { groupBySection } from "@web/views/sections";
-import { inProject } from "@web/views/select";
+import { inProject, openCount } from "@web/views/select";
 import { hideLater } from "@web/views/start";
 import type { Row } from "@web/views/tree";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo } from "react";
-import { Link, Navigate, useParams } from "react-router-dom";
+import { Navigate, useParams } from "react-router-dom";
 
 /** The shared sortable list of every task row on a project page, across its sections. */
 const TASKS = "project-tasks";
@@ -47,30 +49,18 @@ function ProjectView({ id }: { id: string }) {
   const view = `project:${id}`;
   const settings = useViewOptions(view);
   const { options } = settings;
-  // A sorted or grouped list shows its groups; drag works only in manual order.
-  const sorted = !isManual(options);
+  const [layout, setLayout] = useLayoutView(view, settings);
+  const [scope, setScope] = useScope(settings);
   const later = useShowLater(view);
   const project = projects.find((item) => item.id === id);
   const listed = useMemo(
     () => hideLater(inProject(tasks, id, options.showCompleted), today, later),
     [tasks, id, options.showCompleted, today, later]
   );
-  const board = isBoard(view, options);
-  const cards = useBoardTasks(board ? ALL : null, options, listed);
 
   if (project?.inbox) return <Navigate to={path.inbox} replace />;
   if (!project) {
-    return (
-      <>
-        <PageTitle page="Project Not Found" />
-        <EmptyState title="This project does not exist">It may have been deleted.</EmptyState>
-        <p className="text-center">
-          <Link to={path.inbox} className="text-sm font-semibold text-accent-text hover:underline">
-            Go to Inbox
-          </Link>
-        </p>
-      </>
-    );
+    return <NotFound what="Project" />;
   }
 
   return (
@@ -79,43 +69,39 @@ function ProjectView({ id }: { id: string }) {
       <ViewHeader
         title={project.name}
         color={colorHex(project.color)}
+        aside={openCount(tasks, project.id)}
         actions={
-          <ViewOptionsMenu
-            settings={settings}
-            natural="Manual"
-            later={{ show: later, onChange: (show) => setShowLater(view, show) }}
-            view={view}
-          />
+          <>
+            <ViewSwitch views={LAYOUTS} value={layout} onChange={setLayout} />
+            <ViewOptionsMenu
+              settings={settings}
+              natural="Manual"
+              later={{ show: later, onChange: (show) => setShowLater(view, show) }}
+              view={view}
+            />
+            <ProjectMenu project={project} className="square-button" />
+          </>
         }
       />
-      {board ? (
-        <Board
-          view={view}
-          settings={settings}
-          tasks={cards}
-          label={project.name}
-          projectId={project.id}
-        />
-      ) : sorted ? (
-        <>
-          <FilterLists
-            filters={ALL}
-            options={options}
-            tasks={listed}
-            list={view}
-            label={project.name}
-            mixed={false}
-            empty={
-              <EmptyState title="No tasks here yet">
-                Add the first one to get this project moving.
-              </EmptyState>
-            }
-          />
-          <AddTask defaults={{ projectId: project.id }} />
-        </>
-      ) : (
-        <Groups project={project} listed={listed} options={options} />
-      )}
+      <FilterBar scope={scope} onChange={setScope} fields={["label", "priority"]} />
+      <TaskViews
+        view={view}
+        layout={layout}
+        settings={settings}
+        scope={scope}
+        filters={ALL}
+        tasks={listed}
+        label={project.name}
+        projectId={project.id}
+        defaults={{ projectId: project.id }}
+        empty={
+          <EmptyState title="No tasks here yet">
+            Add the first one to get this project moving.
+          </EmptyState>
+        }
+      >
+        {(rows) => <Groups project={project} listed={rows} options={options} />}
+      </TaskViews>
     </DensityContext.Provider>
   );
 }
@@ -165,9 +151,11 @@ function Groups({
             <TaskRows rows={loose.rows} label={project.name} sortable />
           </SortableContext>
           {draggedId && loose.rows.length === 0 && own.length > 0 && (
-            <EmptyDrop projectId={project.id} sectionId={null} label="No section" />
+            <EmptyDrop projectId={project.id} sectionId={null} label="No Section" />
           )}
-          <AddTask defaults={{ projectId: project.id }} />
+          {(loose.rows.length > 0 || own.length === 0) && (
+            <AddTask defaults={{ projectId: project.id }} />
+          )}
         </div>
       )}
       {empty && own.length === 0 && (

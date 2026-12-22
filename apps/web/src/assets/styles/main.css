@@ -14,7 +14,7 @@
   --card: #f6f4f1;
   --raised: #ffffff;
   --hover: #f2efed;
-  --active: color-mix(in srgb, var(--accent) 12%, var(--canvas));
+  --active: color-mix(in srgb, var(--accent) 9%, var(--canvas));
   --fg: #202020;
   --muted: #666666;
   --faint: #6d6d6d;
@@ -25,6 +25,9 @@
   --accent-text: #c41d3a;
   --overdue: #ce2b46;
   --today: #057f25;
+  --warning: #a84f00;
+  --habits: #0f6b63;
+  --milestones: #9a3412;
   --focus: #2563eb;
   --p1: #d92d4a;
   --p2: #d56e00;
@@ -57,6 +60,9 @@
   --accent-text: #ff8fa0;
   --overdue: #ff7a8e;
   --today: #4cc86a;
+  --warning: #ffab66;
+  --habits: #5fd0c5;
+  --milestones: #ffab8a;
   --focus: #7aa7ff;
   --p1: #ff6b81;
   --p2: #ffa94d;
@@ -174,6 +180,7 @@
   --color-accent-text: var(--accent-text);
   --color-overdue: var(--overdue);
   --color-today: var(--today);
+  --color-warning: var(--warning);
   --color-toast: var(--toast);
   --color-toast-fg: var(--toast-fg);
 }
@@ -211,7 +218,7 @@ body {
   }
 
   .text-field {
-    @apply w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm text-fg placeholder:text-faint focus:border-faint;
+    @apply w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-fg placeholder:text-faint focus:border-faint;
   }
 
   .primary-button {
@@ -220,6 +227,29 @@ body {
 
   .secondary-button {
     @apply inline-flex items-center justify-center rounded-md bg-hover px-3 py-1.5 text-sm font-semibold text-fg transition-colors hover:brightness-95 disabled:opacity-50;
+  }
+
+  /* The design's buttons: a bordered one, and the accent one for a view's main action. */
+  .outline-button,
+  .solid-button {
+    @apply inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-[0.8125rem] font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .outline-button {
+    @apply border-line bg-canvas text-fg hover:bg-hover;
+  }
+
+  .solid-button {
+    @apply border-transparent bg-accent font-semibold text-accent-fg hover:bg-accent-hover;
+  }
+
+  .solid-button .kbd {
+    @apply border-current bg-transparent text-accent-fg;
+  }
+
+  /* A bordered button that holds only an icon. */
+  .square-button {
+    @apply inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-canvas text-fg transition-colors hover:bg-hover;
   }
 
   .danger-button {
@@ -240,19 +270,21 @@ body {
 
   /* On a phone a dialog rises from the bottom edge, full width, above the gesture bar. */
   @media (max-width: 767px) {
-    .sheet:not(.detail-sheet, .quick-add-dialog) {
+    .sheet:not(.detail-sheet) {
       @apply mb-0 w-full max-w-none rounded-t-3xl rounded-b-none border-x-0 border-b-0;
       padding-bottom: var(--safe-bottom);
       animation: rise 0.2s ease-out both;
     }
   }
 
+  @media (min-width: 768px) {
   .sheet.quick-add-dialog {
-    @apply mt-[15dvh] rounded-xl;
+    @apply mt-[12dvh] w-[min(40rem,calc(100%-2rem))] overflow-clip rounded-xl;
+  }
   }
 
   .kbd {
-    @apply inline-flex min-w-6 items-center justify-center rounded border border-line bg-hover px-1.5 py-0.5 font-mono text-xs text-fg;
+    @apply inline-flex font-sans min-w-5 items-center justify-center rounded border border-line bg-canvas px-1.5 text-[0.6875rem] leading-[1.125rem] font-medium whitespace-nowrap text-muted;
   }
 
   /* The completion mark is separate from the hit area and its focus ring. */
@@ -279,7 +311,11 @@ body {
   }
 
   .task-check:not([data-repeating="true"]) .task-check-mark {
-    border: 1.5px solid currentColor;
+    border: 1.6px solid currentColor;
+  }
+
+  .task-check:is([data-priority="1"], [data-priority="2"], [data-priority="3"]) .task-check-mark {
+    background-color: color-mix(in srgb, var(--check) 10%, transparent);
   }
 
   .task-check-mark > svg {
@@ -309,11 +345,10 @@ body {
     color: var(--fg);
   }
 
-  .task-check[data-done="true"] .task-check-mark,
-  .task-check[data-ticking="true"] .task-check-mark {
-    border-color: var(--check);
-    background-color: var(--check);
-    color: var(--canvas);
+  .task-check:is([data-done="true"], [data-ticking="true"]) .task-check-mark {
+    border-color: var(--accent);
+    background-color: var(--accent);
+    color: var(--accent-fg);
   }
 
   .task-check[data-ticking="true"] .task-check-mark {
@@ -322,7 +357,7 @@ body {
 
   /* Task rows: chips and touch sizes */
   .task-row {
-    @apply -mx-2 rounded-lg px-2 transition-colors;
+    @apply border-b border-line px-2.5 transition-colors;
   }
 
   @media (pointer: fine) {
@@ -331,8 +366,48 @@ body {
     }
   }
 
-  .task-chip {
-    @apply inline-flex max-w-48 min-w-0 items-center gap-1 truncate rounded-full px-2 text-xs leading-5;
+  .task-row[data-selected] {
+    @apply bg-active;
+  }
+
+  /* The title of a row, which opens the task; the ring sits on the whole text. */
+  .task-open {
+    @apply min-w-0 flex-1 self-stretch rounded-sm text-left;
+  }
+
+  /* The line under a title: small marks of an icon and a value. */
+  .task-meta {
+    @apply mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs leading-4 text-muted;
+  }
+
+  .meta-mark {
+    @apply inline-flex max-w-full items-center gap-1;
+  }
+
+  /* A project's, label's or filter's colour. */
+  .color-square {
+    @apply inline-block size-[9px] shrink-0 rounded-[2px];
+  }
+
+  /* A small rounded word: a state ("Running") or the linked app a task comes from. */
+  .tag,
+  .source-tag {
+    @apply inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-card px-2 text-[0.6875rem] font-medium text-muted;
+  }
+
+  .tag[data-tone="ok"] {
+    @apply text-today;
+    background-color: color-mix(in srgb, var(--today) 10%, var(--canvas));
+  }
+
+  .source-tag[data-app="habits"] {
+    color: var(--habits);
+    background-color: color-mix(in srgb, var(--habits) 12%, var(--canvas));
+  }
+
+  .source-tag[data-app="milestones"] {
+    color: var(--milestones);
+    background-color: color-mix(in srgb, var(--milestones) 9%, var(--canvas));
   }
 
   @media (pointer: coarse) {
@@ -348,11 +423,11 @@ body {
 
   /* A list group's header: its name and count, muted, with the collapse chevron at the right. */
   .group-heading {
-    @apply flex items-center gap-2 py-2 text-sm font-semibold text-muted;
+    @apply flex min-h-11 items-center gap-1.5 border-b border-line pt-2 pr-2.5 pb-1 pl-1.5 text-[0.8125rem] font-semibold text-fg;
   }
 
   .group-toggle {
-    @apply -my-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg pointer-coarse:size-10;
+    @apply inline-flex size-6 shrink-0 items-center justify-center rounded text-fg transition-colors hover:bg-hover pointer-coarse:-my-2 pointer-coarse:size-10;
   }
 
   .toast {
@@ -367,7 +442,7 @@ body {
   }
 
   .nav-item {
-    @apply flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-hover max-md:min-h-14 max-md:gap-5 max-md:rounded-none max-md:px-5 max-md:text-[1.0625rem] max-md:[&>svg]:size-[22px];
+    @apply flex min-h-8 items-center gap-2.5 rounded-md px-2.5 py-1 text-sm text-fg transition-colors hover:bg-hover aria-[current=page]:bg-active aria-[current=page]:font-medium aria-[current=page]:text-accent-text max-md:min-h-12 max-md:gap-4 max-md:text-base;
   }
 
   .menu {
@@ -388,22 +463,18 @@ body {
   /* The task editor on phones (`TaskSheet.tsx`): the whole screen, a bar with
      Save and Close, then one field per row with its icon in a fixed column. */
   .sheet.task-sheet {
-    @apply m-0 h-dvh max-h-none w-full max-w-none rounded-none border-0 bg-canvas;
-    padding-top: var(--safe-top);
+    @apply mx-0 mt-auto mb-0 h-auto max-h-[92dvh] w-full max-w-none rounded-t-2xl rounded-b-none border-0 bg-canvas;
     padding-bottom: var(--safe-bottom);
     animation: rise 0.2s ease-out both;
   }
 
-  .sheet-bar {
-    @apply flex h-14 shrink-0 items-center justify-between border-b border-line px-1;
-  }
-
-  .sheet-bar-button {
-    @apply inline-flex size-12 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent;
+  /* The grip at the top of a phone sheet; a tap closes it. */
+  .sheet-grip {
+    @apply flex h-7 w-full shrink-0 items-center justify-center rounded-t-2xl before:h-1 before:w-10 before:rounded-full before:bg-line focus-visible:-outline-offset-2;
   }
 
   .sheet-row {
-    @apply flex min-h-14 w-full items-start border-b border-line text-left text-base text-fg;
+    @apply flex min-h-12 w-full items-center border-b border-line text-left text-base text-fg md:min-h-9 md:text-sm;
   }
 
   button.sheet-row {
@@ -411,15 +482,19 @@ body {
   }
 
   .sheet-icon {
-    @apply flex h-14 w-14 shrink-0 items-center justify-center text-muted;
+    @apply flex w-8 shrink-0 items-center text-muted md:hidden;
   }
 
   .sheet-field {
-    @apply flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-1 py-3 pr-4;
+    @apply flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-1.5 wrap-anywhere max-md:items-end max-md:text-right;
   }
 
-  .task-sheet .time-section {
-    @apply rounded-none border-x-0 border-t-0;
+  .sheet-label {
+    @apply w-29.5 shrink-0 text-muted max-md:text-fg md:text-[0.8125rem];
+  }
+
+  .task-fields {
+    @apply border-t border-line;
   }
 
   /* The desktop capture window (`capture/window.tsx`): the whole window is one field. */
@@ -435,12 +510,8 @@ body {
     @apply text-sm text-overdue;
   }
 
-  .sheet-input {
-    @apply w-full bg-transparent text-base text-fg placeholder:text-muted focus-visible:outline-none;
-  }
-
   .sheet-chip {
-    @apply inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-sm text-fg;
+    @apply inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-card px-2 text-xs leading-5.5 font-medium text-fg;
   }
 
   /* A choice in the sheet's pickers (date shortcuts, project list). */
@@ -451,7 +522,7 @@ body {
   /* A priority radio: a circle in the priority's colour, ringed in the accent when chosen. */
   .sheet-radio {
     --radio: var(--faint);
-    @apply relative inline-flex size-11 items-center justify-center;
+    @apply relative inline-flex size-7 items-center justify-center max-md:size-11;
   }
 
   .sheet-radio input {
@@ -459,7 +530,7 @@ body {
   }
 
   .sheet-radio span {
-    @apply pointer-events-none size-7 rounded-full border-2 transition-colors;
+    @apply pointer-events-none size-4 rounded-[4px] border-2 transition-colors max-md:size-6;
     border-color: var(--radio);
     background-color: color-mix(in srgb, var(--radio) 14%, transparent);
   }
@@ -477,8 +548,7 @@ body {
   }
 
   /* The sheet's checkbox is the touch size. */
-  .task-sheet .task-check,
-  .task-sheet .task-check input {
+  .task-sheet .task-check {
     @apply size-[22px] rounded-[7px];
   }
 
@@ -554,11 +624,7 @@ body {
     /* While a field in the page has focus the keyboard is up: the bottom bar steps aside, so a
        field at the bottom (the AI helper's message) sits right above the keyboard. */
     body:has(main :is(input:not([type="checkbox"], [type="radio"]), textarea):focus) .bottom-bar {
-      display: none !important;
-    }
-
-    body:has(main :is(input:not([type="checkbox"], [type="radio"]), textarea):focus) main {
-      padding-bottom: var(--safe-bottom) !important;
+      display: none;
     }
 
     /* Toasts float above the bottom bar, full width, like Android's snackbars. */
@@ -570,6 +636,49 @@ body {
   /* A compact field or picker button in an editor's toolbar. */
   .chip {
     @apply inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-canvas px-2 text-xs text-fg transition-colors hover:bg-hover pointer-coarse:h-10 pointer-coarse:px-3 pointer-coarse:text-sm;
+  }
+
+  /* A field of a new task as a round chip: its button, then a cross that clears it. */
+  .pill {
+    @apply inline-flex h-[1.625rem] max-w-full items-center rounded-full border border-line bg-card px-0.5 text-xs font-medium text-fg pointer-coarse:h-10 pointer-coarse:text-sm;
+  }
+
+  .pill[data-outline] {
+    @apply bg-canvas;
+  }
+
+  .pill > :is(button, span) {
+    @apply inline-flex h-full min-w-0 items-center gap-1.5 rounded-full px-2;
+  }
+
+  .pill > button {
+    @apply cursor-pointer hover:text-accent-text;
+  }
+
+  .pill > button[aria-label^="Clear"] {
+    @apply -ml-1.5 px-1.5 text-muted;
+  }
+
+  /* "Add Task" under a list, "Add" under a day. */
+  .add-row {
+    @apply flex min-h-9 w-full items-center gap-2.5 rounded-md px-3 text-left text-sm text-muted hover:text-accent-text pointer-coarse:min-h-11;
+  }
+
+  /* The filter bar above a list and its chips. */
+  .filter-bar {
+    @apply mb-1.5 flex h-9.5 items-center gap-1.5 overflow-x-auto rounded-lg border border-line bg-canvas pr-1 pl-2.5 [scrollbar-width:none] pointer-coarse:h-12;
+  }
+
+  .filter-chip {
+    @apply relative inline-flex h-[1.625rem] shrink-0 items-center rounded-full border border-line bg-card pr-1 pl-2.5 text-xs text-fg hover:bg-hover has-[select:focus-visible]:outline-2 pointer-coarse:h-9;
+  }
+
+  .filter-chip:not([data-active]) {
+    @apply pr-2.5;
+  }
+
+  .filter-chip[data-active] {
+    @apply bg-active;
   }
 
   /* Time tracked against the estimate: an accent bar, red once past it. */
@@ -594,7 +703,7 @@ body {
 
   /* A recognised quick-add token in the task name; a click keeps it as text. */
   .quick-token {
-    @apply pointer-events-auto cursor-pointer rounded-sm bg-accent/15 text-accent-text hover:bg-accent/25;
+    @apply pointer-events-auto cursor-pointer rounded-sm bg-accent/10 text-accent-text hover:bg-accent/20;
   }
 
   /* A small text button in a page or section header. */
@@ -626,15 +735,20 @@ body {
   /* A board: columns side by side, scrolling sideways. On a phone each column takes the screen
      but a sliver, and a swipe snaps to the next one. */
   .board-columns {
-    @apply relative flex items-start gap-3 overflow-x-auto pb-4 max-md:-mx-5 max-md:snap-x max-md:snap-mandatory max-md:scroll-px-5 max-md:px-5;
+    @apply relative flex items-start gap-3.5 overflow-x-auto pt-3 pb-4 max-md:-mx-4 max-md:snap-x max-md:snap-mandatory max-md:scroll-px-4 max-md:px-4;
   }
 
   .board-column {
-    @apply flex w-72 shrink-0 flex-col rounded-lg bg-sidebar p-2 max-md:w-[calc(100vw-3.5rem)] max-md:snap-start;
+    @apply flex w-80 shrink-0 flex-col rounded-xl bg-card p-2.5 max-md:w-[calc(100vw-3.5rem)] max-md:snap-start;
+  }
+
+  /* The dashed place after the last column, where a new section goes. */
+  .board-add {
+    @apply w-80 shrink-0 rounded-xl border border-dashed border-line px-2.5 py-1 max-md:w-[calc(100vw-3.5rem)] max-md:snap-start;
   }
 
   .board-column-collapsed {
-    @apply flex w-10 shrink-0 flex-col items-center gap-2 rounded-lg bg-sidebar py-2 max-md:w-12 max-md:snap-start;
+    @apply flex w-10 shrink-0 flex-col items-center gap-2 rounded-xl bg-card py-2 max-md:w-12 max-md:snap-start;
   }
 
   /* A collapsed column's title, read from top to bottom. */
@@ -648,7 +762,7 @@ body {
 
   /* A card: overdue ones carry a red edge. */
   .board-card {
-    @apply relative flex items-start gap-2 rounded-md border border-line bg-canvas py-2 pr-1 pl-4 shadow-xs data-[overdue]:border-l-2 data-[overdue]:border-l-overdue pointer-coarse:gap-3 pointer-coarse:py-3 pointer-coarse:pl-3;
+    @apply relative flex items-start gap-2.5 rounded-lg border border-line bg-canvas p-2.5 data-[selected]:border-accent data-[selected]:bg-active pointer-coarse:gap-3 pointer-coarse:py-3;
   }
 
   /* "Add section": a line with its label, between and after sections. */
@@ -687,13 +801,12 @@ body {
     @apply rounded-lg border border-line p-4;
   }
 
-  /* Settings index: grouped rows */
-  .card-group {
+  .settings-nav {
     @apply flex flex-col gap-0.5;
   }
 
-  .card-row {
-    @apply flex min-h-14 items-center gap-4 rounded-md bg-card px-4 py-3 text-base text-fg transition-colors first:rounded-t-3xl last:rounded-b-3xl hover:bg-hover;
+  .settings-panes {
+    @apply grid grid-cols-[13.75rem_minmax(0,1fr)] items-start gap-8;
   }
 
   /* Settings rows: preferences */
@@ -710,30 +823,30 @@ body {
   }
 
   .pref-title {
-    @apply px-4 pb-2 text-sm font-semibold text-accent-text;
+    @apply border-b border-line pb-2 text-[0.9375rem] font-semibold text-fg;
   }
 
   .pref-card {
-    @apply flex flex-col gap-0.5 overflow-hidden rounded-3xl;
+    @apply flex flex-col;
   }
 
   .pref-note {
-    @apply px-4 pt-2 text-sm text-muted;
+    @apply pt-2 text-sm text-muted;
   }
 
   .pref-row {
-    @apply relative flex min-h-14 w-full items-center gap-4 rounded-sm bg-card px-4 py-3 text-left text-base text-fg;
+    @apply relative flex min-h-11 w-full items-center gap-3 border-b border-line px-0 py-2 text-left text-sm text-fg max-md:min-h-13 max-md:text-base;
   }
 
   :is(a, button, label).pref-row,
   .pref-main {
-    @apply cursor-pointer transition-colors hover:bg-hover active:bg-active;
+    @apply flex min-h-11 min-w-0 flex-1 items-center gap-3 py-2 text-left;
   }
 
   .pref-row:disabled,
   .pref-main:disabled,
   .pref-row[data-disabled] {
-    @apply cursor-not-allowed opacity-50 hover:bg-card active:bg-card;
+    @apply cursor-not-allowed opacity-50 hover:text-fg;
   }
 
   .pref-row:focus-visible,
@@ -747,16 +860,21 @@ body {
     @apply flex size-6 shrink-0 items-center justify-center text-muted;
   }
 
+  /* Rows name themselves; only a radio or a status dot keeps the left column. */
+  .pref-icon:not(:has(input, .sync-dot)) {
+    @apply hidden;
+  }
+
   .pref-text {
     @apply min-w-0 flex-1;
   }
 
   .pref-label {
-    @apply block leading-6 max-md:text-[1.0625rem];
+    @apply block leading-5;
   }
 
   .pref-summary {
-    @apply block text-sm text-muted;
+    @apply block text-[0.8125rem] text-muted;
   }
 
   .pref-row[data-tone="accent"] {
@@ -794,15 +912,7 @@ body {
   }
 
   .pref-block .text-field {
-    @apply min-h-12 rounded-xl px-4 text-base;
-  }
-
-  .pref-block .field-label {
-    @apply text-sm;
-  }
-
-  .pref-block :is(.primary-button, .secondary-button, .danger-button) {
-    @apply min-h-12 rounded-full px-5 text-base;
+    @apply max-md:min-h-11;
   }
 
   .pref-block .secondary-button {
@@ -820,16 +930,7 @@ body {
 
   /* The primary action of a page or group, under its card. */
   .pref-button {
-    @apply inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-accent px-6 text-base font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:self-start;
-  }
-
-  /* Small round buttons inside a row (a provider's actions). */
-  .pref-chip {
-    @apply inline-flex min-h-10 items-center gap-1.5 rounded-full border border-line px-4 text-sm font-medium text-fg transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50;
-  }
-
-  .pref-badge {
-    @apply inline-flex shrink-0 items-center rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent-text;
+    @apply inline-flex h-9 items-center justify-center gap-2 self-start rounded-md bg-accent px-4 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50 max-md:h-12 max-md:w-full max-md:text-base;
   }
 
   .pref-text-button {
@@ -838,45 +939,25 @@ body {
 
   /* A short number or text field at the right of a row (a number of days). */
   .pref-input {
-    @apply h-11 w-20 shrink-0 rounded-xl border border-line bg-canvas px-3 text-right text-base text-fg;
+    @apply h-8 w-20 shrink-0 rounded-md border border-line bg-canvas px-2 text-right text-sm text-fg max-md:h-11 max-md:text-base;
   }
 
-  /* A Material switch in the accent colour: a small thumb in an outlined track when off, a large
-     one in a filled track when on. */
+  /* A switch: a white thumb in a grey track when off, in an accent track when on. */
   .pref-switch {
-    @apply relative h-8 w-[52px] shrink-0 cursor-pointer appearance-none rounded-full border-2 border-faint bg-hover transition-colors;
+    @apply relative h-[1.375rem] w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-faint transition-colors disabled:cursor-not-allowed max-md:h-7 max-md:w-12;
   }
 
   .pref-switch::before {
-    @apply absolute top-1/2 left-1.5 size-4 -translate-y-1/2 rounded-full bg-faint transition-all;
+    @apply absolute top-1/2 left-[3px] size-4 -translate-y-1/2 rounded-full bg-canvas transition-all max-md:size-5.5;
     content: "";
   }
 
   .pref-switch:checked {
-    @apply border-accent bg-accent;
+    @apply bg-accent;
   }
 
   .pref-switch:checked::before {
-    @apply left-[22px] size-6 bg-accent-fg;
-  }
-
-  .pref-switch:disabled {
-    @apply cursor-not-allowed;
-  }
-
-  /* A smaller switch beside desktop text; a phone keeps the full Material size. */
-  @media (min-width: 768px) {
-    .pref-switch.small-switch {
-      @apply h-5 w-9 border-[1.5px];
-    }
-
-    .pref-switch.small-switch::before {
-      @apply left-1 size-2.5;
-    }
-
-    .pref-switch.small-switch:checked::before {
-      @apply left-[18px] size-3.5;
-    }
+    @apply left-[calc(100%-3px)] -translate-x-full bg-accent-fg;
   }
 
   /* A line of a sheet: its text at the left and a switch or button at the right. */
@@ -935,58 +1016,44 @@ body {
     @apply rounded-none bg-transparent px-6;
   }
 
-  /* The phone bar's icon buttons and its big add button. */
-  .bar-button {
-    @apply inline-flex size-12 shrink-0 items-center justify-center rounded-full text-fg transition-colors hover:bg-hover;
+  /* The phone's tabs at the bottom, above the gesture bar. */
+  .bottom-bar {
+    @apply relative z-20 flex-none border-t border-line bg-sidebar md:hidden;
+    padding-bottom: var(--safe-bottom);
+  }
+
+  .bar-tab {
+    @apply flex min-h-15 flex-1 flex-col items-center justify-center gap-1 text-[0.6875rem] font-medium text-muted aria-[current=page]:font-semibold aria-[current=page]:text-accent-text data-[active=true]:font-semibold data-[active=true]:text-accent-text;
   }
 
   .fab {
-    @apply inline-flex size-14 shrink-0 items-center justify-center rounded-2xl bg-accent text-accent-fg shadow-lg transition-colors hover:bg-accent-hover active:scale-95;
+    @apply absolute right-4 bottom-full mb-4 inline-flex size-14 items-center justify-center rounded-full bg-accent text-accent-fg shadow-lg transition-colors hover:bg-accent-hover active:scale-95;
   }
 
-  /* The phone drawer: each group is a white card on a grey ground, with big
-     rows that run to the card's edges. On wide screens the sidebar stays plain. */
   .drawer {
-    @apply max-md:bg-card;
-  }
-
-  [data-theme="dark"] .drawer {
     @apply max-md:bg-canvas;
   }
 
-  .drawer-card {
-    @apply max-md:shrink-0 max-md:overflow-hidden max-md:rounded-3xl max-md:bg-canvas max-md:py-1;
+  .sidebar-nav {
+    @apply flex h-full flex-col gap-0.5 overflow-y-auto overscroll-contain px-3;
+    padding-top: calc(1rem + var(--safe-top));
+    padding-bottom: calc(0.75rem + var(--safe-bottom));
   }
 
-  [data-theme="dark"] .drawer-card {
-    @apply max-md:bg-card;
-  }
-
-  /* A group's heading: icon, title, collapse arrow, and add on a phone. */
-  .drawer-heading {
-    @apply flex items-center gap-1 px-2 pb-1 max-md:min-h-14 max-md:gap-4 max-md:pr-2 max-md:pb-0 max-md:pl-5;
-  }
-
-  .drawer-heading .sidebar-heading {
-    @apply max-md:text-[1.0625rem] max-md:font-semibold max-md:tracking-normal max-md:text-fg max-md:normal-case;
+  .avatar {
+    @apply inline-flex size-[1.875rem] shrink-0 items-center justify-center rounded-full bg-fg text-[0.6875rem] font-semibold text-canvas;
   }
 
   .project-indent {
-    padding-left: calc(0.5rem + var(--indent, 0px));
-  }
-
-  @media (max-width: 767px) {
-    .project-indent {
-      padding-left: calc(1.25rem + var(--indent, 0px));
-    }
+    padding-left: calc(0.625rem + var(--indent, 0px));
   }
 
   .nav-count {
-    @apply text-xs text-muted max-md:text-[0.9375rem];
+    @apply text-xs font-normal text-muted max-md:text-sm;
   }
 
   .sidebar-heading {
-    @apply text-xs font-bold uppercase tracking-wide text-muted;
+    @apply px-2.5 pt-4 pb-1 text-xs font-semibold text-muted;
   }
 
   /* A task on a calendar day, edged with its priority colour. */
@@ -1025,6 +1092,39 @@ body {
 
   .calendar-day[data-outside="true"] {
     @apply bg-sidebar;
+  }
+
+  /* The week: seven columns of cards, today's tinted with an accent line. */
+  .week {
+    @apply grid min-h-[70vh] grid-cols-7 border-t border-l border-line;
+  }
+
+  .calendar-day.week-day {
+    @apply flex flex-col gap-1.5 border-r border-line px-1.5 pb-4;
+  }
+
+  .week-day[data-today]:not([data-over="true"]) {
+    @apply bg-sidebar;
+  }
+
+  .week-heading {
+    @apply flex h-9.5 items-baseline gap-1.5 border-b-2 border-transparent px-1.5 pt-1.5 text-xs text-muted;
+  }
+
+  .week-heading strong {
+    @apply text-lg leading-6 font-bold text-fg;
+  }
+
+  .week-day[data-today] .week-heading {
+    @apply border-accent;
+  }
+
+  .week-day[data-today] .week-heading strong {
+    @apply text-accent-text;
+  }
+
+  .week-card {
+    @apply flex items-start gap-2 rounded-lg border border-line bg-canvas p-2 text-fg data-[dragging]:opacity-40 data-[projected]:border-dashed data-[projected]:text-muted;
   }
 
   /* The "+" that adds a task on a day; it shows on hover or keyboard focus. */
@@ -1072,14 +1172,73 @@ body {
     color: var(--accent-fg);
   }
 
-  /* One button of a segmented switch (Week, Month, Year). */
+  /* A segmented switch: List, Board, Calendar; Light, Dark, System. */
+  .segments {
+    @apply inline-flex h-8 shrink-0 overflow-clip rounded-md border border-line bg-canvas pointer-coarse:h-10;
+  }
+
   .segment {
-    @apply rounded px-2.5 py-1 text-xs font-semibold text-muted transition-colors hover:text-fg aria-pressed:bg-raised aria-pressed:text-fg aria-pressed:shadow-sm pointer-coarse:min-h-10 pointer-coarse:px-3 pointer-coarse:text-sm;
+    @apply inline-flex cursor-pointer items-center gap-1.5 border-l border-line px-2.5 text-[0.8125rem] font-medium text-fg transition-colors hover:bg-hover focus-visible:-outline-offset-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 pointer-coarse:px-3;
+  }
+
+  .segment:first-of-type {
+    @apply border-l-0;
+  }
+
+  .segment:is([aria-pressed="true"], :has(:checked)) {
+    @apply bg-active text-accent-text;
+  }
+
+  /* Tabs with an accent line under the open one. */
+  .tab-list {
+    @apply flex gap-5 border-b border-line;
+  }
+
+  .tab {
+    @apply -mb-px inline-flex h-10 items-center gap-1.5 border-b-2 border-transparent text-sm font-medium text-muted hover:text-fg aria-selected:border-accent aria-selected:text-accent-text aria-[current=page]:border-accent aria-[current=page]:text-accent-text;
+  }
+
+  /* The search dialog (Ctrl+K) and its results. */
+  .sheet.search-dialog {
+    @apply mt-[10dvh] flex h-[min(38rem,80dvh)] w-[min(45rem,calc(100%-2rem))] flex-col overflow-clip;
+  }
+
+  .sheet.search-dialog:not([open]) {
+    @apply hidden;
+  }
+
+  .search-option {
+    @apply flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-fg hover:bg-hover aria-selected:bg-active;
+  }
+
+  /* Home: the list with its cards at the right. */
+  .home-grid {
+    @apply grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_18.75rem];
+  }
+
+  .side-card {
+    @apply rounded-xl border border-line bg-canvas p-4;
+  }
+
+  .side-card > header {
+    @apply flex min-h-7 items-center justify-between gap-2;
+  }
+
+  .side-card h2 {
+    @apply text-[0.9375rem] font-semibold;
+  }
+
+  .side-list {
+    @apply mt-1.5 text-sm;
+  }
+
+  .side-list > li {
+    @apply flex min-h-9.5 items-center gap-2.5 border-t border-line py-2;
   }
 
   /* The running timer in the top bar (#17). */
   .timer-pill {
-    @apply flex min-w-0 shrink items-center gap-1.5 rounded-full border border-line bg-raised py-0.5 pr-1 pl-2.5 text-sm text-fg;
+    @apply flex min-w-0 items-center gap-1.5 rounded-md border border-line bg-canvas py-0.5 pr-1 pl-2.5 text-[0.8125rem] text-fg max-md:rounded-none max-md:border-x-0 max-md:border-t-0 max-md:bg-transparent max-md:px-4;
   }
 
   /* A round icon button inside the timer pill. */
@@ -1145,125 +1304,20 @@ body {
   }
 
   .task-panel {
-    @apply flex h-full flex-col;
-  }
-
-  .task-panel-bar,
-  .task-panel-footer {
-    @apply flex-none border-line bg-canvas px-5;
+    @apply flex h-full flex-col bg-canvas;
   }
 
   .task-panel-bar {
-    @apply flex h-16 items-center justify-between gap-3 border-b;
-  }
-
-  .task-panel-bar h2 {
-    @apply text-base font-semibold text-fg;
-  }
-
-  .task-panel-footer {
-    @apply border-t py-3;
+    @apply flex flex-none items-center gap-1.5 px-5 pt-4 pb-1;
   }
 
   .task-panel-body {
-    @apply min-h-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto px-5 py-5 text-sm;
-    scrollbar-gutter: stable;
+    @apply min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto px-5 py-2 text-sm;
   }
 
-  .task-panel-group > h3 {
-    @apply mb-2 px-1 text-sm font-semibold text-fg;
+  .task-panel-footer {
+    @apply flex-none px-5 py-3;
   }
-
-  .task-panel-fields,
-  .task-panel-summary {
-    @apply rounded-xl border border-line bg-raised;
-  }
-
-  .task-panel .sheet-row {
-    @apply min-h-11 items-center text-sm;
-  }
-
-  .task-panel-fields > .sheet-row:first-child,
-  .task-panel-summary > .sheet-row:first-child {
-    @apply rounded-t-[inherit];
-  }
-
-  .task-panel-fields > .sheet-row:last-child,
-  .task-panel-summary > .sheet-row:last-child {
-    @apply rounded-b-[inherit] border-b-0;
-  }
-
-  .task-panel .sheet-icon {
-    @apply h-11 w-11;
-  }
-
-  .task-panel .sheet-icon > svg {
-    @apply size-[17px];
-  }
-
-  .task-panel .sheet-field {
-    @apply min-h-11 py-2;
-  }
-
-  .task-panel-summary .sheet-row {
-    @apply items-start;
-  }
-
-  .task-panel .task-panel-title .sheet-icon {
-    @apply h-14;
-  }
-
-  .task-panel .task-panel-title .sheet-field {
-    @apply py-3;
-  }
-
-  .task-panel .sheet-row:focus-within {
-    @apply bg-hover;
-  }
-
-  .task-panel .sheet-input {
-    @apply w-full text-sm;
-    overflow-wrap: anywhere;
-  }
-
-  .task-panel-title .sheet-input {
-    @apply text-xl;
-  }
-
-  .task-panel-field-label,
-  .task-panel-chevron {
-    display: none;
-  }
-
-  .task-panel .task-panel-field-label {
-    @apply block w-23 shrink-0 pr-1 font-medium text-fg;
-  }
-
-  .task-panel .task-panel-chevron {
-    @apply mr-3 block shrink-0 text-muted;
-  }
-
-  .task-panel .sheet-row:has(.task-panel-field-label) .sheet-field {
-    @apply pr-2;
-    overflow-wrap: anywhere;
-  }
-
-  .task-panel .sheet-chip {
-    @apply max-w-full text-sm;
-  }
-
-  .task-panel-extra {
-    @apply px-3 py-2;
-  }
-
-  .task-panel .time-section {
-    @apply bg-raised;
-  }
-
-  .task-panel .time-section .sheet-field {
-    @apply py-2;
-  }
-
 }
 
 @keyframes tick {
@@ -1309,11 +1363,6 @@ body {
     transform: translateX(0);
     opacity: 1;
   }
-}
-
-/* A board needs the whole width of the page. Unlayered, so it wins over the page's max width. */
-.page:has(.board) {
-  max-width: none;
 }
 
 /* The part of a filter query that does not parse, drawn under the query text. */
