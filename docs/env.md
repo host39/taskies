@@ -56,7 +56,7 @@ The API keeps attachment files in one of two stores (crate `taskies-storage`, th
 | Storage | Where | Notes |
 | --- | --- | --- |
 | `local` (default) | `<ATTACHMENTS_DIR>/<user id>/<SHA-256 of the attachment id>` | No path reaches outside its user's folder; writes go to a temporary file that is flushed and renamed. Back the folder up with the database |
-| `s3` | Object `<user id>/<SHA-256 of the attachment id>` in `S3_BUCKET` | AWS S3, MinIO, and other S3-compatible services. For the `lambda` binary, which has no lasting disk, and for servers that should not keep files themselves |
+| `s3` | Object `<user id>/<SHA-256 of the attachment id>` in `S3_BUCKET` | AWS S3, MinIO, and other S3-compatible services. For servers that should not keep files themselves |
 
 A restored database without its files serves `404` for the missing ones until a device uploads them again.
 
@@ -67,7 +67,7 @@ With `s3`, the adapter (cargo feature `s3` of `taskies-storage`, which the API t
 - The hourly cleanup lists the bucket by user prefix (1,000 keys a page). Objects whose name Taskies did not make are never touched, so other files in the bucket are safe, but a dedicated bucket is simpler to reason about.
 - A delete asks for the object first (`HEAD`), since S3 answers a delete the same way whether the object existed or not.
 - HTTPS endpoints must have a certificate that chains to Mozilla's roots (bundled). The secret key and the signed URLs (they carry the signature and the access key id) are never logged; errors name the HTTP status and S3's error code only.
-- Static access keys only: session tokens (the temporary credentials of an IAM role, as Lambda provides them) are not read yet, so give the function an IAM user's keys for the bucket.
+- Static access keys only: session tokens (the temporary credentials of an IAM role) are not read yet, so use an IAM user's keys for the bucket.
 
 For a local MinIO: `ATTACHMENTS_STORAGE=s3`, `S3_ENDPOINT=http://localhost:9000`, `S3_PATH_STYLE=true`, `S3_BUCKET=taskies`, and its access keys. `cargo test -p taskies-storage --features s3 -- --ignored` runs a round trip against it (the `S3_TEST_*` variables point the test elsewhere) and passes without checking anything when no server answers.
 
@@ -80,7 +80,7 @@ age-keygen -pq -o backup-key.txt   # age 1.3 or later; rage-keygen works too
 BACKUP_KEY_FILE=/run/secrets/backup-key.txt
 ```
 
-Every backup is encrypted to the key's public half, and restores need the secret half, so the API keeps it in memory. Keep a copy of `backup-key.txt` somewhere other than the server and the database: with it, `age -d -i backup-key.txt <file>` opens any backup file by hand; without it, no backup opens. Backup files live in the folder `BACKUP_DIR` names (one subfolder per user, named by the SHA-256 of the backup id), never in a bucket: point it at a disk, a mounted volume, or a network share you back up yourself. A Lambda deployment has no lasting folder, so run the `server` binary for server backups. The `server` binary looks for due backups every minute and deletes files no backup lists every hour; deleting an account deletes its backup rows, and that hourly job then deletes the files.
+Every backup is encrypted to the key's public half, and restores need the secret half, so the API keeps it in memory. Keep a copy of `backup-key.txt` somewhere other than the server and the database: with it, `age -d -i backup-key.txt <file>` opens any backup file by hand; without it, no backup opens. Backup files live in the folder `BACKUP_DIR` names (one subfolder per user, named by the SHA-256 of the backup id), never in a bucket: point it at a disk, a mounted volume, or a network share you back up yourself. The server looks for due backups every minute and deletes files no backup lists every hour; deleting an account deletes its backup rows, and that hourly job then deletes the files.
 
 ## Android App
 
@@ -279,7 +279,7 @@ AUTH_FORWARD_PROVIDER=authelia
 AUTH_FORWARD_PROXIES=172.18.0.2   # Caddy's address on the API's network
 ```
 
-The first administrator gives the setup token in the web app and picks "Sign in with Single Sign-On" (`POST /api/auth/forward/setup` with `{ "setupToken": "..." }`). Groups are not read: roles stay in Taskies. Signing out of the portal does not end Taskies sessions; disable the account in Taskies too. On Lambda the API sees no connection address, so every exchange answers `401`.
+The first administrator gives the setup token in the web app and picks "Sign in with Single Sign-On" (`POST /api/auth/forward/setup` with `{ "setupToken": "..." }`). Groups are not read: roles stay in Taskies. Signing out of the portal does not end Taskies sessions; disable the account in Taskies too.
 
 ### Email
 

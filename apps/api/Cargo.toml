@@ -31,17 +31,10 @@ password = ["rsauth/password"]
 smtp = ["rsauth/smtp"]
 # Security keys as a second factor (`AUTH_MFA_WEBAUTHN`).
 webauthn = ["rsauth/webauthn"]
-# Builds the optional AWS Lambda entrypoint (`src/bin/lambda.rs`). See docs/deployment-lambda.md.
-lambda = ["dep:lambda_http"]
 
 [[bin]]
 name = "server"
 path = "src/bin/server.rs"
-
-[[bin]]
-name = "lambda"
-path = "src/bin/lambda.rs"
-required-features = ["lambda"]
 
 [[example]]
 name = "opaque-session"
@@ -55,7 +48,6 @@ futures-util = { workspace = true }
 hyper = { workspace = true, features = ["client", "http1", "server"] }
 hyper-rustls = { workspace = true, features = ["http1", "tls12"] }
 hyper-util = { workspace = true, features = ["client-legacy", "http1", "server-graceful", "service", "tokio"] }
-lambda_http = { workspace = true, optional = true }
 # The process default TLS provider (`ApiContext::create`), which rsauth's SMTP mailer also takes:
 # aws-lc-rs with the hybrid post-quantum key exchange (X25519MLKEM768) first.
 rustls = { workspace = true, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
