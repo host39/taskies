@@ -404,15 +404,21 @@ describe("end-to-end encryption", () => {
     expect(phone.workspace.snapshot().tasks.map((task) => task.title)).toContain("Shared later");
   });
 
-  test("plaintext on the server of an encrypted account is encrypted by the device that finds it", async () => {
+  test("plaintext on the server of an encrypted account is encrypted by the next device that unlocks", async () => {
     const server = new Server();
     const laptop = await device(server);
     await enable(laptop);
     const label = { id: "l9", name: "Straggler", order: 0, createdAt: 1, updatedAt: 1 };
     const row = { kind: "labels", id: "l9", data: label, seq: ++server.seq, updatedAt: 1 };
     server.records.set("labels|l9", row);
+    const names = (from: Device) => from.workspace.snapshot().labels.map((other) => other.name);
     await laptop.sync.run(laptop.id);
-    expect(laptop.workspace.snapshot().labels.map((other) => other.name)).toContain("Straggler");
+    expect(names(laptop)).not.toContain("Straggler");
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    expect(names(phone)).toContain("Straggler");
+    await laptop.sync.run(laptop.id);
+    expect(names(laptop)).toContain("Straggler");
     expect(forms(server)).toEqual([server.vault?.kid]);
     expect(server.record("labels", "l9")?.updatedAt).toBe(1);
   });
@@ -1236,7 +1242,7 @@ describe("turning off", () => {
       if (url.endsWith("/vault/disable")) {
         server.fetch = honest;
         await phone.sync.run(phone.id);
-        expect(forms(server)).toEqual([server.vault?.kid]);
+        expect(forms(server).sort()).toEqual([server.vault?.kid, "plain"].sort());
       }
       return honest(url, init);
     };
@@ -1271,6 +1277,102 @@ describe("turning off", () => {
     expect(laptop.workspace.snapshot().labels.map((label) => label.name)).toContain(
       "written-while-away"
     );
+  }, 20_000);
+});
+
+describe("a server that lies", () => {
+  /** A server whose sync answers are changed before the device gets them. */
+  function lying(server: Server, change: (answer: Record<string, unknown>) => void): void {
+    const honest = server.fetch;
+    server.fetch = async (url, init) => {
+      const response = await honest(url, init);
+      if (!url.endsWith("/api/v1/sync")) return response;
+      const answer = await response.json();
+      change(answer);
+      return Response.json(answer);
+    };
+  }
+
+  function live(server: Server): Server {
+    return { fetch: (url, init) => server.fetch(url, init) } as Server;
+  }
+
+  test("records without the current key are refused once everything is encrypted", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    const task = await laptop.workspace.addTask({ title: "Genuine", projectId: "shared" });
+    await enable(laptop);
+    const lost = await keyOf(laptop);
+    await replace(laptop, "a passphrase for the new key");
+    const pushed = server.pushes.length;
+    const forged = { ...task, title: "Forged" };
+    for (const data of [forged, sealRecord(lost, "tasks", task.id, forged)]) {
+      const row = { kind: "tasks", id: task.id, data, updatedAt: 9e12, seq: ++server.seq };
+      server.records.set(`tasks|${task.id}`, row);
+      await laptop.sync.run(laptop.id);
+      expect(titles(laptop)).toEqual(["Genuine"]);
+      expect(laptop.sync.getState().status[laptop.id]?.message).toBeDefined();
+    }
+    expect(server.pushes).toHaveLength(pushed);
+  }, 20_000);
+
+  test("a restored backup is read again and encrypted", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    const task = await laptop.workspace.addTask({ title: "Now", projectId: "shared" });
+    await enable(laptop);
+    const data = { ...task, title: "From the backup" };
+    const row = { kind: "tasks", id: task.id, data, updatedAt: 9e12, seq: ++server.seq };
+    server.records.set(`tasks|${task.id}`, row);
+    await laptop.sync.readRestored(laptop.id);
+    expect(titles(laptop)).toEqual(["From the backup"]);
+    expect(forms(server)).toEqual([server.vault?.kid]);
+  });
+
+  test("a list of the account cannot become somebody else's", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    const project = await laptop.workspace.addProject({ name: "Private", account: laptop.id });
+    const task = await laptop.workspace.addTask({ title: "Mine", projectId: project.id });
+    await enable(laptop);
+    const share = { id: project.id, role: "editor", owner: crypto.randomUUID(), group: "theirs" };
+    lying(server, (answer) => {
+      answer.shares = [share];
+    });
+    const again = await restart(laptop, live(server));
+    await again.sync.unlock(again.id, PASSPHRASE);
+    await again.workspace.updateTask(task.id, { title: "Still mine" });
+    await again.sync.run(again.id);
+    expect(readState(again.sync.account(again.id)?.state).shares).toEqual({});
+    expect(again.sync.getState().status[again.id]?.message).toContain("somebody else");
+
+    // A new device learns whose list it is from the records.
+    const phone = await device(live(server));
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    await phone.workspace.updateTask(task.id, { title: "Mine on the phone" });
+    await phone.sync.run(phone.id);
+    expect(forms(server)).toEqual([server.vault?.kid]);
+    const row = server.record("tasks", task.id);
+    expect(row?.data).toMatchObject({ kid: server.vault?.kid });
+    expect(titles(phone)).toEqual(["Mine on the phone"]);
+  }, 20_000);
+
+  test("a device that refused plaintext gets it once encryption is off with proof", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    const task = await laptop.workspace.addTask({ title: "Before", projectId: "shared" });
+    await enable(laptop);
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    await laptop.workspace.updateTask(task.id, { title: "After" });
+    server.breaks = { path: "/api/auth/vault/disable", after: 0 };
+    await expect(laptop.sync.disableEncryption(laptop.id)).rejects.toThrow("not off yet");
+    await phone.sync.run(phone.id);
+    expect(titles(phone)).toEqual(["Before"]);
+    expect(forms(server)).toEqual(["plain"]);
+    await laptop.sync.run(laptop.id);
+    await phone.sync.run(phone.id);
+    expect(titles(phone)).toEqual(["After"]);
   }, 20_000);
 });
 

@@ -68,6 +68,8 @@ impl Sealer {
         let opened = self.any(|keys| taskies_crypto::open(keys, kind, id, &envelope))?;
         if kind == Kind::Projects.as_str() {
             self.lists.set_own(id, None);
+        } else if let Some(list) = Kind::parse(kind).and_then(|kind| list_of(kind, &opened)) {
+            self.lists.claim(list);
         }
         Ok(opened)
     }
@@ -653,6 +655,33 @@ mod tests {
             let kept = cache.records()[1].data.clone().expect("task");
             assert_eq!(kept["labels"], if own { json!(["l2"]) } else { json!([]) });
         }
+    }
+
+    #[test]
+    fn a_list_of_the_account_cannot_become_somebody_elses() {
+        let mut cache = cache();
+        let task = json!({ "id": "t1", "projectId": "p1", "title": "Milk" });
+        cache
+            .pull(&json!({
+                "cursor": 1,
+                "shares": [{ "id": "p1", "role": "editor", "owner": "o", "group": "theirs" }],
+                "pull": [{ "kind": "tasks", "id": "t1", "data": sealed("tasks", "t1", &task), "seq": 1 }],
+            }))
+            .expect("pull");
+        let puts = [Put {
+            kind: "tasks".into(),
+            id: "t1".into(),
+            data: Some(task.clone()),
+            updated_at: 2,
+        }];
+        assert!(cache.written(&puts).is_empty());
+        let mut random = |bytes: &mut [u8]| bytes.fill(2);
+        let changes = cache.changes(&puts, &mut random).expect("changes");
+        let envelope = taskies_crypto::parse(&changes[0]["data"]).expect("envelope");
+        assert_eq!(
+            taskies_crypto::open(&keys(9), "tasks", "t1", &envelope).expect("open"),
+            task
+        );
     }
 
     #[test]

@@ -19,6 +19,9 @@ pub struct Lists {
     groups: BTreeMap<String, Group>,
     /// The account's own lists, by what their project records say under the account's key.
     own: BTreeMap<String, String>,
+    /// Every list of the account's own. The server cannot give one to somebody else, which would
+    /// encrypt it for their group.
+    mine: BTreeSet<String>,
     /// Lists of others, by what the server says.
     joined: BTreeMap<String, String>,
 }
@@ -31,17 +34,24 @@ impl Lists {
 
     /// The group that encrypts a list, and its current key.
     pub fn seals(&self, list: &str) -> Option<(&str, Option<&Keys>)> {
-        let group = self.own.get(list).or_else(|| self.joined.get(list))?;
+        let theirs = || self.joined.get(list).filter(|_| !self.mine.contains(list));
+        let group = self.own.get(list).or_else(theirs)?;
         Some((group, self.groups.get(group).map(Group::keys)))
     }
 
     /// Whether somebody else owns the list.
     pub fn joined(&self, list: &str) -> bool {
-        !self.own.contains_key(list) && self.joined.contains_key(list)
+        !self.mine.contains(list) && self.joined.contains_key(list)
+    }
+
+    /// Notes a list with a record that only the account itself can have written.
+    pub fn claim(&mut self, list: &str) {
+        self.mine.insert(list.to_owned());
     }
 
     /// Takes the group of a list of the account's own from its project record.
     pub fn set_own(&mut self, list: &str, group: Option<&str>) {
+        self.claim(list);
         match group {
             Some(group) => self.own.insert(list.to_owned(), group.to_owned()),
             None => self.own.remove(list),

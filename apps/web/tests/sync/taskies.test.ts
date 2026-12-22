@@ -289,7 +289,7 @@ describe("Taskies adapter with a key vault", () => {
     expect(output.vault).toEqual(vault.header);
   });
 
-  test("decrypts pulled records and encrypts plaintext it finds while encryption is on", async () => {
+  test("decrypts pulled records and encrypts plaintext until everything is encrypted", async () => {
     const { calls, adapter } = withVault(
       { header: vault.header },
       sync({
@@ -321,7 +321,8 @@ describe("Taskies adapter with a key vault", () => {
       }),
       sync({ cursor: 46, accepted: [{ kind: "tasks", id: "t2", seq: 46 }] })
     );
-    const output = await adapter.run({ ...input([]), account: on(), key: vault.keys });
+    const account = on({ form: undefined });
+    const output = await adapter.run({ ...input([]), account, key: vault.keys });
     expect(output.remote.tasks?.put).toEqual([
       { id: "t1", title: "Mine" },
       { id: "t2", title: "Straggler" },

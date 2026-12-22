@@ -1471,7 +1471,19 @@ export class Sync {
     const account = this.taskies(id);
     if (!this.state.status[id]?.unproven) return;
     await this.drop(account);
-    await this.saveKeys(account, { cursor: 0 }, undefined);
+    const { shares } = readState(account.state);
+    await this.saveKeys(account, { cursor: 0, ...(shares ? { shares } : {}) }, undefined);
+  }
+
+  /**
+   * Syncs after the person restored a server backup. Its records may be plaintext or under an
+   * earlier key, which a device otherwise refuses, so this reads the account from the start.
+   */
+  async readRestored(id: string): Promise<void> {
+    await this.idle(id);
+    const account = this.taskies(id);
+    const { form: _, ...state } = readState(account.state);
+    await this.saveKeys(account, state, undefined);
   }
 
   /** Wraps the key under a new passphrase; the data stays as it is. */
