@@ -3,6 +3,7 @@ import { Dialog } from "@web/components/Dialog/Dialog";
 import { RoleSelect } from "@web/components/Sharing/RoleSelect";
 import { useSharing } from "@web/components/Sharing/useSharing";
 import { message } from "@web/components/Shell/ui";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { useRole, useSync } from "@web/sync/hooks";
 import { isJoined, type ListMember, type ListRole } from "@web/sync/shares";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
@@ -142,7 +143,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
               ))}
             </ul>
           )}
-          {!members && !problem && <p className="text-sm text-muted">Loading</p>}
+          {!members && !problem && <StatusNotice tone="loading">Loading Members…</StatusNotice>}
           <p className="text-xs text-muted">
             Everyone sees the list with its sections, tasks and subtasks. Labels and reminders stay
             with the owner; files and tracked time stay with whoever added them.

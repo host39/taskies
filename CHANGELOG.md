@@ -31,6 +31,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Changed
 
+- **Start screen**: while Taskies opens, a short list of tasks gets checked off in a loop. With reduced motion on, the list stands still.
 - **Migrations at startup** ([ADR-002](./docs/adr/002-database-migrations-and-seed.md)): the API applies rsauth's `auth` migrations and then its own before it listens. Upgrade notes: set `AUTO_MIGRATE=false` to keep applying them yourself with `server migrate`; the database user of the API otherwise needs schema privileges.
 - **Static server image** ([deployment-container.md](./docs/deployment-container.md)): a `scratch` image with `/server` and `/taskies-mcp` as UID `10001`. Upgrade notes: run migrations with `taskies-api migrate` as before, run the MCP server with `--entrypoint /taskies-mcp taskies-api http`, and mount attachment and backup volumes at `/data`.
 - **Swagger UI in local development** ([openapi.md](./docs/openapi.md)): `/ui` shows the OpenAPI document from assets compiled into the server. Published builds still leave both out.
@@ -64,6 +65,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Fixed
 
+- "Go Home" on the error page leaves the error. It used to change the address and keep showing it.
 - A task deleted offline no longer beats an edit another device made after the deletion: a Taskies account now judges a deletion by when it was made, not by when it was synced ([sync.md](./docs/sync.md#retention-and-recovery)).
 - An attachment that comes back after its deletion was synced (undo, a restored backup) uploads its file again. Before, the server could have cleaned the file up already, and other devices then found none.
 - A sync change whose text held the NUL character (U+0000) failed the whole request with a server error, as Postgres cannot store it. The API now rejects that change alone. It also rejects ids with control characters, `updatedAt` times outside 0 to the end of the year 9999 (a time far ahead would win every conflict), and negative `base` values ([sync.md](./docs/sync.md)).
