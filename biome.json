@@ -65,5 +65,10 @@
       "quoteStyle": "double",
       "trailingCommas": "es5"
     }
+  },
+  "markdown": {
+    "formatter": {
+      "enabled": false
+    }
   }
 }

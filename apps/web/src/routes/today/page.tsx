@@ -44,9 +44,7 @@ export default function TodayPage() {
         actions={<ViewOptionsMenu settings={settings} />}
       />
       {sorted ? (
-        <>
-          <FilterLists filters={TODAY} options={options} list={VIEW} label="Today" empty={clear} />
-        </>
+        <FilterLists filters={TODAY} options={options} list={VIEW} label="Today" empty={clear} />
       ) : (
         <>
           {sections.overdue.length > 0 && (

@@ -83,16 +83,14 @@ function LabelView({ id }: { id: string }) {
       {board ? (
         <Board view={view} settings={settings} tasks={cards} label={label.name} mixed />
       ) : sorted ? (
-        <>
-          <FilterLists
-            filters={ALL}
-            options={options}
-            tasks={listed}
-            list={view}
-            label={label.name}
-            empty={empty}
-          />
-        </>
+        <FilterLists
+          filters={ALL}
+          options={options}
+          tasks={listed}
+          list={view}
+          label={label.name}
+          empty={empty}
+        />
       ) : (
         <>
           <TaskList

@@ -37,8 +37,7 @@ export type PlanningProjection = z.infer<typeof planningProjection>;
 
 type PlanningValues = { taskies: PlanningValue; milestones: PlanningValue };
 type PlanningInput =
-  | { values: PlanningValues; unsupported?: never }
-  | { unsupported: string; values?: never };
+  { values: PlanningValues; unsupported?: never } | { unsupported: string; values?: never };
 
 export function planningInput(
   field: PlanningField,

@@ -22,14 +22,7 @@ export type Field =
 
 /** What a condition's value is: nothing, free text, a date, a day count, or a name. */
 export type ValueKind =
-  | "none"
-  | "text"
-  | "date"
-  | "days"
-  | "priority"
-  | "project"
-  | "section"
-  | "label";
+  "none" | "text" | "date" | "days" | "priority" | "project" | "section" | "label";
 
 export type Condition = { op: string; label: string; value: ValueKind };
 

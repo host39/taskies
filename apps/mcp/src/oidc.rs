@@ -153,7 +153,7 @@ pub async fn redeem(
         ));
     }
     if let Some(error) = value("error") {
-        tracing::info!(error = %error, "mcp.oidc.provider-refused");
+        tracing::info!(error = ?error, "mcp.oidc.provider-refused");
         return Err(BridgeError::Usage(format!(
             "Sign-in was cancelled or refused at {}.",
             trip.provider.name

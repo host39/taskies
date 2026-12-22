@@ -9,7 +9,8 @@ use uuid::{Uuid, Version};
 
 use crate::{
     Accepted, Change, DomainError, DomainResult, ENCRYPTION_ON, Kind, MAX_ID, SyncService, Synced,
-    Write, domains::sync::encrypted,
+    Write,
+    domains::{attachments::hex, sync::encrypted},
 };
 
 pub struct PairedTaskCreate {
@@ -60,10 +61,8 @@ impl SyncService {
         // before making the first request. The project is excluded so a retry never
         // creates a second copy in a different project.
         let input = json!([owner, edit.server, peer, "tasks", remote]);
-        let id = format!(
-            "milestones-{:x}",
-            Sha256::digest(input.to_string().as_bytes())
-        );
+        let digest = Sha256::digest(input.to_string().as_bytes());
+        let id = format!("milestones-{}", hex(&digest));
         let link = Link {
             app: LinkApp::Milestones,
             server: edit.server,
