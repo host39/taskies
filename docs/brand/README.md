@@ -78,7 +78,7 @@ Tokens live in `apps/web/src/assets/styles/main.css` as CSS variables and Tailwi
 | Rose text (`--accent-text`) | `#C41D3A` | `#FF8FA0` | Rose text and links on the page background |
 | On rose (`--accent-fg`) | `#FFFFFF` | `#1E1E1E` | Text and icons on a rose fill |
 
-Taskies Rose is a cool pink-red that gives Taskies a colour of its own. The logo and icons always use `#E8344E`; the app's `--accent` is a shade deeper, `#DC3048`, so white labels on it reach 4.5:1. Rose is the default accent (its setting is still called "red"). People can switch it in Settings, Look and feel: orange, green, blue, indigo, purple, pink, or graphite (each has a light and dark value in `main.css`). Every accent drives the same tokens, so components never check which one is on.
+Taskies Rose is a cool pink-red that gives Taskies a colour of its own. The logo and icons always use `#E8344E`; the app's `--accent` is a shade deeper, `#DC3048`, so white labels on it reach 4.5:1. Rose is the default accent (its setting is still called "red"). People can switch it in Settings, General: orange, green, blue, indigo, purple, pink, or graphite (each has a light and dark value in `main.css`). Every accent drives the same tokens, so components never check which one is on.
 
 ### Neutrals
 
@@ -89,6 +89,7 @@ Taskies Rose is a cool pink-red that gives Taskies a colour of its own. The logo
 | `--card` | `#F6F4F1` | `#2A2A2A` | Grouped cards (settings, the drawer) |
 | `--raised` | `#FFFFFF` | `#2A2A2A` | Dialogs, menus, sheets |
 | `--hover` | `#F2EFED` | `#333333` | Hover rows, secondary buttons |
+| `--active` | Accent, 9% on the canvas | Accent, 18% on the canvas | The selected row, tab or segment |
 | `--line` | `#E6E6E6` | `#3A3A3A` | Borders and dividers |
 | `--fg` | `#202020` | `#ECECEC` | Body text |
 | `--muted` | `#666666` | `#B3B3B3` | Secondary text |
@@ -105,6 +106,9 @@ The light neutrals are slightly warm and the dark ones plain greys, so the rose 
 | `--p3` | `#1C7ED6` | `#4DABF7` | Priority 3 |
 | `--overdue` | `#CE2B46` | `#FF7A8E` | Overdue dates, destructive actions |
 | `--today` | `#057F25` | `#4CC86A` | Today |
+| `--warning` | `#A84F00` | `#FFAB66` | Needs attention soon: a server that has not answered, signed out |
+| `--habits` | `#0F6B63` | `#5FD0C5` | Marks what comes from Habits |
+| `--milestones` | `#9A3412` | `#FFAB8A` | Marks what comes from Milestones |
 | `--focus` | `#2563EB` | `#7AA7FF` | Keyboard focus ring (always blue, whatever the accent) |
 
 ### Contrast

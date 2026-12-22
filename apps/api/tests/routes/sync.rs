@@ -40,7 +40,7 @@ async fn pushes_and_pulls_between_devices() {
         response.body,
         json!({
             "cursor": 1,
-            "accepted": [{ "kind": "labels", "id": "l1", "seq": 1 }],
+            "accepted": [{ "kind": "labels", "id": "l1", "seq": 1, "revived": false }],
             "rejected": [],
             "pull": [],
             "more": false

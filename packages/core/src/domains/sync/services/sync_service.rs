@@ -466,6 +466,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_edit_says_when_it_wins_over_an_unseen_deletion() {
+        let (service, _) = service();
+        let first = change("labels", "l1", Some(label("l1", "Home")), 20);
+        let created = service.sync(user(), 0, vec![first]).await.expect("pushed");
+        assert!(!created.accepted[0].revived);
+        let delete = Change {
+            base: Some(1),
+            ..change("labels", "l1", None, 30)
+        };
+        service
+            .sync(user(), 1, vec![delete])
+            .await
+            .expect("deleted");
+        let edit = |base| Change {
+            base: Some(base),
+            ..change("labels", "l1", Some(label("l1", "Work")), 40)
+        };
+        let synced = service
+            .sync(user(), 1, vec![edit(1)])
+            .await
+            .expect("synced");
+        assert!(synced.accepted[0].revived);
+
+        // Undoing one's own deletion is not news to the device.
+        let again = Change {
+            base: Some(3),
+            ..change("labels", "l1", None, 50)
+        };
+        service.sync(user(), 3, vec![again]).await.expect("deleted");
+        let undo = service
+            .sync(user(), 4, vec![edit(4)])
+            .await
+            .expect("undone");
+        assert!(!undo.accepted[0].revived);
+    }
+
+    #[tokio::test]
     async fn invalid_changes_are_rejected_and_the_rest_apply() {
         let (service, _) = service();
         let synced = service

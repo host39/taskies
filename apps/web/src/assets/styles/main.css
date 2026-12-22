@@ -490,7 +490,7 @@ body {
   }
 
   .sheet-label {
-    @apply w-29.5 shrink-0 text-muted max-md:text-fg md:text-[0.8125rem];
+    @apply w-29.5 shrink-0 text-left text-muted max-md:text-fg md:text-[0.8125rem];
   }
 
   .task-fields {

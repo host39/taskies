@@ -64,7 +64,7 @@ The web app wraps its store so every local write also records the changed record
 3. Apply remote changes to the store without adding them to the outbox and without an undo entry, and update the workspace in memory.
 4. Clear the outbox entries that the adapter confirmed. Entries changed again during the run stay.
 
-Outbox entries are keyed `account|kind|id` and carry a growing `version`, so step 4 can tell an entry changed during the run. A record that moves between accounts gets an entry in both. The device-only `meta` store keeps, per `account|kind|id`, the Taskies `seq` last seen (the `base` of the next push), updated from `accepted`, `rejected` and `pull`.
+Outbox entries are keyed `account|kind|id`, hold the record as it was when the change deletes it (`was`), and carry a growing `version`, so step 4 can tell an entry changed during the run. A record that moves between accounts gets an entry in both. The device-only `meta` store keeps, per `account|kind|id`, the Taskies `seq` last seen (the `base` of the next push), updated from `accepted`, `rejected` and `pull`.
 
 Runs start on load, two seconds after the last local write, every five minutes, when the window gets focus, when the browser comes back online, and from "Sync now". One failing account shows its error in the sidebar and never blocks another. The status indicator shows synced, syncing, offline, error or signed out per account. A `401` signs the account out (the token is kept until the user signs in again or out); a `429` holds scheduled runs back for `Retry-After`, while "Sync now" still runs.
 
@@ -129,7 +129,7 @@ Response:
 ```json
 {
   "cursor": 57,
-  "accepted": [{ "kind": "tasks", "id": "t1", "seq": 56 }],
+  "accepted": [{ "kind": "tasks", "id": "t1", "seq": 56, "revived": false }],
   "rejected": [{ "kind": "labels", "id": "l9", "reason": "conflict", "current": { "data": { "...": "..." }, "seq": 55, "updatedAt": 1796376700000 } }],
   "pull": [{ "kind": "projects", "id": "p2", "data": { "...": "..." }, "seq": 57, "updatedAt": 1796376650000 }],
   "more": false
@@ -137,6 +137,7 @@ Response:
 ```
 
 - `pull`: records with `seq > cursor`, oldest first, at most 1,000, leaving out the ones this request just accepted. `more: true` means call again with the returned `cursor` (and no `push`) to get the rest.
+- `accepted[].revived`: true when the change brought back a record that another device had deleted and this one had not heard about, see [Edits That Win Over a Deletion](#edits-that-win-over-a-deletion).
 - `cursor`: the highest `seq` covered by `pull` and `accepted`.
 
 Errors use the API's error envelope: `400` for a malformed body, `401` without a valid token, `413` for too many changes.
@@ -144,6 +145,16 @@ Errors use the API's error envelope: `400` for a malformed body, `401` without a
 A device can send `pairedCreate` by itself with `projectId`, `title`, the canonical Milestones `server`, `peerUserId`, and the selected task `remoteId`. The server validates that the caller owns the destination project and that plaintext sync is active. The response identifies the one accepted task. A retry reports the matching record’s current sequence, and the next regular sync pulls that record. An unrelated record or tombstone is a conflict.
 
 An authenticated device can send `pairedLink` alone to finish a selected Milestones creation. The request names the Taskies task by `id`, its current `base` and original `createdAt`, and the Milestones `server` and `remoteId`. This adds one reciprocal reference. The server preserves all other task fields and reports the current sequence when that reference is already present.
+
+### Edits That Win Over a Deletion
+
+The server compares records one by one. When one device deletes a project and another one edits a task in it later, the task wins and comes back alone, without its project. The server cannot repair that (it cannot read encrypted records), so the device that still has the rest puts it back (`revive` in `packages/domain/src/sync/revive.rs`, called by the sync engine for Taskies accounts):
+
+- The project comes back with the projects above it, and the task's section too. Other tasks of the project stay deleted.
+- A task that was deleted itself comes back with its time entries and files. An entry or file somebody deleted on its own stays deleted.
+- A subtask whose parent stays deleted becomes a top-level task.
+
+It works whichever device syncs first. The device that edited knows from `revived` that its task won and still has the records the server told it to delete; the device that deleted learns it from `pull` and has kept each deleted record in its outbox entry (`was`) until the deletion is confirmed. What they put back goes out as ordinary changes in a second run right after the first.
 
 ### Domain Rules
 
@@ -325,7 +336,7 @@ What happens to records and files when something goes wrong, per backend. The li
 | Offline, restart, reconnect | Changes and files wait in the outbox and go out at the next sync | Same, without files | Same, without files | Same as Taskies |
 | The answer to a write is lost | Sent again; no duplicate, and a newer edit made meanwhile wins | Same | Same | Recognised as done; a newer edit made meanwhile is kept as a conflict |
 | Two devices edit one record | The later change wins, whichever syncs first | The later change wins | The later change wins | Neither is dropped: the change stays pending on the device and the server keeps its version |
-| One deletes, another edits | The later of the two wins ([#227](https://github.com/host39/taskies/issues/227) for what was deleted with it) | The edit wins | The edit wins | Kept as a conflict, as above |
+| One deletes, another edits | The later of the two wins, and a task that wins [brings back what it needs](#edits-that-win-over-a-deletion) | The edit wins | The edit wins | Kept as a conflict, as above |
 | Undo of a synced delete | The record and its file are back on every device | The task is back; properties only other clients use are not | The task is back | The record and its file are back |
 | Fresh device | Every record and file | The fields a `VTODO` holds | The fields a `VTODO` holds | Every record and file |
 | Restore of a backup | Goes out like any change, and every device follows | Same, for tasks | Same, for tasks | Same as Taskies |

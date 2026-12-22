@@ -46,7 +46,7 @@ export function AttachmentSection({
         </span>
         <button
           type="button"
-          className="outline-button h-7 px-2.5 text-xs"
+          className="outline-button ml-3 h-7 px-2.5 text-xs"
           aria-label="Add Attachment"
           onClick={() => input.current?.click()}
         >
