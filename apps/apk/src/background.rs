@@ -5,9 +5,10 @@
 
 use std::path::PathBuf;
 
-use jni::JNIEnv;
+use jni::EnvUnowned;
+use jni::errors::{Result, ThrowRuntimeExAndDefault};
 use jni::objects::{JClass, JString};
-use jni::sys::{jlong, jstring};
+use jni::sys::jlong;
 use taskies_native::Store;
 use taskies_native::backups::run::{Outcome, due};
 
@@ -15,18 +16,19 @@ use taskies_native::backups::run::{Outcome, due};
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_taskies_BackupNative_run<'local>(
-    mut env: JNIEnv<'local>,
+    mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     data: JString<'local>,
     now: jlong,
-) -> jstring {
-    let answer = match env.get_string(&data) {
-        Ok(data) => run(PathBuf::from(String::from(data)), now),
-        Err(error) => format!("failed {error}"),
-    };
-    env.new_string(answer)
-        .map(|text| text.into_raw())
-        .unwrap_or(std::ptr::null_mut())
+) -> JString<'local> {
+    env.with_env(|env| -> Result<_> {
+        let answer = match data.try_to_string(env) {
+            Ok(data) => run(PathBuf::from(data), now),
+            Err(error) => format!("failed {error}"),
+        };
+        env.new_string(answer)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 fn run(data: PathBuf, now: i64) -> String {
