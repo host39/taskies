@@ -9,7 +9,7 @@ With the API running locally:
 - **OpenAPI JSON**: <http://localhost:3000/doc>
 - No Swagger UI page: it would load its assets from a CDN, and Taskies talks to no third party ([privacy.md](./privacy.md)). Open `/doc` in a local OpenAPI viewer or use the Bruno collection.
 
-The endpoint is public (no token required).
+`/doc` needs no token and exists only with `ENVIRONMENT=local`. The published builds leave it out: it sits behind the `docs` feature of `taskies-api`, and the image and release builds use `--no-default-features --features methods`.
 
 ## Adding a Documented Route
 

@@ -98,6 +98,7 @@ describe("signup decision", () => {
       verdict: "approve",
       method: "password",
       email: "jane@example.com",
+      emailVerified: false,
       requestedAt: "2026-12-01T10:00:00Z",
       expiresAt: "2026-12-08T10:00:00Z",
     },

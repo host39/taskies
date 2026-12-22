@@ -16,6 +16,7 @@ Run these yourself from the repo root to verify work:
 | `make type-check` | `cargo check` (all targets, all features) + `tsc` |
 | `make test` | `cargo test --workspace` + TypeScript tests |
 | `make boundaries` | Crate dependency rules in `boundaries.config.mjs` |
+| `make audit` | Dependency advisories, licenses and sources by `deny.toml`, and `pnpm audit --prod` (needs `cargo-deny` and the network) |
 | `make contracts` | Regenerates `packages/contracts/ts/generated/` and `packages/wasm/ts/generated/` after contract or domain type changes |
 | `make wasm` | Rebuilds the domain to WebAssembly (`packages/wasm/pkg`); `make test` and `make type-check` run it first |
 | `make tools` | Installs the wasm32 target and the `wasm-bindgen` CLI matching the pinned crate |
@@ -93,6 +94,7 @@ After bumping `@biomejs/biome` in the catalog, run `pnpm biome migrate --write` 
 - Contracts and TypeScript bindings: [docs/adr/004-contracts-and-type-sharing.md](./docs/adr/004-contracts-and-type-sharing.md)
 - Migrations and seed: [docs/adr/002-database-migrations-and-seed.md](./docs/adr/002-database-migrations-and-seed.md)
 - Environment variables: [docs/env.md](./docs/env.md)
+- Dependency updates and the seven-day cooldown: [docs/dependency-updates.md](./docs/dependency-updates.md)
 - Reminders and notifications: [docs/reminders.md](./docs/reminders.md)
 - Android home screen widgets: [docs/widgets.md](./docs/widgets.md)
 - Quick capture on Android and the desktop: [docs/capture.md](./docs/capture.md)

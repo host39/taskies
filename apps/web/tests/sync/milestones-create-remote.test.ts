@@ -122,7 +122,7 @@ async function fixture(lost: "Milestones" | "Taskies" | "unrelated") {
           pairedTaskCreates: true,
         });
       case taskies + apiRoutes.syncStatus:
-        return Response.json({ data: { seq: localSeq, counts: {}, pairedTaskLinkWrites: true } });
+        return Response.json({ data: { seq: localSeq, counts: {} } });
       case taskies + apiRoutes.sync:
         return addReference(init);
       case milestones + apiRoutes.sync: {

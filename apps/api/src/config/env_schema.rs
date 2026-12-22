@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, Env, EnvError, EnvParser};
+use taskies_middleware::origin;
 use taskies_storage::S3Config;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -15,7 +16,7 @@ pub struct AppConfig {
     pub host: String,
     pub port: u16,
     pub log_level: LogLevel,
-    /// Hostnames (or `.suffix` patterns) browsers may call the API from, besides localhost.
+    /// Exact origins browsers may call the API from, besides localhost in `local`.
     pub cors_allowed_origins: Vec<String>,
     pub db: DbConfig,
     pub attachments: AttachmentConfig,
@@ -144,10 +145,14 @@ impl AppConfig {
             .unwrap_or_else(|| "127.0.0.1".to_owned());
         let port = parser.parse_or::<u16>("PORT", 3000);
         let log_level = parser.parse_or("LOG_LEVEL", LogLevel::Info);
-        let cors_allowed_origins = parser
+        let cors_entries = parser
             .optional("CORS_ALLOWED_ORIGINS")
             .map(|value| comma_list(&value))
             .unwrap_or_default();
+        let cors_allowed_origins: Vec<String> = cors_entries
+            .iter()
+            .filter_map(|entry| origin(entry))
+            .collect();
 
         let defaults = AttachmentConfig::default();
         let storage = storage(&mut parser, defaults.storage);
@@ -160,6 +165,10 @@ impl AppConfig {
 
         if port == 0 {
             parser.reject("PORT");
+        }
+        // One bad entry refuses the whole list, so a typo never narrows or widens it unnoticed.
+        if cors_allowed_origins.len() != cors_entries.len() {
+            parser.reject("CORS_ALLOWED_ORIGINS");
         }
         // The sample's OPAQUE server setup is public: refuse it outside local development, also as
         // the setup a rotation keeps answering (rsauth ADR-017).

@@ -150,8 +150,8 @@ impl SyncService {
     }
 }
 
-/// Older devices may omit label links. Ordinary label edits retain the references
-/// last confirmed through the exact paired write.
+/// Only the exact paired write changes a label's links. An ordinary label edit keeps the
+/// confirmed ones, so a stale or partial copy cannot drop or forge a pairing.
 pub(crate) fn preserve_links(
     kind: Kind,
     data: &mut Option<Value>,

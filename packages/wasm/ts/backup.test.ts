@@ -45,7 +45,15 @@ function sample(): BackupData {
       {
         id: "project:home",
         order: 0,
-        options: { sort: [], group: "none", showCompleted: true, flat: false, compact: false },
+        options: {
+          sort: [],
+          group: "none",
+          showCompleted: true,
+          flat: false,
+          compact: false,
+          layout: "list",
+          board: { columns: "section", collapsed: [] },
+        },
       },
     ],
     settings: [{ id: "theme", value: "dark", updatedAt: NOW }],

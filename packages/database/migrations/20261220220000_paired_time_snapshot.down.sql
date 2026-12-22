@@ -1,1 +1,0 @@
-DROP INDEX records_time_entry_task_idx;

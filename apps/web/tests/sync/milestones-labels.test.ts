@@ -72,7 +72,7 @@ test("recovers a partial label pair and adds only the reviewed assignment", asyn
           {
             id: milestonesPairPrefix + id,
             secret: JSON.stringify({
-              version: 2,
+              version: 1,
               binding,
               project: { localProjectId: project.id, remoteProjectId, remoteTitle: "Remote" },
               pairs: [{ localId: task.id, remoteId: remoteTaskId, sequence: 10, admitted: true }],

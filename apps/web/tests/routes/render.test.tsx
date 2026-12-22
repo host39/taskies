@@ -55,6 +55,8 @@ beforeAll(async () => {
     showCompleted: false,
     flat: false,
     compact: true,
+    layout: "list",
+    board: { columns: "section", collapsed: [] },
   });
   const done = await workspace.addTask({ title: "Filed taxes" });
   await workspace.toggleTask(done.id);

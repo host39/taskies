@@ -2,6 +2,7 @@ import { afterEach, beforeAll, expect, rstest, test } from "@rstest/core";
 import { apiRoutes } from "@taskies/contracts";
 import type { Task } from "@taskies/wasm";
 import { loadTestDomain } from "@test/domain";
+import { savedPair } from "@test/milestones";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
@@ -67,7 +68,7 @@ test("recovers an accepted Exercise completion after restart and forwards its un
         put: [
           {
             id: milestonesPairPrefix + id,
-            secret: JSON.stringify({
+            secret: savedPair({
               taskies,
               server: milestones,
               owner: "owner",

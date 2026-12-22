@@ -25,10 +25,9 @@ pub fn router() -> OpenApiRouter<AppState> {
     tag = "health",
     responses((status = OK, description = "API info", body = RootResponse))
 )]
-pub async fn root(State(state): State<AppState>) -> Json<RootResponse> {
+pub async fn root() -> Json<RootResponse> {
     Json(RootResponse {
         status: "ok".to_owned(),
-        environment: state.config.environment.to_string(),
     })
 }
 

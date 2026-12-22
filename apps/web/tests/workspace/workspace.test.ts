@@ -195,6 +195,8 @@ describe("Workspace saved filters", () => {
       showCompleted: false,
       flat: false,
       compact: false,
+      layout: "list",
+      board: { columns: "section", collapsed: [] },
     });
     expect(workspace.viewOptions(`filter:${filter.id}`)?.group).toBe("priority");
     await expect(workspace.addFilter({ name: "Bad", query: "p1 &" })).rejects.toThrow("query");

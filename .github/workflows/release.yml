@@ -33,16 +33,9 @@ jobs:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
           persist-credentials: false
 
+      # rustup ships with the runner, so no third-party action sets up Rust.
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          targets: wasm32-unknown-unknown
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: release
+        run: rustup toolchain install stable --profile minimal --no-self-update --target wasm32-unknown-unknown
 
       - name: Read the wasm-bindgen version
         id: bindgen
@@ -60,14 +53,15 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-          cache: pnpm
+          package-manager-cache: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Build the server
         run: |
-          cargo build --release --locked -p taskies-api --bin server -p taskies-database --bin migrate
+          cargo build --release --locked -p taskies-api --no-default-features --features methods \
+            --bin server -p taskies-database --bin migrate
           mkdir -p out/regular out/authelia
           cp target/release/server target/release/migrate out/regular/
 

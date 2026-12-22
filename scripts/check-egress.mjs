@@ -47,7 +47,10 @@ const ALLOWED = [
     why: "names, not requests",
   },
   // Services a person or operator chooses and connects themselves.
-  { host: /^api\.openai\.com$/, why: "an AI provider preset, used only once chosen" },
+  {
+    host: /^api\.(openai|anthropic)\.com$/,
+    why: "an AI provider preset, used only once the operator chooses it",
+  },
   {
     host: /^(.+\.)?s3(\.[a-z0-9-]+)?\.amazonaws\.com$|^s3\.$/,
     why: "S3 storage the operator sets",

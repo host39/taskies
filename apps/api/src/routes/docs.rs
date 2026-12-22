@@ -1,17 +1,11 @@
-//! OpenAPI document (`/doc`). See `docs/openapi.md`.
+//! OpenAPI document (`/doc`): compiled with the `docs` feature and served only in `local`. See
+//! `docs/openapi.md`.
 //!
 //! No Swagger UI page: it would load its assets from a CDN, and Taskies talks to no third party
 //! (`docs/privacy.md`). Open `/doc` in any local OpenAPI viewer, or use the Bruno collection.
 
-use std::sync::Arc;
-
-use axum::routing::get;
-use axum::{Json, Router};
 use taskies_contracts::ErrorResponse;
 use utoipa::OpenApi;
-use utoipa::openapi::OpenApi as OpenApiDocument;
-
-use crate::config::AppState;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -31,9 +25,14 @@ use crate::config::AppState;
 )]
 pub struct ApiDoc;
 
-pub fn router(openapi: OpenApiDocument) -> Router<AppState> {
+#[cfg(feature = "docs")]
+pub fn router(openapi: utoipa::openapi::OpenApi) -> axum::Router<crate::config::AppState> {
+    use std::sync::Arc;
+
+    use axum::{Json, routing::get};
+
     let openapi = Arc::new(openapi);
-    Router::new().route(
+    axum::Router::new().route(
         "/doc",
         get(move || {
             let openapi = Arc::clone(&openapi);
@@ -42,6 +41,6 @@ pub fn router(openapi: OpenApiDocument) -> Router<AppState> {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "docs"))]
 #[path = "../../tests/routes/docs.rs"]
 mod tests;

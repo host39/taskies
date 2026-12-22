@@ -117,7 +117,7 @@ async function fixture({ loseAccount = false, loseMilestones = false } = {}) {
           referenceWrites: true,
         });
       case taskies + apiRoutes.syncStatus:
-        return Response.json({ data: { seq: 11, counts: {}, pairedTaskCreates: true } });
+        return Response.json({ data: { seq: 11, counts: {} } });
       case taskies + apiRoutes.sync:
         return create(init);
       case milestones + apiRoutes.sync:

@@ -2,6 +2,7 @@ import { afterEach, beforeAll, expect, rstest, test } from "@rstest/core";
 import { apiRoutes } from "@taskies/contracts";
 import type { Link } from "@taskies/wasm";
 import { loadTestDomain } from "@test/domain";
+import { savedPair } from "@test/milestones";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
@@ -21,7 +22,7 @@ afterEach(() => {
   rstest.restoreAllMocks();
 });
 
-test("migrates a legacy link, syncs another pair independently, and unlinks only that pair", async () => {
+test("keeps a link, syncs another pair independently, and unlinks only that pair", async () => {
   const store = new MemoryStore();
   const taskIds: string[] = [];
   const adapter: Adapter = {
@@ -58,7 +59,7 @@ test("migrates a legacy link, syncs another pair independently, and unlinks only
   });
   taskIds.push(first.id, second.id);
   const localLink = { app: "milestones", server: milestones, id: firstId } satisfies Link;
-  const legacy = JSON.stringify({
+  const original = savedPair({
     taskies,
     server: milestones,
     owner: "owner",
@@ -74,7 +75,7 @@ test("migrates a legacy link, syncs another pair independently, and unlinks only
   const key = milestonesPairPrefix + id;
   await seed.workspace.applyRemote(
     { tasks: { put: [{ ...first, links: [localLink] }] } },
-    { secrets: { put: [{ id: key, secret: legacy }] } }
+    { secrets: { put: [{ id: key, secret: original }] } }
   );
   seed.sync.stop();
 
@@ -162,7 +163,7 @@ test("migrates a legacy link, syncs another pair independently, and unlinks only
     expect(firstOpen.sync.links.milestonesViews(id).map((pair) => pair.localId)).toEqual([
       first.id,
     ]);
-    expect(await secret(firstOpen.workspace)).toBe(legacy);
+    expect(await secret(firstOpen.workspace)).toBe(original);
     await firstOpen.sync.links.pairMilestones(id, milestones, "planner", "password", {
       localId: second.id,
       remoteId: secondId,
@@ -183,7 +184,7 @@ test("migrates a legacy link, syncs another pair independently, and unlinks only
       second.id,
     ]);
     const saved = await secret(firstOpen.workspace);
-    if (!saved) throw new Error("Missing migrated connection");
+    if (!saved) throw new Error("Missing connection");
     expect(JSON.parse(saved)).toMatchObject({ version: 1, binding: { token: "renewed" } });
     expect(saved.split('"token"')).toHaveLength(2);
     expect(restoreMilestonesLink(saved, peerBase)?.pairs).toEqual([

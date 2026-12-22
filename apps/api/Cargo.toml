@@ -9,11 +9,16 @@ license.workspace = true
 default-run = "server"
 
 [features]
+# Development and tests: every sign-in method plus the OpenAPI document. Published builds leave
+# `docs` out with `--no-default-features --features methods`.
+default = ["docs", "methods"]
+# Serves the OpenAPI document at `/doc`, in `ENVIRONMENT=local` only (docs/openapi.md).
+docs = []
 # The regular build: every sign-in method Taskies offers, security keys, and the SMTP mailer.
 # `--no-default-features --features oidc,smtp` is the Authelia-only build (docs/env.md,
 # "Authelia-Only Build"): the other methods' code, routes, and crates are not in it, and
 # `AUTH_METHODS` can name only `oidc`.
-default = ["email", "oidc", "passkey", "password", "smtp", "webauthn"]
+methods = ["email", "oidc", "passkey", "password", "smtp", "webauthn"]
 # Sign-in methods, one each (rsauth's features of the same names).
 email = ["rsauth/email"]
 oidc = ["rsauth/oidc"]

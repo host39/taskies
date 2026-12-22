@@ -96,14 +96,14 @@ function Options({
           {LAYOUTS.map((item) => (
             <label
               key={item.value}
-              className={`flex cursor-pointer items-center justify-center rounded px-2 py-1 font-semibold has-[:focus-visible]:outline-2 max-md:min-h-11 ${(options.layout ?? "list") === item.value ? "bg-canvas text-fg shadow-xs" : "text-muted"}`}
+              className={`flex cursor-pointer items-center justify-center rounded px-2 py-1 font-semibold has-[:focus-visible]:outline-2 max-md:min-h-11 ${options.layout === item.value ? "bg-canvas text-fg shadow-xs" : "text-muted"}`}
             >
               <input
                 type="radio"
                 name="layout"
                 className="sr-only"
                 value={item.value}
-                checked={(options.layout ?? "list") === item.value}
+                checked={options.layout === item.value}
                 onChange={() => change({ layout: item.value, board })}
               />
               {item.label}

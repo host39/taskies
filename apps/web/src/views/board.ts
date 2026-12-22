@@ -39,13 +39,9 @@ export function columnKinds(view: string): Columns[] {
   return kind === "project" || kind === "inbox" ? all : all.filter((item) => item !== "section");
 }
 
-/** The board options, with defaults for options saved before boards existed. */
-export function boardOptions(view: string, options: ViewOptions): BoardOptions {
-  const kinds = columnKinds(view);
-  const stored = options.board;
-  const fallback: Columns = kinds.includes("section") ? "section" : "due";
-  const columns = stored && kinds.includes(stored.columns) ? stored.columns : fallback;
-  return { columns, collapsed: stored?.collapsed ?? [] };
+/** The board options; a column kind the view does not offer becomes the due date. */
+export function boardOptions(view: string, { board }: ViewOptions): BoardOptions {
+  return columnKinds(view).includes(board.columns) ? board : { ...board, columns: "due" };
 }
 
 /** Whether the view shows a board. */

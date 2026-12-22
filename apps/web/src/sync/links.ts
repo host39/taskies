@@ -486,14 +486,9 @@ export class Links {
   }
 
   private pendingOccurrence(secrets: Secret[], id: string, taskId: string) {
-    const prefix = `link:occurrence:${id}`;
-    const key = `${prefix}:${encodeURIComponent(taskId)}`;
+    const key = `link:occurrence:${id}:${encodeURIComponent(taskId)}`;
     const pending = secrets.find((secret) => secret.id === key);
-    if (pending) return { key, draft: pendingOccurrence.parse(JSON.parse(pending.secret)) };
-    const legacy = secrets.find((secret) => secret.id === prefix);
-    const draft = legacy && pendingOccurrence.parse(JSON.parse(legacy.secret));
-    if (draft?.task === taskId) return { key: prefix, draft };
-    return { key, draft: undefined };
+    return { key, draft: pending && pendingOccurrence.parse(JSON.parse(pending.secret)) };
   }
 
   private async pushMilestonesRecurrence(id: string, localId: string, signal: AbortSignal) {
@@ -1336,7 +1331,6 @@ export class Links {
       throw new PeerError("Sync the selected Taskies task before creating its Milestones link.");
     this.validateOutboundSource(task, pair);
     const account = new Peer(pair.taskies, signal);
-    await account.requirePairedTaskLinks(token);
     await peer.createMilestonesTask(pair.token, pair.remoteId, {
       ...creation,
       taskiesServer: pair.taskies,

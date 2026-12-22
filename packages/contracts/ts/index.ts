@@ -73,7 +73,6 @@ export const REQUEST_ID_HEADER = "X-Request-Id";
 
 export const rootResponseSchema = z.object({
   status: z.string(),
-  environment: z.string(),
 }) satisfies z.ZodType<RootResponse>;
 
 export const healthResponseSchema = z.object({
@@ -349,14 +348,6 @@ export const syncResponseSchema = z.object({
 export const syncStatusSchema = z.object({
   seq: seqSchema,
   counts: z.record(z.string(), z.number().int().nonnegative()),
-  pairedTitleWrites: z.boolean().optional(),
-  pairedNotesWrites: z.boolean().optional(),
-  pairedCompletionWrites: z.boolean().optional(),
-  pairedTaskCreates: z.boolean().optional(),
-  pairedTaskLinkWrites: z.boolean().optional(),
-  pairedPlanningWrites: z.boolean().optional(),
-  pairedDeletionWrites: z.boolean().optional(),
-  pairedTimeReads: z.boolean().optional(),
 }) satisfies z.ZodType<SyncStatus>;
 
 export const clearRecordsRequestSchema = z.object({

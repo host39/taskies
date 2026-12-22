@@ -441,14 +441,6 @@ fn to_record(record: Record) -> SyncRecord {
 
 fn to_status(status: Status) -> SyncStatus {
     SyncStatus {
-        paired_title_writes: Some(true),
-        paired_notes_writes: Some(true),
-        paired_completion_writes: Some(true),
-        paired_task_creates: Some(true),
-        paired_task_link_writes: Some(true),
-        paired_planning_writes: Some(true),
-        paired_deletion_writes: Some(true),
-        paired_time_reads: Some(true),
         seq: status.seq,
         counts: status
             .counts
