@@ -40,6 +40,8 @@ Health checks:
 
 Attachment files go to `ATTACHMENTS_DIR` by default: mount a volume there and back it up with the database. To keep them out of the container, set `ATTACHMENTS_STORAGE=s3` and the `S3_*` variables (AWS S3, MinIO, or another S3-compatible service; [env.md](./env.md#attachments)), and inject `S3_SECRET_ACCESS_KEY` from your secret store.
 
+The server closes a connection that has not sent its request headers within 10 seconds and holds at most 1,024 connections at once (more wait to be accepted). A request, including reading its body, that takes longer than 30 seconds, or 10 minutes for the signed-in routes under `/api/v1` (uploads, first syncs, restores), gets `408 REQUEST_TIMEOUT`. The proxy's own timeouts should not be shorter.
+
 The server stops accepting connections on `SIGTERM`, finishes in-flight requests, then closes the pool. It purges expired sessions every hour.
 
 ## MCP
