@@ -154,6 +154,7 @@ describe.each(implementations)("%s store", (_name, open) => {
       kind: "tasks" as const,
       record: "a",
       version: 1,
+      at: 1,
     };
     await db.write(
       { tasks: { put: [task("a")] } },

@@ -194,6 +194,75 @@ describe.skipIf(!base)("WebDAV with a real server", () => {
     });
   });
 
+  test("undoing a synced delete brings the task and its file back", async () => {
+    await folder(async (url) => {
+      const alice = await device(url);
+      const bob = await device(url);
+      const project = await alice.workspace.addProject({ name: "Trip", account: alice.account.id });
+      const task = await alice.workspace.addTask({ title: "Tickets", projectId: project.id });
+      const bytes = new Uint8Array([7, 0, 255, 13, 10]);
+      const { id } = await alice.workspace.addAttachment(task.id, {
+        name: "ticket.bin",
+        type: "application/octet-stream",
+        bytes: bytes.slice().buffer,
+      });
+      await alice.sync();
+      await alice.workspace.deleteTask(task.id);
+      await alice.sync();
+      await bob.sync();
+      expect(bob.workspace.task(task.id)).toBeUndefined();
+      await alice.workspace.undo();
+      await alice.sync();
+      await bob.sync();
+      expect((await alice.store.loadDevice()).outbox).toHaveLength(0);
+      expect(bob.workspace.task(task.id)).toEqual(alice.workspace.task(task.id));
+      expect(new Uint8Array((await bob.engine.download(id)) ?? [])).toEqual(bytes);
+    });
+  });
+
+  test("keeps both versions when a delete meets an edit", async () => {
+    await folder(async (url) => {
+      const alice = await device(url);
+      const bob = await device(url);
+      const project = await alice.workspace.addProject({ name: "Home", account: alice.account.id });
+      const task = await alice.workspace.addTask({ title: "Paint", projectId: project.id });
+      await alice.sync();
+      await bob.sync();
+      await alice.workspace.deleteTask(task.id);
+      await bob.workspace.updateTask(task.id, { title: "Paint the door" });
+      await alice.sync();
+      await bob.sync();
+      expect((await bob.store.loadDevice()).outbox).toHaveLength(1);
+      expect(bob.workspace.task(task.id)?.title).toBe("Paint the door");
+      expect((await device(url)).workspace.task(task.id)).toBeUndefined();
+    });
+  });
+
+  test("a write whose answer was lost is not repeated", async () => {
+    await folder(async (url) => {
+      let lose = false;
+      const alice = await device(
+        url,
+        new WebdavAdapter(async (input, init) => {
+          const response = await fetch(input, init);
+          if (!lose || init?.method !== "PUT" || !input.endsWith("taskies-sync-v1.json"))
+            return response;
+          lose = false;
+          throw new TypeError("Failed to fetch");
+        })
+      );
+      const project = await alice.workspace.addProject({ name: "Lost", account: alice.account.id });
+      await alice.sync();
+      await alice.workspace.addTask({ title: "Once", projectId: project.id });
+      lose = true;
+      await alice.sync();
+      await alice.sync();
+      expect((await alice.store.loadDevice()).outbox).toHaveLength(0);
+      const fresh = await device(url);
+      expect(fresh.workspace.snapshot().tasks).toEqual(alice.workspace.snapshot().tasks);
+    });
+  });
+
   test("keeps a recovery revision and the outbox if the live document becomes unreadable", async () => {
     await folder(async (url, request) => {
       const normal: Fetch = (input, init) => fetch(input, init);

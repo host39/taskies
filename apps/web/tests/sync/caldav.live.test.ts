@@ -174,6 +174,7 @@ class Device {
         kind: "tasks" as const,
         record,
         version: 1,
+        at: 1,
       },
       data: data as never,
     }));
@@ -505,6 +506,80 @@ function newTask(project: string, id: string, title: string, extra: Partial<Task
     await device.sync();
     expect(device.find("del-2")).toBeUndefined();
     expect(device.find("del-1")).toBeUndefined();
+  });
+
+  test("a delete and an edit at the same time keep the edit, whichever side made it", async () => {
+    const here = place("crossed");
+    const device = await here.open(here.device());
+    device.save(newTask(here.project.id, "cross-1", "Deleted here"));
+    device.save(newTask(here.project.id, "cross-2", "Deleted there"));
+    await device.sync();
+
+    device.remove("cross-1");
+    await here.put("cross-1", ["SUMMARY:Edited there", "LAST-MODIFIED:20200101T000000Z"]);
+    device.save(
+      updateTask(device.find("cross-2") as Task, { title: "Edited here", notes: "Keep" }, tick())
+    );
+    expect((await dav("DELETE", `${here.href}cross-2.ics`)).status).toBeLessThan(300);
+    await device.sync();
+
+    expect(device.outbox.size).toBe(0);
+    expect(device.find("cross-1")?.title).toBe("Edited there");
+    expect(await here.text("cross-1")).toContain("SUMMARY:Edited there");
+    expect(device.find("cross-2")?.title).toBe("Edited here");
+    expect(await here.text("cross-2")).toContain("DESCRIPTION:Keep");
+  });
+
+  test("undoing a synced delete uploads the whole task again", async () => {
+    const here = place("undo");
+    const device = await here.open(here.device());
+    const task = device.save(
+      newTask(here.project.id, "undo-1", "Water plants", {
+        notes: "Balcony first",
+        priority: 2,
+        due: { date: "2026-12-10", time: "08:00:00" },
+        recurrence: { rule: "FREQ=WEEKLY", fromCompletion: false },
+      })
+    );
+    await device.sync();
+    device.remove(task.id);
+    await device.sync();
+    expect(await here.text(task.id)).toBeNull();
+    device.save(task);
+    await device.sync();
+
+    const other = here.device();
+    const state = readState(device.state);
+    other.state = {
+      home: state.home,
+      calendars: [{ ...state.calendars[0], state: { href: here.href, items: {} } }],
+    } satisfies CaldavState;
+    await other.sync();
+    const { title, notes, priority, due, recurrence } = task;
+    expect(other.tasks).toHaveLength(1);
+    expect(other.find(task.id)).toMatchObject({ title, notes, priority, due, recurrence });
+  });
+
+  test("a delete whose answer was lost finishes at the next sync", async () => {
+    let lose = true;
+    const fetcher: Fetch = async (input, init) => {
+      const response = await real(input, init);
+      if (!lose || init?.method !== "DELETE") return response;
+      lose = false;
+      return new Response(null, { status: 503 });
+    };
+    const here = place("lost");
+    const device = await here.open(here.device(fetcher));
+    device.save(newTask(here.project.id, "lost-1", "Delete me"));
+    device.save(newTask(here.project.id, "lost-2", "Keep me"));
+    await device.sync();
+    device.remove("lost-1");
+    await device.sync(["A task could not be uploaded (503)."]);
+    expect(device.outbox.size).toBe(1);
+    await device.sync();
+    expect(device.outbox.size).toBe(0);
+    expect(device.tasks.map(({ id }) => id)).toEqual(["lost-2"]);
+    expect(await here.text("lost-2")).toContain("SUMMARY:Keep me");
   });
 
   test("the sync-token path pulls only changes and a quiet run pulls nothing", async () => {

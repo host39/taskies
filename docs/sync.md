@@ -121,7 +121,7 @@ Rules, applied in one transaction per request:
 
 - `kind` must be one of `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`, `timeEntries`, `attachments`, `keyring`. `id` is 1 to 200 characters without control characters and equals `data.id`. `updatedAt` is a Unix time in milliseconds from 0 to the end of the year 9999, and `base`, when sent, is not negative. `data` is at most 256 KiB and holds no NUL character (U+0000) in any key or string, which Postgres `jsonb` cannot store. Kinds with a domain type (`Project`, `Section`, `Label`, `Task`, `SavedFilter`, `TimeEntry`, `Attachment`) must deserialize into it and pass its rules in `taskies-domain` (`Task::check`, `Project::check`, `Label::check`, `Section::check`, `SavedFilter::check`, `TimeEntry::check`, `attachment::check`; see [Domain Rules](#domain-rules) and [Attachments](#attachments)); `views` and `settings` must be JSON objects. A change that fails is rejected with a reason that names the field (`The tasks record is invalid: title: must not be empty.`); the others still apply.
 - **End-to-end encryption** ([e2ee.md](./e2ee.md)). The account's key vault (rsauth, `/api/auth/vault`) decides: while it exists, plaintext content is rejected as `invalid`, and so is an envelope of another key id; without it, envelopes are. Content whose `data` is an envelope (`{ "e2ee": 1, ... }`) skips the domain checks and the `data.id` rule. `keyring` (id `keyring`) is the sealed "off" of the account's last key, gets structural checks only, decides nothing on the server, and cannot be deleted.
-- **Conflicts.** When `base` equals the stored `seq`, or the record does not exist, the change is accepted. Otherwise someone else wrote the record since this device saw it: the change with the later `updatedAt` wins, and on a tie the server's copy wins. A losing push is answered in `rejected` with the server's copy, which the device then stores.
+- **Conflicts.** `updatedAt` is when the record was changed on the device, also for a deletion made offline and pushed later. When `base` equals the stored `seq`, or the record does not exist, the change is accepted. Otherwise someone else wrote the record since this device saw it: the change with the later `updatedAt` wins, and on a tie the server's copy wins. A losing push is answered in `rejected` with the server's copy, which the device then stores.
 - An accepted change gets a new `seq`.
 
 Response:
@@ -189,7 +189,7 @@ The rules (`taskies-domain`, `attachment`) clean names and types, cap the size a
 
 On the device the bytes live in a `blobs` store keyed by attachment id, outside the record kinds: they are not in snapshots, the outbox or undo. Deleting an attachment (or its task) keeps the bytes until the next start, so undo brings the file back; `Workspace.open` drops blobs without a record.
 
-With a Taskies account the engine uploads a file after its record synced (no outbox entry left) and marks it in the device `meta` store as `account|blobs|id`, so each file goes up once per account. A file not on the device (attached on another one) is downloaded when the task panel shows it or the user saves it. Refused uploads (too large, quota) show as a warning on the account; sign-outs and lost connections fail the run as usual. CalDAV and EteSync accounts do not sync attachments: a CalDAV account's attachment records and files stay on the device, and the task panel says so. With end-to-end encryption the bytes are encrypted on the device before the upload, and the server checks only their size ([e2ee.md](./e2ee.md#attachments)).
+With a Taskies account the engine uploads a file after its record synced (no outbox entry left) and marks it in the device `meta` store as `account|blobs|id`, so each file goes up once per account. The mark goes when the attachment is deleted, so one that comes back (undo, a restored backup) uploads its file again. A file not on the device (attached on another one) is downloaded when the task panel shows it or the user saves it. Refused uploads (too large, quota) show as a warning on the account; sign-outs and lost connections fail the run as usual. CalDAV and EteSync accounts do not sync attachments: a CalDAV account's attachment records and files stay on the device, and the task panel says so. With end-to-end encryption the bytes are encrypted on the device before the upload, and the server checks only their size ([e2ee.md](./e2ee.md#attachments)).
 
 Routes, behind the rsauth guard and scoped to the caller:
 
@@ -255,7 +255,7 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 
 ### Testing Against a Server
 
-`apps/web/tests/sync/caldav.live.test.ts` drives the real adapter with real `fetch` against a CalDAV server: discovery, `MKCALENDAR` from a project, `PROPPATCH` when it is renamed and recoloured, push and pull, edits by another client (unknown `X-` properties and `VALARM` survive), recurring completion (the `DUE` moves, never `STATUS:COMPLETED`), a `412` between pull and push, deletes both ways, the `sync-token` and the `getctag` paths, all-day, timed and `TZID` dues, categories and `RELATED-TO`. It is skipped unless the three variables are set, and each test makes and removes its own calendar, so use a throwaway account.
+`apps/web/tests/sync/caldav.live.test.ts` drives the real adapter with real `fetch` against a CalDAV server: discovery, `MKCALENDAR` from a project, `PROPPATCH` when it is renamed and recoloured, push and pull, edits by another client (unknown `X-` properties and `VALARM` survive), recurring completion (the `DUE` moves, never `STATUS:COMPLETED`), a `412` between pull and push, deletes both ways, a delete against an edit, an undo, lost answers, the `sync-token` and the `getctag` paths, all-day, timed and `TZID` dues, categories and `RELATED-TO`. It is skipped unless the three variables are set, and each test makes and removes its own calendar, so use a throwaway account.
 
 ```sh
 CALDAV_TEST_URL=https://dav.example.com/dav/ CALDAV_TEST_USER=me CALDAV_TEST_PASSWORD=app-password make test-caldav
@@ -285,7 +285,7 @@ Rules:
 - **Not synced.** Sections, time entries and attachments stay on the device, as with CalDAV; labels travel as `CATEGORIES`. A list another user shared read-only syncs down; changes to its tasks stay on the device with a warning.
 - **CORS.** Etebase servers answer CORS for any origin, so the browser reaches them directly.
 
-`apps/web/tests/sync/etesync.live.test.ts` signs up users on a real server and syncs two devices through it: sign-in, lists, an edit, a deletion, a rename, a conflict and a renewed session. It is skipped unless `ETESYNC_TEST_URL` is set; CI runs it against the `etesync/test-server` image, which allows signup.
+`apps/web/tests/sync/etesync.live.test.ts` signs up users on a real server and syncs two devices through it: sign-in, lists, an edit, a deletion, a rename, a conflict, a delete against an edit, an undo, a lost answer and a renewed session. It is skipped unless `ETESYNC_TEST_URL` is set; CI runs it against the `etesync/test-server` image, which allows signup.
 
 ```sh
 docker run -d -p 3735:3735 etesync/test-server:0.15.0
@@ -315,6 +315,31 @@ Install DAVx⁵ and OpenTasks or jtx Board. Turn on task sync for the list in DA
 The Android provider shares the title, notes, priority, dates, completion and recurrence. Sections, hierarchy, Taskies-specific recurrence options, time entries and attachments remain on the device. If the provider refuses access, loses the list or has a newer version of a locally edited task, pending local data remains in Taskies. Remove the connection in Accounts to stop using a list. Creating or moving a whole project into DAVx⁵ is unavailable.
 
 The web test suite exercises the sync engine against a simulated Android provider. Native fixtures live in `apps/apk/tests/android` and exercise the OpenTasks and jtx Board content-provider contracts.
+
+## Retention and Recovery
+
+What happens to records and files when something goes wrong, per backend. The live suites below check it with whole records, and with file bytes where the backend stores files. Restores, several accounts and restarts are the engine's work, the same for every backend, and are checked against the Taskies API.
+
+| Situation | Taskies API | CalDAV | EteSync | WebDAV |
+| --- | --- | --- | --- | --- |
+| Offline, restart, reconnect | Changes and files wait in the outbox and go out at the next sync | Same, without files | Same, without files | Same as Taskies |
+| The answer to a write is lost | Sent again; no duplicate, and a newer edit made meanwhile wins | Same | Same | Recognised as done; a newer edit made meanwhile is kept as a conflict |
+| Two devices edit one record | The later change wins, whichever syncs first | The later change wins | The later change wins | Neither is dropped: the change stays pending on the device and the server keeps its version |
+| One deletes, another edits | The later of the two wins ([#227](https://github.com/host39/taskies/issues/227) for what was deleted with it) | The edit wins | The edit wins | Kept as a conflict, as above |
+| Undo of a synced delete | The record and its file are back on every device | The task is back; properties only other clients use are not | The task is back | The record and its file are back |
+| Fresh device | Every record and file | The fields a `VTODO` holds | The fields a `VTODO` holds | Every record and file |
+| Restore of a backup | Goes out like any change, and every device follows | Same, for tasks | Same, for tasks | Same as Taskies |
+| Several accounts on one device | Each server gets only its own projects | Same | Same | Same |
+| Encryption turned on or off | Every record and file is rewritten; changes made offline meanwhile go out once the device is unlocked | Not offered | Always encrypted | Not offered |
+
+| Suite in `apps/web/tests/sync` | Server | Run it |
+| --- | --- | --- |
+| `taskies.live.test.ts` | This checkout's API on a database, port and folders of its own, removed afterwards | `make test-sync` (needs Postgres and `psql`; `DB_*` as in `apps/api/.env.sample`) |
+| `caldav.live.test.ts` | Radicale and Xandikos | [Testing Against a Server](#testing-against-a-server) |
+| `etesync.live.test.ts` | Etebase | [EteSync](#etesync) |
+| `webdav.live.test.ts` | WsgiDAV | [WebDAV](#webdav) |
+
+CI runs all four. DAVx⁵ needs an Android device ([#4](https://github.com/host39/taskies/issues/4)).
 
 ## Not Yet
 

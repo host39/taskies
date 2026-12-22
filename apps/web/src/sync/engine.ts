@@ -202,6 +202,16 @@ function adopt(kind: Kind, row: Row, account: string, local: Settings): Row {
   return { ...row, ...own } as Row;
 }
 
+/**
+ * The upload marks of attachments deleted here or on the server. The server deletes their files in
+ * time, so an attachment that comes back (undo, a restored backup) must upload its file again.
+ */
+function deletedFiles(account: string, changes: Outgoing[], remote: Change): string[] {
+  const here = changes.filter(({ entry, data }) => entry.kind === "attachments" && !data);
+  const ids = [...here.map(({ entry }) => entry.record), ...(remote.attachments?.delete ?? [])];
+  return ids.map((id) => blobKey(account, id));
+}
+
 export class Sync {
   readonly links: Links;
   private state: SyncState;
@@ -348,7 +358,7 @@ export class Sync {
   private record(before: Snapshot, after: Snapshot, change: Change): DeviceChange | undefined {
     if (change.projects) this.checkDavxProjects(before.projects, after.projects);
     const accounts = new Set(this.state.accounts.map((account) => account.id));
-    const entries = outboxEntries(before, after, change, accounts, this.version++);
+    const entries = outboxEntries(before, after, change, accounts, this.version++, this.now());
     return entries.length ? { outbox: { put: entries } } : undefined;
   }
 
@@ -433,11 +443,12 @@ export class Sync {
     const versions = new Map(entries.map((entry) => [entry.id, entry.version]));
     try {
       const secret = this.secrets.get(account.id);
+      const changes = this.outgoing(account.id, entries);
       const output = await adapter.run({
         account,
         secret,
         key: this.key(account.id),
-        changes: this.outgoing(account.id, entries),
+        changes,
         meta: this.meta,
         snapshot: this.workspace.snapshot(),
         now: this.now(),
@@ -459,15 +470,17 @@ export class Sync {
       const current = this.account(account.id);
       if (!current) return; // Removed during the run.
       const next: Account = { ...current, state: output.state, updatedAt: this.now() };
+      const gone = deletedFiles(account.id, changes, output.remote);
       await this.workspace.applyRemote(remote, {
         accounts: { put: [next] },
         outbox: { delete: done },
-        meta: { put: output.meta },
+        meta: { put: output.meta, delete: gone },
         ...(output.secret ? { secrets: { put: [{ id: account.id, secret: output.secret }] } } : {}),
       });
       if (output.secret) this.secrets.set(account.id, output.secret);
       for (const id of done) this.outbox.delete(id);
       for (const row of output.meta) this.meta.set(row.id, row.seq);
+      for (const id of gone) this.meta.delete(id);
       if (output.vault !== undefined) this.remember(account.id, output.vault);
       this.replaceAccount(next);
       const warnings = [...output.warnings];
