@@ -6,8 +6,7 @@ use crate::types::{DbConfig, DbPool};
 /// Readiness checks give up after this long so a down database cannot stall the probe.
 const PING_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Creates the connection pool. Connections open on first use, so the API starts (and reports
-/// itself not ready) while the database is unreachable.
+/// Connections open on first use, including the server's startup schema check.
 pub fn create_pool(config: &DbConfig) -> DbPool {
     pool_options(config).connect_lazy_with(connect_options(config))
 }

@@ -109,11 +109,13 @@ pub async fn grant(pool: &DbPool, database: &str, password: &str) -> Result<(), 
         table_grants.push(select_grant(table.name, &columns, &omitted)?);
     }
 
+    let mut transaction = pool.begin().await?;
     for statement in statements(database, password, table_grants)? {
         sqlx::raw_sql(AssertSqlSafe(statement))
-            .execute(pool)
+            .execute(&mut *transaction)
             .await?;
     }
+    transaction.commit().await?;
     Ok(())
 }
 

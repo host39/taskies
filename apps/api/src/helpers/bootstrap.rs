@@ -1,5 +1,5 @@
-//! Composition root: parse configuration, install the logger, create the database pool, build
-//! rsauth and the services, and build the app. Every entrypoint starts here.
+//! Composition root: parse configuration, install the logger, create the database pool, prepare
+//! the schema, build rsauth and the services, and build the app.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,6 +9,7 @@ use axum::Router;
 use rsauth::smtp::{SmtpConfig, SmtpMailer};
 use rsauth::{AuthConfig, RsAuth};
 use taskies_core::{AttachmentService, BackupService, BlobStore, BoxError, Clock, Ports};
+use taskies_database::operations::migrate;
 use taskies_database::{DbPool, Env, SqlxBackupRepository, SqlxRecordRepository};
 use taskies_logger::LoggerOptions;
 use taskies_storage::{LocalBlobs, S3Blobs};
@@ -49,8 +50,7 @@ pub fn install_tls() {
 
 impl ApiContext {
     /// Builds the context from the process environment. Must run inside a Tokio runtime, and the
-    /// database must answer: rsauth checks the `auth` schema once at startup (run `migrate`
-    /// first).
+    /// database must answer: the schema is prepared first, then rsauth checks its own.
     pub async fn create() -> Result<Self, BoxError> {
         install_tls();
         let env = Env::load();
@@ -61,6 +61,7 @@ impl ApiContext {
         })?;
 
         let db = taskies_database::create_pool(&config.db);
+        migrate::prepare(&db, config.auto_migrate).await?;
         // rsauth's SMTP mailer (`AUTH_SMTP_*`) sends email sign-in codes, password recovery,
         // and signup approval mail; rsauth fails to start without one while those are on.
         let vars = auth_vars(&env);

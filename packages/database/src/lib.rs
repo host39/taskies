@@ -1,8 +1,7 @@
 //! Persistence: Postgres client, environment parsing, migrations, seed, and the `sqlx`
 //! implementations of the repository traits defined in `taskies-core`.
 //!
-//! Binaries in `src/bin/` apply migrations (`migrate`) and SQL seed files (`seed`); the API only
-//! reads and writes data through repositories.
+//! Startup and manual commands share the embedded migrations. Seed data stays separate.
 
 pub mod client;
 pub mod config;

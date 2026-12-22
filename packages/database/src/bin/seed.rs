@@ -18,7 +18,10 @@ async fn main() -> ExitCode {
     let environment = match start(&env) {
         Ok(environment) => environment,
         Err(error) => {
-            #[allow(clippy::print_stderr)]
+            #[expect(
+                clippy::print_stderr,
+                reason = "the logger is not installed yet, so stderr is the only output"
+            )]
             {
                 eprintln!("database.seed.start.failed {error}");
             }

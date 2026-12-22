@@ -16,6 +16,7 @@ pub struct AppConfig {
     pub host: String,
     pub port: u16,
     pub log_level: LogLevel,
+    pub auto_migrate: bool,
     /// Exact origins browsers may call the API from, besides localhost in `local`.
     pub cors_allowed_origins: Vec<String>,
     pub db: DbConfig,
@@ -148,6 +149,7 @@ impl AppConfig {
             .unwrap_or_else(|| "127.0.0.1".to_owned());
         let port = parser.parse_or::<u16>("PORT", 3000);
         let log_level = parser.parse_or("LOG_LEVEL", LogLevel::Info);
+        let auto_migrate = parser.parse_or("AUTO_MIGRATE", true);
         let cors_entries = parser
             .optional("CORS_ALLOWED_ORIGINS")
             .map(|value| comma_list(&value))
@@ -199,6 +201,7 @@ impl AppConfig {
             host,
             port,
             log_level,
+            auto_migrate,
             cors_allowed_origins,
             db: DbConfig::parse(env)?,
             attachments: AttachmentConfig {
