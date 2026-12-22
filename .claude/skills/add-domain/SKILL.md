@@ -6,7 +6,7 @@ argument-hint: "<DomainName>"
 
 # Add Domain
 
-End-to-end workflow for a new business domain: `$ARGUMENTS` (for example `Widget`; ask if empty). Follow the clean/DDD layering in [docs/adr/001-domain-driven-design.md](../../../docs/adr/001-domain-driven-design.md).
+Use the steps that apply to the requested domain and delivery phase. Follow the [layering decision](../../../docs/adr/001-domain-driven-design.md) for `$ARGUMENTS` (for example `Widget`).
 
 ## Task Progress
 
@@ -15,12 +15,12 @@ End-to-end workflow for a new business domain: `$ARGUMENTS` (for example `Widget
 - [ ] 2. Repository trait (port) in packages/core
 - [ ] 3. Service in packages/core
 - [ ] 4. Domain mod.rs barrel + re-export from core lib.rs
-- [ ] 5. Migration (scaffold + SQL), then stop for developer review
+- [ ] 5. Schema and isolated migration check if persistence changes
 - [ ] 6. sqlx repository in packages/database
 - [ ] 7. Contract DTOs in packages/contracts (Rust + Zod), make contracts
 - [ ] 8. API route with OpenAPI, wired in the composition root
 - [ ] 9. Web API client + page
-- [ ] 10. Colocated tests, Bruno folder; make check
+- [ ] 10. Colocated tests, Bruno coverage and applicable checks
 ```
 
 ## Steps
@@ -62,9 +62,9 @@ Method names follow the `code-quality` rule: the trait already says `Widget`, so
 
 ### 5. Migration
 
-Run `make migrations name=create_<name>s`, then write the SQL in the new `.up.sql` / `.down.sql` files (before `1.0.0`, editing the existing migrations is fine too). Follow the `postgres-column-alignment` and `migrations` rules. Register the table in `packages/database/src/operations/describe/mod.rs` (`SCHEMA_TABLES`) so readonly grants include it.
+Follow the [migration rule](../../rules/migrations.md) for the schema, rollback and readonly registry. For a new table, the scaffold command is `make migrations name=create_<name>s`.
 
-**Stop here** and ask the developer to review the SQL and run `make migrate`. Never apply migrations yourself.
+Review the SQL and exercise the change on a disposable database. Leave configured database changes under developer control.
 
 ### 6. Repository Implementation
 
@@ -112,9 +112,9 @@ The web app only talks to the API over HTTP and only imports `@taskies/contracts
 
 - Core: `#[cfg(test)] mod tests` at the bottom of each entity and service file, using in-memory fakes of the repository trait (put shared fakes behind a `testing` module in core).
 - API: colocated tests with `crate::helpers::testing::{app_with, get, send}` and `tower::ServiceExt::oneshot`.
-- Database: tests that need Postgres are `#[ignore = "requires Postgres: run \`make test-db\`"]`.
+- Database: tests that need Postgres are `#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]`.
 - Bruno: a new numbered folder under `apps/api/tests/bruno/` (`/bruno-tests`).
-- Run `make check` yourself; run `make test-db` and `make test-bruno` when the developer has applied the migration and Postgres is up. Say so if you could not run them.
+- Use the [local check matrix](../../../CLAUDE.md#local-checks). Verify database changes and Bruno requests against isolated fixtures.
 
 ## Reference: Health Flow (No Domain Layer)
 

@@ -50,35 +50,47 @@ make dev-web        # web only on :4000
 | `make contracts` | Regenerate TypeScript bindings from the Rust contracts and the domain types |
 | `pnpm db:stop` / `pnpm db:reset` | Stop or reset the Postgres container |
 | `make test` | Rust and TypeScript unit tests |
-| `make test-db` | Tests that need Postgres |
-| `make test-bruno` | Bruno API tests |
-| `make lint` | rustfmt, Clippy, Rust import paths, Biome, markdownlint |
-| `make format` | Auto-fix lint and format |
-| `make type-check` | `cargo check` + TypeScript across the workspace |
-| `make boundaries` | Enforce crate dependency rules |
-| `make check` | format + lint + type-check + test + boundaries |
-| `make ci` | Same checks without writes, plus contract drift |
+| `make check` | Format, lint, type-check, test, and check dependency boundaries |
+| `make test-sync` | Two-device sync tests against this checkout's API (needs Postgres and `psql`) |
+| `make test-caldav` / `make test-etesync` | Live sync tests against a CalDAV or Etebase server |
+| `make audit` | Dependency advisories, licenses, and sources |
+| `bash scripts/test-bruno.sh` | Bruno API tests (starts the API if needed) |
+| `bash scripts/with-env.sh apps/api/.env.local cargo test --workspace -- --ignored --skip write_fixture` | Tests that need Postgres |
 | `make build` | Release binaries + production web bundle |
 | `make clean` | Wipe build output, dependencies, and the database volume |
+| `make native` / `make android` | Build the desktop packages or the Android debug APK (`native.mk`) |
+| `make native-check` | rustfmt, Clippy, and tests of the Tauri apps (needs WebKitGTK) |
+| `make dev-native` | Run the desktop app against the web dev server |
 
 After `make update` or `make update-latest`, run `make check` to catch breaking changes.
 
 ## Package Map
 
-| Path | Package | Responsibility |
-| --- | --- | --- |
-| `apps/api` | `taskies-api` | axum HTTP adapter; composition root, OpenAPI routes, server and Lambda entrypoints |
-| `apps/dap` | `@taskies/dap` | Tauri 2 shell for Linux, Windows, and macOS (`.deb` and AppImage): the web UI with the shared SQLite store, and a tray. See [apps/dap/README.md](../apps/dap/README.md) |
-| `apps/apk` | `@taskies/apk` | Tauri 2 shell for Android: widgets, alarms, scheduled reminders. See [apps/apk/README.md](../apps/apk/README.md) |
-| `apps/ios` | `@taskies/ios` | Tauri 2 shell for iOS (compile check in CI). See [apps/ios/README.md](../apps/ios/README.md) |
-| `apps/web` | `@taskies/web` | Rsbuild + React Router SPA: the Taskies UI for the browser and for every Tauri app |
-| `packages/domain` | `taskies-domain` | Shared task rules (tasks, projects, and later recurrence, filters, defaults): pure Rust, no IO, also builds for WebAssembly |
-| `packages/wasm` | `taskies-wasm` + `@taskies/wasm` | wasm-bindgen bindings to the domain, and the typed TypeScript entry point the web app imports |
-| `packages/core` | `taskies-core` | Server services, ports, shared errors and types |
-| `packages/database` | `taskies-database` | Postgres pool, env, migrations, seed, sqlx repositories |
-| `packages/middleware` | `taskies-middleware` | CORS, auth, error handler, request id, request logger |
-| `packages/logger` | `taskies-logger` | tracing subscriber (readable locally, JSON elsewhere) |
-| `packages/contracts` | `taskies-contracts` + `@taskies/contracts` | Shared DTOs: OpenAPI schemas, TypeScript bindings, Zod schemas |
+| Path | Role |
+| --- | --- |
+| `apps/api` | axum HTTP adapter: composition root (`helpers/bootstrap.rs`), OpenAPI routes, `server` and `lambda` binaries |
+| `apps/mcp` | `taskies-mcp`: the MCP server, an app of its own and a sync client of the API (`docs/mcp.md`); stdio on the device (unlocks the rsauth vault, runs `taskies-tools` on decrypted records) and HTTP hosted beside the API |
+| `apps/dap` | Tauri 2 shell for Linux, Windows, macOS (`apps/dap/README.md`): the web build in a web view, tray, autostart, notifications, quick capture window |
+| `apps/apk` | Tauri 2 shell for Android (`apps/apk/README.md`): widgets, alarms, the Android project in `gen/android` |
+| `apps/ios` | Tauri 2 shell for iOS (`apps/ios/README.md`): builds only on macOS; CI checks that it compiles |
+| `apps/web` | Rsbuild + React Router SPA: the Taskies UI for the browser and every Tauri app |
+| `packages/native` | Shared Rust for the Tauri shells (`packages/native/README.md`): SQLite store, store commands, app setup; root of the shells' own Cargo workspace, checked with `make native-check` |
+| `packages/domain` | Shared task rules (`Task`, `Project`, commands, later recurrence, filters, defaults): pure Rust, no IO, builds for wasm32 |
+| `packages/wasm` | wasm-bindgen bindings to the domain + `@taskies/wasm` (typed wrapper in `ts/index.ts`, generated types in `ts/generated/`) |
+| `packages/backup` | Backup format (`docs/backup.md`): ZIP + readable JSON, age encryption, import planning; bytes in, bytes out, builds for wasm32 |
+| `packages/caldav` | CalDAV sync without the network (`docs/sync.md`): iCalendar parse and print, `Task` to `VTODO` mapping, WebDAV bodies and multistatus parsing, sync plans; builds for wasm32 |
+| `packages/etesync` | EteSync without the network (`docs/sync.md`, "EteSync"): the Etebase protocol on RustCrypto (keys, encryption, MessagePack bodies), randomness passed in; builds for wasm32 |
+| `packages/wasm/etesync` | Bindings to EteSync, a separate module loaded on demand: `@taskies/wasm/etesync` (`ts/etesync.ts`) |
+| `packages/wasm/caldav` | Bindings to CalDAV sync, a separate module loaded on demand: `@taskies/wasm/caldav` (`ts/caldav.ts`) |
+| `packages/wasm/backup` | Bindings to the backup format, a separate module loaded on demand: `@taskies/wasm/backup` (`ts/backup.ts`) |
+| `packages/crypto` | End-to-end encryption (`docs/e2ee.md`): record envelopes, encrypted files, the sealed "off" keyring on RustCrypto (keys live in the rsauth vault); randomness passed in, no IO, builds for wasm32 |
+| `packages/wasm/crypto` | Bindings to end-to-end encryption, a separate module loaded on demand: `@taskies/wasm/crypto` (`ts/crypto.ts`) |
+| `packages/tools` | MCP tools and their JSON-RPC messages (`docs/mcp.md`): records in, writes out, no IO, builds for wasm32; `taskies-mcp`, the desktop MCP server and the AI helper run it on local records (`packages/wasm/tools`) |
+| `packages/core` | Server services, repository traits (ports), `DomainError` |
+| `packages/database` | Postgres pool, env parsing, sqlx migrations, seed, repository implementations, `migrate` and `seed` binaries |
+| `packages/contracts` | Shared DTOs: Rust structs (source of truth, OpenAPI schemas) + generated TS types + Zod schemas |
+| `packages/middleware` | CORS, the `Caller` extractor for RSAuth's guard, error handler, request id, request logger, `JsonBody` extractor |
+| `packages/logger` | tracing subscriber setup |
 
 ## Environment Variables
 
