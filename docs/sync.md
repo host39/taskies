@@ -156,6 +156,36 @@ The server compares records one by one. When one device deletes a project and an
 
 It works whichever device syncs first. The device that edited knows from `revived` that its task won and still has the records the server told it to delete; the device that deleted learns it from `pull` and has kept each deleted record in its outbox entry (`was`) until the deletion is confirmed. What they put back goes out as ordinary changes in a second run right after the first.
 
+### Shared Lists
+
+The owner of a list can share it with other accounts of the same server ([#237](https://github.com/host39/taskies/issues/237)). Everyone in the list gets it with its sections, tasks and subtasks, on all their devices, through their own regular sync.
+
+| Role | May |
+| --- | --- |
+| `owner` | Do everything: change, delete and share the list, invite people, change their role and remove them |
+| `editor` | Add, change, complete, move and delete the list's sections, tasks and subtasks |
+| `viewer` | See them |
+
+- **Invitations.** The owner invites an account by username or verified email address. Until it accepts, the account sees only the list's name, the owner and the role. Only the owner sees open invitations; everyone in the list sees who joined and with which role. Editors and viewers can change nothing about the people except leave.
+- **Storage.** The records stay in the owner's account. Table `list_members` holds who a list is shared with, and each request to `POST /api/v1/sync` checks the caller's role before it writes to the owner's records. A refused change is answered in `rejected` with a reason and the server's copy, like a conflict.
+- **What syncs.** `pull` also carries the records of the lists shared with the caller, and `shares` in the response names those lists with the caller's role: `[{ "id": "p1", "role": "editor" }]`. A device lets nobody make a change their role refuses.
+- **Leaving a list.** When a task moves out of a list, or somebody leaves or is removed, the members' devices get those records as deletions (table `record_exits`, written by triggers so no path can skip it). The owner's records are untouched. Changes a removed member made offline are dropped with a message.
+- **What stays private.** Labels, reminders and app links of a shared task stay with the owner. The labels and reminders a member sets on a task in a shared list are not kept. Attachments and time entries stay with the account that added them.
+- **Limits.** The Inbox cannot be shared, sub-lists are not shared along with their parent, and a list has at most 50 other people. The server cannot check roles on records it cannot read, so an account with [end-to-end encryption](./e2ee.md) neither shares nor joins lists: turning encryption on stops sharing its lists and leaves the lists of others.
+- **One device, two accounts.** When the owner and a member are both signed in on a device, the list shows once, under the account that brought it first.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/v1/lists/{listId}/members` | Who is in the list |
+| `POST /api/v1/lists/{listId}/members` | Invite an account: `{ "account": "sam", "role": "viewer" }` |
+| `PATCH /api/v1/lists/{listId}/members/{accountId}` | Change a role |
+| `DELETE /api/v1/lists/{listId}/members/{accountId}` | Remove someone, or leave |
+| `GET /api/v1/invitations` | The caller's open invitations |
+| `POST /api/v1/invitations/{id}/accept` | Join |
+| `DELETE /api/v1/invitations/{id}` | Decline |
+
+To an account without access, a list answers `404`, as if it did not exist. Only the owner of a list can learn whether an account exists, by inviting it.
+
 ### Domain Rules
 
 A plaintext record must hold every rule its commands enforce on the device, so a buggy or hostile client cannot store a record the apps would never make. Each check reads one record:

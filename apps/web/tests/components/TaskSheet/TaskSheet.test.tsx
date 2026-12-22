@@ -1,3 +1,4 @@
+import type { ListRole } from "@web/sync/shares";
 // A new task saves with its name, priority and subtasks, and nothing is written before Add Task.
 // The phone task sheet: an open task shows every field in its row; a blocked parent offers Complete all.
 
@@ -176,9 +177,10 @@ describe("open task", () => {
       completeForever: async () => called.push("forever"),
       remove: async () => called.push("remove"),
     } as unknown as TaskEdits;
-    const menu = (task: Task, blocked: number, onAsk?: () => void) =>
+    const menu = (task: Task, blocked: number, onAsk?: () => void, role?: ListRole) =>
       taskActions({
         task,
+        role,
         edits,
         completion: { blocked, completeAll: () => called.push("all") } as unknown as Completion,
         onClose: () => called.push("close"),
@@ -186,6 +188,8 @@ describe("open task", () => {
       });
     const labels = (items: ReturnType<typeof menu>) => items.map((item) => item.label);
     expect(labels(menu(once, 0))).toEqual(["Delete Task"]);
+    expect(labels(menu(once, 0, undefined, "editor"))).toEqual(["Delete Task"]);
+    expect(labels(menu(weekly, 2, undefined, "viewer"))).toEqual([]);
     expect(labels(menu(weekly, 2, () => undefined))).toEqual([
       "Ask AI",
       "Complete All",

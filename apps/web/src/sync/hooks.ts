@@ -1,6 +1,8 @@
 import type { Account } from "@taskies/wasm";
 import type { Sync, SyncState } from "@web/sync/engine";
+import { type ListRole, roleOf } from "@web/sync/shares";
 import type { Status } from "@web/sync/types";
+import { useWorkspaceState } from "@web/workspace/hooks";
 import { createContext, useContext, useSyncExternalStore } from "react";
 
 export const SyncContext = createContext<Sync | null>(null);
@@ -32,6 +34,16 @@ export function useProjectAccounts(): Account[] {
   const sync = useSync();
   useSyncState();
   return sync?.projectAccounts() ?? [];
+}
+
+/** What the user may do in a shared project; `undefined` for one that is not shared. */
+export function useRole(projectId: string | undefined): ListRole | undefined {
+  const { accounts } = useSyncState();
+  const { projects } = useWorkspaceState();
+  return roleOf(
+    accounts,
+    projects.find((project) => project.id === projectId)
+  );
 }
 
 /** Words for a status, as the indicator and the settings page show them. */

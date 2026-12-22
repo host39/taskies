@@ -133,6 +133,8 @@ type Row = { id: string; order: number };
 export interface Recorder {
   complete?(id: string, now: number, all: boolean): Promise<boolean> | undefined;
   record(before: Snapshot, after: Snapshot, change: Change): DeviceChange | undefined;
+  /** Leaves out what `record` would refuse, for writes that keep the rest (a backup). */
+  allowed?(before: Snapshot, change: Change): Change;
   written(device: DeviceChange | undefined): void;
 }
 
@@ -902,9 +904,10 @@ export class Workspace {
    * puts are stored first, so every imported attachment has its bytes.
    */
   async importBackup(
-    change: Change,
+    imported: Change,
     files: { id: string; bytes: ArrayBuffer }[] = []
   ): Promise<void> {
+    const change = this.recorder?.allowed?.(this.snapshot(), imported) ?? imported;
     if (isEmpty(change)) {
       return;
     }

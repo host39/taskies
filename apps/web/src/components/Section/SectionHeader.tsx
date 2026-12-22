@@ -6,6 +6,7 @@ import { Menu } from "@web/components/Menu/Menu";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
 import { GroupHeading } from "@web/components/View/GroupHeading";
+import { useRole } from "@web/sync/hooks";
 import { dragId } from "@web/views/drag";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type FormEvent, useState } from "react";
@@ -37,7 +38,9 @@ export function SectionHeader({
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(section.name);
   const [deleting, setDeleting] = useState(false);
+  const viewOnly = useRole(section.projectId) === "viewer";
   const sortable = useSortable({
+    disabled: { draggable: viewOnly },
     id: dragId("section", section.id),
     data: { type: "section", id: section.id, projectId: section.projectId, label: section.name },
   });
@@ -51,7 +54,7 @@ export function SectionHeader({
     }
   };
 
-  const menu = (
+  const menu = !viewOnly && (
     <Menu
       label={`Options for section ${section.name}`}
       className="pointer-fine:opacity-0 pointer-fine:group-hover/section:opacity-100 pointer-fine:focus-visible:opacity-100 pointer-fine:aria-expanded:opacity-100"
@@ -80,15 +83,17 @@ export function SectionHeader({
         className={`group/section relative flex items-center ${sortable.isDragging ? "opacity-40" : ""} ${sortable.isOver ? "outline-2 outline-accent" : ""}`}
         {...sortable.listeners}
       >
-        <button
-          ref={sortable.setActivatorNodeRef}
-          type="button"
-          className="drag-handle absolute top-3.5 -left-6"
-          {...sortable.attributes}
-          aria-label={`Move section ${section.name}`}
-        >
-          <LuGripVertical aria-hidden size={16} />
-        </button>
+        {!viewOnly && (
+          <button
+            ref={sortable.setActivatorNodeRef}
+            type="button"
+            className="drag-handle absolute top-3.5 -left-6"
+            {...sortable.attributes}
+            aria-label={`Move section ${section.name}`}
+          >
+            <LuGripVertical aria-hidden size={16} />
+          </button>
+        )}
         {renaming ? (
           <form onSubmit={rename} className="flex-1">
             <input

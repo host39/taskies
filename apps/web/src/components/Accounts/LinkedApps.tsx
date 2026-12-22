@@ -4,11 +4,12 @@ import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import type { Sync } from "@web/sync/engine";
-import { STATUS_LABEL, useSync } from "@web/sync/hooks";
+import { STATUS_LABEL, useSync, useSyncState } from "@web/sync/hooks";
 import type { PlanningField, planningView } from "@web/sync/milestones-planning";
 import type { MilestonesPreview } from "@web/sync/milestones-preview";
 import type { TitleSource } from "@web/sync/milestones-title";
 import { projectAccounts } from "@web/sync/outbox";
+import { isJoined, roleOf } from "@web/sync/shares";
 import { projectOptions } from "@web/views/projects";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
@@ -298,6 +299,7 @@ function MilestonesPreviewPicker({
   const [method, setMethod] = useState<MilestonesLinkMethod>();
   const [remoteProjectId, setRemoteProjectId] = useState("");
   const [remoteId, setRemoteId] = useState("");
+  const { accounts } = useSyncState();
   const accountByProject = projectAccounts(projects);
   const pairs = links.milestonesViews(id);
   const localPairs = new Set(pairs.map((pair) => pair.localId));
@@ -310,7 +312,9 @@ function MilestonesPreviewPicker({
   );
   const remoteTasks = preview.selectable.filter((task) => !remotePairs.has(task.id));
   const targets = projectOptions(
-    projects.filter((project) => accountByProject.get(project.id) === id)
+    projects.filter(
+      (project) => accountByProject.get(project.id) === id && !isJoined(roleOf(accounts, project))
+    )
   );
   const options = milestonesLinkMethods({
     taskiesTask: available.length > 0,
@@ -1259,13 +1263,18 @@ function HabitPicker({
 }) {
   const id = useId();
   const { projects } = useWorkspaceState();
+  const { accounts } = useSyncState();
   const available = habits.filter((habit) => !habit.taskId);
   if (!available.length)
     return !habits.length && !busy ? (
       <PrefItem title="No Habits" summary="Create a habit in Habits, then sync again." />
     ) : null;
   const owners = projectAccounts(projects);
-  const targets = projectOptions(projects.filter((project) => owners.get(project.id) === account));
+  const targets = projectOptions(
+    projects.filter(
+      (project) => owners.get(project.id) === account && !isJoined(roleOf(accounts, project))
+    )
+  );
   if (!targets.length)
     return (
       <PrefItem title="No Projects" summary="Create a project in this account to link a habit." />

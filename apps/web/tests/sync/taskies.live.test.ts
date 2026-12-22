@@ -11,6 +11,7 @@ import { MemoryStore } from "@web/store/memory";
 import { KINDS } from "@web/store/types";
 import { register, wipe } from "@web/sync/auth";
 import { Sync } from "@web/sync/engine";
+import { Sharing } from "@web/sync/shares";
 import { TaskiesAdapter } from "@web/sync/taskies";
 import type { Fetch } from "@web/sync/types";
 import { INBOX, Workspace } from "@web/workspace/workspace";
@@ -26,9 +27,12 @@ const now = () => {
   return clock;
 };
 
+function newName(): string {
+  return `sync${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+}
+
 /** Registers a user and returns the session token. */
-async function user(setupToken = NO_SETUP): Promise<string> {
-  const username = `sync${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+async function user(setupToken = NO_SETUP, username = newName()): Promise<string> {
   const password = crypto.randomUUID();
   const signed = await register(SERVER, { username, displayName: username, password, setupToken });
   wipe(signed);
@@ -191,10 +195,135 @@ async function fill(device: Device) {
   return { project, parent, attachment, bytes: new Uint8Array(bytes) };
 }
 
+/** The devices of an owner and a member who joined the owner's list "Home" with a role. */
+async function sharing(role: "editor" | "viewer") {
+  const [ownerToken, name] = [await user(), newName()];
+  const memberToken = await user(NO_SETUP, name);
+  const owner = await Device.open(ownerToken);
+  const list = await owner.workspace.addProject({ name: "Home", account: owner.account });
+  const label = await owner.workspace.addLabel("private");
+  const milk = await owner.workspace.addTask({
+    projectId: list.id,
+    title: "Milk",
+    labels: [label.id],
+  });
+  await owner.synced();
+  const people = new Sharing(SERVER, ownerToken);
+  const own = new Sharing(SERVER, memberToken);
+  await people.invite(list.id, { account: name, role });
+  const [invitation] = await own.invitations();
+  expect(invitation).toMatchObject({ list: "Home", role });
+  await own.accept(invitation.id);
+  const member = await Device.open(memberToken);
+  await member.synced();
+  const [, joined] = await people.members(list.id);
+  return { owner, member, list, milk, people, joined };
+}
+
 (SERVER ? describe : describe.skip)("Taskies devices against a real API", () => {
   beforeAll(async () => {
     await Promise.all([loadTestDomain(), loadTestCrypto(), loadTestBackup()]);
     await user(process.env.TASKIES_TEST_SETUP_TOKEN);
+  });
+
+  test("a shared list is the same for its owner and an editor", async () => {
+    const { owner, member, list, milk, people, joined } = await sharing("editor");
+    expect(member.task(milk.id)).toMatchObject({ title: "Milk", labels: [] });
+    const eggs = await member.workspace.addTask({ projectId: list.id, title: "Eggs" });
+    const brown = await member.workspace.addTask({
+      projectId: list.id,
+      parentId: eggs.id,
+      title: "Brown ones",
+    });
+    await member.workspace.updateTask(milk.id, { title: "Oat milk" });
+    await expect(member.workspace.renameProject(list.id, "Mine")).rejects.toThrow("Only the owner");
+    await expect(member.workspace.deleteProject(list.id)).rejects.toThrow("Only the owner");
+    await member.synced();
+    await owner.synced();
+    expect(owner.task(eggs.id)?.title).toBe("Eggs");
+    expect(owner.task(brown.id)?.parentId).toBe(eggs.id);
+    expect(owner.task(milk.id)).toMatchObject({ title: "Oat milk", labels: milk.labels });
+
+    // A task moved out of the list leaves the other device; one moved in arrives.
+    const own = await member.workspace.addProject({ name: "Own", account: member.account });
+    await member.workspace.moveTask(eggs.id, { projectId: own.id });
+    await member.synced();
+    await owner.synced();
+    expect(owner.task(eggs.id)).toBeUndefined();
+    expect(owner.task(brown.id)).toBeUndefined();
+    expect(member.task(brown.id)?.projectId).toBe(own.id);
+
+    // Removed while offline: the edit is refused with a reason, and the list is gone.
+    await member.workspace.updateTask(milk.id, { title: "Too late" });
+    await people.remove(list.id, joined.id);
+    await member.sync.runAll(true);
+    expect(member.status).toMatchObject({
+      status: "synced",
+      message: "This list is no longer shared with you.",
+    });
+    expect(member.workspace.project(list.id)).toBeUndefined();
+    expect(member.task(milk.id)).toBeUndefined();
+    expect(member.task(eggs.id)?.projectId).toBe(own.id);
+    await owner.synced();
+    expect(owner.task(milk.id)?.title).toBe("Oat milk");
+  });
+
+  test("a viewer's device changes nothing in a shared list", async () => {
+    const { owner, member, list, milk, people, joined } = await sharing("viewer");
+    const { workspace } = member;
+    const own = await workspace.addTask({ projectId: INBOX, title: "Mine" });
+    for (const change of [
+      () => workspace.addTask({ projectId: list.id, title: "No" }),
+      () => workspace.updateTask(milk.id, { title: "No" }),
+      () => workspace.toggleTask(milk.id),
+      () => workspace.deleteTask(milk.id),
+      () => workspace.moveTask(milk.id, { projectId: INBOX }),
+      () => workspace.moveTask(own.id, { projectId: list.id }),
+      () => workspace.addSection(list.id, "No"),
+    ]) {
+      await expect(change()).rejects.toThrow("You can only view this list.");
+    }
+    await member.synced();
+
+    // Made a viewer while offline: the edit made as an editor is taken back.
+    const { id } = joined;
+    await people.setRole(list.id, id, { role: "editor" });
+    await member.synced();
+    await workspace.updateTask(milk.id, { title: "Yes" });
+    await member.synced();
+    await workspace.updateTask(milk.id, { title: "Late" });
+    await people.setRole(list.id, id, { role: "viewer" });
+    await member.sync.runAll(true);
+    expect(member.status.message).toBe("You can only view this list.");
+    expect(member.task(milk.id)?.title).toBe("Yes");
+    await owner.synced();
+    expect(owner.task(milk.id)?.title).toBe("Yes");
+  });
+
+  test("the owner and a member on one device keep one copy of the list", async () => {
+    const ownerToken = await user();
+    const name = newName();
+    const memberToken = await user(NO_SETUP, name);
+    const device = await Device.open(ownerToken);
+    const list = await device.workspace.addProject({ name: "Home", account: device.account });
+    const milk = await device.workspace.addTask({ projectId: list.id, title: "Milk" });
+    await device.synced();
+    await new Sharing(SERVER, ownerToken).invite(list.id, { account: name, role: "viewer" });
+    const own = new Sharing(SERVER, memberToken);
+    await own.accept((await own.invitations())[0].id);
+    await device.synced();
+    await device.sync.addAccount(
+      { kind: "taskies", name: "Other", url: SERVER, order: 1 },
+      memberToken
+    );
+    await device.synced();
+    expect(device.workspace.project(list.id)?.account).toBe(device.account);
+    await device.workspace.updateTask(milk.id, { title: "Oat milk" });
+    await device.synced();
+    expect(device.task(milk.id)?.title).toBe("Oat milk");
+    const fresh = await Device.open(ownerToken);
+    await fresh.synced();
+    expect(fresh.task(milk.id)?.title).toBe("Oat milk");
   });
 
   test("a fresh device gets every record and file exactly as they were", async () => {

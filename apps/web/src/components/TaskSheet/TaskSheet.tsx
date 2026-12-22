@@ -18,6 +18,7 @@ import {
   taskActions,
 } from "@web/components/TaskSheet/fields";
 import { TimeSection } from "@web/components/Time/TimeSection";
+import { useRole } from "@web/sync/hooks";
 import { runningEntry } from "@web/views/time";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { LuCheck, LuPlay, LuRotateCcw, LuSquare } from "react-icons/lu";
@@ -52,6 +53,7 @@ function Editor({ task, onClose, onAsk }: Omit<TaskSheetProps, "taskId"> & { tas
   const { run } = useUi();
   const edits = useEdits(task);
   const completion = useCompletion(task);
+  const role = useRole(task.projectId);
   const attach = useAttach(task.id);
   const drop = useFileDrop(attach);
   const done = task.completedAt !== null;
@@ -85,11 +87,11 @@ function Editor({ task, onClose, onAsk }: Omit<TaskSheetProps, "taskId"> & { tas
           <TitleRow task={task} edits={edits} />
           <Menu
             label="Task Options"
-            items={taskActions({ task, edits, completion, onClose, onAsk })}
+            items={taskActions({ task, edits, completion, role, onClose, onAsk })}
           />
         </div>
         <div className="py-2">
-          <NotesField edits={edits} />
+          <NotesField task={task} edits={edits} />
         </div>
         <div className="task-fields">
           <Fields task={task} edits={edits} />
@@ -116,6 +118,7 @@ function Editor({ task, onClose, onAsk }: Omit<TaskSheetProps, "taskId"> & { tas
         <button
           type="button"
           className="solid-button h-12 justify-center text-base"
+          disabled={role === "viewer"}
           onClick={complete}
         >
           {done ? <LuRotateCcw aria-hidden size={16} /> : <LuCheck aria-hidden size={16} />}

@@ -1,6 +1,7 @@
 import type { Section } from "@taskies/wasm";
 import { orderBetween } from "@taskies/wasm";
 import { useUi } from "@web/components/Shell/ui";
+import { useRole } from "@web/sync/hooks";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type FormEvent, useRef, useState } from "react";
 
@@ -20,6 +21,8 @@ export function AddSection({ projectId, before, after, subtle = false }: AddSect
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const saving = useRef(false);
+  const role = useRole(projectId);
+  if (role === "viewer") return null;
 
   const save = async (event?: FormEvent) => {
     event?.preventDefault();

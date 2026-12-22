@@ -835,6 +835,10 @@ function EnableDialog({
             </li>
             <li>CalDAV, WebDAV and DAVx⁵ accounts are unavailable while encryption is on.</li>
             <li>
+              Shared lists need a server that can read them. Yours stop being shared, and you leave
+              the ones others share with you.
+            </li>
+            <li>
               If you forget the passphrase and lose the recovery key, nobody can decrypt your data,
               not even the server's operator.
             </li>

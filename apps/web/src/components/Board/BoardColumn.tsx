@@ -6,6 +6,7 @@ import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { AddTask } from "@web/components/QuickAdd/AddTask";
 import { type Defaults, useUi } from "@web/components/Shell/ui";
+import { useRole } from "@web/sync/hooks";
 import { shiftSection } from "@web/views/board";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
@@ -61,6 +62,8 @@ export function BoardColumn({
   const items = column.ids.map((id) => `card:${column.key}:${id}`);
   const over = droppable.isOver ? "board-column-over" : "";
 
+  const viewOnly = useRole(section?.projectId) === "viewer";
+
   if (collapsed) {
     return (
       <section
@@ -112,7 +115,7 @@ export function BoardColumn({
         >
           <LuChevronsRightLeft aria-hidden size={15} />
         </button>
-        {section && <SectionMenu section={section} sections={sections} />}
+        {section && !viewOnly && <SectionMenu section={section} sections={sections} />}
       </header>
       <SortableContext
         id={`board:${column.key}`}
@@ -171,6 +174,7 @@ function SectionTitle({
 }) {
   const workspace = useWorkspace();
   const { run } = useUi();
+  const viewOnly = useRole(section.projectId) === "viewer";
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(section.name);
 
@@ -187,13 +191,15 @@ function SectionTitle({
     return (
       <div className="flex min-w-0 flex-1 items-center">
         <Title id={headingId} title={section.name} count={count} />
-        <RenameButton
-          name={section.name}
-          onRename={() => {
-            setName(section.name);
-            setRenaming(true);
-          }}
-        />
+        {!viewOnly && (
+          <RenameButton
+            name={section.name}
+            onRename={() => {
+              setName(section.name);
+              setRenaming(true);
+            }}
+          />
+        )}
       </div>
     );
   }

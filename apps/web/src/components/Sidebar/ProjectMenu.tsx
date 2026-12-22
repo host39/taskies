@@ -3,11 +3,13 @@ import { ProjectDefaultsDialog } from "@web/components/Defaults/ProjectDefaultsD
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { ColorDialog } from "@web/components/Pickers/ColorDialog";
+import { ShareDialog } from "@web/components/Sharing/ShareDialog";
 import { useUi } from "@web/components/Shell/ui";
 import { AccountDialog } from "@web/components/Sidebar/AccountDialog";
 import { MoveDialog } from "@web/components/Sidebar/MoveDialog";
 import path, { projectPath, settingsPath } from "@web/routes/path";
 import { useSyncState } from "@web/sync/hooks";
+import { isJoined, roleOf } from "@web/sync/shares";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useState } from "react";
 import {
@@ -19,6 +21,7 @@ import {
   LuPencil,
   LuSlidersHorizontal,
   LuTrash2,
+  LuUsers,
 } from "react-icons/lu";
 import { useMatch, useNavigate } from "react-router-dom";
 
@@ -31,7 +34,7 @@ type ProjectMenuProps = {
   onAddSubproject?: () => void;
 };
 
-type Dialog = "delete" | "color" | "move" | "account" | "defaults" | null;
+type Dialog = "delete" | "color" | "move" | "account" | "defaults" | "share" | null;
 
 /** A project's "..." menu and the dialogs it opens, in the sidebar and on the project's page. */
 export function ProjectMenu({ project, className, onRename, onAddSubproject }: ProjectMenuProps) {
@@ -45,6 +48,7 @@ export function ProjectMenu({ project, className, onRename, onAddSubproject }: P
   const account = accounts.find((item) => item.id === project.account);
   // The phone's own task lists stay where their app keeps them.
   const nativeList = account?.kind === "davx";
+  const joined = isJoined(roleOf(accounts, project));
   const parents = projects.some((item) => item.parentId === project.id);
   const close = () => setDialog(null);
 
@@ -54,7 +58,14 @@ export function ProjectMenu({ project, className, onRename, onAddSubproject }: P
     await run(() => workspace.deleteProject(project.id));
   };
 
-  const items: (MenuItem | false | undefined)[] = [
+  const people = account?.kind === "taskies" && {
+    label: joined ? "People" : "Share",
+    icon: LuUsers,
+    onSelect: () => setDialog("share"),
+  };
+  // The list itself is its owner's to change.
+  const own: (MenuItem | false | undefined)[] = [
+    people,
     onRename && { label: "Rename", icon: LuPencil, onSelect: onRename },
     onAddSubproject &&
       !nativeList && { label: "Add Sub-Project", icon: LuFolderPlus, onSelect: onAddSubproject },
@@ -86,7 +97,7 @@ export function ProjectMenu({ project, className, onRename, onAddSubproject }: P
       <Menu
         label={`Options for ${project.name}`}
         className={className}
-        items={items.filter((item): item is MenuItem => Boolean(item))}
+        items={(joined ? [people] : own).filter((item): item is MenuItem => Boolean(item))}
       />
       <ColorDialog
         open={dialog === "color"}
@@ -97,6 +108,18 @@ export function ProjectMenu({ project, className, onRename, onAddSubproject }: P
       />
       <MoveDialog open={dialog === "move"} project={project} onClose={close} />
       <AccountDialog open={dialog === "account"} project={project} onClose={close} />
+      {account && (
+        <ShareDialog
+          open={dialog === "share"}
+          account={account}
+          project={project}
+          onClose={close}
+          onLeft={() => {
+            close();
+            if (here) navigate(path.inbox);
+          }}
+        />
+      )}
       <ProjectDefaultsDialog open={dialog === "defaults"} project={project} onClose={close} />
       <ConfirmDialog
         open={dialog === "delete"}
