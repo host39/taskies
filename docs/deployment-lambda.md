@@ -18,7 +18,7 @@ If you will never deploy to Lambda, delete `apps/api/src/bin/lambda.rs`, the `la
 Build it with [cargo-lambda](https://www.cargo-lambda.info/):
 
 ```bash
-cargo lambda build -p taskies-api --bin lambda --features lambda --release --arm64
+cargo lambda build -p taskies-api --bin lambda --no-default-features --features lambda,methods --release --arm64
 ```
 
 The artifact lands in `target/lambda/lambda/bootstrap`. Use the `provided.al2023` runtime.

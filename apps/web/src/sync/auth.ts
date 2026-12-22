@@ -10,8 +10,7 @@
 // server's previous OPAQUE setup moves the record to the current one right away (the rekey of
 // rsauth ADR-017), in the same worker, which still holds the password. The schemas mirror the parts of
 // `@rsauth/contracts` (rsauth `docs/integration.md`, section 10) the app reads; the package
-// itself is not a dependency yet, so these are kept to what is used and lenient about fields a
-// newer server may add.
+// itself is not a dependency yet, so these are kept to what is used.
 
 import { apiRoutes, errorResponseSchema, REQUEST_ID_HEADER } from "@taskies/contracts";
 import { isOpaqueError, type OpaqueFinished } from "@taskies/wasm/crypto";
@@ -50,7 +49,7 @@ const signInSchema = z.object({
   }),
 });
 
-/** Second factors this app offers; kinds a newer server adds are skipped. */
+/** Second factors this app offers. A factor of another kind is left out: the app cannot run it. */
 const FACTORS = ["totp", "webauthn", "recovery_code"] as const;
 export type Factor = (typeof FACTORS)[number];
 
@@ -102,11 +101,11 @@ const setupSchema = z.object({
   data: z.object({
     needsSetup: z.boolean(),
     /** Who may create a password account: nobody, anyone pending approval, or anyone. */
-    registration: z.enum(["off", "pending", "open"]).catch("off"),
+    registration: z.enum(["off", "pending", "open"]),
     methods: z.array(z.string()),
     oidc: providerSchema.optional(),
     /** "Forgot password" works: the server mails a code and a link. */
-    passwordRecovery: z.boolean().default(false),
+    passwordRecovery: z.boolean(),
   }),
 });
 
@@ -157,7 +156,7 @@ const reviewSchema = z.object({
     verdict: verdictSchema,
     method: z.string(),
     email: z.string().optional(),
-    emailVerified: z.boolean().default(false),
+    emailVerified: z.boolean(),
     note: z.string().optional(),
     requestedAt: z.string(),
     expiresAt: z.string(),
@@ -840,8 +839,8 @@ const statusSchema = z.object({
           .transform((values) =>
             values.filter((value): value is Factor => FACTORS.includes(value as Factor))
           ),
-        recoveryCodes: z.number().int().nonnegative().default(0),
-        required: z.boolean().default(false),
+        recoveryCodes: z.number().int().nonnegative(),
+        required: z.boolean(),
       })
       .optional(),
   }),

@@ -30,3 +30,19 @@ updates:
       interval: monthly
     cooldown:
       default-days: 7
+
+  # Image digests: the API's build and runtime stages, the local Postgres and mail catcher. The Postgres service in
+  # `.github/workflows/code-quality.yml` follows `docker-compose.yml` by hand.
+  - package-ecosystem: docker
+    directory: /apps/api
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7

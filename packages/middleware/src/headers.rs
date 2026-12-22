@@ -3,15 +3,16 @@
 
 use axum::extract::Request;
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
-    X_FRAME_OPTIONS,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY,
+    X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
 use axum::http::{HeaderName, HeaderValue};
 use axum::middleware::Next;
 use axum::response::Response;
 
-/// The API answers JSON, so nothing it sends needs to load, run, or be framed.
-const DEFAULTS: [(HeaderName, &str); 5] = [
+/// The API answers JSON, so nothing it sends needs to load, run, or be framed. Browsers ignore
+/// `Strict-Transport-Security` over plain HTTP, so local development is unaffected.
+const DEFAULTS: [(HeaderName, &str); 6] = [
     (
         CONTENT_SECURITY_POLICY,
         "default-src 'none'; frame-ancestors 'none'",
@@ -20,6 +21,7 @@ const DEFAULTS: [(HeaderName, &str); 5] = [
     (X_FRAME_OPTIONS, "DENY"),
     (REFERRER_POLICY, "no-referrer"),
     (CACHE_CONTROL, "no-store"),
+    (STRICT_TRANSPORT_SECURITY, "max-age=31536000"),
 ];
 
 pub async fn security_headers(request: Request, next: Next) -> Response {
@@ -40,9 +42,7 @@ mod tests {
     use axum::routing::get;
     use tower::ServiceExt;
 
-    use crate::headers::{
-        CONTENT_SECURITY_POLICY, DEFAULTS, Request, X_CONTENT_TYPE_OPTIONS, security_headers,
-    };
+    use super::*;
 
     async fn headers(uri: &str) -> axum::http::HeaderMap {
         let app = Router::new()

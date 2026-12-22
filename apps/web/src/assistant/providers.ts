@@ -65,7 +65,7 @@ export class Providers {
           const parsed = metadata.safeParse(await response.json());
           if (parsed.success) return { connection, config: { id: connection.id, ...parsed.data } };
         } catch {
-          // Offline or an older Taskies server.
+          // Offline, or not a Taskies server.
         }
       })
     );

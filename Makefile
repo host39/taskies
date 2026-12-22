@@ -1,4 +1,4 @@
-.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-db test-bruno test-caldav test-etesync native native-check dev-native native-window android lint format type-check boundaries check ci build clean
+.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-db test-bruno test-caldav test-etesync audit native native-check dev-native native-window android lint format type-check boundaries check ci build clean
 
 .DEFAULT_GOAL := help
 
@@ -29,6 +29,7 @@ help:
 	@echo "  test-bruno     Bruno API tests (starts the API if needed)"
 	@echo "  test-caldav    Live CalDAV tests against a server (CALDAV_TEST_URL, _USER, _PASSWORD)"
 	@echo "  test-etesync   Live EteSync tests against an Etebase server with open signup (ETESYNC_TEST_URL)"
+	@echo "  audit          Dependency advisories, licenses, and sources (needs cargo-deny and the network)"
 	@echo "  native         Build the Linux desktop app (.deb, AppImage) into packages/native/target"
 	@echo "  native-check   rustfmt, clippy, and tests of the Tauri apps (needs WebKitGTK, apps/dap/README.md)"
 	@echo "  android        Build the Android debug APK (needs the Android SDK and NDK, apps/apk/README.md)"
@@ -142,6 +143,13 @@ test-caldav: wasm
 test-etesync: wasm
 	@test -n "$$ETESYNC_TEST_URL" || { echo "Set ETESYNC_TEST_URL to an Etebase server with open signup, such as docker run -p 3735:3735 etesync/test-server (see docs/sync.md, EteSync)"; exit 1; }
 	pnpm --filter @taskies/web exec rstest run tests/sync/etesync.live.test.ts
+
+# The Security workflow runs the same checks; `deny.toml` holds the rules.
+audit:
+	@command -v cargo-deny >/dev/null || (echo "Install cargo-deny first: cargo install --locked cargo-deny" && false)
+	cargo deny --all-features check
+	cargo deny --all-features --manifest-path $(NATIVE)/Cargo.toml check
+	pnpm audit --prod
 
 lint:
 	cargo fmt --all --check

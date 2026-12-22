@@ -84,10 +84,18 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
 
     let (router, openapi) = routes::router(&auth).split_for_parts();
 
+    #[cfg(feature = "docs")]
+    let router = if state.config.environment.is_local() {
+        router.merge(routes::docs::router(openapi))
+    } else {
+        router
+    };
+    #[cfg(not(feature = "docs"))]
+    drop(openapi);
+
     // `layer` wraps everything added before it, so the last layer is the outermost. The request id
     // runs outside the auth router and the guard, which read it from the request header.
     router
-        .merge(routes::docs::router(openapi))
         .fallback(not_found)
         .layer(from_fn(request_logger))
         .layer(from_fn(request_id))

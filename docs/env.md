@@ -19,7 +19,7 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `HOST` | No | `127.0.0.1` | Bind address (`0.0.0.0` in containers) |
 | `PORT` | No | `3000` | HTTP port |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, or `error` |
-| `CORS_ALLOWED_ORIGINS` | No | none | Comma-separated hostnames (`app.example.com`) or suffixes (`.example.com`) browsers may call from. Localhost is always allowed in `local` |
+| `CORS_ALLOWED_ORIGINS` | No | none | Comma-separated exact origins (`https://app.example.com`, `tauri://localhost`) browsers may call from, without a path or wildcard; a malformed entry stops startup. Localhost over HTTP is always allowed in `local` |
 | `DB_HOST` | Yes | none | Postgres host |
 | `DB_PORT` | Yes | none | Postgres port |
 | `DB_NAME` | Yes | none | Postgres database name |
@@ -129,7 +129,7 @@ Sign-in is [rsauth](https://github.com/atb00ker/rsauth) with passwords, OpenID C
 
 The API checks the `auth` schema at startup, so it needs a reachable, migrated database (`make migrate` runs rsauth's migrations before Taskies' own).
 
-Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc`, and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/opaque/register/start` and `/finish`, `POST /api/auth/opaque/login/start` and `/finish`, `POST /api/auth/opaque/enroll/start` and `/finish`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`, `POST /api/auth/passkey/begin` and `/finish`, `POST /api/auth/password/forgot` and `/reset`, `POST /api/auth/signup/review` and `/decide`), each only while its method or feature is on.
+Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc` (only in `local`), and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/opaque/register/start` and `/finish`, `POST /api/auth/opaque/login/start` and `/finish`, `POST /api/auth/opaque/enroll/start` and `/finish`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`, `POST /api/auth/passkey/begin` and `/finish`, `POST /api/auth/password/forgot` and `/reset`, `POST /api/auth/signup/review` and `/decide`), each only while its method or feature is on.
 
 New OpenID Connect and email accounts wait for an administrator's approval by default (`pending`): they can sign in, and the web app keeps their session, but sync answers `403` until an administrator approves them, from the mailed link ([Signup Approval](#signup-approval)) or `POST /api/admin/users/{id}/approve`. On a first run without passwords, the web app asks for the setup token and, after the person signs in with the provider or an email code, calls `POST /api/auth/oidc/setup` or `/api/auth/email/setup`, which makes that account the approved administrator.
 

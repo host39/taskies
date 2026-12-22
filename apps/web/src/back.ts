@@ -45,7 +45,7 @@ function overlay(): HTMLElement | null {
 
 function close(element: HTMLElement): void {
   if (element instanceof HTMLDialogElement) {
-    // `requestClose` fires `cancel` like Escape does; older web views only have `close`.
+    // `requestClose` fires `cancel` like Escape does; web views without it only have `close`.
     if (typeof element.requestClose === "function") element.requestClose();
     else element.close();
     return;

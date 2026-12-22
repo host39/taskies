@@ -66,7 +66,9 @@ test("pairing checks opt-in and advertised password support before sending a use
     await expect(peer.pair("sam", "secret")).rejects.toMatchObject({ status: 403 });
     expect(calls.map((c) => c.url)).toEqual([`${BASE}/api/v1/links/taskies`]);
   }
-  const { peer, calls } = stub(ENABLED, { data: { needsSetup: false, methods: ["oidc"] } });
+  const { peer, calls } = stub(ENABLED, {
+    data: { needsSetup: false, registration: "off", passwordRecovery: false, methods: ["oidc"] },
+  });
   await expect(peer.pair("sam", "secret")).rejects.toThrow("unavailable");
   expect(calls).toHaveLength(2);
 });
@@ -75,7 +77,14 @@ test("pairing uses OPAQUE and confines the session to explicit bearer requests",
   FakeWorker.install(standIns().clients);
   const { peer, calls } = stub(
     ENABLED,
-    { data: { needsSetup: false, methods: ["password"] } },
+    {
+      data: {
+        needsSetup: false,
+        registration: "off",
+        passwordRecovery: false,
+        methods: ["password"],
+      },
+    },
     { data: { login: "challenge", credentialResponse: "response" } },
     { data: { token: "session", expiresAt: "2030-01-01T00:00:00Z", user: USER } },
     { data: USER },
@@ -189,7 +198,14 @@ test("an unsupported sign-in challenge drops the worker holding the rekey passwo
   FakeWorker.install(standIns().clients);
   const { peer } = stub(
     ENABLED,
-    { data: { needsSetup: false, methods: ["password"] } },
+    {
+      data: {
+        needsSetup: false,
+        registration: "off",
+        passwordRecovery: false,
+        methods: ["password"],
+      },
+    },
     { data: { login: "challenge", credentialResponse: "response" } },
     Response.json(
       {

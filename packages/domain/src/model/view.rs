@@ -21,13 +21,11 @@ pub struct ViewOptions {
     pub flat: bool,
     #[serde(default)]
     pub compact: bool,
-    /// A list or a board of columns (#16). Absent in options saved before boards existed.
-    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Layout>"))]
-    #[serde(default, skip_serializing_if = "Layout::is_list")]
+    /// A list or a board of columns (#16).
+    #[serde(default)]
     pub layout: Layout,
     /// How the board groups its columns, and which are collapsed.
-    #[cfg_attr(feature = "ts", ts(optional, as = "Option<BoardOptions>"))]
-    #[serde(default, skip_serializing_if = "BoardOptions::is_default")]
+    #[serde(default)]
     pub board: BoardOptions,
 }
 
@@ -39,12 +37,6 @@ pub enum Layout {
     #[default]
     List,
     Board,
-}
-
-impl Layout {
-    pub fn is_list(&self) -> bool {
-        *self == Self::List
-    }
 }
 
 /// What the columns of a board are (`crate::board`).
@@ -61,12 +53,6 @@ pub enum Columns {
     Label,
     /// Overdue, today, this week, later, no date.
     Due,
-}
-
-impl BoardOptions {
-    pub fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
 }
 
 /// A board's own options.
@@ -107,19 +93,6 @@ pub struct SavedFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn options_saved_before_boards_load_as_a_list() {
-        let json = serde_json::json!({
-            "sort": [], "group": "none", "showCompleted": true, "flat": false, "compact": false
-        });
-        let options: ViewOptions = serde_json::from_value(json.clone()).expect("parses");
-        assert_eq!(options.layout, Layout::List);
-        // Written back the same way, so older apps and backups see no change.
-        assert_eq!(serde_json::to_value(&options).expect("serializes"), json);
-        assert_eq!(options.board, BoardOptions::default());
-        assert!(options.show_completed);
-    }
 
     #[test]
     fn board_options_round_trip() {

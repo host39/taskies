@@ -218,7 +218,7 @@ describe("accounts", () => {
             {
               id: milestonesPairPrefix + id,
               secret: JSON.stringify({
-                version: 2,
+                version: 1,
                 pairs: [],
                 binding: {
                   taskies: "https://tasks.example.com",

@@ -18,10 +18,10 @@ sort: Array<Sort>, group: GroupBy, showCompleted: boolean,
  */
 flat: boolean, compact: boolean, 
 /**
- * A list or a board of columns (#16). Absent in options saved before boards existed.
+ * A list or a board of columns (#16).
  */
-layout?: Layout, 
+layout: Layout, 
 /**
  * How the board groups its columns, and which are collapsed.
  */
-board?: BoardOptions, };
+board: BoardOptions, };

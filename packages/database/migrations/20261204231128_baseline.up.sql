@@ -1,5 +1,4 @@
--- baseline: the whole Taskies schema. Migrations were squashed into this one before 1.0.0
--- (issue #80); later changes are new migrations.
+-- baseline: the whole Taskies schema. Until 1.0.0 schema changes edit this file (issue #185).
 --
 -- records: the records the Taskies API syncs (docs/sync.md, "Taskies API"). Each row is one
 -- record of a device store as JSON; a deletion keeps its row as a tombstone (data null) so every
@@ -20,13 +19,22 @@ CREATE TABLE records (
   )),
   id         text        NOT NULL CHECK (char_length(id) BETWEEN 1 AND 200),
   data       jsonb,
+  paired_deletion jsonb  CHECK (paired_deletion IS NULL OR (
+    kind = 'tasks' AND data IS NULL
+    AND jsonb_typeof(paired_deletion -> 'links') IS NOT DISTINCT FROM 'array'
+  )),
   PRIMARY KEY (user_id, kind, id)
 );
 
 CREATE INDEX records_user_id_seq_idx ON records (user_id, seq);
+CREATE INDEX records_task_parent_idx ON records (user_id, (data ->> 'parentId'))
+  WHERE kind = 'tasks' AND data ->> 'parentId' IS NOT NULL;
+CREATE INDEX records_time_entry_task_idx ON records (user_id, (data ->> 'taskId'), id COLLATE "C")
+  WHERE kind = 'timeEntries' AND data IS NOT NULL;
 
 COMMENT ON COLUMN records.updated_at IS 'Client time of the change, in milliseconds since the epoch';
 COMMENT ON COLUMN records.data IS 'The record as the device stores it; null for a deletion';
+COMMENT ON COLUMN records.paired_deletion IS 'Private Milestones references and parent ID from the previous live leaf task; read-only grants omit it';
 
 -- Server backups (docs/backup.md, "Server Backups"). backup_settings holds each
 -- user's schedule and the state of its runs; backups lists the stored backups, whose files live

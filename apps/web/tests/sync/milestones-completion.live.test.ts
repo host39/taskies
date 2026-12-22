@@ -2,6 +2,7 @@ import { afterEach, beforeAll, expect, rstest, test } from "@rstest/core";
 import { apiRoutes, type PairedTaskCompletion } from "@taskies/contracts";
 import type { Task } from "@taskies/wasm";
 import { loadTestDomain } from "@test/domain";
+import { savedPair } from "@test/milestones";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
@@ -73,7 +74,7 @@ function fixture() {
           put: [
             {
               id: milestonesPairPrefix + id,
-              secret: JSON.stringify({
+              secret: savedPair({
                 taskies,
                 server: milestones,
                 owner: "owner",
@@ -161,7 +162,7 @@ function fixture() {
         });
       case taskies + apiRoutes.syncStatus:
         return Response.json({
-          data: { seq: local.seq, counts: {}, pairedCompletionWrites: true },
+          data: { seq: local.seq, counts: {} },
         });
       case taskies + apiRoutes.sync:
         return accountCompletion(init);

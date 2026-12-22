@@ -45,6 +45,8 @@ export function defaultOptions(view: string): ViewOptions {
     showCompleted: false,
     flat: !NESTED.has(kind),
     compact: false,
+    layout: "list",
+    board: { columns: kind === "project" || kind === "inbox" ? "section" : "due", collapsed: [] },
   };
 }
 

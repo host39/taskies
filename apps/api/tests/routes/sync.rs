@@ -136,7 +136,7 @@ async fn reports_status_and_clears_records() {
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(
         response.body,
-        json!({ "data": { "seq": 2, "counts": { "labels": 2 }, "pairedTitleWrites": true, "pairedNotesWrites": true, "pairedCompletionWrites": true, "pairedTaskCreates": true, "pairedTaskLinkWrites": true, "pairedPlanningWrites": true, "pairedDeletionWrites": true, "pairedTimeReads": true } })
+        json!({ "data": { "seq": 2, "counts": { "labels": 2 } } })
     );
 
     let refused = json!({ "confirm": false });
@@ -162,10 +162,7 @@ async fn reports_status_and_clears_records() {
     .await;
     assert_eq!(response.status, StatusCode::NO_CONTENT);
     let response = call(&app, "GET", "/api/v1/sync/status", Some(&token), None).await;
-    assert_eq!(
-        response.body,
-        json!({ "data": { "seq": 0, "counts": {}, "pairedTitleWrites": true, "pairedNotesWrites": true, "pairedCompletionWrites": true, "pairedTaskCreates": true, "pairedTaskLinkWrites": true, "pairedPlanningWrites": true, "pairedDeletionWrites": true, "pairedTimeReads": true } })
-    );
+    assert_eq!(response.body, json!({ "data": { "seq": 0, "counts": {} } }));
 }
 
 #[tokio::test]

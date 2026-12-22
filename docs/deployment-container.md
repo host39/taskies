@@ -67,4 +67,4 @@ pnpm install --frozen-lockfile
 PUBLIC_API_URL=https://api.example.com pnpm --filter @taskies/web build
 ```
 
-Serve `apps/web/dist` from any static host or CDN with a fallback to `index.html` for client-side routes, and list the web hostname in the API's `CORS_ALLOWED_ORIGINS`.
+Serve `apps/web/dist` from any static host or CDN with a fallback to `index.html` for client-side routes, and list the web origin (`https://tasks.example.com`) in the API's `CORS_ALLOWED_ORIGINS`.

@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, expect, rstest, test } from "@rstest/core";
 import { apiRoutes, type PairedTimeSnapshot } from "@taskies/contracts";
 import { loadTestDomain } from "@test/domain";
+import { savedPair } from "@test/milestones";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
@@ -75,7 +76,7 @@ test("opts in to a complete source snapshot and retries an authoritative removal
         put: [
           {
             id: milestonesPairPrefix + id,
-            secret: JSON.stringify({
+            secret: savedPair({
               taskies,
               server: milestones,
               owner: sourceOwner,
@@ -178,7 +179,7 @@ test("opts in to a complete source snapshot and retries an authoritative removal
         });
       case taskies + apiRoutes.syncStatus:
         return Response.json({
-          data: { seq: remoteTime.generation, counts: {}, pairedTimeReads: true },
+          data: { seq: remoteTime.generation, counts: {} },
         });
       case taskies + apiRoutes.pairedTime:
         return source(init);

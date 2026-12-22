@@ -1,7 +1,10 @@
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, X_CONTENT_TYPE_OPTIONS};
 
-use crate::helpers::testing::{app, get};
+use taskies_core::Environment;
+
+use crate::AppConfig;
+use crate::helpers::testing::{app, app_with, config, get};
 
 #[tokio::test]
 async fn serves_the_openapi_document() {
@@ -41,4 +44,20 @@ async fn json_routes_get_the_security_headers() {
 #[tokio::test]
 async fn serves_no_swagger_ui() {
     assert_eq!(get(app().await, "/ui").await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn stays_closed_outside_local() {
+    for environment in [
+        Environment::Development,
+        Environment::Staging,
+        Environment::Production,
+    ] {
+        let settings = AppConfig {
+            environment,
+            ..config()
+        };
+        let response = get(app_with(settings).await, "/doc").await;
+        assert_eq!(response.status, StatusCode::NOT_FOUND);
+    }
 }

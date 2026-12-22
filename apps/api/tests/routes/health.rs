@@ -10,10 +10,7 @@ use crate::helpers::testing::{app, app_with, config, get, send};
 async fn root_returns_api_info() {
     let response = get(app().await, "/").await;
     assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(
-        response.body,
-        json!({ "status": "ok", "environment": "local" })
-    );
+    assert_eq!(response.body, json!({ "status": "ok" }));
 }
 
 #[tokio::test]

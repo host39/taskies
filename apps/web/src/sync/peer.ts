@@ -15,7 +15,6 @@ import {
   type SyncResponse,
   syncRequestSchema,
   syncResponseSchema,
-  syncStatusSchema,
 } from "@taskies/contracts";
 import { AuthError, isStep, setupStatus, signIn, wipe } from "@web/sync/auth";
 import type { PlanningField } from "@web/sync/milestones-planning";
@@ -309,9 +308,6 @@ export class Peer {
           status
         );
       });
-    const status = await request(apiRoutes.syncStatus, { headers: auth });
-    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedTitleWrites)
-      throw new PeerError("This Taskies server does not support paired title writes.");
     const response = await request(apiRoutes.sync, {
       method: "POST",
       headers: { ...auth, "Content-Type": "application/json" },
@@ -335,9 +331,6 @@ export class Peer {
 
   async ownPairedTime(token: string, target: PairedTimeRequest) {
     const headers = { Authorization: `Bearer ${token}` };
-    const status = await this.accountRequest(apiRoutes.syncStatus, { headers });
-    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedTimeReads)
-      throw new PeerError("This Taskies server does not support paired time snapshots.");
     const response = await this.json(apiRoutes.pairedTime, {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
@@ -457,9 +450,6 @@ export class Peer {
 
   async mirrorNotes(token: string, selected: PairedTaskNotes) {
     const headers = { Authorization: `Bearer ${token}` };
-    const status = await this.accountRequest(apiRoutes.syncStatus, { headers });
-    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedNotesWrites)
-      throw new PeerError("This Taskies server does not support paired notes edits.");
     const response = await this.accountRequest(apiRoutes.sync, {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
@@ -473,9 +463,6 @@ export class Peer {
 
   async mirrorCompletion(token: string, selected: PairedTaskCompletion) {
     const headers = { Authorization: `Bearer ${token}` };
-    const status = await this.accountRequest(apiRoutes.syncStatus, { headers });
-    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedCompletionWrites)
-      throw new PeerError("This Taskies server does not support paired completion edits.");
     const response = await this.accountRequest(apiRoutes.sync, {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
@@ -489,9 +476,6 @@ export class Peer {
 
   async mirrorPlanning(token: string, selected: PairedTaskPlanning) {
     const headers = { Authorization: `Bearer ${token}` };
-    const status = await this.accountRequest(apiRoutes.syncStatus, { headers });
-    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedPlanningWrites)
-      throw new PeerError("This Taskies server does not support paired planning edits.");
     const response = await this.accountRequest(apiRoutes.sync, {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
@@ -502,9 +486,6 @@ export class Peer {
 
   async ownDeletionState(token: string, target: PairedDeletionTarget) {
     const headers = { Authorization: `Bearer ${token}` };
-    const status = await this.accountRequest(apiRoutes.syncStatus, { headers });
-    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedDeletionWrites)
-      throw new PeerError("This Taskies server does not support paired deletions.");
     const response = await this.accountRequest(apiRoutes.sync, {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
@@ -556,15 +537,6 @@ export class Peer {
 
   async createPairedTask(token: string, expectedId: string, selected: PairedTaskCreate) {
     const auth = { Authorization: `Bearer ${token}` };
-    const status = await this.json(apiRoutes.syncStatus, { headers: auth }).catch(
-      (failure: unknown) => {
-        const status = failure instanceof PeerError ? failure.status : 0;
-        if (status === 401) throw new PeerError("Sign in to Taskies again.", status);
-        throw new PeerError("Could not check task creation on this Taskies server.", status);
-      }
-    );
-    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedTaskCreates)
-      throw new PeerError("This Taskies server cannot create tasks from Milestones.");
     const response = await this.json(apiRoutes.sync, {
       method: "POST",
       headers: { ...auth, "Content-Type": "application/json" },
@@ -605,13 +577,6 @@ export class Peer {
       body: JSON.stringify({ pairedCreate: selected }),
     });
     this.selectedTaskSequence(response, expectedId, "Milestones");
-  }
-
-  async requirePairedTaskLinks(token: string) {
-    const authorise = { Authorization: `Bearer ${token}` };
-    const status = await this.accountRequest(apiRoutes.syncStatus, { headers: authorise });
-    if (!z.object({ data: syncStatusSchema }).parse(status).data.pairedTaskLinkWrites)
-      throw new PeerError("This Taskies server cannot finish a Milestones task creation.");
   }
 
   async addPairedTaskLink(token: string, selected: PairedTaskLink) {

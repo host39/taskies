@@ -52,15 +52,14 @@ const projectPair = z.object({
 });
 const collection = z
   .object({
-    version: z.union([z.literal(1), z.literal(2)]),
+    version: z.literal(1),
     binding,
     pairs: z.array(fields),
     project: projectPair.optional(),
   })
   .refine(
-    ({ pairs, project, version }) =>
+    ({ pairs, project }) =>
       (pairs.length > 0 || !!project) &&
-      (version === 2 || !project) &&
       (!pairs.some((pair) => pair.admitted) || !!project) &&
       new Set(pairs.map(({ localId }) => localId)).size === pairs.length &&
       new Set(pairs.map(({ remoteId }) => remoteId)).size === pairs.length
@@ -80,11 +79,7 @@ export function restoreMilestonesLink(
   canonical: (value: string) => string
 ): MilestonesLinkState | undefined {
   try {
-    const value: unknown = JSON.parse(secret);
-    const link =
-      value && typeof value === "object" && "version" in value
-        ? expandMilestonesLink(collection.parse(value))
-        : { binding: binding.parse(value), pairs: [single.parse(value)] };
+    const link = expandMilestonesLink(collection.parse(JSON.parse(secret)));
     const { server, taskies } = link.binding;
     if (canonical(server) === server && canonical(taskies) === taskies) return link;
   } catch {
@@ -102,7 +97,7 @@ function expandMilestonesLink(saved: z.infer<typeof collection>): MilestonesLink
 
 export function storeMilestonesLink(link: MilestonesLinkState) {
   return JSON.stringify({
-    version: link.project ? 2 : 1,
+    version: 1,
     binding: binding.parse(link.binding),
     pairs: link.pairs.map((pair) => fields.parse(pair)),
     project: link.project,

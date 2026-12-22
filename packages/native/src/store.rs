@@ -2,8 +2,8 @@
 //! on a file in the app's data folder (`$XDG_DATA_HOME/app.taskies` on Linux).
 //!
 //! It keeps records as the JSON the web app wrote, keyed by kind and id, and never reads their
-//! fields: the task rules stay in the domain that the web app runs as WebAssembly. Schema changes
-//! add a step to `MIGRATIONS`; never edit a released step.
+//! fields: the task rules stay in the domain that the web app runs as WebAssembly. Until 1.0.0 a schema
+//! change edits `SCHEMA` and raises `VERSION`: a file of another version is left as it is.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -29,8 +29,10 @@ pub const KINDS: [&str; 9] = [
 /// Device-only kinds (`DEVICE_KINDS` in the web app): never synced, never in backups.
 pub const DEVICE_KINDS: [&str; 4] = ["accounts", "secrets", "outbox", "meta"];
 
-/// Schema steps, applied in order; `PRAGMA user_version` counts the applied ones.
-const MIGRATIONS: [&str; 1] = ["CREATE TABLE records (
+/// The schema version, kept in `PRAGMA user_version`; `0` is a new file.
+const VERSION: u32 = 1;
+
+const SCHEMA: &str = "CREATE TABLE records (
         kind  text NOT NULL,
         id    text NOT NULL,
         value text NOT NULL,
@@ -39,7 +41,7 @@ const MIGRATIONS: [&str; 1] = ["CREATE TABLE records (
     CREATE TABLE blobs (
         id    text PRIMARY KEY,
         bytes blob NOT NULL
-    ) WITHOUT ROWID;"];
+    ) WITHOUT ROWID;";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -49,8 +51,10 @@ pub enum StoreError {
     Kind(String),
     #[error("A record has no string `id`: {0}")]
     Record(#[from] serde_json::Error),
-    #[error("The store's schema ({0}) is newer than this app knows; update Taskies.")]
-    Newer(u32),
+    #[error(
+        "This app cannot open the store's schema ({0}); your data is unchanged. Open it with the matching Taskies version."
+    )]
+    Version(u32),
 }
 
 // Commands answer the web app with the message; the details went to the log.
@@ -86,7 +90,7 @@ pub struct Store {
 }
 
 impl Store {
-    /// Opens (or creates) the store file and brings its schema up to date.
+    /// Opens (or creates) the store file. A file of another schema version is refused untouched.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         Self::prepare(Connection::open(path)?)
     }
@@ -97,20 +101,19 @@ impl Store {
     }
 
     fn prepare(mut connection: Connection) -> Result<Self, StoreError> {
+        let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version != 0 && version != VERSION {
+            return Err(StoreError::Version(version));
+        }
         // WAL keeps reads going while a write commits; NORMAL sync is durable in WAL mode
         // except for the last commits on power loss, never corrupting the file.
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        let known = MIGRATIONS.len() as u32;
-        if version > known {
-            return Err(StoreError::Newer(version));
-        }
-        for (step, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+        if version == 0 {
             let transaction = connection.transaction()?;
-            transaction.execute_batch(sql)?;
-            transaction.pragma_update(None, "user_version", step as u32 + 1)?;
+            transaction.execute_batch(SCHEMA)?;
+            transaction.pragma_update(None, "user_version", VERSION)?;
             transaction.commit()?;
         }
         Ok(Self {
@@ -308,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn reopens_a_file_and_refuses_a_newer_schema() {
+    fn reopens_a_file_and_refuses_another_schema() {
         let folder = std::env::temp_dir().join(format!("taskies-store-{}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("folder");
         let path = folder.join("taskies.sqlite3");
@@ -329,7 +332,7 @@ mod tests {
             .pragma_update(None, "user_version", 99)
             .expect("bump");
         drop(connection);
-        assert!(matches!(Store::open(&path), Err(StoreError::Newer(99))));
+        assert!(matches!(Store::open(&path), Err(StoreError::Version(99))));
         std::fs::remove_dir_all(&folder).expect("cleanup");
     }
 }

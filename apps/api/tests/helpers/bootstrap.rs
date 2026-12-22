@@ -1,18 +1,15 @@
-use rustls::{ClientConfig, NamedGroup, RootCertStore};
+use rustls::NamedGroup;
+use rustls::crypto::CryptoProvider;
 
 use super::*;
 
-/// This binary links rustls with both ring and aws-lc-rs, where `ClientConfig::builder()`
-/// panics without a process default. After `install_tls` it builds on aws-lc-rs with the
-/// hybrid post-quantum group first.
+/// This binary links rustls with both ring and aws-lc-rs, so TLS clients need a process default.
+/// `install_tls` makes it aws-lc-rs with the hybrid post-quantum group first.
 #[test]
 fn installs_post_quantum_tls() {
     install_tls();
-    let config = ClientConfig::builder()
-        .with_root_certificates(RootCertStore::empty())
-        .with_no_client_auth();
-    let groups: Vec<NamedGroup> = config
-        .crypto_provider()
+    let provider = CryptoProvider::get_default().expect("a process default");
+    let groups: Vec<NamedGroup> = provider
         .kx_groups
         .iter()
         .map(|group| group.name())

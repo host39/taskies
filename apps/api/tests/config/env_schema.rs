@@ -229,13 +229,28 @@ fn production_refuses_the_padded_sample_opaque_setup() {
 fn splits_cors_origins() {
     let config = AppConfig::parse(&env(&[
         ("ENVIRONMENT", "local"),
-        ("CORS_ALLOWED_ORIGINS", "app.example.com, .example.org,"),
+        (
+            "CORS_ALLOWED_ORIGINS",
+            "https://app.example.com, tauri://localhost,",
+        ),
     ]))
     .expect("valid");
     assert_eq!(
         config.cors_allowed_origins,
-        vec!["app.example.com", ".example.org"]
+        vec!["https://app.example.com", "tauri://localhost"]
     );
+}
+
+#[test]
+fn refuses_cors_entries_that_are_not_origins() {
+    for value in ["app.example.com", ".example.org", "https://ok.example, *"] {
+        let error = AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("CORS_ALLOWED_ORIGINS", value),
+        ]))
+        .expect_err("not origins");
+        assert_eq!(error.fields, vec!["CORS_ALLOWED_ORIGINS"], "{value}");
+    }
 }
 
 #[test]
