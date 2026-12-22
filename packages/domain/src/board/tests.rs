@@ -95,7 +95,7 @@ fn section_columns_start_with_no_section_and_follow_section_order() {
             ("s-later", vec!["a"]),
         ]
     );
-    assert_eq!(board[0].title, "No section");
+    assert_eq!(board[0].title, "No Section");
     assert_eq!(board[1].title, "Next");
     assert_eq!(board[0].count, 2);
 }
@@ -105,7 +105,7 @@ fn empty_columns_are_kept() {
     let board = run(&[], Columns::Priority);
     let keys: Vec<&str> = board.iter().map(|column| column.key.as_str()).collect();
     assert_eq!(keys, ["p1", "p2", "p3", "p4"]);
-    assert_eq!(board[3].title, "No priority");
+    assert_eq!(board[3].title, "No Priority");
     assert!(board.iter().all(|column| column.count == 0));
 }
 
@@ -138,7 +138,7 @@ fn label_columns_follow_label_order_and_end_with_no_label() {
             ("none", vec!["unknown-only", "bare"]),
         ]
     );
-    assert_eq!(board[2].title, "No label");
+    assert_eq!(board[2].title, "No Label");
 }
 
 #[test]
@@ -323,14 +323,14 @@ fn moving_between_label_columns_replaces_the_dragged_label() {
         &step("a", "l-home", "l-errand"),
     );
     assert_eq!(changed[0].labels, ["l-errand"]);
-    // To "No label": every label goes.
+    // To "No Label": every label goes.
     let changed = moved(
         &[task.clone()],
         Columns::Label,
         &step("a", "l-home", "none"),
     );
     assert!(changed[0].labels.is_empty());
-    // From "No label": the label is added.
+    // From "No Label": the label is added.
     let changed = moved(&[work("b")], Columns::Label, &step("b", "none", "l-home"));
     assert_eq!(changed[0].labels, ["l-home"]);
 }

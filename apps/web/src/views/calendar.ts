@@ -5,17 +5,18 @@
 
 import type { CalendarOptions, CalendarView, DateRange } from "@taskies/wasm";
 import { addDays, daysBetween } from "@web/views/dates";
+import type { Scope } from "@web/views/scope";
 
-export const VIEWS: readonly { value: CalendarView; label: string; key: string }[] = [
-  { value: "week", label: "Week", key: "1" },
-  { value: "month", label: "Month", key: "2" },
-  { value: "year", label: "Year", key: "3" },
+export const VIEWS: readonly { value: CalendarView; label: string }[] = [
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+  { value: "year", label: "Year" },
 ];
 
 /** The first day of the week, 1 (Monday) to 7 (Sunday). Settings have no week start yet. */
 export const WEEK_START = 1;
 
-const VIEW_KEY = "taskies.calendar.view";
+const VIEW_KEY = "taskies.upcoming.view";
 
 export const MONTHS = [
   "January",
@@ -37,24 +38,28 @@ const SHORT_MONTHS = MONTHS.map((name) => name.slice(0, 3));
 /** Weekday names in the order `Date.getDay` counts them, from Sunday. */
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-function isView(value: unknown): value is CalendarView {
-  return value === "week" || value === "month" || value === "year";
+/** What Upcoming shows: a list of the next days, or the calendar by week, month or year. */
+export type UpcomingView = "list" | CalendarView;
+
+function isView(value: unknown): value is UpcomingView {
+  return value === "list" || value === "week" || value === "month" || value === "year";
 }
 
-/** The view the user last picked, or month. */
+/** The view last picked in Upcoming, or `fallback`. */
 export function loadView(
+  fallback: UpcomingView,
   storage: Pick<Storage, "getItem"> | undefined = safeStorage()
-): CalendarView {
+): UpcomingView {
   try {
     const value = storage?.getItem(VIEW_KEY);
-    return isView(value) ? value : "month";
+    return isView(value) ? value : fallback;
   } catch {
-    return "month";
+    return fallback;
   }
 }
 
 export function saveView(
-  view: CalendarView,
+  view: UpcomingView,
   storage: Pick<Storage, "setItem"> | undefined = safeStorage()
 ): void {
   try {
@@ -147,16 +152,14 @@ export function minutes(time: string): number {
 }
 
 /** What a key press on the calendar page does, if anything. */
-export type CalendarKey =
-  { kind: "step"; direction: -1 | 1 } | { kind: "today" } | { kind: "view"; view: CalendarView };
+export type CalendarKey = { kind: "step"; direction: -1 | 1 } | { kind: "today" };
 
 /** Reads a key press that no text field, modifier or other handler took. */
 export function calendarKey(key: string): CalendarKey | null {
   if (key === "n") return { kind: "step", direction: 1 };
   if (key === "p") return { kind: "step", direction: -1 };
   if (key === ".") return { kind: "today" };
-  const view = VIEWS.find((item) => item.key === key);
-  return view ? { kind: "view", view: view.value } : null;
+  return null;
 }
 
 /** The day an arrow key moves to in a seven-column grid, or `null` for another key. */
@@ -171,26 +174,8 @@ export function arrowTarget(key: string, date: string): string | null {
   return offset === undefined ? null : addDays(date, offset);
 }
 
-/** The calendar's filters as the page keeps them: one project, one label, a top priority. */
-export type CalendarFilter = {
-  completed: boolean;
-  /** A project id, or empty for every project. */
-  projectId: string;
-  /** A label id, or empty for every label. */
-  labelId: string;
-  /** 1 to 3, or 4 for every priority. */
-  priority: number;
-};
-
-export const NO_FILTER: CalendarFilter = {
-  completed: false,
-  projectId: "",
-  labelId: "",
-  priority: 4,
-};
-
 /** The domain's options for a filter. `children` are the project's sub-projects, which it covers. */
-export function toOptions(filter: CalendarFilter, children: string[] = []): CalendarOptions {
+export function toOptions(filter: Scope, children: string[] = []): CalendarOptions {
   return {
     completed: filter.completed,
     projects: filter.projectId ? [filter.projectId, ...children] : [],

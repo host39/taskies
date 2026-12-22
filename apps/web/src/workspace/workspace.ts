@@ -339,6 +339,15 @@ export class Workspace {
     return after;
   }
 
+  /** Moves several tasks to one day, each keeping its time, in one undo step. */
+  async rescheduleTasks(ids: string[], date: string): Promise<void> {
+    const now = this.now();
+    const put = ids.map((id) => rescheduleTask(this.require(id), date, now));
+    await this.commit(`${put.length} ${put.length === 1 ? "task" : "tasks"} rescheduled`, {
+      tasks: { put },
+    });
+  }
+
   /** Moves a task, with its subtasks, to a project, section, parent, or position. */
   async moveTask(id: string, target: Placement): Promise<void> {
     const changed = placeTask(this.state.tasks, id, target, this.now());

@@ -35,6 +35,13 @@ export function clockLabel(millis: number): string {
   return hours > 0 ? `${hours}:${minutes}:${rest}` : `${Number(minutes)}:${rest}`;
 }
 
+/** "00:24:18": the large clock on Home. */
+export function wideClock(millis: number): string {
+  const seconds = Math.floor(Math.max(0, millis) / 1000);
+  const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+  return parts.map((part) => String(part).padStart(2, "0")).join(":");
+}
+
 /** Hours with one decimal for a report cell: "1.5". */
 export function hoursLabel(millis: number): string {
   return (Math.round(Math.max(0, millis) / 360_000) / 10).toFixed(1);

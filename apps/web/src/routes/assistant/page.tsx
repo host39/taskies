@@ -1,6 +1,7 @@
 import { useHelperLoading, useHelperReady } from "@web/assistant/hooks";
 import { Chat, type ChatState } from "@web/components/Assistant/Chat";
 import { PageTitle } from "@web/components/Layout/PageTitle";
+import { SearchTabs } from "@web/components/Search/SearchTabs";
 import { usePhone } from "@web/components/Shell/usePhone";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import path from "@web/routes/path";
@@ -12,10 +13,10 @@ export default function AssistantPage() {
   const loading = useHelperLoading();
   const phone = usePhone();
   const { state } = useLocation();
-  if (!ready && !loading) return <Navigate to={path.inbox} replace />;
+  if (!ready && !loading) return <Navigate to={path.today} replace />;
   if (ready && !phone) {
     const draft = (state as ChatState | null)?.draft;
-    return <Navigate to={path.inbox} state={{ draft, openAssistant: true }} replace />;
+    return <Navigate to={path.today} state={{ draft, openAssistant: true }} replace />;
   }
   return (
     <>
@@ -23,7 +24,12 @@ export default function AssistantPage() {
       {loading ? (
         <StatusNotice tone="loading" title="Checking for the AI Helper…" className="mt-4" />
       ) : (
-        <Chat />
+        <div className="flex h-full flex-col pt-3">
+          <SearchTabs />
+          <div className="min-h-0 flex-1">
+            <Chat />
+          </div>
+        </div>
       )}
     </>
   );

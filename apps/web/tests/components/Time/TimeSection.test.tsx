@@ -14,6 +14,7 @@ const ui: Ui = {
   openTask: () => undefined,
   quickAdd: () => undefined,
   editFilter: () => undefined,
+  openSearch: () => undefined,
   showHelp: () => undefined,
   notify: () => undefined,
   run: async (action) => {
@@ -49,7 +50,7 @@ test("shows tracked and estimated time with overage while details remain collaps
   expect(html).toContain("12m<!-- --> of 10m");
   expect(html).toContain('data-over="true"');
   expect(html).toContain('aria-expanded="false"');
-  expect(html).toContain('aria-label="Start Timer"');
+  expect(html).toContain("Start Timer");
   expect(html).not.toContain("Draft");
 });
 

@@ -5,10 +5,13 @@
 //! options and settings to the home account. The Inbox is always local. These functions say
 //! which, so the web app's outbox and sync engine never decide it themselves.
 
+mod revive;
+
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+pub use self::revive::{Revival, Revived, revive};
 use crate::attachment;
 use crate::commands::clean_title;
 use crate::error::DomainError;

@@ -227,7 +227,7 @@ Every release also carries `taskies-server-authelia-<version>-x86_64-linux-gnu.t
 
 For the web app only, when a single sign-on portal such as Authelia already guards it at the reverse proxy (rsauth ADR-021). The proxy asks the portal who is signed in and passes the answer in `Remote-User`; the client trades that once for a Taskies session at `POST /api/auth/forward/session` (no body) and then sends the session token like after any other sign-in. The desktop and phone apps and AI clients do not pass a portal: they keep another method, best [OpenID Connect](#openid-connect) at the same Authelia. An account made through forward auth and one made through OpenID Connect are two accounts.
 
-The API side is ready; the web app has no button for it yet, so for now it is of use to clients that call the route themselves.
+The web app shows "Sign in with Single Sign-On" when it is served from the same address as the API.
 
 Add `forward` to `AUTH_METHODS` (for example `oidc,forward`).
 
@@ -279,7 +279,7 @@ AUTH_FORWARD_PROVIDER=authelia
 AUTH_FORWARD_PROXIES=172.18.0.2   # Caddy's address on the API's network
 ```
 
-The first administrator signs in through the proxy and sends the setup token to `POST /api/auth/forward/setup` (`{ "setupToken": "..." }`). Groups are not read: roles stay in Taskies. Signing out of the portal does not end Taskies sessions; disable the account in Taskies too. On Lambda the API sees no connection address, so every exchange answers `401`.
+The first administrator gives the setup token in the web app and picks "Sign in with Single Sign-On" (`POST /api/auth/forward/setup` with `{ "setupToken": "..." }`). Groups are not read: roles stay in Taskies. Signing out of the portal does not end Taskies sessions; disable the account in Taskies too. On Lambda the API sees no connection address, so every exchange answers `401`.
 
 ### Email
 

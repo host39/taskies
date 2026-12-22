@@ -14,7 +14,7 @@ type CalendarItemProps = {
 };
 
 /** What a screen reader hears for an entry: its title, time, and state. */
-function describe(entry: CalendarEntry, task: Task): string {
+export function describeEntry(entry: CalendarEntry, task: Task): string {
   const parts = [task.title];
   if (entry.time) parts.push(`at ${shortTime(entry.time)}`);
   if (entry.projected) parts.push("repeats");
@@ -61,7 +61,7 @@ export function CalendarItem({ entry, task, className }: CalendarItemProps) {
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center gap-1 self-stretch text-left"
-        aria-label={describe(entry, task)}
+        aria-label={describeEntry(entry, task)}
         onClick={() => openTask(task.id)}
         {...(entry.projected ? {} : pointer)}
       >

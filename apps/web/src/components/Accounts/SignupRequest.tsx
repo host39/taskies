@@ -30,7 +30,7 @@ type SignupRequestProps = {
   /** The pending account's session token. */
   token: string;
   /** How the account signed in; an email sign-in has a verified address already. */
-  method: "password" | "oidc" | "email" | "passkey";
+  method: "password" | "oidc" | "email" | "passkey" | "forward";
   /** What the person does next (continue, go to settings), shown with the notice. */
   action: ReactNode;
   /** Starts on the notice (tests). */

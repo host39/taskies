@@ -28,8 +28,6 @@ import {
   LuTag,
 } from "react-icons/lu";
 
-const ICON = 24;
-
 /** The due date and time ("Today 09:00", "No date"); a tap opens the date picker. */
 export function DueRow({
   due,
@@ -41,18 +39,19 @@ export function DueRow({
   const { today } = useUi();
   const [open, setOpen] = useState(false);
   const late = due !== null && due.date < today;
+  const tone = late ? "text-overdue" : due?.date === today ? "text-today" : "text-fg";
   return (
     <>
       <RowButton
-        icon={<LuClock aria-hidden size={ICON} />}
-        fieldLabel="Due Date"
-        aria-label={`Due date: ${due ? dueLabel(due, today) : "No date"}`}
+        icon={<LuClock aria-hidden size={18} />}
+        fieldLabel="Due"
+        aria-label={`Due Date: ${due ? dueLabel(due, today) : "No Date"}`}
         onClick={() => setOpen(true)}
       >
         {due ? (
-          <span className={late ? "text-overdue" : "text-fg"}>{dueLabel(due, today)}</span>
+          <span className={tone}>{dueLabel(due, today)}</span>
         ) : (
-          <span className="text-muted">No date</span>
+          <span className="text-muted">No Date</span>
         )}
       </RowButton>
       <DateDialog
@@ -88,7 +87,7 @@ export function RepeatRow({
       onChange={onChange}
       trigger={(props, text) => (
         <RowButton
-          icon={<LuRepeat aria-hidden size={ICON} />}
+          icon={<LuRepeat aria-hidden size={18} />}
           fieldLabel="Repeat"
           aria-label={`Repeat: ${text}`}
           {...props}
@@ -100,7 +99,7 @@ export function RepeatRow({
   );
 }
 
-/** The project (and section) as a chip in the project's colour; a tap picks another. */
+/** The project (and section) with its colour; a tap picks another. */
 export function ProjectRow({
   projectId,
   sectionId,
@@ -118,20 +117,17 @@ export function ProjectRow({
   return (
     <>
       <RowButton
-        icon={<LuList aria-hidden size={ICON} />}
+        icon={<LuList aria-hidden size={18} />}
         fieldLabel="Project"
         aria-label={`Project: ${name}`}
         onClick={() => setOpen(true)}
       >
-        <span
-          className="sheet-chip w-fit border"
-          style={
-            project && {
-              backgroundColor: `color-mix(in srgb, ${colorHex(project.color)} 22%, transparent)`,
-              borderColor: `color-mix(in srgb, ${colorHex(project.color)} 55%, transparent)`,
-            }
-          }
-        >
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            aria-hidden
+            className="color-square"
+            style={{ background: colorHex(project?.color ?? "") }}
+          />
           <span className="truncate">{name}</span>
         </span>
       </RowButton>
@@ -149,7 +145,7 @@ export function ProjectRow({
   );
 }
 
-/** The labels as chips ("Add Tags" without any); a tap opens the label picker. */
+/** The labels as chips ("Add Labels" without any); a tap opens the label picker. */
 export function LabelsRow({
   selected,
   created = [],
@@ -169,25 +165,23 @@ export function LabelsRow({
       onChange={onChange}
       trigger={(props) => (
         <RowButton
-          icon={<LuTag aria-hidden size={ICON} />}
-          fieldLabel="Tags"
-          aria-label={names.length ? `Tags: ${names.join(", ")}` : "Add Tags"}
+          icon={<LuTag aria-hidden size={18} />}
+          fieldLabel="Labels"
+          aria-label={names.length ? `Labels: ${names.join(", ")}` : "Add Labels"}
           {...props}
         >
           {names.length === 0 ? (
-            <span className="text-muted">Add Tags</span>
+            <span className="text-muted">None</span>
           ) : (
             <span className="flex flex-wrap gap-2">
               {chosen.map((label) => (
                 <span key={label.id} className="sheet-chip bg-hover">
-                  <LuTag aria-hidden size={14} style={{ color: colorHex(label.color) }} />
-                  <span className="truncate">{label.name}</span>
+                  <span className="truncate">@{label.name}</span>
                 </span>
               ))}
               {created.map((name) => (
                 <span key={name} className="sheet-chip bg-hover text-accent-text">
-                  <LuTag aria-hidden size={14} />
-                  <span className="truncate">{name}</span>
+                  <span className="truncate">@{name}</span>
                   <span className="text-faint">(new)</span>
                 </span>
               ))}
@@ -218,9 +212,11 @@ export function PriorityRow({
   const current = toPriority(value);
   const id = useId();
   return (
-    <Row icon={<LuFlag aria-hidden size={ICON} />}>
-      <div className="flex items-center justify-between gap-2">
-        <span id={id}>Priority</span>
+    <Row icon={<LuFlag aria-hidden size={18} />}>
+      <div className="flex w-full items-center justify-between gap-2">
+        <span id={id} className="sheet-label">
+          Priority
+        </span>
         <div role="radiogroup" aria-labelledby={id} className="-my-2 flex">
           {RADIOS.map((radio) => (
             <label
@@ -245,7 +241,7 @@ export function PriorityRow({
 }
 
 /**
- * The reminders, one line each with when it rings ("When due", "Today 17:00"), or "No reminders".
+ * The reminders, one line each with when it rings ("When due", "Today 17:00"), or "None".
  * A tap opens the reminders dialog, where they are switched on and off.
  */
 export function RemindersRow({
@@ -266,17 +262,20 @@ export function RemindersRow({
   return (
     <>
       <RowButton
-        icon={<LuBell aria-hidden size={ICON} />}
+        icon={<LuBell aria-hidden size={18} />}
         fieldLabel="Reminders"
         onClick={() => setOpen(true)}
       >
         <span className="sr-only">Reminders: </span>
         {reminders.length === 0 ? (
-          <span className="text-muted">No reminders</span>
+          <span className="text-muted">None</span>
         ) : (
           <ul className="flex flex-col gap-1">
             {reminders.map((reminder) => (
-              <li key={reminderText(reminder)} className="flex flex-wrap justify-between gap-x-3">
+              <li
+                key={reminderText(reminder)}
+                className="flex flex-wrap justify-between gap-x-3 max-md:justify-end"
+              >
                 <span>{reminderText(reminder)}</span>
                 <span className="text-muted">{rings(reminder)}</span>
               </li>
@@ -320,7 +319,7 @@ export function RemindersRow({
   );
 }
 
-/** The start date (hide until), "No start date" without one; a tap opens the date picker. */
+/** The start date (hide until), "None" without one; a tap opens the date picker. */
 export function StartRow({
   start,
   hidden,
@@ -336,16 +335,12 @@ export function StartRow({
   return (
     <>
       <RowButton
-        icon={<LuCalendarClock aria-hidden size={ICON} />}
-        fieldLabel="Start Date"
-        aria-label={`Start date: ${start ? dueLabel(start, today) : "No start date"}`}
+        icon={<LuCalendarClock aria-hidden size={18} />}
+        fieldLabel="Start"
+        aria-label={`Start Date: ${start ? dueLabel(start, today) : "None"}`}
         onClick={() => setOpen(true)}
       >
-        {start ? (
-          <span>Starts {dueLabel(start, today)}</span>
-        ) : (
-          <span className="text-muted">No start date</span>
-        )}
+        {start ? <span>{dueLabel(start, today)}</span> : <span className="text-muted">None</span>}
         {hidden && (
           <span className="text-sm text-faint">
             Hidden from the Inbox, projects and labels until then.

@@ -1,20 +1,19 @@
 import type { Filter } from "@taskies/wasm";
-import { Board } from "@web/components/Board/Board";
-import { useBoardTasks } from "@web/components/Board/useBoardTasks";
 import { PageTitle } from "@web/components/Layout/PageTitle";
-import { AddTask } from "@web/components/QuickAdd/AddTask";
 import { useUi } from "@web/components/Shell/ui";
 import { TaskList } from "@web/components/TaskList/TaskList";
 import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
-import { FilterLists } from "@web/components/View/FilterLists";
+import { FilterBar } from "@web/components/View/FilterBar";
 import { setShowLater, useShowLater } from "@web/components/View/later";
+import { TaskViews } from "@web/components/View/TaskViews";
+import { LAYOUTS, useLayoutView } from "@web/components/View/useLayoutView";
+import { useScope } from "@web/components/View/useScope";
 import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
-import { isBoard } from "@web/views/board";
-import { isManual } from "@web/views/options";
-import { inProject } from "@web/views/select";
+import { ViewSwitch } from "@web/components/View/ViewSwitch";
+import { inProject, openCount } from "@web/views/select";
 import { hideLater } from "@web/views/start";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo } from "react";
@@ -28,16 +27,14 @@ export default function InboxPage() {
   const { today } = useUi();
   const settings = useViewOptions(VIEW);
   const { options } = settings;
-  // A sorted or grouped list shows its groups; drag works only in manual order.
-  const sorted = !isManual(options);
+  const [layout, setLayout] = useLayoutView(VIEW, settings);
+  const [scope, setScope] = useScope(settings);
   const later = useShowLater(VIEW);
   const inbox = workspace.inbox();
   const listed = useMemo(
     () => hideLater(inProject(tasks, inbox.id, options.showCompleted), today, later),
     [tasks, inbox.id, options.showCompleted, today, later]
   );
-  const board = isBoard(VIEW, options);
-  const cards = useBoardTasks(board ? ALL : null, options, listed);
   const empty = (
     <EmptyState title="Your Inbox is clear">
       Anything you add without a project lands here.
@@ -49,41 +46,44 @@ export default function InboxPage() {
       <PageTitle page="Inbox" />
       <ViewHeader
         title="Inbox"
+        aside={openCount(tasks, inbox.id)}
         actions={
-          <ViewOptionsMenu
-            settings={settings}
-            natural="Manual"
-            later={{ show: later, onChange: (show) => setShowLater(VIEW, show) }}
-            view={VIEW}
-          />
+          <>
+            <ViewSwitch views={LAYOUTS} value={layout} onChange={setLayout} />
+            <ViewOptionsMenu
+              settings={settings}
+              natural="Manual"
+              later={{ show: later, onChange: (show) => setShowLater(VIEW, show) }}
+              view={VIEW}
+            />
+          </>
         }
       />
-      {board ? (
-        <Board view={VIEW} settings={settings} tasks={cards} label="Inbox" projectId={inbox.id} />
-      ) : sorted ? (
-        <>
-          <FilterLists
-            filters={ALL}
-            options={options}
-            tasks={listed}
-            list={VIEW}
-            label="Inbox"
-            mixed={false}
-          />
-          <AddTask defaults={{ projectId: inbox.id }} />
-          {listed.length === 0 && empty}
-        </>
-      ) : (
-        <>
-          <TaskList
-            label="Inbox"
-            tasks={listed}
-            layout={options.flat ? "flat" : "tree"}
-            defaults={{ projectId: inbox.id }}
-          />
-          {listed.length === 0 && empty}
-        </>
-      )}
+      <FilterBar scope={scope} onChange={setScope} fields={["label", "priority"]} />
+      <TaskViews
+        view={VIEW}
+        layout={layout}
+        settings={settings}
+        scope={scope}
+        filters={ALL}
+        tasks={listed}
+        label="Inbox"
+        projectId={inbox.id}
+        defaults={{ projectId: inbox.id }}
+        empty={empty}
+      >
+        {(rows) => (
+          <>
+            <TaskList
+              label="Inbox"
+              tasks={rows}
+              layout={options.flat ? "flat" : "tree"}
+              defaults={{ projectId: inbox.id }}
+            />
+            {rows.length === 0 && empty}
+          </>
+        )}
+      </TaskViews>
     </DensityContext.Provider>
   );
 }

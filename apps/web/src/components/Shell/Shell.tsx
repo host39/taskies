@@ -3,23 +3,27 @@ import { hiddenProjects } from "@web/assistant/assistant";
 import { useHelperReady } from "@web/assistant/hooks";
 import { assistantView, type ViewDetails } from "@web/assistant/view";
 import { startBack } from "@web/back";
-import { Chat, type ChatState } from "@web/components/Assistant/Chat";
+import type { ChatState } from "@web/components/Assistant/Chat";
 import { askText } from "@web/components/Assistant/items";
 import { Banner } from "@web/components/Banner/Banner";
 import { DragProvider } from "@web/components/Drag/DragProvider";
 import { FilterEditor } from "@web/components/Filters/FilterEditor";
 import { QuickAddDialog } from "@web/components/QuickAdd/QuickAddDialog";
+import { SearchDialog } from "@web/components/Search/SearchDialog";
 import {
   type Defaults,
   type FilterDraft,
   message,
   type Notice,
+  OpenTaskContext,
+  type SearchStart,
   type Ui,
   UiContext,
 } from "@web/components/Shell/ui";
 import { usePhone } from "@web/components/Shell/usePhone";
 import { useShortcuts } from "@web/components/Shell/useShortcuts";
 import { useToday } from "@web/components/Shell/useToday";
+import { switchView } from "@web/components/Shell/viewKeys";
 import { ShortcutsDialog } from "@web/components/Shortcuts/ShortcutsDialog";
 import { Sidebar } from "@web/components/Sidebar/Sidebar";
 import { TaskDetail } from "@web/components/TaskDetail/TaskDetail";
@@ -27,15 +31,15 @@ import { TaskSheet } from "@web/components/TaskSheet/TaskSheet";
 import { Toasts } from "@web/components/Toast/Toasts";
 import { BottomBar } from "@web/components/TopBar/BottomBar";
 import { PullToSync } from "@web/components/TopBar/PullToSync";
-import { TopBar } from "@web/components/TopBar/TopBar";
 import { log } from "@web/logging";
 import { useReminders } from "@web/reminders/hooks";
 import path, { linkActions } from "@web/routes/path";
-import type { Action } from "@web/shortcuts";
+import { type Action, isMac, keyText, type ViewKey } from "@web/shortcuts";
 import type { Persistence } from "@web/store/persist";
 import { followTheme } from "@web/theme";
 import { useWorkspace } from "@web/workspace/hooks";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { LuPanelLeft } from "react-icons/lu";
 import { Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
 
 /** What the app learned while opening storage, shown as notices. */
@@ -60,7 +64,15 @@ function seen(): boolean {
   }
 }
 
-/** The app's frame: sidebar, top bar, the page, the task panel, dialogs, and toasts. */
+/** Moves the focus to the next (`1`) or previous task row of the page. */
+function stepTask(direction: 1 | -1): void {
+  const rows = [...document.querySelectorAll<HTMLElement>("#main [data-open-task]")];
+  const at = rows.findIndex((row) => row.parentElement?.contains(document.activeElement));
+  const next = at < 0 ? (direction > 0 ? 0 : rows.length - 1) : at + direction;
+  rows[next]?.focus();
+}
+
+/** The app's frame: sidebar, the page, the task panel, dialogs, and toasts. */
 export function Shell({ notices }: { notices: Notices }) {
   const workspace = useWorkspace();
   const navigate = useNavigate();
@@ -70,11 +82,10 @@ export function Shell({ notices }: { notices: Notices }) {
   const projectMatch = useMatch(path.project);
   const todayMatch = useMatch(path.today);
   const labelMatch = useMatch(path.label);
-  const calendarMatch = useMatch(path.calendar);
   const assistantMatch = useMatch(path.assistant);
   const settingsMatch = useMatch(`${path.settings}/*`);
   const [sidebar, setSidebar] = useState(wide);
-  const [assistant, setAssistant] = useState<ChatState | null>(null);
+  const [searching, setSearching] = useState<SearchStart | null>(null);
   const details = useRef<ViewDetails | undefined>(undefined);
   const [taskId, setTaskId] = useState<string | null>(null);
   const reminders = useReminders();
@@ -83,7 +94,6 @@ export function Shell({ notices }: { notices: Notices }) {
   const [adding, setAdding] = useState<Defaults | null>(null);
   const [help, setHelp] = useState(false);
   const [filterDraft, setFilterDraft] = useState<FilterDraft | null>(null);
-  const search = useRef<HTMLInputElement>(null);
   const main = useRef<HTMLElement>(null);
   const [error, setError] = useState<Notice | null>(null);
   const [memoryNotice, setMemoryNotice] = useState(notices.memory);
@@ -147,6 +157,17 @@ export function Shell({ notices }: { notices: Notices }) {
     navigate({ pathname: location.pathname, search: rest }, { replace: true });
   }, [location.search, location.pathname, quickAdd, navigate]);
 
+  const helper = useHelperReady();
+  // A phone searches on a page of its own, with Ask AI as its second tab.
+  const openSearch = useCallback(
+    (start: SearchStart = {}) => {
+      const ask = start.tab === "ask" && helper;
+      if (phone) navigate(ask ? path.assistant : path.search, { state: { draft: start.draft } });
+      else setSearching(ask ? start : {});
+    },
+    [phone, helper, navigate]
+  );
+
   const ui = useMemo<Ui>(
     () => ({
       today,
@@ -156,27 +177,36 @@ export function Shell({ notices }: { notices: Notices }) {
       notify: setError,
       editFilter: (draft?: FilterDraft) => setFilterDraft(draft ?? {}),
       showHelp: () => setHelp(true),
+      openSearch,
     }),
-    [today, quickAdd, run]
+    [today, quickAdd, run, openSearch]
   );
 
   useShortcuts((action: Action) => {
-    const handlers: Record<Action, () => void> = {
+    if (action.startsWith("view:")) {
+      switchView(action.slice("view:".length) as ViewKey);
+      return;
+    }
+    const handlers: Partial<Record<Action, () => void>> = {
       quickAdd: () => quickAdd(),
       help: () => setHelp(true),
-      search: () => search.current?.focus(),
+      search: () => openSearch(),
+      ask: () => openSearch({ tab: "ask" }),
       inbox: () => navigate(path.inbox),
       today: () => navigate(path.today),
       upcoming: () => navigate(path.upcoming),
-      calendar: () => navigate(path.calendar),
+      filters: () => navigate(path.filters),
+      settings: () => navigate(path.settings),
       sidebar: () => setSidebar((value) => !value),
+      nextTask: () => stepTask(1),
+      previousTask: () => stepTask(-1),
       undo: () =>
         run(async () => {
           await workspace.undo();
           workspace.dismissUndo();
         }),
     };
-    handlers[action]();
+    handlers[action]?.();
   });
 
   // The Android back button closes the top overlay, then the drawer, then goes back a screen.
@@ -188,7 +218,7 @@ export function Shell({ notices }: { notices: Notices }) {
         drawer: () => drawer.current,
         closeDrawer: () => setSidebar(false),
         back: () => navigate(-1),
-        home: () => navigate(path.inbox, { replace: true }),
+        home: () => navigate(path.today, { replace: true }),
       }),
     [navigate]
   );
@@ -205,35 +235,16 @@ export function Shell({ notices }: { notices: Notices }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [sidebar]);
 
-  const helper = useHelperReady();
-  const helperOpen = helper && assistant !== null && !phone && !assistantMatch;
-  const openHelper = useCallback((draft: ChatState) => {
-    if (globalThis.matchMedia?.("(max-width: 1099px)").matches) setSidebar(false);
-    setAssistant(draft);
-  }, []);
-
+  // A link to the helper's page opens the dialog on a wide screen.
   useEffect(() => {
     const state = location.state as ChatState | null;
-    if (!phone && state?.openAssistant) openHelper(state);
-  }, [location.state, openHelper, phone]);
+    if (!phone && state?.openAssistant) openSearch({ tab: "ask", draft: state.draft });
+  }, [location.state, openSearch, phone]);
 
   const ask = (task: Task) => {
     setTaskId(null);
-    const state = { draft: askText(task) };
-    if (phone) navigate(path.assistant, { state });
-    else openHelper(state);
+    openSearch({ tab: "ask", draft: askText(task) });
   };
-
-  useEffect(() => {
-    if (!helperOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !document.querySelector("dialog[open]")) {
-        setAssistant(null);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [helperOpen]);
 
   const dismissPersist = () => {
     setPersistNotice(false);
@@ -246,111 +257,112 @@ export function Shell({ notices }: { notices: Notices }) {
 
   return (
     <UiContext.Provider value={ui}>
-      <DragProvider>
-        <div className="flex h-dvh overflow-hidden bg-canvas text-fg">
-          <a href="#main" className="skip-link">
-            Skip to tasks
-          </a>
-          {sidebar && (
-            <button
-              type="button"
-              aria-label="Close sidebar"
-              tabIndex={-1}
-              className="fixed inset-0 z-30 bg-black/40 md:hidden"
-              onClick={() => setSidebar(false)}
-            />
-          )}
-          <aside
-            id="sidebar"
-            className={`drawer fixed inset-y-0 left-0 z-40 w-[min(22rem,92vw)] max-md:rounded-r-3xl max-md:shadow-2xl md:w-72 md:border-r md:border-line md:bg-sidebar transition-transform duration-200 md:static md:z-auto md:transition-[margin] ${
-              sidebar ? "translate-x-0" : "-translate-x-full md:translate-x-0 md:-ml-72"
-            }`}
-            inert={!sidebar}
-          >
-            <Sidebar />
-          </aside>
-          <div className="flex min-w-0 flex-1 flex-col pt-[var(--safe-top)] md:pt-0">
-            <TopBar
-              sidebarOpen={sidebar}
-              onToggleSidebar={() => setSidebar((value) => !value)}
-              onQuickAdd={() => quickAdd()}
-              search={search}
-              helperOpen={helperOpen}
-              onToggleHelper={
-                helper ? () => (helperOpen ? setAssistant(null) : openHelper({})) : undefined
-              }
-            />
-            {memoryNotice && (
-              <Banner onDismiss={() => setMemoryNotice(false)}>
-                This browser does not let Taskies store data, so your tasks will be lost when you
-                close or reload this page.
-              </Banner>
-            )}
-            {persistNotice && (
-              <Banner onDismiss={dismissPersist}>
-                Your tasks are stored in this browser. Clearing site data for Taskies deletes them.
-              </Banner>
-            )}
-            <PullToSync target={main} />
-            <main
-              ref={main}
-              id="main"
-              tabIndex={-1}
-              className="min-h-0 focus-visible:outline-none flex-1 overflow-y-auto pr-[var(--safe-right)] pb-[calc(4.5rem+var(--safe-bottom))] pl-[var(--safe-left)] md:p-0"
-            >
-              <div
-                className={`page mx-auto w-full px-5 md:px-10 ${calendarMatch ? "max-w-[1200px]" : "max-w-[800px]"} ${assistantMatch ? "h-full" : "pb-32"}`}
-              >
-                <Outlet context={details} />
-              </div>
-            </main>
-          </div>
-          {helperOpen && (
-            <aside
-              className="hidden min-h-0 w-[min(22rem,38vw)] shrink-0 flex-col border-l border-line bg-canvas px-4 md:flex xl:w-[25rem]"
-              aria-label="AI Helper"
-              id="assistant-sidebar"
-            >
-              <Chat
-                draft={assistant ?? undefined}
-                view={() =>
-                  assistantView(
-                    location.pathname,
-                    location.search,
-                    workspace.getState(),
-                    details.current,
-                    hiddenProjects()
-                  )
-                }
-                onClose={() => setAssistant(null)}
+      <OpenTaskContext.Provider value={taskId}>
+        <DragProvider>
+          <div className="flex h-dvh overflow-hidden bg-canvas text-fg">
+            <a href="#main" className="skip-link">
+              Skip to tasks
+            </a>
+            {sidebar && (
+              <button
+                type="button"
+                aria-label="Close sidebar"
+                tabIndex={-1}
+                className="fixed inset-0 z-30 bg-black/40 md:hidden"
+                onClick={() => setSidebar(false)}
               />
+            )}
+            <aside
+              id="sidebar"
+              className={`drawer fixed inset-y-0 left-0 z-40 w-[min(22rem,92vw)] max-md:rounded-r-3xl md:w-64 md:border-r md:border-line md:bg-sidebar transition-transform duration-200 md:static md:z-auto md:transition-[margin] ${
+                sidebar
+                  ? "translate-x-0 max-md:shadow-2xl"
+                  : "-translate-x-full md:translate-x-0 md:-ml-64"
+              }`}
+              inert={!sidebar}
+            >
+              <Sidebar onHide={() => setSidebar(false)} />
             </aside>
-          )}
-        </div>
-        <BottomBar
-          sidebarOpen={sidebar}
-          onToggleSidebar={() => setSidebar((value) => !value)}
-          onQuickAdd={settingsMatch || assistantMatch ? undefined : () => quickAdd()}
+            <div className="relative flex min-w-0 flex-1 flex-col pt-[var(--safe-top)] md:pt-0">
+              {!sidebar && (
+                <button
+                  type="button"
+                  className="icon-button absolute top-3 left-2 z-20 max-md:hidden"
+                  aria-label="Show Sidebar"
+                  aria-expanded={false}
+                  aria-controls="sidebar"
+                  title={`Show Sidebar (${keyText("Ctrl+\\", isMac())})`}
+                  onClick={() => setSidebar(true)}
+                >
+                  <LuPanelLeft aria-hidden size={18} />
+                </button>
+              )}
+              {memoryNotice && (
+                <Banner onDismiss={() => setMemoryNotice(false)}>
+                  This browser does not let Taskies store data, so your tasks will be lost when you
+                  close or reload this page.
+                </Banner>
+              )}
+              {persistNotice && (
+                <Banner onDismiss={dismissPersist}>
+                  Your tasks are stored in this browser. Clearing site data for Taskies deletes
+                  them.
+                </Banner>
+              )}
+              <PullToSync target={main} />
+              <main
+                ref={main}
+                id="main"
+                tabIndex={-1}
+                className="min-h-0 flex-1 overflow-y-auto pr-[var(--safe-right)] pl-[var(--safe-left)] focus-visible:outline-none md:p-0"
+              >
+                <div
+                  className={`page w-full px-4 md:px-8 ${sidebar ? "" : "md:pl-14"} ${assistantMatch ? "h-full" : "pb-28 md:pb-16"}`}
+                >
+                  <Outlet context={details} />
+                </div>
+              </main>
+              <BottomBar
+                sidebarOpen={sidebar}
+                onToggleSidebar={() => setSidebar((value) => !value)}
+                onQuickAdd={settingsMatch || assistantMatch ? undefined : () => quickAdd()}
+              />
+            </div>
+            {/* Phones edit a task on a sheet; wide screens in a panel beside the page. */}
+            {phone ? (
+              <TaskSheet
+                taskId={taskId}
+                onClose={() => setTaskId(null)}
+                onAsk={helper ? ask : undefined}
+              />
+            ) : (
+              <TaskDetail
+                taskId={taskId}
+                onClose={() => setTaskId(null)}
+                onAsk={helper ? ask : undefined}
+              />
+            )}
+          </div>
+        </DragProvider>
+        <QuickAddDialog defaults={adding} onClose={() => setAdding(null)} />
+        <ShortcutsDialog open={help} onClose={() => setHelp(false)} />
+        <FilterEditor draft={filterDraft} onClose={() => setFilterDraft(null)} />
+        <SearchDialog
+          start={searching}
+          onStart={setSearching}
+          onClose={() => setSearching(null)}
+          view={() =>
+            assistantView(
+              location.pathname,
+              location.search,
+              workspace.getState(),
+              details.current,
+              hiddenProjects()
+            )
+          }
         />
-      </DragProvider>
-      {/* Phones edit a task on a full screen sheet; wider screens in the panel. */}
-      {phone ? (
-        <TaskSheet
-          taskId={taskId}
-          onClose={() => setTaskId(null)}
-          onAsk={helper ? ask : undefined}
-        />
-      ) : (
-        <TaskDetail
-          taskId={taskId}
-          onClose={() => setTaskId(null)}
-          onAsk={helper ? ask : undefined}
-        />
-      )}
-      <QuickAddDialog defaults={adding} onClose={() => setAdding(null)} />
-      <ShortcutsDialog open={help} onClose={() => setHelp(false)} />
-      <FilterEditor draft={filterDraft} onClose={() => setFilterDraft(null)} />
-      <Toasts error={error} onDismissError={() => setError(null)} />
+        <Toasts error={error} onDismissError={() => setError(null)} />
+      </OpenTaskContext.Provider>
     </UiContext.Provider>
   );
 }

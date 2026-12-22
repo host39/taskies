@@ -11,6 +11,7 @@ import {
   shift,
   spentLabel,
   timerState,
+  wideClock,
 } from "@web/views/time";
 
 function entry(id: string, taskId: string, endedAt: number | null, pausedAt: number | null) {
@@ -99,4 +100,10 @@ describe("report periods", () => {
       "30 Nov to 6 Dec 2026"
     );
   });
+});
+
+test("the large clock always shows hours", () => {
+  expect(wideClock(0)).toBe("00:00:00");
+  expect(wideClock((24 * 60 + 18) * 1000)).toBe("00:24:18");
+  expect(wideClock(101 * 3_600_000)).toBe("101:00:00");
 });

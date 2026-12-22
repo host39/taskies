@@ -38,7 +38,7 @@ Each authenticated user on a configured server can use the provider. Provider re
 
 ## Entry Points
 
-The AI Helper opens beside the active view on desktop and on its own page on phones. On desktop, sending a message includes the current view and its applicable filters, such as the Calendar date range, project and priority. The task panel’s **Ask AI** fills the message box with the task name.
+The AI Helper opens as the **Ask AI** tab of the search dialog on wide screens (`Ctrl+J`) and on its own page on phones. On wide screens, sending a message includes the current view and its applicable filters, such as the date range shown in Upcoming, project and priority. The task panel’s **Ask AI** fills the message box with the task name.
 
 ## Not Yet
 

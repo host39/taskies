@@ -3,7 +3,6 @@ import { AddAccount } from "@web/components/Accounts/AddAccount";
 import { AddDavx } from "@web/components/Accounts/AddDavx";
 import { Calendars } from "@web/components/Accounts/Calendars";
 import { Encryption } from "@web/components/Accounts/Encryption";
-import { LinkedApps } from "@web/components/Accounts/LinkedApps";
 import { Password } from "@web/components/Accounts/Password";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { ServerBackups } from "@web/components/Accounts/ServerBackups";
@@ -16,9 +15,11 @@ import {
   PrefChoice,
   PrefGroup,
   PrefItem,
+  PrefRoute,
   Prefs,
 } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
+import { settingsPath } from "@web/routes/path";
 import { signOut, wipe } from "@web/sync/auth";
 import { SYNC_HELP } from "@web/sync/caldav";
 import { hasDavx } from "@web/sync/davx";
@@ -31,6 +32,7 @@ import { type FormEvent, useId, useState } from "react";
 import {
   LuFolderPlus,
   LuHardDrive,
+  LuLink,
   LuLogIn,
   LuLogOut,
   LuPencil,
@@ -352,7 +354,13 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
           {signedIn && <Password account={account} />}
           {signedIn && <TwoStep account={account} />}
           <Encryption account={account} />
-          <LinkedApps account={account} signedIn={signedIn} />
+          <PrefGroup title="Connected Apps">
+            <PrefRoute
+              to={settingsPath("apps")}
+              icon={<LuLink aria-hidden size={24} />}
+              title="Habits and Milestones"
+            />
+          </PrefGroup>
           {signedIn && <ServerBackups account={account} />}
         </>
       )}

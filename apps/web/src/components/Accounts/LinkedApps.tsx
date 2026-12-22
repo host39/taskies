@@ -29,8 +29,16 @@ export function LinkStatus({ status }: Pick<Link, "status">) {
   );
 }
 
-/** The account page and sidebar subscribe to the sync state. Reading a link never contacts its server. */
-export function LinkedApps({ account, signedIn }: { account: Account; signedIn: boolean }) {
+/** The links of one Taskies account. The page and sidebar subscribe to the sync state. Reading a link never contacts its server. */
+export function LinkedApps({
+  account,
+  title,
+  signedIn,
+}: {
+  account: Account;
+  title: string;
+  signedIn: boolean;
+}) {
   const sync = useSync();
   const { run } = useUi();
 
@@ -45,7 +53,7 @@ export function LinkedApps({ account, signedIn }: { account: Account; signedIn: 
       : null;
   const again = link?.status === "signedOut";
   return (
-    <PrefGroup title="Linked Apps">
+    <PrefGroup title={title}>
       {blocked ? (
         <PrefItem title="Habits" icon={<LuLock aria-hidden size={24} />} summary={blocked} />
       ) : (

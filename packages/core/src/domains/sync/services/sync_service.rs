@@ -45,6 +45,9 @@ pub struct Accepted {
     pub kind: Kind,
     pub id: String,
     pub seq: i64,
+    /// The change won over a deletion its device had not seen: what was deleted with the record
+    /// is the device's to restore (`docs/sync.md`, "Edits That Win Over a Deletion").
+    pub revived: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,6 +141,7 @@ impl SyncService {
         // record (a sealed "off" for a key id) decides nothing here; it is never deleted, so
         // devices that hold the key can always find it.
         let mut writes = Vec::new();
+        let mut revived = Vec::new();
         for (kind, mut change) in valid {
             let current = stored.get(&(kind, change.id.clone()));
             let refusal = if kind == Kind::Keyring {
@@ -180,6 +184,12 @@ impl SyncService {
             };
             match verdict {
                 Verdict::Accept => {
+                    revived.push(
+                        change.data.is_some()
+                            && current.is_some_and(|record| {
+                                record.data.is_none() && change.base != Some(record.seq)
+                            }),
+                    );
                     writes.push(Write {
                         kind,
                         id: change.id,
@@ -205,10 +215,12 @@ impl SyncService {
         let accepted: Vec<Accepted> = writes
             .into_iter()
             .zip(&seqs)
-            .map(|(write, seq)| Accepted {
+            .zip(revived)
+            .map(|((write, seq), revived)| Accepted {
                 kind: write.kind,
                 id: write.id,
                 seq: *seq,
+                revived,
             })
             .collect();
 
@@ -451,6 +463,43 @@ mod tests {
         let status = service.status(user()).await.expect("status");
         assert_eq!(status.seq, 2);
         assert_eq!(status.counts.get(&Kind::Labels), None);
+    }
+
+    #[tokio::test]
+    async fn an_edit_says_when_it_wins_over_an_unseen_deletion() {
+        let (service, _) = service();
+        let first = change("labels", "l1", Some(label("l1", "Home")), 20);
+        let created = service.sync(user(), 0, vec![first]).await.expect("pushed");
+        assert!(!created.accepted[0].revived);
+        let delete = Change {
+            base: Some(1),
+            ..change("labels", "l1", None, 30)
+        };
+        service
+            .sync(user(), 1, vec![delete])
+            .await
+            .expect("deleted");
+        let edit = |base| Change {
+            base: Some(base),
+            ..change("labels", "l1", Some(label("l1", "Work")), 40)
+        };
+        let synced = service
+            .sync(user(), 1, vec![edit(1)])
+            .await
+            .expect("synced");
+        assert!(synced.accepted[0].revived);
+
+        // Undoing one's own deletion is not news to the device.
+        let again = Change {
+            base: Some(3),
+            ..change("labels", "l1", None, 50)
+        };
+        service.sync(user(), 3, vec![again]).await.expect("deleted");
+        let undo = service
+            .sync(user(), 4, vec![edit(4)])
+            .await
+            .expect("undone");
+        assert!(!undo.accepted[0].revived);
     }
 
     #[tokio::test]

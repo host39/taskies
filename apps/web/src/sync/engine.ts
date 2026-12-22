@@ -10,6 +10,7 @@ import {
   createAccount,
   moveToAccount,
   type NewAccount,
+  revive,
 } from "@taskies/wasm";
 import { type Collection, loadCaldav } from "@taskies/wasm/caldav";
 import {
@@ -78,7 +79,7 @@ import {
 import { refused } from "@web/sync/vault";
 import { createKey, getKey, rpId } from "@web/sync/webauthn";
 import { sameWebdavDataset } from "@web/sync/webdav";
-import type { Workspace } from "@web/workspace/workspace";
+import { apply, type Workspace } from "@web/workspace/workspace";
 
 /** Wait after the last local write before a run. */
 export const DEBOUNCE = 2_000;
@@ -465,20 +466,29 @@ export class Sync {
         const entry = this.outbox.get(id);
         return entry !== undefined && entry.version !== versions.get(id);
       };
-      const remote = this.incoming(account.id, output.remote, changed);
-      const done = output.done.filter((id) => versions.has(id) && !changed(id));
+      const incoming = this.incoming(account.id, output.remote, changed);
+      const { change: remote, entries: again } =
+        account.kind === "taskies"
+          ? this.repaired(account.id, changes, incoming, output.revived ?? [])
+          : { change: incoming, entries: [] };
+      const pushed = output.done.filter((id) => versions.has(id) && !changed(id));
+      const done = pushed.filter((id) => !again.some((entry) => entry.id === id));
       const current = this.account(account.id);
       if (!current) return; // Removed during the run.
       const next: Account = { ...current, state: output.state, updatedAt: this.now() };
       const gone = deletedFiles(account.id, changes, output.remote);
       await this.workspace.applyRemote(remote, {
         accounts: { put: [next] },
-        outbox: { delete: done },
+        outbox: { put: again, delete: done },
         meta: { put: output.meta, delete: gone },
         ...(output.secret ? { secrets: { put: [{ id: account.id, secret: output.secret }] } } : {}),
       });
       if (output.secret) this.secrets.set(account.id, output.secret);
       for (const id of done) this.outbox.delete(id);
+      if (again.length) {
+        for (const entry of again) this.outbox.set(entry.id, entry);
+        this.again.add(account.id); // They go out right after this run.
+      }
       for (const row of output.meta) this.meta.set(row.id, row.seq);
       for (const id of gone) this.meta.delete(id);
       if (output.vault !== undefined) this.remember(account.id, output.vault);
@@ -664,6 +674,78 @@ export class Sync {
       }
     }
     return result;
+  }
+
+  /**
+   * What a run brought in, with what an edit that won over a deletion needs around it
+   * (`docs/sync.md`, "Edits That Win Over a Deletion"; the domain's `revive` decides), and the
+   * outbox entries that send it to the server again. `revived` are tasks this device edited; a
+   * task it deleted comes back in `remote`.
+   */
+  private repaired(
+    account: string,
+    changes: Outgoing[],
+    remote: Change,
+    revived: string[]
+  ): { change: Change; entries: OutboxEntry[] } {
+    const before = this.workspace.snapshot();
+    const after = apply(before, remote);
+    const own = changes.filter(({ entry, data }) => entry.was && data === null);
+    const ownTasks = new Map(
+      own.flatMap(({ entry }) => (entry.kind === "tasks" ? [[entry.record, entry.version]] : []))
+    );
+    const lost = <K extends Kind>(kind: K): Snapshot[K] => {
+      const removed = new Set(remote[kind]?.delete);
+      const kept = new Set((after[kind] as Row[]).map((row) => row.id));
+      return [
+        ...(before[kind] as Row[]).filter((row) => removed.has(row.id)),
+        ...own.flatMap(({ entry }) => {
+          if (entry.kind !== kind || !entry.was || kept.has(entry.record)) return [];
+          // Of a task's own records, only those deleted together with it.
+          const { taskId } = entry.was as { id: string; taskId?: string };
+          return !taskId || ownTasks.get(taskId) === entry.version ? [entry.was] : [];
+        }),
+      ] as Snapshot[K];
+    };
+    const gone = lost("tasks").map((task) => task.id);
+    const projects = lost("projects");
+    const sections = lost("sections");
+    const back = new Set((remote.tasks?.put ?? []).map((task) => task.id));
+    const returned = [...revived, ...[...ownTasks.keys()].filter((id) => back.has(id))];
+    if (!gone.length && !projects.length && !sections.length && !returned.length) {
+      return { change: remote, entries: [] };
+    }
+    const now = this.now();
+    const input = {
+      tasks: after.tasks,
+      projects: after.projects,
+      returned,
+      deletedTasks: gone,
+      lost: {
+        projects,
+        sections,
+        tasks: [],
+        timeEntries: lost("timeEntries"),
+        attachments: lost("attachments"),
+      },
+    };
+    const change: Change = { ...remote };
+    const entries: OutboxEntry[] = [];
+    const version = this.version++;
+    for (const [kind, rows] of Object.entries(revive(input, now)) as [Kind, Row[]][]) {
+      if (!rows.length) continue;
+      const ids = new Set(rows.map((row) => row.id));
+      const { put = [], delete: remove = [] } = (remote[kind] ?? {}) as Rows<Row>;
+      (change[kind] as Rows<Row>) = {
+        put: [...put.filter((row) => !ids.has(row.id)), ...rows],
+        delete: remove.filter((id) => !ids.has(id)),
+      };
+      for (const record of ids) {
+        const id = syncKey(account, kind, record);
+        entries.push({ id, account, kind, record, version, at: now });
+      }
+    }
+    return { change, entries };
   }
 
   // Accounts

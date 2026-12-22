@@ -11,8 +11,8 @@ type RepeatPickerProps = {
   due: Due | null;
   today: string;
   onChange: (recurrence: Recurrence | null) => void;
-  /** Draws another button that opens the menu (the phone sheet's row), given the rule in words. */
-  trigger?: (props: TriggerProps, text: string) => ReactNode;
+  /** Draws the button that opens the menu, given the rule in words. */
+  trigger: (props: TriggerProps, text: string) => ReactNode;
 };
 
 function same(a: Recurrence | null, b: Recurrence | null): boolean {
@@ -35,21 +35,7 @@ export function RepeatPicker({ value, due, today, onChange, trigger }: RepeatPic
         label="Repeat"
         align="start"
         className="min-w-64 py-1"
-        trigger={(props) =>
-          trigger ? (
-            trigger(props, text)
-          ) : (
-            <button
-              type="button"
-              className={`chip max-w-72 ${value ? "text-accent-text" : ""}`}
-              aria-label={`Repeat: ${text}`}
-              {...props}
-            >
-              <LuRepeat aria-hidden size={14} className={value ? undefined : "text-muted"} />
-              <span className="truncate">{text}</span>
-            </button>
-          )
-        }
+        trigger={(props) => trigger(props, text)}
       >
         {(close) => (
           // biome-ignore lint/a11y/noStaticElementInteractions: arrow keys move between the items

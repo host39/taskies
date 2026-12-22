@@ -8,8 +8,8 @@ import type { Sync } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import type { Workspace } from "@web/workspace/workspace";
-import { type ChangeEvent, useCallback, useEffect, useId, useRef, useState } from "react";
-import { LuDownload, LuFile, LuPaperclip, LuTrash2 } from "react-icons/lu";
+import { type ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
+import { LuDownload, LuFile, LuPaperclip, LuPlus, LuTrash2 } from "react-icons/lu";
 
 /**
  * The files attached to a task: a list with thumbnails for images, download and delete, and a
@@ -25,7 +25,6 @@ export function AttachmentSection({
   const { attachments, projects } = useWorkspaceState();
   const { accounts } = useSyncState();
   const input = useRef<HTMLInputElement>(null);
-  const headingId = useId();
   const files = attachments.filter((attachment) => attachment.taskId === task.id);
   const where = storage(task.projectId, projects, accounts);
 
@@ -36,32 +35,33 @@ export function AttachmentSection({
   };
 
   return (
-    <section aria-labelledby={headingId}>
-      <h3 id={headingId} className="mb-2 flex items-center gap-2 text-sm font-semibold text-fg">
-        Attachments
-        {files.length > 0 && <span className="font-normal text-faint">{files.length}</span>}
-      </h3>
+    <section aria-label="Attachments">
+      <div className="sheet-row">
+        <span className="sheet-icon">
+          <LuPaperclip aria-hidden size={18} />
+        </span>
+        <span className="sheet-label">Attachments</span>
+        <span className="sheet-field text-muted">
+          {files.length || (where === "device" ? "Stay on This Device" : "None")}
+        </span>
+        <button
+          type="button"
+          className="outline-button ml-3 h-7 px-2.5 text-xs"
+          aria-label="Add Attachment"
+          onClick={() => input.current?.click()}
+        >
+          <LuPlus aria-hidden size={13} />
+          Add
+        </button>
+        <input ref={input} type="file" multiple hidden onChange={picked} />
+      </div>
       {files.length > 0 && (
-        <ul aria-labelledby={headingId} className="mb-2">
+        <ul aria-label="Attached files">
           {files.map((attachment) => (
             <AttachmentItem key={attachment.id} attachment={attachment} />
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          className="secondary-button gap-1.5"
-          onClick={() => input.current?.click()}
-        >
-          <LuPaperclip aria-hidden size={14} />
-          Attach Files
-        </button>
-        <input ref={input} type="file" multiple hidden onChange={picked} />
-        {where === "device" && (
-          <span className="text-sm text-muted">Files stay on this device.</span>
-        )}
-      </div>
     </section>
   );
 }

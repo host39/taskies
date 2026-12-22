@@ -54,11 +54,11 @@ export function TimeSection({ task }: { task: Task }) {
   const paused = running?.pausedAt != null;
 
   return (
-    <section aria-label="Time Tracking" className="time-section rounded-xl border border-line">
-      <div className="flex items-center gap-2 pr-2">
+    <section aria-label="Time Tracking">
+      <div className="sheet-row">
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center text-left transition-colors hover:bg-hover"
+          className="flex min-w-0 flex-1 items-center self-stretch text-left"
           aria-expanded={expanded}
           aria-controls={detailsId}
           aria-label="Time Details"
@@ -69,23 +69,23 @@ export function TimeSection({ task }: { task: Task }) {
           }}
         >
           <span className="sheet-icon">
-            <LuTimer aria-hidden size={24} />
+            <LuTimer aria-hidden size={18} />
           </span>
-          <span id={`${detailsId}-summary`} className="sheet-field gap-0 py-1 pr-1 leading-5">
-            <span className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate text-sm font-medium text-fg">Time Tracking</span>
-              {running && (
-                <span className="shrink-0 tabular-nums text-accent-text">
-                  <span className="sr-only">{paused ? "Paused at " : "Running for "}</span>
-                  {clockLabel(entryDuration(running, now))}
-                </span>
-              )}
-            </span>
-            <span className={`truncate ${over ? "text-overdue" : "text-muted"}`}>
+          <span aria-hidden className="sheet-label">
+            Time Tracked
+          </span>
+          <span id={`${detailsId}-summary`} className="sheet-field">
+            <span className={over ? "text-overdue" : undefined}>
               {spentLabel(total.total)}
               {estimate !== undefined && ` of ${estimateLabel(estimate)}`}
               {over && <span className="sr-only">, over estimate</span>}
             </span>
+            {running && (
+              <span className="text-xs tabular-nums text-accent-text">
+                <span className="sr-only">{paused ? "Paused at " : "Running for "}</span>
+                {clockLabel(entryDuration(running, now))}
+              </span>
+            )}
             {limit > 0 && (
               <progress
                 className="time-progress"
@@ -98,15 +98,15 @@ export function TimeSection({ task }: { task: Task }) {
           </span>
           <LuChevronDown
             aria-hidden
-            size={16}
-            className={`mr-1 shrink-0 text-muted ${expanded ? "rotate-180" : ""}`}
+            size={14}
+            className={`mr-2 shrink-0 text-muted transition-transform ${expanded ? "rotate-180" : ""}`}
           />
         </button>
         <TimerButtons task={task} running={running} />
       </div>
       <div id={detailsId} hidden={!expanded}>
         {expanded && (
-          <div className="space-y-3 border-t border-line px-4 py-3">
+          <div className="space-y-3 border-b border-line py-3">
             {subtasks > 0 && (
               <p className="text-sm text-muted">Includes {spentLabel(subtasks)} on subtasks</p>
             )}
@@ -157,12 +157,11 @@ function TimerButtons({ task, running }: { task: Task; running: TimeEntry | unde
     return (
       <button
         type="button"
-        className="icon-button"
-        aria-label="Start Timer"
-        title="Start Timer"
+        className="outline-button h-7 px-2.5 text-xs max-md:hidden"
         onClick={() => run(() => workspace.startTimer(task.id))}
       >
-        <LuPlay aria-hidden size={18} />
+        <LuPlay aria-hidden size={12} />
+        Start Timer
       </button>
     );
   }

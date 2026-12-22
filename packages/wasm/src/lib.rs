@@ -16,7 +16,7 @@ use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort}
 use taskies_domain::habits::{self, HabitSchedule};
 use taskies_domain::quickadd::{self, Span};
 use taskies_domain::reminders::{self, Options as ReminderOptions, Snooze};
-use taskies_domain::sync::{self, Member, Members, NewAccount};
+use taskies_domain::sync::{self, Member, Members, NewAccount, Revival};
 use taskies_domain::time::{self, By, EntryPatch, NewEntry, Period};
 use taskies_domain::{
     Columns, DomainError, Due, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask,
@@ -1031,6 +1031,12 @@ pub fn move_to_account(
 ) -> Result<JsValue, JsError> {
     let projects: Vec<Project> = read(projects)?;
     write(&sync::move_project(&projects, id, account.as_deref(), millis(now)).map_err(reject)?)
+}
+
+#[wasm_bindgen]
+pub fn revive(input: JsValue, now: f64) -> Result<JsValue, JsError> {
+    let input: Revival = read(input)?;
+    write(&sync::revive(input, millis(now)))
 }
 
 // Attachments (issue #5).

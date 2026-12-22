@@ -1,16 +1,16 @@
 import path from "@web/routes/path";
 import type { Snapshot } from "@web/store/types";
-import type { CalendarFilter } from "@web/views/calendar";
+import type { Scope } from "@web/views/scope";
 import { type RefObject, useEffect } from "react";
 import { matchPath, useOutletContext } from "react-router-dom";
 
-type CalendarScope = {
-  page: "Calendar";
+type UpcomingScope = {
+  page: "Upcoming";
   mode: string;
   from: string;
   to: string;
   selected: string;
-  filter: CalendarFilter;
+  filter: Scope;
 };
 
 type TimeScope = {
@@ -21,14 +21,13 @@ type TimeScope = {
   groupBy: string;
 };
 
-export type ViewDetails = CalendarScope | TimeScope;
+export type ViewDetails = UpcomingScope | TimeScope;
 export type ViewDetailsRef = RefObject<ViewDetails | undefined>;
 
 const FIXED: Record<string, string> = {
   [path.inbox]: "Inbox",
   [path.today]: "Today",
   [path.upcoming]: "Upcoming",
-  [path.calendar]: "Calendar",
   [path.time]: "Time",
   [path.completed]: "Completed",
   [path.all]: "All Tasks",
@@ -55,7 +54,7 @@ export function assistantView(
   hidden: ReadonlySet<string>
 ): object | undefined {
   const page = FIXED[pathname];
-  if (page === "Calendar" && details?.page === page) {
+  if (page === "Upcoming" && details?.page === page) {
     const { filter, ...calendar } = details;
     const projectHidden = Boolean(filter.projectId && hidden.has(filter.projectId));
     return {

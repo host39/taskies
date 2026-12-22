@@ -50,7 +50,7 @@ function page(cursor: number, push: PushChange[]): SyncResponse {
           },
         }))
       : [];
-  const accepted = push.map(({ id, kind }) => ({ id, kind, seq: ++cursor }));
+  const accepted = push.map(({ id, kind }) => ({ id, kind, seq: ++cursor, revived: false }));
   return { cursor, accepted, pull, rejected: [], more: false };
 }
 
@@ -181,7 +181,7 @@ test("a deleted habit detaches without losing local edits or retrying unrelated 
     cursor: cursor + 2,
     more: false,
     pull: [{ id: "walk", kind: "habits", data: null, seq: cursor + 1, updatedAt: now() }],
-    accepted: [{ id: other.id, kind: other.kind, seq: cursor + 2 }],
+    accepted: [{ id: other.id, kind: other.kind, seq: cursor + 2, revived: false }],
     rejected: [{ id: walk.id, kind: walk.kind, reason: "invalid" }],
   });
   await sync.runAll(true);

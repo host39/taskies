@@ -10,9 +10,11 @@ import { isNative } from "@web/native";
 import {
   AuthError,
   type ExportKeys,
+  forwardSession,
   isStep,
   type Method,
   type MfaStep,
+  offersForward,
   offersPasskeys,
   type Provider,
   register,
@@ -49,9 +51,11 @@ type TaskiesSignInProps = {
 };
 
 /** How the account signed in. */
-type Sign = "password" | "email" | "passkey";
+type Sign = "password" | "email" | "passkey" | "forward";
 
 type Problem = { message: string; field?: string } | null;
+
+const NO_SETUP_TOKEN = { message: "Enter the setup token first.", field: "setupToken" };
 
 /**
  * A second step under way, how its session finishes the sign-in, and what to drop when it is
@@ -64,8 +68,8 @@ type OnStep = (step: MfaStep, done: (session: SignIn) => Promise<void>, drop?: (
 
 /**
  * Sign in to a Taskies server with the methods it offers (`GET /api/auth/setup`): a password,
- * its OpenID Connect provider ("Sign in with Authelia"), a code mailed to an address, or a
- * passkey (with a button, or from the username field's autofill). On a
+ * its OpenID Connect provider ("Sign in with Authelia"), the single sign-on portal in front of it,
+ * a code mailed to an address, or a passkey (with a button, or from the username field's autofill). On a
  * first run the setup token makes the first account the server's administrator; later, a
  * password account can be created when the server allows sign-up.
  */
@@ -140,6 +144,7 @@ function SignInForm({
     await run(() => onToken(session.token, keys));
   };
 
+  const forward = offersForward(setup, url, isNative() ? undefined : globalThis.location?.origin);
   const { methods, method, form, provider, firstRun, canCreate } = shape(setup, picked, again);
   // Passkeys sign in to existing accounts only, in browsers (the app web views lack WebAuthn).
   const passkeys = offersPasskeys(setup) && !firstRun && (keys ?? signInKeys());
@@ -213,7 +218,7 @@ function SignInForm({
       <h3 id={`${id}-title`} className="text-base font-semibold">
         {firstRun ? "Set Up This Server" : "Sign In"}
       </h3>
-      <Intro setup={setup} passkeys={passkeys} />
+      <Intro setup={setup} passkeys={passkeys} forward={forward} />
       {form !== "password" && setupField}
       {passkeys && (
         <PasskeySignIn
@@ -231,6 +236,15 @@ function SignInForm({
           onError={setError}
         />
       )}
+      {forward && (
+        <ForwardButton
+          url={url}
+          claim={claim}
+          onSession={(session) => finish(session, firstRun, "forward")}
+          onError={setError}
+        />
+      )}
+      {form === "password" && <Failure error={error} />}
       {form === "password" && (
         <PasswordSignIn
           url={url}
@@ -259,7 +273,7 @@ function SignInForm({
           onCancel={onCancel}
         />
       )}
-      <Cancel shown={form === "oidc" || form === null} onCancel={onCancel} />
+      <Cancel shown={form !== "password" && form !== "email"} onCancel={onCancel} />
       {form !== "password" && (
         <>
           <Failure error={error} />
@@ -314,6 +328,41 @@ function ProviderButton({
   );
 }
 
+/** Signs in as the person the portal in front of the server knows. */
+function ForwardButton({
+  url,
+  claim,
+  onSession,
+  onError,
+}: {
+  url: string;
+  claim: string | undefined;
+  onSession: (session: SignIn) => Promise<void>;
+  onError: (problem: Problem) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const exchange = async () => {
+    if (claim !== undefined && !claim.trim()) {
+      onError(NO_SETUP_TOKEN);
+      return;
+    }
+    setBusy(true);
+    onError(null);
+    try {
+      await onSession(await forwardSession(url, claim));
+    } catch (caught) {
+      onError({ message: describe(caught), field: (caught as AuthError).field });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button type="button" className="secondary-button w-full" disabled={busy} onClick={exchange}>
+      Sign in with Single Sign-On
+    </button>
+  );
+}
+
 /** Cancel, for the screens without a form of their own. */
 function Cancel({ shown, onCancel }: { shown: boolean; onCancel: () => void }) {
   if (!shown) return null;
@@ -357,8 +406,16 @@ function useSetup(url: string, initial: Setup | undefined) {
 }
 
 /** What the server needs: its first administrator, or a method this app supports. */
-function Intro({ setup, passkeys }: { setup: Setup | null; passkeys: boolean }) {
-  if (setup?.needsSetup) {
+function Intro({
+  setup,
+  passkeys,
+  forward,
+}: {
+  setup: Setup;
+  passkeys: boolean;
+  forward: boolean;
+}) {
+  if (setup.needsSetup) {
     return (
       <p className="text-xs text-muted">
         This server has no administrator yet. The first account to sign in with the setup token from
@@ -367,8 +424,10 @@ function Intro({ setup, passkeys }: { setup: Setup | null; passkeys: boolean }) 
     );
   }
   const supported =
-    passkeys || setup?.methods.some((item) => ["password", "oidc", "email"].includes(item));
-  if (setup && !supported) {
+    passkeys ||
+    forward ||
+    setup.methods.some((item) => ["password", "oidc", "email"].includes(item));
+  if (!supported) {
     return <p className="text-sm text-muted">This server offers no sign-in this app supports.</p>;
   }
   return null;
@@ -386,7 +445,7 @@ async function leave(
   setupToken: string | undefined
 ): Promise<Problem> {
   if (setupToken !== undefined && !setupToken.trim()) {
-    return { message: "Enter the setup token first.", field: "setupToken" };
+    return NO_SETUP_TOKEN;
   }
   const storage = flowStore();
   if (!storage) return { message: "This browser blocks the storage sign-in needs." };

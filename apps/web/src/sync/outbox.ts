@@ -94,7 +94,8 @@ export function outboxEntries(
     for (const account of [old[index], now[index]]) {
       if (!account || !accounts.has(account)) continue;
       const id = syncKey(account, kind, record);
-      entries.set(id, { id, account, kind, record, version, at });
+      const was = find(after, kind, record) ? undefined : find(before, kind, record);
+      entries.set(id, { id, account, kind, record, version, at, ...(was ? { was } : {}) });
     }
   });
   return [...entries.values()];

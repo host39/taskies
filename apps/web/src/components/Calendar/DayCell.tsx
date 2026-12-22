@@ -8,20 +8,20 @@ type DayCellProps = {
   date: string;
   /** The day in words, for drop announcements ("Mon 7 Dec"). */
   label: string;
-  /** Tells apart several targets for one day (the week view's hour rows). */
-  part?: string;
   /** Adds a task on this day when the empty part of the cell is clicked. */
   onAdd: () => void;
   outside?: boolean;
+  /** Marks today's column. */
+  today?: boolean;
   className?: string;
   children?: ReactNode;
 };
 
 /** A day in a calendar grid: tasks dropped on it move to its date. */
-export function DayCell({ date, label, part, onAdd, outside, className, children }: DayCellProps) {
+export function DayCell({ date, label, onAdd, outside, today, className, children }: DayCellProps) {
   const dragging = useDragging();
   const { setNodeRef, isOver } = useDroppable({
-    id: dragId("day", part ? `${date}/${part}` : date),
+    id: dragId("day", date),
     data: { type: "day", date, label },
   });
   return (
@@ -32,6 +32,7 @@ export function DayCell({ date, label, part, onAdd, outside, className, children
       className={`calendar-day group/day ${className ?? ""}`}
       data-over={isOver && dragging?.type === "task"}
       data-outside={outside === true}
+      data-today={today || undefined}
       onClick={(event) => {
         if (event.target === event.currentTarget) onAdd();
       }}

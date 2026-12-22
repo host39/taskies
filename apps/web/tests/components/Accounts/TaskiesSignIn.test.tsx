@@ -8,7 +8,7 @@ import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
 import { CallbackView } from "@web/routes/auth/callback";
 import { EmailLinkView } from "@web/routes/auth/email";
-import type { MfaStep, Setup } from "@web/sync/auth";
+import { type MfaStep, offersForward, type Setup } from "@web/sync/auth";
 import type { ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
@@ -18,6 +18,7 @@ const UI: Ui = {
   openTask: () => undefined,
   quickAdd: () => undefined,
   editFilter: () => undefined,
+  openSearch: () => undefined,
   showHelp: () => undefined,
   notify: () => undefined,
   run: async () => true,
@@ -55,6 +56,16 @@ function signIn(initial: Setup, keys = false): string {
 }
 
 describe("sign-in screen", () => {
+  test("offers the portal only on a page of the server's own address", () => {
+    const setup: Setup = { ...ALL, methods: ["forward"], oidc: undefined };
+    expect(offersForward(setup, SERVER, SERVER)).toBe(true);
+    expect(offersForward(setup, `${SERVER}/`, SERVER)).toBe(true);
+    expect(offersForward(setup, SERVER, "https://other.example.com")).toBe(false);
+    expect(offersForward(setup, SERVER, undefined)).toBe(false);
+    expect(offersForward(ALL, SERVER, SERVER)).toBe(false);
+    expect(signIn(setup)).toContain("This server offers no sign-in this app supports.");
+  });
+
   test("shows a connection status before rendering any sign-in controls", () => {
     const html = render(
       <TaskiesSignIn

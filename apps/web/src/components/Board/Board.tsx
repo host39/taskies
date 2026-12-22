@@ -197,7 +197,7 @@ export function Board({ view, settings, tasks, label, projectId, mixed = false }
   return (
     <section className="board" aria-label={label}>
       {current && (
-        <div className="mb-3 flex items-center gap-2 md:hidden">
+        <div className="flex items-center gap-2 pt-3 md:hidden">
           <button
             type="button"
             className="icon-button"
@@ -277,10 +277,10 @@ export function Board({ view, settings, tasks, label, projectId, mixed = false }
   );
 }
 
-/** "Add section" after the last column of a project board. */
+/** "Add Section" after the last column of a project board. */
 function AddColumn({ projectId }: { projectId: string }) {
   return (
-    <div className="board-column">
+    <div className="board-add">
       <AddSection projectId={projectId} />
     </div>
   );

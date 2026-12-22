@@ -43,6 +43,8 @@ export function useEdits(task: Task) {
   };
 }
 
+export type Edits = ReturnType<typeof useEdits>;
+
 /** A task's direct subtasks, open ones first, the done count, and a way to add one. */
 export function useSubtasks(task: Task) {
   const workspace = useWorkspace();

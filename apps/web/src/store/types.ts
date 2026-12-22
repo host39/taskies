@@ -96,6 +96,8 @@ export type OutboxEntry = {
   version: number;
   /** When it was written: a deletion has no record left to carry its time (conflicts). */
   at: number;
+  /** The record a deletion took away: it comes back when a later edit elsewhere wins. */
+  was?: { id: string };
 };
 
 /** What an account last saw of a record: the Taskies API `seq` (`base` of the next push). */

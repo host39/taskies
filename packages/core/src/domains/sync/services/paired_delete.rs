@@ -130,6 +130,7 @@ impl SyncService {
                 kind: Kind::Tasks,
                 id,
                 seq,
+                revived: false,
             }],
             ..Synced::default()
         })

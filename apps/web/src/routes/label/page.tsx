@@ -1,25 +1,25 @@
 import type { Filter } from "@taskies/wasm";
-import { Board } from "@web/components/Board/Board";
-import { useBoardTasks } from "@web/components/Board/useBoardTasks";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { useUi } from "@web/components/Shell/ui";
 import { TaskList } from "@web/components/TaskList/TaskList";
 import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
-import { FilterLists } from "@web/components/View/FilterLists";
+import { FilterBar } from "@web/components/View/FilterBar";
 import { setShowLater, useShowLater } from "@web/components/View/later";
+import { NotFound } from "@web/components/View/NotFound";
+import { TaskViews } from "@web/components/View/TaskViews";
+import { LAYOUTS, useLayoutView } from "@web/components/View/useLayoutView";
+import { useScope } from "@web/components/View/useScope";
 import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
-import path from "@web/routes/path";
-import { isBoard } from "@web/views/board";
+import { ViewSwitch } from "@web/components/View/ViewSwitch";
 import { colorHex } from "@web/views/colors";
 import { withLabel } from "@web/views/labels";
-import { isManual } from "@web/views/options";
 import { hideLater } from "@web/views/start";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 
 const ALL: Filter[] = [{ kind: "all" }];
 
@@ -35,29 +35,17 @@ function LabelView({ id }: { id: string }) {
   const view = `label:${id}`;
   const settings = useViewOptions(view);
   const { options } = settings;
-  // A sorted or grouped list shows its groups; drag works only in manual order.
-  const sorted = !isManual(options);
+  const [layout, setLayout] = useLayoutView(view, settings);
+  const [scope, setScope] = useScope(settings);
   const later = useShowLater(view);
   const label = labels.find((item) => item.id === id);
   const listed = useMemo(
     () => hideLater(withLabel(tasks, id, options.showCompleted), today, later),
     [tasks, id, options.showCompleted, today, later]
   );
-  const board = isBoard(view, options);
-  const cards = useBoardTasks(board ? ALL : null, options, listed);
 
   if (!label) {
-    return (
-      <>
-        <PageTitle page="Label Not Found" />
-        <EmptyState title="This label does not exist">It may have been deleted.</EmptyState>
-        <p className="text-center">
-          <Link to={path.inbox} className="text-sm font-semibold text-accent-text hover:underline">
-            Go to Inbox
-          </Link>
-        </p>
-      </>
-    );
+    return <NotFound what="Label" />;
   }
 
   const empty = (
@@ -73,36 +61,41 @@ function LabelView({ id }: { id: string }) {
         title={label.name}
         color={colorHex(label.color)}
         actions={
-          <ViewOptionsMenu
-            settings={settings}
-            later={{ show: later, onChange: (show) => setShowLater(view, show) }}
-            view={view}
-          />
+          <>
+            <ViewSwitch views={LAYOUTS} value={layout} onChange={setLayout} />
+            <ViewOptionsMenu
+              settings={settings}
+              later={{ show: later, onChange: (show) => setShowLater(view, show) }}
+              view={view}
+            />
+          </>
         }
       />
-      {board ? (
-        <Board view={view} settings={settings} tasks={cards} label={label.name} mixed />
-      ) : sorted ? (
-        <FilterLists
-          filters={ALL}
-          options={options}
-          tasks={listed}
-          list={view}
-          label={label.name}
-          empty={empty}
-        />
-      ) : (
-        <>
-          <TaskList
-            label={label.name}
-            tasks={listed}
-            mixed
-            layout={options.flat ? "flat" : "nested"}
-            defaults={{ labels: [label.id] }}
-          />
-          {listed.length === 0 && empty}
-        </>
-      )}
+      <FilterBar scope={scope} onChange={setScope} fields={["project", "priority"]} />
+      <TaskViews
+        view={view}
+        layout={layout}
+        settings={settings}
+        scope={scope}
+        filters={ALL}
+        tasks={listed}
+        label={label.name}
+        defaults={{ labels: [label.id] }}
+        empty={empty}
+      >
+        {(rows) => (
+          <>
+            <TaskList
+              label={label.name}
+              tasks={rows}
+              mixed
+              layout={options.flat ? "flat" : "nested"}
+              defaults={{ labels: [label.id] }}
+            />
+            {rows.length === 0 && empty}
+          </>
+        )}
+      </TaskViews>
     </DensityContext.Provider>
   );
 }

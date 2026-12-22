@@ -8,7 +8,7 @@ import { LuPause, LuPlay, LuSquare } from "react-icons/lu";
 import { Link } from "react-router-dom";
 
 /**
- * The running timer in the top bar, always in view: the task, its elapsed time (worked out from
+ * The running timer in the sidebar or above the phone tabs, always in view: the task, its elapsed time (worked out from
  * the stored start once a second), pause or resume, and stop. With parallel timers it shows the
  * newest and links to the others on the time page.
  */
@@ -33,7 +33,7 @@ export function TimerPill() {
       />
       <button
         type="button"
-        className="max-w-32 truncate rounded-sm text-left hover:underline sm:max-w-48"
+        className="min-w-0 flex-1 truncate rounded-sm text-left hover:underline"
         disabled={!task}
         onClick={() => task && openTask(task.id)}
         title={title}

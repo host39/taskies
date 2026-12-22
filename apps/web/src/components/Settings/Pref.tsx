@@ -12,7 +12,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { LuExternalLink } from "react-icons/lu";
+import { LuChevronRight, LuExternalLink } from "react-icons/lu";
+import { Link } from "react-router-dom";
 
 type Content = {
   /** The 24px icon in the left column. */
@@ -98,6 +99,25 @@ export function PrefItem({ tone, className, ...content }: Content & { className?
     <div className={classes("pref-row", className)} data-tone={tone}>
       <Body {...content} />
     </div>
+  );
+}
+
+/** A row with a control at its right: a switch of choices, swatches. */
+export function PrefField({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="pref-row flex-wrap">
+      <span className="pref-text">{title}</span>
+      {children}
+    </div>
+  );
+}
+
+/** A row that opens another page of the app. */
+export function PrefRoute({ to, ...content }: Content & { to: string }) {
+  return (
+    <Link to={to} className="pref-row">
+      <Body {...content} end={<LuChevronRight aria-hidden size={18} className="text-faint" />} />
+    </Link>
   );
 }
 

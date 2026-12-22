@@ -62,7 +62,7 @@ export function AddSection({ projectId, before, after, subtle = false }: AddSect
           }}
         />
         <button type="submit" className="primary-button" disabled={!name.trim()}>
-          Add section
+          Add Section
         </button>
         <button
           type="button"
@@ -84,7 +84,7 @@ export function AddSection({ projectId, before, after, subtle = false }: AddSect
       className={`section-divider ${subtle ? "opacity-0 hover:opacity-100 focus-visible:opacity-100" : ""}`}
       onClick={() => setOpen(true)}
     >
-      Add section
+      Add Section
     </button>
   );
 }

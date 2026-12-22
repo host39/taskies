@@ -1,15 +1,16 @@
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import type { Due, Task } from "@taskies/wasm";
+import { describeRecurrence, type Task } from "@taskies/wasm";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
-import { useUi } from "@web/components/Shell/ui";
+import { OpenTaskContext, useUi } from "@web/components/Shell/ui";
 import { completeAllItems, useCompletion } from "@web/components/TaskRow/completion";
 import { useCompact } from "@web/components/TaskRow/density";
+import { SourceTag, useSource, useWaiting } from "@web/components/TaskRow/source";
 import { type Swipe, swipeAction, useSwipe } from "@web/components/TaskRow/swipe";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
-import { DateDialog } from "@web/components/TaskSheet/DateDialog";
+import { useTaskKeys } from "@web/components/TaskRow/useTaskKeys";
 import { SpentMark, useSpentShown } from "@web/components/Time/SpentMark";
 import { timerItems } from "@web/components/Time/timerItems";
 import { reducedMotion } from "@web/motion";
@@ -22,30 +23,31 @@ import { dueTone, type Tone } from "@web/views/select";
 import { startsLater } from "@web/views/start";
 import { progress } from "@web/views/tree";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
-import type { Workspace } from "@web/workspace/workspace";
 import {
   type CSSProperties,
   type KeyboardEvent,
   type Ref,
+  useContext,
   useEffect,
   useRef,
   useState,
 } from "react";
 import {
+  LuBell,
   LuCalendar,
   LuCalendarCheck2,
   LuCheck,
   LuChevronDown,
+  LuCloudUpload,
   LuCornerDownRight,
+  LuCornerLeftUp,
   LuGripVertical,
   LuHourglass,
   LuInbox,
   LuIndentDecrease,
   LuIndentIncrease,
-  LuListTree,
   LuPaperclip,
   LuRepeat,
-  LuTag,
   LuTrash2,
 } from "react-icons/lu";
 
@@ -138,16 +140,9 @@ function titleTone(done: boolean, later: boolean, repeats: boolean): string {
   return later ? "text-muted" : "text-fg";
 }
 
-/** A new due date: keeping the time moves the start date along, as a calendar drop does. */
-function moveDue(workspace: Workspace, task: Task, due: Due | null): Promise<unknown> {
-  if (due && due.time === (task.due?.time ?? null))
-    return workspace.rescheduleTask(task.id, due.date);
-  return workspace.updateTask(task.id, { due });
-}
-
-/** A subtask's indentation, in place of the row's negative left margin. */
+/** A subtask's indentation, inside its bordered row. */
 function indentation(depth: number): CSSProperties {
-  return depth ? { marginLeft: `calc(${depth * INDENT}px - 0.5rem)` } : {};
+  return depth ? { paddingLeft: `calc(${depth * INDENT}px + 0.625rem)` } : {};
 }
 
 /** The row's position while swiped; it slides back unless reduced motion is on. */
@@ -162,7 +157,7 @@ function slide(indent: CSSProperties, offset: number, moving: boolean): CSSPrope
 
 /** Row padding by density: roomier on touch screens, tighter in compact lists. */
 function rowPadding(compact: boolean): string {
-  return compact ? "py-1 pointer-coarse:py-2" : "py-2 pointer-coarse:py-3";
+  return compact ? "py-1.5 pointer-coarse:py-2" : "py-2 pointer-coarse:py-3";
 }
 
 function Row({
@@ -186,9 +181,10 @@ function Row({
   const canIndent = sortable && indent(tasks, task.id) !== null;
   const canOutdent = sortable && task.parentId !== null;
   const completion = useCompletion(task);
-  const [scheduling, setScheduling] = useState(false);
+  const selected = useContext(OpenTaskContext) === task.id;
+  const keys = useTaskKeys(task, () => toggle());
   const swipe = useSwipe(
-    (action) => (action === "complete" ? toggle() : setScheduling(true)),
+    (action) => (action === "complete" ? toggle() : keys.pick("date")),
     !drag?.dragging
   );
 
@@ -209,11 +205,6 @@ function Row({
     }, TICK_MS);
   };
 
-  const schedule = (due: Due | null) => {
-    setScheduling(false);
-    run(() => moveDue(workspace, task, due));
-  };
-
   const nest = (inward: boolean) => {
     const target = inward ? indent(tasks, task.id) : outdent(tasks, task.id);
     if (target) run(() => workspace.moveTask(task.id, target));
@@ -221,6 +212,7 @@ function Row({
 
   const onKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
     drag?.listeners?.onKeyDown?.(event);
+    keys.onKeyDown(event);
     if (!sortable || event.defaultPrevented || event.altKey) return;
     if (!(event.ctrlKey || event.metaKey)) return;
     if (event.key === "]" || event.key === "[") {
@@ -254,7 +246,7 @@ function Row({
     })
   );
   items.push(
-    { label: "Schedule", icon: LuCalendar, onSelect: () => setScheduling(true) },
+    { label: "Schedule", icon: LuCalendar, onSelect: () => keys.pick("date") },
     ...timerItems(workspace, run, task.id),
     {
       label: "Delete",
@@ -278,6 +270,7 @@ function Row({
       )}
       <div
         className={`task-row relative flex touch-pan-y touch-pinch-zoom items-start gap-3 ${rowPadding(compact)} ${swipe.offset ? "bg-canvas" : ""}`}
+        data-selected={selected || undefined}
         style={slide(indentStyle, swipe.offset, swipe.moving)}
         {...swipe.handlers}
       >
@@ -291,7 +284,7 @@ function Row({
           <button
             ref={drag.handle}
             type="button"
-            className="drag-handle absolute top-2.5 -left-[36px]"
+            className="drag-handle absolute top-2.5 -left-[30px]"
             {...drag.attributes}
             aria-label={`Move ${task.title}`}
           >
@@ -301,7 +294,7 @@ function Row({
         {subtasks > 0 && (
           <button
             type="button"
-            className="absolute top-2 -left-[14px] inline-flex size-5 items-center justify-center rounded text-muted hover:bg-hover hover:text-fg"
+            className="absolute top-2 -left-[13px] inline-flex size-5 items-center justify-center rounded text-muted hover:bg-hover hover:text-fg"
             aria-expanded={!collapsed}
             aria-label={`${collapsed ? "Show" : "Hide"} subtasks of ${task.title}`}
             onClick={() => toggleCollapsed(`task:${task.id}`)}
@@ -320,41 +313,31 @@ function Row({
           blocked={completion.blocked}
           hasSubtasks={completion.hasSubtasks}
           onToggle={toggle}
-          className="mt-[3px] pointer-coarse:mt-px"
+          className="mt-px"
         />
         <button
           type="button"
-          className="min-w-0 flex-1 rounded-sm text-left"
+          data-open-task
+          className="task-open"
           onClick={() => openTask(task.id)}
         >
-          <span className="flex flex-wrap items-start gap-x-2">
+          <span className="flex items-start gap-x-3">
             <span
-              className={`min-w-0 flex-1 basis-40 text-sm leading-6 break-words pointer-coarse:text-base ${titleTone(done, later, !!task.recurrence)}`}
+              className={`min-w-0 flex-1 text-sm leading-5 break-words pointer-coarse:text-base ${titleTone(done, later, !!task.recurrence)}`}
             >
               {task.title}
             </span>
-            <DueMark task={task} />
+            {project && <ProjectMark project={project} />}
           </span>
-          {task.notes && !compact && (
-            <span className="block truncate text-xs leading-5 text-muted">{task.notes}</span>
-          )}
-          <TaskMeta task={task} project={project} parent={parent} due={false} />
+          <TaskMeta task={task} parent={parent} />
         </button>
         <Menu
           label={`Options for ${task.title}`}
           items={items}
-          className="-my-0.5 pointer-coarse:text-faint pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 pointer-fine:focus-visible:opacity-100 pointer-fine:aria-expanded:opacity-100"
+          className="-my-0.5 pointer-coarse:text-faint pointer-fine:absolute pointer-fine:top-1.5 pointer-fine:right-1 pointer-fine:bg-canvas pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 pointer-fine:focus-visible:opacity-100 pointer-fine:aria-expanded:opacity-100"
         />
       </div>
-      {scheduling && (
-        <DateDialog
-          open
-          label="Due date"
-          value={task.due}
-          onSave={schedule}
-          onClose={() => setScheduling(false)}
-        />
-      )}
+      {keys.dialogs}
     </li>
   );
 }
@@ -386,7 +369,7 @@ function SwipeBack({
   return (
     <div
       aria-hidden
-      className={`absolute inset-y-0 -left-2 -right-2 flex items-center gap-2 rounded-lg px-4 text-sm font-semibold ${className}`}
+      className={`absolute inset-0 flex items-center gap-2 px-4 text-sm font-semibold ${className}`}
       style={style}
     >
       <span
@@ -405,103 +388,111 @@ function DueMark({ task }: { task: Task }) {
   if (!task.due) return null;
   const done = task.completedAt !== null;
   return (
-    <span
-      className={`inline-flex shrink-0 items-center gap-1 text-xs leading-6 ${done ? "text-muted" : TONE_CLASS[dueTone(task, today)]}`}
-    >
+    <span className={`meta-mark ${done ? "" : TONE_CLASS[dueTone(task, today)]}`}>
+      <LuCalendar aria-hidden size={12} />
       {dueLabel(task.due, today)}
     </span>
   );
 }
 
 /**
- * The line under a title: the project and labels as chips, then subtask progress, the start date,
- * time spent, attachments, and the parent. Task rows show the due date on the title line
- * (`due={false}`); board cards show it here.
+ * The line under a title: the due date, repeat, subtask progress, the next reminder, time spent,
+ * attachments, the start date, labels, the parent, and what other apps or the sync say about the
+ * task.
  */
-export function TaskMeta({
-  task,
-  project,
-  parent,
-  due = true,
-}: Pick<TaskRowProps, "task" | "project" | "parent"> & { due?: boolean }) {
+export function TaskMeta({ task, parent }: Pick<TaskRowProps, "task" | "parent">) {
   const { tasks, labels, attachments } = useWorkspaceState();
   const { today } = useUi();
+  const source = useSource(task);
+  const waiting = useWaiting(task);
   const files = attachments.filter((attachment) => attachment.taskId === task.id).length;
   const steps = progress(tasks, task.id);
   const chips = pickLabels(labels, task.labels);
   const later = startsLater(task, today);
   const timed = useSpentShown(task);
+  const open = task.completedAt === null;
+  const bell = open ? (task.reminders ?? []).length : 0;
   const parts = [
+    task.due,
     steps.total > 0,
-    due && task.due,
     chips.length > 0,
-    project,
     parent,
     later,
     timed,
     files > 0,
+    bell > 0,
+    source,
+    waiting,
   ];
-  if (!parts.some(Boolean)) {
-    return null;
-  }
+  if (!parts.some(Boolean)) return null;
   return (
-    <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5">
-      {due && <DueMark task={task} />}
-      {project && <ProjectChip project={project} />}
-      {chips.map((label) => (
-        <span key={label.id} className="task-chip bg-hover text-muted">
-          <LuTag aria-hidden size={11} style={{ color: colorHex(label.color) }} />
-          {label.name}
+    <span className="task-meta">
+      <DueMark task={task} />
+      {open && task.recurrence && (
+        <span className="meta-mark">
+          <LuRepeat aria-hidden size={12} className="shrink-0" />
+          <span className="truncate">{describeRecurrence(task.recurrence, task.due)}</span>
         </span>
-      ))}
+      )}
       {steps.total > 0 && (
-        <span className="inline-flex items-center gap-1 text-muted">
-          <LuListTree aria-hidden size={12} />
+        <span className="meta-mark">
+          <LuCornerDownRight aria-hidden size={12} />
           <span className="sr-only">Subtasks done: </span>
           {`${steps.done}/${steps.total}`}
         </span>
       )}
+      {bell > 0 && (
+        <span className="meta-mark">
+          <LuBell aria-hidden size={12} />
+          <span className="sr-only">Reminders: </span>
+          {bell}
+        </span>
+      )}
+      <FilesMark count={files} />
+      {timed && <SpentMark task={task} />}
       {later && task.start && (
-        <span className="inline-flex items-center gap-1 text-muted">
+        <span className="meta-mark">
           <LuHourglass aria-hidden size={12} />
           Starts {shortDate(task.start.date, today)}
         </span>
       )}
-      {timed && <SpentMark task={task} />}
-      <FilesMark count={files} />
+      {chips.map((label) => (
+        <span key={label.id} className="max-w-40 truncate">
+          @{label.name}
+        </span>
+      ))}
       {parent && (
-        <span className="inline-flex min-w-0 items-center gap-1 text-muted">
-          <LuCornerDownRight aria-hidden size={12} className="shrink-0" />
+        <span className="meta-mark min-w-0">
+          <LuCornerLeftUp aria-hidden size={12} className="shrink-0" />
           <span className="sr-only">Subtask of </span>
           <span className="max-w-40 truncate">{parent}</span>
+        </span>
+      )}
+      {source && <SourceTag app={source} />}
+      {waiting && (
+        <span className="meta-mark text-warning">
+          <LuCloudUpload aria-hidden size={12} />
+          Not Yet Synced
         </span>
       )}
     </span>
   );
 }
 
-/** The project as a chip: tinted with its colour, or neutral with an inbox icon for the Inbox. */
-function ProjectChip({ project }: { project: NonNullable<TaskRowProps["project"]> }) {
-  if (project.inbox) {
-    return (
-      <span className="task-chip bg-hover text-muted">
-        <LuInbox aria-hidden size={11} />
-        {project.name}
-      </span>
-    );
-  }
-  const color = colorHex(project.color);
+/** The project at the right of a row: its name and a square in its colour. */
+function ProjectMark({ project }: { project: NonNullable<TaskRowProps["project"]> }) {
   return (
-    <span
-      className="task-chip text-fg"
-      style={{ backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)` }}
-    >
-      <span
-        aria-hidden
-        className="size-1.5 shrink-0 rounded-full"
-        style={{ backgroundColor: color }}
-      />
-      {project.name}
+    <span className="flex max-w-36 shrink-0 items-center gap-1.5 text-xs leading-5 text-muted">
+      <span className="truncate">{project.name}</span>
+      {project.inbox ? (
+        <LuInbox aria-hidden size={11} className="shrink-0" />
+      ) : (
+        <span
+          aria-hidden
+          className="color-square"
+          style={{ background: colorHex(project.color) }}
+        />
+      )}
     </span>
   );
 }
@@ -510,7 +501,7 @@ function ProjectChip({ project }: { project: NonNullable<TaskRowProps["project"]
 function FilesMark({ count }: { count: number }) {
   if (!count) return null;
   return (
-    <span className="inline-flex items-center gap-1 text-muted">
+    <span className="meta-mark">
       <LuPaperclip aria-hidden size={12} />
       <span className="sr-only">Attachments: </span>
       {count}

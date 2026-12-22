@@ -86,15 +86,17 @@ function render(path: string, withSync = true, engine = sync, space = workspace)
 describe("accounts", () => {
   test("settings list accounts by name and status; each opens its own page", () => {
     const html = render("/settings/accounts");
-    expect(html).toContain(">Accounts and Sync</h1>");
+    expect(html).toContain("Taskies | Accounts and Sync");
     expect(html).toContain("Work server");
     expect(html).toContain("Offline · Taskies");
     expect(html).not.toContain("Sign Out");
     const page = detail();
     expect(page).toContain("The server cannot be reached.");
     expect(page).toContain("Sign Out");
-    expect(page).toContain("Connect Habits");
-    expect(page).not.toContain("Habits Password");
+    expect(page).toContain('href="/settings/apps"');
+    const apps = render("/settings/apps");
+    expect(apps).toContain("Connect Habits");
+    expect(apps).not.toContain("Habits Password");
     expect(page).not.toContain("Add Account");
     expect(page).toMatch(/aria-label="Back"[^>]*href="\/settings\/accounts"/);
     // With an account, the kinds wait behind Add Account.
@@ -115,12 +117,11 @@ describe("accounts", () => {
     expect(form).toContain("Learn More About EteSync");
     expect(form).not.toContain("Add Account");
     expect(form).toMatch(/aria-label="Back"[^>]*href="\/settings\/accounts"/);
-    expect(render("/settings/accounts")).toMatch(/aria-label="Back"[^>]*href="\/settings"/);
   });
 
   test("the sidebar groups projects by account with a status dot", () => {
     const html = render("/inbox");
-    expect(html).not.toContain(">Local</button>");
+    expect(html).toContain(">Local</button>");
     expect(html).toMatch(/aria-expanded="true" aria-controls="sidebar-source-account-/);
     const local = html.indexOf("Garden");
     const heading = html.indexOf("Work server");
@@ -128,7 +129,7 @@ describe("accounts", () => {
     expect(local).toBeLessThan(heading);
     expect(heading).toBeLessThan(synced);
     expect(html).toContain('data-status="offline"');
-    expect(html).toContain("Offline. Sync now");
+    expect(html).toContain(">Offline</span>");
   });
 
   test("Habits shows its own status and only the paired account’s projects", async () => {
@@ -163,7 +164,8 @@ describe("accounts", () => {
         milestonesProjectView: () => undefined,
       },
     });
-    const page = detail(engine, space);
+    const linked = () => render("/settings/apps", true, engine, space);
+    const page = linked();
     const choices = page.match(/<select[^>]*name="project"[^>]*>(.*?)<\/select>/)?.[1];
     expect(choices).toContain("Reports");
     expect(choices).toContain("Monthly");
@@ -177,26 +179,26 @@ describe("accounts", () => {
     expect(page).toContain("Forget on This Device");
     const sidebar = render("/inbox", true, engine, space);
     expect(sidebar).toContain("Habits is unavailable.");
-    expect(render(`/settings/accounts?account=${home.id}`, true, engine, space)).toContain(
-      "Connect Habits"
-    );
+    expect(page).toContain("Connect Habits");
 
     link.status = "paused";
-    const paused = detail(engine, space);
+    const paused = linked();
     expect(paused).toContain("Resume Sync");
     expect(paused).not.toContain("Link Habit");
     link.status = "signedOut";
-    const again = detail(engine, space);
+    const again = linked();
     expect(again).toContain("Sign In to Habits");
     expect(again).not.toContain("Sync Habits Now");
     expect(again).toContain("Forget on This Device");
   });
 
-  test("the Local source appears when a task belongs to a local project", async () => {
+  test("a single source needs no heading", async () => {
     const space = await Workspace.open(new MemoryStore());
     const project = await space.addProject("Local project");
     await space.addTask({ title: "Local task", projectId: project.id });
-    expect(render("/inbox", false, undefined, space)).toContain(">Local</button>");
+    const html = render("/inbox", false, undefined, space);
+    expect(html).toContain("Local project");
+    expect(html).not.toContain(">Local</button>");
   });
 
   test("paired project status displays both project identities and the last confirmed sync", async () => {
@@ -244,7 +246,7 @@ describe("accounts", () => {
     const space = await Workspace.open(store);
     const engine = await Sync.open(space, store, {});
     try {
-      const html = detail(engine, space);
+      const html = render("/settings/apps", true, engine, space);
       expect(html).toContain("Local work");
       expect(html).toContain(project.id);
       expect(html).toContain("Remote plan");
@@ -270,8 +272,9 @@ describe("accounts", () => {
     const html = detail(locked, lockedSpace);
     expect(html).toContain("Private server");
     expect(html).toContain("On, locked on this device");
-    expect(html).toContain("Linked apps are unavailable while end-to-end encryption is on.");
-    expect(html).not.toContain("Connect Habits");
+    const apps = render("/settings/apps", true, locked, lockedSpace);
+    expect(apps).toContain("Linked apps are unavailable while end-to-end encryption is on.");
+    expect(apps).not.toContain("Connect Habits");
     expect(html).toContain("Locked: enter your encryption passphrase.");
     expect(html).toContain("Unlock");
     expect(html).not.toContain(">Turn off<");
@@ -529,6 +532,7 @@ describe("accounts", () => {
       openTask: () => undefined,
       quickAdd: () => undefined,
       editFilter: () => undefined,
+      openSearch: () => undefined,
       showHelp: () => undefined,
       notify: () => undefined,
       run: async (action) => {
@@ -566,6 +570,7 @@ describe("accounts", () => {
       openTask: () => undefined,
       quickAdd: () => undefined,
       editFilter: () => undefined,
+      openSearch: () => undefined,
       showHelp: () => undefined,
       notify: () => undefined,
       run: async (action) => {

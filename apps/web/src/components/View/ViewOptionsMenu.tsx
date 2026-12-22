@@ -1,22 +1,23 @@
-import type { Columns, GroupBy, Layout, Sort, SortKey } from "@taskies/wasm";
+import type { Columns, GroupBy, Sort, SortKey } from "@taskies/wasm";
 import { Popover } from "@web/components/Popover/Popover";
+import { useDensity } from "@web/components/TaskRow/density";
 import type { ViewSettings } from "@web/components/View/useViewOptions";
-import { boardOptions, COLUMN_KINDS, columnKinds, hasBoard } from "@web/views/board";
+import { boardOptions, COLUMN_KINDS, columnKinds, isBoard } from "@web/views/board";
 import { GROUPS, SORT_KEYS, sameOptions } from "@web/views/options";
 import { useId } from "react";
-import { LuArrowDown, LuArrowUp, LuSlidersHorizontal } from "react-icons/lu";
+import { LuArrowDown, LuArrowUp, LuChevronDown, LuSlidersHorizontal } from "react-icons/lu";
 
 type ViewOptionsMenuProps = {
   settings: ViewSettings;
   /** What no sort means in this view ("Manual" in projects, "Default" elsewhere). */
   natural?: string;
-  /** Offers "Show later tasks": tasks that start later (Inbox, projects and labels). */
+  /** Offers "Show Later Tasks": tasks that start later (Inbox, projects and labels). */
   later?: { show: boolean; onChange: (show: boolean) => void };
-  /** The view id: views that can be boards offer List or Board and the board's columns. */
+  /** The view id: views that can be boards offer the board's columns. */
   view?: string;
 };
 
-/** The "View" button and its options: sort, then-by sort, group, and what rows show. */
+/** The "Sort: Manual" button and the view's options: sort, then-by sort, group, and what rows show. */
 export function ViewOptionsMenu({
   settings,
   natural = "Default",
@@ -25,18 +26,23 @@ export function ViewOptionsMenu({
 }: ViewOptionsMenuProps) {
   const { options } = settings;
   const changed = !sameOptions(options, settings.defaults) || later?.show === true;
+  const first = options.sort[0];
+  const sorted = SORT_KEYS.find((item) => item.key === first?.key)?.label ?? natural;
   return (
     <Popover
-      label="View options"
+      label="View Options"
       className="w-[min(20rem,calc(100vw-1rem))]"
       trigger={(props) => (
         <button
           type="button"
-          className={`header-button shrink-0 ${changed ? "text-accent-text" : ""}`}
+          className={`outline-button ${changed ? "text-accent-text" : ""}`}
+          aria-label={`View Options, Sort: ${sorted}`}
+          title="View Options"
           {...props}
         >
-          <LuSlidersHorizontal aria-hidden size={14} />
-          View
+          <LuSlidersHorizontal aria-hidden size={15} className="md:hidden" />
+          <span className="max-md:hidden">Sort: {sorted}</span>
+          <LuChevronDown aria-hidden size={14} className="max-md:hidden" />
         </button>
       )}
     >
@@ -53,9 +59,8 @@ function Options({
 }: Pick<ViewOptionsMenuProps, "settings" | "later" | "view"> & { natural: string }) {
   const { options, change, reset } = settings;
   const ids = { sort: useId(), next: useId(), group: useId(), columns: useId() };
-  const boardable = view !== undefined && hasBoard(view);
-  const board = boardable ? boardOptions(view, options) : null;
-  const isBoard = boardable && options.layout === "board";
+  const board = view && isBoard(view, options) ? boardOptions(view, options) : null;
+  const density = useDensity();
   const [first, second] = options.sort;
 
   const setSort = (index: 0 | 1, key: SortKey | "") => {
@@ -90,30 +95,9 @@ function Options({
           Reset
         </button>
       </div>
-      {board && view && (
-        <fieldset className="grid grid-cols-2 gap-1 rounded-md bg-hover p-0.5 text-sm max-md:text-base">
-          <legend className="sr-only">Layout</legend>
-          {LAYOUTS.map((item) => (
-            <label
-              key={item.value}
-              className={`flex cursor-pointer items-center justify-center rounded px-2 py-1 font-semibold has-[:focus-visible]:outline-2 max-md:min-h-11 ${options.layout === item.value ? "bg-canvas text-fg shadow-xs" : "text-muted"}`}
-            >
-              <input
-                type="radio"
-                name="layout"
-                className="sr-only"
-                value={item.value}
-                checked={options.layout === item.value}
-                onChange={() => change({ layout: item.value, board })}
-              />
-              {item.label}
-            </label>
-          ))}
-        </fieldset>
-      )}
       <div className="grid grid-cols-[5rem_1fr_auto] items-center gap-x-2 gap-y-2 text-sm max-md:grid-cols-[6rem_1fr_auto] max-md:text-base">
         <label htmlFor={ids.sort} className="text-muted">
-          Sort by
+          Sort By
         </label>
         <select
           id={ids.sort}
@@ -131,7 +115,7 @@ function Options({
         </select>
         <Direction sort={first} onFlip={() => flip(0)} />
         <label htmlFor={ids.next} className="text-muted">
-          Then by
+          Then By
         </label>
         <select
           id={ids.next}
@@ -148,7 +132,7 @@ function Options({
           ))}
         </select>
         <Direction sort={second} onFlip={() => flip(1)} />
-        {isBoard && board && view ? (
+        {board && view ? (
           <>
             <label htmlFor={ids.columns} className="text-muted">
               Columns
@@ -171,7 +155,7 @@ function Options({
         ) : (
           <>
             <label htmlFor={ids.group} className="text-muted">
-              Group by
+              Group By
             </label>
             <select
               id={ids.group}
@@ -191,32 +175,29 @@ function Options({
       </div>
       <div className="border-t border-line pt-1">
         <Toggle
-          label="Show completed"
+          label="Show Completed"
           checked={options.showCompleted}
           onChange={(showCompleted) => change({ showCompleted })}
         />
         <Toggle
-          label="Nest subtasks"
+          label="Nest Subtasks"
           checked={!options.flat}
           onChange={(nested) => change({ flat: !nested })}
         />
-        <Toggle
-          label="Compact rows"
-          checked={options.compact}
-          onChange={(compact) => change({ compact })}
-        />
+        {density === "comfortable" && (
+          <Toggle
+            label="Compact Rows"
+            checked={options.compact}
+            onChange={(compact) => change({ compact })}
+          />
+        )}
         {later && (
-          <Toggle label="Show later tasks" checked={later.show} onChange={later.onChange} />
+          <Toggle label="Show Later Tasks" checked={later.show} onChange={later.onChange} />
         )}
       </div>
     </div>
   );
 }
-
-const LAYOUTS: readonly { value: Layout; label: string }[] = [
-  { value: "list", label: "List" },
-  { value: "board", label: "Board" },
-];
 
 function Direction({ sort, onFlip }: { sort: Sort | undefined; onFlip: () => void }) {
   const Icon = sort?.descending ? LuArrowDown : LuArrowUp;

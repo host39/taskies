@@ -10,7 +10,7 @@ export type Context = { projectId?: string, sectionId?: string, labels?: Array<s
  */
 date?: string, 
 /**
- * No due date, whatever the defaults say (a board's "No date" column).
+ * No due date, whatever the defaults say (a board's "No Date" column).
  */
 undated?: boolean, 
 /**
