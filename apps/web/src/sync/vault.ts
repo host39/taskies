@@ -90,21 +90,24 @@ async function failure(response: Response): Promise<VaultFailure> {
   return new VaultFailure(text, "error", code);
 }
 
-/** The header of a vault answer. */
-async function header(response: Response): Promise<VaultHeader> {
-  const json: unknown = await response.json().catch(() => undefined);
-  const parsed = headerSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new SyncError("The server sent an answer this app does not understand.", "error");
-  }
-  return parsed.data.data as unknown as VaultHeader;
+/** The checked JSON of an answer. */
+export async function parsed<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
+  if (!response.ok) throw await failure(response);
+  const result = schema.safeParse(await response.json().catch(() => undefined));
+  if (result.success) return result.data;
+  throw new SyncError("The server sent an answer this app does not understand.", "error");
 }
 
-/** `/api/auth/vault` of a Taskies server. */
-export class TaskiesVault implements Vault {
+/** The header of a vault answer. */
+async function header(response: Response): Promise<VaultHeader> {
+  return (await parsed(response, headerSchema)).data as unknown as VaultHeader;
+}
+
+/** Requests to rsauth's routes with the account's session. */
+export class AuthRoutes {
   constructor(private readonly fetcher: Fetch) {}
 
-  private async send(
+  protected async send(
     { account, secret }: VaultInput,
     path: string,
     method: string,
@@ -126,64 +129,52 @@ export class TaskiesVault implements Vault {
     }
   }
 
+  /** Sends a request whose answer says nothing. */
+  protected async tell(input: VaultInput, path: string, method: string, body?: unknown) {
+    const response = await this.send(input, path, method, body);
+    if (!response.ok) throw await failure(response);
+  }
+}
+
+/** `/api/auth/vault` of a Taskies server. */
+export class TaskiesVault extends AuthRoutes implements Vault {
   async get(input: VaultInput): Promise<VaultHeader | undefined> {
     const response = await this.send(input, VAULT, "GET");
     // `VAULT_MISSING`, or a server without the vault: either way there is none.
     if (response.status === 404) return undefined;
-    if (!response.ok) throw await failure(response);
     return header(response);
   }
 
   async retired(input: VaultInput): Promise<RetiredKey[]> {
     const response = await this.send(input, `${VAULT}/retired`, "GET");
-    if (!response.ok) throw await failure(response);
-    const parsed = retiredSchema.safeParse(await response.json().catch(() => undefined));
-    if (!parsed.success) {
-      throw new SyncError("The server sent an answer this app does not understand.", "error");
-    }
-    return parsed.data.items;
+    return (await parsed(response, retiredSchema)).items;
   }
 
   async next(input: VaultInput): Promise<number> {
     const response = await this.send(input, `${VAULT}/next`, "GET");
-    if (!response.ok) throw await failure(response);
-    const json: unknown = await response.json().catch(() => undefined);
-    const parsed = nextSchema.safeParse(json);
-    if (!parsed.success) {
-      throw new SyncError("The server sent an answer this app does not understand.", "error");
-    }
-    return parsed.data.data.epoch;
+    return (await parsed(response, nextSchema)).data.epoch;
   }
 
   async create(input: VaultInput, vault: NewVault): Promise<VaultHeader> {
     const response = await this.send(input, VAULT, "POST", vault);
-    if (!response.ok) throw await failure(response);
     return header(response);
   }
 
   async change(input: VaultInput, change: VaultChange): Promise<VaultHeader> {
     const response = await this.send(input, VAULT, "PATCH", change);
-    if (!response.ok) throw await failure(response);
     return header(response);
   }
 
   async rotate(input: VaultInput, rotation: VaultRotation): Promise<VaultHeader> {
     const response = await this.send(input, `${VAULT}/rotate`, "POST", rotation);
-    if (!response.ok) throw await failure(response);
     return header(response);
   }
 
   async disable(input: VaultInput, request: VaultDisable): Promise<void> {
-    const response = await this.send(input, `${VAULT}/disable`, "POST", request);
-    if (!response.ok) throw await failure(response);
+    await this.tell(input, `${VAULT}/disable`, "POST", request);
   }
 
   async used(input: VaultInput, slot: string): Promise<void> {
-    const response = await this.send(
-      input,
-      `${VAULT}/slots/${encodeURIComponent(slot)}/used`,
-      "POST"
-    );
-    if (!response.ok) throw await failure(response);
+    await this.tell(input, `${VAULT}/slots/${encodeURIComponent(slot)}/used`, "POST");
   }
 }

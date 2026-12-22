@@ -5,13 +5,25 @@
  */
 export type ListInvitation = { id: string, 
 /**
- * The name of the list.
+ * The project id of the list.
  */
 list: string, 
 /**
- * The display name of its owner.
+ * The name of the list. Missing for an encrypted one, whose name is in `project`.
+ */
+name?: string, 
+/**
+ * The project record of an encrypted list, as its members get it.
+ */
+project?: unknown, 
+/**
+ * The account id of its owner.
  */
 owner: string, 
+/**
+ * The display name of its owner.
+ */
+ownerName: string, 
 /**
  * `editor` or `viewer`.
  */

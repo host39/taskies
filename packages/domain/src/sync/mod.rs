@@ -6,6 +6,7 @@
 //! which, so the web app's outbox and sync engine never decide it themselves.
 
 mod revive;
+mod shared;
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,6 +16,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 pub use self::revive::{Revival, Revived, revive};
+pub use self::shared::{Parts, join, list_of, member_view, shareable, split};
 use crate::attachment;
 use crate::commands::clean_title;
 use crate::error::DomainError;

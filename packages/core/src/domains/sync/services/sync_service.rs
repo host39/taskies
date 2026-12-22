@@ -4,15 +4,16 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use taskies_crypto::{VaultStatus, admit};
+use serde_json::Value;
+use taskies_crypto::{Refusal, VaultStatus, admit};
 use uuid::Uuid;
 
-use crate::domains::sharing::Share;
+use crate::domains::sharing::{Share, group_of};
 use crate::domains::sync::entities::{
     Change, Kind, MAX_PUSH, PULL_LIMIT, Record, Verdict, Write, judge, key_id,
 };
 use crate::domains::sync::repositories::{RecordRepository, Status, Vaults};
-use crate::domains::sync::services::shared_lists::{Outcome, SharedLists, seen};
+use crate::domains::sync::services::shared_lists::{Outcome, Route, SharedLists, seen};
 use crate::shared::errors::{DomainError, DomainResult};
 
 /// Why a pushed change was not stored.
@@ -156,13 +157,16 @@ impl SyncService {
         // during this request is seen by the next one. A record that slips in under the form of
         // a moment ago is sent again by the first device that pulls it.
         let vault = self.vault(user).await?;
+        let groups = self.groups(user, &valid).await?;
         let mut transaction = self.records.begin_shared(user).await?;
         let mut shares = transaction.shares().await?;
-        if vault.is_some() && !shares.is_empty() {
-            // An encrypted account must not send plaintext, which shared lists need, nor get any
-            // from the members of its own lists.
-            transaction.end_sharing().await?;
-            shares.clear();
+        // Everybody in a list is encrypted, or nobody is: an encrypted account must neither send
+        // plaintext to one nor get any from it. One that turns encryption off shares nothing
+        // until it is done.
+        let stays = |share: &Share| !leaving && (vault.is_none() || share.group.is_some());
+        if !shares.iter().all(stays) {
+            transaction.end_sharing(leaving).await?;
+            shares.retain(stays);
         }
         let keys: Vec<(Kind, String)> = valid
             .iter()
@@ -184,11 +188,13 @@ impl SyncService {
         let mut known = Vec::new();
         for (kind, mut change) in valid {
             let current = stored.get(&(kind, change.id.clone()));
-            // The vault decides whether data must be encrypted, and with which key.
-            let required = vault.as_ref().filter(|_| !leaving);
+            let route = lists.route(kind, &change, current);
             let admitted = match &change.data {
-                Some(data) => admit(required, key_id(data)),
-                None => Ok(()),
+                Some(data) if !route.as_ref().is_some_and(Route::refused) => {
+                    let required = vault.as_ref().filter(|_| !leaving);
+                    admit_record(&lists, required, &groups, (kind, data), current)
+                }
+                _ => Ok(()),
             };
             if let Err(refusal) = admitted {
                 rejected.push(Rejected {
@@ -201,7 +207,7 @@ impl SyncService {
                 });
                 continue;
             }
-            if let Some(route) = lists.route(kind, &change, current) {
+            if let Some(route) = route {
                 match route.apply(transaction.as_mut(), change).await? {
                     Outcome::Accepted { change, seqs } => {
                         accepted.push(change);
@@ -295,6 +301,28 @@ impl SyncService {
         })
     }
 
+    /// The current keys of the groups that `push` names, as far as the user is in them.
+    async fn groups(
+        &self,
+        user: Uuid,
+        push: &[(Kind, Change)],
+    ) -> DomainResult<HashMap<String, VaultStatus>> {
+        let mut found = HashMap::new();
+        let Some(vaults) = &self.vaults else {
+            return Ok(found);
+        };
+        let named: HashSet<&str> = push
+            .iter()
+            .filter_map(|(_, change)| group_of(change.data.as_ref()?))
+            .collect();
+        for group in named {
+            if let Some(status) = vaults.group(user, group).await? {
+                found.insert(group.to_owned(), status);
+            }
+        }
+        Ok(found)
+    }
+
     /// Every live record of the user (deletions left out), read in one transaction.
     pub async fn load(&self, user: Uuid) -> DomainResult<Vec<Record>> {
         let mut transaction = self.records.begin(user).await?;
@@ -358,6 +386,36 @@ pub(super) fn encrypted_account(code: &'static str) -> DomainError {
         "End-to-end encryption is on for this account, so the server cannot read its records.",
         code,
     )
+}
+
+/// Whether a record may be stored. The account's key, `required`, decides whether data must be
+/// encrypted and with which key; for a record of a shared list, its group does.
+fn admit_record(
+    lists: &SharedLists,
+    required: Option<&VaultStatus>,
+    groups: &HashMap<String, VaultStatus>,
+    (kind, data): (Kind, &Value),
+    stored: Option<&Record>,
+) -> Result<(), Refusal> {
+    match group_of(data) {
+        None if required.is_some() && keeps_group(kind, stored) => Err(Refusal::OtherKey),
+        None => admit(required, key_id(data)),
+        Some(_) if required.is_none() => Err(Refusal::Off),
+        Some(_) if !lists.fits(kind, data) => Err(Refusal::OtherKey),
+        Some(group) => match groups.get(group) {
+            Some(key) => admit(Some(key), key_id(data)),
+            None => Err(Refusal::OtherKey),
+        },
+    }
+}
+
+/// Whether the stored record is a list encrypted for a group. A device that does not know so yet
+/// must not take the group away with an edit: that would end the sharing.
+fn keeps_group(kind: Kind, stored: Option<&Record>) -> bool {
+    kind == Kind::Projects
+        && stored
+            .and_then(|record| record.data.as_ref())
+            .is_some_and(|data| group_of(data).is_some())
 }
 
 /// Splits pushed changes into valid ones (with their kind) and rejected ones. A record pushed

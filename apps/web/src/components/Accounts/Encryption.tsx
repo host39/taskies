@@ -9,6 +9,7 @@ import {
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefButton, PrefGroup, PrefItem, PrefSwitch } from "@web/components/Settings/Pref";
+import { KeyCode } from "@web/components/Sharing/KeyCheck";
 import { useUi } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isWindows } from "@web/native";
@@ -31,6 +32,7 @@ import {
   LuSmartphone,
   LuTrash2,
   LuTriangleAlert,
+  LuUsers,
 } from "react-icons/lu";
 
 /** Matches `kdf::MIN_PASSPHRASE` in `taskies-crypto`, which refuses shorter ones itself. */
@@ -211,6 +213,7 @@ export function Encryption({ account }: { account: Account }) {
             summary="After a device was lost or stolen, or someone may have seen a passphrase or recovery key."
             onClick={() => setMode("replace")}
           />
+          <SharingCode account={account} />
         </>
       )}
       {plain && (
@@ -244,6 +247,39 @@ export function Encryption({ account }: { account: Account }) {
       <ReplaceDialog open={mode === "replace"} account={account} onClose={close} />
       <UnlockDialog open={mode === "unlock"} account={account} onClose={close} />
     </PrefGroup>
+  );
+}
+
+/** The code people compare before they share a list with this account. */
+function SharingCode({ account }: { account: Account }) {
+  const sync = useSync();
+  const kid = sync?.vault(account.id)?.kid;
+  const [code, setCode] = useState<string>();
+  // A new encryption key brings a new sharing key.
+  useEffect(() => {
+    let live = true;
+    if (kid) {
+      sync?.groups(account.id).then(
+        (groups) => live && setCode(groups.code),
+        () => undefined
+      );
+    }
+    return () => {
+      live = false;
+    };
+  }, [sync, account.id, kid]);
+  if (!code) return null;
+  return (
+    <PrefItem
+      icon={<LuUsers aria-hidden size={24} />}
+      title="Your Sharing Code"
+      summary={
+        <>
+          Read it out to someone who shares a list with you, so they know the key is yours.
+          <KeyCode code={code} />
+        </>
+      }
+    />
   );
 }
 
@@ -916,8 +952,8 @@ function EnableDialog({
             </li>
             <li>CalDAV, WebDAV and DAVx⁵ accounts are unavailable while encryption is on.</li>
             <li>
-              Shared lists need a server that can read them. Yours stop being shared, and you leave
-              the ones others share with you.
+              Lists you share now stop being shared, and you leave the ones others share with you.
+              You can share again with people whose accounts are encrypted too.
             </li>
             <li>
               If you forget the passphrase and lose the recovery key, nobody can decrypt your data,
@@ -1124,7 +1160,7 @@ function DisableDialog({
         <p className="text-sm">
           Every record and file of this account is decrypted on this device and stored{" "}
           <strong>readable on the server</strong> again. Anyone with access to the server can then
-          read your tasks, notes and files.
+          read your tasks, notes and files. Shared lists stop being shared.
         </p>
         <div>
           <label htmlFor={id} className="field-label">

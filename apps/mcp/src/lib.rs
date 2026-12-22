@@ -15,6 +15,7 @@ pub mod client;
 pub mod commands;
 pub mod error;
 pub mod http;
+pub mod lists;
 pub mod oauth;
 pub mod oidc;
 pub mod pages;

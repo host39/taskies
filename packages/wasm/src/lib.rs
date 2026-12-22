@@ -16,7 +16,7 @@ use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort}
 use taskies_domain::habits::{self, HabitSchedule};
 use taskies_domain::quickadd::{self, Span};
 use taskies_domain::reminders::{self, Options as ReminderOptions, Snooze};
-use taskies_domain::sync::{self, Member, Members, NewAccount, Revival};
+use taskies_domain::sync::{self, Kind, Member, Members, NewAccount, Revival};
 use taskies_domain::time::{self, By, EntryPatch, NewEntry, Period};
 use taskies_domain::{
     Columns, DomainError, Due, FilterInput, Label, NewLabel, NewProject, NewSection, NewTask,
@@ -1037,6 +1037,27 @@ pub fn move_to_account(
 pub fn revive(input: JsValue, now: f64) -> Result<JsValue, JsError> {
     let input: Revival = read(input)?;
     write(&sync::revive(input, millis(now)))
+}
+
+/// The list a record belongs to: a project's own id, or the project of a section or task.
+#[wasm_bindgen(js_name = listOf)]
+pub fn list_of(kind: &str, data: JsValue) -> Result<Option<String>, JsError> {
+    let data: serde_json::Value = read(data)?;
+    Ok(Kind::parse(kind).and_then(|kind| sync::list_of(kind, &data).map(str::to_owned)))
+}
+
+/// Splits a record of a shared list into what its members see and what stays with its owner.
+#[wasm_bindgen(js_name = splitShared)]
+pub fn split_shared(kind: &str, data: JsValue) -> Result<JsValue, JsError> {
+    let data: serde_json::Value = read(data)?;
+    let parts = Kind::parse(kind).and_then(|kind| sync::split(kind, &data));
+    write(&parts.ok_or_else(|| JsError::new("The record is not one of a list."))?)
+}
+
+/// The record `splitShared` took apart.
+#[wasm_bindgen(js_name = joinShared)]
+pub fn join_shared(parts: JsValue) -> Result<JsValue, JsError> {
+    write(&sync::join(read(parts)?))
 }
 
 // Attachments (issue #5).

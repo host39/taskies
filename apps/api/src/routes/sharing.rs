@@ -7,10 +7,11 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use rsauth::UserId;
+use serde_json::Value;
 use taskies_contracts::{
     ErrorResponse, InviteMemberRequest, ListInvitation, ListMember, ListResponse, MemberRoleRequest,
 };
-use taskies_core::{DomainError, NewMember, Role};
+use taskies_core::{DomainError, NewMember, Role, encrypted};
 use taskies_middleware::{Caller, HttpError, JsonBody, PathParams};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -78,12 +79,12 @@ async fn members(
     params(("listId" = String, Path, description = "The project id of the list")),
     request_body = InviteMemberRequest,
     responses(
-        (status = NO_CONTENT, description = "Invited"),
+        (status = CREATED, description = "Invited", body = ListMember),
         (status = BAD_REQUEST, description = "Unknown role, or the caller's own account (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = UNAUTHORIZED, description = "Sign in required", body = ErrorResponse),
         (status = FORBIDDEN, description = "The caller is not the owner", body = ErrorResponse),
         (status = NOT_FOUND, description = "No such list", body = ErrorResponse),
-        (status = UNPROCESSABLE_ENTITY, description = "`ACCOUNT_NOT_FOUND`, `ALREADY_MEMBER`, `TOO_MANY_MEMBERS`, `INBOX_NOT_SHARED` or `ENCRYPTION_ON`", body = ErrorResponse),
+        (status = UNPROCESSABLE_ENTITY, description = "`ACCOUNT_NOT_FOUND`, `ALREADY_MEMBER`, `TOO_MANY_MEMBERS`, `INBOX_NOT_SHARED`, `LIST_NOT_ENCRYPTED`, `MEMBER_NOT_ENCRYPTED` or `MEMBER_ENCRYPTED`", body = ErrorResponse),
         (status = TOO_MANY_REQUESTS, description = "Too many invitations in a short time (`INVITE_RATE_LIMITED`)", body = ErrorResponse),
     )
 )]
@@ -92,7 +93,7 @@ async fn invite(
     caller: Caller,
     PathParams(list): PathParams<String>,
     JsonBody(body): JsonBody<InviteMemberRequest>,
-) -> Result<StatusCode, HttpError> {
+) -> Result<(StatusCode, Json<ListMember>), HttpError> {
     let role = role(&body.role)?;
     // Before the lookup, so only the owner of a list learns whether an account exists.
     state.sharing.check_invite(caller.user_id, &list).await?;
@@ -115,7 +116,14 @@ async fn invite(
     };
     state.sharing.invite(caller.user_id, &list, member).await?;
     tracing::info!(user_id = %caller.user_id, member_id = %account.id, "api.sharing.invited");
-    Ok(StatusCode::NO_CONTENT)
+    let invited = ListMember {
+        id: account.id.to_string(),
+        name: handle.to_owned(),
+        role: role.to_string(),
+        joined: false,
+        you: false,
+    };
+    Ok((StatusCode::CREATED, Json(invited)))
 }
 
 /// Changes what a member of the caller's list may do.
@@ -202,14 +210,21 @@ async fn invitations(
     let names = names(&state, open.iter().map(|invitation| invitation.owner)).await?;
     let items = open
         .into_iter()
-        .map(|invitation| ListInvitation {
-            id: invitation.id.to_string(),
-            list: invitation.name,
-            owner: names
-                .get(&invitation.owner)
-                .map_or(UNKNOWN, String::as_str)
-                .to_owned(),
-            role: invitation.role.to_string(),
+        .map(|invitation| {
+            let sealed = encrypted(&invitation.project);
+            let name = invitation.project.get("name").and_then(Value::as_str);
+            ListInvitation {
+                id: invitation.id.to_string(),
+                list: invitation.list,
+                name: name.filter(|_| !sealed).map(str::to_owned),
+                owner: invitation.owner.to_string(),
+                owner_name: names
+                    .get(&invitation.owner)
+                    .map_or(UNKNOWN, String::as_str)
+                    .to_owned(),
+                role: invitation.role.to_string(),
+                project: sealed.then_some(invitation.project),
+            }
         })
         .collect();
     Ok(Json(response(items)))

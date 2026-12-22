@@ -13,6 +13,9 @@ import init, * as wasm from "#pkg/taskies_crypto_wasm.js";
 /** A record's data once encrypted (rsauth ADR-023): the id of its key, and the ciphertext. */
 export type Envelope = { kid: string; sealed: string };
 
+/** A record of a shared list once encrypted: `shared` for its members, `own` for its owner. */
+export type SharedEnvelope = { list: string; group: string; shared: Envelope; own?: Envelope };
+
 /** What `loadCrypto` accepts: nothing in the browser, or the module's bytes in tests. */
 export type CryptoSource = Parameters<typeof init>[0];
 
@@ -57,6 +60,163 @@ export function openRecord(keys: VaultKeys, kind: string, id: string, envelope: 
  */
 export function olderKeys(keys: VaultKeys, retired: RetiredKey[]): VaultKeys[] {
   return wasm.olderKeys(keys, retired);
+}
+
+/** True when a record's data claims to be encrypted for the members of a shared list. */
+export function isShared(data: unknown): data is SharedEnvelope {
+  return typeof data === "object" && data !== null && wasm.isShared(data);
+}
+
+/** Encrypts one part of a shared list's record: `shared` with the group's key, `own` with the account's. */
+export function sealPart(
+  keys: VaultKeys,
+  part: "shared" | "own",
+  kind: string,
+  id: string,
+  data: unknown
+): Envelope {
+  return wasm.sealPart(keys, part, kind, id, data);
+}
+
+/** Decrypts one part of a shared list's record. */
+export function openPart(
+  keys: VaultKeys,
+  part: "shared" | "own",
+  kind: string,
+  id: string,
+  envelope: Envelope
+): unknown {
+  return wasm.openPart(keys, part, kind, id, envelope);
+}
+
+// Sharing between encrypted accounts (rsauth ADR-024, `docs/e2ee.md`, "Shared Lists"). An
+// identity (the account's sharing key), `Trust` and `Group` are secrets: keep them in memory.
+
+/** An account's public key, as the server hands it out. */
+export type PublicKey = { scheme: string; encryption: string; signing: string };
+
+/** What the account knows about others: accepted keys, and the last header of each group. */
+export type Trust = { groups?: Record<string, { epoch: number }> } & Record<string, unknown>;
+
+/** `GET /auth/sharing`: the sealed sharing key and trust. */
+export type SharingState = {
+  revision: number;
+  kid: string;
+  publicKey: PublicKey;
+  sealed: string;
+  trust: string;
+};
+
+export type SharingUpdate = SharingState & { proof: string };
+
+export type GroupMember = {
+  account: string;
+  fingerprint: string;
+  signing: string;
+  manager: boolean;
+};
+
+/** An open group: its keys, and who is in it as its managers signed it. */
+export type Group = {
+  header: { group: string; epoch: number; kid: string; members: GroupMember[] };
+  /** Who is in it now; a member of the header who left is not. */
+  members: string[];
+} & Record<string, unknown>;
+
+/** `GET /auth/sharing/groups/{id}`. */
+export type GroupState = Record<string, unknown>;
+
+/** The body that creates or changes a group. */
+export type GroupChange = Record<string, unknown>;
+
+/** Somebody who should be in a group, with the key this account accepted. */
+export type Seat = { account: string; key: PublicKey; manager: boolean };
+
+/** What is known about a person's key. */
+export type Familiarity = "new" | "accepted" | "verified" | "changed";
+
+export type ChangedGroup = { group: Group; change: GroupChange; trust: Trust };
+
+/** A new sharing key for the account with the server's id `account`. */
+export function generateIdentity(account: string): string {
+  return wasm.generateIdentity(account);
+}
+
+export function publicKey(identity: string): PublicKey {
+  return wasm.publicKey(identity);
+}
+
+/** The six groups of five digits two people compare. */
+export function keyCode(account: string, key: PublicKey): string {
+  return wasm.keyCode(account, key);
+}
+
+/** The body that saves a sharing key and trust over `revision` (0 for the first time). */
+export function saveSharing(
+  identity: string,
+  keys: VaultKeys,
+  trust: Trust,
+  revision: number
+): SharingUpdate {
+  return wasm.saveSharing(identity, keys, trust, revision);
+}
+
+/** Opens the saved sharing key; `Rollback` below the revision `seen`. */
+export function openSharing(
+  state: SharingState,
+  keys: VaultKeys,
+  account: string,
+  seen: number
+): { identity: string; trust: Trust } {
+  return wasm.openSharing(state, keys, account, seen);
+}
+
+/** A new sharing key in place of `identity`, which `trust` keeps for its groups. */
+export function replaceIdentity(
+  trust: Trust,
+  identity: string
+): { identity: string; trust: Trust } {
+  return wasm.replaceIdentity(trust, identity);
+}
+
+export function familiarity(trust: Trust, account: string, key: PublicKey): Familiarity {
+  return wasm.familiarity(trust, account, key) as Familiarity;
+}
+
+/** `trust` with `key` accepted as `account`'s; `verified` when the person compared the code. */
+export function acceptKey(trust: Trust, account: string, key: PublicKey, verified: boolean): Trust {
+  return wasm.acceptKey(trust, account, key, verified);
+}
+
+/** A new group with this account alone in it. */
+export function createGroup(identity: string, trust: Trust): ChangedGroup {
+  return wasm.createGroup(identity, trust);
+}
+
+/** Checks and opens a group; `Untrusted` and `KeyChanged` name the manager's `account`. */
+export function openGroup(
+  identity: string,
+  trust: Trust,
+  id: string,
+  state: GroupState
+): { group: Group; trust: Trust } {
+  return wasm.openGroup(identity, trust, id, state);
+}
+
+/** The group with exactly `seats` in it; `renew` replaces its key even when nobody left. */
+export function changeGroup(
+  group: Group,
+  identity: string,
+  trust: Trust,
+  seats: Seat[],
+  renew = false
+): ChangedGroup {
+  return wasm.changeGroup(group, identity, trust, seats, renew);
+}
+
+/** The group's key, or the earlier one with the id `kid`. */
+export function groupKeys(group: Group, kid?: string): VaultKeys {
+  return wasm.groupKeys(group, kid);
 }
 
 // Attachment files: 64 KiB chunks, each encrypted on its own. A `Blob` is read and built one
@@ -256,6 +416,8 @@ export type VaultErrorName =
   | "MissingSlot"
   | "NoPrf"
   | "StalePassword"
+  | "Untrusted"
+  | "KeyChanged"
   | "OnlyPassword";
 
 /** True when `error` is a vault failure with that name. */

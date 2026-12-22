@@ -9,7 +9,7 @@ use rsauth::vault::encoding::decode;
 use rsauth::vault::{
     Envelope, FileOpener, FileSealer, Keys, Kid, RECORD_PADDING, Random, RetiredKey, VaultError,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[cfg(test)]
@@ -20,26 +20,65 @@ pub use rsauth::{Refusal, VaultStatus, admit};
 
 /// The label of every encrypted record.
 const RECORD: &str = "taskies/record/v1";
+/// The label of what the members of a shared list see of a record.
+const SHARED: &str = "taskies/shared/v1";
+/// The label of what only the owner of a shared list sees of a record.
+const OWN: &str = "taskies/own/v1";
 /// The label of every encrypted attachment file.
 const FILE: &str = "taskies/file/v1";
 /// How every encrypted file starts.
 const FILE_MAGIC: &[u8] = b"RSF1";
 
-/// True when a record's data claims to be encrypted (has a `sealed` field), well-formed or not.
+/// A record of a shared list, encrypted for its members. The server reads the list, to know who
+/// gets the record, and the group, to check the key.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shared {
+    /// The project id of the list.
+    pub list: String,
+    /// The rsauth group (its ADR-024) whose key sealed `shared`.
+    pub group: String,
+    /// What the members see.
+    pub shared: Envelope,
+    /// What stays with the owner, under the owner's account key. Members never get it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<Envelope>,
+}
+
+/// True when a record's data claims to be encrypted, well-formed or not.
 pub fn claims(data: &Value) -> bool {
-    data.get("sealed").is_some()
+    data.get("sealed").is_some() || claims_shared(data)
+}
+
+/// True when a record's data claims to be encrypted for the members of a shared list.
+pub fn claims_shared(data: &Value) -> bool {
+    data.get("shared").is_some()
 }
 
 /// The envelope in a record's data, checked as far as is possible without the key.
 pub fn parse(data: &Value) -> Result<Envelope, VaultError> {
     let envelope =
         Envelope::deserialize(data).map_err(|error| VaultError::Invalid(error.to_string()))?;
+    check(&envelope)?;
+    Ok(envelope)
+}
+
+/// The record of a shared list in a record's data, checked as far as is possible without a key.
+pub fn parse_shared(data: &Value) -> Result<Shared, VaultError> {
+    let shared =
+        Shared::deserialize(data).map_err(|error| VaultError::Invalid(error.to_string()))?;
+    check(&shared.shared)?;
+    shared.own.as_ref().map_or(Ok(()), check)?;
+    Ok(shared)
+}
+
+fn check(envelope: &Envelope) -> Result<(), VaultError> {
     Kid::parse(&envelope.kid)?;
     // The JSON is padded to whole blocks, with an algorithm id, a nonce, and a tag around it.
     if decode(&envelope.sealed, "sealed")?.len() <= RECORD_PADDING {
         return Err(VaultError::Invalid("sealed is too short".to_owned()));
     }
-    Ok(envelope)
+    Ok(())
 }
 
 /// Encrypts the data of record `kind` / `id`.
@@ -56,6 +95,47 @@ pub fn seal(
 /// Decrypts the data of record `kind` / `id`; [`VaultError::OtherKey`] when `keys` did not seal it.
 pub fn open(keys: &Keys, kind: &str, id: &str, envelope: &Envelope) -> Result<Value, VaultError> {
     keys.open_value(RECORD, kind, id, envelope)
+}
+
+/// Which part of a shared list's record an envelope holds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Part {
+    /// What the members see, under the group's key.
+    Shared,
+    /// What stays with the owner, under the owner's account key.
+    Own,
+}
+
+impl Part {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Shared => SHARED,
+            Self::Own => OWN,
+        }
+    }
+}
+
+/// Encrypts one part of record `kind` / `id` of a shared list.
+pub fn seal_part(
+    keys: &Keys,
+    source: &mut dyn Random,
+    part: Part,
+    kind: &str,
+    id: &str,
+    data: &Value,
+) -> Result<Envelope, VaultError> {
+    keys.seal_value(source, part.label(), kind, id, data)
+}
+
+/// Decrypts one part of record `kind` / `id` of a shared list.
+pub fn open_part(
+    keys: &Keys,
+    part: Part,
+    kind: &str,
+    id: &str,
+    envelope: &Envelope,
+) -> Result<Value, VaultError> {
+    keys.open_value(part.label(), kind, id, envelope)
 }
 
 /// The keys that `keys` replaced, newest first, as far as `retired` leads: records and files that

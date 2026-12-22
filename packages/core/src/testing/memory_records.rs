@@ -10,10 +10,8 @@ use serde_json::Value;
 use taskies_domain::model::{Link, LinkApp};
 use uuid::Uuid;
 
-use crate::domains::sharing::{Role, Share, list_of};
-use crate::domains::sync::{
-    Kind, Record, RecordRepository, RecordTransaction, Status, Write, encrypted,
-};
+use crate::domains::sharing::{Role, Share, group_of, list_of};
+use crate::domains::sync::{Kind, Record, RecordRepository, RecordTransaction, Status, Write};
 use crate::shared::errors::DomainResult;
 
 type Key = (Uuid, Kind, String);
@@ -47,8 +45,7 @@ pub(super) struct MemberRow {
 
 /// The list a stored record is in.
 pub(super) fn listed(record: &Record) -> Option<&str> {
-    let data = record.data.as_ref().filter(|data| !encrypted(data))?;
-    list_of(record.kind, data)
+    list_of(record.kind, record.data.as_ref()?)
 }
 
 impl State {
@@ -76,6 +73,12 @@ impl State {
         if kind == Kind::Projects {
             self.leave(|member| member.owner == owner && member.list == from);
         }
+    }
+
+    /// The group whose key encrypts a list.
+    pub(super) fn group(&self, owner: Uuid, list: &str) -> Option<String> {
+        let project = self.rows.get(&(owner, Kind::Projects, list.to_owned()))?;
+        group_of(project.data.as_ref()?).map(str::to_owned)
     }
 
     fn joined(&self, owner: Uuid, list: &str) -> Vec<Uuid> {
@@ -422,22 +425,35 @@ impl RecordTransaction for MemoryTransaction {
                     && member.user == user
                     && !self.state.live(user, Kind::Projects, &member.list)
             })
-            .map(|member| (member.owner, member.list.clone(), member.role));
-        let owned: BTreeSet<&String> = self
+            .map(|member| Share {
+                owner: member.owner,
+                list: member.list.clone(),
+                role: member.role,
+                group: self.state.group(member.owner, &member.list),
+                people: Vec::new(),
+            });
+        let owned = self
             .state
-            .members
+            .rows
             .iter()
-            .filter(|member| member.owner == user)
-            .map(|member| &member.list)
-            .collect();
-        let mut shares: Vec<Share> = joined
-            .chain(
-                owned
-                    .into_iter()
-                    .map(|list| (user, list.clone(), Role::Owner)),
-            )
-            .map(|(owner, list, role)| Share { owner, list, role })
-            .collect();
+            .filter(|((owner, kind, _), record)| {
+                *owner == user && *kind == Kind::Projects && listed(record).is_some()
+            })
+            .map(|((_, _, list), _)| Share {
+                owner: user,
+                list: list.clone(),
+                role: Role::Owner,
+                group: self.state.group(user, list),
+                people: self
+                    .state
+                    .members
+                    .iter()
+                    .filter(|member| member.owner == user && member.list == *list)
+                    .map(|member| member.user)
+                    .collect(),
+            })
+            .filter(|share| share.group.is_some() || !share.people.is_empty());
+        let mut shares: Vec<Share> = joined.chain(owned).collect();
         shares.sort_by(|first, second| first.list.cmp(&second.list));
         Ok(shares)
     }
@@ -463,10 +479,19 @@ impl RecordTransaction for MemoryTransaction {
             .collect())
     }
 
-    async fn end_sharing(&mut self) -> DomainResult<()> {
+    async fn end_sharing(&mut self, encrypted: bool) -> DomainResult<()> {
         let user = self.user;
-        self.state
-            .leave(|member| member.owner == user || (member.joined && member.user == user));
+        let kept: BTreeSet<(Uuid, String)> = self
+            .state
+            .members
+            .iter()
+            .filter(|member| !encrypted && self.state.group(member.owner, &member.list).is_some())
+            .map(|member| (member.owner, member.list.clone()))
+            .collect();
+        self.state.leave(|member| {
+            (member.owner == user || (member.joined && member.user == user))
+                && !kept.contains(&(member.owner, member.list.clone()))
+        });
         Ok(())
     }
 

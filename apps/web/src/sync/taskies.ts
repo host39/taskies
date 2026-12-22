@@ -7,35 +7,43 @@
 // pushes and decrypts what it pulls. A record or file in another form (plaintext, or under a key
 // that was replaced) is written back in the current one, whichever device finds it; after the key
 // changed, a run reads the account from the start to find them all. Turning off works the same way
-// towards plaintext, and removes the vault last. The cryptography is `@taskies/wasm/crypto`, loaded
+// towards plaintext, and removes the vault last.
+//
+// The records of a shared list are encrypted with the key of the list's group instead
+// (`groups.ts`), with the owner's private fields in a part of their own under the account's key.
+// The account's own lists that have a group are in `state.groups`; a record of one in any other
+// form is written back like the rest. The cryptography is `@taskies/wasm/crypto`, loaded
 // only for accounts that use it.
 
 import {
   apiRoutes,
   CHECKSUM_HEADER,
   errorResponseSchema,
-  type ListRole,
-  listRoleSchema,
   MAX_PUSH,
   type PushChange,
   type SyncRecord,
   type SyncResponse,
+  sharedListSchema,
   syncResponseSchema,
 } from "@taskies/contracts";
-import type { Attachment } from "@taskies/wasm";
+import { type Attachment, joinShared, listOf, splitShared } from "@taskies/wasm";
 import {
   disableVault,
   fileProbeBytes,
   isEnvelope,
   isSealedFile,
+  isShared,
   isVaultError,
   loadCrypto,
   olderKeys,
   openFile,
+  openPart,
   openRecord,
   opensFile,
+  type SharedEnvelope,
   type Standing,
   sealFile,
+  sealPart,
   sealRecord,
   standing,
   type VaultHeader,
@@ -44,6 +52,13 @@ import type { Change, Kind, SyncMeta } from "@web/store/types";
 import { KINDS, syncKey } from "@web/store/types";
 import { baseUrl } from "@web/sync/auth";
 import { digest } from "@web/sync/digest";
+import {
+  GroupError,
+  Groups,
+  isGroupProblem,
+  SharingRoutes,
+  type SharingSeen,
+} from "@web/sync/groups";
 import {
   type Adapter,
   chunks,
@@ -56,6 +71,7 @@ import {
   remoteRow,
   SyncError,
   UnprovenError,
+  type VaultInput,
 } from "@web/sync/types";
 import { TaskiesVault } from "@web/sync/vault";
 import { z } from "zod";
@@ -66,7 +82,10 @@ import { z } from "zod";
  * lowest epoch a vault of the account may have now, as a key of this device proved, which never
  * goes back; `form`, the key id under which this device found every record and file of the
  * account, so while it differs from `vault` a run reads all of them; `leaving` while this device
- * turns encryption off. `shares` are the shared lists the account can reach, with its role in each.
+ * turns encryption off. `shares` are the shared lists the account can reach. `groups` are the
+ * account's own lists that are encrypted for a group, by list; only a project record that names
+ * its group under the account's key puts one there, never the server. `unread` are groups whose
+ * records this device skipped, and `sharing` is the last sharing key it saw.
  */
 export type TaskiesState = {
   cursor: number;
@@ -74,8 +93,18 @@ export type TaskiesState = {
   vaultEpoch?: number;
   form?: string;
   leaving?: boolean;
-  shares?: Record<string, ListRole>;
+  shares?: Record<string, Share>;
+  groups?: Record<string, string>;
+  unread?: string[];
+  sharing?: SharingSeen;
 };
+
+/** A shared list as the server describes it. */
+export type Share = z.infer<typeof shareSchema>;
+
+const shareSchema = sharedListSchema.omit({ id: true });
+const groupsSchema = z.record(z.string(), z.string());
+const sharingSchema = z.object({ kid: z.string(), revision: z.number() });
 
 const CONTENT = new Set<string>(KINDS);
 
@@ -87,8 +116,14 @@ export function readState(state: unknown): TaskiesState {
   if (typeof value.vaultEpoch === "number") result.vaultEpoch = value.vaultEpoch;
   if (typeof value.form === "string" && value.form) result.form = value.form;
   if (value.leaving) result.leaving = true;
-  const shares = z.record(z.string(), listRoleSchema).safeParse(value.shares).data;
+  const shares = z.record(z.string(), shareSchema).safeParse(value.shares).data;
   if (shares) result.shares = shares;
+  const groups = groupsSchema.safeParse(value.groups).data;
+  if (groups) result.groups = groups;
+  const unread = z.array(z.string()).safeParse(value.unread).data;
+  if (unread?.length) result.unread = unread;
+  const sharing = sharingSchema.safeParse(value.sharing).data;
+  if (sharing) result.sharing = sharing;
   return result;
 }
 
@@ -143,6 +178,10 @@ const FORGED =
 
 const UNPROVEN =
   "The server says that encryption was turned off or got a new key, but this device cannot check that. Sync is stopped until you confirm it in Settings, Accounts.";
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 const UNREADABLE = "The file could not be decrypted: it is damaged or was changed.";
 
@@ -272,6 +311,9 @@ async function probe(file: Blob): Promise<Probe> {
   return { head, size: file.size };
 }
 
+/** What a record's data says, and whether the server has it in the current form. */
+type Opened = { data: unknown; current: boolean };
+
 /** A record to write back in the current form: its data, and the version it was read at. */
 type Repair = { kind: Kind; id: string; data: unknown; updatedAt: number; base: number };
 
@@ -308,6 +350,12 @@ class Run {
   incomplete = false;
   /** The run reads the whole account, so every file is looked at. */
   reading = false;
+  /** Another list of the account turned out to have a group: its records are looked at again. */
+  regrouped = false;
+  /** The account's sharing keys, once the run needs them. */
+  groups: Groups | undefined;
+  /** What members see of a record this run sent to somebody else's list, by outbox key. */
+  private readonly views = new Map<string, unknown>();
 
   constructor(
     readonly account: string,
@@ -334,30 +382,112 @@ class Run {
    * A record's data in plaintext, and whether the server has it in the current form.
    * `undefined` leaves it out: with a warning, or because the run must stop (`stopped`).
    */
-  private async open(
-    kind: string,
-    id: string,
-    data: unknown
-  ): Promise<{ data: unknown; current: boolean } | undefined> {
+  private async open(kind: Kind, id: string, data: unknown): Promise<Opened | undefined> {
     if (data === null || !CONTENT.has(kind)) return { data, current: true };
-    if (typeof data !== "object" || !("sealed" in data)) return { data, current: !this.target };
+    if (typeof data !== "object") return undefined;
+    if (!("sealed" in data) && !("shared" in data)) {
+      return { data, current: !this.target || this.joined(listOf(kind, data)) };
+    }
     await loadCrypto();
+    if (isShared(data)) return this.openShared(kind, id, data);
     if (!isEnvelope(data)) return undefined;
-    const key = this.keys.find((held) => held.kid === data.kid);
-    if (!key) {
-      // The key may have changed since this run read the vault.
-      if (!this.skipUnknown) this.stopped = true;
-      else this.warn(`An encrypted ${kind} record was skipped: this device has no key for it.`);
+    const key = this.holder(kind, data.kid);
+    if (!key) return undefined;
+    try {
+      const opened = openRecord(key, kind, id, data);
+      const list = listOf(kind, opened as object);
+      return { data: opened, current: key === this.target && !this.groupOf(list) };
+    } catch {
+      return this.damaged(kind);
+    }
+  }
+
+  /** The key of the account with that id; without one the vault is read again, or it is skipped. */
+  private holder(kind: string, kid: string): DataKey | undefined {
+    const key = this.keys.find((held) => held.kid === kid);
+    // The key may have changed since this run read the vault.
+    if (!key && !this.skipUnknown) this.stopped = true;
+    else if (!key) {
+      this.warn(`An encrypted ${kind} record was skipped: this device has no key for it.`);
+    }
+    return key;
+  }
+
+  private damaged(kind: string): undefined {
+    this.warn(
+      `An encrypted ${kind} record could not be decrypted (damaged or changed on the server) and was skipped.`
+    );
+  }
+
+  /** The group that encrypts a list of the account, or one somebody shares with it. */
+  private groupOf(list: string | undefined): string | undefined {
+    if (list === undefined) return undefined;
+    return this.state.groups?.[list] ?? (this.joined(list) ? this.shareOf(list)?.group : undefined);
+  }
+
+  private shareOf(list: string): Share | undefined {
+    const { shares } = this.state;
+    return shares && Object.hasOwn(shares, list) ? shares[list] : undefined;
+  }
+
+  /** Whether somebody else owns the list. */
+  private joined(list: string | undefined): boolean {
+    const share = list === undefined ? undefined : this.shareOf(list);
+    return share !== undefined && share.role !== "owner";
+  }
+
+  /** A record of a shared list: the members' part, and the owner's in a list of the account. */
+  private async openShared(
+    kind: Kind,
+    id: string,
+    data: SharedEnvelope
+  ): Promise<Opened | undefined> {
+    const own = data.own && this.holder(kind, data.own.kid);
+    if (data.own && !own) return undefined;
+    let key: DataKey;
+    try {
+      if (!this.groups) throw new GroupError("The keys of shared lists cannot be read now.");
+      key = await this.groups.keys(data.group, data.shared.kid);
+    } catch (error) {
+      if (!isGroupProblem(error)) throw error;
+      this.skip(data.group, error);
       return undefined;
     }
     try {
-      return { data: openRecord(key, kind, id, data), current: key === this.target };
+      const shared = openPart(key, "shared", kind, id, data.shared) as object;
+      // The server says which list a record is in; the record itself has to agree.
+      if (listOf(kind, shared) !== data.list) return this.damaged(kind);
+      const fields = own && data.own ? openPart(own, "own", kind, id, data.own) : {};
+      const { group, ...mine } = fields as Record<string, unknown>;
+      if (kind === "projects" && group === data.group) this.regroup(id, data.group);
+      return {
+        data: joinShared({ shared, own: mine }),
+        current: this.settled(data, own),
+      };
     } catch {
-      this.warn(
-        `An encrypted ${kind} record could not be decrypted (damaged or changed on the server) and was skipped.`
-      );
-      return undefined;
+      return this.damaged(kind);
     }
+  }
+
+  /** Whether a shared list's record is in the form this device would write. */
+  private settled({ list, group }: SharedEnvelope, own: DataKey | undefined): boolean {
+    // Its owner's devices take care of a list somebody else shares.
+    if (this.joined(list)) return true;
+    if (!this.target || this.state.groups?.[list] !== group) return false;
+    return !own || own === this.target;
+  }
+
+  /** The account's own project names its group: from now on the list is written for it. */
+  private regroup(list: string, group: string): void {
+    if (this.state.groups?.[list] === group || !this.target) return;
+    this.state.groups = { ...this.state.groups, [list]: group };
+    this.regrouped = true;
+  }
+
+  /** Leaves out what a group encrypts until its key can be used. */
+  private skip(group: string, error: unknown): void {
+    this.state.unread = [...new Set([...(this.state.unread ?? []), group])];
+    this.warn(`A shared list was skipped. ${error instanceof Error ? error.message : ""}`.trim());
   }
 
   warn(message: string): void {
@@ -370,10 +500,9 @@ class Run {
   /** Adds one sync response. */
   async absorb(response: SyncResponse): Promise<void> {
     if (response.shares) {
-      const roles = response.shares.map(
-        ({ id, role }) => [id, listRoleSchema.parse(role)] as const
+      this.state.shares = Object.fromEntries(
+        response.shares.map(({ id, ...share }) => [id, shareSchema.parse(share)])
       );
-      this.state.shares = Object.fromEntries(roles);
     }
     for (const accepted of response.accepted) this.accept(accepted);
     for (const rejected of response.rejected) await this.reject(rejected);
@@ -391,6 +520,8 @@ class Run {
     // A copy pulled earlier in this run is older than the change the server just took, unless
     // that copy is what this run wrote back.
     if (!this.repaired.has(key)) forget(this.remote, accepted.kind as Kind, accepted.id);
+    const view = this.views.get(key);
+    if (view) remoteRow(this.remote, accepted.kind as Kind, accepted.id, view);
     this.repairs.delete(key);
     this.seqs.set(key, accepted.seq);
     this.done.push(key);
@@ -447,22 +578,57 @@ class Run {
     remoteRow(this.remote, kind, record.id, opened.data);
   }
 
-  /** What to send for a record's data: an envelope while encryption is on. */
-  async outgoing(kind: string, id: string, data: unknown): Promise<PushChange["data"]> {
+  /**
+   * What to send for a record's data: an envelope while encryption is on. `undefined` when it
+   * must not go out: the key of its list cannot be used now, or encryption is off here and the
+   * list is somebody's encrypted one.
+   */
+  async outgoing(kind: Kind, id: string, data: unknown): Promise<PushChange["data"] | undefined> {
     if (this.locked) throw new SyncError(LOCKED, "locked");
     const key = this.target;
-    if (data === null || !key) return data as PushChange["data"];
+    if (data === null) return null;
+    const list = listOf(kind, data as object);
+    const group = this.groupOf(list);
+    if (!key) return group && this.joined(list) ? undefined : (data as PushChange["data"]);
     await loadCrypto();
-    return sealRecord(key, kind, id, data) as PushChange["data"];
+    if (!list || !group) return sealRecord(key, kind, id, data) as PushChange["data"];
+    let held: DataKey;
+    try {
+      if (!this.groups) throw new GroupError("The keys of shared lists cannot be read now.");
+      held = await this.groups.keys(group);
+    } catch (error) {
+      if (!isGroupProblem(error)) throw error;
+      this.warn(`Changes to a shared list wait. ${error instanceof Error ? error.message : ""}`);
+      return undefined;
+    }
+    const { shared, own } = splitShared(kind, data as object);
+    const sealed: SharedEnvelope = {
+      list,
+      group,
+      shared: sealPart(held, "shared", kind, id, shared),
+    };
+    if (this.joined(list)) {
+      // Private fields stay with a list's owner, so this device does not keep its own either.
+      if (Object.keys(own).length) this.views.set(syncKey(this.account, kind, id), shared);
+    } else {
+      const mine = kind === "projects" ? { ...own, group } : own;
+      sealed.own = sealPart(key, "own", kind, id, mine);
+    }
+    return sealed as PushChange["data"];
   }
 
   /** The changes that write the noted records back in the current form. */
   async rewrites(): Promise<PushChange[]> {
     const push: PushChange[] = [];
     for (const [key, { kind, id, data, updatedAt, base }] of this.repairs) {
+      const sent = await this.outgoing(kind, id, data);
+      if (sent === undefined) {
+        this.incomplete = true;
+        continue;
+      }
       this.pushed.set(key, data);
       this.repaired.add(key);
-      push.push({ kind, id, data: await this.outgoing(kind, id, data), updatedAt, base });
+      push.push({ kind, id, data: sent, updatedAt, base });
     }
     this.repairs.clear();
     return push;
@@ -492,9 +658,13 @@ class Run {
 export class TaskiesAdapter implements Adapter {
   readonly files: TaskiesFiles;
   readonly vault: TaskiesVault;
+  private readonly sharing: SharingRoutes;
+  /** The sharing keys of each account, open while the app runs. */
+  private readonly held = new Map<string, Groups>();
 
   constructor(private readonly fetcher: Fetch = (input, init) => fetch(input, init)) {
     this.vault = new TaskiesVault(fetcher);
+    this.sharing = new SharingRoutes(fetcher);
     this.files = new TaskiesFiles(fetcher, this.vault);
   }
 
@@ -506,16 +676,88 @@ export class TaskiesAdapter implements Adapter {
     // Never push plaintext, never store what cannot be read: wait for the passphrase.
     if (run.locked) return run.output();
     const { state } = run;
-    if (state.leaving || (state.vault && state.form !== state.vault)) {
-      run.reading = true;
-      state.cursor = 0;
-    }
+    await this.openGroups(input, run);
+    if (state.leaving || (state.vault && state.form !== state.vault)) this.reread(run);
     await this.exchange(input, run, await this.changes(input, run));
+    while (run.regrouped && !run.locked) {
+      // Records this run saw before it knew the group may be in another form.
+      this.reread(run);
+      await this.exchange(input, run, []);
+    }
     if (!run.locked) await this.repair(input, run);
+    if (!run.locked) await this.settle(run);
+    if (run.groups) state.sharing = run.groups.seen;
     if (run.locked || run.incomplete || run.formChanged) return run.output();
     if (state.leaving) await this.leave(input, run);
     else if (state.vault) state.form = state.vault;
     return run.output();
+  }
+
+  /** Forgets the open sharing keys of an account, which this device locks or removes. */
+  forget(account: string): void {
+    this.held.delete(account);
+  }
+
+  private reread(run: Run): void {
+    run.reading = true;
+    run.regrouped = false;
+    run.state.cursor = 0;
+  }
+
+  /** The sharing keys of an account this device can unlock with `key`. */
+  async groups(input: VaultInput, key: DataKey, older: DataKey[] = []): Promise<Groups> {
+    const { id, state } = input.account;
+    const held = this.held.get(id);
+    if (held?.key.kid === key.kid) {
+      held.refresh(input);
+      return held;
+    }
+    await loadCrypto();
+    const { sharing } = readState(state);
+    const groups = await Groups.load(this.sharing, input, key, older, sharing);
+    this.held.set(id, groups);
+    return groups;
+  }
+
+  /**
+   * Opens the account's sharing keys, and makes them the first time, so others can share lists
+   * with it. Without them everything but shared lists still syncs.
+   */
+  private async openGroups({ account, secret }: RunInput, run: Run): Promise<void> {
+    const { state, key } = run;
+    if (run.standing !== "unlocked" || !key) return;
+    try {
+      run.groups = await this.groups({ account, secret }, key, run.older);
+      const unread = state.unread ?? [];
+      delete state.unread;
+      for (const group of unread) {
+        // Its records come again once the key can be used.
+        const opened = await run.groups.open(group).catch((error: unknown) => {
+          if (!isGroupProblem(error)) throw error;
+        });
+        if (opened) this.reread(run);
+        else state.unread = [...(state.unread ?? []), group];
+      }
+    } catch (error) {
+      if (!isGroupProblem(error)) throw error;
+      if (state.groups || state.unread) run.warn(message(error));
+    }
+  }
+
+  /** Takes the keys of the account's own lists from people who left them or were removed. */
+  private async settle(run: Run): Promise<void> {
+    const { groups, state } = run;
+    if (!groups || !run.target) return;
+    for (const [list, { role, people }] of Object.entries(state.shares ?? {})) {
+      const group = state.groups?.[list];
+      if (role !== "owner" || !group) continue;
+      try {
+        await groups.settle(group, people ?? []);
+      } catch (error) {
+        if (!isGroupProblem(error)) throw error;
+        run.warn(`The key of a shared list could not be replaced yet. ${message(error)}`);
+      }
+    }
   }
 
   /**
@@ -543,6 +785,9 @@ export class TaskiesAdapter implements Adapter {
       if (isVaultError(error, "Unproven")) throw new UnprovenError(UNPROVEN);
       throw new SyncError(FORGED, "error");
     }
+    const replaced = retired.some((ended) => ended.kid === state.vault && ended.nextKid);
+    // Only a holder of the key can replace it, so what it said about the lists still holds.
+    if (header?.kid !== state.vault && !replaced) delete state.groups;
     if (header) state.vault = header.kid;
     else delete state.vault;
     if (header && run.standing === "unlocked") {
@@ -584,12 +829,18 @@ export class TaskiesAdapter implements Adapter {
   private async changes({ changes, meta }: RunInput, run: Run): Promise<PushChange[]> {
     const push: PushChange[] = [];
     for (const { entry, data } of changes) {
+      const sent = await run.outgoing(entry.kind, entry.record, data);
+      if (sent === undefined) {
+        // Without encryption the account leaves the list, and this device loses it with this run.
+        if (!run.target) run.done.push(entry.id);
+        continue;
+      }
       run.pushed.set(entry.id, data);
       const updatedAt = data && typeof data.updatedAt === "number" ? data.updatedAt : entry.at;
       push.push({
         kind: entry.kind,
         id: entry.record,
-        data: await run.outgoing(entry.kind, entry.record, data),
+        data: sent,
         updatedAt,
         base: meta.get(entry.id) ?? null,
       });
@@ -666,6 +917,9 @@ export class TaskiesAdapter implements Adapter {
     const { state, key, header } = run;
     if (!key || !header) return;
     const { account, secret } = input;
+    // The vault stays while a group needs it. Nothing is encrypted for one any more.
+    await run.groups?.end();
+    this.held.delete(account.id);
     await this.vault.disable(
       { account, secret },
       disableVault(header, key, state.vaultEpoch ?? null)
@@ -676,6 +930,10 @@ export class TaskiesAdapter implements Adapter {
     delete state.vault;
     delete state.form;
     delete state.leaving;
+    delete state.groups;
+    delete state.unread;
+    delete state.sharing;
+    run.groups = undefined;
     await this.exchange(input, run, []);
     if (!run.locked) await this.repair(input, run);
   }

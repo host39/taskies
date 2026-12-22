@@ -52,6 +52,42 @@ fn an_envelope_holds_nothing_else() {
 }
 
 #[test]
+fn a_shared_record_keeps_its_parts_apart() {
+    let mut random = source();
+    let (group, account) = (Keys::generate(&mut random), Keys::generate(&mut random));
+    let view = json!({ "id": "t1", "projectId": "p1" });
+    let own = json!({ "labels": ["l1"] });
+    let shared = seal_part(&group, &mut random, Part::Shared, "tasks", "t1", &view);
+    let mine = seal_part(&account, &mut random, Part::Own, "tasks", "t1", &own);
+    let record = Shared {
+        list: "p1".to_owned(),
+        group: "g1".to_owned(),
+        shared: shared.expect("sealed"),
+        own: Some(mine.expect("sealed")),
+    };
+    let data = serde_json::to_value(&record).expect("json");
+    assert!(claims(&data) && claims_shared(&data) && parse(&data).is_err());
+    assert_eq!(parse_shared(&data).as_ref(), Ok(&record));
+    let part = |keys, part, envelope| open_part(keys, part, "tasks", "t1", envelope);
+    let own_part = record.own.as_ref().expect("own");
+    assert_eq!(part(&group, Part::Shared, &record.shared), Ok(view));
+    assert_eq!(part(&account, Part::Own, own_part), Ok(own));
+    // Neither part passes for the other one, or for a record of the account.
+    assert!(part(&group, Part::Own, &record.shared).is_err());
+    assert!(open(&group, "tasks", "t1", &record.shared).is_err());
+
+    for (field, value) in [
+        ("title", json!("Pay rent")),
+        ("list", json!(1)),
+        ("own", json!({ "kid": "x" })),
+    ] {
+        let mut broken = data.clone();
+        broken[field] = value;
+        assert!(parse_shared(&broken).is_err(), "{field}");
+    }
+}
+
+#[test]
 fn a_file_is_bound_to_its_attachment() {
     let mut random = source();
     let keys = Keys::generate(&mut random);

@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::domains::sharing::{
-    Access, Invitation, Joined, Member, NewMember, Role, ShareRepository,
+    Access, Invitation, Joined, Member, NewMember, Role, ShareRepository, member_view,
 };
 use crate::domains::sync::{Kind, Record};
 use crate::shared::errors::DomainResult;
@@ -38,6 +38,7 @@ impl ShareRepository for MemoryRecords {
                 owner: user,
                 role: Role::Owner,
                 inbox,
+                group: state.group(user, list),
             }));
         }
         Ok(state
@@ -48,6 +49,7 @@ impl ShareRepository for MemoryRecords {
                 owner: member.owner,
                 role: member.role,
                 inbox: false,
+                group: state.group(member.owner, &member.list),
             }))
     }
 
@@ -113,7 +115,8 @@ impl ShareRepository for MemoryRecords {
                 Some(Invitation {
                     id: member.id,
                     owner: member.owner,
-                    name: project.data.as_ref()?["name"].as_str()?.to_owned(),
+                    list: member.list.clone(),
+                    project: member_view(Kind::Projects, project.data.as_ref()?)?,
                     role: member.role,
                 })
             })

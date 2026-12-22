@@ -56,3 +56,8 @@ async fn people_who_leave_lose_the_list() {
 async fn encryption_ends_sharing() {
     world().await.checks_encryption().await;
 }
+
+#[tokio::test]
+async fn encrypted_accounts_share_through_a_group() {
+    world().await.checks_encrypted_lists().await;
+}

@@ -11,6 +11,7 @@
 mod data;
 mod opaque;
 mod qr;
+mod sharing;
 mod vault;
 
 use js_sys::Error;
@@ -42,10 +43,16 @@ fn thrown(error: VaultError) -> JsValue {
         VaultError::Damaged => "Damaged",
         VaultError::NoPrf => "NoPrf",
         VaultError::StalePassword => "StalePassword",
+        VaultError::Untrusted(_) => "Untrusted",
+        VaultError::KeyChanged(_) => "KeyChanged",
         _ => "Invalid",
     };
     let thrown = Error::new(&error.to_string());
     thrown.set_name(name);
+    if let VaultError::Untrusted(account) | VaultError::KeyChanged(account) = &error {
+        // Setting a property of a fresh `Error` cannot fail.
+        let _ = js_sys::Reflect::set(&thrown, &"account".into(), &account.into());
+    }
     thrown.into()
 }
 

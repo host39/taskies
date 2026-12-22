@@ -1,6 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde_json::Value;
 use uuid::Uuid;
 
 /// Most people a list can be shared with, open invitations included.
@@ -60,6 +61,10 @@ pub struct Share {
     /// The project id of the list.
     pub list: String,
     pub role: Role,
+    /// The rsauth group whose key encrypts the list; `None` for a readable one.
+    pub group: Option<String>,
+    /// The accounts in the list or invited to it. Only its owner gets them.
+    pub people: Vec<Uuid>,
 }
 
 /// What an account may do with a list it can reach.
@@ -69,6 +74,8 @@ pub struct Access {
     pub role: Role,
     /// The owner's Inbox, which cannot be shared.
     pub inbox: bool,
+    /// The rsauth group whose key encrypts the list; `None` for a readable one.
+    pub group: Option<String>,
 }
 
 /// An account in a list.
@@ -86,6 +93,9 @@ pub struct Member {
 pub struct Invitation {
     pub id: Uuid,
     pub owner: Uuid,
-    pub name: String,
+    /// The project id of the list.
+    pub list: String,
+    /// The project record of the list as its members get it.
+    pub project: Value,
     pub role: Role,
 }

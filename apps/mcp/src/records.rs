@@ -3,16 +3,21 @@
 //! For an account with end-to-end encryption (`docs/e2ee.md`) the cache holds the data key:
 //! pulled envelopes are opened with it, and every write is sealed before it goes out, so
 //! plaintext never touches the disk and is never pushed; a pulled record that is not an envelope
-//! of the vault's key or one it replaced (or does not open) is left out. For an account without one, records are
-//! kept as pulled, and an envelope is left out, so a tool never writes plaintext next to it.
+//! of the vault's key or one it replaced (or does not open) is left out. A record of a shared
+//! list is opened and sealed with the key of the list's group ([`crate::lists`]), and waits until
+//! that is open. For an account without a vault, records are kept as pulled, and an envelope is
+//! left out, so a tool never writes plaintext next to it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use rsauth::vault::{Envelope, Keys, Random, VaultError};
+use rsauth::vault::{Envelope, Group, Keys, Random, VaultError};
 use serde_json::{Value, json};
+use taskies_crypto::{Part, Shared};
+use taskies_domain::sync::{Kind, Parts, join, list_of, member_view, split};
 use taskies_tools::{Put, Record};
 
 use crate::error::{BridgeError, BridgeResult};
+use crate::lists::Lists;
 
 /// The sync API's limit of changes per request.
 pub const BATCH: usize = 500;
@@ -22,21 +27,136 @@ struct Entry {
     data: Value,
 }
 
-/// The account's current key, which seals every write, and the keys it replaced, which still
-/// open records that no device encrypted again yet.
+/// The account's current key first, which seals every write, then the keys it replaced, which
+/// still open records that no device encrypted again yet, and the keys of shared lists.
 struct Sealer {
-    keys: Keys,
-    older: Vec<Keys>,
+    keys: Vec<Keys>,
+    lists: Lists,
+}
+
+/// Why a record is left out.
+enum Closed {
+    /// Its group is not open yet.
+    Waits(String),
+    Refused(&'static str),
+}
+
+impl From<VaultError> for Closed {
+    fn from(_: VaultError) -> Self {
+        Self::Refused("does not open")
+    }
 }
 
 impl Sealer {
-    fn open(&self, kind: &str, id: &str, envelope: &Envelope) -> Result<Value, VaultError> {
-        std::iter::once(&self.keys)
-            .chain(&self.older)
-            .map(|keys| taskies_crypto::open(keys, kind, id, envelope))
+    /// Opens with whichever key of the account sealed the envelope.
+    fn any(&self, open: impl Fn(&Keys) -> Result<Value, VaultError>) -> Result<Value, VaultError> {
+        self.keys
+            .iter()
+            .map(open)
             .find(|opened| !matches!(opened, Err(VaultError::OtherKey)))
             .unwrap_or(Err(VaultError::OtherKey))
     }
+
+    fn open(&mut self, kind: &str, id: &str, data: &Value) -> Result<Value, Closed> {
+        if !taskies_crypto::claims(data) {
+            return Err(Closed::Refused("not an envelope"));
+        }
+        if taskies_crypto::claims_shared(data) {
+            return self.open_shared(kind, id, &taskies_crypto::parse_shared(data)?);
+        }
+        let envelope = taskies_crypto::parse(data)?;
+        let opened = self.any(|keys| taskies_crypto::open(keys, kind, id, &envelope))?;
+        if kind == Kind::Projects.as_str() {
+            self.lists.set_own(id, None);
+        }
+        Ok(opened)
+    }
+
+    fn open_shared(&mut self, kind: &str, id: &str, data: &Shared) -> Result<Value, Closed> {
+        let Some(keys) = self.lists.key(&data.group, &data.shared.kid) else {
+            return Err(Closed::Waits(data.group.clone()));
+        };
+        let shared = taskies_crypto::open_part(&keys, Part::Shared, kind, id, &data.shared)?;
+        let parsed = Kind::parse(kind).ok_or(Closed::Refused("unknown kind"))?;
+        // The server says which list a record is in; the record itself has to agree.
+        if list_of(parsed, &shared) != Some(data.list.as_str()) {
+            return Err(Closed::Refused("another list"));
+        }
+        let mut own = match &data.own {
+            None => Value::Null,
+            Some(envelope) => {
+                self.any(|keys| taskies_crypto::open_part(keys, Part::Own, kind, id, envelope))?
+            }
+        };
+        let fields = own.as_object_mut().map(std::mem::take).unwrap_or_default();
+        Ok(join(self.owned(
+            parsed,
+            data,
+            Parts {
+                shared,
+                own: fields,
+            },
+        )))
+    }
+
+    /// Takes the group out of the owner's part of a project, where only the owner can put it.
+    fn owned(&mut self, kind: Kind, data: &Shared, mut parts: Parts) -> Parts {
+        if kind == Kind::Projects
+            && let Some(group) = parts.own.remove("group")
+        {
+            let agreed = (group == data.group.as_str()).then_some(data.group.as_str());
+            self.lists.set_own(&data.list, agreed);
+        }
+        parts
+    }
+
+    /// The data to push for a write: under the list's group key when it has one, else under the
+    /// account's.
+    fn seal(
+        &self,
+        random: &mut dyn Random,
+        kind: &str,
+        id: &str,
+        data: &Value,
+    ) -> BridgeResult<Value> {
+        let own = &self.keys[0];
+        let parsed = Kind::parse(kind);
+        let list = parsed.and_then(|kind| list_of(kind, data));
+        let sealed = match (parsed, list, list.and_then(|list| self.lists.seals(list))) {
+            (Some(parsed), Some(list), Some((group, keys))) => {
+                let keys = keys.ok_or_else(|| {
+                    BridgeError::Refused("the key of this shared list cannot be read here".into())
+                })?;
+                let mut parts = split(parsed, data)
+                    .ok_or_else(|| BridgeError::Internal(format!("a tool wrote a bad {kind}")))?;
+                if parsed == Kind::Projects {
+                    parts.own.insert("group".to_owned(), json!(group));
+                }
+                let mut part = |keys: &Keys, part: Part, data: &Value| {
+                    taskies_crypto::seal_part(keys, random, part, kind, id, data).map_err(internal)
+                };
+                let shared = part(keys, Part::Shared, &parts.shared)?;
+                let private = match self.lists.joined(list) {
+                    true => None,
+                    false => Some(part(own, Part::Own, &Value::Object(parts.own))?),
+                };
+                serde_json::to_value(Shared {
+                    list: list.to_owned(),
+                    group: group.to_owned(),
+                    shared,
+                    own: private,
+                })
+            }
+            _ => serde_json::to_value::<Envelope>(
+                taskies_crypto::seal(own, random, kind, id, data).map_err(internal)?,
+            ),
+        };
+        sealed.map_err(internal)
+    }
+}
+
+fn internal(error: impl std::fmt::Display) -> BridgeError {
+    BridgeError::Internal(error.to_string())
 }
 
 pub struct Cache {
@@ -47,6 +167,8 @@ pub struct Cache {
     records: BTreeMap<(String, String), Entry>,
     /// Records left out because they did not open, since the last [`Cache::take_skipped`].
     skipped: usize,
+    /// Pulled records of shared lists whose group is not open, and that group.
+    waiting: BTreeMap<(String, String), (String, Value)>,
 }
 
 /// How a push went.
@@ -62,7 +184,11 @@ impl Cache {
     /// A cache for an account with end-to-end encryption, under the vault's key and the ones
     /// it replaced.
     pub fn sealed(keys: Keys, older: Vec<Keys>) -> Self {
-        Self::with(Some(Sealer { keys, older }))
+        let keys = std::iter::once(keys).chain(older).collect();
+        Self::with(Some(Sealer {
+            keys,
+            lists: Lists::default(),
+        }))
     }
 
     /// A cache for an account without end-to-end encryption.
@@ -76,6 +202,53 @@ impl Cache {
             cursor: 0,
             records: BTreeMap::new(),
             skipped: 0,
+            waiting: BTreeMap::new(),
+        }
+    }
+
+    /// The account's keys, the current one first; `None` without end-to-end encryption.
+    pub fn keys(&self) -> Option<&[Keys]> {
+        self.sealer.as_ref().map(|sealer| sealer.keys.as_slice())
+    }
+
+    /// The groups that records wait for.
+    pub fn wanted(&self) -> BTreeSet<String> {
+        self.waiting
+            .values()
+            .map(|(group, _)| group.clone())
+            .collect()
+    }
+
+    /// How many records wait for a group that does not open.
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
+    /// The groups whose keys the tools' writes need.
+    pub fn written(&self, puts: &[Put]) -> BTreeSet<String> {
+        let Some(sealer) = &self.sealer else {
+            return BTreeSet::new();
+        };
+        puts.iter()
+            .filter_map(|put| list_of(Kind::parse(&put.kind)?, put.data.as_ref()?))
+            .filter_map(|list| Some(sealer.lists.seals(list)?.0.to_owned()))
+            .collect()
+    }
+
+    /// Keeps an open group, and stores the records that waited for it.
+    pub fn hold(&mut self, group: Group) {
+        let id = group.header().group.clone();
+        if let Some(sealer) = &mut self.sealer {
+            sealer.lists.hold(group);
+        }
+        let waited: Vec<Value> = self
+            .waiting
+            .values()
+            .filter(|(group, _)| *group == id)
+            .map(|(_, item)| item.clone())
+            .collect();
+        for item in waited {
+            self.store(&item);
         }
     }
 
@@ -83,12 +256,15 @@ impl Cache {
     pub fn kid(&self) -> Option<String> {
         self.sealer
             .as_ref()
-            .map(|sealer| sealer.keys.kid().to_string())
+            .map(|sealer| sealer.keys[0].kid().to_string())
     }
 
     /// Stores one page of a pull (`pull` of `POST /api/v1/sync`) and the response's cursor.
     /// Returns `more`.
     pub fn pull(&mut self, response: &Value) -> BridgeResult<bool> {
+        if let (Some(sealer), Some(shares)) = (&mut self.sealer, response["shares"].as_array()) {
+            sealer.lists.set_joined(shares);
+        }
         for item in response["pull"]
             .as_array()
             .map(Vec::as_slice)
@@ -129,18 +305,7 @@ impl Cache {
                     }
                     Some(data) => match &self.sealer {
                         None => data.clone(),
-                        Some(sealer) => {
-                            let envelope = taskies_crypto::seal(
-                                &sealer.keys,
-                                random,
-                                &put.kind,
-                                &put.id,
-                                data,
-                            )
-                            .map_err(|error| BridgeError::Internal(error.to_string()))?;
-                            serde_json::to_value(envelope)
-                                .map_err(|error| BridgeError::Internal(error.to_string()))?
-                        }
+                        Some(sealer) => sealer.seal(random, &put.kind, &put.id, data)?,
                     },
                 };
                 let base = self
@@ -181,6 +346,7 @@ impl Cache {
                 .and_then(|put| put.data.clone())
             {
                 Some(data) => {
+                    let data = self.kept(kind, data);
                     self.records.insert(key, Entry { seq, data });
                 }
                 None => {
@@ -221,6 +387,20 @@ impl Cache {
         std::mem::take(&mut self.skipped)
     }
 
+    /// What is left of a write: the owner's private fields never reach a list of somebody else.
+    fn kept(&self, kind: &str, data: Value) -> Value {
+        let theirs = Kind::parse(kind).filter(|kind| {
+            list_of(*kind, &data).is_some_and(|list| {
+                self.sealer
+                    .as_ref()
+                    .is_some_and(|sealer| sealer.lists.joined(list))
+            })
+        });
+        theirs
+            .and_then(|kind| member_view(kind, &data))
+            .unwrap_or(data)
+    }
+
     fn store(&mut self, item: &Value) {
         let (Some(kind), Some(id)) = (item["kind"].as_str(), item["id"].as_str()) else {
             return;
@@ -230,23 +410,27 @@ impl Cache {
         let seq = item["seq"].as_i64().unwrap_or(0);
         let key = (kind.to_owned(), id.to_owned());
         let data = &item["data"];
+        self.waiting.remove(&key);
         if data.is_null() {
             self.records.remove(&key);
             return;
         }
-        let opened = match (&self.sealer, taskies_crypto::claims(data)) {
-            (None, false) => Ok(data.clone()),
-            (None, true) => Err("an envelope without a key"),
-            (Some(_), false) => Err("not an envelope"),
-            (Some(sealer), true) => taskies_crypto::parse(data)
-                .and_then(|envelope| sealer.open(kind, id, &envelope))
-                .map_err(|_| "does not open"),
+        let opened = match &mut self.sealer {
+            Some(sealer) => sealer.open(kind, id, data),
+            None if taskies_crypto::claims(data) => {
+                Err(Closed::Refused("an envelope without a key"))
+            }
+            None => Ok(data.clone()),
         };
         match opened {
             Ok(data) => {
                 self.records.insert(key, Entry { seq, data });
             }
-            Err(why) => {
+            Err(Closed::Waits(group)) => {
+                self.records.remove(&key);
+                self.waiting.insert(key, (group, item.clone()));
+            }
+            Err(Closed::Refused(why)) => {
                 // A plaintext leftover, a record of an unknown key, a damaged record, or an
                 // envelope in a plain account: the tools never see it, so they never write
                 // plaintext next to it.
@@ -271,7 +455,7 @@ pub fn brief(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rsauth::vault::{DataKey, Kid};
+    use rsauth::vault::{DataKey, Identity, Kid, Seat, Trust};
 
     use super::*;
 
@@ -369,6 +553,106 @@ mod tests {
         assert_eq!(cache.records()[0].data, Some(renamed));
         let again = cache.changes(&puts[..1], &mut random).expect("changes");
         assert_eq!(again[0]["base"], 11);
+    }
+
+    #[test]
+    fn shared_lists_use_their_groups_key() {
+        const OWNER: &str = "018f0000-0000-7000-8000-000000000001";
+        let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
+        let owner = Identity::generate(&mut random, OWNER).expect("identity");
+        let seat = Seat {
+            account: OWNER.into(),
+            key: owner.public(),
+            manager: true,
+        };
+        let id = rsauth::vault::new_id(&mut random);
+        let (group, _) = owner
+            .create_group(&mut random, &mut Trust::new(), &id, &[seat])
+            .expect("group");
+        let shared = |kind: &str, record: &str, shared: Value, own: Option<Value>| {
+            let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
+            let mut part = |keys: &Keys, part, data: &Value| {
+                taskies_crypto::seal_part(keys, &mut random, part, kind, record, data)
+                    .expect("seal")
+            };
+            json!(Shared {
+                list: "p1".into(),
+                group: id.clone(),
+                shared: part(group.keys(), Part::Shared, &shared),
+                own: own.map(|own| part(&keys(9), Part::Own, &own)),
+            })
+        };
+        let project = json!({ "id": "p1", "name": "Home", "createdAt": 1, "updatedAt": 1 });
+        let task = json!({ "id": "t1", "projectId": "p1", "title": "Milk", "labels": [],
+                           "createdAt": 1, "updatedAt": 1 });
+        let put = |data: &Value| Put {
+            kind: "tasks".into(),
+            id: "t1".into(),
+            data: Some(data.clone()),
+            updated_at: 2,
+        };
+        let pull = |own: bool| {
+            let part = |own_part: Value| own.then_some(own_part);
+            json!({
+                "cursor": 2,
+                "shares": [{ "id": "p1", "role": if own { "owner" } else { "editor" },
+                             "owner": OWNER, "group": id }],
+                "pull": [
+                    { "kind": "projects", "id": "p1", "seq": 1,
+                      "data": shared("projects", "p1", project.clone(), part(json!({ "group": id }))) },
+                    { "kind": "tasks", "id": "t1", "seq": 2,
+                      "data": shared("tasks", "t1", task.clone(), part(json!({ "labels": ["l1"] }))) },
+                    // The server put a record of the list under another one's id.
+                    { "kind": "tasks", "id": "t2", "seq": 2,
+                      "data": shared("tasks", "t2", json!({ "id": "t2", "projectId": "p2" }), None) },
+                ],
+            })
+        };
+
+        for own in [true, false] {
+            let mut cache = cache();
+            cache.pull(&pull(own)).expect("pull");
+            assert!(cache.records().is_empty());
+            assert_eq!(cache.wanted(), BTreeSet::from([id.clone()]));
+            cache.hold(group.clone());
+            assert_eq!((cache.waiting(), cache.take_skipped()), (0, 1));
+            let records = cache.records();
+            assert_eq!(records.len(), 2);
+            let labels = if own { json!(["l1"]) } else { json!([]) };
+            let data = records[1].data.clone().expect("task");
+            assert_eq!(data["labels"], labels);
+            assert!(
+                records[0]
+                    .data
+                    .as_ref()
+                    .expect("project")
+                    .get("group")
+                    .is_none()
+            );
+
+            let mut renamed = data;
+            renamed["title"] = json!("Oat milk");
+            renamed["labels"] = json!(["l2"]);
+            let puts = [put(&renamed)];
+            assert_eq!(cache.written(&puts), BTreeSet::from([id.clone()]));
+            let changes = cache.changes(&puts, &mut random).expect("changes");
+            assert!(!changes[0].to_string().contains("Oat milk"));
+            let sent = taskies_crypto::parse_shared(&changes[0]["data"]).expect("shared");
+            let view =
+                taskies_crypto::open_part(group.keys(), Part::Shared, "tasks", "t1", &sent.shared)
+                    .expect("open");
+            assert_eq!(
+                (&view["title"], &view["labels"]),
+                (&json!("Oat milk"), &json!([]))
+            );
+            assert_eq!(sent.own.is_some(), own);
+
+            let answer =
+                json!({ "cursor": 3, "accepted": [{ "kind": "tasks", "id": "t1", "seq": 3 }] });
+            cache.settle(&puts, &answer).expect("settle");
+            let kept = cache.records()[1].data.clone().expect("task");
+            assert_eq!(kept["labels"], if own { json!(["l2"]) } else { json!([]) });
+        }
     }
 
     #[test]

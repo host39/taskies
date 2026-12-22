@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@rstest/core";
 import type { Account, Project, Task } from "@taskies/wasm";
 import type { Change, Snapshot } from "@web/store/types";
-import { type ListRole, refusals, roleOf, without } from "@web/sync/shares";
+import { groupOf, type ListRole, refusals, roleOf, without } from "@web/sync/shares";
 
 const VIEW = "You can only view this list.";
 const OWNER = "Only the owner can change a shared list.";
@@ -9,7 +9,14 @@ const OWNER = "Only the owner can change a shared list.";
 const account = {
   id: "work",
   kind: "taskies",
-  state: { shares: { edit: "editor", mine: "owner", view: "viewer" } },
+  state: {
+    shares: {
+      edit: { role: "editor", owner: "u2", group: "theirs" },
+      mine: { role: "owner", owner: "u1", people: [], group: "claimed" },
+      view: { role: "viewer", owner: "u2" },
+    },
+    groups: { mine: "ours" },
+  },
 } as unknown as Account;
 const project = (id: string, parentId: string | null = null) =>
   ({ id, parentId, account: "work" }) as Project;
@@ -25,6 +32,19 @@ const refused = (change: Change) =>
   refusals([account], before, change).map(({ id, message }) => [id, message]);
 
 describe("shared lists on the device", () => {
+  test("the group of an own list comes from its record, never from the server", () => {
+    expect(["edit", "mine", "view"].map((id) => groupOf(account, id))).toEqual([
+      "theirs",
+      "ours",
+      undefined,
+    ]);
+    const unread = {
+      ...account,
+      state: { shares: { mine: { role: "owner", owner: "u1", group: "claimed" } } },
+    };
+    expect(groupOf(unread, "mine")).toBeUndefined();
+  });
+
   test("a role comes from the list's own account", () => {
     const roles = before.projects.map((item) => roleOf([account], item));
     expect(roles).toEqual(["editor", "owner", "viewer", undefined] satisfies (

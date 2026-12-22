@@ -7,8 +7,10 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::domains::sharing::{Role, Share, list_of, member_change, member_view, shareable};
-use crate::domains::sync::entities::{Change, Kind, Record, Verdict, Write, encrypted, judge};
+use taskies_domain::sync::shareable;
+
+use crate::domains::sharing::{Role, Share, group_of, list_of, member_change, member_view};
+use crate::domains::sync::entities::{Change, Kind, Record, Verdict, Write, judge};
 use crate::domains::sync::repositories::RecordTransaction;
 use crate::domains::sync::services::occurrences::preserve_receipt;
 use crate::domains::sync::services::sync_service::{Accepted, Reason, Rejected};
@@ -35,6 +37,8 @@ pub(super) fn seen(record: Record) -> Record {
 /// The lists the caller joined, with the stored records a push touches in them.
 pub(super) struct SharedLists {
     joined: HashMap<String, Share>,
+    /// The groups of the encrypted lists the caller can reach, by list.
+    groups: HashMap<String, String>,
     records: HashMap<Key, (Uuid, Record)>,
     departed: HashSet<String>,
 }
@@ -50,6 +54,10 @@ impl SharedLists {
             .iter()
             .filter(|share| share.role != Role::Owner)
             .map(|share| (share.list.clone(), share.clone()))
+            .collect();
+        let groups = shares
+            .iter()
+            .filter_map(|share| Some((share.list.clone(), share.group.clone()?)))
             .collect();
         // A live record of the caller's own always wins over a shared one with the same id, so
         // nobody can slip a record in front of it.
@@ -88,9 +96,22 @@ impl SharedLists {
         };
         Ok(Self {
             joined,
+            groups,
             records,
             departed,
         })
+    }
+
+    /// Whether `data` may name the group it names. A list keeps its group, and only its owner's
+    /// first record under one gives it a group.
+    pub(super) fn fits(&self, kind: Kind, data: &Value) -> bool {
+        let Some(list) = list_of(kind, data) else {
+            return true;
+        };
+        match self.groups.get(list) {
+            Some(group) => group_of(data) == Some(group),
+            None => group_of(data).is_none() || !self.joined.contains_key(list),
+        }
     }
 
     /// What to do with a change that touches a shared list; `None` for one that stays within the
@@ -147,8 +168,7 @@ fn live(record: Option<&Record>) -> bool {
 
 /// The list a change puts its record in; `None` for a deletion.
 fn destination(kind: Kind, change: &Change) -> Option<&str> {
-    let data = change.data.as_ref().filter(|data| !encrypted(data))?;
-    list_of(kind, data)
+    list_of(kind, change.data.as_ref()?)
 }
 
 /// Where the record is now.
@@ -194,6 +214,11 @@ pub(super) enum Outcome {
 }
 
 impl Route {
+    /// Whether the change is refused whatever it holds.
+    pub(super) fn refused(&self) -> bool {
+        matches!(self.plan, Plan::Refuse { .. })
+    }
+
     fn refuse(kind: Kind, current: Option<Record>, message: &'static str) -> Self {
         Self {
             kind,

@@ -273,7 +273,7 @@ pub fn check_vault(value: JsValue, held: JsValue, seen: f64) -> Result<(), JsVal
 }
 
 /// The highest epoch this device stored, from JavaScript: `None` on a first read.
-fn epoch(seen: Option<f64>) -> Result<Option<i64>, JsValue> {
+pub(crate) fn epoch(seen: Option<f64>) -> Result<Option<i64>, JsValue> {
     match seen {
         None => Ok(None),
         Some(value) if value.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&value) => {
