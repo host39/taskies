@@ -101,6 +101,18 @@ async fn nothing_outside_the_list_can_be_reached(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn records_with_the_same_id_stay_apart(pool: PgPool) {
+    world(pool).await.checks_same_ids().await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_restored_list_stays_private(pool: PgPool) {
+    world(pool).await.checks_restored_list().await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn people_who_leave_lose_the_list(pool: PgPool) {
     world(pool).await.checks_leaving().await;
 }

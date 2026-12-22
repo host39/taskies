@@ -10,6 +10,6 @@ mod service;
 pub use crate::domains::sharing::entities::{
     Access, Invitation, MAX_INVITED_AS, MAX_MEMBERS, Member, Role, Share,
 };
-pub use crate::domains::sharing::private::{keep_private, list_of, member_view, shareable};
+pub use crate::domains::sharing::private::{list_of, member_change, member_view, shareable};
 pub use crate::domains::sharing::repository::{Joined, NewMember, ShareRepository};
 pub use crate::domains::sharing::service::SharingService;

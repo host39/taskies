@@ -2,7 +2,7 @@
 //! serialized per user with a transaction-scoped advisory lock, `seq` from the global
 //! `records_seq` sequence.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -420,8 +420,11 @@ impl RecordTransaction for SqlxRecordTransaction {
 
     async fn shares(&mut self) -> DomainResult<Vec<Share>> {
         let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
-            "SELECT owner_id, list_id, role FROM list_members
+            "SELECT owner_id, list_id, role FROM list_members member
              WHERE user_id = $1 AND accepted_at IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM records own
+                               WHERE own.user_id = $1 AND own.kind = 'projects'
+                                 AND own.id = member.list_id AND own.data IS NOT NULL)
              UNION
              SELECT owner_id, list_id, 'owner' FROM list_members WHERE owner_id = $1
              ORDER BY list_id",
@@ -454,6 +457,7 @@ impl RecordTransaction for SqlxRecordTransaction {
               AND record.list_id = member.list_id
              WHERE member.user_id = $1 AND member.accepted_at IS NOT NULL
                AND (record.kind, record.id) IN (SELECT * FROM UNNEST($2::text[], $3::text[]))
+             ORDER BY member.accepted_at, member.id
              FOR UPDATE OF record",
         )
         .bind(self.user)
@@ -462,7 +466,9 @@ impl RecordTransaction for SqlxRecordTransaction {
         .fetch_all(&mut *self.transaction)
         .await
         .map_err(|error| DomainError::internal("database.shares.records.failed", error))?;
+        let mut found = HashSet::new();
         rows.into_iter()
+            .filter(|row| found.insert((row.record.kind.clone(), row.record.id.clone())))
             .map(|row| Ok((row.user_id, row.record.try_into()?)))
             .collect()
     }
@@ -482,12 +488,15 @@ impl RecordTransaction for SqlxRecordTransaction {
         .map_err(|error| DomainError::internal("database.shares.departed.failed", error))
     }
 
-    async fn leave_lists(&mut self) -> DomainResult<()> {
-        sqlx::query("DELETE FROM list_members WHERE user_id = $1 AND accepted_at IS NOT NULL")
-            .bind(self.user)
-            .execute(&mut *self.transaction)
-            .await
-            .map_err(|error| DomainError::internal("database.shares.leave.failed", error))?;
+    async fn end_sharing(&mut self) -> DomainResult<()> {
+        sqlx::query(
+            "DELETE FROM list_members
+             WHERE owner_id = $1 OR (user_id = $1 AND accepted_at IS NOT NULL)",
+        )
+        .bind(self.user)
+        .execute(&mut *self.transaction)
+        .await
+        .map_err(|error| DomainError::internal("database.shares.end.failed", error))?;
         Ok(())
     }
 
@@ -498,8 +507,9 @@ impl RecordTransaction for SqlxRecordTransaction {
         limit: usize,
     ) -> DomainResult<Vec<(bool, Record)>> {
         // What the user can reach has at most one live record per kind and id: their own, or
-        // else a shared one. A deletion is left out while there is one, since the record that
-        // replaced it (a move between lists) may be one the device just pushed.
+        // else the one in the list they joined first (two owners may use the same id). A deletion
+        // is left out while there is one, since the record that replaced it (a move between
+        // lists) may be one the device just pushed.
         let rows: Vec<PulledRow> = sqlx::query_as(
             "WITH shared AS NOT MATERIALIZED (
                SELECT record.kind, record.id, record.data, record.seq, record.updated_at
@@ -510,6 +520,13 @@ impl RecordTransaction for SqlxRecordTransaction {
                  AND NOT EXISTS (SELECT 1 FROM records own
                                  WHERE own.user_id = $1 AND own.kind = record.kind
                                    AND own.id = record.id AND own.data IS NOT NULL)
+                 AND NOT EXISTS (SELECT 1 FROM list_members earlier
+                                 JOIN records twin ON twin.user_id = earlier.owner_id
+                                  AND twin.kind = record.kind AND twin.id = record.id
+                                  AND twin.list_id = earlier.list_id
+                                 WHERE earlier.user_id = $1
+                                   AND (earlier.accepted_at, earlier.id)
+                                     < (member.accepted_at, member.id))
              ), pulled AS (
                SELECT false AS shared, kind, id, data, seq, updated_at FROM records own
                WHERE user_id = $1 AND seq > $2

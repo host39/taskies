@@ -38,6 +38,16 @@ async fn nothing_outside_the_list_can_be_reached() {
 }
 
 #[tokio::test]
+async fn records_with_the_same_id_stay_apart() {
+    world().await.checks_same_ids().await;
+}
+
+#[tokio::test]
+async fn a_restored_list_stays_private() {
+    world().await.checks_restored_list().await;
+}
+
+#[tokio::test]
 async fn people_who_leave_lose_the_list() {
     world().await.checks_leaving().await;
 }
