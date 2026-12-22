@@ -33,7 +33,9 @@ jobs:
         with:
           rust-version: stable
 
+      # Absent in projects created with `--no-native`.
       - name: Check the Tauri workspace
+        if: hashFiles('packages/native/Cargo.lock') != ''
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           rust-version: stable

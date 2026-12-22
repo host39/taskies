@@ -1,4 +1,4 @@
-.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-db test-bruno test-sync test-caldav test-etesync audit native native-check dev-native native-window android lint format type-check boundaries check ci build clean
+.PHONY: help install update update-latest setup dev dev-api dev-web run-api migrate seed migrations contracts wasm tools test test-sync test-caldav test-etesync audit check build clean
 
 .DEFAULT_GOAL := help
 
@@ -25,23 +25,16 @@ help:
 	@echo "  wasm           Build the domain to WebAssembly for the web app"
 	@echo "  tools          Install the wasm32 target and the matching wasm-bindgen CLI"
 	@echo "  test           Rust and TypeScript unit tests"
-	@echo "  test-db        Tests that need Postgres (ignored by default)"
-	@echo "  test-bruno     Bruno API tests (starts the API if needed)"
 	@echo "  test-sync      Two-device sync tests against this checkout's API on a database of its own (needs Postgres)"
 	@echo "  test-caldav    Live CalDAV tests against a server (CALDAV_TEST_URL, _USER, _PASSWORD)"
 	@echo "  test-etesync   Live EteSync tests against an Etebase server with open signup (ETESYNC_TEST_URL)"
 	@echo "  audit          Dependency advisories, licenses, and sources (needs cargo-deny and the network)"
-	@echo "  native         Build the Linux desktop app (.deb, AppImage) into packages/native/target"
-	@echo "  native-check   rustfmt, clippy, and tests of the Tauri apps (needs WebKitGTK, apps/dap/README.md)"
-	@echo "  android        Build the Android debug APK (needs the Android SDK and NDK, apps/apk/README.md)"
-	@echo "  dev-native     Run the desktop app against the web dev server (:4000)"
-	@echo "  lint           rustfmt, clippy, Rust import paths, Biome, markdownlint"
-	@echo "  format         Auto-fix formatting and lint"
-	@echo "  type-check     cargo check + tsc across the workspace"
-	@echo "  boundaries     Enforce crate dependency rules"
-	@echo "  check          format + lint + type-check + test + boundaries"
-	@echo "  ci             check without writes, plus contract drift"
+	@echo "  check          Format, lint, type-check, test, and check dependency boundaries"
 	@echo "  build          Release API binaries + production web bundle"
+	@echo "  native         Build the Linux desktop app (.deb, AppImage) into packages/native/target"
+	@echo "  android        Build the Android debug APK (needs the Android SDK and NDK, apps/apk/README.md)"
+	@echo "  native-check   rustfmt, clippy, and tests of the Tauri apps (needs WebKitGTK, apps/dap/README.md)"
+	@echo "  dev-native     Run the desktop app against the web dev server (:4000)"
 	@echo "  clean          Wipe build output, dependencies, and the database volume"
 
 install:
@@ -99,30 +92,6 @@ contracts:
 wasm:
 	pnpm --filter @taskies/wasm build
 
-# The Tauri apps (`apps/dap`, `apps/apk`, `apps/ios`) and `packages/native` are their own Cargo
-# workspace (`packages/native/README.md`): the root targets never build them, since they need
-# WebKitGTK and other system libraries.
-NATIVE := packages/native
-
-native: wasm
-	TASKIES_NATIVE=1 pnpm --filter @taskies/web build
-	pnpm --filter @taskies/dap tauri build
-
-android: wasm
-	TASKIES_NATIVE=1 pnpm --filter @taskies/web build
-	pnpm --filter @taskies/apk tauri android build --debug --apk --target aarch64
-
-native-check:
-	cargo fmt --manifest-path $(NATIVE)/Cargo.toml --all -- --check
-	cargo clippy --manifest-path $(NATIVE)/Cargo.toml --workspace --all-targets -- -D warnings
-	cargo test --manifest-path $(NATIVE)/Cargo.toml --workspace
-
-dev-native: wasm
-	$(MAKE) --no-print-directory -j 2 dev-web native-window
-
-native-window:
-	pnpm --filter @taskies/dap tauri dev
-
 tools:
 	rustup target add wasm32-unknown-unknown
 	cargo install wasm-bindgen-cli --version $(WASM_BINDGEN) --locked
@@ -130,12 +99,6 @@ tools:
 test: wasm
 	cargo test --workspace
 	pnpm test
-
-test-db:
-	$(WITH_API_ENV) cargo test --workspace -- --ignored --skip write_fixture
-
-test-bruno:
-	bash apps/api/tests/support/test-bruno.sh
 
 test-sync: wasm
 	bash apps/web/tests/support/taskies-server.sh
@@ -155,31 +118,17 @@ audit:
 	cargo deny --all-features --manifest-path $(NATIVE)/Cargo.toml check
 	pnpm audit --prod
 
-lint:
-	cargo fmt --all --check
-	cargo clippy --workspace --all-targets --all-features -- -D warnings
-	bash scripts/lint-rust-imports.sh
-	pnpm egress
-	pnpm check:all
-	pnpm check:markdown
-
-format:
+check: wasm
 	cargo fmt --all
 	pnpm check:fix:all
 	pnpm check:markdown:fix
-
-type-check: wasm
-	cargo check --workspace --all-targets --all-features
+	cargo clippy --workspace --all-targets --all-features -- -D warnings
+	cargo clippy -p taskies-api --all-targets --no-default-features -- -D warnings
+	bash scripts/lint-rust-imports.sh
+	pnpm egress
 	pnpm type-check
-
-boundaries:
+	$(MAKE) --no-print-directory test
 	pnpm boundaries
-
-check: format lint type-check test boundaries
-
-ci: lint type-check test boundaries contracts
-	git diff --exit-code -- $(CONTRACTS_TS) $(DOMAIN_TS) || (echo "Run 'make contracts' and commit the result." && false)
-	@test -z "$$(git ls-files --others --exclude-standard -- $(CONTRACTS_TS) $(DOMAIN_TS))" || (echo "Untracked bindings: run 'make contracts' and commit." && false)
 
 build:
 	cargo build --release -p taskies-api -p taskies-database
@@ -191,3 +140,6 @@ clean:
 	cargo clean
 	find . -name node_modules -type d -prune -exec rm -rf {} +
 	find . \( -name dist -o -name out -o -name .run \) -type d -prune -exec rm -rf {} +
+
+# Desktop and mobile apps.
+-include native.mk

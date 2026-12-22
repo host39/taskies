@@ -295,7 +295,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    #[ignore = "requires Postgres: run `make test-db`"]
+    #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
     async fn stores_settings_runs_and_snapshots(pool: PgPool) {
         let user = setup(&pool).await;
         let repository = SqlxBackupRepository::new(pool.clone());
