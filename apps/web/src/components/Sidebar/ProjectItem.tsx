@@ -7,11 +7,13 @@ import { useUi } from "@web/components/Shell/ui";
 import { AddProject } from "@web/components/Sidebar/AddProject";
 import { ProjectMenu } from "@web/components/Sidebar/ProjectMenu";
 import { projectPath } from "@web/routes/path";
+import { useRole } from "@web/sync/hooks";
+import { isJoined } from "@web/sync/shares";
 import { colorHex } from "@web/views/colors";
 import { dragId } from "@web/views/drag";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type CSSProperties, type FormEvent, useState } from "react";
-import { LuChevronDown, LuGripVertical } from "react-icons/lu";
+import { LuChevronDown, LuEye, LuGripVertical, LuUsers } from "react-icons/lu";
 import { NavLink } from "react-router-dom";
 
 type ProjectItemProps = {
@@ -34,7 +36,10 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState(project.name);
+  const role = useRole(project.id);
+  const joined = isJoined(role);
   const sortable = useSortable({
+    disabled: { draggable: joined },
     id: dragId("project", project.id),
     data: { type: "project", id: project.id, label: project.name },
   });
@@ -84,15 +89,17 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
         </form>
       ) : (
         <div className="group relative" {...sortable.listeners}>
-          <button
-            ref={sortable.setActivatorNodeRef}
-            type="button"
-            className="drag-handle absolute top-1.5 -left-3 w-3"
-            {...sortable.attributes}
-            aria-label={`Move project ${project.name}`}
-          >
-            <LuGripVertical aria-hidden size={14} />
-          </button>
+          {!joined && (
+            <button
+              ref={sortable.setActivatorNodeRef}
+              type="button"
+              className="drag-handle absolute top-1.5 -left-3 w-3"
+              {...sortable.attributes}
+              aria-label={`Move project ${project.name}`}
+            >
+              <LuGripVertical aria-hidden size={14} />
+            </button>
+          )}
           <NavLink
             to={projectPath(project.id)}
             style={indent}
@@ -108,6 +115,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
             <span className={`flex-1 truncate ${subprojects ? "md:pr-6" : ""}`}>
               {project.name}
             </span>
+            {role && <SharedMark viewOnly={role === "viewer"} />}
             {count > 0 && (
               <span className="nav-count md:group-focus-within:opacity-0 md:group-hover:opacity-0">
                 <span className="sr-only">, open tasks: </span>
@@ -150,5 +158,17 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
         <AddProject parentId={project.id} depth={depth + 1} onDone={() => setAdding(false)} />
       )}
     </li>
+  );
+}
+
+/** Says that others are in the list, or that the user can only view it. */
+function SharedMark({ viewOnly }: { viewOnly: boolean }) {
+  const Icon = viewOnly ? LuEye : LuUsers;
+  const text = viewOnly ? "Shared, view only" : "Shared";
+  return (
+    <span className="shrink-0 text-faint" title={text}>
+      <span className="sr-only">, {text}</span>
+      <Icon aria-hidden size={13} />
+    </span>
   );
 }

@@ -11,6 +11,8 @@ type TaskCheckProps = {
   hasSubtasks?: boolean;
   /** Open subtasks that hold the task back. */
   blocked?: number;
+  /** Drawn, but not to tick: the task is in a list the user can only view. */
+  disabled?: boolean;
   onToggle: () => void;
   className?: string;
 };
@@ -22,6 +24,7 @@ export function TaskCheck({
   ticking = false,
   hasSubtasks = false,
   blocked = 0,
+  disabled = false,
   onToggle,
   className,
 }: TaskCheckProps) {
@@ -57,6 +60,7 @@ export function TaskCheck({
         aria-label={`Complete ${task.title}`}
         aria-description={hint}
         checked={checked || ticking}
+        disabled={disabled}
         onChange={onToggle}
         className="absolute inset-0 m-0 cursor-pointer appearance-none rounded-[inherit] focus-visible:outline-none"
       />

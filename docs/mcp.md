@@ -59,6 +59,7 @@ Rules the tools follow:
 
 - **Defaults.** `add_task` resolves the new task with `taskies_domain::defaults::resolve`: typed fields, then quick-add syntax, then project defaults, then the user's global defaults (the synced `settings` record), then the app's own ([defaults](./defaults.md)). A label that does not exist yet is created. An account that has no Inbox yet gets one (id `inbox`, as the apps use).
 - **Recurring tasks.** `complete_task` moves a repeating task to its next date and keeps it open; it is never deleted, copied or crossed out ([recurrence](./recurrence.md)). Repeats after completion count from the day in the caller's `utcOffsetMinutes`.
+- **Shared lists.** The tools also see the [lists shared with the account](./sync.md#shared-lists). A change its role refuses comes back as an error with the reason.
 - **Conflicts.** Writes use the `seq` read a moment earlier as `base`; if a device changed the record in between, the later change wins as in [sync](./sync.md).
 
 ## Stdio

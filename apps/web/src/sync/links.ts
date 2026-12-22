@@ -70,6 +70,7 @@ import {
 } from "@web/sync/milestones-title";
 import { projectAccounts } from "@web/sync/outbox";
 import { Peer, PeerError, peerBase } from "@web/sync/peer";
+import { isJoined } from "@web/sync/shares";
 import { readState } from "@web/sync/taskies";
 import { localDateTime } from "@web/views/dates";
 import type { Workspace } from "@web/workspace/workspace";
@@ -2343,9 +2344,13 @@ export class Links {
     } else await this.save(id, link, tasks);
   }
 
+  /** The account's own projects: a list others share with it keeps no links of theirs. */
   private ownership(id: string) {
-    const accounts = projectAccounts(this.workspace.snapshot().projects);
-    return (project: string) => accounts.get(project) === id;
+    const { projects } = this.workspace.snapshot();
+    const accounts = projectAccounts(projects);
+    const state = this.sync.account(id)?.state;
+    const shares = readState(state).shares ?? {};
+    return (project: string) => accounts.get(project) === id && !isJoined(shares[project]);
   }
 
   private async action(

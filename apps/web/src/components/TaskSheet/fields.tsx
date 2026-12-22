@@ -19,8 +19,9 @@ import {
 } from "@web/components/TaskSheet/rows";
 import { useMinute } from "@web/components/Time/useNow";
 import { isNative } from "@web/native";
-import { useSync, useSyncState } from "@web/sync/hooks";
+import { useRole, useSync, useSyncState } from "@web/sync/hooks";
 import { openExternal } from "@web/sync/return";
+import { isJoined, type ListRole } from "@web/sync/shares";
 import { colorHex } from "@web/views/colors";
 import { agoLabel, dayMonth, localDate } from "@web/views/dates";
 import { startsLater } from "@web/views/start";
@@ -72,6 +73,7 @@ export function Place({ task }: { task: Task }) {
 
 /** The task's name, edited in place and saved on blur or Enter. */
 export function TitleRow({ task, edits }: { task: Task; edits: Edits }) {
+  const readOnly = useRole(task.projectId) === "viewer";
   const done = task.completedAt !== null;
   return (
     <textarea
@@ -79,6 +81,7 @@ export function TitleRow({ task, edits }: { task: Task; edits: Edits }) {
       placeholder="Task name"
       rows={1}
       className={`field-sizing-content min-w-0 flex-1 resize-none bg-transparent text-xl leading-7 font-semibold wrap-anywhere focus-visible:outline-none ${done ? "text-muted line-through" : "text-fg"}`}
+      readOnly={readOnly}
       value={edits.title}
       maxLength={500}
       onChange={(event) => edits.setTitle(event.target.value.replace(/\n/g, " "))}
@@ -94,13 +97,15 @@ export function TitleRow({ task, edits }: { task: Task; edits: Edits }) {
 }
 
 /** The description, growing with its text. */
-export function NotesField({ edits }: { edits: Edits }) {
+export function NotesField({ task, edits }: { task: Task; edits: Edits }) {
+  const readOnly = useRole(task.projectId) === "viewer";
   return (
     <textarea
       aria-label="Description"
       placeholder="Description"
       rows={1}
       className="block field-sizing-content w-full resize-none bg-transparent text-sm leading-6 text-fg wrap-anywhere placeholder:text-muted focus-visible:outline-none max-md:text-base"
+      readOnly={readOnly}
       value={edits.notes}
       onChange={(event) => edits.setNotes(event.target.value)}
       onBlur={edits.saveNotes}
@@ -108,23 +113,30 @@ export function NotesField({ edits }: { edits: Edits }) {
   );
 }
 
-/** Every field of a task as a row of its name and value. */
+/**
+ * Every field of a task as a row of its name and value. Labels and reminders are the owner's own
+ * in a shared list, so others do not get them.
+ */
 export function Fields({ task, edits }: { task: Task; edits: Edits }) {
   const { today } = useUi();
   const { save } = edits;
+  const role = useRole(task.projectId);
+  const joined = isJoined(role);
   return (
-    <>
+    <fieldset disabled={role === "viewer"} className="contents">
       <DueRow due={task.due} onChange={(due) => save({ due })} />
       <PriorityRow value={task.priority} onChange={(priority) => save({ priority })} />
-      <RemindersRow
-        reminders={task.reminders ?? []}
-        mode={task.reminderMode ?? "once"}
-        start={task.start ?? null}
-        due={task.due}
-        onChange={(reminders, reminderMode) => save({ reminders, reminderMode })}
-      />
+      {!joined && (
+        <RemindersRow
+          reminders={task.reminders ?? []}
+          mode={task.reminderMode ?? "once"}
+          start={task.start ?? null}
+          due={task.due}
+          onChange={(reminders, reminderMode) => save({ reminders, reminderMode })}
+        />
+      )}
       <RepeatRow recurrence={task.recurrence ?? null} due={task.due} onChange={edits.repeat} />
-      <LabelsRow selected={task.labels} onChange={(labels) => save({ labels })} />
+      {!joined && <LabelsRow selected={task.labels} onChange={(labels) => save({ labels })} />}
       <StartRow
         start={task.start ?? null}
         hidden={startsLater(task, today)}
@@ -135,7 +147,7 @@ export function Fields({ task, edits }: { task: Task; edits: Edits }) {
         sectionId={task.sectionId ?? undefined}
         onPick={edits.move}
       />
-    </>
+    </fieldset>
   );
 }
 
@@ -143,6 +155,7 @@ export function Fields({ task, edits }: { task: Task; edits: Edits }) {
 export function Subtasks({ task }: { task: Task }) {
   const { openTask } = useUi();
   const { listed, done, total, add } = useSubtasks(task);
+  const role = useRole(task.projectId);
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
   const field = useRef<HTMLInputElement>(null);
@@ -168,16 +181,18 @@ export function Subtasks({ task }: { task: Task }) {
             </span>
           )}
         </h3>
-        <button
-          type="button"
-          className="outline-button h-7 px-2.5 text-xs"
-          aria-label="Add Subtask"
-          aria-expanded={adding}
-          onClick={() => setAdding(true)}
-        >
-          <LuPlus aria-hidden size={13} />
-          Add
-        </button>
+        {role !== "viewer" && (
+          <button
+            type="button"
+            className="outline-button h-7 px-2.5 text-xs"
+            aria-label="Add Subtask"
+            aria-expanded={adding}
+            onClick={() => setAdding(true)}
+          >
+            <LuPlus aria-hidden size={13} />
+            Add
+          </button>
+        )}
       </div>
       {listed.length > 0 && (
         <ul className="border-t border-line">
@@ -232,14 +247,23 @@ type ActionsInput = {
   task: Task;
   edits: Edits;
   completion: ReturnType<typeof useCompletion>;
+  role: ListRole | undefined;
   onClose: () => void;
   onAsk?: (task: Task) => void;
 };
 
 /** An open task's menu: the AI helper, completing it in other ways, and delete. */
-export function taskActions({ task, edits, completion, onClose, onAsk }: ActionsInput): MenuItem[] {
+export function taskActions({
+  task,
+  edits,
+  completion,
+  role,
+  onClose,
+  onAsk,
+}: ActionsInput): MenuItem[] {
   const items: MenuItem[] = [];
   if (onAsk) items.push({ label: "Ask AI", icon: LuSparkles, onSelect: () => onAsk(task) });
+  if (role === "viewer") return items;
   items.push(...completeAllItems(completion.blocked, completion.completeAll));
   if (task.recurrence && task.completedAt === null) {
     items.push({

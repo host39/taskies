@@ -1,4 +1,6 @@
 import { Dialog } from "@web/components/Dialog/Dialog";
+import { useSyncState } from "@web/sync/hooks";
+import { roleOf } from "@web/sync/shares";
 import { colorHex } from "@web/views/colors";
 import { projectRows } from "@web/views/projects";
 import { useWorkspaceState } from "@web/workspace/hooks";
@@ -28,7 +30,9 @@ export function ProjectDialog({ open, onClose, ...props }: ProjectDialogProps) {
 }
 
 function Choices({ projectId, sectionId, onPick }: Omit<ProjectDialogProps, "open" | "onClose">) {
-  const { projects, sections } = useWorkspaceState();
+  const { projects: all, sections } = useWorkspaceState();
+  const { accounts } = useSyncState();
+  const projects = all.filter((project) => roleOf(accounts, project) !== "viewer");
   const rows = [
     ...projects.filter((project) => project.inbox).map((project) => ({ project, depth: 0 })),
     ...projectRows(projects),

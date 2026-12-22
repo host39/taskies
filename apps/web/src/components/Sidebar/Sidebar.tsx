@@ -2,6 +2,7 @@ import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { subprojects } from "@taskies/wasm";
 import { useDragging } from "@web/components/Drag/useDragging";
 import { Logo } from "@web/components/Logo/Logo";
+import { Invitations } from "@web/components/Sharing/Invitations";
 import { collapsedIds, toggleCollapsed, useCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
 import { AccountHeading } from "@web/components/Sidebar/AccountHeading";
@@ -181,6 +182,7 @@ export function Sidebar({ onHide }: { onHide: () => void }) {
             <LuPlus aria-hidden size={15} />
           </button>
         </div>
+        <Invitations />
         <SortableContext
           id="sidebar-projects"
           items={visible.map((row) => dragId("project", row.project.id))}

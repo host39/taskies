@@ -12,6 +12,8 @@ import {
   apiRoutes,
   CHECKSUM_HEADER,
   errorResponseSchema,
+  type ListRole,
+  listRoleSchema,
   MAX_PUSH,
   type PushChange,
   REQUEST_ID_HEADER,
@@ -51,6 +53,7 @@ import {
   SyncError,
 } from "@web/sync/types";
 import { TaskiesVault } from "@web/sync/vault";
+import { z } from "zod";
 
 /** The record kind and id of the keyring (`docs/e2ee.md`). */
 export const KEYRING = "keyring";
@@ -64,7 +67,7 @@ export const KEYRING = "keyring";
  * `seq`, the `base` of the next keyring push; `pending` means the keyring still has to be pushed.
  * `off` is the sealed "off" keyring of a vault removal in progress, and `released` the key id of a
  * cached key that a sealed "off" keyring showed was turned off, so a vault of another key may
- * follow it.
+ * follow it. `shares` are the shared lists the account can reach, with its role in each.
  */
 export type TaskiesState = {
   cursor: number;
@@ -76,6 +79,7 @@ export type TaskiesState = {
   pending?: boolean;
   off?: Keyring;
   released?: string;
+  shares?: Record<string, ListRole>;
 };
 
 const CONTENT = new Set<string>(KINDS);
@@ -92,6 +96,8 @@ export function readState(state: unknown): TaskiesState {
   if (value.pending) result.pending = true;
   if (value.off && typeof value.off === "object") result.off = value.off;
   if (typeof value.released === "string" && value.released) result.released = value.released;
+  const shares = z.record(z.string(), listRoleSchema).safeParse(value.shares).data;
+  if (shares) result.shares = shares;
   return result;
 }
 
@@ -393,6 +399,12 @@ class Run {
   /** Adds one sync response. Returns `false` when the run must stop (locked). */
   async absorb(response: SyncResponse): Promise<boolean> {
     this.more = response.more;
+    if (response.shares) {
+      const roles = response.shares.map(
+        ({ id, role }) => [id, listRoleSchema.parse(role)] as const
+      );
+      this.state.shares = Object.fromEntries(roles);
+    }
     for (const accepted of response.accepted) this.accept(accepted);
     for (const rejected of response.rejected) await this.reject(rejected);
     let cursor = this.state.cursor;
@@ -458,7 +470,11 @@ class Run {
       );
       return;
     }
-    // The server's copy is newer: store it instead of the local change.
+    // The server's copy is newer, or the role in a shared list does not allow the change (then
+    // with a message): store it instead of the local change.
+    if (rejected.message && !this.warnings.includes(rejected.message)) {
+      this.warnings.push(rejected.message);
+    }
     const { data } = rejected.current;
     const opened = await this.open(rejected.kind, rejected.id, data);
     if (opened !== undefined) remoteRow(this.remote, rejected.kind as Kind, rejected.id, opened);

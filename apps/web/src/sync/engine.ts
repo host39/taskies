@@ -64,6 +64,7 @@ import {
 import { Links } from "@web/sync/links";
 import { accountsFor, outboxEntries } from "@web/sync/outbox";
 import { changeVault, createVault, unlockPassphrase } from "@web/sync/passphrase/stretch";
+import { refusals, roleOf, without } from "@web/sync/shares";
 import { encrypted, readState, type TaskiesState, usableKey } from "@web/sync/taskies";
 import {
   type AccountStatus,
@@ -263,6 +264,7 @@ export class Sync {
     workspace.track({
       complete: (id, now, all) => this.links.complete(id, now, all),
       record: (before, after, change) => this.record(before, after, change),
+      allowed: (before, change) => this.allowed(before, change),
       written: (written) => this.written(written),
     });
   }
@@ -358,9 +360,16 @@ export class Sync {
 
   private record(before: Snapshot, after: Snapshot, change: Change): DeviceChange | undefined {
     if (change.projects) this.checkDavxProjects(before.projects, after.projects);
+    const [refused] = refusals(this.state.accounts, before, change);
+    if (refused) throw new Error(refused.message);
     const accounts = new Set(this.state.accounts.map((account) => account.id));
     const entries = outboxEntries(before, after, change, accounts, this.version++, this.now());
     return entries.length ? { outbox: { put: entries } } : undefined;
+  }
+
+  /** The change without what the roles in shared lists refuse. */
+  private allowed(before: Snapshot, change: Change): Change {
+    return without(change, refusals(this.state.accounts, before, change));
   }
 
   private checkDavxProjects(before: Snapshot["projects"], after: Snapshot["projects"]): void {
@@ -656,15 +665,31 @@ export class Sync {
 
   /**
    * What a run brought in, ready to store: projects join the account, settings keep this
-   * device's own fields, and records with newer local edits are left alone.
+   * device's own fields, and records with newer local edits are left alone. So are those of a
+   * shared list that reached this device through another account already.
    */
   private incoming(account: string, remote: Change, changed: (id: string) => boolean): Change {
     const result: Change = {};
     const local = this.workspace.settings();
+    const snapshot = this.workspace.snapshot();
+    const elsewhere = new Set(
+      snapshot.projects
+        .filter((project) => project.account !== account && roleOf(this.state.accounts, project))
+        .map((project) => project.id)
+    );
+    const list = (kind: Kind, row: Row | undefined) =>
+      kind === "projects" ? row?.id : (row as { projectId?: string } | undefined)?.projectId;
     for (const kind of KINDS) {
       const rows = remote[kind] as Rows<Row> | undefined;
       if (!rows) continue;
-      const keep = (id: string) => !changed(syncKey(account, kind, id));
+      const other = new Set(
+        elsewhere.size
+          ? [...(snapshot[kind] as Row[]), ...(rows.put ?? [])]
+              .filter((row) => elsewhere.has(list(kind, row) ?? ""))
+              .map((row) => row.id)
+          : []
+      );
+      const keep = (id: string) => !other.has(id) && !changed(syncKey(account, kind, id));
       const put = (rows.put ?? [])
         .filter((row) => keep(row.id))
         .map((row) => adopt(kind, row, account, local));

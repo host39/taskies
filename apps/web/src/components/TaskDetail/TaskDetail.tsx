@@ -19,6 +19,7 @@ import {
 } from "@web/components/TaskSheet/fields";
 import { TaskPanel } from "@web/components/TaskSheet/TaskPanel";
 import { TimeSection } from "@web/components/Time/TimeSection";
+import { useRole } from "@web/sync/hooks";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { type ReactNode, useEffect } from "react";
 
@@ -75,6 +76,7 @@ function Editor({ task, onClose, onAsk }: Omit<TaskDetailProps, "taskId"> & { ta
   const { error } = useWorkspaceState();
   const edits = useEdits(task);
   const completion = useCompletion(task);
+  const role = useRole(task.projectId);
   const attach = useAttach(task.id);
   const drop = useFileDrop(attach);
 
@@ -88,7 +90,7 @@ function Editor({ task, onClose, onAsk }: Omit<TaskDetailProps, "taskId"> & { ta
         <Menu
           label="Task Options"
           className="square-button"
-          items={taskActions({ task, edits, completion, onClose, onAsk })}
+          items={taskActions({ task, edits, completion, role, onClose, onAsk })}
         />
       }
       footer={<TaskDates task={task} />}
@@ -102,7 +104,7 @@ function Editor({ task, onClose, onAsk }: Omit<TaskDetailProps, "taskId"> & { ta
         <TaskToggle task={task} className="mt-1" />
         <TitleRow task={task} edits={edits} />
       </div>
-      <NotesField edits={edits} />
+      <NotesField task={task} edits={edits} />
       <div className="task-fields">
         <Fields task={task} edits={edits} />
         <TimeSection task={task} />

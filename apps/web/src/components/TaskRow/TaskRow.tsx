@@ -14,6 +14,7 @@ import { useTaskKeys } from "@web/components/TaskRow/useTaskKeys";
 import { SpentMark, useSpentShown } from "@web/components/Time/SpentMark";
 import { timerItems } from "@web/components/Time/timerItems";
 import { reducedMotion } from "@web/motion";
+import { useRole } from "@web/sync/hooks";
 import { colorHex } from "@web/views/colors";
 import { dueLabel, shortDate } from "@web/views/dates";
 import { dragId } from "@web/views/drag";
@@ -95,7 +96,9 @@ export function TaskRow(props: TaskRowProps) {
 }
 
 function SortableRow(props: TaskRowProps) {
+  const viewOnly = useRole(props.task.projectId) === "viewer";
   const sortable = useSortable({
+    disabled: { draggable: viewOnly },
     id: dragId("task", props.task.id),
     data: { type: "task", id: props.task.id, label: props.task.title },
   });
@@ -178,6 +181,7 @@ function Row({
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const done = task.completedAt !== null;
   const later = startsLater(task, today);
+  const viewOnly = useRole(task.projectId) === "viewer";
   const canIndent = sortable && indent(tasks, task.id) !== null;
   const canOutdent = sortable && task.parentId !== null;
   const completion = useCompletion(task);
@@ -185,7 +189,7 @@ function Row({
   const keys = useTaskKeys(task, () => toggle());
   const swipe = useSwipe(
     (action) => (action === "complete" ? toggle() : keys.pick("date")),
-    !drag?.dragging
+    !drag?.dragging && !viewOnly
   );
 
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -222,7 +226,7 @@ function Row({
   };
 
   const items: MenuItem[] = [];
-  if (sortable) {
+  if (sortable && !viewOnly) {
     items.push(
       {
         label: "Make Subtask",
@@ -238,23 +242,25 @@ function Row({
       }
     );
   }
-  items.push(
-    ...completeAllItems(completion.blocked, completion.completeAll),
-    ...repeatItems(task, {
-      forever: () => run(() => workspace.completeForever(task.id)),
-      remove: () => run(() => workspace.setRecurrence(task.id, null)),
-    })
-  );
-  items.push(
-    { label: "Schedule", icon: LuCalendar, onSelect: () => keys.pick("date") },
-    ...timerItems(workspace, run, task.id),
-    {
+  if (!viewOnly) {
+    items.push(
+      ...completeAllItems(completion.blocked, completion.completeAll),
+      ...repeatItems(task, {
+        forever: () => run(() => workspace.completeForever(task.id)),
+        remove: () => run(() => workspace.setRecurrence(task.id, null)),
+      }),
+      { label: "Schedule", icon: LuCalendar, onSelect: () => keys.pick("date") }
+    );
+  }
+  items.push(...timerItems(workspace, run, task.id));
+  if (!viewOnly) {
+    items.push({
       label: "Delete",
       icon: LuTrash2,
       danger: true,
       onSelect: () => run(() => workspace.deleteTask(task.id)),
-    }
-  );
+    });
+  }
   const indentStyle = indentation(depth);
 
   return (
@@ -280,7 +286,7 @@ function Row({
             className={`absolute inset-x-2 h-0.5 rounded bg-accent ${drag.line === "before" ? "-top-px" : "-bottom-px"}`}
           />
         )}
-        {drag && (
+        {drag && !viewOnly && (
           <button
             ref={drag.handle}
             type="button"
@@ -312,6 +318,7 @@ function Row({
           ticking={ticking}
           blocked={completion.blocked}
           hasSubtasks={completion.hasSubtasks}
+          disabled={viewOnly}
           onToggle={toggle}
           className="mt-px"
         />
