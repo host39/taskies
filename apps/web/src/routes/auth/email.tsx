@@ -6,7 +6,7 @@ import { settingsPath } from "@web/routes/path";
 import { emailVerify, isStep, type MfaStep, type SignIn } from "@web/sync/auth";
 import { forget, linkToken, masked, type Waiting, waiting } from "@web/sync/email";
 import { useSync } from "@web/sync/hooks";
-import { browserStore, complete, host } from "@web/sync/signin";
+import { browserStore, complete, host, returnSection } from "@web/sync/signin";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -69,7 +69,7 @@ export default function EmailLinkPage() {
     });
     if (outcome.pending) {
       setState({ step: "pending", server: outcome.server, token: outcome.token });
-    } else navigate(settingsPath("accounts"), { replace: true });
+    } else navigate(settingsPath(returnSection(found.intent)), { replace: true });
   };
 
   if (state.step === "second") {
@@ -79,7 +79,9 @@ export default function EmailLinkPage() {
           url={state.waiting.server}
           step={state.challenge}
           onSession={(session) => finish(state.waiting, session)}
-          onCancel={() => navigate(settingsPath("accounts"), { replace: true })}
+          onCancel={() =>
+            navigate(settingsPath(returnSection(state.waiting.intent)), { replace: true })
+          }
         />
       </AuthPanel>
     );

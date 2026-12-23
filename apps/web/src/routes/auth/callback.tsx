@@ -6,7 +6,7 @@ import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { settingsPath } from "@web/routes/path";
 import { useSync } from "@web/sync/hooks";
 import { finishOidc, flowStore } from "@web/sync/oidc";
-import { complete } from "@web/sync/signin";
+import { complete, returnSection } from "@web/sync/signin";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -43,7 +43,7 @@ export default function CallbackPage() {
         const outcome = await complete(sync, { ...result, method: "oidc" });
         if (outcome.pending) {
           setProgress({ step: "pending", server: outcome.server, token: outcome.token });
-        } else navigate(settingsPath("accounts"), { replace: true });
+        } else navigate(settingsPath(returnSection(result.intent)), { replace: true });
       })
       .catch((error: unknown) => {
         setProgress({

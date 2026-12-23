@@ -26,6 +26,13 @@ async function setup(server: string, setupToken: string, username: string) {
   return { username, password, token: signed.outcome.token };
 }
 
+async function session(server: string, account: { username: string; password: string }) {
+  const signed = await signIn(server, account);
+  wipe(signed);
+  if (isStep(signed.outcome)) throw new Error("Unexpected second step.");
+  return signed.outcome.token;
+}
+
 async function device(token: string, now: () => number) {
   const store = new MemoryStore();
   const workspace = await Workspace.open(store, now);
@@ -107,7 +114,7 @@ test.runIf(process.env.LINKS_TEST_DISPOSABLE === "1")(
     const project = await workspace.addProject({ name: "Outdoors", account: id });
     await sync.runAll(true);
     expect(contacts).toBe(before);
-    await sync.links.pair(id, HABITS, habits.username, habits.password);
+    await sync.links.connect(id, "habits", HABITS, await session(HABITS, habits));
     expect(sync.links.view(id)?.habits).toMatchObject([{ id: "walk", name: "Walk" }]);
     await sync.links.select(id, "walk", project.id);
     const [task] = workspace.snapshot().tasks;
@@ -124,12 +131,9 @@ test.runIf(process.env.LINKS_TEST_DISPOSABLE === "1")(
     await workspace.updateTask(task.id, { notes: "Take water" });
     await sync.runAll(true);
 
-    const signed = await signIn(TASKIES, tasks);
-    wipe(signed);
-    if (isStep(signed.outcome)) throw new Error("Unexpected second step.");
-    const other = await device(signed.outcome.token, now);
+    const other = await device(await session(TASKIES, tasks), now);
     expect(other.workspace.task(task.id)?.notes).toBe("Take water");
-    await other.sync.links.pair(other.id, HABITS, habits.username, habits.password);
+    await other.sync.links.connect(other.id, "habits", HABITS, await session(HABITS, habits));
     expect(other.sync.links.view(other.id)?.habits).toMatchObject([{ taskId: task.id }]);
 
     // Both devices complete slot one before either syncs. Only one event counts.

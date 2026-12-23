@@ -70,7 +70,7 @@ import {
   titlePush,
 } from "@web/sync/milestones-title";
 import { projectAccounts } from "@web/sync/outbox";
-import { Peer, PeerError, peerBase } from "@web/sync/peer";
+import { Peer, type PeerApp, PeerError, peerBase } from "@web/sync/peer";
 import { isJoined } from "@web/sync/shares";
 import { encrypted, readState } from "@web/sync/taskies";
 import { localDateTime } from "@web/views/dates";
@@ -78,7 +78,7 @@ import type { Workspace } from "@web/workspace/workspace";
 import { z } from "zod";
 
 const prefix = "link:habits:";
-type MilestonesSelection = { owner: string; admitToProject?: boolean } & (
+type MilestonesSelection = { admitToProject?: boolean } & (
   | { localId: string; remoteId: string }
   | { projectId: string; remoteId: string }
   | { localId: string; remoteProjectId: string }
@@ -90,12 +90,18 @@ type MilestonesCommit = {
 };
 type Status = "synced" | "syncing" | "paused" | "error" | "signedOut";
 type Request =
-  | { server: string; username: string; password: string }
+  | { server: string; token: string }
   | { habitId: string; projectId: string }
   | { remove: string }
   | { disconnect: true };
 const inactive = () => new PeerError("Sync an unencrypted Taskies account first.");
 const different = () => new PeerError("Reconnect using the original server and account.", 403);
+
+/** Ends a session at a peer server; one it cannot end now expires there. */
+async function signOut(server: string, token: string, app: PeerApp) {
+  const peer = new Peer(server, new AbortController().signal, undefined, app);
+  await peer.logout(token).catch(() => undefined);
+}
 
 function confirmsMilestonesCompletion(pair: MilestonesPair, done: boolean) {
   const { incoming, pending } = pair.completion ?? {};
@@ -140,6 +146,8 @@ function sameAccount(
 export class Links {
   private readonly data = new Map<string, Connection>();
   private readonly milestones = new Map<string, MilestonesLinkState>();
+  /** Milestones sign-ins that link nothing yet. They stay in memory. */
+  private readonly sessions = new Map<string, MilestonesBinding>();
   private readonly milestoneDetails = new Map<string, Map<string, MilestonesDetails>>();
   private readonly timeWarnings = new Map<string, string>();
   private readonly deletionWarnings = new Map<string, string>();
@@ -161,6 +169,7 @@ export class Links {
       this.milestoneDetails.delete(id);
       this.blocked.add(id);
       this.cancel(id);
+      void this.leaveMilestones(id);
     }
   }
 
@@ -265,6 +274,7 @@ export class Links {
   lock(id: string) {
     this.requireDisconnected(id);
     this.encrypting.add(id);
+    void this.leaveMilestones(id);
   }
   unlock(id: string) {
     this.encrypting.delete(id);
@@ -520,50 +530,109 @@ export class Links {
     );
   }
 
-  pair(id: string, server: string, username: string, password: string) {
-    return this.run(id, { server: peerBase(server), username, password });
+  /** The canonical address of an `app` server, once it says that it takes links from Taskies. */
+  async reach(app: PeerApp, address: string): Promise<string> {
+    const server = peerBase(address);
+    await new Peer(server, new AbortController().signal, undefined, app).enabled();
+    return server;
   }
-  async previewMilestones(
-    id: string,
-    server: string,
-    username: string,
-    password: string
-  ): Promise<MilestonesPreview> {
+
+  /**
+   * Hands a session just signed in at `server` to the account's link. A session the link cannot
+   * use is signed out again.
+   */
+  async connect(id: string, app: PeerApp, address: string, token: string) {
+    const server = peerBase(address);
+    try {
+      if (app === "habits") await this.run(id, { server, token });
+      else await this.signInMilestones(id, server, token);
+    } catch (error) {
+      await signOut(server, token, app);
+      throw error;
+    }
+  }
+
+  private signInMilestones(id: string, server: string, token: string) {
     return this.serialize(id, async (signal) => {
       await this.requirePlain(id, signal, false);
       const identity = await this.identify(id, signal);
-      const bound = this.milestones.get(id)?.binding;
-      const address = peerBase(server);
-      if (bound && !sameAccount(bound, identity.taskies, identity.owner, address))
+      const current = this.milestones.get(id);
+      const peer = new Peer(server, signal, undefined, "milestones");
+      const binding = { ...identity, server, token, userId: await peer.subject(token) };
+      if (
+        current &&
+        (!sameAccount(current.binding, identity.taskies, identity.owner, server) ||
+          current.binding.userId !== binding.userId)
+      )
         throw different();
-      const taskiesToken = this.sync.secret(id);
-      const peer = new Peer(address, signal, undefined, "milestones");
-      const { token, userId, createsTasks, projectPreviews } = await peer.pair(username, password);
-      const verify = async () => {
-        if ((bound && userId !== bound.userId) || (await peer.subject(token)) !== userId)
-          throw different();
-        const current = await this.identify(id, signal);
-        if (current.owner !== identity.owner || current.taskies !== identity.taskies)
-          throw different();
-        if (!this.plain.has(id) || !this.eligible(id)) throw inactive();
-      };
-      let result: MilestonesPreview;
-      try {
-        await verify();
-        result = await readMilestonesPreview(peer, token, verify, signal);
-        if (!createsTasks && !projectPreviews) result.projectChoices = [];
-      } finally {
-        if (!signal.aborted && token !== bound?.token)
-          await peer.logout(token).catch(() => undefined);
+      await this.verifyMilestones(id, binding, peer, signal);
+      if (!current) {
+        await this.leaveMilestones(id);
+        this.sessions.set(id, binding);
+        this.notify();
+        return;
       }
-      signal.throwIfAborted();
-      if (!this.eligible(id) || !this.plain.has(id) || this.sync.secret(id) !== taskiesToken)
-        throw inactive();
+      const pairs = current.pairs.map((pair) => ({ ...pair, token }));
+      await this.persistMilestones(id, { ...current, binding, pairs }, []);
+      await signOut(server, current.binding.token, "milestones");
+    });
+  }
+
+  /** The Milestones server this account is signed in to, and whether anything is linked there. */
+  milestonesAccount(id: string) {
+    const linked = this.milestones.get(id)?.binding;
+    const binding = linked ?? this.sessions.get(id);
+    return binding && { server: binding.server, linked: !!linked };
+  }
+
+  /** Ends a Milestones sign-in that links nothing. */
+  async leaveMilestones(id: string) {
+    const session = this.sessions.get(id);
+    if (!session) return;
+    this.sessions.delete(id);
+    this.notify();
+    await signOut(session.server, session.token, "milestones");
+  }
+
+  /** Runs `job` with the account's Milestones session, and forgets one that has ended. */
+  private withMilestones<T>(
+    id: string,
+    job: (binding: MilestonesBinding, peer: Peer, signal: AbortSignal) => Promise<T>
+  ) {
+    return this.serialize(id, async (signal) => {
+      await this.requirePlain(id, signal, false);
+      const binding = this.milestones.get(id)?.binding ?? this.sessions.get(id);
+      if (!binding) throw new PeerError("Sign in to Milestones first.", 401);
+      try {
+        return await job(
+          binding,
+          new Peer(binding.server, signal, undefined, "milestones"),
+          signal
+        );
+      } catch (error) {
+        if (error instanceof PeerError && error.status === 401 && this.sessions.delete(id))
+          this.notify();
+        throw error;
+      }
+    });
+  }
+
+  previewMilestones(id: string): Promise<MilestonesPreview> {
+    return this.withMilestones(id, async (binding, peer, signal) => {
+      const verify = () => this.verifyMilestones(id, binding, peer, signal);
+      const { pairedTaskCreates, projectPreviews } = await verify();
+      const preview = await readMilestonesPreview(
+        peer,
+        binding.token,
+        async () => {
+          await verify();
+        },
+        signal
+      );
+      if (!pairedTaskCreates && !projectPreviews) preview.projectChoices = [];
       return {
-        ...result,
-        owner: userId,
-        server: address,
-        ...(createsTasks && { createsTasks: true }),
+        ...preview,
+        ...(pairedTaskCreates && { createsTasks: true }),
         ...(projectPreviews && { projectPreviews }),
       };
     });
@@ -576,17 +645,10 @@ export class Links {
 
   pairMilestonesProject(
     id: string,
-    address: string,
-    username: string,
-    password: string,
-    selection: { localProjectId: string; remoteProjectId: string; owner?: string }
+    selection: { localProjectId: string; remoteProjectId: string }
   ) {
-    return this.serialize(id, async (signal) => {
-      await this.requirePlain(id, signal, false);
-      const identity = await this.identify(id, signal);
-      const server = peerBase(address);
+    return this.withMilestones(id, async (binding, peer, signal) => {
       const current = this.milestones.get(id);
-      this.validateMilestonesSelection(id, current?.binding, undefined, identity, server);
       if (
         current?.project &&
         (current.project.localProjectId !== selection.localProjectId ||
@@ -595,41 +657,29 @@ export class Links {
         throw new PeerError("Remove the current project pairing before choosing another.");
       if (!this.ownership(id)(selection.localProjectId))
         throw new PeerError("Choose a project from this Taskies account.");
-
-      const peer = new Peer(server, signal, undefined, "milestones");
-      const { token, userId } = await peer.pair(username, password, true);
-      const binding = { ...identity, server, token, userId };
-      let saved = false;
-      try {
-        const expectedOwner = current?.binding.userId ?? selection.owner;
-        if (!expectedOwner || userId !== expectedOwner) throw different();
-        const preview = await this.readScopedMilestonesProject(
-          id,
+      const preview = await this.readScopedMilestonesProject(
+        id,
+        binding,
+        selection.remoteProjectId,
+        peer,
+        signal
+      );
+      const [remote] = preview.projectChoices;
+      await this.persistMilestones(
+        id,
+        {
           binding,
-          selection.remoteProjectId,
-          peer,
-          signal
-        );
-        const remote = preview.projectChoices[0];
-        await this.persistMilestones(
-          id,
-          {
-            binding,
-            pairs: current?.pairs.map((pair) => ({ ...pair, token })) ?? [],
-            project: {
-              localProjectId: selection.localProjectId,
-              remoteProjectId: remote.id,
-              remoteTitle: remote.title,
-              lastTaskSyncAt: current?.project?.lastTaskSyncAt,
-            },
+          pairs: current?.pairs ?? [],
+          project: {
+            localProjectId: selection.localProjectId,
+            remoteProjectId: remote.id,
+            remoteTitle: remote.title,
+            lastTaskSyncAt: current?.project?.lastTaskSyncAt,
           },
-          []
-        );
-        saved = true;
-      } finally {
-        if (!saved && !signal.aborted && token !== current?.binding.token)
-          await peer.logout(token).catch(() => undefined);
-      }
+        },
+        []
+      );
+      this.sessions.delete(id);
     });
   }
 
@@ -682,8 +732,6 @@ export class Links {
       throw new PeerError("The selected Milestones project is unavailable.");
     return {
       ...preview,
-      owner: binding.userId,
-      server: binding.server,
       projectPreviews: true,
       ...(capability.pairedTaskCreates && { createsTasks: true }),
     };
@@ -810,74 +858,22 @@ export class Links {
     return this.milestonesPairs(id).map((pair) => this.describeMilestonesPair(id, pair));
   }
 
-  pairMilestones(
-    id: string,
-    address: string,
-    username: string,
-    password: string,
-    selected?: MilestonesSelection,
-    renewLocalId?: string
-  ) {
-    return this.serialize(id, async (signal) => {
-      await this.requirePlain(id, signal, false);
-      const bound = this.milestones.get(id)?.binding;
-      const before = selected ? undefined : this.milestonesPair(id, renewLocalId);
-      const identity = await this.identify(id, signal);
-      const server = peerBase(address);
-      this.validateMilestonesSelection(id, bound, selected, identity, server);
-      if (!selected && !before) throw new PeerError("This Milestones link is unavailable.");
-      const peer = new Peer(server, signal, undefined, "milestones");
-      const { token, userId } = await peer.pair(username, password, true);
-      const session = { token, userId };
-      let saved = false;
-      try {
-        const expectedOwner = bound?.userId ?? selected?.owner;
-        if (
-          session.userId !== expectedOwner ||
-          (await peer.subject(session.token)) !== expectedOwner
-        )
-          throw different();
-        const draft = await this.startMilestonesPair(
-          id,
-          identity,
-          server,
-          session,
-          before,
-          selected,
-          peer
-        );
-        if (selected) this.requireUnpairedMilestonesTask(id, draft);
-        signal.throwIfAborted();
-        await this.saveMilestones(id, draft);
-        saved = true;
-        await this.finishMilestones(id, draft, peer, signal);
-      } finally {
-        if (!saved && !signal.aborted && session.token !== bound?.token)
-          await peer.logout(session.token).catch(() => undefined);
-      }
+  pairMilestones(id: string, selected: MilestonesSelection) {
+    return this.withMilestones(id, async (binding, peer, signal) => {
+      if (
+        "projectId" in selected
+          ? !this.ownership(id)(selected.projectId)
+          : !this.milestonesTask(id, selected.localId)
+      )
+        throw new PeerError("Choose a task or project from this Taskies account.");
+      await this.verifyMilestones(id, binding, peer, signal);
+      const draft = await this.startMilestonesPair(id, binding, selected, peer);
+      this.requireUnpairedMilestonesTask(id, draft);
+      signal.throwIfAborted();
+      await this.saveMilestones(id, draft);
+      this.sessions.delete(id);
+      await this.finishMilestones(id, draft, peer, signal);
     });
-  }
-
-  private validateMilestonesSelection(
-    id: string,
-    pairing: MilestonesBinding | undefined,
-    selected: MilestonesSelection | undefined,
-    identity: { taskies: string; owner: string },
-    server: string
-  ) {
-    if (
-      pairing &&
-      (!sameAccount(pairing, identity.taskies, identity.owner, server) ||
-        (selected && selected.owner !== pairing.userId))
-    )
-      throw different();
-    if (
-      selected &&
-      ("projectId" in selected
-        ? !this.ownership(id)(selected.projectId)
-        : !this.milestonesTask(id, selected.localId))
-    )
-      throw new PeerError("Choose a task or project from this Taskies account.");
   }
 
   private requireUnpairedMilestonesTask(id: string, draft: MilestonesPair) {
@@ -892,43 +888,29 @@ export class Links {
 
   private async startMilestonesPair(
     id: string,
-    identity: { taskies: string; owner: string },
-    server: string,
-    session: { token: string; userId: string },
-    before: MilestonesPair | undefined,
-    selected: MilestonesSelection | undefined,
+    { taskies, owner, server, userId, token }: MilestonesBinding,
+    selected: MilestonesSelection,
     peer: Peer
   ): Promise<MilestonesPair> {
-    if (before) return { ...before, token: session.token };
-    if (!selected) throw new PeerError("Choose one task from each app.");
+    const binding = { taskies, owner, server, userId, token };
     if ("remoteProjectId" in selected) {
       const task = this.milestonesTask(id, selected.localId);
       if (!task) throw new PeerError("This Taskies task is unavailable.");
       this.validateMilestonesAdmission(id, selected, selected.remoteProjectId);
-      const draft = await this.startMilestonesCreation(
-        { ...identity, ...session, server },
-        task,
-        selected.remoteProjectId
-      );
+      const draft = await this.startMilestonesCreation(binding, task, selected.remoteProjectId);
       return { ...draft, admitted: selected.admitToProject ? true : undefined };
     }
     const { remoteId } = selected;
     const scope = selected.admitToProject ? this.milestones.get(id)?.project : undefined;
     this.validateMilestonesAdmission(id, selected, scope?.remoteProjectId);
-    const row = await readPairedTask(
-      peer,
-      { token: session.token, remoteId },
-      scope?.remoteProjectId
-    );
+    const row = await readPairedTask(peer, { token, remoteId }, scope?.remoteProjectId);
     if (!row?.data) throw new PeerError("This Milestones task is unavailable.");
     const localId =
       "localId" in selected
         ? selected.localId
-        : await createdTaskId({ owner: identity.owner, server, userId: session.userId }, remoteId);
+        : await createdTaskId({ owner, server, userId }, remoteId);
     const pair: MilestonesPair = {
-      ...identity,
-      ...session,
-      server,
+      ...binding,
       localId,
       remoteId,
       sequence: row.seq,
@@ -2278,24 +2260,10 @@ export class Links {
     const { taskies, owner } = await this.identify(id, signal);
     if (previous && !sameAccount(previous, taskies, owner, server)) throw different();
     const peer = new Peer(server, signal);
-    const session = pair ? await peer.pair(pair.username, pair.password) : undefined;
-    const token = session?.token ?? previous?.token;
+    const token = pair?.token ?? previous?.token;
     if (!token) throw inactive();
-    if (!session) await peer.enabled();
-    try {
-      await this.exchange(
-        id,
-        signal,
-        request,
-        peer,
-        token,
-        { server, taskies, owner },
-        session?.userId
-      );
-    } catch (error) {
-      if (session && !signal.aborted) await peer.logout(token).catch(() => undefined);
-      throw error;
-    }
+    await peer.enabled();
+    await this.exchange(id, signal, request, peer, token, { server, taskies, owner });
   }
 
   private async exchange(
@@ -2304,15 +2272,12 @@ export class Links {
     request: Request | undefined,
     peer: Peer,
     token: string,
-    identity: { server: string; taskies: string; owner: string },
-    signedIn?: string
+    identity: { server: string; taskies: string; owner: string }
   ) {
     const previous = this.data.get(id);
     const { server, taskies, owner } = identity;
     const userId = await peer.subject(token);
-    if ((previous && previous.userId !== userId) || (signedIn && signedIn !== userId)) {
-      throw different();
-    }
+    if (previous && previous.userId !== userId) throw different();
     const link: Connection = previous
       ? { ...previous, token, selected: [...previous.selected], pending: [...previous.pending] }
       : {

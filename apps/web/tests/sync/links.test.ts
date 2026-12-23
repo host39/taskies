@@ -8,7 +8,7 @@ import {
 import { loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import { Sync } from "@web/sync/engine";
-import { Peer } from "@web/sync/peer";
+import { complete, intentSchema, returnSection } from "@web/sync/signin";
 import type { Adapter } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -57,6 +57,13 @@ function page(cursor: number, push: PushChange[]): SyncResponse {
 function milestonesResponse(url: string, init: RequestInit, user: string) {
   if (url === MILESTONES + apiRoutes.me)
     return Response.json({ data: { id: user, pending: false } });
+  if (url === `${MILESTONES}/api/v1/links/taskies`)
+    return Response.json({
+      app: "milestones",
+      enabled: true,
+      mode: "pull",
+      referenceWrites: true,
+    });
   if (url === MILESTONES + apiRoutes.logout) return new Response(null, { status: 204 });
   if (url === MILESTONES + apiRoutes.sync) {
     const { cursor = 0, push = [] } = syncRequestSchema.parse(JSON.parse(String(init.body)));
@@ -114,7 +121,6 @@ async function linked() {
     const sync = await Sync.open(workspace, store, { taskies: adapter }, { now });
     return { workspace, sync };
   }
-  rstest.spyOn(Peer.prototype, "pair").mockResolvedValue({ token: "peer", userId: server.user });
   rstest.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     calls.push(url);
     if (url === TASKIES + apiRoutes.me)
@@ -124,6 +130,7 @@ async function linked() {
       return Response.json({ app: "habits", enabled: true });
     if (url === HABITS + apiRoutes.me)
       return Response.json({ data: { id: server.user, pending: false } });
+    if (url === HABITS + apiRoutes.logout) return new Response(null, { status: 204 });
     if (url === HABITS + apiRoutes.sync) {
       const { cursor = 0, push = [] } = syncRequestSchema.parse(JSON.parse(String(init.body)));
       batches.push(push);
@@ -138,7 +145,7 @@ async function linked() {
     "token"
   );
   const project = await workspace.addProject({ account: id, name: "Exercise" });
-  await sync.links.pair(id, HABITS, "walker", "password");
+  await sync.links.connect(id, "habits", HABITS, "peer");
   await sync.links.select(id, "walk", project.id);
   const [task] = workspace.snapshot().tasks;
   calls.length = 0;
@@ -347,40 +354,70 @@ test("Milestones preview drains marked pages and leaves workspace and credential
   const { calls, id, server, sync, workspace } = await linked();
   const before = workspace.snapshot();
   const secrets = await workspace.deviceSecrets();
-  expect(await sync.links.previewMilestones(id, MILESTONES, "sam", "password")).toEqual({
+  await expect(sync.links.previewMilestones(id)).rejects.toThrow("Sign in to Milestones first.");
+  await sync.links.connect(id, "milestones", `${MILESTONES}/`, "session");
+  expect(sync.links.milestonesAccount(id)).toEqual({ server: MILESTONES, linked: false });
+  calls.length = 0;
+  expect(await sync.links.previewMilestones(id)).toEqual({
     projects: 1,
     tasks: 1,
     labels: 0,
     selectable: [],
     projectChoices: [],
-    owner: server.user,
-    server: MILESTONES,
   });
+  const verified = ["/api/v1/links/taskies", apiRoutes.me];
   expect(calls.filter((url) => url.startsWith(MILESTONES))).toEqual(
-    [apiRoutes.me, apiRoutes.sync, apiRoutes.sync, apiRoutes.me, apiRoutes.logout].map(
-      (path) => MILESTONES + path
-    )
+    [...verified, apiRoutes.sync, apiRoutes.sync, ...verified].map((path) => MILESTONES + path)
   );
   expect(workspace.snapshot()).toEqual(before);
   expect(await workspace.deviceSecrets()).toEqual(secrets);
   calls.length = 0;
   server.encrypted = true;
-  await expect(sync.links.previewMilestones(id, MILESTONES, "sam", "password")).rejects.toThrow(
-    "Canceled."
-  );
-  expect(calls.some((url) => url.startsWith(MILESTONES))).toBe(false);
+  await expect(sync.links.previewMilestones(id)).rejects.toThrow("Canceled.");
+  // Encryption ends the sign-in, and nothing else reaches Milestones.
+  expect(calls.filter((url) => url.startsWith(MILESTONES))).toEqual([
+    MILESTONES + apiRoutes.logout,
+  ]);
+  expect(sync.links.milestonesAccount(id)).toBeUndefined();
   sync.stop();
 });
 
-test("a known encrypted Taskies account cannot start a Milestones preview", async () => {
+test("a sign-in the link cannot use is signed out", async () => {
   const { calls, id, server, sync } = await linked();
+  server.user = "someone-else";
+  await expect(sync.links.connect(id, "habits", HABITS, "other")).rejects.toThrow(
+    "original server and account"
+  );
+  expect(calls.at(-1)).toBe(HABITS + apiRoutes.logout);
+  expect(sync.links.view(id)?.status).toBe("error");
   server.encrypted = true;
   await sync.run(id, true);
   expect(sync.getState().status[id]?.status).toBe("locked");
-  await expect(sync.links.previewMilestones(id, MILESTONES, "sam", "password")).rejects.toThrow(
+  calls.length = 0;
+  await expect(sync.links.connect(id, "milestones", MILESTONES, "session")).rejects.toThrow(
     "unencrypted Taskies account"
   );
-  expect(calls.some((url) => url.startsWith(MILESTONES))).toBe(false);
+  expect(calls.filter((url) => url.startsWith(MILESTONES))).toEqual([
+    MILESTONES + apiRoutes.logout,
+  ]);
+  sync.stop();
+});
+
+test("a sign-in that left the page comes back to the linked app", async () => {
+  const { id, sync } = await linked();
+  const session = (pending: boolean) => ({
+    token: "session",
+    expiresAt: "2030-01-01T00:00:00Z",
+    user: { id: "walker", username: "walker", displayName: "Walker", pending },
+  });
+  const intent = intentSchema.parse({ kind: "link", account: id, app: "milestones" });
+  const input = { server: MILESTONES, intent, method: "oidc" } as const;
+  expect(returnSection(intent)).toBe("apps");
+  expect((await complete(sync, { ...input, session: session(true) })).pending).toBe(true);
+  expect(sync.links.milestonesAccount(id)).toBeUndefined();
+  await complete(sync, { ...input, session: session(false) });
+  expect(sync.links.milestonesAccount(id)?.server).toBe(MILESTONES);
+  expect(sync.getState().accounts).toHaveLength(1);
   sync.stop();
 });
 
@@ -440,11 +477,11 @@ test("a lost Milestones response recovers the exact reciprocal link once after r
     });
   });
 
+  await sync.links.connect(id, "milestones", MILESTONES, "session");
   await expect(
-    sync.links.pairMilestones(id, MILESTONES, "sam", "password", {
+    sync.links.pairMilestones(id, {
       localId: task.id,
       remoteId,
-      owner: server.user,
     })
   ).rejects.toThrow();
   expect(workspace.task(task.id)?.links).toEqual(task.links);

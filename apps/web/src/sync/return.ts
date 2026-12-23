@@ -25,7 +25,10 @@ export const LOOPBACK_PATH = "/callback";
 /** The event the desktop app sends with the loopback request's URL. */
 const RETURN_EVENT = "oidc-return";
 
-/** The redirect URI for this app: a fresh loopback listener on desktop, the server's page on phones. */
+/**
+ * The redirect URI for this app: a fresh loopback listener on desktop, the page of the Taskies
+ * server `server` on phones.
+ */
 export async function appRedirect(server: string, mobile = isMobile()): Promise<string> {
   if (mobile) return `${baseUrl(server)}${apiRoutes.oidcApp}`;
   const { invoke } = await import("@tauri-apps/api/core");
