@@ -19,11 +19,10 @@ use rsauth::base64url::{decode, encode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use taskies_client::records::Cache;
 use taskies_tools::rpc::Access;
 use url::{Host, Url};
 use zeroize::Zeroizing;
-
-use crate::records::Cache;
 
 /// How long an authorization code is good for.
 const CODE_LIFETIME: Duration = Duration::from_secs(60);

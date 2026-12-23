@@ -16,13 +16,13 @@ use hyper::Method;
 use rsauth::base64url::encode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use taskies_client::signin::Session;
+use taskies_client::{Api, BridgeError, BridgeResult};
 use url::{Host, Url};
 use zeroize::Zeroizing;
 
 use crate::client::Server;
-use crate::error::{BridgeError, BridgeResult};
 use crate::oauth::token;
-use crate::signin::Session;
 
 /// How long a person may take at the provider, and then to unlock the account.
 const LIFETIME: Duration = Duration::from_secs(15 * 60);

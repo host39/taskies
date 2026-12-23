@@ -318,7 +318,7 @@ async fn login_signs_in_over_opaque() {
     let address = listen(&app).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
 
-    let token = taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
+    let token = taskies_client::signin::moving(&server, "alice", PASSWORD, "test")
         .await
         .expect("signed in")
         .session
@@ -334,9 +334,9 @@ async fn login_signs_in_over_opaque() {
     assert_eq!(status.status, StatusCode::OK, "{}", status.body);
 
     for (username, password) in [("alice", "not the password at all"), ("nobody", PASSWORD)] {
-        let refused = taskies_mcp::signin::moving(&server, username, password, "test").await;
+        let refused = taskies_client::signin::moving(&server, username, password, "test").await;
         assert!(
-            matches!(&refused, Err(taskies_mcp::BridgeError::Usage(message)) if message.contains("Wrong username or password")),
+            matches!(&refused, Err(taskies_client::BridgeError::Usage(message)) if message.contains("Wrong username or password")),
             "{username}"
         );
     }
@@ -355,14 +355,14 @@ async fn login_moves_the_record_after_a_setup_rotation() {
     let rotated = opaque_app_on(&fakes, &new, Some(&old)).await;
     let address = listen(&rotated).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
-    taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
+    taskies_client::signin::moving(&server, "alice", PASSWORD, "test")
         .await
         .expect("signed in under the previous setup");
 
     let after = opaque_app_on(&fakes, &new, None).await;
     let address = listen(&after).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
-    let token = taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
+    let token = taskies_client::signin::moving(&server, "alice", PASSWORD, "test")
         .await
         .expect("signed in under the current setup")
         .session
@@ -396,7 +396,7 @@ async fn a_failed_rekey_keeps_the_mcp_sign_in() {
     let address = listen(&failing).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
 
-    let token = taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
+    let token = taskies_client::signin::moving(&server, "alice", PASSWORD, "test")
         .await
         .expect("signed in")
         .session
@@ -414,13 +414,13 @@ async fn a_failed_rekey_keeps_the_mcp_sign_in() {
     // The record did not move: the previous setup still answers it, and the next sign-in moves it.
     let address = listen(&rotated).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
-    taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
+    taskies_client::signin::moving(&server, "alice", PASSWORD, "test")
         .await
         .expect("signed in");
     let after = opaque_app_on(&fakes, &new, None).await;
     let address = listen(&after).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
-    taskies_mcp::signin::moving(&server, "alice", PASSWORD, "test")
+    taskies_client::signin::moving(&server, "alice", PASSWORD, "test")
         .await
         .expect("moved at the second sign-in");
 }
@@ -849,7 +849,7 @@ async fn the_http_transport_serves_encrypted_accounts() {
     let dave = opaque_sign_up(&app, "dave", PASSWORD).await;
     let address = listen(&app).await;
     let server = Server::new(&format!("http://{address}/")).expect("server");
-    let export = taskies_mcp::signin::password(&server, "carol", PASSWORD, "test")
+    let export = taskies_client::signin::password(&server, "carol", PASSWORD, "test")
         .await
         .expect("signed in");
     vault_with(&app, &carol, Some(&export.export_key)).await;

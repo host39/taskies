@@ -18,8 +18,8 @@ use taskies_core::{
 };
 use taskies_database::DbPool;
 use taskies_middleware::{
-    CorsOptions, catch_panics, cors, deadline, method_not_allowed, not_found, request_id,
-    request_logger, security_headers,
+    CorsOptions, catch_panics, client_name, cors, deadline, method_not_allowed, not_found,
+    request_id, request_logger, security_headers,
 };
 
 use crate::helpers::vaults::AuthVaults;
@@ -108,6 +108,7 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
         .layer(from_fn(deadline))
         .layer(catch_panics())
         .layer(from_fn(request_logger))
+        .layer(from_fn(client_name))
         .layer(from_fn(request_id))
         .layer(from_fn(security_headers))
         .layer(cors(cors_options))

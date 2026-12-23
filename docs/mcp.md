@@ -7,6 +7,8 @@ Issues #13 and #64. An AI client such as Claude can read and manage a person's t
 | [stdio](#stdio) | On the person's device, started by the AI client | One account per profile, with or without end-to-end encryption |
 | [HTTP](#http) | On any machine (beside the API, or apart from it, such as a Raspberry Pi), for AI clients that need a URL (Claude.ai and ChatGPT custom connectors, Claude Code) | Many people at once, each signed in with their own Taskies account, with or without end-to-end encryption |
 
+Copilot, host39's chat app, needs no MCP server: it runs the tools as a plugin on the person's device ([copilot.md](./copilot.md)).
+
 End-to-end encryption ([e2ee.md](./e2ee.md)): both transports open the records with the account's data key and seal every write before it leaves, so the API server keeps seeing ciphertext only. The machine that runs `taskies-mcp` holds the data key while someone is connected: on stdio that is the person's own device; over HTTP it is the MCP server, whose operator can therefore read the tasks of everyone who signs in there (see [Trust](#trust)).
 
 ## Shared Code
@@ -19,8 +21,11 @@ The tools and the JSON-RPC messages live in `taskies-tools` (`packages/tools`), 
 | `taskies_tools::tools` | The tools with their input schemas |
 | `taskies_tools::rpc::handle` | Answers one JSON-RPC message (`initialize`, `ping`, `tools/list`, `resources/list`, notifications, errors); a `tools/call` or `resources/read` comes back as `Step::Call` for the caller to run |
 | `taskies_tools::rpc::answer` | The response to a `Step::Call`: a tool result, a result with `isError`, resource contents, or a JSON-RPC error |
+| `taskies_tools::rpc::list` | The tools as `tools/list` answers them, all or only those that change nothing |
 
-In `taskies-mcp`, `sync::run` pulls what is new after the cached cursor, runs the tool, and pushes each `Put` with the `seq` the record had when read as `base`, in batches of 500; a refused change (another device was faster) keeps the server's copy, and the answer names it. Records stay in memory and are never written to disk; tools never write attachments. Text from the server reaches the model only as one short line (a refused change, an error), so an untrusted server cannot instruct the model that reads the tasks.
+What a client of the API needs around the tools lives in `taskies-client` (`packages/client`), which does no IO either: sign-in, the key vault, sealed records, shared lists and sync. `taskies-mcp` and the [plugin for Copilot](./copilot.md) (`apps/copilot`) bring the network, the clock and randomness to it (`Api`), so both follow the same rules.
+
+`taskies_client::sync::run` pulls what is new after the cached cursor, runs the tool, and pushes each `Put` with the `seq` the record had when read as `base`, in batches of 500; a refused change (another device was faster) keeps the server's copy, and the answer names it. Records stay in memory and are never written to disk; tools never write attachments. Text from the server reaches the model only as one short line (a refused change, an error), so an untrusted server cannot instruct the model that reads the tasks.
 
 Protocol: MCP `2025-11-25`, `2025-06-18` and `2025-03-26` (negotiated in `initialize`). The server answers `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/templates/list` and `resources/read`. The `2026-07-28` revision of the spec drops the `initialize` handshake; clients that speak it fall back to the earlier flow when the server does not know the revision.
 
@@ -71,7 +76,7 @@ cargo build --release -p taskies-mcp          # target/release/taskies-mcp
 taskies-mcp login --server https://tasks.example.com
 ```
 
-`login` asks for the username and password and signs in over OPAQUE with rsauth's Rust client, so the password never leaves the device (after a rotation of the server's OPAQUE setup it also registers the password again under the current setup, rsauth ADR-017; a failure is logged as `mcp.opaque.rekey-failed` and leaves the sign-in as it is) (or takes a pasted session token with `--token`, for accounts that sign in with OpenID Connect or email, or that need a second sign-in step), then, when the account has a key vault, for the encryption passphrase (or a recovery key with `--recovery`). It prints the client configuration:
+`login` asks for the username and password and signs in over OPAQUE with rsauth's Rust client, so the password never leaves the device (after a rotation of the server's OPAQUE setup it also registers the password again under the current setup, rsauth ADR-017; a failure is logged as `client.opaque.rekey-failed` and leaves the sign-in as it is) (or takes a pasted session token with `--token`, for accounts that sign in with OpenID Connect or email, or that need a second sign-in step), then, when the account has a key vault, for the encryption passphrase (or a recovery key with `--recovery`). It prints the client configuration:
 
 ```json
 { "mcpServers": { "taskies": { "command": "/usr/local/bin/taskies-mcp", "args": ["serve"] } } }

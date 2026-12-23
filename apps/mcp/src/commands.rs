@@ -3,17 +3,14 @@
 
 use std::io::{BufRead, Write};
 
-use hyper::Method;
 use rsauth::vault::Standing;
 use serde_json::json;
+use taskies_client::vault::{self, Unlock};
+use taskies_client::{BridgeError, BridgeResult, Profile, signin, sync};
 use zeroize::Zeroizing;
 
-use crate::client::Server;
-use crate::error::{BridgeError, BridgeResult};
-use crate::profile::{Profile, Store};
-use crate::signin::{self, AGENT};
-use crate::sync;
-use crate::vault::{self, Unlock};
+use crate::client::{AGENT, Server};
+use crate::profile::Store;
 
 /// Options of `login`.
 pub struct Login {
@@ -25,6 +22,19 @@ pub struct Login {
     pub recovery: bool,
     /// Accept a server that reports no vault for an account this device knew as encrypted.
     pub off: bool,
+}
+
+/// An error with what to do about it in a terminal.
+pub fn advice(error: &BridgeError) -> String {
+    match error {
+        BridgeError::SignedOut
+        | BridgeError::Expired
+        | BridgeError::Locked
+        | BridgeError::KeyChanged => {
+            format!("{error} Run `taskies-mcp login` in a terminal.")
+        }
+        _ => error.to_string(),
+    }
 }
 
 /// Writes a line for the person on stderr (stdout belongs to MCP).
@@ -166,11 +176,7 @@ async fn unlock_vault(
     profile.keys = Some(keys.export().to_string());
     profile.epoch = header.epoch.max(profile.epoch);
     store.save(profile)?;
-    // Lets the settings page show which slots are in use; failure changes nothing.
-    let used = format!("api/auth/vault/slots/{slot}/used");
-    let _ = server
-        .send(Method::POST, &used, Some(&profile.token), None)
-        .await;
+    vault::used(server, &profile.token, &slot).await;
     say("Unlocked. The data key is kept in this device's secret store until `taskies-mcp lock`.");
     Ok(())
 }

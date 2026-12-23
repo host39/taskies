@@ -89,7 +89,10 @@ rsauth = { workspace = true, features = [
   "webauthn",
 ] }
 taskies-core = { workspace = true, features = ["testing"] }
+taskies-client = { workspace = true }
+taskies-copilot = { workspace = true }
 taskies-mcp = { workspace = true }
+taskies-tools = { workspace = true }
 
 [lints]
 workspace = true

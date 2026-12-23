@@ -1,5 +1,4 @@
-//! The signed-in account on this device: the server, the session token, and, for an account
-//! with end-to-end encryption, the unlocked data key and the highest vault epoch seen.
+//! Where the signed-in account ([`Profile`]) is kept on this device.
 //!
 //! It lives in the operating system's secret store (Keychain on macOS, Credential Manager on
 //! Windows, Secret Service on Linux). With `TASKIES_MCP_STORE=file` it lives in a file only the
@@ -8,67 +7,11 @@
 
 use std::path::{Path, PathBuf};
 
-use rsauth::vault::Keys;
-use serde::{Deserialize, Serialize};
+use taskies_client::{BridgeError, BridgeResult, Profile};
 use zeroize::Zeroize;
-
-use crate::error::{BridgeError, BridgeResult};
 
 /// The secret store's service name.
 const SERVICE: &str = "taskies-mcp";
-
-#[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Profile {
-    /// The server's base URL.
-    pub server: String,
-    /// The rsauth session token.
-    pub token: String,
-    /// `Keys::export` of the vault's data key (`kid.key`), when the account is encrypted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub keys: Option<String>,
-    /// The highest vault epoch a key of this device checked, kept after `lock`, so an older copy
-    /// is noticed as a rollback and a hidden vault as such. 0 when this device never unlocked,
-    /// or the person confirmed that encryption was turned off.
-    #[serde(default)]
-    pub epoch: i64,
-}
-
-impl Profile {
-    /// The data key this device keeps, unless it is locked.
-    pub fn held(&self) -> BridgeResult<Option<Keys>> {
-        self.keys
-            .as_deref()
-            .map(Keys::import)
-            .transpose()
-            .map_err(|_| BridgeError::Locked)
-    }
-
-    /// True when this device unlocked a vault for the account, locked now or not.
-    pub fn encrypted(&self) -> bool {
-        self.epoch > 0
-    }
-}
-
-impl std::fmt::Debug for Profile {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("Profile")
-            .field("server", &self.server)
-            .field("unlocked", &self.keys.is_some())
-            .field("epoch", &self.epoch)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Drop for Profile {
-    fn drop(&mut self) {
-        self.token.zeroize();
-        if let Some(keys) = self.keys.as_mut() {
-            keys.zeroize();
-        }
-    }
-}
 
 /// Where profiles are kept, one per name (`default` unless `--profile` says otherwise).
 pub enum Store {
@@ -200,19 +143,6 @@ fn write_private(path: &Path, text: &str) -> BridgeResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn debug_hides_secrets() {
-        let profile = Profile {
-            server: "https://example.com/".into(),
-            token: "secret-token".into(),
-            keys: Some("kid.key".into()),
-            epoch: 3,
-        };
-        let text = format!("{profile:?}");
-        assert!(!text.contains("secret-token"));
-        assert!(!text.contains("kid.key"));
-    }
 
     #[test]
     fn names_are_plain() {

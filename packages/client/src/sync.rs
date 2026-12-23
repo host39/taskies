@@ -2,15 +2,15 @@
 //! `POST /api/v1/sync`, run the tool from `taskies-tools` on them, and push its writes back the
 //! same way, so every change gets a `seq` and reaches the devices like any other edit.
 //!
-//! Both transports use it: the stdio bridge with the profile's token, the HTTP server with the
-//! caller's. Neither reads the database or the API's services.
+//! Every app that runs the tools away from the web app uses it. None reads the database or the
+//! API's services.
 
-use hyper::Method;
+use http::Method;
 use rsauth::vault::{Header, Keys, RetiredKey, Standing};
 use serde_json::{Value, json};
 use taskies_tools::rpc::{Call, Outcome};
 
-use crate::client::Server;
+use crate::api::Api;
 use crate::error::{BridgeError, BridgeResult};
 use crate::lists;
 use crate::records::{BATCH, Cache, brief};
@@ -20,7 +20,7 @@ const ROUNDS: usize = 1_000;
 
 /// The account's vault, `None` when the account has none. An expired session is
 /// [`BridgeError::Expired`].
-pub async fn vault(server: &Server, token: &str) -> BridgeResult<Option<Header>> {
+pub async fn vault(server: &impl Api, token: &str) -> BridgeResult<Option<Header>> {
     let answer = server
         .send(Method::GET, "api/auth/vault", Some(token), None)
         .await?;
@@ -36,7 +36,7 @@ pub async fn vault(server: &Server, token: &str) -> BridgeResult<Option<Header>>
 }
 
 /// The keys the account replaced or gave up.
-pub async fn retired(server: &Server, token: &str) -> BridgeResult<Vec<RetiredKey>> {
+pub async fn retired(server: &impl Api, token: &str) -> BridgeResult<Vec<RetiredKey>> {
     let answer = server
         .send(Method::GET, "api/auth/vault/retired", Some(token), None)
         .await?;
@@ -50,7 +50,7 @@ pub async fn retired(server: &Server, token: &str) -> BridgeResult<Vec<RetiredKe
 /// `standing`). Only a device that held the key can prove its end: `VaultError::Unproven`
 /// comes back as [`BridgeError::KeyChanged`].
 pub async fn standing(
-    server: &Server,
+    server: &impl Api,
     token: &str,
     held: Option<&Keys>,
     seen: i64,
@@ -65,7 +65,7 @@ pub async fn standing(
 }
 
 /// A cache under the account's current key, which also opens what earlier keys sealed.
-pub async fn sealed(server: &Server, token: &str, keys: Keys) -> BridgeResult<Cache> {
+pub async fn sealed(server: &impl Api, token: &str, keys: Keys) -> BridgeResult<Cache> {
     let older = taskies_crypto::older(&keys, &retired(server, token).await?);
     Ok(Cache::sealed(keys, older))
 }
@@ -73,7 +73,7 @@ pub async fn sealed(server: &Server, token: &str, keys: Keys) -> BridgeResult<Ca
 /// Runs `call` on the cached records after pulling what is new, and pushes its writes. The
 /// caller checks the vault first: the cache's key decides whether writes are sealed.
 pub async fn run(
-    server: &Server,
+    server: &impl Api,
     token: &str,
     cache: &mut Cache,
     call: &Call,
@@ -82,8 +82,8 @@ pub async fn run(
     lists::open(server, token, cache, cache.wanted()).await?;
     let skipped = cache.take_skipped() + cache.waiting();
     let records = cache.records();
-    let now = jiff::Timestamp::now().as_millisecond();
-    let mut ids = || uuid::Uuid::new_v4().to_string();
+    let now = server.now();
+    let mut ids = || id(server);
     let result = taskies_tools::call(&records, &call.name, call.arguments.clone(), now, &mut ids);
     let Ok(Some((mut output, puts))) = result else {
         return Ok(Outcome::from(
@@ -94,9 +94,7 @@ pub async fn run(
     // A key that was replaced since would be refused.
     lists::open(server, token, cache, cache.written(&puts)).await?;
     for chunk in puts.chunks(BATCH) {
-        let mut random = |bytes: &mut [u8]| {
-            getrandom::fill(bytes).expect("the platform has a secure random generator");
-        };
+        let mut random = |bytes: &mut [u8]| server.fill(bytes);
         let changes = cache.changes(chunk, &mut random)?;
         let body = json!({ "cursor": cache.cursor, "push": changes });
         let answer = exchange(server, token, &body).await?;
@@ -120,8 +118,17 @@ pub async fn run(
     Ok(Outcome::Done(output))
 }
 
+/// A new record's id: a random UUID.
+fn id(server: &impl Api) -> String {
+    let mut bytes = [0; 16];
+    server.fill(&mut bytes);
+    uuid::Builder::from_random_bytes(bytes)
+        .into_uuid()
+        .to_string()
+}
+
 /// Pulls every record newer than the cache's cursor.
-async fn pull(server: &Server, token: &str, cache: &mut Cache) -> BridgeResult<()> {
+async fn pull(server: &impl Api, token: &str, cache: &mut Cache) -> BridgeResult<()> {
     for _ in 0..ROUNDS {
         let before = cache.cursor;
         let answer = exchange(server, token, &json!({ "cursor": before })).await?;
@@ -141,7 +148,7 @@ async fn pull(server: &Server, token: &str, cache: &mut Cache) -> BridgeResult<(
 
 /// One `POST /api/v1/sync`. Server text reaches the model only as one short line, so an
 /// untrusted server cannot instruct the model that reads the tasks.
-async fn exchange(server: &Server, token: &str, body: &Value) -> BridgeResult<Value> {
+async fn exchange(server: &impl Api, token: &str, body: &Value) -> BridgeResult<Value> {
     let answer = server
         .send(Method::POST, "api/v1/sync", Some(token), Some(body))
         .await?;

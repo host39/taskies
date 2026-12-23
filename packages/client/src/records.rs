@@ -449,7 +449,7 @@ impl Cache {
                 // A plaintext leftover, a record of an unknown key, a damaged record, or an
                 // envelope in a plain account: the tools never see it, so they never write
                 // plaintext next to it.
-                tracing::warn!(kind, why, "mcp.records.skipped");
+                tracing::warn!(kind, why, "client.records.skipped");
                 self.skipped += 1;
                 self.records.remove(&key);
             }

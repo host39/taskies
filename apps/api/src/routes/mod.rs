@@ -7,6 +7,9 @@ pub mod assetlinks;
 pub mod assistant;
 pub mod attachments;
 pub mod backups;
+#[cfg(test)]
+#[path = "../../tests/routes/copilot.rs"]
+mod copilot;
 #[cfg(feature = "docs")]
 pub mod docs;
 #[cfg(test)]
