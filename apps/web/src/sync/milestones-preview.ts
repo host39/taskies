@@ -12,8 +12,6 @@ type RecordSummary = {
 export type MilestonesPreview = Counts & {
   selectable: { id: string; title: string }[];
   projectChoices: { id: string; title: string }[];
-  owner?: string;
-  server?: string;
   projectPreviews?: true;
   createsTasks?: true;
 };

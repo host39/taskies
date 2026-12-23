@@ -16,7 +16,6 @@ import {
   syncRequestSchema,
   syncResponseSchema,
 } from "@taskies/contracts";
-import { AuthError, isStep, setupStatus, signIn, wipe } from "@web/sync/auth";
 import type { PlanningField } from "@web/sync/milestones-planning";
 import { type OccurrenceEdit, occurrence } from "@web/sync/milestones-recurrence";
 import type { Fetch } from "@web/sync/types";
@@ -92,7 +91,7 @@ const milestoneLabel = z.object({
   links: z.array(z.object({ app: z.literal("taskies"), server: z.string(), id: z.string() })),
 });
 
-type PeerApp = "habits" | "milestones";
+export type PeerApp = "habits" | "milestones";
 const capability = z.discriminatedUnion("app", [
   z.object({ app: z.literal("habits"), enabled: z.literal(true) }),
   z.object({
@@ -113,14 +112,6 @@ const capability = z.discriminatedUnion("app", [
     projectPreviews: z.boolean().optional(),
   }),
 ]);
-function pairingFeatures(status: z.infer<typeof capability>) {
-  if (status.app !== "milestones") return { createsTasks: false };
-  return {
-    createsTasks: status.pairedTaskCreates === true,
-    ...(status.projectPreviews && { projectPreviews: true as const }),
-  };
-}
-
 const names = { habits: "Habits", milestones: "Milestones" } as const;
 const collections = {
   habits: new Set(["habits", "completions"]),
@@ -623,46 +614,6 @@ export class Peer {
     const parsed = capability.safeParse(result);
     if (!parsed.success || parsed.data.app !== this.app) throw this.failure(403);
     return parsed.data;
-  }
-
-  async pair(
-    username: string,
-    password: string,
-    requireWrites = false
-  ): Promise<{ token: string; userId: string; createsTasks?: boolean; projectPreviews?: true }> {
-    const capabilities = await this.enabled();
-    if (requireWrites && (capabilities.app !== "milestones" || !capabilities.referenceWrites))
-      throw this.failure(403);
-    try {
-      const setup = await setupStatus(this.server, this.request);
-      if (setup.needsSetup || !setup.methods.includes("password"))
-        throw new PeerError(`${this.name} password sign-in is unavailable.`);
-      const signed = await signIn(this.server, { username, password }, this.request);
-      wipe(signed);
-      signed.rekey?.drop();
-      const { outcome } = signed;
-      if (isStep(outcome))
-        throw new PeerError(`This ${this.name} account requires another sign-in step.`);
-      if (
-        this.signal.aborted ||
-        outcome.user.pending ||
-        !outcome.user.id ||
-        outcome.user.id.trim() !== outcome.user.id
-      )
-        throw this.failure(403);
-      return {
-        token: outcome.token,
-        userId: outcome.user.id,
-        ...pairingFeatures(capabilities),
-      };
-    } catch (error) {
-      if (error instanceof AuthError) {
-        if (error.status === 401)
-          throw new PeerError(`Check your ${this.name} username and password.`, 401);
-        throw this.failure(error.status);
-      }
-      throw error;
-    }
   }
 
   async subject(token: string): Promise<string> {

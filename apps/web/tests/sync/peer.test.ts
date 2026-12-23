@@ -1,7 +1,5 @@
-import { afterEach, beforeAll, expect, test } from "@rstest/core";
+import { expect, test } from "@rstest/core";
 import type { PushChange } from "@taskies/contracts";
-import { loadTestCrypto } from "@test/domain";
-import { FakeWorker, standIns } from "@test/opaque";
 import { Peer, PeerError, peerBase } from "@web/sync/peer";
 
 const BASE = "https://habits.example.org/site";
@@ -17,9 +15,6 @@ const CHANGE: PushChange = {
 const ACCEPTED = { kind: "habits", id: "walk", seq: 5, revived: false };
 const ROW = { kind: "completions", id: "event", seq: 4, updatedAt: 112, data: null };
 const PAGE = { cursor: 4, accepted: [ACCEPTED], rejected: [], pull: [ROW], more: true };
-
-beforeAll(loadTestCrypto);
-afterEach(() => FakeWorker.reset());
 
 function stub(...answers: unknown[]) {
   return stubPeer("habits", answers);
@@ -60,52 +55,24 @@ test("server identity preserves deployment paths and requires secure transport e
   }
 });
 
-test("pairing checks opt-in and advertised password support before sending a username", async () => {
+test("a server that does not take links is refused", async () => {
   for (const answer of [{ ...ENABLED, enabled: false }, { ...ENABLED, app: "taskies" }, {}]) {
     const { peer, calls } = stub(answer);
-    await expect(peer.pair("sam", "secret")).rejects.toMatchObject({ status: 403 });
+    await expect(peer.enabled()).rejects.toMatchObject({ status: 403 });
     expect(calls.map((c) => c.url)).toEqual([`${BASE}/api/v1/links/taskies`]);
   }
-  const { peer, calls } = stub(ENABLED, {
-    data: { needsSetup: false, registration: "off", passwordRecovery: false, methods: ["oidc"] },
-  });
-  await expect(peer.pair("sam", "secret")).rejects.toThrow("unavailable");
-  expect(calls).toHaveLength(2);
 });
 
-test("pairing uses OPAQUE and confines the session to explicit bearer requests", async () => {
-  FakeWorker.install(standIns().clients);
-  const { peer, calls } = stub(
-    ENABLED,
-    {
-      data: {
-        needsSetup: false,
-        registration: "off",
-        passwordRecovery: false,
-        methods: ["password"],
-      },
-    },
-    { data: { login: "challenge", credentialResponse: "response" } },
-    { data: { token: "session", expiresAt: "2030-01-01T00:00:00Z", user: USER } },
-    { data: USER },
-    new Response(null, { status: 204 })
-  );
-  expect(await peer.pair("sam", "secret")).toEqual({
-    token: "session",
-    userId: "u1",
-    createsTasks: false,
-  });
+test("the session goes only into explicit bearer requests", async () => {
+  const { peer, calls } = stub(ENABLED, { data: USER }, new Response(null, { status: 204 }));
+  await peer.enabled();
   expect(await peer.subject("session")).toBe("u1");
   await peer.logout("session");
   expect(calls.map((c) => c.url.slice(BASE.length))).toEqual([
     "/api/v1/links/taskies",
-    "/api/auth/setup",
-    "/api/auth/opaque/login/start",
-    "/api/auth/opaque/login/finish",
     "/api/auth/me",
     "/api/auth/logout",
   ]);
-  expect(JSON.stringify(calls)).not.toContain("secret");
   for (const [index, { init }] of calls.entries()) {
     expect(init).toMatchObject({
       redirect: "error",
@@ -113,11 +80,13 @@ test("pairing uses OPAQUE and confines the session to explicit bearer requests",
       credentials: "omit",
       cache: "no-store",
     });
-    expect(new Headers(init.headers).get("authorization")).toBe(
-      index < 4 ? null : "Bearer session"
-    );
+    expect(new Headers(init.headers).get("authorization")).toBe(index ? "Bearer session" : null);
   }
-  expect(FakeWorker.all[0].terminated).toBe(true);
+});
+
+test("an account that waits for approval cannot link", async () => {
+  const { peer } = stub({ data: { ...USER, pending: true } });
+  await expect(peer.subject("session")).rejects.toMatchObject({ status: 401 });
 });
 
 test("a marked exchange can accept writes beyond a partial page and pull tombstones", async () => {
@@ -194,47 +163,17 @@ test("cancellation stops requests and discards late answers", async () => {
   expect(calls).toHaveLength(1);
 });
 
-test("an unsupported sign-in challenge drops the worker holding the rekey password", async () => {
-  FakeWorker.install(standIns().clients);
-  const { peer } = stub(
-    ENABLED,
-    {
-      data: {
-        needsSetup: false,
-        registration: "off",
-        passwordRecovery: false,
-        methods: ["password"],
-      },
-    },
-    { data: { login: "challenge", credentialResponse: "response" } },
-    Response.json(
-      {
-        data: {
-          status: "mfa_required",
-          challenge: "step",
-          factors: ["totp"],
-          expiresAt: "2030-01-01T00:00:00Z",
-          rekey: "grant",
-        },
-      },
-      { status: 202 }
-    )
-  );
-  await expect(peer.pair("sam", "secret")).rejects.toThrow("another sign-in step");
-  expect(FakeWorker.all[0].terminated).toBe(true);
-});
-
-test("sign-in errors preserve HTTP status and hide server messages", async () => {
-  const { peer } = stub(ENABLED, Response.json({ error: "private" }, { status: 401 }));
-  await expect(peer.pair("sam", "secret")).rejects.toMatchObject({
+test("errors preserve HTTP status and hide server messages", async () => {
+  const { peer } = stub(Response.json({ error: "private" }, { status: 401 }));
+  await expect(peer.subject("session")).rejects.toMatchObject({
     status: 401,
-    message: "Check your Habits username and password.",
+    message: "Sign in to Habits again.",
   });
 });
 
 test("a redirect cannot act as the enabled capability", async () => {
   const { peer, calls } = stub(Response.redirect(BASE), ENABLED);
-  await expect(peer.pair("sam", "secret")).rejects.toThrow(PeerError);
+  await expect(peer.enabled()).rejects.toThrow(PeerError);
   expect(calls).toHaveLength(1);
 });
 
@@ -246,7 +185,7 @@ test("Milestones requires an explicit pull capability and never sends writes", a
     { ...capability, mode: "sync" },
   ]) {
     const { peer, calls } = stubPeer("milestones", [answer]);
-    await expect(peer.pair("sam", "secret")).rejects.toMatchObject({ status: 403 });
+    await expect(peer.enabled()).rejects.toMatchObject({ status: 403 });
     expect(calls).toHaveLength(1);
   }
   const task = { kind: "tasks", id: "item", seq: 1, updatedAt: 112, data: { id: "item" } };

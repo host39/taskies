@@ -252,6 +252,8 @@ async function call<T extends z.ZodType>(
       method: options.method ?? "GET",
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      // Codes and tokens go to this server only. Tauri reads `maxRedirections` instead of `redirect`.
+      ...{ redirect: "error", maxRedirections: 0 },
     });
   } catch {
     throw new AuthError(

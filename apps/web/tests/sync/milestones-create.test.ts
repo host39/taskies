@@ -5,7 +5,6 @@ import { loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
-import { Peer } from "@web/sync/peer";
 import type { Adapter } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -100,7 +99,6 @@ async function fixture({ loseAccount = false, loseMilestones = false } = {}) {
         : [{ kind: "tasks", id: remoteId, seq: remoteSeq, updatedAt: 10, data: remote }],
     });
   }
-  rstest.spyOn(Peer.prototype, "pair").mockResolvedValue({ token: "peer", userId: planner });
   rstest.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     switch (url) {
       case taskies + apiRoutes.me:
@@ -134,16 +132,16 @@ async function fixture({ loseAccount = false, loseMilestones = false } = {}) {
   const project = await first.workspace.addProject({ name: "Health", account: id });
   const template = await first.workspace.addTask({ title: "Cycle", projectId: project.id });
   await first.workspace.deleteTask(template.id);
+  await first.sync.links.connect(id, "milestones", milestones, "peer");
   return {
     ...first,
     open,
     id,
     remote,
     select: (projectId = project.id) =>
-      first.sync.links.pairMilestones(id, milestones, "planner", "password", {
+      first.sync.links.pairMilestones(id, {
         projectId,
         remoteId,
-        owner: planner,
       }),
     counts: () => ({ createRequests, peerWrites }),
   };

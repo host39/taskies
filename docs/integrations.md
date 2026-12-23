@@ -4,9 +4,24 @@ This is the contract for #148. Each API runs with its own database and RSAuth ac
 
 ## Connect Habits
 
-Enable `TASKIES_LINKS_ENABLED=true` on the Habits API. For browsers, allow the exact Taskies origin on that API. In Taskies, sign in to a Taskies server, then select Settings → Connected Apps → Connect Habits. Enter the Habits API base and sign in with the Habits account password. Select a habit and a project. Repeat pairing on each device that should run the link.
+Enable `TASKIES_LINKS_ENABLED=true` on the Habits API. For browsers, allow the exact Taskies origin on that API. In Taskies, sign in to a Taskies server, then select Settings → Connected Apps → Connect Habits. Enter the Habits API base, then sign in to the Habits account with any [method the server offers](#sign-in-methods). Select a habit and a project. Repeat pairing on each device that should run the link.
 
 The device caches Habits records and pending completions alongside its separate session. Only selected habits become tasks. Pause stops transfers and keeps the queue. Resume before completing a linked task. Unlink removes the references and leaves a plain task. Forgetting the connection locally discards pending changes and leaves remote records untouched. Open in Habits needs a handler for the habit URL. Neither sync nor sign-in needs web assets on either server.
+
+## Connect Milestones
+
+Enable the Taskies link on the Milestones API and allow the Taskies origin there, as for Habits. Select Settings → Connected Apps → Connect Milestones, enter the API base and sign in. "Choose What to Link" lists the projects and tasks to link or create. The sign-in stays in memory until the first link is saved, so restarting the app before that asks for it again. "Sign In to Milestones Again" renews the session of every link of the account.
+
+## Sign-In Methods
+
+A linked app signs in with the same screen as a Taskies account and offers what its `GET /api/auth/setup` reports, including second steps, password recovery and OpenID Connect. It never creates an account or sets the server up. An account that waits for approval signs in again once approved.
+
+| Method | What a linked app needs |
+| --- | --- |
+| Password, email code | Nothing more. Type the code from the mail in Taskies, because the mail's link opens the other app. |
+| OpenID Connect | List the redirect URIs of Taskies ([env.md](env.md#openid-connect)) at the provider for the linked app's client too: `<Taskies web app>/auth/callback`, `http://127.0.0.1/callback` for the desktop app and `<Taskies API>/api/oidc/app` for the phone apps. The provider must also allow the Taskies origin on its token endpoint. |
+| Passkey, security key | The browser accepts a key only where the linked app's relying party ID covers the Taskies hostname and the linked app allows the Taskies origin. |
+| Forward auth | Only where both apps share one origin. |
 
 ## Paired API Test
 
