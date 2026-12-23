@@ -53,7 +53,7 @@ The widgets follow the system's light or dark mode through `GlanceTheme`, with d
 
 ## Staying Current
 
-- The app publishes after every change, so changes from sync and notification actions reach the widgets while the app runs.
+- The app publishes after every change, so changes from sync and notification actions reach the widgets while the app runs. With a connected account, the [background sync](./sync.md#android-background-sync) also publishes, and takes ticks and quick captures, while the app is closed.
 - The task list widget redraws every 30 minutes (`updatePeriodMillis`) and when the time zone or clock changes. Today hides tasks dated after the device's current date, so tasks due tomorrow never show early; this is display filtering only.
 - After midnight, tasks that became due today appear only once the app published again, since only the app can decide which tasks are due.
 

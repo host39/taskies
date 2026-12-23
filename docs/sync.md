@@ -68,6 +68,19 @@ Outbox entries are keyed `account|kind|id`, hold the record as it was when the c
 
 Runs start on load, two seconds after the last local write, every five minutes, when the window gets focus, when the browser comes back online, and from "Sync now". One failing account shows its error in the sidebar and never blocks another. The status indicator shows synced, syncing, offline, error or signed out per account. A `401` signs the account out (the token is kept until the user signs in again or out); a `429` holds scheduled runs back for `Retry-After`, while "Sync now" still runs.
 
+### Android Background Sync
+
+`SyncWorker.kt` (WorkManager) syncs accounts and linked apps while the app is not on screen: about every 30 minutes with a connection and when the battery is not low, and once 15 seconds after the person leaves the app, or when a connection is back. Android decides the exact time, and may hold a run back for hours on a phone that lies still.
+
+A run uses the same engine, adapters and links as the app:
+
+1. If the app is still in memory, its own page syncs.
+2. Otherwise `SyncPage.kt` loads the web build in a web view without a window. Tauri needs an activity, so `apps/web/src/background/host.ts` sends the page's store, key and HTTP commands over a message port to `packages/native/src/headless.rs`. The page can load only the app's own files.
+3. The page first takes what waits from the widgets, quick capture and alarm buttons, then syncs, then updates the widgets and the scheduled reminders.
+4. The run ends when the page is done, or after five minutes. Opening the app ends it at once, and the app takes over the store. Whatever was not stored yet goes out with the next run.
+
+An encrypted account syncs with the key the Android Keystore holds, and stays locked without one. DAVx⁵ lists wait for the open app. A device without any account runs nothing, so its widgets and quick captures wait for the app. Force-stopping the app in the system settings stops background runs until it is opened again. Without WebView 88 or newer, only the app itself syncs. `SyncWorkerTest.kt` runs all of this on an emulator.
+
 ## Taskies API
 
 The server stores each record as JSON, the same shape the web store holds (the camelCase serde of `taskies-domain`), so a new field needs no migration.

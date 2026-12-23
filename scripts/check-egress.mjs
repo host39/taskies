@@ -39,7 +39,7 @@ const EXTENSIONS = /\.(rs|ts|tsx|mjs|js|json|kt|xml|html|css)$/;
 /** Hosts app code may name, and why each one is not third-party chatter. */
 const ALLOWED = [
   // This device and placeholders in docs and forms.
-  { host: /^(localhost|127\.0\.0\.1|0\.0\.0\.0|ipc\.localhost)$/, why: "this device" },
+  { host: /^(localhost|127\.0\.0\.1|0\.0\.0\.0|(ipc|tauri)\.localhost)$/, why: "this device" },
   { host: /(^|\.)example(\.com)?$|^(bucket\.)?host$/, why: "placeholders" },
   // Identifiers that are never fetched: XML namespaces and format names.
   {

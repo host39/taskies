@@ -1,6 +1,8 @@
 import { loadDomain } from "@taskies/wasm";
 import { AssistantContext, type AssistantValue } from "@web/assistant/hooks";
 import { Providers } from "@web/assistant/providers";
+import { hostPort } from "@web/background/host";
+import { answerWorker, backgroundSync, startBackgroundPage } from "@web/background/sync";
 import { AppBackups } from "@web/backups/app";
 import { BrowserShelf, canPickFolder } from "@web/backups/browser";
 import { AppBackupsContext } from "@web/backups/hooks";
@@ -26,14 +28,11 @@ import { IndexedDbStore, UnsupportedStoreVersion } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
 import { type Persistence, requestPersistence } from "@web/store/persist";
 import type { Store } from "@web/store/types";
-import { CaldavAdapter } from "@web/sync/caldav";
+import { syncAdapters } from "@web/sync/adapters";
 import { DavxAdapter, hasDavx } from "@web/sync/davx";
 import { Sync } from "@web/sync/engine";
-import { EtesyncAdapter } from "@web/sync/etesync";
 import { SyncContext } from "@web/sync/hooks";
 import { NativeKeys } from "@web/sync/keys";
-import { TaskiesAdapter } from "@web/sync/taskies";
-import { WebdavAdapter } from "@web/sync/webdav";
 import { applyTheme, readTheme } from "@web/theme";
 import { AndroidWidgets } from "@web/widgets/android";
 import { WorkspaceContext } from "@web/workspace/hooks";
@@ -102,13 +101,7 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
   const sync = await Sync.open(
     workspace,
     store,
-    {
-      taskies: new TaskiesAdapter(),
-      caldav: new CaldavAdapter(),
-      etesync: new EtesyncAdapter(),
-      webdav: new WebdavAdapter(),
-      ...(hasDavx() ? { davx: new DavxAdapter() } : {}),
-    },
+    { ...syncAdapters(), ...(hasDavx() ? { davx: new DavxAdapter() } : {}) },
     { schedule: true, keys: isNative() ? await NativeKeys.open() : undefined }
   );
   const notices: Notices = { memory, persistence: await persistence(memory) };
@@ -133,8 +126,9 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
     notifier,
     platform,
   };
+  const schedule = new MobileSchedule(workspace, reminders.reminders, notifier);
   if (platform === "mobile") {
-    new MobileSchedule(workspace, reminders.reminders, notifier)
+    schedule
       .start()
       .catch((error: unknown) =>
         log("warn", "web.reminders.start.failed", { error: String(error) })
@@ -160,6 +154,7 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
     widgets
       .start()
       .catch((error: unknown) => log("warn", "web.widgets.start.failed", { error: String(error) }));
+    answerWorker(() => backgroundSync({ sync, widgets, schedule }));
   }
 
   // Signed-in Taskies servers can offer their administrator-configured assistant.
@@ -206,8 +201,16 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
   );
 }
 
-/** The desktop capture window (`docs/capture.md`) shows only its field; every other window the app. */
+/**
+ * The desktop capture window (`docs/capture.md`) shows only its field, Android's background page
+ * (`docs/sync.md`) shows nothing and syncs; every other window is the app.
+ */
 async function boot(root: HTMLElement): Promise<void> {
+  const port = hostPort();
+  if (port) {
+    startBackgroundPage(port);
+    return;
+  }
   if (isNative() && !isMobile()) {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     if (getCurrentWindow().label === CAPTURE_WINDOW) {

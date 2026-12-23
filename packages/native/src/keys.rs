@@ -18,6 +18,20 @@ fn entry(name: &str) -> Result<Entry, Error> {
     Entry::new(SERVICE, name)
 }
 
+/// Opens the store with an application context, for a run without an activity, which would
+/// otherwise provide it.
+#[cfg(target_os = "android")]
+pub fn open(context: android_native_keyring_store::AndroidContext) -> Result<(), Error> {
+    if keyring_core::get_default_store().is_none() {
+        let store = android_native_keyring_store::Store::new_with_context(
+            context,
+            android_native_keyring_store::by_store::store::StoreConfig::default(),
+        )?;
+        keyring_core::set_default_store(store);
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "android")]
 fn entry(name: &str) -> Result<Entry, Error> {
     if keyring_core::get_default_store().is_none() {

@@ -15,10 +15,14 @@ class MainActivity : TauriActivity() {
   private var insets = floatArrayOf(0f, 0f, 0f, 0f)
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    // The app takes over the store from a background sync (docs/sync.md).
+    created = true
+    SyncPage.closeCurrent()
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     // Scheduled backups also run while the app is closed (docs/backup.md).
     BackupWorker.schedule(this)
+    SyncWorker.schedule(this)
     // A home screen widget opened the app at a list or task (docs/widgets.md).
     if (savedInstanceState == null) {
       WidgetData.launched(intent)
@@ -37,6 +41,16 @@ class MainActivity : TauriActivity() {
     super.onPause()
   }
 
+  override fun onStop() {
+    super.onStop()
+    SyncWorker.afterLeaving(this)
+  }
+
+  override fun onDestroy() {
+    if (page === webView) page = null
+    super.onDestroy()
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     WidgetData.launched(intent)
@@ -48,6 +62,7 @@ class MainActivity : TauriActivity() {
   // as `--inset-*` properties (main.css takes the larger of the two).
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
+    page = webView
     ViewCompat.setOnApplyWindowInsetsListener(webView) { _, windowInsets ->
       // The keyboard counts as a bar at the bottom: edge to edge, the window no longer shrinks
       // for it, so the page lifts its bottom bar, sheets and fields above it instead.
@@ -82,5 +97,15 @@ class MainActivity : TauriActivity() {
       controller.isAppearanceLightStatusBars = light
       controller.isAppearanceLightNavigationBars = light
     }
+  }
+
+  companion object {
+    /** An activity ran in this process, so Tauri owns the store. Main thread only. */
+    var created = false
+      private set
+
+    /** The app's page while its activity lives, on screen or not. Main thread only. */
+    var page: WebView? = null
+      private set
   }
 }

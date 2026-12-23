@@ -322,7 +322,6 @@ export class MobileSchedule {
   /** Replaces the pending reminders with the coming week's. */
   async schedule(): Promise<void> {
     if ((await this.notifier.permission()) !== "granted") return;
-    const notification = await plugin();
     const now = new Date();
     const after = localDateTime(now);
     const until = localDateTime(new Date(now.getTime() + DAYS * 86_400_000));
@@ -335,13 +334,14 @@ export class MobileSchedule {
       this.reminders.options(),
       LIMIT
     );
-    const pending = await notification.pending();
-    await notification.cancel(pending.map((item) => item.id));
     const byId = new Map<string, Task>(tasks.map((task) => [task.id, task]));
     if (isAndroid()) {
       await call("schedule", { alarms: JSON.stringify(toScheduled(upcoming, byId)) });
       return;
     }
+    const notification = await plugin();
+    const pending = await notification.pending();
+    await notification.cancel(pending.map((item) => item.id));
     let left = LIMIT;
     for (const alarm of upcoming) {
       const task = byId.get(alarm.taskId);

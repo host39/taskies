@@ -26,8 +26,12 @@ taskies-native = { path = "." }
 # The backup format of the web app, for scheduled backups outside the web view (`src/backups`).
 taskies-backup = { path = "../backup" }
 
-# Android calls the background backup run through JNI (`apps/apk/src/background.rs`).
+# Android calls the background backup and sync runs through JNI (`apps/apk/src/background.rs`,
+# `apps/apk/src/sync.rs`).
 jni = "0.22.5"
+# The version whose types `android-native-keyring-store` takes the application context in.
+jni-keyring = { package = "jni", version = "0.21.1" }
+android-native-keyring-store = "2.0.0"
 notify-rust = "4.19.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 # The process default TLS provider, which the HTTP plugin's reqwest takes (`src/tls.rs`): aws-lc-rs
@@ -72,6 +76,7 @@ panic = "abort"
 strip = true
 
 [dependencies]
+base64 = "0.22.1"
 percent-encoding = "2.3.2"
 tempfile = "3.27.0"
 rusqlite.workspace = true
@@ -80,6 +85,7 @@ rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true
+tauri-plugin-http.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -89,13 +95,12 @@ tracing-subscriber.workspace = true
 keyring = "4.2.0"
 
 [target.'cfg(target_os = "android")'.dependencies]
-android-native-keyring-store = "2.0.0"
+android-native-keyring-store.workspace = true
 keyring-core = "1.1.0"
 
 [dev-dependencies]
 # A local TLS server for the post-quantum key exchange test (`src/tls.rs`).
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
-tauri-plugin-http.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
 

@@ -125,7 +125,8 @@ export class AndroidWidgets {
     }
   }
 
-  private async drain(): Promise<void> {
+  /** Completes the queued ticks and adds the queued text. */
+  async drain(): Promise<void> {
     try {
       const { ids } = await call<Pending>("pending");
       const done = await completePending(this.workspace, ids ?? []);

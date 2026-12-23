@@ -24,7 +24,7 @@ Use two disposable, empty databases with migrated schemas. Start password-enable
 
 ## Identity and Sync
 
-Use the [sync protocol](sync.md) at `POST /api/v1/sync`. After ordinary account sync, run enabled links independently with bounded requests and timeouts. One failing peer cannot block an account or another link. Reuse the runner on the web and in native sync runs, including desktop tray runs. On Android this runs while the app is active and when it resumes. The closed-app backup worker does not sync accounts.
+Use the [sync protocol](sync.md) at `POST /api/v1/sync`. After ordinary account sync, run enabled links independently with bounded requests and timeouts. One failing peer cannot block an account or another link. Reuse the runner on the web and in native sync runs, including desktop tray runs. On Android this also runs while the app is closed ([Android Background Sync](sync.md#android-background-sync)).
 
 - Persist a separate cursor, pending changes and remote revisions per device, Taskies account, peer app, normalized server and peer account. Never sync these as task data. Validate the response before committing progress. Drain `more` pages in order. A non-advancing page with `more` is an error.
 - Send at most 500 changes per request. Preserve `base`, `updatedAt`, ID and payload across retries. For ordinary records a matching base wins. Otherwise the later millisecond timestamp wins, with ties going to the stored version. Apply accepted sequences, conflict winners and pulls, including null tombstones. Surface invalid changes. Never echo a pull as a new user action.
