@@ -63,6 +63,18 @@ test("a server that does not take links is refused", async () => {
   }
 });
 
+test("an encrypted account is named as the reason", async () => {
+  for (const [app, status] of [
+    ["habits", 409],
+    ["milestones", 422],
+  ] as const) {
+    const answer = (code: string) => Response.json({ code }, { status });
+    const { peer } = stubPeer(app, [answer("ENCRYPTION_REQUIRED"), answer("OTHER")]);
+    await expect(peer.exchange("session", 0, [])).rejects.toThrow("Encryption is on for this");
+    await expect(peer.exchange("session", 0, [])).rejects.toThrow("Could not connect to");
+  }
+});
+
 test("the session goes only into explicit bearer requests", async () => {
   const { peer, calls } = stub(ENABLED, { data: USER }, new Response(null, { status: 204 }));
   await peer.enabled();

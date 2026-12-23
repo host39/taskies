@@ -210,6 +210,8 @@ function checkPull(
   }
 }
 
+const encryptedSchema = z.object({ code: z.literal("ENCRYPTION_REQUIRED") });
+
 export class Peer {
   private readonly server: string;
 
@@ -248,17 +250,27 @@ export class Peer {
       cache: "no-store",
       referrerPolicy: "no-referrer",
     } as const;
+    let refusal: number;
+    let encrypted = false;
     try {
       signal.throwIfAborted();
       const response = await this.fetcher(url, options);
       signal.throwIfAborted();
       if (response.ok && !response.redirected) return response;
-      // Do not pass an untrusted error body to auth (including its rekey logs).
-      await response.body?.cancel().catch(() => undefined);
-      return new Response(null, { status: response.redirected ? 502 : response.status });
+      refusal = response.redirected ? 502 : response.status;
+      if (refusal === 409 || refusal === 422)
+        encrypted = encryptedSchema.safeParse(await response.json().catch(() => null)).success;
+      else await response.body?.cancel().catch(() => undefined);
     } catch {
       throw this.failure(0);
     }
+    if (encrypted)
+      throw new PeerError(
+        `Encryption is on for this ${this.name} account, so it cannot be linked.`,
+        refusal
+      );
+    // Do not pass an untrusted error body to auth (including its rekey logs).
+    return new Response(null, { status: refusal });
   };
 
   private async json(path: string, init: RequestInit): Promise<unknown> {
