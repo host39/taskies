@@ -5,7 +5,7 @@ import { loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
-import { type MilestonesTaskCreate, Peer } from "@web/sync/peer";
+import type { MilestonesTaskCreate } from "@web/sync/peer";
 import type { Adapter } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -106,7 +106,6 @@ async function fixture(lost: "Milestones" | "Taskies" | "unrelated") {
       throw new Error("Lost Taskies response after commit");
     return accepted(local.id, localSeq);
   }
-  rstest.spyOn(Peer.prototype, "pair").mockResolvedValue({ token: "peer", userId: planner });
   rstest.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     switch (url) {
       case taskies + apiRoutes.me:
@@ -157,15 +156,15 @@ async function fixture(lost: "Milestones" | "Taskies" | "unrelated") {
     notes: "Keep private Taskies notes",
   });
   expect(local.id).toBe("exercise");
+  await first.sync.links.connect(id, "milestones", milestones, "peer");
   return {
     ...first,
     open,
     id,
     select: () =>
-      first.sync.links.pairMilestones(id, milestones, "planner", "password", {
+      first.sync.links.pairMilestones(id, {
         localId: "exercise",
         remoteProjectId: projectId,
-        owner: planner,
       }),
     counts: () => ({ createAttempts, localWrites, accountAttempts }),
     remote: () => remote,

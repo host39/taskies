@@ -42,8 +42,12 @@ type TaskiesSignInProps = {
    */
   onToken: (token: string, keys?: ExportKeys) => Promise<void>;
   onCancel: () => void;
-  /** Sign-in only (an account that was signed out): no sign-up. */
+  /** Sign-in only (an account that was signed out, a linked app): no sign-up. */
   again?: boolean;
+  /** The app the server runs, when not Taskies: it is set up in that app, never here. */
+  app?: string;
+  /** The Taskies server whose page brings a provider's answer back to the phone apps; `url` when left out. */
+  home?: string;
   /** The server's sign-in methods when already known (tests); fetched otherwise. */
   initial?: Setup;
   /** Whether this device can use passkeys; checked when left out (tests). */
@@ -71,10 +75,21 @@ type OnStep = (step: MfaStep, done: (session: SignIn) => Promise<void>, drop?: (
  * its OpenID Connect provider ("Sign in with Authelia"), the single sign-on portal in front of it,
  * a code mailed to an address, or a passkey (with a button, or from the username field's autofill). On a
  * first run the setup token makes the first account the server's administrator; later, a
- * password account can be created when the server allows sign-up.
+ * password account can be created when the server allows sign-up. Linked Habits and Milestones
+ * servers sign in here too: they run the same authentication.
  */
 export function TaskiesSignIn(props: TaskiesSignInProps) {
   const connection = useSetup(props.url, props.initial);
+  if (connection.setup && props.app && connection.setup.needsSetup) {
+    return (
+      <div className="space-y-3">
+        <StatusNotice tone="error" title="Server Not Set Up">
+          {`Create the first account in ${props.app}, then sign in here.`}
+        </StatusNotice>
+        <Cancel shown onCancel={props.onCancel} />
+      </div>
+    );
+  }
   if (connection.setup) return <SignInForm {...props} setup={connection.setup} />;
   return (
     <div className="space-y-3">
@@ -83,7 +98,7 @@ export function TaskiesSignIn(props: TaskiesSignInProps) {
         tone={connection.problem ? "error" : "loading"}
         title={connection.problem ? "Couldn’t Load Sign-In Options" : "Checking Sign-In Options…"}
       >
-        {connection.problem ?? "Connecting to your Taskies server."}
+        {connection.problem ?? `Connecting to your ${props.app ?? "Taskies"} server.`}
       </StatusNotice>
       {connection.problem && (
         <div className="pref-actions">
@@ -105,6 +120,8 @@ function SignInForm({
   onToken,
   onCancel,
   again = false,
+  app,
+  home = url,
   setup,
   keys,
 }: TaskiesSignInProps & { setup: Setup }) {
@@ -157,7 +174,10 @@ function SignInForm({
         server={url}
         token={pending.token}
         method={pending.method}
-        action={<ContinueButton onContinue={() => run(() => onToken(pending.token))} />}
+        action={
+          // A linked app's account signs in again once approved.
+          <ContinueButton onContinue={app ? onCancel : () => run(() => onToken(pending.token))} />
+        }
       />
     );
   }
@@ -216,7 +236,7 @@ function SignInForm({
   return (
     <div className="space-y-3">
       <h3 id={`${id}-title`} className="text-base font-semibold">
-        {firstRun ? "Set Up This Server" : "Sign In"}
+        {firstRun ? "Set Up This Server" : app ? `Sign In to ${app}` : "Sign In"}
       </h3>
       <Intro setup={setup} passkeys={passkeys} forward={forward} />
       {form !== "password" && setupField}
@@ -230,6 +250,7 @@ function SignInForm({
       {provider && (
         <ProviderButton
           url={url}
+          home={home}
           provider={provider}
           intent={intent}
           claim={claim}
@@ -290,12 +311,14 @@ function SignInForm({
  */
 function ProviderButton({
   url,
+  home,
   provider,
   intent,
   claim,
   onError,
 }: {
   url: string;
+  home: string;
   provider: Provider;
   intent: Intent;
   claim: string | undefined;
@@ -307,7 +330,7 @@ function ProviderButton({
     setBusy(true);
     setAway(false);
     onError(null);
-    const problem = await leave(url, provider, intent, claim);
+    const problem = await leave(url, home, provider, intent, claim);
     onError(problem);
     // The web app stays busy while the browser leaves; the apps wait for the browser to return.
     const native = isNative();
@@ -440,6 +463,7 @@ function Intro({
  */
 async function leave(
   url: string,
+  home: string,
   provider: Provider,
   intent: Intent,
   setupToken: string | undefined
@@ -451,7 +475,7 @@ async function leave(
   if (!storage) return { message: "This browser blocks the storage sign-in needs." };
   const native = isNative();
   try {
-    const redirectUri = native ? await appRedirect(url) : webRedirect(window.location.origin);
+    const redirectUri = native ? await appRedirect(home) : webRedirect(window.location.origin);
     const target = await startOidc(url, provider, intent, { storage, redirectUri, setupToken });
     if (native) await openExternal(target.toString());
     else window.location.assign(target.toString());

@@ -5,7 +5,7 @@ import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
 import { milestonesPairPrefix } from "@web/sync/milestones-pairing";
-import { Peer, type PeerPush } from "@web/sync/peer";
+import type { PeerPush } from "@web/sync/peer";
 import type { Adapter } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -72,7 +72,6 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
   let invalidPreview = false;
   const reads: string[] = [];
   const writes: PeerPush[] = [];
-  rstest.spyOn(Peer.prototype, "pair").mockResolvedValue({ token: "peer", userId: "planner" });
   function projectPreview() {
     return Response.json({
       cursor: 3,
@@ -168,10 +167,10 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
     }
   });
 
-  await seed.sync.links.pairMilestonesProject(id, milestones, "planner", "password", {
+  await seed.sync.links.connect(id, "milestones", milestones, "peer");
+  await seed.sync.links.pairMilestonesProject(id, {
     localProjectId: target.id,
     remoteProjectId: projectId,
-    owner: "planner",
   });
   expect(reads).toEqual([projectId]);
   expect(writes).toEqual([]);
@@ -197,17 +196,16 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
     const selection = {
       localId: local.id,
       remoteId: subtaskId,
-      owner: "planner",
       admitToProject: true,
     };
     await expect(
-      sync.links.pairMilestones(id, milestones, "planner", "password", {
+      sync.links.pairMilestones(id, {
         ...selection,
         localId: outside.id,
       })
     ).rejects.toThrow("paired projects");
     expect(writes).toEqual([]);
-    await sync.links.pairMilestones(id, milestones, "planner", "password", selection);
+    await sync.links.pairMilestones(id, selection);
     expect(writes).toHaveLength(1);
     expect(remote).toMatchObject({ parentId, notes: "Peer notes" });
     expect(workspace.task(local.id)?.notes).toBe("Local notes");
@@ -242,10 +240,9 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
     time = 4_000;
     remoteTitle = "Renamed plan";
     await sync.links.previewMilestonesProject(id);
-    await sync.links.pairMilestonesProject(id, milestones, "planner", "password", {
+    await sync.links.pairMilestonesProject(id, {
       localProjectId: target.id,
       remoteProjectId: projectId,
-      owner: "planner",
     });
     await sync.runAll(true);
     expect(sync.links.milestonesProjectView(id)).toMatchObject({

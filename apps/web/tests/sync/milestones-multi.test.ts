@@ -7,7 +7,7 @@ import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
 import { milestonesPairPrefix, restoreMilestonesLink } from "@web/sync/milestones-pairing";
-import { Peer, type PeerPush, peerBase } from "@web/sync/peer";
+import { type PeerPush, peerBase } from "@web/sync/peer";
 import type { Adapter } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -128,7 +128,6 @@ test("keeps a link, syncs another pair independently, and unlinks only that pair
       more: false,
     });
   }
-  rstest.spyOn(Peer.prototype, "pair").mockResolvedValue({ token: "renewed", userId: "planner" });
   rstest.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     switch (url) {
       case taskies + apiRoutes.me:
@@ -164,16 +163,17 @@ test("keeps a link, syncs another pair independently, and unlinks only that pair
       first.id,
     ]);
     expect(await secret(firstOpen.workspace)).toBe(original);
-    await firstOpen.sync.links.pairMilestones(id, milestones, "planner", "password", {
+    // Signing in again replaces the session of every link and ends the old one.
+    await firstOpen.sync.links.connect(id, "milestones", milestones, "renewed");
+    expect(logouts).toBe(1);
+    await firstOpen.sync.links.pairMilestones(id, {
       localId: second.id,
       remoteId: secondId,
-      owner: "planner",
     });
     await expect(
-      firstOpen.sync.links.pairMilestones(id, milestones, "planner", "password", {
+      firstOpen.sync.links.pairMilestones(id, {
         localId: first.id,
         remoteId: firstId,
-        owner: "planner",
       })
     ).rejects.toThrow("already has a Milestones connection");
     expect(writes).toHaveLength(1);
@@ -236,7 +236,7 @@ test("keeps a link, syncs another pair independently, and unlinks only that pair
     expect(rows.get(secondId)?.links).toEqual([]);
     expect(resumed.workspace.task(first.id)?.links).toEqual([localLink]);
     expect(rows.get(firstId)?.links).toEqual([{ app: "taskies", server: taskies, id: first.id }]);
-    expect(logouts).toBe(0);
+    expect(logouts).toBe(1);
     const before = exchanges;
     await resumed.sync.links.forgetMilestones(id);
     expect(await secret(resumed.workspace)).toBeUndefined();

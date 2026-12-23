@@ -976,6 +976,7 @@ export class Sync {
    */
   async removeAccount(id: string, keep: boolean): Promise<void> {
     await this.links.disconnect(id, true);
+    await this.links.leaveMilestones(id);
     const removed = this.account(id);
     if (removed) await this.drop(removed);
     const owned = this.workspace.accountRecords(id);

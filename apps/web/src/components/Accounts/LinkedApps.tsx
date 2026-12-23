@@ -1,14 +1,17 @@
 import type { Account } from "@taskies/wasm";
 import { describe, Failure, Field } from "@web/components/Accounts/Field";
+import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { PrefBlock, PrefButton, PrefGroup, PrefItem } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
+import { wipe } from "@web/sync/auth";
 import type { Sync } from "@web/sync/engine";
 import { STATUS_LABEL, useSync, useSyncState } from "@web/sync/hooks";
 import type { PlanningField, planningView } from "@web/sync/milestones-planning";
 import type { MilestonesPreview } from "@web/sync/milestones-preview";
 import type { TitleSource } from "@web/sync/milestones-title";
 import { projectAccounts } from "@web/sync/outbox";
+import type { PeerApp } from "@web/sync/peer";
 import { isJoined, roleOf } from "@web/sync/shares";
 import { projectOptions } from "@web/views/projects";
 import { useWorkspaceState } from "@web/workspace/hooks";
@@ -46,6 +49,7 @@ export function LinkedApps({
   if (!sync) return null;
   const { id } = account;
   const { links } = sync;
+  const milestones = links.milestonesAccount(id);
   const link = links.view(id);
   const blocked = sync.encryption(id).enabled
     ? "Linked apps are unavailable while end-to-end encryption is on."
@@ -76,17 +80,13 @@ export function LinkedApps({
           )}
 
           {(!link || again) && (
-            <Pair
-              key={link?.server}
-              server={link?.server}
-              onPair={(server, user, password) => links.pair(id, server, user, password)}
-            />
+            <Connect key={link?.server} account={account} app="habits" server={link?.server} />
           )}
           {link && !again && <Habits id={id} links={links} link={link} />}
-          <Milestones key={id} id={id} links={links} />
+          <Milestones key={id} account={account} links={links} />
         </>
       )}
-      {blocked && links.milestonesView(id) && (
+      {blocked && milestones?.linked && (
         <PrefButton
           title="Forget Milestones on This Device"
           onClick={() => void run(() => links.forgetMilestones(id))}
@@ -213,17 +213,22 @@ function Disconnect({
 
 type MilestonesLinkMethod = "link" | "createTaskies" | "createMilestones";
 
-function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
+function Milestones({ account, links }: { account: Account; links: Sync["links"] }) {
+  const { id } = account;
+  const { run } = useUi();
+  const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<{ data: MilestonesPreview; scoped: boolean }>();
   const [focusedId, setFocusedId] = useState<string>();
   const { projects } = useWorkspaceState();
   const pairs = links.milestonesViews(id);
   const project = links.milestonesProjectView(id);
   const paired = pairs.find((pair) => pair.localId === focusedId) ?? pairs[0];
+  const connection = links.milestonesAccount(id);
   const showPreview = async (load: () => Promise<MilestonesPreview>, scoped: boolean) => {
     setPreview(undefined);
     setPreview({ data: await load(), scoped });
   };
+  const choose = () => showPreview(() => links.previewMilestones(id), false);
   return (
     <>
       {project && (
@@ -252,13 +257,43 @@ function Milestones({ id, links }: { id: string; links: Sync["links"] }) {
       {paired && (
         <MilestonesConnection key={paired.localId} id={id} links={links} pairing={paired} />
       )}
-      <Pair
-        app="Milestones"
-        server={paired?.server ?? project?.server}
-        onPair={(server, user, password) =>
-          showPreview(() => links.previewMilestones(id, server, user, password), false)
-        }
-      />
+      {connection && !connection.linked && (
+        <PrefItem
+          title="Signed In to Milestones"
+          summary={<span className="break-all">{connection.server}</span>}
+        />
+      )}
+      {connection && (
+        <PrefButton
+          title={paired ? "Link Another Task" : "Choose What to Link"}
+          icon={<LuLink aria-hidden size={24} />}
+          summary="See the projects and tasks available in Milestones."
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await run(choose);
+            setBusy(false);
+          }}
+        />
+      )}
+      {(!connection || connection.linked) && (
+        <Connect
+          account={account}
+          app="milestones"
+          server={connection?.server}
+          onConnected={connection ? undefined : choose}
+        />
+      )}
+      {connection && !connection.linked && (
+        <PrefButton
+          title="Sign Out of Milestones"
+          icon={<LuUnlink aria-hidden size={24} />}
+          onClick={async () => {
+            setPreview(undefined);
+            await links.leaveMilestones(id);
+          }}
+        />
+      )}
       {preview && (
         <MilestonesPreviewPicker
           id={id}
@@ -323,9 +358,7 @@ function MilestonesPreviewPicker({
     milestonesProject: preview.createsTasks === true && !!preview.projectChoices.length,
   });
   const selectedMethod = options.find((option) => option.id === method)?.id ?? options[0]?.id;
-  const server = preview.server;
   const selection = selectedMilestonesLink(selectedMethod, {
-    owner: preview.owner,
     localId,
     remoteId,
     projectId: scope?.localProjectId ?? projectId,
@@ -396,19 +429,12 @@ function MilestonesPreviewPicker({
           )}
         </PrefBlock>
       )}
-      {server && selection && selectedMethod && (
-        <Pair
-          key={JSON.stringify([server, selectedMethod, selection, !!scope])}
-          app="Milestones"
-          mode={selectedMethod}
-          admitted={!!scope}
-          server={server}
-          onPair={async (address, user, password) => {
+      {selection && selectedMethod && (
+        <LinkAction
+          {...linkCopy(selectedMethod, !!scope)}
+          perform={async () => {
             try {
-              await links.pairMilestones(id, address, user, password, {
-                ...selection,
-                admitToProject: !!scope,
-              });
+              await links.pairMilestones(id, { ...selection, admitToProject: !!scope });
             } finally {
               const added = links.milestonesViews(id).find((pair) => !localPairs.has(pair.localId));
               if (added) {
@@ -437,7 +463,6 @@ function MilestonesProjectPicker({
 }) {
   const [localProjectId, setLocal] = useState("");
   const [remoteProjectId, setRemote] = useState("");
-  const { owner, server } = preview;
   if (!targets.length || !preview.projectChoices.length) return null;
   return (
     <PrefBlock>
@@ -455,18 +480,12 @@ function MilestonesProjectPicker({
         select={setRemote}
         placeholder="Choose a Project"
       />
-      {owner && server && localProjectId && remoteProjectId && (
-        <Pair
-          key={JSON.stringify([localProjectId, remoteProjectId])}
-          app="Milestones"
-          mode="project"
-          server={server}
-          onPair={async (address, user, password) => {
-            await links.pairMilestonesProject(id, address, user, password, {
-              localProjectId,
-              remoteProjectId,
-              owner,
-            });
+      {localProjectId && remoteProjectId && (
+        <LinkAction
+          title="Pair Selected Projects"
+          summary="Choose which tasks to include after pairing."
+          perform={async () => {
+            await links.pairMilestonesProject(id, { localProjectId, remoteProjectId });
             saved();
           }}
         />
@@ -528,14 +547,6 @@ function MilestonesProjectConnection({
         disabled={busy}
         onClick={() => void perform(review)}
       />
-      <Pair
-        app="Milestones"
-        mode="renew"
-        server={project.server}
-        onPair={(server, user, password) =>
-          links.pairMilestonesProject(id, server, user, password, project)
-        }
-      />
       <PrefButton
         title="Remove Project Pairing"
         summary="Keep all tasks and their individual links."
@@ -587,19 +598,17 @@ function milestonesLinkMethods({
 function selectedMilestonesLink(
   mode: MilestonesLinkMethod | undefined,
   selection: {
-    owner?: string;
     localId: string;
     remoteId: string;
     projectId: string;
     remoteProjectId: string;
   }
 ) {
-  const { owner, localId, remoteId, projectId, remoteProjectId } = selection;
-  if (!owner) return;
-  if (mode === "link" && localId && remoteId) return { owner, localId, remoteId };
-  if (mode === "createTaskies" && projectId && remoteId) return { owner, projectId, remoteId };
+  const { localId, remoteId, projectId, remoteProjectId } = selection;
+  if (mode === "link" && localId && remoteId) return { localId, remoteId };
+  if (mode === "createTaskies" && projectId && remoteId) return { projectId, remoteId };
   if (mode === "createMilestones" && localId && remoteProjectId)
-    return { owner, localId, remoteProjectId };
+    return { localId, remoteProjectId };
 }
 
 function MilestonesTaskChoice({
@@ -762,14 +771,6 @@ function MilestonesConnection({
           />
         </>
       )}
-      <Pair
-        app="Milestones"
-        mode="renew"
-        server={pairing.server}
-        onPair={(server, user, password) =>
-          links.pairMilestones(id, server, user, password, undefined, localId)
-        }
-      />
       {!pairing.pending && pairing.canSyncTitle && (
         <MilestonesTimeControl
           id={id}
@@ -1083,105 +1084,126 @@ function MilestonesPlanningControl({
   );
 }
 
-type PairMode = "preview" | "renew" | "project" | MilestonesLinkMethod;
-function pairCopy(
-  app: "Habits" | "Milestones",
-  savedServer: boolean,
-  mode: PairMode,
-  admitted: boolean
-) {
-  if (mode === "project")
-    return {
-      title: "Pair Selected Projects",
-      summary: "Confirm the two projects. Choose which tasks to include after pairing.",
-      detail: "",
-      submit: "Pair Projects",
-    };
-  if (mode === "createTaskies" || mode === "createMilestones") {
-    return {
-      title: "Create and Link Task",
-      summary:
-        mode === "createTaskies"
-          ? "Create a standalone task in the selected Taskies project."
-          : "Create a standalone task in the selected Milestones project.",
-      detail: "",
-      submit: "Create and Link Task",
-    };
-  }
-  if (mode === "link")
+function linkCopy(method: MilestonesLinkMethod, admitted: boolean) {
+  if (method === "link")
     return {
       title: "Link Selected Tasks",
       summary: admitted
         ? "Add this reciprocal task link to the project pairing."
-        : "Sign in to confirm the Milestones task link.",
-      detail: "",
-      submit: "Link Tasks",
+        : "Link the two tasks in both apps.",
     };
-  if (mode === "renew")
-    return {
-      title: "Sign In to Milestones",
-      summary: "Renew the linked device session.",
-      detail: "",
-      submit: "Sign In",
-    };
-  if (app === "Milestones") {
-    return {
-      title: savedServer ? "Link Another Task" : "Preview Milestones",
-      summary: "See how many projects and tasks are available.",
-      detail: "The preview is read-only.",
-      submit: "Show Preview",
-    };
-  }
   return {
-    title: savedServer ? "Sign In to Habits" : "Connect Habits",
-    summary: savedServer
-      ? "Sign in with the same Habits account."
-      : "Show selected habits as recurring tasks and sync completions both ways.",
-    detail: "This connection applies only to this device.",
-    submit: savedServer ? "Sign In" : "Enable Habits",
+    title: "Create and Link Task",
+    summary: `Create a standalone task in the selected ${
+      method === "createTaskies" ? "Taskies" : "Milestones"
+    } project.`,
   };
 }
 
-function Pair({
-  app = "Habits",
-  mode = "preview",
-  admitted = false,
-  server,
-  onPair,
+function LinkAction({
+  title,
+  summary,
+  perform,
 }: {
-  app?: "Habits" | "Milestones";
-  mode?: PairMode;
-  admitted?: boolean;
-  server?: string;
-  onPair: (server: string, user: string, password: string) => Promise<void>;
+  title: string;
+  summary: string;
+  perform: () => Promise<void>;
 }) {
+  const { run } = useUi();
+  const [busy, setBusy] = useState(false);
+  return (
+    <PrefButton
+      title={title}
+      summary={summary}
+      tone="accent"
+      icon={<LuLink aria-hidden size={24} />}
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        await run(perform);
+        setBusy(false);
+      }}
+    />
+  );
+}
+
+const PEERS = {
+  habits: {
+    name: "Habits",
+    summary: "Show selected habits as recurring tasks and sync completions both ways.",
+  },
+  milestones: {
+    name: "Milestones",
+    summary: "Link tasks with Milestones and keep them in step.",
+  },
+} as const;
+
+/**
+ * Signs in to a Habits or Milestones server for this account: asks for its address (unless
+ * `server` is linked already), checks that it takes links, then offers the sign-in methods it
+ * reports, like a Taskies account.
+ */
+function Connect({
+  account,
+  app,
+  server,
+  onConnected,
+}: {
+  account: Account;
+  app: PeerApp;
+  server?: string;
+  onConnected?: () => Promise<void>;
+}) {
+  const sync = useSync();
+  const { run } = useUi();
   const [open, setOpen] = useState(false);
+  const [found, setFound] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string } | null>(null);
   const id = useId();
-  const copy = pairCopy(app, Boolean(server), mode, admitted);
+  const { name, summary } = PEERS[app];
   if (!open)
     return (
       <PrefButton
-        title={copy.title}
+        title={server ? `Sign In to ${name} Again` : `Connect ${name}`}
         tone="accent"
         icon={<LuLink aria-hidden size={24} />}
-        summary={copy.summary}
+        summary={server ? `Use the same ${name} account.` : summary}
         onClick={() => setOpen(true)}
       />
     );
+  const close = () => {
+    setOpen(false);
+    setFound(undefined);
+    setError(null);
+  };
+  const url = server ?? found;
+  if (url)
+    return (
+      <PrefBlock>
+        <TaskiesSignIn
+          again
+          app={name}
+          url={url}
+          home={account.url}
+          intent={{ kind: "link", account: account.id, app }}
+          onCancel={close}
+          onToken={async (token, keys) => {
+            if (keys) wipe(keys);
+            await sync?.links.connect(account.id, app, url, token);
+            close();
+            if (onConnected) await run(onConnected);
+          }}
+        />
+      </PrefBlock>
+    );
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    const address = String(new FormData(event.currentTarget).get("server"));
     setBusy(true);
     setError(null);
     try {
-      await onPair(
-        server ?? String(data.get("server")).trim(),
-        String(data.get("username")).trim(),
-        String(data.get("password"))
-      );
-      setOpen(false);
+      setFound(await sync?.links.reach(app, address));
     } catch (reason) {
       setError({ message: describe(reason) });
     } finally {
@@ -1190,59 +1212,28 @@ function Pair({
   };
   return (
     <PrefBlock>
-      <form className="space-y-3" method="post" onSubmit={submit}>
-        {!server && (
-          <>
-            <p className="text-sm text-muted">
-              Enter the API address of a {app} server with Taskies links enabled. {copy.detail}
-            </p>
-            <Field id={id} label={`${app} Server URL`}>
-              <input
-                className="text-field"
-                id={id}
-                name="server"
-                type="url"
-                required
-                autoComplete="off"
-              />
-            </Field>
-          </>
-        )}
-        <Field id={`${id}-user`} label={`${app} Username`}>
+      <form className="space-y-3" onSubmit={submit}>
+        <p className="text-sm text-muted">
+          Enter the API address of a {name} server with Taskies links enabled. This connection
+          applies only to this device.
+        </p>
+        <Field id={id} label={`${name} Server URL`}>
           <input
-            id={`${id}-user`}
-            name="username"
             className="text-field"
-            autoCapitalize="none"
-            autoComplete="username"
+            id={id}
+            name="server"
+            type="url"
             required
-          />
-        </Field>
-        <Field id={`${id}-password`} label={`${app} Password`}>
-          <input
-            id={`${id}-password`}
-            name="password"
-            type="password"
-            className="text-field"
-            autoComplete="current-password"
-            required
+            autoComplete="off"
           />
         </Field>
         <Failure error={error} />
         <div className="pref-actions">
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={busy}
-            onClick={() => {
-              setOpen(false);
-              setError(null);
-            }}
-          >
+          <button type="button" className="secondary-button" disabled={busy} onClick={close}>
             Cancel
           </button>
           <button className="primary-button" disabled={busy} type="submit">
-            {busy ? "Signing In…" : copy.submit}
+            {busy ? "Connecting…" : "Continue"}
           </button>
         </div>
       </form>

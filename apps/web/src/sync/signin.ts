@@ -1,19 +1,37 @@
-// What a sign-in that leaves the page (OpenID Connect redirect, email link) needs to finish:
-// the server, and whether it adds a new Taskies account or signs an existing one in again. The
+// What a sign-in that leaves the page (OpenID Connect redirect, email link) needs to finish: the
+// server, and whether it adds a new Taskies account, signs an existing one in again, or links a
+// Habits or Milestones server to one. The
 // flows keep it in the browser's storage until they finish; nothing here is a credential.
 
 import { log } from "@web/logging";
 import { claimSetup, type ExportKeys, type SignIn, wipe } from "@web/sync/auth";
 import type { PasswordUnlock, Sync } from "@web/sync/engine";
+import type { PeerApp } from "@web/sync/peer";
 import { z } from "zod";
 
-/** Where the session goes once signed in: a new account named `name`, or an existing one. */
-export type Intent = { kind: "add"; name: string } | { kind: "again"; account: string };
+/**
+ * Where the session goes once signed in: a new account named `name`, an existing one, or the
+ * link of the Taskies account `account` to a Habits or Milestones server.
+ */
+export type Intent =
+  | { kind: "add"; name: string }
+  | { kind: "again"; account: string }
+  | { kind: "link"; account: string; app: PeerApp };
 
 export const intentSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("add"), name: z.string().max(120) }),
   z.object({ kind: z.literal("again"), account: z.string().min(1) }),
+  z.object({
+    kind: z.literal("link"),
+    account: z.string().min(1),
+    app: z.enum(["habits", "milestones"]),
+  }),
 ]);
+
+/** The settings section a finished sign-in returns to. */
+export function returnSection(intent: Intent): "accounts" | "apps" {
+  return intent.kind === "link" ? "apps" : "accounts";
+}
 
 /** The part of `Storage` the flows use; a `Map` stands in for it in tests. */
 export type KeyStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -53,9 +71,10 @@ export function recall<T extends z.ZodType>(
 export type Outcome = { pending: boolean; server: string; token: string };
 
 /**
- * Finishes a sign-in: claims first-run setup with `setupToken` when given, then adds the account
- * or stores the token of the existing one. A pending account (waiting for approval) is kept: it
- * syncs once an administrator approves it.
+ * Finishes a sign-in: claims first-run setup with `setupToken` when given, then adds the account,
+ * stores the token of the existing one, or connects the linked app. A pending account (waiting for
+ * approval) is kept: it syncs once an administrator approves it. A linked app's account is not: it
+ * signs in again then.
  */
 export async function complete(
   sync: Sync,
@@ -75,6 +94,8 @@ export async function complete(
   }
   if (intent.kind === "again") {
     await sync.setSecret(intent.account, session.token);
+  } else if (intent.kind === "link") {
+    if (!pending) await sync.links.connect(intent.account, intent.app, server, session.token);
   } else {
     await sync.addAccount(
       { kind: "taskies", name: intent.name || host(server), url: server, order: 0 },

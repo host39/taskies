@@ -186,7 +186,7 @@ describe("accounts", () => {
     Object.assign(engine, {
       links: {
         view: (account: string) => (account === work.id ? link : undefined),
-        milestonesView: () => undefined,
+        milestonesAccount: () => undefined,
         milestonesViews: () => [],
         milestonesProjectView: () => undefined,
       },

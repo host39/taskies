@@ -89,6 +89,29 @@ describe("sign-in screen", () => {
     expect(html).not.toContain("Setup Token");
   });
 
+  test("signs in to a linked app with its methods and never sets it up", () => {
+    const linked = (initial: Setup) =>
+      render(
+        <TaskiesSignIn
+          again
+          app="Habits"
+          url={SERVER}
+          intent={{ kind: "link", account: "a1", app: "habits" }}
+          onToken={async () => undefined}
+          onCancel={() => undefined}
+          initial={initial}
+        />
+      );
+    const html = linked({ ...ALL, registration: "open" });
+    expect(html).toContain("Sign in with Authelia");
+    expect(html).toContain("Sign in with an email code instead");
+    expect(html).toContain("User Name");
+    expect(html).not.toContain("Create an account");
+    const fresh = linked({ ...ALL, needsSetup: true });
+    expect(fresh).toContain("Create the first account in Habits");
+    expect(fresh).not.toContain("<input");
+  });
+
   test("shows only the provider and email when passwords are off", () => {
     const html = signIn({ ...ALL, methods: ["oidc", "email"] });
     expect(html).toContain("Sign in with Authelia");
