@@ -41,9 +41,9 @@ describe("security key support", () => {
     expect(knownSupport()).toBe(false);
   });
 
-  test("the Linux, macOS, and iOS apps have no way to keys, even where the web view has WebAuthn", async () => {
+  test("the Linux and macOS apps have no way to keys, even where the web view has WebAuthn", async () => {
     browser = fakeBrowser(new FakeKey("blue"));
-    for (const platform of ["linux", "macos", "ios"] as const) {
+    for (const platform of ["linux", "macos"] as const) {
       app = fakeApp(platform);
       expect(keyPath()).toBe("none");
       expect(await keySupport()).toBe(false);

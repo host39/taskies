@@ -1,6 +1,6 @@
 name: Desktop and mobile apps
 
-# The Tauri apps (`apps/dap`, `apps/apk`, `apps/ios`, sharing `packages/native`) need WebKitGTK and a longer build, so they run only when the app,
+# The Tauri apps (`apps/dap`, `apps/apk`, sharing `packages/native`) need WebKitGTK and a longer build, so they run only when the app,
 # the web UI it wraps, or the domain changes. Packages are built on the default branch and on
 # demand, and kept as workflow artifacts. A published release gets the .deb, the AppImage and the
 # APK attached.
@@ -9,7 +9,6 @@ on:
     paths:
       - "apps/apk/**"
       - "apps/dap/**"
-      - "apps/ios/**"
       - "packages/native/**"
       - "apps/web/**"
       - "packages/domain/**"
@@ -21,7 +20,6 @@ on:
     paths:
       - "apps/apk/**"
       - "apps/dap/**"
-      - "apps/ios/**"
       - "packages/native/**"
       - "apps/web/**"
       - "packages/domain/**"
@@ -262,37 +260,3 @@ jobs:
           apk="$(find apps/apk/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)"
           cp "$apk" "taskies-${TAG#v}-android-arm64-debug.apk"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "taskies-${TAG#v}-android-arm64-debug.apk"
-
-  # iOS needs Xcode, so it runs on macOS (billed at ten times the Linux rate): only on the default
-  # branch and on demand, and only as a compile check, since an installable app needs an Apple
-  # team to sign it.
-  # Off until work on the iOS app starts: set the repository variable `IOS_BUILDS` to `true` to turn it on.
-  ios:
-    name: iOS (compile)
-    if: vars.IOS_BUILDS == 'true' && github.event_name != 'pull_request'
-    runs-on: macos-latest
-    timeout-minutes: 30
-    env:
-      CARGO_TERM_COLOR: always
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # rustup ships with the runner, so no third-party action sets up Rust.
-      - name: Setup Rust
-        run: rustup toolchain install stable --profile minimal --no-self-update --target aarch64-apple-ios,aarch64-apple-ios-sim
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # A published build never restores a cache that a pull request could have filled.
-          lookup-only: ${{ github.event_name == 'release' }} # zizmor: ignore[cache-poisoning]
-          key: ios
-          workspaces: packages/native -> target
-
-      - name: Compile the app library for iOS
-        run: |
-          mkdir -p apps/web/dist
-          cargo build --locked --manifest-path apps/ios/Cargo.toml --lib --target aarch64-apple-ios

@@ -4,7 +4,7 @@
 //
 // - Desktop: a one-shot listener on `http://127.0.0.1:<port>/callback` (`apps/dap/src/oidc.rs`),
 //   a loopback redirect URI that providers match on any port (RFC 8252 section 7.3).
-// - Android and iOS: the server's page `<server>/api/oidc/app`, which opens the app link
+// - Android: the server's page `<server>/api/oidc/app`, which opens the app link
 //   `app.taskies:/oidc` (`apps/api/src/routes/oidc.rs`), since providers such as Authelia take
 //   only `http` and `https` redirect URIs.
 //
@@ -12,11 +12,11 @@
 
 import { apiRoutes } from "@taskies/contracts";
 import { log } from "@web/logging";
-import { isMobile } from "@web/native";
+import { isAndroid } from "@web/native";
 import { baseUrl } from "@web/sync/auth";
 import { CALLBACK_PATH } from "@web/sync/oidc";
 
-/** The app link the phone apps register (`apps/apk`, `apps/ios` `tauri.conf.json`). */
+/** The app link the Android app registers (`apps/apk/tauri.conf.json`). */
 export const APP_SCHEME = "app.taskies:";
 
 /** The path of the desktop app's loopback redirect URI. */
@@ -29,7 +29,7 @@ const RETURN_EVENT = "oidc-return";
  * The redirect URI for this app: a fresh loopback listener on desktop, the page of the Taskies
  * server `server` on phones.
  */
-export async function appRedirect(server: string, mobile = isMobile()): Promise<string> {
+export async function appRedirect(server: string, mobile = isAndroid()): Promise<string> {
   if (mobile) return `${baseUrl(server)}${apiRoutes.oidcApp}`;
   const { invoke } = await import("@tauri-apps/api/core");
   const port = await invoke<number>("oidc_listen");
@@ -71,7 +71,7 @@ let launched = false;
  */
 export async function listenReturn(
   go: (route: string) => void,
-  mobile = isMobile()
+  mobile = isAndroid()
 ): Promise<() => void> {
   const take = (links: string[] | null | undefined) => {
     for (const link of links ?? []) {

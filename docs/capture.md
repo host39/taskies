@@ -31,5 +31,4 @@ Escape or clicking elsewhere hides the window and keeps the text for next time.
 
 ## Other Surfaces
 
-- iOS has no widgets or tiles in Taskies yet; a capture extension needs a WidgetKit or share extension in Xcode, which CI cannot build or test today.
 - The browser cannot register shortcuts outside its tab; quick add (`q`) is the capture there.

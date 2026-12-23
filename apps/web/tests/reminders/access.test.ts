@@ -81,9 +81,9 @@ describe("first reminder ask", () => {
     const on = deps("default", "granted", { exact: true, fullScreen: true });
     await ask(on.deps);
     expect(on.opened).toEqual([]);
-    const ios = deps("default", "granted", null);
-    await ask(ios.deps);
-    expect(ios.opened).toEqual([]);
+    const other = deps("default", "granted", null);
+    await ask(other.deps);
+    expect(other.opened).toEqual([]);
   });
 });
 

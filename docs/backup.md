@@ -169,7 +169,7 @@ Today the whole archive is built and read in memory, attachment files included (
 
 ## App Backups
 
-Every app (web, desktop, Android, iOS) can write backup files on a schedule (issue #54), for every account kind (this device, Taskies, CalDAV), because it backs up the device's own store. The code is `AppBackups` in `apps/web/src/backups/app.ts`, and the "Automatic backups" group on the Backup settings page.
+Every app (web, desktop, Android) can write backup files on a schedule (issue #54), for every account kind (this device, Taskies, CalDAV), because it backs up the device's own store. The code is `AppBackups` in `apps/web/src/backups/app.ts`, and the "Automatic backups" group on the Backup settings page.
 
 | Setting | Values |
 | --- | --- |
@@ -184,7 +184,7 @@ Every app (web, desktop, Android, iOS) can write backup files on a schedule (iss
   - Desktop apps (`DesktopShelf`, `packages/native/src/backups/files.rs`, picker in `apps/dap/src/backups.rs`): `backups/` in the app's data folder, or a folder picked in the system dialog. The app keeps the folder (file `backup-folder` in its data folder); the web view names only files. Writes go to a temporary file that is flushed and renamed.
   - Android (`NativeShelf`): `backups/` in the app's data folder, which clearing the app's data deletes.
   - Chromium browsers (`BrowserShelf`, `apps/web/src/backups/browser.ts`): the origin private file system (OPFS), or a folder picked through the File System Access API. The browser keeps the folder's handle in IndexedDB (`taskies-backup-folder`) and may ask again for access after a restart; a scheduled backup cannot ask, so it fails with "Choose it again" until the person picks the folder again.
-  - Other browsers and iOS: OPFS of the web view, folder `backups/`. Clearing the app's data deletes them.
+  - Other browsers: OPFS, folder `backups/`. Clearing the app's data deletes them.
 - Android also runs due backups while the app is closed: the app saves its settings and status to `app-backups.json` in its data folder, and `BackupWorker.kt` (WorkManager, about every hour, when battery and storage are not low, skipped while the app is on screen) calls the Rust run in `packages/native/src/backups/run.rs` through JNI (`apps/apk/src/background.rs`). It writes the backup with the same format code (`taskies-backup`) from the SQLite store, prunes past the count, and records the outcome; the app takes the later outcome when it opens and plans the next slot in local time again. Android decides the exact time, so a backup can come later than its slot. Until the app opens again, a slot moves by whole days, so daylight saving can shift it by an hour.
 - A restore is the import above in replace mode, as one step the app can undo; synced accounts then push the change like any other.
 

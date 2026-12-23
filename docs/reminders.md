@@ -20,17 +20,17 @@ The rules live in the domain (`packages/domain/src/reminders`), and the apps onl
 
 ## Ring Modes
 
-| Mode | Android | Desktop app | Browser | iOS |
-| --- | --- | --- | --- | --- |
-| Once | One notification | One notification | One notification | One notification |
-| Five times | Rings like an alarm for five minutes, then stays in the shade without sound | Rings every minute, five times, and beeps in between; stays on screen | The same, while the tab is open | Five notifications, a minute apart |
-| Until dismissed | Rings like an alarm until handled | Rings every minute and beeps in between until handled; stays on screen | The same, while the tab is open | Ten notifications, a minute apart |
+| Mode | Android | Desktop app | Browser |
+| --- | --- | --- | --- |
+| Once | One notification | One notification | One notification |
+| Five times | Rings like an alarm for five minutes, then stays in the shade without sound | Rings every minute, five times, and beeps in between; stays on screen | The same, while the tab is open |
+| Until dismissed | Rings like an alarm until handled | Rings every minute and beeps in between until handled; stays on screen | The same, while the tab is open |
 
 Any action on a notification (Open, Complete, Snooze, Dismiss, or closing it) stops the ringing.
 
 On Android, "Five times" and "Until dismissed" ring like an alarm clock, also with the app closed and the phone locked: a looping alarm sound and vibration on the Alarms channel (alarm volume; it rings in Do Not Disturb modes that let alarms through), and a full-screen alarm on the lock screen with Complete, Snooze 15 min, Open, and Dismiss. The app schedules them with the system's alarm clock, so they wake the phone from Doze to the minute, and schedules them again after a restart. Android 14 asks the person to allow full-screen alarms, and Android 12 and later to allow exact alarms: Settings, Reminders shows a button for each while it is off. A button pressed while the app is closed waits on the phone (`alarm-actions.json`) until the app runs again, which then completes or snoozes the task as of the moment it was pressed; Snooze also rings again in 15 minutes by itself.
 
-The desktop app and the browser beep with Web Audio (no sound file), and on Linux the notification asks for the sound theme's alarm sound. iOS has no alarms for apps before AlarmKit, so a repeating reminder is a series of notifications; dismissing one does not stop the rest, and Complete or Snooze does.
+The desktop app and the browser beep with Web Audio (no sound file), and on Linux the notification asks for the sound theme's alarm sound.
 
 ## Snooze
 
@@ -44,9 +44,8 @@ Snooze waits 15 minutes. While a snooze is ahead, the task's other alarms are qu
 | Linux desktop app | Notifications from the app (`apps/dap/src/notify.rs`), also while the window is hidden in the tray, with Open, Complete, and Snooze 15 min |
 | macOS and Windows apps | The title and text, without buttons |
 | Android | Scheduled with the system ahead of time (`Alarms.kt`): the coming week, refreshed when tasks change or the app comes to the front. Exact alarms; Once on the Reminders channel, the other modes on the Alarms channel with the lock screen alarm. Complete and Snooze buttons |
-| iOS | Scheduled with the system ahead of time: the coming week, at most 50 notifications, refreshed when tasks change or the app comes to the front. Complete and Snooze buttons |
 
-Setting the first reminder asks for what reminders need, instead of waiting for Settings: the notification permission (browsers, Android 13 and later, iOS), and on Android, once notifications are on, the "Alarms and reminders" setting for exact alarms. While something is still missing, the reminder says so under its ring times with a button that fixes it: the dialog while it can still show, otherwise the system's notification settings for Taskies, "Alarms and reminders", or, for the ringing modes, lock screen alarms. Settings, Reminders shows the same rows.
+Setting the first reminder asks for what reminders need, instead of waiting for Settings: the notification permission (browsers, Android 13 and later), and on Android, once notifications are on, the "Alarms and reminders" setting for exact alarms. While something is still missing, the reminder says so under its ring times with a button that fixes it: the dialog while it can still show, otherwise the system's notification settings for Taskies, "Alarms and reminders", or, for the ringing modes, lock screen alarms. Settings, Reminders shows the same rows.
 
 The desktop app can start on login (Settings, Reminders). It then starts in the tray, so reminders ring without opening a window. The tray also shows a running timer next to the icon, with Stop timer in its menu.
 

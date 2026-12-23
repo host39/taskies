@@ -36,7 +36,7 @@ function api(): Credentials | undefined {
  * Where this device makes and asks vault keys (`docs/e2ee.md`, "Where Keys Work"): `browser` is
  * the page's own WebAuthn (browsers, and WebView2 in the Windows app), `android` the Android app's
  * Credential Manager, and `none` the apps whose web views lack WebAuthn with no native path yet
- * (WebKitGTK on Linux; macOS and iOS, where WebAuthn needs an associated domain fixed at build).
+ * (WebKitGTK on Linux; macOS, where WebAuthn needs an associated domain fixed at build).
  */
 export type KeyPath = "browser" | "android" | "none";
 

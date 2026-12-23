@@ -5144,21 +5144,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "taskies-ios"
-version = "0.1.0-alpha.1"
-dependencies = [
- "serde_json",
- "taskies-native",
- "tauri",
- "tauri-build",
- "tauri-plugin-deep-link",
- "tauri-plugin-http",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tracing",
-]
-
-[[package]]
 name = "taskies-native"
 version = "0.1.0-alpha.1"
 dependencies = [

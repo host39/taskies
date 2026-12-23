@@ -182,7 +182,7 @@ Add `oidc` to `AUTH_METHODS`. The web app runs the authorization code flow with 
 | `AUTH_OIDC_KEYS_URL` | empty | Only for providers whose keys live on another origin than the issuer |
 | `AUTH_OIDC_NEW_ACCOUNTS` | `pending` | `pending`: a first sign-in creates an account that waits for approval; `active`: usable at once |
 
-The API fetches the provider's discovery document and keys over HTTPS (it honours `HTTPS_PROXY`). Register a **public** client (no secret) with a redirect URI for each app in use: the web app's `/auth/callback`, the desktop apps' loopback `http://127.0.0.1/callback` (any port), the API's `/api/oidc/app` for Android and iOS, and the [HTTP MCP server](./mcp.md#openid-connect)'s `/callback`. For example in Authelia's configuration (check the keys against your Authelia version):
+The API fetches the provider's discovery document and keys over HTTPS (it honours `HTTPS_PROXY`). Register a **public** client (no secret) with a redirect URI for each app in use: the web app's `/auth/callback`, the desktop apps' loopback `http://127.0.0.1/callback` (any port), the API's `/api/oidc/app` for Android, and the [HTTP MCP server](./mcp.md#openid-connect)'s `/callback`. For example in Authelia's configuration (check the keys against your Authelia version):
 
 ```yaml
 identity_providers:
@@ -204,7 +204,7 @@ identity_providers:
           - 'https://tasks.example.com/auth/callback'
           # Linux, Windows, and macOS: a loopback listener on a free port (RFC 8252 section 7.3).
           - 'http://127.0.0.1/callback'
-          # Android and iOS: the API's page that opens the app (`app.taskies:/oidc`).
+          # Android: the API's page that opens the app (`app.taskies:/oidc`).
           - 'https://api.tasks.example.com/api/oidc/app'
           # AI clients: the sign-in page of `taskies-mcp http` (docs/mcp.md).
           - 'https://mcp.tasks.example.com/callback'

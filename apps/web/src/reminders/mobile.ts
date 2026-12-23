@@ -1,12 +1,11 @@
-// Reminders on Android and iOS (`docs/reminders.md`): the app does not run in the background on
-// a phone, so it hands the system the alarms of the coming week ahead of time, and hands them
-// again whenever tasks change or the app comes back to the front.
+// Reminders on Android (`docs/reminders.md`): the app does not run in the background on a phone,
+// so it hands the system the alarms of the coming week ahead of time, and hands them again
+// whenever tasks change or the app comes back to the front.
 //
-// Android: the app's `alarms` plugin (`apps/apk/gen/android/.../Alarms.kt`) rings
+// The app's `alarms` plugin (`apps/apk/gen/android/.../Alarms.kt`) rings
 // them as exact alarms, also in Doze. "Ring five times" and "Ring until dismissed" ring like an
 // alarm clock, with a looping sound and a lock screen alarm, until the person acts; what they
-// pressed waits in a queue that the app takes here. iOS keeps at most 64 pending notifications,
-// so the app schedules the first 50, and a repeating reminder rings again every minute.
+// pressed waits in a queue that the app takes here.
 
 import { type Alarm, type Task, upcomingAlarms } from "@taskies/wasm";
 import type * as NotificationPlugin from "@tauri-apps/plugin-notification";
@@ -27,23 +26,18 @@ import type { Workspace } from "@web/workspace/workspace";
 
 type Plugin = typeof NotificationPlugin;
 
-/** The channel reminders ring on (Android). */
+/** The channel reminders ring on */
 const CHANNEL = "reminders";
 
 /** The action type that carries Complete and Snooze. */
 const ACTIONS = "reminder";
 
-/** How far ahead the app schedules, in days, and how many at most (iOS keeps 64 pending). */
+/** How far ahead the app schedules, in days, and how many at most. */
 const DAYS = 7;
 const LIMIT = 50;
 
 /** Waits this long after a change before scheduling again, so typing does not reschedule. */
 const SETTLE = 2_000;
-
-/** iOS rings a repeating reminder this many times, a minute apart (until dismissed: ten). */
-const REPEATS = { once: 1, fiveTimes: 5, nonstop: 10 } as const;
-
-const MINUTE = 60_000;
 
 /** One alarm as the Android `alarms` plugin takes it. */
 export type Scheduled = {
@@ -91,21 +85,7 @@ export async function openAlarmSettings(kind: keyof Access): Promise<void> {
 
 /** Opens the system page where the person turns Taskies' notifications back on. */
 export async function openNotificationSettings(): Promise<void> {
-  if (isAndroid()) {
-    await call("settings", { kind: "notifications" });
-    return;
-  }
-  const { openUrl } = await import("@tauri-apps/plugin-opener");
-  await openUrl("app-settings:");
-}
-
-/** The times an alarm rings on iOS: once, or a minute apart for a repeating mode. */
-export function rings(alarm: Alarm): Date[] {
-  const first = wallClock(alarm.at).getTime();
-  return Array.from(
-    { length: REPEATS[alarm.mode] },
-    (_, index) => new Date(first + index * MINUTE)
-  );
+  await call("settings", { kind: "notifications" });
 }
 
 /** The alarms for the Android plugin. */
@@ -145,10 +125,9 @@ export function wallClock(local: string): Date {
 }
 
 /** A stable 31-bit notification id for an alarm, so rescheduling replaces rather than adds. */
-export function alarmId(alarm: Alarm, repeat = 0): number {
+export function alarmId(alarm: Alarm): number {
   let hash = 0;
-  const key = repeat > 0 ? `${alarm.taskId}|${alarm.at}|${repeat}` : `${alarm.taskId}|${alarm.at}`;
-  for (const char of key) {
+  for (const char of `${alarm.taskId}|${alarm.at}`) {
     hash = (Math.imul(hash, 31) + char.charCodeAt(0)) | 0;
   }
   return hash & 0x7fffffff;
@@ -159,9 +138,8 @@ async function plugin(): Promise<Plugin> {
 }
 
 /**
- * Permission and immediate notifications through the system. The system shows its dialog only
- * a limited number of times (Android twice, iOS once), so once the app has asked, "not granted"
- * is `denied`: the way back is the system settings.
+ * Permission and immediate notifications through the system. Android shows its dialog only twice,
+ * so once the app has asked, "not granted" is `denied`: the way back is the system settings.
  */
 export class MobileNotifier implements Notifier {
   constructor(private readonly memory: Memory | undefined = local()) {}
@@ -230,7 +208,7 @@ export class MobileSchedule {
   ) {}
 
   async start(): Promise<void> {
-    if (isAndroid()) await this.listenAlarms();
+    await this.listenAlarms();
     const notification = await plugin();
     await notification.createChannel({
       id: CHANNEL,
@@ -261,8 +239,7 @@ export class MobileSchedule {
     );
     const visible = () => {
       if (document.visibilityState !== "visible") return;
-      if (isAndroid()) this.drain().finally(() => this.soon(0));
-      else this.soon(0);
+      this.drain().finally(() => this.soon(0));
     };
     document.addEventListener("visibilitychange", visible);
     const granted = () => this.soon(0);
@@ -335,30 +312,6 @@ export class MobileSchedule {
       LIMIT
     );
     const byId = new Map<string, Task>(tasks.map((task) => [task.id, task]));
-    if (isAndroid()) {
-      await call("schedule", { alarms: JSON.stringify(toScheduled(upcoming, byId)) });
-      return;
-    }
-    const notification = await plugin();
-    const pending = await notification.pending();
-    await notification.cancel(pending.map((item) => item.id));
-    let left = LIMIT;
-    for (const alarm of upcoming) {
-      const task = byId.get(alarm.taskId);
-      if (!task) continue;
-      for (const [repeat, at] of rings(alarm).entries()) {
-        if (left <= 0) return;
-        left -= 1;
-        notification.sendNotification({
-          id: alarmId(alarm, repeat),
-          title: task.title,
-          body: describe(alarm, task),
-          channelId: CHANNEL,
-          actionTypeId: ACTIONS,
-          extra: { taskId: task.id },
-          schedule: notification.Schedule.at(at, false, true),
-        });
-      }
-    }
+    await call("schedule", { alarms: JSON.stringify(toScheduled(upcoming, byId)) });
   }
 }

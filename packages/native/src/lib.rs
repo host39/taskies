@@ -6,7 +6,6 @@ pub mod attachment;
 pub mod backups;
 pub mod commands;
 pub mod headless;
-#[cfg(not(target_os = "ios"))]
 pub mod keys;
 pub mod store;
 pub mod tls;
@@ -62,12 +61,12 @@ fn private(folder: &std::path::Path) -> std::io::Result<()> {
 /// Shows the main window; desktop shells also unminimize and focus it.
 pub fn show<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window(MAIN) {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(not(target_os = "android"))]
         let shown = window
             .show()
             .and_then(|()| window.unminimize())
             .and_then(|()| window.set_focus());
-        #[cfg(any(target_os = "android", target_os = "ios"))]
+        #[cfg(target_os = "android")]
         let shown = window.show();
         if let Err(error) = shown {
             tracing::warn!(error = %error, "native.window.show.failed");
