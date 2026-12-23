@@ -229,6 +229,21 @@ fn production_refuses_the_sample_encryption_key() {
 }
 
 #[test]
+fn production_refuses_the_sample_setup_token_and_email_secret() {
+    let sample = include_str!("../../.env.sample");
+    for name in ["AUTH_SETUP_TOKEN", "AUTH_EMAIL_SECRET"] {
+        let value = sample
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+            .expect("in the sample");
+        let parse =
+            |environment| AppConfig::parse(&env(&[("ENVIRONMENT", environment), (name, value)]));
+        assert_eq!(parse("production").expect_err("sample").fields, vec![name]);
+        parse("local").expect("local may use it");
+    }
+}
+
+#[test]
 fn production_refuses_the_sample_as_the_previous_opaque_setup() {
     let error = AppConfig::parse(&env(&[
         ("ENVIRONMENT", "staging"),

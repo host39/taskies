@@ -133,11 +133,24 @@ const SAMPLE_OPAQUE_SETUP: &str = "opaque-v1:WSw6lCyyEEoHyikgt6hWSW033-5axKpy4QW
 /// The `AUTH_ENCRYPTION_KEY` committed in `.env.sample`, refused in the same places.
 const SAMPLE_ENCRYPTION_KEY: &str = "toVH6mF5tLh_wEFpIkuN6xDUtFLanWvwqoTCtDy-Jv4";
 
+/// The `AUTH_SETUP_TOKEN` committed in `.env.sample`: with it, a stranger could become the first
+/// administrator.
+const SAMPLE_SETUP_TOKEN: &str = "local-setup-token-change-me";
+
+/// The `AUTH_EMAIL_SECRET` committed in `.env.sample`, without its padding.
+const SAMPLE_EMAIL_SECRET: &str = "+PCGPaLpbi9Dsewweeu7snxmPFt9t6h9NmY3Nrz8VtM";
+
 /// Whether `value` is one of the sample's secrets. rsauth also accepts padded base64url, so
 /// trailing `=` and surrounding whitespace do not make it another value.
 fn is_sample(value: &str) -> bool {
     let value = value.trim().trim_end_matches('=');
-    value == SAMPLE_OPAQUE_SETUP || value == SAMPLE_ENCRYPTION_KEY
+    [
+        SAMPLE_OPAQUE_SETUP,
+        SAMPLE_ENCRYPTION_KEY,
+        SAMPLE_SETUP_TOKEN,
+        SAMPLE_EMAIL_SECRET,
+    ]
+    .contains(&value)
 }
 
 impl AppConfig {
@@ -182,6 +195,8 @@ impl AppConfig {
                 "AUTH_ENCRYPTION_KEY",
                 "AUTH_OPAQUE_SETUP",
                 "AUTH_OPAQUE_SETUP_PREVIOUS",
+                "AUTH_SETUP_TOKEN",
+                "AUTH_EMAIL_SECRET",
             ] {
                 if parser.optional(name).is_some_and(|value| is_sample(&value)) {
                     parser.reject(name);
