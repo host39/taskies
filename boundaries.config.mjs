@@ -4,10 +4,40 @@
 //
 // `from` is a crate name; `to` lists crates it must not depend on directly (normal or build
 // dependencies; dev-dependencies are only compiled for tests and are not checked).
+// `only` lists everything a crate may depend on, so a new dependency fails until it is approved.
 
-/** @type {{ forbidden: { name: string, severity: "error" | "warn", comment: string, from: string, to: string[] }[] }} */
+/** @type {{ forbidden: { name: string, severity: "error" | "warn", comment: string, from: string, to?: string[], only?: string[] }[] }} */
 export default {
   forbidden: [
+    {
+      name: "domain-approved-only",
+      severity: "error",
+      comment:
+        "packages/domain may depend on these crates only. Put IO, frameworks and SDKs behind a port in an adapter crate; only the owner approves a new one (DotMCP domain-driven-design skill)",
+      from: "taskies-domain",
+      only: ["jiff", "serde", "serde_json", "thiserror", "ts-rs", "url"],
+    },
+    {
+      name: "core-approved-only",
+      severity: "error",
+      comment:
+        "packages/core may depend on these crates only. Put IO, frameworks and SDKs behind a port in an adapter crate; only the owner approves a new one (DotMCP domain-driven-design skill)",
+      from: "taskies-core",
+      only: [
+        "async-trait",
+        "bytes",
+        "futures-core",
+        "jiff",
+        "serde",
+        "serde_json",
+        "sha2",
+        "taskies-backup",
+        "taskies-crypto",
+        "taskies-domain",
+        "thiserror",
+        "uuid",
+      ],
+    },
     {
       name: "core-no-infrastructure",
       severity: "error",
@@ -23,6 +53,7 @@ export default {
         "taskies-storage",
         "axum",
         "hyper",
+        "rsauth",
         "sqlx",
         "tower",
         "tower-http",

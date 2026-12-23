@@ -4049,7 +4049,6 @@ dependencies = [
  "bytes",
  "futures-core",
  "jiff 1.1.1",
- "rsauth",
  "serde",
  "serde_json",
  "sha2 0.11.3",
