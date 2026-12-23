@@ -1,4 +1,4 @@
-// The Tauri apps (`apps/dap`, `apps/apk`, `apps/ios`): the same UI, with SQLite instead of IndexedDB and outbound HTTP
+// The Tauri apps (`apps/dap`, `apps/apk`): the same UI, with SQLite instead of IndexedDB and outbound HTTP
 // through the app, so sync servers that send no CORS headers (most CalDAV servers) still work.
 
 import type { Store } from "@web/store/types";
@@ -8,12 +8,7 @@ export function isNative(): boolean {
   return Boolean((globalThis as { isTauri?: boolean }).isTauri);
 }
 
-/** True in the Android and iOS apps. */
-export function isMobile(): boolean {
-  return /Android|iPhone|iPad|iPod/.test(globalThis.navigator?.userAgent ?? "");
-}
-
-/** True in the Android app (home screen widgets, `docs/widgets.md`). */
+/** True in the Android app (home screen widgets, `docs/widgets.md`, and scheduled reminders). */
 export function isAndroid(): boolean {
   return /Android/.test(globalThis.navigator?.userAgent ?? "");
 }

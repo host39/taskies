@@ -14,7 +14,7 @@ import type { Notices } from "@web/components/Shell/Shell";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { DefaultLoading } from "@web/components/Suspense/DefaultLoading";
 import { log } from "@web/logging";
-import { isAndroid, isMobile, isNative, startNative } from "@web/native";
+import { isAndroid, isNative, startNative } from "@web/native";
 import { BrowserNotifier } from "@web/reminders/browser";
 import { type Platform, RemindersContext, type RemindersValue } from "@web/reminders/hooks";
 import { MobileNotifier, MobileSchedule } from "@web/reminders/mobile";
@@ -107,7 +107,7 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
   const notices: Notices = { memory, persistence: await persistence(memory) };
   // Reminders (#7): the desktop app notifies from the app, phones get the coming week scheduled
   // with the system, and the browser notifies while a tab is open.
-  const platform: Platform = !isNative() ? "browser" : isMobile() ? "mobile" : "desktop";
+  const platform: Platform = !isNative() ? "browser" : isAndroid() ? "mobile" : "desktop";
   const notifier =
     platform === "desktop"
       ? new NativeNotifier()
@@ -211,7 +211,7 @@ async function boot(root: HTMLElement): Promise<void> {
     startBackgroundPage(port);
     return;
   }
-  if (isNative() && !isMobile()) {
+  if (isNative() && !isAndroid()) {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     if (getCurrentWindow().label === CAPTURE_WINDOW) {
       const { startCapture } = await import("@web/capture/window");

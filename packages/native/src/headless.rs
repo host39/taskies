@@ -45,7 +45,6 @@ struct NewBlob {
     bytes: String,
 }
 
-#[cfg(not(target_os = "ios"))]
 #[derive(Deserialize)]
 struct Key {
     entry: String,
@@ -112,17 +111,14 @@ impl Headless {
                 json(&self.store.delete_blobs(&ids).map_err(text)?)
             }
             "blob_ids" => json(&self.store.blob_ids().map_err(text)?),
-            #[cfg(not(target_os = "ios"))]
             "key_load" => {
                 let Key { entry, .. } = parse(args)?;
                 json(&block_on(crate::keys::key_load(entry))?)
             }
-            #[cfg(not(target_os = "ios"))]
             "key_save" => {
                 let Key { entry, key } = parse(args)?;
                 json(&block_on(crate::keys::key_save(entry, key))?)
             }
-            #[cfg(not(target_os = "ios"))]
             "key_remove" => {
                 let Key { entry, .. } = parse(args)?;
                 json(&block_on(crate::keys::key_remove(entry))?)

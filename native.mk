@@ -1,6 +1,6 @@
-# The Tauri apps (`apps/dap`, `apps/apk`, `apps/ios`) and `packages/native` are their own Cargo
+# The Tauri apps (`apps/dap`, `apps/apk`) and `packages/native` are their own Cargo
 # workspace (`packages/native/README.md`): the root targets never build them, since they need
-# WebKitGTK, the Android NDK, or Xcode.
+# WebKitGTK or the Android NDK.
 
 .PHONY: desktop apk native-check dev-desktop desktop-window
 

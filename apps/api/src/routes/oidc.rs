@@ -1,6 +1,6 @@
-//! The return page of OpenID Connect sign-in in the Android and iOS apps (`docs/sync.md`, "OpenID
+//! The return page of OpenID Connect sign-in in the Android app (`docs/sync.md`, "OpenID
 //! Connect in the apps"). Providers such as Authelia accept only `http` and `https` redirect URIs,
-//! so the phone apps register `<server>/api/oidc/app` at the provider, and this page hands the
+//! so the Android app registers `<server>/api/oidc/app` at the provider, and this page hands the
 //! provider's answer to the app through its own link scheme (`app.taskies:/oidc`). RFC 8252
 //! section 8.1: the code is useless without the PKCE verifier that only the app holds, so an app
 //! that claims the scheme as well learns nothing it can redeem.
@@ -16,7 +16,7 @@ use utoipa_axum::routes;
 
 use crate::config::AppState;
 
-/// Where the apps take the answer: the deep link they register (`apps/apk`, `apps/ios`).
+/// Where the app takes the answer: the deep link it registers (`apps/apk`).
 pub const APP_RETURN: &str = "app.taskies:/oidc";
 
 /// The parameters of an authorization response (RFC 6749 section 4.1.2, RFC 9207 `iss`).

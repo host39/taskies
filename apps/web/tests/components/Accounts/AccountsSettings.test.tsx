@@ -470,7 +470,7 @@ describe("accounts", () => {
     }
 
     // The other apps say why there are no keys instead of offering a button that fails.
-    for (const platform of ["linux", "macos", "ios"] as const) {
+    for (const platform of ["linux", "macos"] as const) {
       app = fakeApp(platform);
       try {
         await keySupport();

@@ -18,8 +18,6 @@ const SOURCES = [
   "apps/apk/src",
   "apps/apk/tauri.conf.json",
   "apps/apk/gen/android/app/src/main",
-  "apps/ios/src",
-  "apps/ios/tauri.conf.json",
   "packages",
 ];
 
@@ -94,8 +92,6 @@ const manifests = [
   "apps/apk/package.json",
   "apps/apk/Cargo.toml",
   "apps/apk/gen/android/app/build.gradle.kts",
-  "apps/ios/package.json",
-  "apps/ios/Cargo.toml",
   "packages/native/Cargo.toml",
   "Cargo.toml",
   "apps/api/Cargo.toml",

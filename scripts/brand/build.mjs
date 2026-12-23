@@ -163,7 +163,7 @@ function rasters() {
   // Every app icon is the rose tile with a white mark; the tick takes the rose behind it.
   const { rose, white } = COLORS;
   const desktop = tile(rose, white);
-  // iOS masks its own corners and refuses transparency: a full-bleed square.
+  // Home screens mask the corners and refuse transparency: a full-bleed square.
   const square = `<rect width="1024" height="1024" fill="${rose}"/>${mark(white, 1.1, 512, 512, rose)}`;
   // Android adaptive icon: 108 dp canvas, everything inside the 66 dp safe circle, on rose
   // (`ic_launcher_background`).
@@ -187,29 +187,7 @@ function rasters() {
     ["apps/web/src/assets/icons/icon-512.png", 512, square],
     ["apps/web/src/assets/icons/apple-touch-icon.png", 180, square],
   ];
-  const ios = [
-    ["20x20@1x", 20],
-    ["20x20@2x", 40],
-    ["20x20@2x-1", 40],
-    ["20x20@3x", 60],
-    ["29x29@1x", 29],
-    ["29x29@2x", 58],
-    ["29x29@2x-1", 58],
-    ["29x29@3x", 87],
-    ["40x40@1x", 40],
-    ["40x40@2x", 80],
-    ["40x40@2x-1", 80],
-    ["40x40@3x", 120],
-    ["60x60@2x", 120],
-    ["60x60@3x", 180],
-    ["76x76@1x", 76],
-    ["76x76@2x", 152],
-    ["83.5x83.5@2x", 167],
-    ["512@2x", 1024],
-  ];
-  for (const [name, size] of ios)
-    list.push([`apps/ios/icons/ios/AppIcon-${name}.png`, size, square]);
-  list.push(["apps/apk/icons/icon.png", 512, desktop], ["apps/ios/icons/icon.png", 512, desktop]);
+  list.push(["apps/apk/icons/icon.png", 512, desktop]);
   const densities = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
   for (const res of ["apps/apk/icons/android", "apps/apk/gen/android/app/src/main/res"]) {
     for (const [density, factor] of Object.entries(densities)) {

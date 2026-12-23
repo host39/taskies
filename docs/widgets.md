@@ -76,7 +76,7 @@ The widgets follow the system's light or dark mode through `GlanceTheme`, with d
 
 ## Limits
 
-- Android only; iOS widgets need a WidgetKit extension.
+- Android only.
 - No tags, saved filters, or sync accounts as widget sources yet, and no options for completed tasks, subtasks, opacity, or font size.
 - A list shows at most 50 tasks.
 - The Kotlin code is compiled only in CI (the Android job of `.github/workflows/native.yml`), since building needs the Android SDK.
