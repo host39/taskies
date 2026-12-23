@@ -60,7 +60,7 @@ The same script writes the icons the apps ship:
 
 | Platform | Files | Shape |
 | --- | --- | --- |
-| Web | `apps/web/src/assets/icons/`: `favicon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` (wired in `rsbuild.config.ts`, with a web manifest) | Rose tile, edge to edge, for the favicon; rose square for home screens |
+| Web | `apps/web/src/assets/icons/`: `favicon.svg`, `apple-touch-icon.png` (wired in `rsbuild.config.ts`); `apps/web/public/icons/`: `android-chrome-192.png`, `android-chrome-512.png`, `maskable-512.png` (listed in `public/manifest.webmanifest`) | Rose tile, edge to edge, for the favicon; rose square for home screens |
 | Linux, Windows, macOS | `apps/dap/icon.svg`, `apps/dap/icons/` (`*.png`, `icon.ico`, `icon.icns`, Windows `Square*Logo.png`) | Rose squircle with a white mark, transparent corners |
 | Android | `mipmap-*` in `apps/apk/icons/android` and `apps/apk/gen/android/.../res` | Adaptive icon: white mark (foreground and themed monochrome) on rose (`ic_launcher_background`), inside the 66 dp safe zone; round and square legacy icons for Android 7 |
 
