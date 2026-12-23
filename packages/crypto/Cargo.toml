@@ -7,6 +7,10 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# Records encrypted with fixed keys (`taskies_crypto::testing`), for tests in other crates.
+testing = []
+
 [dependencies]
 rsauth = { workspace = true, features = ["vault"] }
 serde = { workspace = true }
