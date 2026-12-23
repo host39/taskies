@@ -5,6 +5,7 @@
 pub mod attachment;
 pub mod backups;
 pub mod commands;
+pub mod headless;
 #[cfg(not(target_os = "ios"))]
 pub mod keys;
 pub mod store;

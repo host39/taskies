@@ -186,8 +186,8 @@ jobs:
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           make apk
 
-      - name: Check for DAVx⁵ changes
-        id: davx
+      - name: Check for changes the device tests cover
+        id: device
         if: github.event_name != 'release'
         env:
           EVENT: ${{ github.event_name }}
@@ -196,12 +196,14 @@ jobs:
             'apps/apk/**/Davx*.kt' apps/apk/src/davx.rs apps/apk/tests/android \
             apps/apk/build.rs apps/apk/capabilities/mobile.json \
             apps/apk/gen/android/app/src/main/AndroidManifest.xml \
-            apps/web/src/sync/davx.ts .github/workflows/native.yml; then
+            apps/web/src/sync/davx.ts 'apps/apk/**/Sync*.kt' apps/apk/src/sync.rs \
+            packages/native/src/headless.rs apps/web/src/background \
+            .github/workflows/native.yml; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Test Android task providers
-        if: steps.davx.outputs.run == 'true'
+      - name: Test the task providers and the background sync on Android
+        if: steps.device.outputs.run == 'true'
         timeout-minutes: 25
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"

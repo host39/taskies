@@ -11,7 +11,6 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
-import org.json.JSONArray
 
 @InvokeArg
 class ScheduleArgs {
@@ -41,8 +40,7 @@ class AlarmPlugin(private val activity: Activity) : Plugin(activity) {
   fun schedule(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(ScheduleArgs::class.java)
-      val items = JSONArray(args.alarms)
-      Alarms.replace(activity, (0 until items.length()).map { Alarm.parse(items.getJSONObject(it)) })
+      Alarms.replace(activity, Alarm.list(args.alarms))
       invoke.resolve()
     } catch (error: Exception) {
       invoke.reject("The reminders could not be scheduled.", error)

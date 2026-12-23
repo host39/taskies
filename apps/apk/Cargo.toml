@@ -28,10 +28,12 @@ tauri-plugin-opener.workspace = true
 tracing.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store.workspace = true
 jni.workspace = true
+jni-keyring.workspace = true
 
-# The workspace lints, except `unsafe_code`: deny instead of forbid, so the one JNI entry point
-# Android's background worker calls (`src/background.rs`) can allow it.
+# The workspace lints, except `unsafe_code`: deny instead of forbid, so the JNI entry points
+# Android's background workers call (`src/background.rs`, `src/sync.rs`) can allow it.
 [lints.rust]
 unsafe_code = "deny"
 

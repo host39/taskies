@@ -9,6 +9,7 @@ The Tauri 2 app for Android ([ADR 005](../../docs/adr/005-cross-platform-stack.m
 | Widgets | `src/widgets.rs` registers `WidgetPlugin.kt` ([docs/widgets.md](../../docs/widgets.md)) |
 | Alarms | `src/alarms.rs` registers `AlarmPlugin.kt` ([docs/reminders.md](../../docs/reminders.md)) |
 | Security keys | `src/credentials.rs` registers `CredentialPlugin.kt`: Credential Manager for the vault's security keys and passkeys, since the web view has no WebAuthn ([docs/e2ee.md](../../docs/e2ee.md#android-app); the server must serve the app's Digital Asset Links) |
+| Background sync | `src/sync.rs`, `SyncWorker.kt` and `SyncPage.kt` ([docs/sync.md](../../docs/sync.md#android-background-sync)) |
 | DAVx⁵ | `src/davx.rs` registers the bridge to OpenTasks and jtx Board |
 | Plugin permissions | `build.rs` generates the Android plugin permissions granted in `capabilities/mobile.json` |
 | Configuration | `tauri.conf.json` (identifier `app.taskies`, so installed apps update in place), icons in `icons/android` |
@@ -22,9 +23,9 @@ The Tauri 2 app for Android ([ADR 005](../../docs/adr/005-cross-platform-stack.m
 
 CI builds the debug APK on every run that touches the apps (download it from the run's artifacts and install it by hand; Android asks to allow installs from that source). It is signed with a debug key: fine for trying the app, not for the Play Store.
 
-## DAVx⁵ Tests
+## Device Tests
 
-The provider contract tests in `tests/android` use isolated SQLite providers. On a connected Android 10 or newer device, build the debug APK with `--split-per-abi`, then run the tests from `gen/android` using the matching ABI. Gradle uses the native library that the Tauri build already linked.
+`tests/android` holds the DAVx⁵ provider contract tests, which use isolated SQLite providers, and the background sync test, which runs the built web app against a small server on the device and replaces the app's local data. On a connected Android 10 or newer device, build the debug APK with `--split-per-abi`, then run the tests from `gen/android` using the matching ABI. Gradle uses the native library that the Tauri build already linked.
 
 | Device | Gradle command |
 | --- | --- |

@@ -83,7 +83,8 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.datastore:datastore-preferences-core:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
-    // Scheduled backups while the app is closed (BackupWorker.kt, docs/backup.md).
+    // Scheduled backups and sync while the app is closed (BackupWorker.kt, docs/backup.md;
+    // SyncWorker.kt, docs/sync.md).
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     // Security keys and passkeys that unlock end-to-end encryption (CredentialPlugin.kt,
     // docs/e2ee.md); the Play services part serves Android 13 and earlier.

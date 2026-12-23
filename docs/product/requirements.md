@@ -51,7 +51,7 @@ Checked against the code and the issues on 2026-12-13. "Shipped" means the behav
 | DAVx⁵ | Android | Link Android lists synced by DAVx⁵ through OpenTasks or jtx Board. [Sync](../sync.md#davx-on-android) |
 | WebDAV folder backend | Supported | Sync Taskies records and attachments through a dedicated WebDAV folder. [Sync](../sync.md#webdav) |
 | Backend adapter contract | Gap | #125 (part of #4); [sync.md](../sync.md) is the current contract |
-| Sync in the background, without opening the app | Partial: runs while the app is open (load, after writes, every five minutes, on focus, back online) | Gap: sync while the app is closed (Android WorkManager, desktop tray) belongs to #126 |
+| Sync in the background, without opening the app | Shipped on Android ([sync.md](../sync.md#android-background-sync)) and in the desktop tray; a browser syncs while a tab is open | |
 | Tell captured work apart from work that reached other devices | Partial: per-account status (synced, syncing, offline, error) and a local outbox | Gap: per-task "not yet synced" state belongs to #126 |
 | End-to-end encryption through RSAuth | Shipped | #47, #127; [e2ee.md](../e2ee.md) |
 | Android quick capture (widget or Quick Settings tile, focused composer, dismiss after Enter) | Shipped: the quick add widget and a Quick Settings tile open a focused field over the current screen ([capture.md](../capture.md), [widgets.md](../widgets.md#quick-capture)) | #130 |

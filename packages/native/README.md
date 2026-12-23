@@ -7,6 +7,7 @@ Shared Rust for the Tauri apps ([ADR 005](../../docs/adr/005-cross-platform-stac
 | Store | `src/store.rs`: the web app's `Store` port on SQLite; the web side is `apps/web/src/store/native.ts` |
 | Store commands | `src/commands.rs`: `store_load`, `store_write`, `blob_*`, registered by every shell |
 | Encryption keys | `src/keys.rs`: `key_load`, `key_save`, `key_remove` on the system's secret store ([e2ee.md](../../docs/e2ee.md#where-a-device-keeps-the-key)); not on iOS. Its test needs a Secret Service: `cargo test -p taskies-native keys -- --ignored` |
+| Commands without a window | `src/headless.rs`: the store, key and HTTP commands for Android's background sync ([sync.md](../../docs/sync.md#android-background-sync)) |
 | TLS | `src/tls.rs`: aws-lc-rs as the process TLS provider, preferring hybrid post-quantum key exchange, installed first by every shell |
 | App setup | `src/lib.rs`: logging, opening the store in the app's data folder, showing the main window |
 

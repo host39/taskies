@@ -59,6 +59,12 @@ class Alarm(
       mode = item.optString("mode", "once"),
     )
 
+    /** The alarms of a JSON array. */
+    fun list(text: String): List<Alarm> {
+      val items = JSONArray(text)
+      return (0 until items.length()).map { parse(items.getJSONObject(it)) }
+    }
+
     fun parse(text: String?): Alarm? = try {
       if (text == null) null else parse(JSONObject(text))
     } catch (error: Exception) {
@@ -118,8 +124,7 @@ object Alarms {
   private fun scheduled(context: Context): List<Alarm> {
     val text = read(context, SCHEDULED) ?: return emptyList()
     return try {
-      val items = JSONArray(text)
-      (0 until items.length()).map { Alarm.parse(items.getJSONObject(it)) }
+      Alarm.list(text)
     } catch (error: Exception) {
       emptyList()
     }
@@ -247,6 +252,13 @@ object Alarms {
     val queue = queued(context)
     File(context.filesDir, QUEUE).delete()
     queue
+  }
+
+  /** Queues taken actions again, before newer ones. */
+  fun putBack(context: Context, actions: JSONArray) = synchronized(lock) {
+    val newer = queued(context)
+    for (index in 0 until newer.length()) actions.put(newer.get(index))
+    write(context, QUEUE, actions.toString())
   }
 
   private fun queued(context: Context): JSONArray = try {

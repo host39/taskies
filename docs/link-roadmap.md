@@ -16,4 +16,4 @@
 
 ## Verification
 
-Run the paired test described in [Optional App Links](integrations.md#paired-api-test) after changes to either API. The Habits path uses the shared Taskies sync runner. A closed Android app currently runs scheduled backups only. Keep the planning adapter and #128 separate.
+Run the paired test described in [Optional App Links](integrations.md#paired-api-test) after changes to either API. The Habits path uses the shared Taskies sync runner. So does Android's [background sync](sync.md#android-background-sync). Keep the planning adapter and #128 separate.

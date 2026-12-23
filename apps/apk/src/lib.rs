@@ -1,6 +1,6 @@
 //! Taskies for Android (`apps/apk/README.md`): the web app in a Tauri 2 web view, with the shared
 //! store (`packages/native`), scheduled reminder notifications, alarms, home screen widgets,
-//! scheduled backups while the app is closed, and security keys through Credential Manager.
+//! scheduled backups and sync while the app is closed, and security keys through Credential Manager.
 //! The Android Studio project is `gen/android`.
 
 #[cfg(target_os = "android")]
@@ -14,10 +14,17 @@ mod credentials;
 #[cfg(target_os = "android")]
 mod davx;
 #[cfg(target_os = "android")]
+mod sync;
+#[cfg(target_os = "android")]
 mod widgets;
 
 use taskies_native::backups::{commands as backup_commands, run as backup_run};
 use taskies_native::{commands, keys};
+
+/// The app's configuration and the web build.
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -69,7 +76,7 @@ pub fn run() {
             backup_run::backup_schedule_get,
             backup_run::backup_schedule_save,
         ])
-        .run(tauri::generate_context!());
+        .run(context());
     if let Err(error) = result {
         tracing::error!(error = %error, "native.app.failed");
         std::process::exit(1);
