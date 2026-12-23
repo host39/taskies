@@ -34,6 +34,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Security
 
+- **A key vault that was turned off does not come back** ([e2ee.md](./docs/e2ee.md#vault-client-rules)): a server that confirmed the end of the vault and kept it could offer it again to the device that ended it. That device now refuses it.
 - **Shared lists of encrypted accounts keep their key** ([e2ee.md](./docs/e2ee.md#shared-lists)): a member's device keeps using the key a list came with when the server names another one, and devices and `taskies-mcp` refuse records that people of another shared list wrote for this one. A server that claims to have no sharing key no longer makes a device forget whose keys the person accepted.
 - **Encrypted accounts trust the server less** ([e2ee.md](./docs/e2ee.md#client-rules)): once everything is encrypted with the current key, a device refuses records that are plaintext or under a replaced key, which a hostile server or the finder of a lost device could have made. The server can no longer make a device encrypt one of the account's own lists for somebody else, and a file under a replaced key opens only when it matches its record.
 

@@ -1316,6 +1316,30 @@ describe("a server that lies", () => {
     expect(server.pushes).toHaveLength(pushed);
   }, 20_000);
 
+  test("a vault that this device ended does not come back", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await laptop.workspace.addTask({ title: "Mine", projectId: "shared" });
+    await enable(laptop);
+    const { vault } = server;
+    await laptop.sync.disableEncryption(laptop.id);
+    expect(status(laptop)).toBe("synced");
+    // The server said that it is gone, and has it all the same.
+    server.vault = vault;
+    await laptop.sync.run(laptop.id);
+    expect(status(laptop)).toBe("error");
+    expect(laptop.sync.encryption(laptop.id).unlocked).toBe(false);
+    const again = await restart(laptop, server);
+    await expect(again.sync.unlock(again.id, PASSPHRASE)).rejects.toThrow();
+    // Without it, encryption is off as before, and can be turned on again.
+    server.vault = undefined;
+    await again.sync.run(again.id);
+    expect(status(again)).toBe("synced");
+    await enable(again);
+    expect(server.vault).toBeDefined();
+    expect(status(again)).toBe("synced");
+  }, 20_000);
+
   test("a restored backup is read again and encrypted", async () => {
     const server = new Server();
     const laptop = await device(server);
