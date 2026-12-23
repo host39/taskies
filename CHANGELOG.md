@@ -81,6 +81,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Fixed
 
+- A Habits or Milestones account with encryption on is named as the reason when it cannot be linked. The message used to blame the connection.
 - Two background syncs that Android starts at the same moment on a phone no longer run into each other. The second one waits for the first, so a change is sent once and opening the app always ends the run ([sync.md](./docs/sync.md#android-background-sync)).
 - Opening an attachment in another app works on Android. It used to fail with "Expected attachment bytes."
 - "Go Home" on the error page leaves the error. It used to change the address and keep showing it.

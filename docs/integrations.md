@@ -27,6 +27,8 @@ A linked app signs in with the same screen as a Taskies account and offers what 
 
 Use two disposable, empty databases with migrated schemas. Start password-enabled Taskies and Habits APIs on loopback ports 3000 and 3001 respectively, with Taskies links enabled in Habits. Set `LINKS_TEST_TASKIES_SETUP_TOKEN` and `LINKS_TEST_HABITS_SETUP_TOKEN` privately to their respective first-user tokens. After `make wasm`, run `LINKS_TEST_DISPOSABLE=1 pnpm --filter @taskies/web test links.live.test.ts`. This creates the first accounts and writes test records. It skips by default.
 
+`milestones.live.test.ts` does the same with Milestones on port 3002, all its Taskies settings on and its token in `LINKS_TEST_MILESTONES_SETUP_TOKEN`. Start each run from empty databases.
+
 ## Connection and Consent
 
 1. Links start off. Install and explicitly enable the integration on the peer API and enable it for a specific Taskies API account on the device. Never discover servers from records, LAN scans, environment defaults or backups. With either app absent or the link off, ordinary operation generates no cross-app traffic.
