@@ -18,6 +18,7 @@ Taskies: a self-hosted todo list application for the web, desktop and mobile. Ru
 | Logs and errors | [Structured logging](.claude/rules/structured-logging.md) and [error messages](.claude/skills/dotted-error-messages/SKILL.md) |
 | Web and assets | [Page titles](.claude/rules/document-titles.md), [shared styles](.claude/rules/shared-css-styles.md), [illustrations](.claude/skills/undraw-illustrations/SKILL.md) and [brand assets](.claude/skills/brand-kit/SKILL.md) |
 | Apps and sync | [Platform stack](docs/adr/005-cross-platform-stack.md), [sync](docs/sync.md), [privacy](docs/privacy.md), [MCP](docs/mcp.md), [plugin for Copilot](docs/copilot.md), [AI helper](docs/assistant.md), [reminders](docs/reminders.md), [widgets](docs/widgets.md) and [quick capture](docs/capture.md) |
+| Install and offline use | [Progressive web app](docs/pwa.md): list every path the server answers in `serverPaths` |
 | Maintenance | [Version files and migration hook](.claude/skills/version-bump/SKILL.md) and [dependency updates](docs/dependency-updates.md) |
 
 The [package map](docs/dev.md#package-map) describes the checkout. Read applicable [path rules](.claude/rules/) for the files you touch. The API uses port 3000 and the web dev server uses 4000 by default.

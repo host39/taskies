@@ -183,8 +183,8 @@ function rasters() {
       size,
       desktop,
     ]),
-    ["apps/web/src/assets/icons/icon-192.png", 192, square],
-    ["apps/web/src/assets/icons/icon-512.png", 512, square],
+    ["apps/web/public/icons/android-chrome-192.png", 192, square],
+    ["apps/web/public/icons/android-chrome-512.png", 512, square],
     ["apps/web/src/assets/icons/apple-touch-icon.png", 180, square],
   ];
   list.push(["apps/apk/icons/icon.png", 512, desktop]);

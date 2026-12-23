@@ -13,8 +13,10 @@ import { CenteredPage } from "@web/components/Layout/CenteredPage";
 import type { Notices } from "@web/components/Shell/Shell";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { DefaultLoading } from "@web/components/Suspense/DefaultLoading";
+import { UpdateNotice } from "@web/components/UpdateNotice/UpdateNotice";
 import { log } from "@web/logging";
 import { isAndroid, isNative, startNative } from "@web/native";
+import { startPwa } from "@web/pwa/release";
 import { BrowserNotifier } from "@web/reminders/browser";
 import { type Platform, RemindersContext, type RemindersValue } from "@web/reminders/hooks";
 import { MobileNotifier, MobileSchedule } from "@web/reminders/mobile";
@@ -196,6 +198,7 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
             </SyncContext.Provider>
           </WorkspaceContext.Provider>
         </ErrorBoundary>
+        <UpdateNotice />
       </BrowserRouter>
     </React.StrictMode>
   );
@@ -228,3 +231,5 @@ if (root) {
     log("error", "web.start.failed", { error: String(error) });
   });
 }
+
+startPwa();

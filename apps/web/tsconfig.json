@@ -22,5 +22,5 @@
     "noUnusedParameters": true,
     "types": ["node"]
   },
-  "include": ["src", "rsbuild.config.ts", "rstest.config.ts"]
+  "include": ["src", "pwa", "rsbuild.config.ts", "rstest.config.ts"]
 }
