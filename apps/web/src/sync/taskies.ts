@@ -1008,6 +1008,8 @@ export class TaskiesAdapter implements Adapter {
       { account, secret },
       disableVault(header, key, state.vaultEpoch ?? null)
     );
+    // A server that keeps the vault after this answer has an old one.
+    state.vaultEpoch = header.epoch + 1;
     run.header = null;
     run.standing = "off";
     run.reading = false;
