@@ -2,8 +2,8 @@ name: Desktop and mobile apps
 
 # The Tauri apps (`apps/dap`, `apps/apk`, `apps/ios`, sharing `packages/native`) need WebKitGTK and a longer build, so they run only when the app,
 # the web UI it wraps, or the domain changes. Packages are built on the default branch and on
-# demand, and kept as workflow artifacts. A published release gets the .deb, the AppImage and the
-# APK attached.
+# demand, and kept as workflow artifacts. A published release gets the .deb, the AppImage, the
+# APK and the .ipa attached.
 on:
   pull_request:
     paths:
@@ -15,6 +15,7 @@ on:
       - "packages/domain/**"
       - "packages/wasm/**"
       - "native.mk"
+      - "scripts/ios-smoke.sh"
       - ".github/workflows/native.yml"
   push:
     branches: ["main"]
@@ -27,6 +28,7 @@ on:
       - "packages/domain/**"
       - "packages/wasm/**"
       - "native.mk"
+      - "scripts/ios-smoke.sh"
       - ".github/workflows/native.yml"
   workflow_dispatch:
   release:
@@ -263,15 +265,16 @@ jobs:
           cp "$apk" "taskies-${TAG#v}-android-arm64-debug.apk"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "taskies-${TAG#v}-android-arm64-debug.apk"
 
-  # iOS needs Xcode, so it runs on macOS (billed at ten times the Linux rate): only on the default
-  # branch and on demand, and only as a compile check, since an installable app needs an Apple
-  # team to sign it.
-  # Off until work on the iOS app starts: set the repository variable `IOS_BUILDS` to `true` to turn it on.
+  # The iPhone app, unsigned: AltStore signs it when it installs it (apps/ios/README.md). Xcode
+  # needs macOS, so this runs only on the default branch, on demand and for releases.
+  # Runs only while the Actions variable `IOS_BUILDS` is `true`.
   ios:
-    name: iOS (compile)
+    name: iOS
     if: vars.IOS_BUILDS == 'true' && github.event_name != 'pull_request'
+    permissions:
+      contents: write
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -282,7 +285,7 @@ jobs:
 
       # rustup ships with the runner, so no third-party action sets up Rust.
       - name: Setup Rust
-        run: rustup toolchain install stable --profile minimal --no-self-update --target aarch64-apple-ios,aarch64-apple-ios-sim
+        run: rustup toolchain install stable --profile minimal --no-self-update --target wasm32-unknown-unknown,aarch64-apple-ios,aarch64-apple-ios-sim
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -290,9 +293,75 @@ jobs:
           # A published build never restores a cache that a pull request could have filled.
           lookup-only: ${{ github.event_name == 'release' }} # zizmor: ignore[cache-poisoning]
           key: ios
-          workspaces: packages/native -> target
+          workspaces: |
+            . -> target
+            packages/native -> target
 
-      - name: Compile the app library for iOS
+      - name: Read the wasm-bindgen version
+        id: bindgen
+        run: echo "version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the .ipa
+        run: make ipa
+
+      # AltStore signs the app when it installs it, so the file must be whole and unsigned.
+      - name: Check the .ipa
         run: |
-          mkdir -p apps/web/dist
-          cargo build --locked --manifest-path apps/ios/Cargo.toml --lib --target aarch64-apple-ios
+          mkdir "$RUNNER_TEMP/ipa"
+          unzip -q apps/ios/gen/apple/build/arm64/Taskies.ipa -d "$RUNNER_TEMP/ipa"
+          app="$RUNNER_TEMP/ipa/Payload/Taskies.app"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = app.taskies
+          plutil -extract MinimumOSVersion raw "$app/Info.plist"
+          test "$(lipo -archs "$app/Taskies")" = arm64
+          test ! -e "$app/_CodeSignature"
+          test -f "$app/Assets.car"
+
+      - name: Keep the .ipa
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios
+          path: apps/ios/gen/apple/build/arm64/Taskies.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Start the app in the simulator
+        if: github.event_name != 'release'
+        timeout-minutes: 40
+        run: |
+          pnpm --filter @taskies/ios tauri ios build --debug --no-sign --ci --target aarch64-sim
+          bash scripts/ios-smoke.sh apps/ios/gen/apple/build/arm64-sim/Taskies.app
+
+      - name: Keep the simulator's screen
+        if: always() && github.event_name != 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-screen
+          path: ios-screen.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Attach the .ipa to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cp apps/ios/gen/apple/build/arm64/Taskies.ipa "taskies-${TAG#v}-ios-unsigned.ipa"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "taskies-${TAG#v}-ios-unsigned.ipa"

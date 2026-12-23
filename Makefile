@@ -33,6 +33,7 @@ help:
 	@echo "  build          Release API binaries + production web bundle"
 	@echo "  desktop        Build the Linux desktop app (.deb, AppImage) into packages/native/target"
 	@echo "  apk            Build the Android debug APK (needs the Android SDK and NDK, apps/apk/README.md)"
+	@echo "  ipa            Build the unsigned iPhone app (needs macOS and Xcode, apps/ios/README.md)"
 	@echo "  native-check   rustfmt, clippy, and tests of the Tauri apps (needs WebKitGTK)"
 	@echo "  dev-desktop    Run the desktop app against the web dev server (:4000)"
 	@echo "  clean          Wipe build output, dependencies, and the database volume"

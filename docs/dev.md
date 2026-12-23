@@ -73,7 +73,7 @@ After `make update` or `make update-latest`, run `make check` to catch breaking 
 | `apps/copilot` | The plugin for Copilot (`docs/copilot.md`): the MCP tools as WebAssembly on the user's device, built by `scripts/copilot-plugin.sh` |
 | `apps/dap` | Tauri 2 shell for Linux, Windows, macOS (`apps/dap/README.md`): the web build in a web view, tray, autostart, notifications, quick capture window |
 | `apps/apk` | Tauri 2 shell for Android (`apps/apk/README.md`): widgets, alarms, the Android project in `gen/android` |
-| `apps/ios` | Tauri 2 shell for iOS (`apps/ios/README.md`): builds only on macOS; its CI job is off for now |
+| `apps/ios` | Tauri 2 shell for iOS (`apps/ios/README.md`): an unsigned `.ipa` for AltStore, built only on macOS |
 | `apps/web` | Rsbuild + React Router SPA: the Taskies UI for the browser and every Tauri app |
 | `packages/native` | Shared Rust for the Tauri shells (`packages/native/README.md`): SQLite store, store commands, app setup; root of the shells' own Cargo workspace, checked with `make native-check` |
 | `packages/domain` | Shared task rules (`Task`, `Project`, commands, later recurrence, filters, defaults): pure Rust, no IO, builds for wasm32 |
