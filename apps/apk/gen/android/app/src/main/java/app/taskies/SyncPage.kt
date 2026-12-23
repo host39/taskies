@@ -14,6 +14,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CompletableDeferred
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -38,6 +39,9 @@ class SyncPage @MainThread constructor(private val context: Context) {
   private val commands = Executors.newFixedThreadPool(4)
   private val policy = SyncNative.policy()
   val view = WebView(context)
+
+  /** Completes when the page is closed. */
+  val ended = CompletableDeferred<Unit>()
 
   /** Puts back what the page took from the widget and alarm queues but has not stored yet. */
   private val taken = mutableListOf<() -> Unit>()
@@ -119,6 +123,7 @@ class SyncPage @MainThread constructor(private val context: Context) {
     SyncNative.close()
     commands.shutdown()
     view.destroy()
+    ended.complete(Unit)
   }
 
   /** Serves the app's files with its Content Security Policy, and nothing else. */

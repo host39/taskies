@@ -9,6 +9,7 @@ import androidx.work.WorkManager
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -69,6 +70,16 @@ class SyncWorkerTest {
   }
 
   @Test
+  fun twoRunsAtOnceSendAChangeOnce() {
+    sync()
+    WidgetData.queue(context, "water")
+    val runs = listOf(start(), start())
+    runs.forEach(::finish)
+    assertEquals("water", server.pushed.single().getString("id"))
+    assertTrue(WidgetData.pending(context).isEmpty())
+  }
+
+  @Test
   fun keepsEncryptionKeysWithoutAnActivity() {
     SyncNative.keys(context)
     assertEquals("ready", SyncNative.open(data))
@@ -86,12 +97,18 @@ class SyncWorkerTest {
     assertTrue(SyncNative.invoke("store_load", "{}").startsWith("-"))
   }
 
-  private fun sync() {
-    val work = WorkManager.getInstance(context)
+  private fun sync() = finish(start())
+
+  private fun start(): UUID {
     val request = OneTimeWorkRequestBuilder<SyncWorker>().build()
-    work.enqueue(request).result.get(10, TimeUnit.SECONDS)
+    WorkManager.getInstance(context).enqueue(request).result.get(10, TimeUnit.SECONDS)
+    return request.id
+  }
+
+  private fun finish(run: UUID) {
+    val work = WorkManager.getInstance(context)
     val end = System.currentTimeMillis() + 90_000
-    while (work.getWorkInfoById(request.id).get()?.state != WorkInfo.State.SUCCEEDED) {
+    while (work.getWorkInfoById(run).get()?.state != WorkInfo.State.SUCCEEDED) {
       assertTrue("The background sync did not finish.", System.currentTimeMillis() < end)
       Thread.sleep(200)
     }

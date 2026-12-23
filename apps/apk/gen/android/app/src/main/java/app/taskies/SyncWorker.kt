@@ -15,8 +15,13 @@ import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -29,7 +34,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
   override suspend fun doWork(): Result {
     try {
-      val outcome = withContext(Dispatchers.Main) { sync() }
+      val outcome = withContext(Dispatchers.Main) { alone.withLock { sync() } }
       Log.i(TAG, "native.sync.background.$outcome")
     } catch (error: Exception) {
       Log.w(TAG, "native.sync.background.failed", error)
@@ -56,7 +61,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
     val page = SyncPage(applicationContext)
     try {
-      return finish(page.view)
+      return coroutineScope {
+        val outcome = async { finish(page.view) }
+        // A closed web view never answers.
+        select {
+          outcome.onAwait { it }
+          page.ended.onAwait { "closed" }
+        }.also { outcome.cancel() }
+      }
     } finally {
       page.close()
       WidgetData.refresh(applicationContext)
@@ -85,6 +97,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private const val NAME = "taskies-sync"
     private const val AFTER_LEAVING = "taskies-sync-after-leaving"
     private const val POLL = 500L
+
+    /**
+     * Android can start both runs at once when the connection comes back, but only one page can
+     * have the store.
+     */
+    private val alone = Mutex()
 
     /** Android stops a worker after ten minutes. */
     private const val LIMIT = 5 * 60_000L
