@@ -150,12 +150,14 @@ export class Groups {
   private identity = "";
   private trust: Trust = {};
   private revision = 0;
+  /** What this device saw last, also before the server's sharing key was checked against it. */
+  private last: SharingSeen | undefined;
   private readonly opened = new Map<string, Group>();
   /** Keys of groups that were missing after reading the group again. */
   private readonly asked = new Set<string>();
   private listed: Map<string, Place> | undefined;
   /** The last operation: a sync and a dialog use the same keys, one after the other. */
-  private last: Promise<unknown> = Promise.resolve();
+  private queue: Promise<unknown> = Promise.resolve();
 
   private constructor(
     private readonly routes: SharingRoutes,
@@ -178,9 +180,7 @@ export class Groups {
   ): Promise<Groups> {
     const groups = new Groups(routes, input, key, older);
     groups.user = await routes.me(input);
-    if (seen && [key, ...older].some((held) => held.kid === seen.kid)) {
-      groups.revision = seen.revision;
-    }
+    groups.last = seen;
     await groups.read();
     return groups;
   }
@@ -192,14 +192,28 @@ export class Groups {
     this.asked.clear();
   }
 
-  get seen(): SharingSeen {
-    return { kid: this.key.kid, revision: this.revision };
+  get seen(): SharingSeen | undefined {
+    return this.last;
   }
 
+  /**
+   * The lowest revision a sharing key under `holder` may have. Revisions go on when the account's
+   * key is replaced, and start over only when encryption was off. A sharing key under the current
+   * key is newer than one seen under another key either way; anything else has to go on from there.
+   */
+  private lowest(holder: DataKey): number {
+    if (!this.last) return 0;
+    return holder === this.key && this.last.kid !== holder.kid ? 0 : this.last.revision;
+  }
+
+  /**
+   * Reads the sharing key and what the account accepted. A server that has none, although this
+   * device saw one, would make every changed key of another person look like a first one.
+   */
   private async read(): Promise<void> {
     const stored = await this.routes.get(this.input);
     if (!stored) {
-      if (this.revision) throw new GroupError(FORGED);
+      if (this.last) throw new GroupError(FORGED);
       await this.save(generateIdentity(this.user), {});
       return;
     }
@@ -207,11 +221,12 @@ export class Groups {
     if (!holder) throw new GroupError("Sync this account first, then try again.");
     let open: { identity: string; trust: Trust };
     try {
-      open = openSharing(stored, holder, this.user, this.revision);
+      open = openSharing(stored, holder, this.user, this.lowest(holder));
     } catch {
       throw new GroupError(FORGED);
     }
     this.revision = stored.revision;
+    this.last = { kid: holder.kid, revision: stored.revision };
     if (holder === this.key) {
       this.identity = open.identity;
       this.trust = open.trust;
@@ -232,14 +247,15 @@ export class Groups {
     const update = saveSharing(identity, this.key, trust, this.revision);
     const stored = await this.routes.save(this.input, update);
     this.revision = stored.revision;
+    this.last = { kid: this.key.kid, revision: stored.revision };
     this.identity = identity;
     this.trust = trust;
   }
 
   /** Runs `action` after the operations before it. */
   private current<T>(action: () => Promise<T>): Promise<T> {
-    const result = this.last.then(() => this.retried(action));
-    this.last = result.catch(() => undefined);
+    const result = this.queue.then(() => this.retried(action));
+    this.queue = result.catch(() => undefined);
     return result;
   }
 
@@ -300,10 +316,17 @@ export class Groups {
   }
 
   /** The name of an encrypted list somebody invites this account to. */
-  async invited({ list, project }: Pick<ListInvitation, "list" | "project">): Promise<string> {
+  async invited({
+    list,
+    project,
+    owner,
+  }: Pick<ListInvitation, "list" | "project" | "owner">): Promise<string> {
     const problem = new GroupError("This invitation cannot be read.");
     if (!isShared(project) || project.list !== list) throw problem;
     const key = await this.keys(project.group, project.shared.kid);
+    // The group says who manages it; the server only says whose invitation this is.
+    const { members } = (await this.open(project.group)).header;
+    if (!members.some((member) => member.manager && member.account === owner)) throw problem;
     try {
       const { name } = openPart(key, "shared", "projects", list, project.shared) as Project;
       return name;

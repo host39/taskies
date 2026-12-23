@@ -187,13 +187,15 @@ A record of such a list has another form:
 
 - `shared` is what members see, under the group's key (label `taskies/shared/v1`). `own` holds the owner's private fields (labels, reminders, app links, the list's place), under the owner's account key (label `taskies/own/v1`). The server leaves `own` out for members, and keeps the stored one when a member changes the record.
 - The project's `own` names its group. The owner's devices take a list's group only from there, so the server cannot pick one.
-- The server reads `list` and `group` to route the record and to check the key. The device refuses a record whose content names another list than `list`, and any record of somebody else's list that is not encrypted.
+- A device keeps the group of a list somebody else shares for as long as it has the list. When the server names another one, the device refuses it and says so. If the owner really started the list again, the member leaves it and joins again.
+- The device remembers the revision of the sharing key it saw last. A server that has an older one, or none, does not get a new one, which would forget whose keys the person accepted. Only the proof that encryption was turned off ends that.
+- The server reads `list` and `group` to route the record and to check the key. The device refuses a record whose content names another list than `list`, one that is encrypted for another group than its list's (anybody in that group could have written it), and any record of somebody else's list that is not encrypted.
 
 **Sharing a list:**
 
 1. The first invitation makes the group and writes the list's records back in this form.
 2. The owner sees the invited person's code (six groups of five digits, also in that person's Settings) and compares it with them. "Share" accepts the key, with a note whether the codes were compared, and gives the person the group's key. Until then the invitation does not show up for them.
-3. The invited person checks the owner's code the same way, once per person. Then the invitation shows the list's name, and they can join.
+3. The invited person checks the owner's code the same way, once per person. Then the invitation shows the list's name, and they can join. An invitation whose sender does not manage the list's group is refused.
 
 **After that:**
 
@@ -286,7 +288,8 @@ A rewrite takes about one sync request per 500 records, plus, for each attachmen
 - **Trust on first use.** A device that has never held the DEK cannot tell a genuine vault from one the server made up, or "E2EE off" from the truth. The settings page shows the state of each account, so the user can notice.
 - **Rollback and deletion.** A malicious server can serve an older version of a record, hide a record, or mark it deleted. E2EE protects what records say, not which version a device gets.
 - **Codes that nobody compared.** Accepting a key without comparing the code trusts the server to have sent the right one. A hostile server could then put a key of its own in the middle and read that list.
-- **Which group a joined list has** comes from the server. A member's device only uses groups whose manager's key the person accepted, but a server that works with one of those people could point a joined list at a group of theirs, and what the member writes would then be readable to them.
+- **Which group a joined list has** comes from the server when a device first gets the list. A member's device only uses groups whose manager's key the person accepted, and keeps the list's group from then on. A server that works with one of those people could still show a device a new list of theirs as one that the member joined.
+- **Who wrote something in a shared list.** Any member can write any record of the list, and records name no author. Names of people come from the server; only the compared code says whose key it is.
 - **Members see each other.** A group's member list names every account in it, and new members can read what the list held before they joined.
 - **Metadata.** See [What the Server Sees](#what-the-server-sees).
 - **CalDAV on another device.** The either-or rule is checked when encryption is turned on and when a CalDAV account is added, on the device that does it. A device that already has a CalDAV account and learns from the server that another device turned encryption on keeps both; its CalDAV projects never reach the Taskies account, so nothing crosses over, but the settings page should be used to remove one of them.

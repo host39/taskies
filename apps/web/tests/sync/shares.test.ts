@@ -16,6 +16,7 @@ const account = {
       view: { role: "viewer", owner: "u2" },
     },
     groups: { mine: "ours" },
+    joined: { edit: "theirs" },
   },
 } as unknown as Account;
 const project = (id: string, parentId: string | null = null) =>
@@ -40,9 +41,16 @@ describe("shared lists on the device", () => {
     ]);
     const unread = {
       ...account,
-      state: { shares: { mine: { role: "owner", owner: "u1", group: "claimed" } } },
+      state: {
+        shares: {
+          mine: { role: "owner", owner: "u1", group: "claimed" },
+          edit: { role: "editor", owner: "u2", group: "swapped" },
+        },
+        joined: { edit: "theirs" },
+      },
     };
     expect(groupOf(unread, "mine")).toBeUndefined();
+    expect(groupOf(unread, "edit")).toBe("theirs");
   });
 
   test("a role comes from the list's own account", () => {
