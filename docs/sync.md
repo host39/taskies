@@ -77,7 +77,7 @@ A run uses the same engine, adapters and links as the app:
 1. If the app is still in memory, its own page syncs.
 2. Otherwise `SyncPage.kt` loads the web build in a web view without a window. Tauri needs an activity, so `apps/web/src/background/host.ts` sends the page's store, key and HTTP commands over a message port to `packages/native/src/headless.rs`. The page can load only the app's own files.
 3. The page first takes what waits from the widgets, quick capture and alarm buttons, then syncs, then updates the widgets and the scheduled reminders.
-4. The run ends when the page is done, or after five minutes. Opening the app ends it at once, and the app takes over the store. Whatever was not stored yet goes out with the next run.
+4. The run ends when the page is done, or after five minutes. Opening the app ends it at once, and the app takes over the store. Whatever was not stored yet goes out with the next run. Runs never overlap: a second one waits for the first.
 
 An encrypted account syncs with the key the Android Keystore holds, and stays locked without one. DAVx⁵ lists wait for the open app. A device without any account runs nothing, so its widgets and quick captures wait for the app. Force-stopping the app in the system settings stops background runs until it is opened again. Without WebView 88 or newer, only the app itself syncs. `SyncWorkerTest.kt` runs all of this on an emulator.
 
