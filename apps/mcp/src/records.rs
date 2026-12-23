@@ -36,7 +36,7 @@ struct Sealer {
 
 /// Why a record is left out.
 enum Closed {
-    /// Its group is not open yet.
+    /// Its group is not open yet, or not known to be its list's.
     Waits(String),
     Refused(&'static str),
 }
@@ -91,14 +91,21 @@ impl Sealer {
             }
         };
         let fields = own.as_object_mut().map(std::mem::take).unwrap_or_default();
-        Ok(join(self.owned(
+        let parts = self.owned(
             parsed,
             data,
             Parts {
                 shared,
                 own: fields,
             },
-        )))
+        );
+        // Whoever has a group's key can write for any list.
+        match self.lists.group(&data.list) {
+            Some(group) if group == data.group => Ok(join(parts)),
+            Some(_) => Err(Closed::Refused("another group")),
+            // The list's project may still come.
+            None => Err(Closed::Waits(data.group.clone())),
+        }
     }
 
     /// Takes the group out of the owner's part of a project, where only the owner can put it.
@@ -243,12 +250,14 @@ impl Cache {
         if let Some(sealer) = &mut self.sealer {
             sealer.lists.hold(group);
         }
-        let waited: Vec<Value> = self
+        let mut waited: Vec<Value> = self
             .waiting
             .values()
             .filter(|(group, _)| *group == id)
             .map(|(_, item)| item.clone())
             .collect();
+        // A project says which group its list has.
+        waited.sort_by_key(|item| item["kind"] != Kind::Projects.as_str());
         for item in waited {
             self.store(&item);
         }
@@ -265,7 +274,11 @@ impl Cache {
     /// Returns `more`.
     pub fn pull(&mut self, response: &Value) -> BridgeResult<bool> {
         if let (Some(sealer), Some(shares)) = (&mut self.sealer, response["shares"].as_array()) {
-            sealer.lists.set_joined(shares);
+            let records = &self.records;
+            let project = |list: &str| (Kind::Projects.as_str().to_owned(), list.to_owned());
+            sealer
+                .lists
+                .set_joined(shares, |list| records.contains_key(&project(list)));
         }
         for item in response["pull"]
             .as_array()
@@ -655,6 +668,75 @@ mod tests {
             let kept = cache.records()[1].data.clone().expect("task");
             assert_eq!(kept["labels"], if own { json!(["l2"]) } else { json!([]) });
         }
+    }
+
+    #[test]
+    fn a_shared_list_only_takes_records_of_its_own_group() {
+        const MEMBER: &str = "018f0000-0000-7000-8000-000000000002";
+        let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
+        let member = Identity::generate(&mut random, MEMBER).expect("identity");
+        let mut create = || {
+            let seat = Seat {
+                account: MEMBER.into(),
+                key: member.public(),
+                manager: true,
+            };
+            let id = rsauth::vault::new_id(&mut random);
+            let (group, _) = member
+                .create_group(&mut random, &mut Trust::new(), &id, &[seat])
+                .expect("group");
+            group
+        };
+        let (right, other) = (create(), create());
+        let row = |group: &Group, kind: &str, id: &str, data: Value, seq: i64| {
+            let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
+            let sealed = Shared {
+                list: "p1".into(),
+                group: group.header().group.clone(),
+                shared: taskies_crypto::seal_part(
+                    group.keys(),
+                    &mut random,
+                    Part::Shared,
+                    kind,
+                    id,
+                    &data,
+                )
+                .expect("seal"),
+                own: None,
+            };
+            json!({ "kind": kind, "id": id, "seq": seq, "data": sealed })
+        };
+        let task = |id: &str| json!({ "id": id, "projectId": "p1", "title": id });
+        let shares = |group: &Group| json!([{ "id": "p1", "role": "editor", "owner": "o", "group": group.header().group }]);
+
+        let mut cache = cache();
+        cache
+            .pull(&json!({ "cursor": 2, "shares": shares(&right), "pull": [
+                row(&right, "projects", "p1", json!({ "id": "p1", "name": "Home" }), 1),
+                row(&right, "tasks", "t1", task("t1"), 2),
+            ] }))
+            .expect("pull");
+        cache.hold(right.clone());
+        cache.hold(other.clone());
+        assert_eq!(cache.records().len(), 2);
+
+        // The server names another group for the list, and has a record of it.
+        cache
+            .pull(&json!({ "cursor": 3, "shares": shares(&other), "pull": [
+                row(&other, "tasks", "t2", task("t2"), 3),
+            ] }))
+            .expect("pull");
+        assert_eq!((cache.records().len(), cache.take_skipped()), (2, 1));
+        let puts = [Put {
+            kind: "tasks".into(),
+            id: "t1".into(),
+            data: Some(task("t1")),
+            updated_at: 4,
+        }];
+        assert_eq!(
+            cache.written(&puts),
+            BTreeSet::from([right.header().group.clone()])
+        );
     }
 
     #[test]

@@ -22,7 +22,7 @@ pub struct Lists {
     /// Every list of the account's own. The server cannot give one to somebody else, which would
     /// encrypt it for their group.
     mine: BTreeSet<String>,
-    /// Lists of others, by what the server says.
+    /// Lists of others, by what the server said when each one came.
     joined: BTreeMap<String, String>,
 }
 
@@ -32,10 +32,15 @@ impl Lists {
         self.groups.get(group)?.key(kid).ok()
     }
 
+    /// The group that encrypts a list.
+    pub fn group(&self, list: &str) -> Option<&str> {
+        let theirs = || self.joined.get(list).filter(|_| !self.mine.contains(list));
+        self.own.get(list).or_else(theirs).map(String::as_str)
+    }
+
     /// The group that encrypts a list, and its current key.
     pub fn seals(&self, list: &str) -> Option<(&str, Option<&Keys>)> {
-        let theirs = || self.joined.get(list).filter(|_| !self.mine.contains(list));
-        let group = self.own.get(list).or_else(theirs)?;
+        let group = self.group(list)?;
         Some((group, self.groups.get(group).map(Group::keys)))
     }
 
@@ -58,9 +63,11 @@ impl Lists {
         };
     }
 
-    /// Takes the lists of others from a sync answer's `shares`.
-    pub fn set_joined(&mut self, shares: &[Value]) {
-        self.joined = shares
+    /// Takes the lists of others from a sync answer's `shares`. One that is `here` keeps its group:
+    /// with another one, the server could have what is written to it encrypted for other people.
+    pub fn set_joined(&mut self, shares: &[Value], here: impl Fn(&str) -> bool) {
+        self.joined.retain(|list, _| here(list));
+        let named: Vec<_> = shares
             .iter()
             .filter(|share| share["role"] != "owner")
             .filter_map(|share| {
@@ -68,6 +75,9 @@ impl Lists {
                 Some((list, share["group"].as_str()?.to_owned()))
             })
             .collect();
+        for (list, group) in named {
+            self.joined.entry(list).or_insert(group);
+        }
     }
 
     pub fn hold(&mut self, group: Group) {

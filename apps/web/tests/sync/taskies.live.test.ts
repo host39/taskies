@@ -6,6 +6,7 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import type { Account, Task } from "@taskies/wasm";
 import { exportBackup, openBackup, planImport } from "@taskies/wasm/backup";
+import { sealPart } from "@taskies/wasm/crypto";
 import { loadTestBackup, loadTestCrypto, loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import { KINDS } from "@web/store/types";
@@ -44,10 +45,14 @@ class Network {
   offline = false;
   /** Lets the matching request reach the server, then loses its answer, once. */
   lose: ((url: string, init?: RequestInit) => boolean) | undefined;
+  /** Answers in place of the server, or changes its answer, as a hostile one could. */
+  lie:
+    | ((url: string, init: RequestInit | undefined, honest: Fetch) => Promise<Response>)
+    | undefined;
 
   readonly fetch: Fetch = async (input, init) => {
     if (this.offline) throw new TypeError("Failed to fetch");
-    const response = await fetch(input, init);
+    const response = await (this.lie?.(String(input), init, fetch) ?? fetch(input, init));
     if (this.lose?.(String(input), init)) {
       this.lose = undefined;
       await response.arrayBuffer();
@@ -225,6 +230,41 @@ async function sharing(role: "editor" | "viewer") {
   return { owner, member, list, milk, people, joined };
 }
 
+/** Turns encryption on for an owner and a member, who are both in each of the `names` lists. */
+async function sealed(names: string[]) {
+  const [ownerToken, name] = [await user(), newName()];
+  const memberToken = await user(NO_SETUP, name);
+  const [owner, member] = [await Device.open(ownerToken), await Device.open(memberToken)];
+  for (const { sync, account } of [owner, member]) {
+    await sync.enableEncryption(account, await sync.prepareEncryption(account, PASSPHRASE));
+  }
+  const [people, own] = [new Sharing(SERVER, ownerToken), new Sharing(SERVER, memberToken)];
+  const lists: { list: string; group: string; task: string }[] = [];
+  for (const title of names) {
+    const { id: list } = await owner.workspace.addProject({ name: title, account: owner.account });
+    const { id: task } = await owner.workspace.addTask({ projectId: list, title: `${title} task` });
+    await owner.synced();
+    await owner.sync.encryptList(owner.account, list);
+    const joining = await people.invite(list, { account: name, role: "editor" });
+    const group = groupOf(owner.row, list) as string;
+    const keys = await owner.sync.groups(owner.account);
+    const person = await keys.person(joining.id);
+    if (person) await keys.accept(person, true);
+    await keys.admit(group, joining.id);
+    const [invitation] = await own.invitations();
+    const reader = await member.sync.groups(member.account);
+    const inviter = await reader.person(invitation.owner);
+    if (inviter) await reader.accept(inviter, true);
+    const other = { ...invitation, owner: joining.id };
+    await expect(reader.invited(other)).rejects.toThrow("cannot be read");
+    expect(await reader.invited(invitation)).toBe(title);
+    await own.accept(invitation.id);
+    lists.push({ list, group, task });
+  }
+  await member.synced();
+  return { owner, member, lists };
+}
+
 (SERVER ? describe : describe.skip)("Taskies devices against a real API", () => {
   beforeAll(async () => {
     await Promise.all([loadTestDomain(), loadTestCrypto(), loadTestBackup()]);
@@ -384,6 +424,87 @@ async function sharing(role: "editor" | "viewer") {
     const plain = await Device.open(ownerToken);
     await plain.synced();
     expect(plain.records()).toEqual(second.records());
+  }, 40_000);
+
+  test("a shared list only uses the key it came with, whatever the server says", async () => {
+    const { owner, member, lists } = await sealed(["Home", "Work"]);
+    const [home, work] = lists;
+
+    // The server points Home at the key of Work, which other people may have.
+    const pushed: string[] = [];
+    member.network.lie = async (url, init, honest) => {
+      const response = await honest(url, init);
+      if (!url.endsWith("/api/v1/sync")) return response;
+      pushed.push(String(init?.body));
+      const answer = await response.json();
+      for (const share of answer.shares ?? []) if (share.id === home.list) share.group = work.group;
+      return Response.json(answer);
+    };
+    await member.workspace.updateTask(home.task, { title: "Still for Home" });
+    await member.sync.runAll(true);
+    await member.workspace.updateTask(home.task, { title: "Still for Home, again" });
+    await member.sync.runAll(true);
+    expect(member.status.message).toContain("another key");
+    const groups = pushed.flatMap((body) =>
+      (JSON.parse(body).push ?? []).map((change: { data: { group: string } }) => change.data.group)
+    );
+    expect(groups).toEqual([home.group, home.group]);
+    member.network.lie = undefined;
+    await member.synced();
+
+    // Somebody with the key of Work writes a task for Home, and the server passes it on.
+    const keys = await member.sync.groups(member.account);
+    const forged = { ...member.task(home.task), title: "Forged" };
+    const data = {
+      list: home.list,
+      group: work.group,
+      shared: sealPart(await keys.keys(work.group), "shared", "tasks", home.task, forged),
+    };
+    await owner.synced();
+    for (const device of [owner, member]) {
+      device.network.lie = async (url, init, honest) => {
+        const response = await honest(url, init);
+        if (!url.endsWith("/api/v1/sync")) return response;
+        const answer = await response.json();
+        const row = {
+          kind: "tasks",
+          id: home.task,
+          data,
+          updatedAt: now(),
+          seq: answer.cursor + 1,
+        };
+        return Response.json({ ...answer, cursor: row.seq, pull: [...answer.pull, row] });
+      };
+      await device.sync.runAll(true);
+      expect(device.task(home.task)?.title).toBe("Still for Home, again");
+      expect(device.status.message).toContain("does not belong to its shared list");
+    }
+  }, 40_000);
+
+  test("a server without a sharing key does not make a device forget whom it accepted", async () => {
+    const { owner, member } = await sealed(["Home"]);
+    const saved: string[] = [];
+    let honest = false;
+    member.network.lie = async (url, init, real) => {
+      if (honest || !url.endsWith("/api/auth/sharing")) return real(url, init);
+      if (init?.method === "PUT") saved.push(String(init.body));
+      return Response.json({ error: "none", code: "NOT_FOUND" }, { status: 404 });
+    };
+    // Also not after the account got a new key, under which this device saw no sharing key.
+    const next = await member.sync.prepareKey(member.account, "another passphrase for all");
+    await member.sync.replaceKey(member.account, next);
+    await member.sync.runAll(true);
+    await member.sync.rememberKey(member.account, true);
+    await member.restart();
+    await member.sync.runAll(true);
+    expect(saved).toEqual([]);
+    await expect(member.sync.groups(member.account)).rejects.toThrow("sharing keys on the server");
+
+    honest = true;
+    await member.synced();
+    const keys = await member.sync.groups(member.account);
+    const person = await keys.person((await owner.sync.groups(owner.account)).user);
+    expect(person?.familiarity).toBe("verified");
   }, 40_000);
 
   test("a viewer's device changes nothing in a shared list", async () => {

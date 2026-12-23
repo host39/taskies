@@ -33,10 +33,9 @@ export function roleOf(accounts: Account[], project: Project | undefined): ListR
 
 /** The group that encrypts a list of the account, once it has one. */
 export function groupOf(account: Account, list: string): string | undefined {
-  const { groups, shares } = readState(account.state);
-  const share = shares?.[list];
+  const { groups, joined, shares } = readState(account.state);
   // The server does not get to say which group an own list is encrypted for.
-  return groups?.[list] ?? (isJoined(share?.role) ? share?.group : undefined);
+  return groups?.[list] ?? (isJoined(shares?.[list]?.role) ? joined?.[list] : undefined);
 }
 
 /** Whether someone else owns the project. */
