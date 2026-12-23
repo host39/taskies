@@ -247,6 +247,7 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
           cargo clippy -p taskies-api --all-targets --no-default-features --locked -- -D warnings
+          cargo clippy -p taskies-copilot --target wasm32-unknown-unknown --locked -- -D warnings
 
       - name: Check Rust import paths
         run: bash scripts/lint-rust-imports.sh
@@ -268,6 +269,10 @@ jobs:
           make contracts
           git diff --exit-code -- packages/contracts/ts/generated packages/wasm/ts/generated
           test -z "$(git ls-files --others --exclude-standard -- packages/contracts/ts/generated packages/wasm/ts/generated)"
+
+      # Fails when a module needs more than Copilot gives it, or is over Copilot's size limit.
+      - name: Build the Copilot plugin
+        run: bash scripts/copilot-plugin.sh "$RUNNER_TEMP/copilot-plugin"
 
       - name: Build API
         run: cargo build --release --locked -p taskies-api -p taskies-database

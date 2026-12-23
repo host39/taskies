@@ -2,7 +2,8 @@ name: Release
 
 # A published release gets the API server (with the `migrate` binary) for Linux, its Authelia-only
 # build (OpenID Connect the only sign-in method, docs/env.md "Authelia-Only Build"), and the web app
-# as static files attached. The desktop and Android packages come from `native.yml`.
+# as static files attached. The plugin for Copilot (docs/copilot.md) is attached too, and published
+# to the branch `copilot-plugin`. The desktop and Android packages come from `native.yml`.
 on:
   release:
     types: [published]
@@ -110,3 +111,51 @@ jobs:
             "taskies-server-authelia-$version-x86_64-linux-gnu.tar.gz" \
             "taskies-web-$version.zip" \
             "SHA256SUMS-server-web.txt"
+
+  copilot-plugin:
+    name: Copilot plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The branch always holds the newest build, so two releases must not race.
+    concurrency: copilot-plugin
+    permissions:
+      contents: write
+    env:
+      CARGO_TERM_COLOR: always
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+
+      # rustup ships with the runner, so no third-party action sets up Rust.
+      - name: Setup Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update --target wasm32-unknown-unknown
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Build the plugin
+        run: bash scripts/copilot-plugin.sh out
+
+      - name: Attach to the release
+        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber out/*
+
+      # One commit without history: Copilot reads the manifest and the modules of this branch.
+      - name: Publish the plugin source
+        run: |
+          cp LICENSE out/
+          cd out
+          git init -q -b copilot-plugin
+          git add .
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Taskies in Copilot $TAG"
+          gh auth setup-git
+          git push --force "https://github.com/$GITHUB_REPOSITORY.git" copilot-plugin

@@ -4,31 +4,27 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum BridgeError {
-    /// No profile is saved on this device.
-    #[error("Not signed in. Run `taskies-mcp login` in a terminal first.")]
+    /// No session is saved on this device.
+    #[error("Not signed in to Taskies.")]
     SignedOut,
     /// The server refused the session token.
-    #[error("The Taskies session expired or was revoked. Run `taskies-mcp login` again.")]
+    #[error("The Taskies session expired or was ended.")]
     Expired,
     /// The account has a vault, and this device holds no key for it.
-    #[error(
-        "This account is end-to-end encrypted and this device is locked. Run `taskies-mcp login` in a terminal to unlock it."
-    )]
+    #[error("This account is end-to-end encrypted, and it is locked on this device.")]
     Locked,
     /// The server's vault does not belong to the key this device holds, or the server says
     /// there is no vault any more. A person must confirm by signing in again.
-    #[error(
-        "The account's encryption key changed or encryption was turned off on the server. Run `taskies-mcp login` again to confirm."
-    )]
+    #[error("The account's encryption key changed, or encryption was turned off on the server.")]
     KeyChanged,
     /// The vault failed its seal or went back to an older epoch.
     #[error(
         "The server sent encryption keys that do not verify, so nothing was read or written. Check the account in the Taskies app."
     )]
     Tampered,
-    /// The account needs a second sign-in step (two-factor authentication), which no sign-in
-    /// here offers yet.
-    #[error("This account needs a second sign-in step, which taskies-mcp does not offer yet.")]
+    /// The account needs a second sign-in step (two-factor authentication), which this
+    /// client does not offer.
+    #[error("This account needs a second sign-in step, which is not offered here.")]
     SecondStep,
     /// A wrong passphrase or recovery key.
     #[error("That did not unlock the vault. Check the passphrase or recovery key and try again.")]

@@ -9,6 +9,7 @@ Taskies talks only to the servers a person connects. The web app, the desktop an
 | Web app | The host that serves it (its own files and WebAssembly), and the servers the person adds in the app |
 | Desktop and Android apps | Nothing until the person adds a server; the app's files are inside the app |
 | MCP server (`taskies-mcp`) | Only the Taskies server it signs in to (stdio: the profile's server and the system's secret store on the device; HTTP: the API at `--server`, and the OpenID Connect provider that API names while someone signs in with it). Its sign-in page loads nothing from another host |
+| [Plugin for Copilot](./copilot.md) | Only the Taskies server whose address the person enters in Copilot. Copilot refuses every other host |
 | API | Postgres, and what its operator configures: S3 storage, the SMTP server for sign-in, recovery, and signup mail, the OpenID Connect provider |
 
 Servers a person adds in the app:

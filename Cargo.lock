@@ -653,6 +653,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "copilot-plugin"
+version = "0.1.0"
+source = "git+https://github.com/host39/copilot?rev=476c9d5211aa70d998841d917f148b340cb53f2f#476c9d5211aa70d998841d917f148b340cb53f2f"
+dependencies = [
+ "base64 0.23.1",
+ "serde_json",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2917,7 +2926,7 @@ dependencies = [
 [[package]]
 name = "rsauth"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=d78d451cf807796c44a1da7caabfcf9ea456835b#d78d451cf807796c44a1da7caabfcf9ea456835b"
+source = "git+https://github.com/atb00ker/rsauth?rev=5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae#5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae"
 dependencies = [
  "rsauth-axum",
  "rsauth-contracts",
@@ -2938,7 +2947,7 @@ dependencies = [
 [[package]]
 name = "rsauth-axum"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=d78d451cf807796c44a1da7caabfcf9ea456835b#d78d451cf807796c44a1da7caabfcf9ea456835b"
+source = "git+https://github.com/atb00ker/rsauth?rev=5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae#5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae"
 dependencies = [
  "axum",
  "rsauth-contracts",
@@ -2956,7 +2965,7 @@ dependencies = [
 [[package]]
 name = "rsauth-contracts"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=d78d451cf807796c44a1da7caabfcf9ea456835b#d78d451cf807796c44a1da7caabfcf9ea456835b"
+source = "git+https://github.com/atb00ker/rsauth?rev=5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae#5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae"
 dependencies = [
  "jiff 0.2.46",
  "rsauth-core",
@@ -2969,7 +2978,7 @@ dependencies = [
 [[package]]
 name = "rsauth-core"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=d78d451cf807796c44a1da7caabfcf9ea456835b#d78d451cf807796c44a1da7caabfcf9ea456835b"
+source = "git+https://github.com/atb00ker/rsauth?rev=5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae#5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae"
 dependencies = [
  "async-trait",
  "jiff 0.2.46",
@@ -2984,7 +2993,7 @@ dependencies = [
 [[package]]
 name = "rsauth-crypto"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=d78d451cf807796c44a1da7caabfcf9ea456835b#d78d451cf807796c44a1da7caabfcf9ea456835b"
+source = "git+https://github.com/atb00ker/rsauth?rev=5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae#5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -2998,7 +3007,7 @@ dependencies = [
 [[package]]
 name = "rsauth-https"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=d78d451cf807796c44a1da7caabfcf9ea456835b#d78d451cf807796c44a1da7caabfcf9ea456835b"
+source = "git+https://github.com/atb00ker/rsauth?rev=5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae#5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae"
 dependencies = [
  "async-trait",
  "http-body-util",
@@ -3015,7 +3024,7 @@ dependencies = [
 [[package]]
 name = "rsauth-oidc"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=d78d451cf807796c44a1da7caabfcf9ea456835b#d78d451cf807796c44a1da7caabfcf9ea456835b"
+source = "git+https://github.com/atb00ker/rsauth?rev=5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae#5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3031,7 +3040,7 @@ dependencies = [
 [[package]]
 name = "rsauth-opaque"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=d78d451cf807796c44a1da7caabfcf9ea456835b#d78d451cf807796c44a1da7caabfcf9ea456835b"
+source = "git+https://github.com/atb00ker/rsauth?rev=5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae#5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae"
 dependencies = [
  "argon2",
  "opaque-ke",
@@ -3045,7 +3054,7 @@ dependencies = [
 [[package]]
 name = "rsauth-postgres"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=d78d451cf807796c44a1da7caabfcf9ea456835b#d78d451cf807796c44a1da7caabfcf9ea456835b"
+source = "git+https://github.com/atb00ker/rsauth?rev=5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae#5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae"
 dependencies = [
  "async-trait",
  "jiff 0.2.46",
@@ -3060,7 +3069,7 @@ dependencies = [
 [[package]]
 name = "rsauth-smtp"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=d78d451cf807796c44a1da7caabfcf9ea456835b#d78d451cf807796c44a1da7caabfcf9ea456835b"
+source = "git+https://github.com/atb00ker/rsauth?rev=5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae#5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae"
 dependencies = [
  "async-trait",
  "lettre",
@@ -3072,7 +3081,7 @@ dependencies = [
 [[package]]
 name = "rsauth-vault"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=d78d451cf807796c44a1da7caabfcf9ea456835b#d78d451cf807796c44a1da7caabfcf9ea456835b"
+source = "git+https://github.com/atb00ker/rsauth?rev=5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae#5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3093,7 +3102,7 @@ dependencies = [
 [[package]]
 name = "rsauth-webauthn"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=d78d451cf807796c44a1da7caabfcf9ea456835b#d78d451cf807796c44a1da7caabfcf9ea456835b"
+source = "git+https://github.com/atb00ker/rsauth?rev=5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae#5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae"
 dependencies = [
  "ring",
  "rsauth-core",
@@ -3914,7 +3923,9 @@ dependencies = [
  "serde",
  "serde_json",
  "taskies-backup",
+ "taskies-client",
  "taskies-contracts",
+ "taskies-copilot",
  "taskies-core",
  "taskies-database",
  "taskies-domain",
@@ -3922,6 +3933,7 @@ dependencies = [
  "taskies-mcp",
  "taskies-middleware",
  "taskies-storage",
+ "taskies-tools",
  "tokio",
  "tower",
  "tracing",
@@ -3987,6 +3999,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "taskies-client"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "getrandom 0.4.3",
+ "http",
+ "rsauth",
+ "serde",
+ "serde_json",
+ "taskies-crypto",
+ "taskies-domain",
+ "taskies-tools",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "taskies-contracts"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -3994,6 +4024,20 @@ dependencies = [
  "serde_json",
  "ts-rs",
  "utoipa",
+]
+
+[[package]]
+name = "taskies-copilot"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "copilot-plugin",
+ "getrandom 0.2.17",
+ "http",
+ "serde",
+ "serde_json",
+ "taskies-client",
+ "taskies-tools",
+ "zeroize",
 ]
 
 [[package]]
@@ -4135,16 +4179,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "taskies-crypto",
- "taskies-domain",
+ "taskies-client",
  "taskies-tools",
- "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tracing",
  "tracing-subscriber",
  "url",
- "uuid",
  "webpki-roots",
  "zeroize",
 ]

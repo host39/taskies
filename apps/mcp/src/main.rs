@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use taskies_mcp::commands::{self, Login, say};
+use taskies_mcp::commands::{self, Login, advice, say};
 use taskies_mcp::{Bridge, BridgeError, BridgeResult, Store, http};
 
 const USAGE: &str = "\
@@ -51,7 +51,7 @@ async fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            say(&error.to_string());
+            say(&advice(&error));
             ExitCode::FAILURE
         }
     }

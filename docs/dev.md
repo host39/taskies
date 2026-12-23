@@ -70,6 +70,7 @@ After `make update` or `make update-latest`, run `make check` to catch breaking 
 | --- | --- |
 | `apps/api` | axum HTTP adapter: composition root (`helpers/bootstrap.rs`), OpenAPI routes, `server` binary |
 | `apps/mcp` | `taskies-mcp`: the MCP server, an app of its own and a sync client of the API (`docs/mcp.md`); stdio on the device (unlocks the rsauth vault, runs `taskies-tools` on decrypted records) and HTTP hosted beside the API |
+| `apps/copilot` | The plugin for Copilot (`docs/copilot.md`): the MCP tools as WebAssembly on the user's device, built by `scripts/copilot-plugin.sh` |
 | `apps/dap` | Tauri 2 shell for Linux, Windows, macOS (`apps/dap/README.md`): the web build in a web view, tray, autostart, notifications, quick capture window |
 | `apps/apk` | Tauri 2 shell for Android (`apps/apk/README.md`): widgets, alarms, the Android project in `gen/android` |
 | `apps/ios` | Tauri 2 shell for iOS (`apps/ios/README.md`): builds only on macOS; its CI job is off for now |
@@ -85,7 +86,8 @@ After `make update` or `make update-latest`, run `make check` to catch breaking 
 | `packages/wasm/backup` | Bindings to the backup format, a separate module loaded on demand: `@taskies/wasm/backup` (`ts/backup.ts`) |
 | `packages/crypto` | End-to-end encryption (`docs/e2ee.md`): the labels of Taskies on rsauth's record and file formats; randomness passed in, no IO, builds for wasm32 |
 | `packages/wasm/crypto` | Bindings to end-to-end encryption, a separate module loaded on demand: `@taskies/wasm/crypto` (`ts/crypto.ts`) |
-| `packages/tools` | MCP tools and their JSON-RPC messages (`docs/mcp.md`): records in, writes out, no IO, builds for wasm32; `taskies-mcp`, the desktop MCP server and the AI helper run it on local records (`packages/wasm/tools`) |
+| `packages/client` | What `apps/mcp` and `apps/copilot` share as clients of the API: sign-in, the key vault, sealed records, shared lists, sync; no IO, builds for wasm32 |
+| `packages/tools` | MCP tools and their JSON-RPC messages (`docs/mcp.md`): records in, writes out, no IO, builds for wasm32; `taskies-mcp`, the plugin for Copilot, the desktop MCP server and the AI helper run it on local records (`packages/wasm/tools`) |
 | `packages/core` | Server services, repository traits (ports), `DomainError` |
 | `packages/database` | Postgres pool, env parsing, sqlx migrations, seed, repository implementations, `migrate` and `seed` binaries |
 | `packages/contracts` | Shared DTOs: Rust structs (source of truth, OpenAPI schemas) + generated TS types + Zod schemas |

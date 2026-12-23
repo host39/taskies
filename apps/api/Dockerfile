@@ -9,6 +9,7 @@ WORKDIR /app
 COPY .cargo/config.toml .cargo/config.toml
 COPY Cargo.toml Cargo.lock ./
 COPY apps/api/ apps/api/
+COPY apps/copilot/ apps/copilot/
 COPY apps/mcp/ apps/mcp/
 COPY packages/ packages/
 # `taskies-mcp` ships in the same image and runs as its own container (docs/deployment-container.md).

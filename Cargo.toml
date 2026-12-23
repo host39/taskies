@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "apps/api",
+  "apps/copilot",
   "apps/mcp",
   "packages/*",
   "packages/wasm/backup",
@@ -24,7 +25,9 @@ license = "PolyForm-Noncommercial-1.0.0"
 # Internal crates
 taskies-backup = { path = "packages/backup" }
 taskies-caldav = { path = "packages/caldav" }
+taskies-client = { path = "packages/client" }
 taskies-contracts = { path = "packages/contracts" }
+taskies-copilot = { path = "apps/copilot" }
 taskies-core = { path = "packages/core" }
 taskies-crypto = { path = "packages/crypto" }
 taskies-database = { path = "packages/database" }
@@ -38,7 +41,10 @@ taskies-tools = { path = "packages/tools" }
 
 # Authentication (https://github.com/atb00ker/rsauth): pinned to a commit until the first release
 # tag. Each member enables only the features it uses.
-rsauth = { git = "https://github.com/atb00ker/rsauth", rev = "d78d451cf807796c44a1da7caabfcf9ea456835b", default-features = false }
+rsauth = { git = "https://github.com/atb00ker/rsauth", rev = "5087a3b619f11c5e0c0b9309e17b63a5d6ea33ae", default-features = false }
+
+# Copilot's plugin kit (`apps/copilot`), pinned to a commit.
+copilot-plugin = { git = "https://github.com/host39/copilot", rev = "476c9d5211aa70d998841d917f148b340cb53f2f" }
 
 # External crates
 age = { version = "0.13.0", default-features = false }
@@ -64,6 +70,7 @@ getrandom = "0.4.3"
 # The random source of rsauth's OPAQUE client (rand_core 0.6 of opaque-ke 4) in WebAssembly, which
 # needs its `js` feature there; see rsauth ADR-011 for the move to opaque-ke 5.
 getrandom-legacy = { package = "getrandom", version = "0.2.17", default-features = false }
+http = "1.4.0"
 http-body-util = "0.1.3"
 # The S3 client of `taskies-storage` and the server client of `apps/mcp`: hyper (which axum
 # already brings) with rustls on aws-lc-rs.
@@ -154,3 +161,18 @@ opt-level = 3
 # Release builds drop their symbols, which makes the binaries markedly smaller.
 [profile.release]
 strip = true
+
+# The Copilot plugin (`apps/copilot`), which every device downloads.
+[profile.plugin]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+# Unlocking with a passphrase must stay fast.
+[profile.plugin.package.argon2]
+opt-level = 3
+
+[profile.plugin.package.blake2]
+opt-level = 3

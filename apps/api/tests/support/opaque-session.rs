@@ -14,6 +14,7 @@ use axum::http::Method;
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::Registration;
 use serde_json::json;
+use taskies_client::Api;
 use taskies_mcp::client::Server;
 
 type Failure = Box<dyn std::error::Error>;
@@ -86,7 +87,7 @@ fn main() -> Result<(), Failure> {
     let token = runtime.block_on(async {
         let server = Server::new(&base)?;
         register(&server, &username, &password, &setup).await?;
-        let token = taskies_mcp::signin::password(&server, &username, &password, "bruno")
+        let token = taskies_client::signin::password(&server, &username, &password, "bruno")
             .await?
             .session
             .token;

@@ -1,19 +1,14 @@
-//! Password sign-in over OPAQUE (rsauth ADR-011), for `taskies-mcp login` and the sign-in page
-//! of the HTTP transport. The password never leaves this process: the server gets a blinded
-//! request and then a proof. The client's key stretching (Argon2id) runs on the blocking pool,
-//! so a sign-in never stalls the server's other requests.
+//! Password sign-in over OPAQUE (rsauth ADR-011). The password never leaves this process: the
+//! server gets a blinded request and then a proof.
 
-use hyper::Method;
+use http::Method;
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::{ClientError, Login, Registration};
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use crate::client::{Answer, Server};
+use crate::api::{Answer, Api};
 use crate::error::{BridgeError, BridgeResult};
-
-/// The user agent of `taskies-mcp login`, as the account's session list shows it.
-pub const AGENT: &str = concat!("taskies-mcp/", env!("CARGO_PKG_VERSION"));
 
 /// The session a sign-in opened.
 pub struct Session {
@@ -57,13 +52,13 @@ pub struct SignedIn {
 /// Signs in with `username` and `password`, sending `agent` as the user agent the account's
 /// session list shows.
 pub async fn password(
-    server: &Server,
+    server: &impl Api,
     username: &str,
     password: &str,
     agent: &str,
 ) -> BridgeResult<SignedIn> {
     let secret = Zeroizing::new(password.to_owned());
-    let (login, request) = stretch(move || Login::start(&secret)).await?;
+    let (login, request) = stretch(server, move || Login::start(&secret)).await?;
     let body = json!({ "username": username, "credentialRequest": encode(&request) });
     let started = server
         .send_as(
@@ -87,7 +82,7 @@ pub async fn password(
         ));
     };
     let secret = Zeroizing::new(password.to_owned());
-    let finished = stretch(move || login.finish(&secret, &response)).await?;
+    let finished = stretch(server, move || login.finish(&secret, &response)).await?;
     let body = json!({ "login": state, "credentialFinalization": encode(&finished.finalization) });
     let answer = server
         .send_as(
@@ -117,9 +112,9 @@ pub async fn password(
 /// [`password`], then, when the finish carried a rekey grant, registers the same password again
 /// under the server's current setup right away ([`rekey`]). The sign-in stands either way: a
 /// failed move is logged and tried again at the next sign-in. The new export key is not kept, so
-/// a vault password slot reads stale afterwards; the stdio bridge does not use one.
+/// a vault password slot reads stale afterwards: only for a client that does not use one.
 pub async fn moving(
-    server: &Server,
+    server: &impl Api,
     username: &str,
     password: &str,
     agent: &str,
@@ -128,7 +123,7 @@ pub async fn moving(
     if let Some(grant) = &signed.rekey
         && let Err(error) = rekey(server, &signed.session.token, grant, password).await
     {
-        tracing::warn!(error = %error, "mcp.opaque.rekey-failed");
+        tracing::warn!(error = %error, "client.opaque.rekey-failed");
     }
     Ok(signed)
 }
@@ -136,9 +131,14 @@ pub async fn moving(
 /// Moves the account's password record to the server's current OPAQUE setup after a sign-in
 /// under the previous one (rsauth ADR-017): registers the same password again with the sign-in's
 /// session and its rekey `grant`, in two round trips. The new export key is dropped (and zeroed).
-pub async fn rekey(server: &Server, token: &str, grant: &str, password: &str) -> BridgeResult<()> {
+pub async fn rekey(
+    server: &impl Api,
+    token: &str,
+    grant: &str,
+    password: &str,
+) -> BridgeResult<()> {
     let secret = Zeroizing::new(password.to_owned());
-    let (registration, request) = stretch(move || Registration::start(&secret)).await?;
+    let (registration, request) = stretch(server, move || Registration::start(&secret)).await?;
     let body = json!({ "rekey": grant, "registrationRequest": encode(&request) });
     let started = server
         .send(
@@ -161,7 +161,7 @@ pub async fn rekey(server: &Server, token: &str, grant: &str, password: &str) ->
         ));
     };
     let secret = Zeroizing::new(password.to_owned());
-    let upload = stretch(move || registration.finish(&secret, &response))
+    let upload = stretch(server, move || registration.finish(&secret, &response))
         .await?
         .upload;
     let body = json!({ "registration": state, "registrationRecord": encode(&upload) });
@@ -180,20 +180,18 @@ pub async fn rekey(server: &Server, token: &str, grant: &str, password: &str) ->
 }
 
 /// Ends the session on the server; a failure changes nothing here.
-pub async fn sign_out(server: &Server, token: &str) {
+pub async fn sign_out(server: &impl Api, token: &str) {
     let _ = server
         .send(Method::POST, "api/auth/logout", Some(token), None)
         .await;
 }
 
-/// Runs an OPAQUE client step on the blocking pool.
+/// Runs a step of the OPAQUE client, which stretches the password with Argon2id.
 async fn stretch<T: Send + 'static>(
+    server: &impl Api,
     step: impl FnOnce() -> Result<T, ClientError> + Send + 'static,
 ) -> BridgeResult<T> {
-    tokio::task::spawn_blocking(step)
-        .await
-        .map_err(|_| BridgeError::Internal("the OPAQUE client stopped".into()))?
-        .map_err(client)
+    server.compute(step).await?.map_err(client)
 }
 
 fn wrong() -> BridgeError {

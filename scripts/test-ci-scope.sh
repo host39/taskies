@@ -69,10 +69,12 @@ for crate in domain wasm/caldav backup caldav crypto etesync storage tools; do
   commit
   expect push "$(git rev-parse HEAD^)" 'true true false false'
 done
-mkdir -p apps/mcp
-touch apps/mcp/main.rs
-commit
-expect push "$(git rev-parse HEAD^)" 'true false false false'
+for crate in apps/mcp apps/copilot packages/client; do
+  mkdir -p "$crate"
+  touch "$crate/lib.rs"
+  commit
+  expect push "$(git rev-parse HEAD^)" 'true false false false'
+done
 touch packages/domain/Cargo.toml
 commit
 expect push "$(git rev-parse HEAD^)" 'true true false true'

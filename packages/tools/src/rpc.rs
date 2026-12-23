@@ -171,7 +171,7 @@ pub fn handle(message: Value, access: Access) -> Step {
     match method {
         "initialize" => Step::Answer(success(id, initialize(&params))),
         "ping" => Step::Answer(success(id, json!({}))),
-        "tools/list" => Step::Answer(success(id, list(access))),
+        "tools/list" => Step::Answer(success(id, json!({ "tools": list(access) }))),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Step::Answer(failure(id, INVALID_PARAMS, "tools/call needs a tool name."));
@@ -292,8 +292,9 @@ fn resources() -> Value {
     json!({ "resources": resources })
 }
 
-fn list(access: Access) -> Value {
-    let tools: Vec<Value> = tools()
+/// The tools of a connection with `access`, as `tools/list` names them.
+pub fn list(access: Access) -> Vec<Value> {
+    tools()
         .into_iter()
         .filter(|tool| access == Access::Full || tool.read_only)
         .map(|tool| {
@@ -308,6 +309,5 @@ fn list(access: Access) -> Value {
                 },
             })
         })
-        .collect();
-    json!({ "tools": tools })
+        .collect()
 }

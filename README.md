@@ -29,7 +29,7 @@
 - **Your data stays yours**: backup and restore as a ZIP of readable JSON with optional encryption, and optional end-to-end encryption on the server.
 - **Sign in your way**: password, OpenID Connect (for example Authelia), or an email code or link.
 - **Optional AI**: an in-app helper with your own Anthropic, OpenAI or self-hosted model, which asks before deleting or changing many tasks.
-- **AI assistants**: a built-in MCP server lets assistants read and add tasks for you, through the `taskies-mcp` server.
+- **AI assistants**: a built-in MCP server lets assistants read and add tasks for you, through the `taskies-mcp` server. In [Copilot](https://github.com/host39/copilot) they run as a plugin on your own device.
 - **Private by design**: the apps talk only to the servers you connect. No web fonts, CDNs, analytics or crash reporting ([privacy](docs/privacy.md)).
 
 ## Get Started
@@ -61,6 +61,7 @@ The first account signs up with the setup token from `AUTH_SETUP_TOKEN` and beco
   <tr><td>Recurring tasks, defaults and quick add, filters</td><td><a href="docs/recurrence.md">docs/recurrence.md</a>, <a href="docs/defaults.md">docs/defaults.md</a>, <a href="docs/filters.md">docs/filters.md</a></td></tr>
   <tr><td>Reminders and Android widgets</td><td><a href="docs/reminders.md">docs/reminders.md</a>, <a href="docs/widgets.md">docs/widgets.md</a></td></tr>
   <tr><td>MCP server and the AI helper</td><td><a href="docs/mcp.md">docs/mcp.md</a>, <a href="docs/assistant.md">docs/assistant.md</a></td></tr>
+  <tr><td>Taskies in Copilot</td><td><a href="docs/copilot.md">docs/copilot.md</a></td></tr>
   <tr><td>HTTP API</td><td><a href="docs/openapi.md">docs/openapi.md</a></td></tr>
   <tr><td>Who the apps talk to</td><td><a href="docs/privacy.md">docs/privacy.md</a></td></tr>
   <tr><td>Brand, logo and app design</td><td><a href="docs/brand/README.md">docs/brand/README.md</a>, <a href="docs/design.md">docs/design.md</a></td></tr>

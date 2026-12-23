@@ -29,23 +29,19 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hyper::Method;
-use rsauth::vault::RecoveryKey;
 use serde_json::{Value, json};
+use taskies_client::records::Cache;
+use taskies_client::signin::{self, Session};
+use taskies_client::{BridgeError, BridgeResult, sync, vault};
 use taskies_tools::rpc::{self, Call, MAX_BATCH, Outcome, Step, VERSIONS};
 use tokio::sync::Semaphore;
 use url::{Host, Url};
 use zeroize::Zeroizing;
 
 use crate::client::Server;
-use crate::error::{BridgeError, BridgeResult};
 use crate::oauth::{Approval, Authority, Client, Grant, Refusal};
 use crate::oidc::{self, Flow, Flows, Offer, Stage};
 use crate::pages;
-use crate::records::Cache;
-use crate::signin::{self, Session};
-use crate::sync;
-use crate::vault::{self, Unlock};
 
 /// The largest request body.
 const BODY_LIMIT: usize = 1024 * 1024;
@@ -795,10 +791,8 @@ fn readable(error: &BridgeError) -> String {
     }
 }
 
-/// Opens the account's vault after a sign-in: with the password slot through the sign-in's
-/// export key, else with the passphrase or recovery key typed on the page. Returns the vault's
-/// key id and a cache under its key, or a plain cache for an account without a vault;
-/// [`BridgeError::Locked`] when the vault needs a passphrase or recovery key and none was typed.
+/// Opens the account's records after a sign-in ([`vault::unlock`]). Returns the vault's key id and
+/// a cache under its key, or a plain cache for an account without a vault.
 async fn unlock(
     server: &Server,
     token: &str,
@@ -808,39 +802,7 @@ async fn unlock(
     let Some(header) = sync::vault(server, token).await? else {
         return Ok((None, Cache::plain()));
     };
-    let mut opened = None;
-    if let Some(export_key) = export_key
-        && header.password().is_some()
-    {
-        match vault::open(&header, &Unlock::Password(export_key), 0) {
-            Ok(keys) => opened = Some(keys),
-            Err(BridgeError::WrongSecret | BridgeError::Internal(_)) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    let (keys, slot) = match opened {
-        Some(opened) => opened,
-        None if secret.trim().is_empty() => {
-            return Err(BridgeError::Locked);
-        }
-        None => {
-            let typed = Zeroizing::new(secret.trim().to_owned());
-            // The passphrase stretch (Argon2id, 64 MiB) runs on the blocking pool.
-            tokio::task::spawn_blocking(move || {
-                let unlock = if RecoveryKey::parse(&typed).is_ok() {
-                    Unlock::Recovery(&typed)
-                } else {
-                    Unlock::Passphrase(&typed)
-                };
-                vault::open(&header, &unlock, 0)
-            })
-            .await
-            .map_err(|_| BridgeError::Internal("the unlock stopped".into()))??
-        }
-    };
-    // Lets the settings page show which slots are in use; failure changes nothing.
-    let used = format!("api/auth/vault/slots/{slot}/used");
-    let _ = server.send(Method::POST, &used, Some(token), None).await;
+    let keys = vault::unlock(server, token, header, export_key, secret, 0).await?;
     let kid = keys.kid().to_string();
     Ok((Some(kid), sync::sealed(server, token, keys).await?))
 }

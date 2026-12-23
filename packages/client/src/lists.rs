@@ -4,12 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use hyper::Method;
+use http::Method;
 use rsauth::vault::{Group, GroupState, Identity, Keys, Sharing, Trust};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::client::Server;
+use crate::api::Api;
 use crate::error::{BridgeError, BridgeResult};
 use crate::records::Cache;
 
@@ -88,7 +88,7 @@ impl Lists {
 /// Opens `groups` again with what the server has now, and then the records that waited for them.
 /// A group that does not open leaves its records out.
 pub async fn open(
-    server: &Server,
+    server: &impl Api,
     token: &str,
     cache: &mut Cache,
     groups: BTreeSet<String>,
@@ -108,7 +108,7 @@ pub async fn open(
         // What this learns about the group stays here: an app stores it.
         match identity.open_group(&mut trust.clone(), &id, &state) {
             Ok(group) => cache.hold(group),
-            Err(error) => tracing::warn!(%error, "mcp.lists.group.refused"),
+            Err(error) => tracing::warn!(%error, "client.lists.group.refused"),
         }
     }
     Ok(())
@@ -116,7 +116,7 @@ pub async fn open(
 
 /// The account's sharing key and what its apps accepted, `None` when it does not open here.
 async fn identity(
-    server: &Server,
+    server: &impl Api,
     token: &str,
     keys: &[Keys],
 ) -> BridgeResult<Option<(Identity, Trust)>> {
@@ -131,14 +131,14 @@ async fn identity(
         .iter()
         .find_map(|keys| sharing.open(keys, account, 0).ok());
     if opened.is_none() {
-        tracing::warn!("mcp.lists.identity.refused");
+        tracing::warn!("client.lists.identity.refused");
     }
     Ok(opened)
 }
 
 /// The `data` of an answer; `None` when the server refuses or answers something else.
-async fn get<T: DeserializeOwned>(
-    server: &Server,
+async fn get<T: DeserializeOwned + Send>(
+    server: &impl Api,
     token: &str,
     path: &str,
 ) -> BridgeResult<Option<T>> {

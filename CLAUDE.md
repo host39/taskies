@@ -17,7 +17,7 @@ Taskies: a self-hosted todo list application for the web, desktop and mobile. Ru
 | Database and runtime | [SQLx migrations](.claude/rules/migrations.md), [container deployment](docs/deployment-container.md) and [environment variables](docs/env.md) |
 | Logs and errors | [Structured logging](.claude/rules/structured-logging.md) and [error messages](.claude/skills/dotted-error-messages/SKILL.md) |
 | Web and assets | [Page titles](.claude/rules/document-titles.md), [shared styles](.claude/rules/shared-css-styles.md), [illustrations](.claude/skills/undraw-illustrations/SKILL.md) and [brand assets](.claude/skills/brand-kit/SKILL.md) |
-| Apps and sync | [Platform stack](docs/adr/005-cross-platform-stack.md), [sync](docs/sync.md), [privacy](docs/privacy.md), [MCP](docs/mcp.md), [AI helper](docs/assistant.md), [reminders](docs/reminders.md), [widgets](docs/widgets.md) and [quick capture](docs/capture.md) |
+| Apps and sync | [Platform stack](docs/adr/005-cross-platform-stack.md), [sync](docs/sync.md), [privacy](docs/privacy.md), [MCP](docs/mcp.md), [plugin for Copilot](docs/copilot.md), [AI helper](docs/assistant.md), [reminders](docs/reminders.md), [widgets](docs/widgets.md) and [quick capture](docs/capture.md) |
 | Maintenance | [Version files and migration hook](.claude/skills/version-bump/SKILL.md) and [dependency updates](docs/dependency-updates.md) |
 
 The [package map](docs/dev.md#package-map) describes the checkout. Read applicable [path rules](.claude/rules/) for the files you touch. The API uses port 3000 and the web dev server uses 4000 by default.
@@ -31,6 +31,7 @@ Select checks using [DotMCP's verification guidance](https://github.com/atb00ker
 | Markdown, rules or skills | `pnpm check:markdown` and `pnpm exec markdownlint ".claude/**/*.md"` for hidden instructions. Verify changed links and examples. |
 | Rust | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `bash scripts/lint-rust-imports.sh`, `cargo test --workspace`, `pnpm boundaries`, `pnpm egress` |
 | Web | `make wasm`, `pnpm check:all`, `pnpm egress`, `pnpm type-check`, `pnpm test`, `pnpm --filter @taskies/web build` |
+| Plugin for Copilot | `cargo clippy -p taskies-copilot --target wasm32-unknown-unknown -- -D warnings`, `bash scripts/copilot-plugin.sh /tmp/copilot-plugin` |
 | Contracts and domain types | `make contracts` regenerates `packages/contracts/ts/generated/` and `packages/wasm/ts/generated/`. Review new files, update the Zod validators and check API and web consumers. |
 | Database or API behavior | `bash scripts/with-env.sh apps/api/.env.local cargo test --workspace -- --ignored --skip write_fixture` runs PostgreSQL tests. `bash scripts/test-bruno.sh` runs API tests and can start the server. Verify that both use isolated fixtures first. |
 | Sync | `make test-sync` (Postgres and `psql`), `make test-caldav` (`apps/web/tests/support/caldav-servers.sh` starts servers) and `make test-etesync` (an Etebase server with open signup). |
@@ -44,7 +45,7 @@ After a Biome upgrade, run `pnpm biome migrate --write` if fields are deprecated
 ## Taskies Rules
 
 - Task rules (validation, recurrence, filters, defaults) live in `taskies-domain` and nowhere else: the web app calls them through `@taskies/wasm`, never reimplements them in TypeScript. `taskies-domain` does no IO and takes the clock and ids as arguments (`pnpm boundaries`).
-- The client pulls all of an account's data and keeps it locally; lists, search, filters, sorting, and paging run on the device. The API syncs records and never pages, searches, or filters for the apps ([#64](https://github.com/host39/taskies/issues/64)). MCP is its own app (`apps/mcp`) that talks to the API as a sync client, never to the database or `taskies-core`.
+- The client pulls all of an account's data and keeps it locally; lists, search, filters, sorting, and paging run on the device. The API syncs records and never pages, searches, or filters for the apps ([#64](https://github.com/host39/taskies/issues/64)). The MCP tools run in clients of their own (`apps/mcp`, and `apps/copilot` as a plugin), which talk to the API as sync clients through `taskies-client`, never to the database or `taskies-core`.
 - Server services live in `taskies-core`; sqlx adapters in `taskies-database`. No domain logic in repositories or handlers.
 - `taskies-core` must not depend on `axum`, `sqlx`, `utoipa`, contracts, database, middleware, logger, or apps (`pnpm boundaries`).
 - Services fail with `DomainError` variants carrying human-readable messages; HTTP mapping lives in `taskies-middleware` (`HttpError`). Infrastructure failures use `DomainError::internal("<dotted.key>", error)`.

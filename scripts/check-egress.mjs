@@ -12,6 +12,7 @@ const SOURCES = [
   "apps/web/rsbuild.config.ts",
   "apps/api/src",
   "apps/mcp/src",
+  "apps/copilot/src",
   "apps/dap/src",
   "apps/dap/tauri.conf.json",
   "apps/apk/src",

@@ -20,10 +20,11 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use rustls::{ClientConfig, RootCertStore};
 use serde_json::Value;
+use taskies_client::{Answer, Api, BridgeError, BridgeResult};
 use url::{Host, Url};
 
-use crate::error::{BridgeError, BridgeResult};
-use crate::signin::AGENT;
+/// The user agent of `taskies-mcp`, as the account's session list shows it after `login`.
+pub const AGENT: &str = concat!("taskies-mcp/", env!("CARGO_PKG_VERSION"));
 
 /// Longest wait for a connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -35,42 +36,6 @@ const LIMIT: usize = 300 * 1024 * 1024;
 const PROVIDER_LIMIT: usize = 1024 * 1024;
 /// Longest wait for a sign-in provider's answer.
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// An answer: the status and the JSON body (`Null` when empty or not JSON).
-#[derive(Debug)]
-pub struct Answer {
-    pub status: u16,
-    pub body: Value,
-}
-
-impl Answer {
-    pub fn ok(&self) -> bool {
-        (200..300).contains(&self.status)
-    }
-
-    /// The API's error envelope as a [`BridgeError`]: `401` is an expired session.
-    pub fn error(&self) -> BridgeError {
-        if self.status == 401 && self.code() != Some("REAUTH_REQUIRED") {
-            return BridgeError::Expired;
-        }
-        let message = self.body["error"]["message"]
-            .as_str()
-            .or_else(|| self.body["message"].as_str())
-            .unwrap_or("no details")
-            .to_owned();
-        BridgeError::Server {
-            status: self.status,
-            message,
-        }
-    }
-
-    /// The error code of the API's error envelope.
-    pub fn code(&self) -> Option<&str> {
-        self.body["error"]["code"]
-            .as_str()
-            .or_else(|| self.body["code"].as_str())
-    }
-}
 
 pub struct Server {
     base: Url,
@@ -110,60 +75,6 @@ impl Server {
 
     pub fn base(&self) -> &str {
         self.base.as_str().trim_end_matches('/')
-    }
-
-    /// Sends `body` as JSON to `path` (`/api/v1/sync`) with the bearer `token`.
-    pub async fn send(
-        &self,
-        method: Method,
-        path: &str,
-        token: Option<&str>,
-        body: Option<&Value>,
-    ) -> BridgeResult<Answer> {
-        self.send_as(method, path, token, body, AGENT).await
-    }
-
-    /// [`Server::send`] with `agent` as the user agent (a sign-in names its AI client so the
-    /// account's session list tells the sessions apart).
-    pub async fn send_as(
-        &self,
-        method: Method,
-        path: &str,
-        token: Option<&str>,
-        body: Option<&Value>,
-        agent: &str,
-    ) -> BridgeResult<Answer> {
-        let url = self
-            .base
-            .join(path.trim_start_matches('/'))
-            .map_err(|error| BridgeError::Internal(error.to_string()))?;
-        let uri: Uri = url
-            .as_str()
-            .parse()
-            .map_err(|_| BridgeError::Usage("The server address is not a valid URL.".into()))?;
-        let bytes = match body {
-            Some(body) => Bytes::from(
-                serde_json::to_vec(body)
-                    .map_err(|error| BridgeError::Internal(error.to_string()))?,
-            ),
-            None => Bytes::new(),
-        };
-        let mut request = Request::builder()
-            .method(method)
-            .uri(uri)
-            .header(CONTENT_TYPE, "application/json")
-            .header(USER_AGENT, agent)
-            .header("accept", "application/json, text/event-stream");
-        if let Some(token) = token {
-            let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
-                .map_err(|_| BridgeError::Expired)?;
-            value.set_sensitive(true);
-            request = request.header(AUTHORIZATION, value);
-        }
-        let request = request
-            .body(Full::new(bytes))
-            .map_err(|error| BridgeError::Internal(error.to_string()))?;
-        self.exchange(request, LIMIT, TIMEOUT).await
     }
 
     /// Asks the API's sign-in provider at `url`: a `GET`, or a `POST` of the encoded `form`.
@@ -209,6 +120,71 @@ impl Server {
         tokio::time::timeout(timeout, exchange)
             .await
             .map_err(|_| BridgeError::Network("the server did not answer in time".into()))?
+    }
+}
+
+impl Api for Server {
+    async fn send_as(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&Value>,
+        agent: &str,
+    ) -> BridgeResult<Answer> {
+        let url = self
+            .base
+            .join(path.trim_start_matches('/'))
+            .map_err(|error| BridgeError::Internal(error.to_string()))?;
+        let uri: Uri = url
+            .as_str()
+            .parse()
+            .map_err(|_| BridgeError::Usage("The server address is not a valid URL.".into()))?;
+        let bytes = match body {
+            Some(body) => Bytes::from(
+                serde_json::to_vec(body)
+                    .map_err(|error| BridgeError::Internal(error.to_string()))?,
+            ),
+            None => Bytes::new(),
+        };
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(CONTENT_TYPE, "application/json")
+            .header(USER_AGENT, agent)
+            .header("accept", "application/json, text/event-stream");
+        if let Some(token) = token {
+            let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
+                .map_err(|_| BridgeError::Expired)?;
+            value.set_sensitive(true);
+            request = request.header(AUTHORIZATION, value);
+        }
+        let request = request
+            .body(Full::new(bytes))
+            .map_err(|error| BridgeError::Internal(error.to_string()))?;
+        self.exchange(request, LIMIT, TIMEOUT).await
+    }
+
+    fn agent(&self) -> &str {
+        AGENT
+    }
+
+    fn now(&self) -> i64 {
+        jiff::Timestamp::now().as_millisecond()
+    }
+
+    fn fill(&self, bytes: &mut [u8]) {
+        getrandom::fill(bytes).expect("the platform has a secure random generator");
+    }
+
+    /// On the blocking pool, so a sign-in never stalls the server's other requests.
+    async fn compute<T: Send + 'static>(
+        &self,
+        step: impl FnOnce() -> T + Send + 'static,
+    ) -> BridgeResult<T> {
+        tokio::task::spawn_blocking(step)
+            .await
+            .map_err(|_| BridgeError::Internal("a sign-in step stopped".into()))
     }
 }
 

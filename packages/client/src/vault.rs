@@ -1,7 +1,10 @@
-//! The account's key vault (rsauth ADR-007): unlocking it with a passphrase or recovery key.
+//! The account's key vault (rsauth ADR-007): unlocking it on this device.
 
-use rsauth::vault::{Header, Keys, RecoveryKey, Secret, SlotKind, unlock};
+use http::Method;
+use rsauth::vault::{Header, Keys, RecoveryKey, Secret, SlotKind};
+use zeroize::Zeroizing;
 
+use crate::api::Api;
 use crate::error::{BridgeError, BridgeResult};
 
 /// What the person typed to unlock.
@@ -13,7 +16,7 @@ pub enum Unlock<'a> {
 }
 
 /// Opens the vault with the first slot of the matching kind that the secret unlocks, and
-/// returns the keys and that slot's id. `unlock` checks the vault's seal with the key it opened,
+/// returns the keys and that slot's id. rsauth checks the vault's seal with the key it opened,
 /// and that the epoch is not below `seen`, the highest this device stored.
 pub fn open(header: &Header, secret: &Unlock<'_>, seen: i64) -> BridgeResult<(Keys, String)> {
     let recovery;
@@ -43,13 +46,61 @@ pub fn open(header: &Header, secret: &Unlock<'_>, seen: i64) -> BridgeResult<(Ke
     }
     let mut last = BridgeError::WrongSecret;
     for id in slots {
-        match unlock(header, id, &secret, Some(seen)) {
+        match rsauth::vault::unlock(header, id, &secret, Some(seen)) {
             Ok(keys) => return Ok((keys, id.to_owned())),
             Err(rsauth::vault::VaultError::WrongSecret) => {}
             Err(error) => last = error.into(),
         }
     }
     Err(last)
+}
+
+/// Opens the vault after a sign-in: with the password slot through the sign-in's `export_key`, else
+/// with the passphrase or recovery key the person `typed`. [`BridgeError::Locked`] when it needs
+/// one and none was typed.
+pub async fn unlock(
+    server: &impl Api,
+    token: &str,
+    header: Header,
+    export_key: Option<&[u8]>,
+    typed: &str,
+    seen: i64,
+) -> BridgeResult<Keys> {
+    let mut opened = None;
+    if let Some(export_key) = export_key
+        && header.password().is_some()
+    {
+        match open(&header, &Unlock::Password(export_key), seen) {
+            Ok(keys) => opened = Some(keys),
+            Err(BridgeError::WrongSecret | BridgeError::Internal(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let (keys, slot) = match opened {
+        Some(opened) => opened,
+        None if typed.trim().is_empty() => return Err(BridgeError::Locked),
+        None => {
+            let typed = Zeroizing::new(typed.trim().to_owned());
+            server
+                .compute(move || {
+                    let unlock = if RecoveryKey::parse(&typed).is_ok() {
+                        Unlock::Recovery(&typed)
+                    } else {
+                        Unlock::Passphrase(&typed)
+                    };
+                    open(&header, &unlock, seen)
+                })
+                .await??
+        }
+    };
+    used(server, token, &slot).await;
+    Ok(keys)
+}
+
+/// Lets the settings page show which slots are in use; failure changes nothing.
+pub async fn used(server: &impl Api, token: &str, slot: &str) {
+    let path = format!("api/auth/vault/slots/{slot}/used");
+    let _ = server.send(Method::POST, &path, Some(token), None).await;
 }
 
 #[cfg(test)]

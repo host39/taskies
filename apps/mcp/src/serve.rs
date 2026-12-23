@@ -2,36 +2,31 @@
 //!
 //! The bridge answers everything itself: the handshake and the tool list from `taskies-tools`,
 //! and tool calls on the account's records, which it pulls through the sync API and keeps in
-//! memory (`crate::sync`). For an account with end-to-end encryption it opens them with the data
+//! memory (`taskies-client`). For an account with end-to-end encryption it opens them with the data
 //! key and seals every write, so the server only ever sees ciphertext. Nothing the client sends
 //! goes to the server as it is.
 
-use rsauth::vault::{Keys, Standing};
 use serde_json::Value;
+use taskies_client::account::{self, Account};
+use taskies_client::{BridgeError, BridgeResult};
 use taskies_tools::rpc::{self, Access, Call, Outcome, Step};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::client::Server;
-use crate::error::{BridgeError, BridgeResult};
-use crate::profile::{Profile, Store};
-use crate::records::Cache;
-use crate::sync;
-
-/// The records of one account: the server, the session and the key id they were pulled with.
-struct Held {
-    server: String,
-    token: String,
-    cache: Cache,
-}
+use crate::commands::advice;
+use crate::profile::Store;
 
 pub struct Bridge {
     store: Store,
-    held: Option<Held>,
+    account: Account,
 }
 
 impl Bridge {
     pub fn new(store: Store) -> Self {
-        Self { store, held: None }
+        Self {
+            store,
+            account: Account::default(),
+        }
     }
 
     /// Serves stdin until it closes.
@@ -80,7 +75,7 @@ impl Bridge {
         };
         let outcome = match self.tool(&call).await {
             Ok(outcome) => outcome,
-            Err(error) => Outcome::Refused(error.to_string()),
+            Err(error) => Outcome::Refused(advice(&error)),
         };
         if let Outcome::Failed = outcome {
             tracing::error!(tool = %call.name, "mcp.tools.failed");
@@ -91,58 +86,15 @@ impl Bridge {
     /// Runs a tool for the signed-in account, after checking its vault against this device.
     async fn tool(&mut self, call: &Call) -> BridgeResult<Outcome> {
         let mut profile = self.store.load()?.ok_or(BridgeError::SignedOut)?;
-        let held = profile.held()?;
-        // A locked device answers without asking the server.
-        if held.is_none() && profile.encrypted() {
-            self.held = None;
-            return Err(BridgeError::Locked);
-        }
         let server = Server::new(&profile.server)?;
-        let header = sync::vault(&server, &profile.token).await?;
-        let standing = sync::standing(
-            &server,
-            &profile.token,
-            held.as_ref(),
-            profile.epoch,
-            header.as_ref(),
-        )
-        .await?;
-        let keys = match (standing, held) {
-            (Standing::Off, _) => None,
-            (Standing::Unlocked, Some(keys)) => Some(keys),
-            // The key was replaced on another device, or this one never unlocked.
-            (_, Some(_)) => return Err(BridgeError::KeyChanged),
-            (_, None) => return Err(BridgeError::Locked),
-        };
-        if let Some(header) = header.filter(|header| header.epoch > profile.epoch) {
-            profile.epoch = header.epoch;
+        let checked = account::check(&server, &mut profile).await;
+        if let Err(BridgeError::Locked) = checked {
+            self.account = Account::default();
+        }
+        let (keys, newer) = checked?;
+        if newer {
             self.store.save(&profile)?;
         }
-        let cache = self.cache(&server, &profile, keys).await?;
-        sync::run(&server, &profile.token, cache, call).await
-    }
-
-    /// The cache for `profile` and its account's key, a new one when either changed.
-    async fn cache(
-        &mut self,
-        server: &Server,
-        profile: &Profile,
-        keys: Option<Keys>,
-    ) -> BridgeResult<&mut Cache> {
-        let kid = keys.as_ref().map(|keys| keys.kid().to_string());
-        let held = match self.held.take().filter(|held| {
-            held.server == profile.server && held.token == profile.token && held.cache.kid() == kid
-        }) {
-            Some(held) => held,
-            None => Held {
-                server: profile.server.clone(),
-                token: profile.token.clone(),
-                cache: match keys {
-                    Some(keys) => sync::sealed(server, &profile.token, keys).await?,
-                    None => Cache::plain(),
-                },
-            },
-        };
-        Ok(&mut self.held.insert(held).cache)
+        self.account.run(&server, &profile, keys, call).await
     }
 }

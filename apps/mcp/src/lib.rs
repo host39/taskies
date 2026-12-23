@@ -1,7 +1,8 @@
 //! `taskies-mcp`: the MCP server of Taskies (`docs/mcp.md`), an app of its own beside the API.
 //!
 //! It runs the tools of `taskies-tools` on its own copy of an account's records, which it pulls
-//! through the sync API like any other client, and writes back as sync changes. Two transports:
+//! through the sync API like any other client, and writes back as sync changes (`taskies-client`).
+//! Two transports:
 //!
 //! - **stdio** (`serve`), started by an AI client on the person's device. For an account with
 //!   end-to-end encryption (`docs/e2ee.md`) it unlocks the rsauth key vault there, decrypts the
@@ -13,19 +14,13 @@
 
 pub mod client;
 pub mod commands;
-pub mod error;
 pub mod http;
-pub mod lists;
 pub mod oauth;
 pub mod oidc;
 pub mod pages;
 pub mod profile;
-pub mod records;
 pub mod serve;
-pub mod signin;
-pub mod sync;
-pub mod vault;
 
-pub use crate::error::{BridgeError, BridgeResult};
-pub use crate::profile::{Profile, Store};
+pub use crate::profile::Store;
 pub use crate::serve::Bridge;
+pub use taskies_client::{BridgeError, BridgeResult, Profile};

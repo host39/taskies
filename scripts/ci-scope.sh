@@ -21,7 +21,8 @@ classify() (
     case "$path" in
       *.md) markdown=true ;;
       apps/api/Dockerfile|.dockerignore|apps/api/src/bin/*|packages/database/migrations/*|packages/database/build.rs|\
-      Cargo.lock|Cargo.toml|rust-toolchain.toml|.cargo/*|apps/api/Cargo.toml|apps/mcp/Cargo.toml|packages/*/Cargo.toml)
+      Cargo.lock|Cargo.toml|rust-toolchain.toml|.cargo/*|apps/api/Cargo.toml|apps/copilot/Cargo.toml|\
+      apps/mcp/Cargo.toml|packages/*/Cargo.toml)
         rust=true image=true
         case "$path" in
           packages/contracts/*|packages/domain/*|packages/wasm/*|packages/backup/*|packages/caldav/*|\
@@ -30,7 +31,8 @@ classify() (
         esac ;;
       # The sync tests in the Rust job run the web app against the API.
       apps/web/*) rust=true web=true ;;
-      apps/api/*|apps/mcp/*|packages/core/*|packages/database/*|packages/logger/*|packages/middleware/*)
+      apps/api/*|apps/copilot/*|apps/mcp/*|packages/client/*|packages/core/*|packages/database/*|\
+      packages/logger/*|packages/middleware/*)
         rust=true ;;
       rustfmt.toml) rust=true ;;
       # The web app runs these as WebAssembly (or shares their types).
