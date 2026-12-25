@@ -36,6 +36,8 @@
 
 **Just using it?** Get the Linux app (`.deb` or AppImage) or the Android APK from the [releases page](https://github.com/host39/taskies/releases), and start adding tasks. You can connect to a server later.
 
+See [Verifying Release Downloads](docs/release-verification.md) for checksums and build provenance.
+
 **Hosting a server?** Build and run the API container, then serve the web app next to it:
 
 ```bash

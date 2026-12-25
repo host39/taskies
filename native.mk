@@ -2,7 +2,7 @@
 # workspace (`packages/native/README.md`): the root targets never build them, since they need
 # WebKitGTK or the Android NDK.
 
-.PHONY: desktop apk native-check dev-desktop desktop-window
+.PHONY: desktop apk apk-release native-check dev-desktop desktop-window
 
 NATIVE := packages/native
 
@@ -13,6 +13,11 @@ desktop: wasm
 apk: wasm
 	TASKIES_NATIVE=1 pnpm --filter @taskies/web build
 	pnpm --filter @taskies/apk tauri android build --debug --apk --target aarch64
+
+apk-release: wasm
+	TASKIES_NATIVE=1 pnpm --filter @taskies/web build
+	config="$$(node scripts/android-release-config.mjs)" && \
+		pnpm --filter @taskies/apk tauri android build --apk --split-per-abi --target aarch64 --config "$$config"
 
 native-check:
 	mkdir -p apps/web/dist

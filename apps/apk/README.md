@@ -19,7 +19,32 @@ The Tauri 2 app for Android ([ADR 005](../../docs/adr/005-cross-platform-stack.m
 | Command | Does |
 | --- | --- |
 | `make apk` | Builds a debug APK for 64-bit ARM phones into `gen/android/app/build/outputs/apk/` (needs the Android SDK, the NDK in `NDK_HOME`, and Java 21) |
+| `make apk-release` | Builds an unsigned release APK for 64-bit ARM phones with the same build tools |
 | `pnpm --filter @taskies/apk tauri android dev` | Runs the app on a connected phone or emulator |
+
+## Release Signing
+
+The GitHub release workflow builds the APK without signing credentials. The `android-release` environment signs the resulting artifact after approval. Release downloads are named `taskies-<version>-android-arm64.apk`.
+
+Set up the `android-release` GitHub Actions environment with required reviewers and restrict deployments to trusted release tags. Generate a dedicated PKCS#12 key once using `keytool` and keep an encrypted backup outside GitHub.
+
+```sh
+keytool -genkeypair -keystore taskies-release.p12 -storetype PKCS12 \
+  -alias taskies-release -keyalg RSA -keysize 3072 -validity 10000
+```
+
+Use the local keystore file and its password to set the two environment secrets.
+
+```sh
+base64 -w0 taskies-release.p12 | gh secret set ANDROID_KEYSTORE_BASE64 --env android-release
+gh secret set ANDROID_KEYSTORE_PASSWORD --env android-release
+```
+
+Set the environment variable `ANDROID_KEY_ALIAS` to the key alias. Set `ANDROID_CERT_SHA256` to its SHA-256 certificate fingerprint from `keytool -list -v -keystore taskies-release.p12 -alias taskies-release`. Keep the same key, alias, and fingerprint across releases. Operators using Android passkeys should configure this fingerprint in their API's [`ANDROID_CERT_FINGERPRINTS`](../../docs/env.md#android-app).
+
+To verify a download, place the APK and `SHA256SUMS-android.txt` in the same directory. Run `sha256sum -c SHA256SUMS-android.txt`, then verify its provenance with `gh attestation verify <downloaded-apk> --repo host39/taskies`. Run `apksigner verify --print-certs <downloaded-apk>` and compare the certificate fingerprint with a trusted copy.
+
+Android can upgrade a prior release in place when the signing certificate matches and the version code increases. Published builds take the version name from the Git tag and the version code from the increasing workflow run number. The earlier debug APKs use different certificates. Before replacing a debug install, sync or export a backup, verify the backup, uninstall the debug app, install the signed release, and sign in or restore the backup.
 
 CI builds the debug APK on every run that touches the apps (download it from the run's artifacts and install it by hand; Android asks to allow installs from that source). It is signed with a debug key: fine for trying the app, not for the Play Store.
 
