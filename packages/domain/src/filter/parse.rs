@@ -10,6 +10,12 @@ use crate::time::parse_duration;
 /// The most days `next N days`, `N days` and `+N days` may name (about 27 years).
 pub const MAX_DAYS: u32 = 10_000;
 
+/// Longest filter query, in Unicode characters.
+pub const MAX_QUERY: usize = 2_000;
+
+/// Combined limit for nested groups and negations.
+const MAX_DEPTH: usize = 32;
+
 /// A syntax error. `start` and `end` are character offsets (Unicode scalar values) into the
 /// query, `end` exclusive; the span is empty when the query ended too early.
 #[derive(Clone, Debug, Deserialize, Eq, Error, PartialEq, Serialize)]
@@ -37,17 +43,22 @@ impl FilterError {
 /// Parses a query. A `,` separates independent queries, so the result holds one filter per
 /// query; a blank query gives an empty list.
 pub fn parse(query: &str) -> Result<Vec<Filter>, FilterError> {
-    let mut parser = Parser {
-        chars: query.chars().collect(),
-        pos: 0,
-    };
+    let chars: Vec<_> = query.chars().take(MAX_QUERY + 1).collect();
+    if chars.len() > MAX_QUERY {
+        return Err(FilterError::new(
+            format!("The query must be at most {MAX_QUERY} characters"),
+            MAX_QUERY,
+            MAX_QUERY + 1,
+        ));
+    }
+    let mut parser = Parser { chars, pos: 0 };
     let mut filters = Vec::new();
     parser.skip_space();
     if parser.peek().is_none() {
         return Ok(filters);
     }
     loop {
-        filters.push(parser.or()?);
+        filters.push(parser.or(0)?);
         parser.skip_space();
         match parser.peek() {
             None => return Ok(filters),
@@ -96,15 +107,15 @@ impl Parser {
         )
     }
 
-    fn or(&mut self) -> Result<Filter, FilterError> {
-        let mut filters = vec![self.and()?];
+    fn or(&mut self, depth: usize) -> Result<Filter, FilterError> {
+        let mut filters = vec![self.and(depth)?];
         loop {
             self.skip_space();
             if self.peek() != Some('|') {
                 break;
             }
             self.pos += 1;
-            filters.push(self.and()?);
+            filters.push(self.and(depth)?);
         }
         Ok(if filters.len() == 1 {
             filters.remove(0)
@@ -113,15 +124,15 @@ impl Parser {
         })
     }
 
-    fn and(&mut self) -> Result<Filter, FilterError> {
-        let mut filters = vec![self.unary()?];
+    fn and(&mut self, depth: usize) -> Result<Filter, FilterError> {
+        let mut filters = vec![self.unary(depth)?];
         loop {
             self.skip_space();
             if self.peek() != Some('&') {
                 break;
             }
             self.pos += 1;
-            filters.push(self.unary()?);
+            filters.push(self.unary(depth)?);
         }
         Ok(if filters.len() == 1 {
             filters.remove(0)
@@ -130,26 +141,33 @@ impl Parser {
         })
     }
 
-    fn unary(&mut self) -> Result<Filter, FilterError> {
+    fn unary(&mut self, depth: usize) -> Result<Filter, FilterError> {
         self.skip_space();
+        if matches!(self.peek(), Some('!' | '(')) && depth == MAX_DEPTH {
+            return Err(FilterError::new(
+                format!("Use at most {MAX_DEPTH} nested groups and negations"),
+                self.pos,
+                self.pos + 1,
+            ));
+        }
         if self.peek() == Some('!') {
             self.pos += 1;
-            let filter = self.unary()?;
+            let filter = self.unary(depth + 1)?;
             return Ok(Filter::Not {
                 filter: Box::new(filter),
             });
         }
-        self.primary()
+        self.primary(depth)
     }
 
-    fn primary(&mut self) -> Result<Filter, FilterError> {
+    fn primary(&mut self, depth: usize) -> Result<Filter, FilterError> {
         self.skip_space();
         let start = self.pos;
         match self.peek() {
             None => Err(FilterError::new("Expected a filter", start, start)),
             Some('(') => {
                 self.pos += 1;
-                let inner = self.or()?;
+                let inner = self.or(depth + 1)?;
                 self.skip_space();
                 match self.peek() {
                     Some(')') => {

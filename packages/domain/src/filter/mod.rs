@@ -32,7 +32,7 @@ pub use crate::filter::ast::{DateRef, Filter};
 pub use crate::filter::context::{Clock, Context};
 pub use crate::filter::eval::{Warning, WarningKind, check, matches, select};
 pub use crate::filter::group::{Group, GroupBy, group};
-pub use crate::filter::parse::{FilterError, MAX_DAYS, parse};
+pub use crate::filter::parse::{FilterError, MAX_DAYS, MAX_QUERY, parse};
 pub use crate::filter::print::print;
 pub use crate::filter::sort::{Sort, SortKey, sort};
 pub use crate::filter::text::{fold, search};

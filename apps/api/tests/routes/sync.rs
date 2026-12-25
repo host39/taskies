@@ -448,3 +448,45 @@ async fn paired_title_updates_only_the_selected_task_on_an_exact_base() {
     assert_eq!(current["thirdParty"], record["thirdParty"]);
     assert_eq!(current["links"], record["links"]);
 }
+
+#[tokio::test]
+async fn sync_keeps_the_saved_filter_when_a_query_exceeds_the_limit() {
+    let app = app().await;
+    let token = sign_up(&app, "filter-user").await;
+    let route = "/api/v1/sync";
+    let filter = |query: &str, updated_at: i64, base: Value| {
+        json!({ "push": [{
+            "kind": "filters", "id": "test-filter", "updatedAt": updated_at, "base": base,
+            "data": {
+                "id": "test-filter", "name": "Planning", "query": query,
+                "createdAt": 1, "updatedAt": updated_at,
+            },
+        }] })
+    };
+    let original = call(
+        &app,
+        "POST",
+        route,
+        Some(&token),
+        Some(filter("today", 1, Value::Null)),
+    )
+    .await;
+    assert_eq!(original.status, StatusCode::OK, "{}", original.body);
+    let seq = original.body["accepted"][0]["seq"].clone();
+    assert!(seq.is_number(), "{}", original.body);
+
+    let query = format!("search: {}", "é".repeat(taskies_domain::filter::MAX_QUERY));
+    let refused = call(
+        &app,
+        "POST",
+        route,
+        Some(&token),
+        Some(filter(&query, 2, seq)),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::OK, "{}", refused.body);
+    assert_eq!(refused.body["rejected"][0]["reason"], "invalid");
+    assert_eq!(refused.body["accepted"], json!([]));
+    let pulled = call(&app, "POST", route, Some(&token), Some(json!({}))).await;
+    assert_eq!(pulled.body["pull"][0]["data"]["query"], "today");
+}

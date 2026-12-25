@@ -3,6 +3,9 @@
 use jiff::civil::{Date, Time};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+use taskies_domain::commands::MAX_NOTES;
+use taskies_domain::filter::MAX_QUERY;
+use taskies_domain::time::MAX_NOTE;
 use taskies_domain::{Due, Reminder, ReminderMode};
 
 use crate::error::ToolError;
@@ -20,8 +23,53 @@ pub fn parse<T: serde::de::DeserializeOwned>(arguments: Value) -> Result<T, Tool
     } else {
         arguments
     };
+    check_strings(&arguments, "arguments", 0)?;
     serde_json::from_value(arguments)
         .map_err(|error| ToolError::validation(format!("Invalid arguments: {error}.")))
+}
+
+/// Keep validation shared by both hosted tools and tools that use the local store.
+/// Plain text names, references and quick-add syntax fit within the filter text allowance.
+/// Notes retain the larger allowance used by the task editor.
+fn check_strings(value: &Value, field: &str, depth: usize) -> Result<(), ToolError> {
+    const MAX_ARGUMENT_DEPTH: usize = 8;
+    if depth > MAX_ARGUMENT_DEPTH {
+        return Err(ToolError::validation(
+            "Tool arguments are nested too deeply.",
+        ));
+    }
+    match value {
+        Value::String(text) => {
+            let limit = match field {
+                "notes" => MAX_NOTES,
+                "note" => MAX_NOTE,
+                _ => MAX_QUERY,
+            };
+            if text.chars().nth(limit).is_some() {
+                return Err(ToolError::validation(format!(
+                    "This value must be at most {limit} characters."
+                ))
+                .with_field(field));
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                check_strings(value, field, depth + 1)?;
+            }
+        }
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                if name.chars().nth(64).is_some() {
+                    return Err(ToolError::validation(
+                        "Tool argument names may have up to 64 characters.",
+                    ));
+                }
+                check_strings(value, name, depth + 1)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Reads `YYYY-MM-DD`, with an optional `THH:MM[:SS]` (or a space instead of `T`).

@@ -98,6 +98,8 @@ A duration is `45m`, `2h`, `1h 30m`, `1:30` or `90` (minutes); it prints as `45m
 
 ## Errors
 
+A query can contain up to 2,000 Unicode characters and 32 nested groups or negations along any branch.
+
 A query that does not parse fails with a message and the span to underline, for example `due before:` gives "Expected a date after due before:". In Rust the span counts characters; `parseFilter` in `@taskies/wasm` converts it to JavaScript string indexes and throws a `FilterSyntaxError` with `message`, `start` and `end`.
 
 ## The Filter Tree
