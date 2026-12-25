@@ -407,14 +407,15 @@ fn date_ref(
         _ => {}
     }
     if let Some((count, "day" | "days")) = text.split_once(' ')
-        && let Some(sign) = count.chars().next().filter(|c| matches!(c, '+' | '-'))
+        && let Some((sign, digits)) = count.split_at_checked(1)
+        && matches!(sign, "+" | "-")
     {
-        return match count[1..].parse::<u32>() {
+        return match digits.parse::<u32>() {
             Ok(days) if days <= MAX_DAYS => {
                 // MAX_DAYS fits in i32.
                 let days = i32::try_from(days).unwrap_or(i32::MAX);
                 Ok(DateRef::Relative {
-                    days: if sign == '-' { -days } else { days },
+                    days: if sign == "-" { -days } else { days },
                 })
             }
             _ => Err(FilterError::new(
@@ -449,8 +450,8 @@ fn iso_date(text: &str) -> Option<Result<Date, ()>> {
     if !shaped {
         return None;
     }
-    let year: i16 = text[0..4].parse().ok()?;
-    let month: i8 = text[5..7].parse().ok()?;
-    let day: i8 = text[8..10].parse().ok()?;
+    let year: i16 = text.get(..4)?.parse().ok()?;
+    let month: i8 = text.get(5..7)?.parse().ok()?;
+    let day: i8 = text.get(8..10)?.parse().ok()?;
     Some(Date::new(year, month, day).map_err(|_| ()))
 }

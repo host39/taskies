@@ -1,0 +1,3 @@
+disallowed-methods = [
+    { path = "str::split_at", reason = "Use split_at_checked for UTF-8 input." },
+]

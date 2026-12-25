@@ -82,7 +82,7 @@ fn apple_color(color: &str) -> Option<String> {
     let color = color.trim();
     let valid = color.len() == 7
         && color.starts_with('#')
-        && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit());
+        && color.as_bytes().iter().skip(1).all(u8::is_ascii_hexdigit);
     valid.then(|| {
         format!(
             "<a:calendar-color>{}FF</a:calendar-color>",

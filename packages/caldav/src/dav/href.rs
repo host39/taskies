@@ -24,18 +24,22 @@ pub fn join(base: &str, href: &str) -> String {
     let origin_end = base
         .find("://")
         .map(|scheme| {
-            base[scheme + 3..]
+            base.get(scheme + 3..)
+                .unwrap_or_default()
                 .find('/')
                 .map_or(base.len(), |slash| scheme + 3 + slash)
         })
         .unwrap_or(0);
     if href.starts_with('/') {
-        return format!("{}{href}", &base[..origin_end]);
+        return format!("{}{href}", base.get(..origin_end).unwrap_or_default());
     }
     let directory = base
         .rfind('/')
         .filter(|&slash| slash >= origin_end)
-        .map_or_else(|| format!("{base}/"), |slash| base[..=slash].to_owned());
+        .map_or_else(
+            || format!("{base}/"),
+            |slash| base.get(..=slash).unwrap_or_default().to_owned(),
+        );
     format!("{directory}{href}")
 }
 
@@ -69,8 +73,10 @@ pub fn collection(home: &str, id: &str) -> String {
 fn strip_origin(href: &str) -> &str {
     match href.find("://") {
         Some(scheme) => {
-            let rest = &href[scheme + 3..];
-            rest.find('/').map_or("/", |slash| &rest[slash..])
+            let rest = href.get(scheme + 3..).unwrap_or_default();
+            rest.find('/')
+                .and_then(|slash| rest.get(slash..))
+                .unwrap_or("/")
         }
         None => href,
     }

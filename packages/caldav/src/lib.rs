@@ -44,6 +44,8 @@
 //! Every function takes and returns plain serializable values (serde camelCase, TypeScript
 //! types generated with ts-rs), and the clock and time zone come in through [`Mapping`].
 
+#![warn(clippy::string_slice, clippy::disallowed_methods)]
+
 pub mod dav;
 pub mod error;
 pub mod ical;
@@ -53,6 +55,7 @@ pub mod sync;
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]
+#[path = "../tests/support/hostile.rs"]
 mod hostile;
 
 pub use crate::dav::{Collection, DavResponse, Multistatus};

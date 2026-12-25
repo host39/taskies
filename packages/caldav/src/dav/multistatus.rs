@@ -252,7 +252,7 @@ fn read_property(node: Node, out: &mut DavResponse) {
     } else if is(node, DAV, "displayname") {
         out.name = text(node);
     } else if is(node, APPLE, "calendar-color") {
-        out.color = text(node).map(|color| color_rgb(&color));
+        out.color = text(node).and_then(|color| color_rgb(&color));
     } else if is(node, SERVER, "getctag") {
         out.ctag = text(node);
     } else if is(node, DAV, "sync-token") {
@@ -314,13 +314,13 @@ fn status(line: &str) -> Option<u16> {
     line.split_whitespace().nth(1)?.parse().ok()
 }
 
-fn color_rgb(color: &str) -> String {
+fn color_rgb(color: &str) -> Option<String> {
     let color = color.trim();
-    if color.len() == 9 && color.starts_with('#') {
-        color[..7].to_owned()
-    } else {
-        color.to_owned()
+    let hex = color.strip_prefix('#')?;
+    if !matches!(hex.len(), 6 | 8) || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
     }
+    color.get(..7).map(str::to_owned)
 }
 
 fn last_segment(href: &str) -> String {

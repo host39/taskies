@@ -366,7 +366,7 @@ pub fn csv(
         let _ = write!(
             out,
             "{},{},{},{},{}.{:02},{},{},{},{}\r\n",
-            &begin[..10],
+            begin.get(..10).unwrap_or(&begin),
             begin,
             end,
             clock_text(worked),

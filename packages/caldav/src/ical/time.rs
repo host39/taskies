@@ -215,19 +215,20 @@ fn parse_date(text: &str) -> Option<Date> {
     if text.len() != 8 || !text.is_ascii() {
         return None;
     }
-    let year = number(&text[..4])?;
-    let month = i8::try_from(number(&text[4..6])?).ok()?;
-    let day = i8::try_from(number(&text[6..8])?).ok()?;
+    let year = number(text.get(..4)?)?;
+    let month = i8::try_from(number(text.get(4..6)?)?).ok()?;
+    let day = i8::try_from(number(text.get(6..8)?)?).ok()?;
     Date::new(year, month, day).ok()
 }
 
 fn parse_datetime(text: &str) -> Option<DateTime> {
-    if text.len() != 15 || !text.is_ascii() || !text[8..9].eq_ignore_ascii_case("T") {
+    if text.len() != 15 || !text.is_ascii() || !text.get(8..9)?.eq_ignore_ascii_case("T") {
         return None;
     }
-    let date = parse_date(&text[..8])?;
-    let part =
-        |range: std::ops::Range<usize>| -> Option<i8> { i8::try_from(number(&text[range])?).ok() };
+    let date = parse_date(text.get(..8)?)?;
+    let part = |range: std::ops::Range<usize>| -> Option<i8> {
+        i8::try_from(number(text.get(range)?)?).ok()
+    };
     // A leap second (60) becomes 59, which jiff and Taskies can hold.
     let second = part(13..15)?.min(59);
     let time = Time::new(part(9..11)?, part(11..13)?, second, 0).ok()?;

@@ -351,7 +351,7 @@ fn clean_url(value: &str) -> Result<String, DomainError> {
         .next()
         .unwrap_or_default();
     let name = match host.find(']') {
-        Some(end) if host.starts_with('[') => &host[..=end],
+        Some(end) if host.starts_with('[') => host.get(..=end).unwrap_or(host),
         _ => host.split(':').next().unwrap_or_default(),
     };
     if name.is_empty() || rest.contains(char::is_whitespace) {

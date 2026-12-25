@@ -12,11 +12,11 @@ use crate::mapping::{Mapping, read, write};
 const NOW: i64 = 1_796_376_600_000;
 
 const MULTISTATUS: &str = r#"<?xml version="1.0"?>
-<d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">
+<d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/">
   <d:response>
     <d:href>/cal/work/a.ics</d:href>
     <d:propstat>
-      <d:prop><d:getetag>"1"</d:getetag><cal:calendar-data>BEGIN:VCALENDAR
+      <d:prop><d:getetag>"1"</d:getetag><a:calendar-color>#0082C9FF</a:calendar-color><cal:calendar-data>BEGIN:VCALENDAR
 END:VCALENDAR</cal:calendar-data></d:prop>
       <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
@@ -183,4 +183,16 @@ fn titles_survive_every_fixture() {
         let remote = read(&written, &mapping(), None).expect("reads");
         assert_eq!(remote.task.title, title);
     }
+}
+
+#[test]
+fn an_invalid_calendar_colour_does_not_hide_the_collection() {
+    for invalid in ["#88café", "#e3b4ü1", "#1234🌱", "#AZ1122", "#123"] {
+        let xml = MULTISTATUS.replace("#0082C9FF", invalid);
+        let parsed = multistatus(&xml).expect("valid multistatus");
+        assert_eq!(parsed.responses.len(), 1);
+        assert!(parsed.responses[0].color.is_none());
+    }
+    let valid = multistatus(MULTISTATUS).expect("valid multistatus");
+    assert_eq!(valid.responses[0].color.as_deref(), Some("#0082C9"));
 }
