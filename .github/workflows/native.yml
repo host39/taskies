@@ -246,11 +246,12 @@ jobs:
             apps/apk/gen/android/app/src/main/AndroidManifest.xml \
             apps/web/src/sync/davx.ts 'apps/apk/**/Sync*.kt' apps/apk/src/sync.rs \
             packages/native/src/headless.rs apps/web/src/background \
+            apps/web/src/components/Time apps/web/src/components/TaskSheet \
             .github/workflows/native.yml; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Test the task providers and the background sync on Android
+      - name: Test task providers, background sync, and compact timer on Android
         if: steps.device.outputs.run == 'true'
         timeout-minutes: 25
         run: |
@@ -288,7 +289,17 @@ jobs:
             exit 1
           fi
           cd apps/apk/gen/android
-          ./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug
+          ./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug \
+            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CompactTimerTest
+          # Connected tests usually uninstall the APK. Clear its data only if it remains.
+          if [[ "$(adb shell pm path app.taskies | tr -d '\r')" == package:* ]]; then
+            adb shell pm clear app.taskies
+          fi
+          adb shell wm density 320
+          adb shell wm size 720x1560
+          adb shell cmd uimode night no
+          ./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug \
+            -Pandroid.testInstrumentationRunnerArguments.class=app.taskies.CompactTimerTest
 
       - name: Keep the APK
         if: github.event_name != 'release'
