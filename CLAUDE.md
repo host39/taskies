@@ -17,7 +17,7 @@ Taskies: a self-hosted todo list application for the web, desktop and mobile. Ru
 | Database and runtime | [SQLx migrations](.claude/rules/migrations.md), [container deployment](docs/deployment-container.md) and [environment variables](docs/env.md) |
 | Logs and errors | [Structured logging](.claude/rules/structured-logging.md) and [error messages](.claude/skills/dotted-error-messages/SKILL.md) |
 | Web and assets | [Page titles](.claude/rules/document-titles.md), [shared styles](.claude/rules/shared-css-styles.md), [illustrations](.claude/skills/undraw-illustrations/SKILL.md) and [brand assets](.claude/skills/brand-kit/SKILL.md) |
-| Apps and sync | [Platform stack](docs/adr/005-cross-platform-stack.md), [sync](docs/sync.md), [privacy](docs/privacy.md), [MCP](docs/mcp.md), [plugin for Copilot](docs/copilot.md), [AI helper](docs/assistant.md), [reminders](docs/reminders.md), [widgets](docs/widgets.md) and [quick capture](docs/capture.md) |
+| Apps and sync | [External records](.claude/rules/external-records.md), [platform stack](docs/adr/005-cross-platform-stack.md), [sync](docs/sync.md), [privacy](docs/privacy.md), [MCP](docs/mcp.md), [plugin for Copilot](docs/copilot.md), [AI helper](docs/assistant.md), [reminders](docs/reminders.md), [widgets](docs/widgets.md) and [quick capture](docs/capture.md) |
 | Install and offline use | [Progressive web app](docs/pwa.md): list every path the server answers in `serverPaths` |
 | Maintenance | [Version files and migration hook](.claude/skills/version-bump/SKILL.md) and [dependency updates](docs/dependency-updates.md) |
 
@@ -62,5 +62,5 @@ After a Biome upgrade, run `pnpm biome migrate --write` if fields are deprecated
 
 ## Local Safeguards
 
-- [Claude permissions](.claude/settings.json) govern local commands. `make setup`, `make dev` and `make dev-api` start infrastructure. Setup also migrates and seeds. Starting the server can apply migrations. Keep configured database changes and resets under developer control. `make clean` deletes the database volume.
+- [Claude permissions](.claude/settings.json) govern local commands and direct file access. Keep real environment files and private keys unread by the assistant. Use tracked example files and the documented wrappers for checks that need configured services. `make setup`, `make dev` and `make dev-api` start infrastructure. Setup also migrates and seeds. Starting the server can apply migrations. Keep configured database changes and resets under developer control. `make clean` deletes the database volume.
 - Husky runs [staged checks](.husky/pre-commit) and the [push guard](.husky/pre-push). Refresh the cached default after a branch change with `git remote set-head origin --auto`. The [local deletion helper](scripts/delete-merged-branch) requires verified ancestry. Follow [DotMCP shipping](https://github.com/atb00ker/dotmcp/blob/main/development/skills/ship-change/SKILL.md) for rebased changes.

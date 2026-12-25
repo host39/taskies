@@ -5,14 +5,23 @@ description: Review Taskies-specific security boundaries when changing or review
 
 # Taskies Security Review
 
-Use the [DotMCP security review](https://github.com/atb00ker/dotmcp/blob/main/development/skills/security-check/SKILL.md) for scope, common checks, severity and follow-up. Apply these checks to the affected areas.
+Use the [DotMCP security review](https://github.com/atb00ker/dotmcp/blob/main/development/skills/security-check/SKILL.md) for scope, severity and follow-up. Read the [external records rule](../../rules/external-records.md) when changing sync or tools. Review the current code paths and verify the intended safeguards with disposable accounts, local fixtures and existing regression tests. Keep live credentials and account data out of fixtures and reports.
 
-- Review record envelopes and trust boundaries against [end-to-end encryption](../../../docs/e2ee.md) and [backup](../../../docs/backup.md). Verify that the server receives only the data that the selected encryption mode allows.
-- Verify that shared record changes name their original list, including moves, deletions and automatic repairs. Test equal record ids in both joining orders with plaintext and encrypted lists. A change must never affect a different owner's copy or its subtasks.
-- Check who ends encryption. A device that holds the key follows "no vault" only while the person turns encryption off on it (`turningOff` in `apps/web/src/sync/engine.ts`, never stored). In every other case it asks, also with the signed end of the key: let a server refuse the end, keep the statement, and show it later. `taskies-client` only ever stops.
-- Check what a replaced key is still worth. The sharing key changes in the same request as the account's key. The sharing state opens with the current key only and never at a lower revision, in the app and in `packages/client`. Offer both a state under the old account key and a group signed by the old sharing key.
-- Check that every sign-in is made for the address that the client itself sends to (`apps/web/src/sync/bind.ts`, `packages/client/src/signin.rs`): password proof, OpenID Connect nonce and WebAuthn challenge. Never take the address from an answer.
-- Check that a session that ends during an upload or a held request stores nothing (`Session` in `packages/middleware/src/auth.rs`).
-- Review the device storage of CalDAV and EteSync credentials against the [sync design](../../../docs/sync.md).
-- Review [MCP](../../../docs/mcp.md) in each mode. The standalone app syncs through the API. The desktop server and SQLite store keep local records on the device. Review the [plugin for Copilot](../../../docs/copilot.md) against who can read what, and check that its module imports only `copilot.*`.
-- Check the desktop and Android capability files for the affected shell. Run `pnpm egress` for outbound-host changes and use the relevant live sync checks listed in [CLAUDE.md](../../../CLAUDE.md).
+## Sync and Sharing
+
+- Trace authorization from the authenticated account through the record's original list and its final destination. Check that edits, deletes, moves and repairs stay within that scope, including for overlapping record IDs and the device Inbox. Verify that related tasks, sections and other dependents stay with the correct list.
+- Check that both plaintext records and opened encrypted records pass the same required-field, type, value and relationship checks before entering the workspace. An invalid, inaccessible or incomplete record should leave existing data intact and follow the documented skip or retry behavior. Verify that cursor and outbox changes agree with the records actually committed.
+- Review parsing, filtering and search for Unicode and bounded input. Exercise accented and multibyte names and supported input limits in the parser tests. A rejected input should produce a useful error and leave the process and subsequent ordinary requests working.
+- Compare record envelopes and permitted metadata with [End-to-End Encryption](../../../docs/e2ee.md) and [Backup](../../../docs/backup.md). Check that sensitive data stays in the scope allowed by the selected encryption mode. Verify the app's consent rules for ending encryption and the documented handling of current, replaced and retired state. Use the existing library and its verified interfaces.
+- Trace failure and retry across restore, upload, download and move. Check what commits together, what remains available to retry, and how temporary files, quota reservations and partial metadata are cleaned up. Use throwaway storage to verify that an interrupted operation preserves existing records and files.
+
+## Sessions and Connections
+
+- For sign-in, follow the server address chosen by the user through the request, callback and saved session. Check token, file and AI data destinations in fixtures for two separately configured servers. Each server should receive only the credentials and data intended for it, and replacing a session should preserve the bound user and that user's pending work.
+- Check where authorization is revalidated before committing a write when a session ends during a request. Include uploads and other long operations. Confirm that account-level limits, cancellation and timeouts bound browser and server work while unrelated accounts continue operating.
+- Review credential storage and sign-out for the affected backend using the [sync design](../../../docs/sync.md). Check desktop and Android capabilities for the affected shell. Run `pnpm egress` for outbound-host changes and use the relevant live sync checks listed in [CLAUDE.md](../../../CLAUDE.md).
+
+## MCP and AI Tools
+
+- Review [MCP](../../../docs/mcp.md) in each affected mode. Verify normal sign-in and a permitted tool call in a browser for the hosted server. Check that visitors have separate authorization, session state and cached records. The standalone app syncs through the API. Desktop tools read local records. The [Copilot plugin](../../../docs/copilot.md) imports only `copilot.*`.
+- Check which account data is visible to the model and where it goes. Treat user records, attachment text, server replies and model output as data. Authorize tool calls independently of that content, use the app's confirmation rules, and verify that refused actions write nothing.

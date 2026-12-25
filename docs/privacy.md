@@ -41,7 +41,7 @@ Every TLS client that Taskies runs prefers the hybrid post-quantum key exchange 
 | MCP server (`taskies-mcp`) | The Taskies server it signs in to, and over HTTP that server's OpenID Connect provider |
 | Desktop and Android apps | Every server the person adds (the HTTP plugin's reqwest) |
 
-All of them run on rustls's aws-lc-rs provider with its `prefer-post-quantum` feature; ring has no ML-KEM. The API, the one-shot `migrate` and `seed` binaries, the MCP bridge, and the Tauri apps install that provider as the process default at startup, and the S3, Postgres, and MCP clients also pass it explicitly. Tests start local TLS servers that offer only X25519MLKEM768, or list X25519 first, and check that each client lands on X25519MLKEM768. rsauth's OpenID Connect key fetches move to the same provider with the next rsauth update. Building aws-lc-rs needs a C compiler ([dev.md](./dev.md#prerequisites)).
+All of them run on rustls's aws-lc-rs provider with its `prefer-post-quantum` feature; ring has no ML-KEM. The API, the one-shot `migrate` and `seed` binaries, the MCP bridge, and the Tauri apps install that provider as the process default at startup, and the S3, Postgres, and MCP clients also pass it explicitly. Tests start local TLS servers that offer only X25519MLKEM768, or list X25519 first, and check that each client lands on X25519MLKEM768. RSAuth's OpenID Connect discovery and key fetches already use the same provider. Building aws-lc-rs needs a C compiler ([dev.md](./dev.md#prerequisites)).
 
 The other side of each connection decides too. For operators:
 

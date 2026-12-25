@@ -55,6 +55,20 @@
       "Bash(cargo update *)",
       "Bash(cargo add *)",
       "Bash(cargo run -p taskies-database *)"
+    ],
+    "deny": [
+      "Read(/**/.env)",
+      "Read(/**/.env.local)",
+      "Read(/**/.env.*.local)",
+      "Read(/**/.env.development)",
+      "Read(/**/.env.production)",
+      "Read(/**/.env.test)",
+      "Read(/**/*.env)",
+      "Read(/**/*.key)",
+      "Read(/**/*.pem)",
+      "Read(/**/*.p12)",
+      "Read(/**/*.pfx)",
+      "Read(~/.ssh/**)"
     ]
   }
 }

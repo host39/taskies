@@ -70,12 +70,13 @@ taskies-backup-2026-12-04.zip
 
 | Collection | Rows |
 | --- | --- |
-| `projects` | Projects, sub-projects (`parentId`), and the Inbox (`inbox: true`) |
+| `projects` | Projects, sub-projects (`parentId`), the Inbox (`inbox: true`), and per-project task defaults |
 | `sections` | Sections of a project |
 | `labels` | Labels; tasks refer to them by id |
-| `tasks` | Tasks and subtasks (`parentId`), with priority, due and start dates, recurrence (`rule`, `fromCompletion`), labels, and completion |
+| `tasks` | Tasks and subtasks (`parentId`), with priority, due and start dates, recurrence (`rule`, `fromCompletion`), reminders, labels, and completion |
 | `filters` | Saved filters with their query and view options |
 | `views` | Display options per list (`today`, `project:<id>`, `label:<id>`, `filter:<id>`) |
+| `settings` | App settings held in a full workspace snapshot, including global task defaults |
 | `attachments` | Files attached to tasks (`taskId`, `name`, `mimeType`, `size`, `sha256`); the bytes are the `attachments/<id>.<ext>` files of the manifest |
 | `timeEntries` | Time spent on tasks (`taskId`, `startedAt`, `endedAt`, `pausedAt`, `pausedMs`, `note`); a running timer has `endedAt: null` and keeps running after a restore |
 
@@ -84,16 +85,10 @@ Rules:
 - Pretty printed with two spaces; keys are sorted alphabetically inside each object, so two backups of the same data are byte for byte the same.
 - Collection names in `data.json`, `counts` and the import report are camelCase (`timeEntries`). A backup without `attachments` has none.
 - Every field named `...At` (`createdAt`, `updatedAt`, `completedAt`, `startedAt`, `endedAt`, `pausedAt`) is an ISO 8601 timestamp in UTC (`2026-12-04T09:30:00.123Z`); in memory these are milliseconds. Due and start dates stay as the domain writes them: `{ "date": "2026-12-05", "time": "09:00:00" }`, floating, without a time zone.
-- A collection this version does not know (for example `settings`, added by a later version) is kept as it is: it is exported, counted, and imported by id like the others. Its rows must be objects with a string `id`; a numeric `updatedAt` takes part in merging.
+- The format also preserves extra collections such as the app’s `settings`. It exports, counts and imports those rows by ID. Each row must be an object with a string `id`. A numeric `updatedAt` takes part in merging.
 - Adding a collection to the Rust side is one line in the `collections!` list in `packages/backup/src/data.rs` (plus a `Record` implementation for a new row type).
 
-Not in backups yet:
-
-| What | Why, and the plan |
-| --- | --- |
-| Backend instances and their credentials | Only the local backend exists. When sync backends arrive (#4), their list goes into `data.json` as a collection, and passwords, tokens and keys are never written to a backup, encrypted or not |
-| Reminders, task defaults, app settings | Not built yet (#7, #8); they arrive as collections and need no format change |
-| Inline images in task notes | When attachments arrive, images embedded in notes are exported as attachments and their links rewritten to `attachments/<id>.<ext>`, then back on import. That needs format version 2 |
+Portable backups leave out device-only sync accounts, credentials, the outbox and per-record sync metadata. They also remove each project’s local account assignment. Attachment files are included when requested and available on this device. Image links in task notes remain part of the note text. Export does not fetch their targets or rewrite their URLs.
 
 ## Encryption
 
@@ -140,7 +135,7 @@ The report counts, per collection, rows added, updated, skipped, and removed, an
 | No Inbox after a replace | The current Inbox is kept, or a new one is made; extra Inbox projects become ordinary projects |
 | Merging a backup whose Inbox has another id | Its tasks and sections go to the current Inbox |
 
-Importing into a chosen backend instance is not offered yet: only the local backend exists, so imported data goes to this device. With sync backends (#4) the import screen gains a target choice.
+The app imports into this device’s workspace. An existing project keeps its current account, and a new project starts locally. An account ID from the backup does not choose a server. Changes to projects already in an account follow the normal sync and sharing rules.
 
 ## Selected Projects
 
