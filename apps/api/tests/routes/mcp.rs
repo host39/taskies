@@ -846,6 +846,11 @@ async fn the_http_transport_signs_people_in_with_oauth() {
     .await;
     assert_eq!(shown.status, StatusCode::OK);
     assert!(shown.text.contains("Test Client") && shown.text.contains("127.0.0.1"));
+    assert!(
+        shown
+            .text
+            .contains(r#"<meta name="referrer" content="same-origin">"#)
+    );
     assert_eq!(shown.headers["x-frame-options"], "DENY");
     assert!(
         shown.headers["content-security-policy"]
@@ -873,8 +878,10 @@ async fn the_http_transport_signs_people_in_with_oauth() {
     let fields = authorization(&client);
     let mut posted: Vec<(&str, &str)> = fields.iter().map(|(n, v)| (*n, v.as_str())).collect();
     posted.extend([("username", "alice"), ("password", PASSWORD)]);
-    let cross = form(&mcp, "/authorize", &posted, Some("https://evil.example")).await;
-    assert_eq!(cross.status, StatusCode::FORBIDDEN);
+    for origin in ["https://evil.example", "null"] {
+        let cross = form(&mcp, "/authorize", &posted, Some(origin)).await;
+        assert_eq!(cross.status, StatusCode::FORBIDDEN);
+    }
     let wrong = authorize(
         &mcp,
         &client,
@@ -1270,44 +1277,51 @@ async fn the_http_transport_serves_encrypted_accounts() {
 /// trades any code but `bad` (with the PKCE verifier) for the ID token `jwt.<code>`. Returns its
 /// issuer.
 async fn provider() -> String {
-    use axum::extract::Form;
-    use axum::routing::{get, post};
-    use axum::{Json, response::IntoResponse};
-
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("listener");
     let issuer = format!("http://{}", listener.local_addr().expect("address"));
+    let router = provider_router(&issuer, format!("{URL}/callback"));
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    issuer
+}
+
+fn provider_router(issuer: &str, callback: String) -> Router {
+    use axum::extract::Form;
+    use axum::routing::{get, post};
+    use axum::{Json, response::IntoResponse};
+
     let document = json!({
         "issuer": issuer,
         "authorization_endpoint": format!("{issuer}/authorization"),
         "token_endpoint": format!("{issuer}/token"),
         "authorization_response_iss_parameter_supported": true,
     });
-    let token = async |Form(form): Form<HashMap<String, String>>| {
-        let good = form["code"] != "bad"
-            && form["client_id"] == "taskies"
-            && form["redirect_uri"] == format!("{URL}/callback")
-            && form["code_verifier"].len() == 43;
-        if good {
-            Json(json!({ "access_token": "unused", "id_token": format!("jwt.{}", form["code"]) }))
+    let token = move |Form(form): Form<HashMap<String, String>>| {
+        let callback = callback.clone();
+        async move {
+            let good = form["code"] != "bad"
+                && form["client_id"] == "taskies"
+                && form["redirect_uri"] == callback
+                && form["code_verifier"].len() == 43;
+            if good {
+                Json(json!({ "access_token": "unused", "id_token": format!("jwt.{}", form["code"]) }))
                 .into_response()
-        } else {
-            (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "error": "invalid_grant" })),
-            )
-                .into_response()
+            } else {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "invalid_grant" })),
+                )
+                    .into_response()
+            }
         }
     };
-    let router = Router::new()
+    Router::new()
         .route(
             "/.well-known/openid-configuration",
             get(async || Json(document)),
         )
-        .route("/token", post(token));
-    tokio::spawn(async move { axum::serve(listener, router).await });
-    issuer
+        .route("/token", post(token))
 }
 
 /// Lets the API accept the ID token `jwt.<nonce>` of Jane at `issuer`, once.
@@ -1491,8 +1505,10 @@ async fn the_http_transport_signs_people_in_at_the_provider() {
         cookie(&asked)
     };
     let jar = locked().await;
-    let cross = unlock(&mcp, &jar, &recovery, "https://evil.example").await;
-    assert_eq!(cross.status, StatusCode::FORBIDDEN);
+    for origin in ["https://evil.example", "null"] {
+        let cross = unlock(&mcp, &jar, &recovery, origin).await;
+        assert_eq!(cross.status, StatusCode::FORBIDDEN);
+    }
     let wrong = unlock(&mcp, &jar, "", URL).await;
     assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
     let signed = unlock(&mcp, &cookie(&wrong), &recovery, URL).await;
@@ -1541,4 +1557,72 @@ async fn an_account_that_waits_for_approval_does_not_connect() {
     let refused = back(&mcp, Some(&jar), &answer).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
     assert!(refused.text.contains("approval"), "{}", refused.text);
+}
+
+/// Chrome supplies the forms' Origin itself. An identity provider signs Jane in, then the
+/// browser unlocks her encrypted vault and returns the authorization code to a loopback client.
+#[tokio::test]
+#[ignore = "requires Node 22+ and Chrome, run separately in CI"]
+async fn hosted_mcp_chromium() {
+    use std::process::Command;
+    use std::sync::Arc;
+
+    use axum::extract::Query;
+    use axum::middleware::map_response;
+    use axum::response::{Redirect, Response};
+    use axum::routing::get;
+    use tokio::net::TcpListener;
+
+    let hosted = TcpListener::bind("127.0.0.1:0").await.expect("hosted");
+    let base = format!("http://{}", hosted.local_addr().expect("address"));
+    let provider = TcpListener::bind("127.0.0.1:0").await.expect("issuer");
+    let issuer = format!("http://{}", provider.local_addr().expect("address"));
+    let (app, fakes) = signin_app_at(&issuer, NewAccounts::Active).await;
+    sign_up(&app, "admin").await;
+    let bound = bind_to_server(PUBLIC_URL, "nonce-app");
+    accept(&fakes, &issuer, &bound);
+    let body = json!({ "idToken": format!("jwt.{bound}"), "nonce": "nonce-app" });
+    let jane = call(&app, "POST", "/api/auth/oidc/session", None, Some(body)).await;
+    let jane = jane.body["data"]["token"].as_str().expect("token");
+    let (_, recovery) = vault_with(&app, jane, None).await;
+
+    let callback = format!("{base}/callback");
+    let idp = provider_router(&issuer, callback.clone());
+    let fakes = Arc::new(fakes);
+    let login = move |Query(query): Query<HashMap<String, String>>| {
+        accept(&fakes, &issuer, &query["nonce"]);
+        let mut back = url::Url::parse(&callback).expect("callback");
+        back.query_pairs_mut()
+            .append_pair("state", &query["state"])
+            .append_pair("code", &query["nonce"])
+            .append_pair("iss", &issuer);
+        async move { Redirect::to(back.as_str()) }
+    };
+    let idp = idp.route("/authorization", get(login));
+    tokio::spawn(async move { axum::serve(provider, idp).await });
+
+    // A site-wide proxy header must not replace the page's same-origin policy.
+    let mcp = taskies_mcp::http::router(reach(listen(&app).await), &base, Vec::new())
+        .expect("router")
+        .layer(map_response(async |mut response: Response| {
+            response
+                .headers_mut()
+                .insert("referrer-policy", "no-referrer".parse().expect("policy"));
+            response
+        }));
+    tokio::spawn(async move { axum::serve(hosted, mcp).await });
+    let status = tokio::task::spawn_blocking(move || {
+        Command::new("node")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/support/mcp-browser.mjs"
+            ))
+            .arg(base)
+            .env("TEST_RECOVERY", recovery.format())
+            .status()
+    })
+    .await
+    .expect("browser task")
+    .expect("Node 22 or newer");
+    assert!(status.success(), "browser sign-in failed");
 }

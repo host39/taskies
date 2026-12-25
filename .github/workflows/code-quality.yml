@@ -264,8 +264,13 @@ jobs:
       - name: Run unit tests
         run: cargo test --workspace --locked
 
+      - name: Sign in to hosted MCP with Chrome
+        env:
+          CHROME_BIN: google-chrome
+        run: cargo test --locked -p taskies-api --lib routes::mcp::hosted_mcp_chromium -- --ignored --exact
+
       - name: Run database tests
-        run: bash scripts/with-env.sh apps/api/.env.local cargo test --workspace -- --ignored --skip write_fixture
+        run: bash scripts/with-env.sh apps/api/.env.local cargo test --workspace -- --ignored --skip write_fixture --skip hosted_mcp_chromium
 
       - name: Check contract bindings are current
         run: |

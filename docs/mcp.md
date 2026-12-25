@@ -148,6 +148,10 @@ MCP's authorization flow ([MCP authorization](https://modelcontextprotocol.io/sp
 
 The sign-in page offers the methods the API accepts (`GET /api/auth/setup`, asked at most once a minute): **Sign in with** the OpenID Connect provider, and the Taskies username and password, and, for an account with end-to-end encryption that the password does not unlock, its encryption passphrase or a recovery key. It names the client and the host the code goes to, offers **Read only**, and says who can read the data ([Trust](#trust)). It is one HTML page with its style inline, no scripts and nothing from another host, under a Content Security Policy of that style's hash, `frame-ancestors 'none'` and `X-Frame-Options: DENY`; the form only accepts posts from its own origin.
 
+Both the sign-in and unlock pages set the referrer policy to `same-origin` in HTML. This keeps the browser's `Origin` on form submissions even when a reverse proxy sets `Referrer-Policy: no-referrer`. The server refuses foreign and `null` origins.
+
+To run the hosted sign-in check with Node 22 or newer and Chromium, use `cargo test --locked -p taskies-api --lib routes::mcp::hosted_mcp_chromium -- --ignored --exact`. Set `CHROME_BIN` if the executable is named differently. The check starts local servers and a temporary browser profile, unlocks an encrypted test account, and adds and finds a task.
+
 On submit with a password `taskies-mcp`:
 
 1. Signs in to the API over OPAQUE with rsauth's client (the key stretching runs on this machine, at most two sign-ins at a time; others wait up to 20 seconds, then get "busy, try again"). It keeps no device token, which would stand for everybody who signs in here, so an account that strangers locked waits here too. The result is a normal rsauth session, which the account's session list (`GET /api/auth/sessions`, Settings, Accounts) shows as `taskies-mcp (<client name>)`.
