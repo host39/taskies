@@ -88,12 +88,13 @@ jobs:
           web="taskies-web-$version"
           mkdir -p "$server" "$authelia"
           cp out/regular/server out/regular/migrate "$server/"
-          cp apps/api/.env.sample "$server/env.sample"
+          cp apps/api/.env.production.sample "$server/env.sample"
           cp out/authelia/server out/authelia/migrate "$authelia/"
           # OpenID Connect is the only method this build has. The settings of the others stop it.
           sed -E -e 's/^AUTH_METHODS=.*/AUTH_METHODS=oidc/' \
             -e 's/^AUTH_(OPAQUE|REGISTRATION|EMAIL|PRODUCT|PASSWORD)/# &/' \
-            apps/api/.env.sample > "$authelia/env.sample"
+            apps/api/.env.production.sample > "$authelia/env.sample"
+          bash scripts/check-release-env.sh "$server/env.sample" "$authelia/env.sample"
           cp LICENSE "$server/"
           cp LICENSE "$authelia/"
           tar -czf "$server.tar.gz" "$server"

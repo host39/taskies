@@ -12,6 +12,8 @@ docker build -f apps/api/Dockerfile -t taskies-api .
 
 Create the PostgreSQL database first. Store the [API environment](./env.md) outside the repository, for example in a protected `/etc/taskies/api.env` file. Set `ENVIRONMENT=production`, set up sign-in (below) and supply `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. Use a hostname reachable from the container. PostgreSQL TLS verification defaults to on in production. For a private CA, mount its certificate read-only and set `DB_SSL_ROOT_CERT` to the path inside the container.
 
+Release archives include a production `env.sample` with registration off and generation commands for required secrets. The source checkout has the same template at [`apps/api/.env.production.sample`](../apps/api/.env.production.sample). The separate local development sample uses public credentials and is restricted to a loopback listener and a loopback sign-in URL.
+
 ### Sign-In
 
 For sign-in set `AUTH_PUBLIC_URL` to the address the apps reach the API at (`https://tasks.example.com`, or `https://api.example.com` when the API has a host of its own; [env.md](./env.md#authentication)), set `AUTH_METHODS` (`password`, `oidc`, `email`, `passkey`, `forward`, comma-separated) and only the settings of those methods, with `password` also `AUTH_OPAQUE_SETUP` from your secret store (generate it once, [env.md](./env.md#passwords)), set `AUTH_ENCRYPTION_KEY` (`openssl rand -base64 32 | tr '+/' '-_'`, from your secret store, with a copy kept apart from the database backups), set `AUTH_SETUP_TOKEN` (or copy the generated one from the log, `rsauth.setup.token-issued`) to create the first administrator, decide on `AUTH_REGISTRATION` (`off`, `pending` or `open`), and list the reverse proxy in `AUTH_TRUSTED_PROXIES`.
