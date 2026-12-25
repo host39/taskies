@@ -3,20 +3,21 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::{Json, Router, routing};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
 use hyper_util::rt::TokioExecutor;
 use rustls::{ClientConfig, RootCertStore};
 use serde_json::{Value, json};
-use taskies_middleware::{Caller, JsonBody};
+use taskies_contracts::ErrorResponse;
+use taskies_middleware::{Caller, HttpError, JsonBody};
 use tokio::sync::Semaphore;
-use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::config::{AppState, AssistantKind};
 
@@ -25,9 +26,21 @@ static CLIENT: OnceLock<Option<Transport>> = OnceLock::new();
 static STREAMS: Semaphore = Semaphore::const_new(8);
 
 pub fn router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::from(Router::new().route("/v1/assistant", routing::get(provider).post(relay)))
+    OpenApiRouter::new().routes(routes!(provider, relay))
 }
 
+/// Returns the configured assistant's public metadata.
+#[utoipa::path(
+    get,
+    path = "/v1/assistant",
+    tag = "assistant",
+    security(("bearerAuth" = [])),
+    responses(
+        (status = OK, description = "Public provider metadata", body = Value),
+        (status = NO_CONTENT, description = "No provider is configured"),
+        (status = UNAUTHORIZED, description = "Sign-in required", body = ErrorResponse),
+    ),
+)]
 async fn provider(State(state): State<AppState>, _caller: Caller) -> Response {
     let Some(config) = &state.config.assistant else {
         return StatusCode::NO_CONTENT.into_response();
@@ -39,20 +52,43 @@ async fn provider(State(state): State<AppState>, _caller: Caller) -> Response {
         .into_response()
 }
 
+/// Streams a response from the operator's configured provider.
+#[utoipa::path(
+    post,
+    path = "/v1/assistant",
+    tag = "assistant",
+    security(("bearerAuth" = [])),
+    request_body = Value,
+    responses(
+        (status = OK, description = "Provider event stream", body = String, content_type = "text/event-stream"),
+        (status = BAD_REQUEST, description = "Invalid assistant request", body = ErrorResponse),
+        (status = UNAUTHORIZED, description = "Sign-in required", body = ErrorResponse),
+        (status = NOT_FOUND, description = "No provider is configured", body = ErrorResponse),
+        (status = TOO_MANY_REQUESTS, description = "The assistant is busy", body = ErrorResponse),
+        (status = BAD_GATEWAY, description = "Provider request failed", body = ErrorResponse),
+        (status = GATEWAY_TIMEOUT, description = "The provider timed out", body = ErrorResponse),
+    ),
+)]
 async fn relay(
     State(state): State<AppState>,
     _caller: Caller,
     JsonBody(body): JsonBody<Value>,
-) -> Result<Response, StatusCode> {
-    let config = state
-        .config
-        .assistant
-        .as_ref()
-        .ok_or(StatusCode::NOT_FOUND)?;
-    let body = request_body(body, &config.model, config.kind).ok_or(StatusCode::BAD_REQUEST)?;
-    let permit = STREAMS
-        .try_acquire()
-        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+) -> Result<Response, HttpError> {
+    let config = state.config.assistant.as_ref().ok_or_else(|| {
+        assistant_error(
+            StatusCode::NOT_FOUND,
+            "The assistant is not configured",
+            "ASSISTANT_OFF",
+        )
+    })?;
+    let body = request_body(body, &config.model, config.kind).ok_or_else(|| {
+        assistant_error(
+            StatusCode::BAD_REQUEST,
+            "Expected an array of messages",
+            "VALIDATION_ERROR",
+        )
+    })?;
+    let permit = STREAMS.try_acquire().map_err(|_| assistant_busy())?;
     let mut request = hyper::Request::post(config.endpoint.as_str())
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::ACCEPT, "text/event-stream");
@@ -65,9 +101,9 @@ async fn relay(
             AssistantKind::Compatible => {
                 let mut value = HeaderValue::from_str(&format!(
                     "Bearer {}",
-                    key.to_str().map_err(|_| StatusCode::BAD_GATEWAY)?
+                    key.to_str().map_err(|_| provider_unavailable())?
                 ))
-                .map_err(|_| StatusCode::BAD_GATEWAY)?;
+                .map_err(|_| provider_unavailable())?;
                 value.set_sensitive(true);
                 request.header(header::AUTHORIZATION, value)
             }
@@ -75,24 +111,30 @@ async fn relay(
     }
     let request = request
         .body(Full::new(Bytes::from(body.to_string())))
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        .map_err(|_| provider_unavailable())?;
     let client = CLIENT
         .get_or_init(transport)
         .as_ref()
-        .ok_or(StatusCode::BAD_GATEWAY)?;
+        .ok_or_else(provider_unavailable)?;
     let response = tokio::time::timeout(Duration::from_secs(30), client.request(request))
         .await
-        .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        .map_err(|_| {
+            assistant_error(
+                StatusCode::GATEWAY_TIMEOUT,
+                "The assistant provider timed out",
+                "ASSISTANT_PROVIDER_TIMEOUT",
+            )
+        })?
+        .map_err(|_| provider_unavailable())?;
     if response.status() == StatusCode::TOO_MANY_REQUESTS {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
+        return Err(assistant_busy());
     }
     let event_stream = response
         .headers()
         .get(header::CONTENT_TYPE)
         .is_some_and(|value| value.as_bytes().starts_with(b"text/event-stream"));
     if !response.status().is_success() || !event_stream {
-        return Err(StatusCode::BAD_GATEWAY);
+        return Err(provider_unavailable());
     }
 
     let body = Limited::new(response.into_body(), 8 * 1024 * 1024);
@@ -124,6 +166,29 @@ async fn relay(
         Body::from_stream(stream),
     )
         .into_response())
+}
+
+fn assistant_error(status: StatusCode, message: &str, code: &str) -> HttpError {
+    HttpError::Status {
+        status,
+        body: Box::new(ErrorResponse::new(message, code)),
+    }
+}
+
+fn assistant_busy() -> HttpError {
+    assistant_error(
+        StatusCode::TOO_MANY_REQUESTS,
+        "The assistant is busy. Try again shortly",
+        "ASSISTANT_BUSY",
+    )
+}
+
+fn provider_unavailable() -> HttpError {
+    assistant_error(
+        StatusCode::BAD_GATEWAY,
+        "The assistant provider could not complete the request",
+        "ASSISTANT_PROVIDER_UNAVAILABLE",
+    )
 }
 
 fn request_body(body: Value, model: &str, kind: AssistantKind) -> Option<Value> {
