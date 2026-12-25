@@ -48,6 +48,7 @@ import { newId } from "@web/ids";
 import { log } from "@web/logging";
 import { type Change, syncKey } from "@web/store/types";
 import { etesyncKey } from "@web/sync/passphrase/stretch";
+import { accountRequest } from "@web/sync/request";
 import {
   type Adapter,
   type Fetch,
@@ -144,7 +145,7 @@ class Client {
     if (body) headers["content-type"] = "application/msgpack";
     if (this.token) headers.authorization = `Token ${this.token}`;
     try {
-      return await this.fetcher(`${apiBase(this.url)}${path}`, {
+      return await accountRequest(this.fetcher, `${apiBase(this.url)}${path}`, {
         method,
         headers,
         body: body as BodyInit | undefined,

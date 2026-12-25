@@ -73,6 +73,7 @@ import {
   SharingRoutes,
   type SharingSeen,
 } from "@web/sync/groups";
+import { accountRequest } from "@web/sync/request";
 import {
   type Adapter,
   chunks,
@@ -237,7 +238,7 @@ class TaskiesFiles implements Files {
 
   private async send(input: string, init: RequestInit): Promise<Response> {
     try {
-      return await this.fetcher(input, init);
+      return await accountRequest(this.fetcher, input, init);
     } catch {
       throw new SyncError("The server cannot be reached.", "offline");
     }
@@ -1102,7 +1103,7 @@ export class TaskiesAdapter implements Adapter {
     const route = leaving ? apiRoutes.syncPlaintext : apiRoutes.sync;
     let response: Response;
     try {
-      response = await this.fetcher(`${baseUrl(account.url)}${route}`, {
+      response = await accountRequest(this.fetcher, `${baseUrl(account.url)}${route}`, {
         method: "POST",
         headers: {
           authorization: `Bearer ${secret}`,

@@ -17,6 +17,7 @@ import {
   restoreResultSchema,
 } from "@taskies/contracts";
 import { baseUrl } from "@web/sync/auth";
+import { accountRequest } from "@web/sync/request";
 import type { z } from "zod";
 
 export type { BackupInfo, BackupOverview, BackupPreview, BackupSettings, RestoreResult };
@@ -33,7 +34,7 @@ async function request<T>(
 ): Promise<T> {
   let response: Response;
   try {
-    response = await fetcher(`${baseUrl(url)}${path}`, {
+    response = await accountRequest(fetcher, `${baseUrl(url)}${path}`, {
       method: init.method ?? "GET",
       headers: {
         authorization: `Bearer ${token}`,

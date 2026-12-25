@@ -143,8 +143,8 @@ pub fn canonical_href(href: &str) -> String {
 }
 
 #[wasm_bindgen(js_name = joinHref)]
-pub fn join_href(base: &str, href: &str) -> String {
-    dav::join(base, href)
+pub fn join_href(base: &str, href: &str) -> Result<String, JsError> {
+    dav::join(base, href).map_err(|error| JsError::new(&error.to_string()))
 }
 
 #[wasm_bindgen(js_name = newSyncState)]

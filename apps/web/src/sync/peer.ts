@@ -18,6 +18,7 @@ import {
 } from "@taskies/contracts";
 import type { PlanningField } from "@web/sync/milestones-planning";
 import { type OccurrenceEdit, occurrence } from "@web/sync/milestones-recurrence";
+import { accountRequest } from "@web/sync/request";
 import type { Fetch } from "@web/sync/types";
 import { z } from "zod";
 
@@ -239,13 +240,10 @@ export class Peer {
   }
 
   private readonly request: Fetch = async (url, init) => {
-    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(30_000)]);
-    // Tauri uses maxRedirections instead of the browser's redirect option.
+    const signal = init?.signal ? AbortSignal.any([this.signal, init.signal]) : this.signal;
     const options = {
       ...init,
       signal,
-      maxRedirections: 0,
-      redirect: "error",
       credentials: "omit",
       cache: "no-store",
       referrerPolicy: "no-referrer",
@@ -253,11 +251,9 @@ export class Peer {
     let refusal: number;
     let encrypted = false;
     try {
-      signal.throwIfAborted();
-      const response = await this.fetcher(url, options);
-      signal.throwIfAborted();
-      if (response.ok && !response.redirected) return response;
-      refusal = response.redirected ? 502 : response.status;
+      const response = await accountRequest(this.fetcher, url, options);
+      if (response.ok) return response;
+      refusal = response.status;
       if (refusal === 409 || refusal === 422)
         encrypted = encryptedSchema.safeParse(await response.json().catch(() => null)).success;
       else await response.body?.cancel().catch(() => undefined);

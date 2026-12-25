@@ -269,6 +269,10 @@ Files are stored by user and the SHA-256 of the attachment id, so ids never beco
 
 ## CalDAV
 
+Use the final HTTPS URL of the server. Account requests refuse redirects, and CalDAV’s principal, home, calendar and resource URLs must keep the same scheme, host and effective port. A reverse proxy must publish the external HTTPS address in DAV responses. If discovery stops, correct the server address or proxy configuration and retry. Local development may use HTTP on localhost, 127.0.0.1 or [::1].
+
+Sync requests time out after 30 seconds, or 20 seconds for WebDAV. A timeout does not confirm a write.
+
 A CalDAV account maps each task calendar (a collection with `VTODO` in `supported-calendar-component-set`) to one Taskies project, and each `VTODO` resource to one task. The mapping and the protocol pieces are pure Rust in `packages/caldav` (crate `taskies-caldav`): iCalendar parse and print, the WebDAV XML bodies, and the sync plan. The web app reaches it through `@taskies/wasm` and does the HTTP itself with `fetch`.
 
 | Taskies | VTODO |

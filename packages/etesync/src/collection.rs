@@ -84,23 +84,23 @@ pub struct Details<'a> {
     pub mtime: i64,
 }
 
-fn type_uid(account: &Keys) -> Vec<u8> {
+fn type_uid(account: &Keys) -> Result<Vec<u8>, EtesyncError> {
     let padded = sodium::pad(TASKS.as_bytes(), TYPE_SIZE);
     account.deterministic_encrypt(&padded[..TYPE_SIZE])
 }
 
 /// The body of `collection/list_multi/` for task lists.
-pub fn list_body(account_key: &[u8; KEY_SIZE]) -> Vec<u8> {
+pub fn list_body(account_key: &[u8; KEY_SIZE]) -> Result<Vec<u8>, EtesyncError> {
     let account = account_keys(account_key);
-    wire::encode(&ListMulti {
-        collection_types: vec![ByteBuf::from(type_uid(&account))],
-    })
+    Ok(wire::encode(&ListMulti {
+        collection_types: vec![ByteBuf::from(type_uid(&account)?)],
+    }))
 }
 
 /// Reads a page of task lists. A list that cannot be opened is returned with its `error`.
 pub fn read_lists(account_key: &[u8; KEY_SIZE], bytes: &[u8]) -> Result<Lists, EtesyncError> {
     let account = account_keys(account_key);
-    let kind = type_uid(&account);
+    let kind = type_uid(&account)?;
     let page: CollectionList = wire::decode(bytes)?;
     let lists = page
         .data
@@ -149,7 +149,7 @@ pub fn read_lists(account_key: &[u8; KEY_SIZE], bytes: &[u8]) -> Result<Lists, E
 
 fn list_keys(account_key: &[u8; KEY_SIZE], key: &str) -> Result<Keys, EtesyncError> {
     let account = account_keys(account_key);
-    item::collection_keys(&account, &sodium::unbase64(key)?, &type_uid(&account))
+    item::collection_keys(&account, &sodium::unbase64(key)?, &type_uid(&account)?)
 }
 
 fn meta(details: Details) -> Meta {
@@ -168,11 +168,12 @@ pub fn create_body(
     fill: Fill,
 ) -> Result<(Upload, String), EtesyncError> {
     let account = account_keys(account_key);
-    let kind = type_uid(&account);
+    let kind = type_uid(&account)?;
     let mut key = [0; KEY_SIZE];
     fill(&mut key);
     let sealed = account.encrypt(&key, &kind, fill);
     key.fill(0);
+    let sealed = sealed?;
     let collection = item::collection_keys(&account, &sealed, &kind)?;
     let uid = item::new_uid(fill);
     let item = sealed_item(&collection, &uid, None, &meta(details), &[], false, fill)?;
@@ -316,6 +317,6 @@ fn sealed_item(
         ..wire::Item::default()
     };
     let keys = item::keys(collection, &item)?;
-    item.content = item::seal(&keys, uid, meta, content, deleted, fill);
+    item.content = item::seal(&keys, uid, meta, content, deleted, fill)?;
     Ok(item)
 }

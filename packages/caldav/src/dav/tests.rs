@@ -247,19 +247,19 @@ fn canonical_hrefs_compare_across_encodings() {
 fn joins_hrefs_to_the_request_url() {
     let base = "https://dav.example.com/remote.php/dav/calendars/alex/";
     assert_eq!(
-        join(base, "/remote.php/dav/x.ics"),
+        join(base, "/remote.php/dav/x.ics").expect("absolute path"),
         "https://dav.example.com/remote.php/dav/x.ics"
     );
     assert_eq!(
-        join(base, "tasks/"),
+        join(base, "tasks/").expect("relative path"),
         "https://dav.example.com/remote.php/dav/calendars/alex/tasks/"
     );
     assert_eq!(
-        join(base, "https://other.example.com/y"),
-        "https://other.example.com/y"
+        join(base, "https://DAV.example.com:443/a").expect("same origin"),
+        "https://dav.example.com/a"
     );
     assert_eq!(
-        join("https://dav.example.com", "/a"),
+        join("https://dav.example.com", "/a").expect("root"),
         "https://dav.example.com/a"
     );
 }

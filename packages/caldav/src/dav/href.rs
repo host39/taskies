@@ -14,33 +14,31 @@ pub fn canonical(href: &str) -> String {
     encode(&decode(path))
 }
 
-/// The URL of `href` against `base` (the URL a response came from): full URLs stay, absolute
-/// paths take the origin of `base`, relative paths its directory.
-pub fn join(base: &str, href: &str) -> String {
-    let href = href.trim();
-    if href.contains("://") {
-        return href.to_owned();
+/// Resolve an href only within the configured account origin, before canonicalizing its path.
+pub fn join(base: &str, href: &str) -> Result<String, crate::CaldavError> {
+    let invalid = || crate::CaldavError::xml("invalid calendar address");
+    if [base, href]
+        .iter()
+        .any(|value| value.contains('\\') || value.contains(char::is_control))
+    {
+        return Err(invalid());
     }
-    let origin_end = base
-        .find("://")
-        .map(|scheme| {
-            base.get(scheme + 3..)
-                .unwrap_or_default()
-                .find('/')
-                .map_or(base.len(), |slash| scheme + 3 + slash)
-        })
-        .unwrap_or(0);
-    if href.starts_with('/') {
-        return format!("{}{href}", base.get(..origin_end).unwrap_or_default());
+    let base = url::Url::parse(base).map_err(|_| invalid())?;
+    let target = base.join(href.trim()).map_err(|_| invalid())?;
+    if !matches!(base.scheme(), "https" | "http")
+        || !base.has_host()
+        || !base.username().is_empty()
+        || base.password().is_some()
+        || !target.username().is_empty()
+        || target.password().is_some()
+        || !matches!(target.scheme(), "https" | "http")
+        || target.origin() != base.origin()
+    {
+        return Err(crate::CaldavError::xml(
+            "calendar address must stay on the configured server",
+        ));
     }
-    let directory = base
-        .rfind('/')
-        .filter(|&slash| slash >= origin_end)
-        .map_or_else(
-            || format!("{base}/"),
-            |slash| base.get(..=slash).unwrap_or_default().to_owned(),
-        );
-    format!("{directory}{href}")
+    Ok(target.into())
 }
 
 /// The href of a new resource for a task in the calendar at `collection`: the task id with
