@@ -139,6 +139,8 @@ export const apiRoutes = {
   setup: "/api/auth/setup",
   oidcSession: "/api/auth/oidc/session",
   oidcSetup: "/api/auth/oidc/setup",
+  forwardSession: "/api/auth/forward/session",
+  forwardSetup: "/api/auth/forward/setup",
   /** The phone apps' OpenID Connect redirect URI, a page that opens the app (Taskies, not rsauth). */
   oidcApp: "/api/oidc/app",
   emailStart: "/api/auth/email/start",
