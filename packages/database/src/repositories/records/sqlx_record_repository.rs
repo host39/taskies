@@ -6,10 +6,10 @@ use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use serde_json::Value;
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::{Acquire, PgConnection, Postgres, Transaction};
 use taskies_core::{
-    DomainError, DomainResult, Kind, Record, RecordRepository, RecordTransaction, Role, Share,
-    Status, Write,
+    DomainError, DomainResult, Kind, PULL_BYTES, QUOTA_EXCEEDED, RawData, Record, RecordRepository,
+    RecordTransaction, Role, Share, Status, Write,
 };
 use uuid::Uuid;
 
@@ -22,11 +22,19 @@ const LOCK_CLASS: i32 = 0x7461_736b;
 #[derive(Clone, Debug)]
 pub struct SqlxRecordRepository {
     pool: DbPool,
+    quota: i64,
 }
 
 impl SqlxRecordRepository {
+    pub const DEFAULT_RECORD_QUOTA: i64 = 256 * 1024 * 1024;
+
     pub fn new(pool: DbPool) -> Self {
-        Self { pool }
+        Self::with_record_quota(pool, Self::DEFAULT_RECORD_QUOTA)
+    }
+
+    /// Storage budget per owner, independent of the attachment quota.
+    pub fn with_record_quota(pool: DbPool, quota: i64) -> Self {
+        Self { pool, quota }
     }
 
     async fn start(
@@ -41,9 +49,24 @@ impl SqlxRecordRepository {
             .map_err(|error| DomainError::internal(key, error))?;
         lock_users(&mut transaction, &[user])
             .await
-            .map_err(|error| DomainError::internal(key, error))?;
+            .map_err(|error| lock_error(key, error))?;
         Ok(transaction)
     }
+}
+
+pub(crate) fn lock_error(key: &'static str, error: sqlx::Error) -> DomainError {
+    if error
+        .as_database_error()
+        .and_then(|error| error.code())
+        .as_deref()
+        == Some("55P03")
+    {
+        return DomainError::business_rule(
+            "The account is busy. Try again shortly.",
+            "ACCOUNT_BUSY",
+        );
+    }
+    DomainError::internal(key, error)
 }
 
 /// Takes the sync locks of these users until the transaction ends, always in the same order, so
@@ -52,6 +75,10 @@ pub(crate) async fn lock_users(
     connection: &mut PgConnection,
     users: &[Uuid],
 ) -> Result<(), sqlx::Error> {
+    // Bound time waiting on this connection, then reset automatically at transaction end.
+    sqlx::query("SET LOCAL lock_timeout = '2s'")
+        .execute(&mut *connection)
+        .await?;
     sqlx::query(
         "SELECT pg_advisory_xact_lock($1, key) FROM (
            SELECT DISTINCT hashtext(id::text) AS key FROM UNNEST($2::uuid[]) AS id ORDER BY key
@@ -113,8 +140,11 @@ struct SharedRow {
 #[derive(sqlx::FromRow)]
 struct PulledRow {
     shared: bool,
-    #[sqlx(flatten)]
-    record: RecordRow,
+    kind: String,
+    id: String,
+    data: Option<String>,
+    seq: i64,
+    updated_at: i64,
 }
 
 pub(crate) fn role_of(value: &str) -> DomainResult<Role> {
@@ -131,7 +161,11 @@ fn to_records(rows: Vec<RecordRow>) -> DomainResult<Vec<Record>> {
 impl RecordRepository for SqlxRecordRepository {
     async fn begin(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
         let transaction = self.start(user, "database.records.begin.failed").await?;
-        Ok(Box::new(SqlxRecordTransaction { transaction, user }))
+        Ok(Box::new(SqlxRecordTransaction {
+            transaction,
+            user,
+            quota: self.quota,
+        }))
     }
 
     async fn begin_shared(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
@@ -145,10 +179,16 @@ impl RecordRepository for SqlxRecordRepository {
             let mut transaction = self.pool.begin().await.map_err(failed)?;
             let mut users = known.clone();
             users.push(user);
-            lock_users(&mut transaction, &users).await.map_err(failed)?;
+            lock_users(&mut transaction, &users)
+                .await
+                .map_err(|error| lock_error("database.records.begin.failed", error))?;
             let current = owners(&mut transaction, user).await.map_err(failed)?;
             if current.iter().all(|owner| known.contains(owner)) {
-                return Ok(Box::new(SqlxRecordTransaction { transaction, user }));
+                return Ok(Box::new(SqlxRecordTransaction {
+                    transaction,
+                    user,
+                    quota: self.quota,
+                }));
             }
             known = current;
         }
@@ -257,8 +297,23 @@ impl RecordRepository for SqlxRecordRepository {
 }
 
 struct SqlxRecordTransaction {
+    quota: i64,
     transaction: Transaction<'static, Postgres>,
     user: Uuid,
+}
+
+// pg_column_size counts stored (including compressed) JSON without expanding every
+// document. Charge for the key and row even when only a tombstone remains.
+async fn usage(connection: &mut PgConnection, owner: Uuid) -> DomainResult<i64> {
+    sqlx::query_scalar(
+        "SELECT coalesce(sum(128 + octet_length(id) + coalesce(pg_column_size(data), 0)
+            + coalesce(pg_column_size(paired_deletion), 0)), 0)
+         FROM records WHERE user_id = $1",
+    )
+    .bind(owner)
+    .fetch_one(connection)
+    .await
+    .map_err(|error| DomainError::internal("database.records.usage.failed", error))
 }
 
 #[async_trait]
@@ -326,6 +381,14 @@ impl RecordTransaction for SqlxRecordTransaction {
     }
 
     async fn write_in(&mut self, owner: Uuid, writes: &[Write]) -> DomainResult<Vec<i64>> {
+        if writes.is_empty() {
+            return Ok(Vec::new());
+        }
+        // The transaction holds the owner's advisory lock, including shared edits.
+        // Roll back just these writes even if a caller catches the error and commits.
+        let failed = |error| DomainError::internal("database.records.write.failed", error);
+        let before = usage(&mut self.transaction, owner).await?;
+        let mut batch = self.transaction.begin().await.map_err(failed)?;
         let kinds: Vec<&str> = writes.iter().map(|write| write.kind.as_str()).collect();
         let ids: Vec<&str> = writes.iter().map(|write| write.id.as_str()).collect();
         let data: Vec<Option<String>> = writes
@@ -381,9 +444,21 @@ impl RecordTransaction for SqlxRecordTransaction {
         .bind(ids)
         .bind(data)
         .bind(times)
-        .fetch_all(&mut *self.transaction)
+        .fetch_all(&mut *batch)
         .await
         .map_err(|error| DomainError::internal("database.records.write.failed", error))?;
+
+        let after = usage(&mut batch, owner).await?;
+        if after > self.quota && after > before {
+            batch.rollback().await.map_err(failed)?;
+            return Err(DomainError::business_rule(
+                "Record storage is full. Remove unused records to make room.",
+                QUOTA_EXCEEDED,
+            )
+            .with_context("used", before)
+            .with_context("quota", self.quota));
+        }
+        batch.commit().await.map_err(failed)?;
 
         let seqs: HashMap<(String, String), i64> = rows
             .into_iter()
@@ -525,11 +600,13 @@ impl RecordTransaction for SqlxRecordTransaction {
         after: i64,
         skip: &[i64],
         limit: usize,
-    ) -> DomainResult<Vec<(bool, Record)>> {
+    ) -> DomainResult<Vec<(bool, Record<RawData>)>> {
         // What the user can reach has at most one live record per kind and id: their own, or
         // else the one in the list they joined first (two owners may use the same id). A deletion
         // is left out while there is one, since the record that replaced it (a move between
         // lists) may be one the device just pushed.
+        // Return the row crossing the byte limit as lookahead. Always include a second
+        // row when available, even if a historical first row exceeds the whole budget.
         let rows: Vec<PulledRow> = sqlx::query_as(
             "WITH shared AS NOT MATERIALIZED (
                SELECT record.kind, record.id, record.data, record.seq, record.updated_at
@@ -562,18 +639,50 @@ impl RecordTransaction for SqlxRecordTransaction {
                  AND NOT EXISTS (SELECT 1 FROM records own
                                  WHERE own.user_id = $1 AND own.kind = gone.kind
                                    AND own.id = gone.id AND own.data IS NOT NULL)
+             ), page AS (
+               SELECT * FROM pulled WHERE NOT (seq = ANY($3::bigint[])) ORDER BY seq LIMIT $4
+             ), sized AS (
+               SELECT *, row_number() OVER (ORDER BY seq) AS position,
+                 sum(coalesce(octet_length(data::text), 0)) OVER (
+                   ORDER BY seq ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+               ) AS prior_bytes FROM page
              )
-             SELECT * FROM pulled WHERE NOT (seq = ANY($3::bigint[])) ORDER BY seq LIMIT $4",
+             SELECT shared, kind, id, data::text AS data, seq, updated_at FROM sized
+             WHERE position <= 2 OR prior_bytes <= $5
+             ORDER BY seq",
         )
         .bind(self.user)
         .bind(after)
         .bind(skip)
         .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .bind(PULL_BYTES as i64)
         .fetch_all(&mut *self.transaction)
         .await
         .map_err(|error| DomainError::internal("database.records.pull.failed", error))?;
         rows.into_iter()
-            .map(|row| Ok((row.shared, row.record.try_into()?)))
+            .map(|row| {
+                let kind = row
+                    .kind
+                    .parse::<Kind>()
+                    .map_err(|kind| DomainError::internal("database.records.kind.unknown", kind))?;
+                let data = row
+                    .data
+                    .map(serde_json::value::RawValue::from_string)
+                    .transpose()
+                    .map_err(|error| {
+                        DomainError::internal("database.records.data.invalid", error)
+                    })?;
+                Ok((
+                    row.shared,
+                    Record {
+                        kind,
+                        id: row.id,
+                        data,
+                        seq: row.seq,
+                        updated_at: row.updated_at,
+                    },
+                ))
+            })
             .collect()
     }
 

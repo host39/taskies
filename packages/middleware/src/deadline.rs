@@ -1,5 +1,5 @@
 //! Request deadline: a request whose handler, including reading its body, takes longer than
-//! [`REQUEST_TIMEOUT`] ([`TRANSFER_TIMEOUT`] under `/api/v1`) gets `408 Request Timeout` and its work is dropped.
+//! [`REQUEST_TIMEOUT`] ([`TRANSFER_TIMEOUT`] for attachment transfers and restores) gets `408 Request Timeout` and its work is dropped.
 //!
 //! The deadline ends when the response head is ready, so a streamed response body is not cut off.
 //! The server bounds the time to send headers itself (`apps/api` `helpers::serve`).
@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use axum::extract::Request;
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
@@ -15,15 +15,18 @@ use crate::error_handler::HttpError;
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The limit of a request to `/api/v1`, which only signed-in people get to: attachment uploads of
-/// 25 MiB on a slow line, a first sync, a restore of a large backup.
+/// Allow more time to transfer a file or restore a backup.
 pub const TRANSFER_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 fn limit(request: &Request) -> Duration {
-    if request.uri().path().starts_with("/api/v1/") {
-        TRANSFER_TIMEOUT
-    } else {
-        REQUEST_TIMEOUT
+    let Some(path) = request.uri().path().strip_prefix("/api/v1/") else {
+        return REQUEST_TIMEOUT;
+    };
+    let parts: Vec<_> = path.split('/').collect();
+    match (request.method(), parts.as_slice()) {
+        (&Method::GET | &Method::PUT, ["attachments", _])
+        | (&Method::POST, ["backups", _, "restore"]) => TRANSFER_TIMEOUT,
+        _ => REQUEST_TIMEOUT,
     }
 }
 
@@ -40,43 +43,5 @@ pub async fn deadline(request: Request, next: Next) -> Response {
 }
 
 #[cfg(test)]
-mod tests {
-    use axum::Router;
-    use axum::body::Body;
-    use axum::routing::get;
-    use tower::ServiceExt;
-
-    use super::*;
-
-    async fn slow() -> &'static str {
-        tokio::time::sleep(REQUEST_TIMEOUT * 2).await;
-        "late"
-    }
-
-    fn app() -> Router {
-        Router::new()
-            .route("/fast", get(|| async { "ok" }))
-            .route("/slow", get(slow))
-            .route("/api/v1/slow", get(slow))
-            .layer(axum::middleware::from_fn(deadline))
-    }
-
-    async fn status(path: &str) -> StatusCode {
-        let request = Request::builder()
-            .uri(path)
-            .body(Body::empty())
-            .expect("request");
-        app().oneshot(request).await.expect("response").status()
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn answers_408_after_the_deadline() {
-        assert_eq!(status("/slow").await, StatusCode::REQUEST_TIMEOUT);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn leaves_fast_requests_and_transfers_alone() {
-        assert_eq!(status("/fast").await, StatusCode::OK);
-        assert_eq!(status("/api/v1/slow").await, StatusCode::OK);
-    }
-}
+#[path = "../tests/unit/deadline.rs"]
+mod tests;

@@ -7,10 +7,18 @@ use futures_util::StreamExt;
 use futures_util::stream::once;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
+use taskies_core::max_upload;
 use tower::ServiceExt;
 
-use super::*;
 use crate::helpers::testing::{PASSWORD, app, call, sign_in, sign_up};
+
+fn unread() -> Body {
+    let chunks =
+        futures_util::stream::poll_fn(|_| -> std::task::Poll<Option<Result<&str, Infallible>>> {
+            panic!("preflight must not poll the body");
+        });
+    Body::from_stream(chunks)
+}
 
 const HELLO_SHA: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
@@ -231,9 +239,17 @@ async fn answers_quota_and_size_limits() {
     }
     let first = raw(&app, "PUT", "/api/v1/attachments/b1", &token, big).await;
     assert_eq!(first.status, StatusCode::OK);
-    let full = raw(&app, "PUT", "/api/v1/attachments/b2", &token, big).await;
-    assert_eq!(full.status, StatusCode::INSUFFICIENT_STORAGE);
-    assert_eq!(json_body(&full)["code"], "QUOTA_EXCEEDED");
+    let request = Request::put("/api/v1/attachments/b2")
+        .header("authorization", format!("Bearer {token}"))
+        .body(unread())
+        .unwrap();
+    let full = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(full.status(), StatusCode::INSUFFICIENT_STORAGE);
+    let bytes = full.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["code"],
+        "QUOTA_EXCEEDED"
+    );
 
     let request = Request::builder()
         .method("PUT")
@@ -271,4 +287,63 @@ async fn an_interrupted_upload_can_be_retried() {
         StatusCode::OK
     );
     assert_eq!(raw(&app, "GET", uri, &token, b"").await.bytes, b"hello");
+}
+
+#[tokio::test]
+async fn preflight_refuses_a_missing_record_or_wrong_length_without_reading() {
+    let app = app().await;
+    let token = sign_up(&app, "alice").await;
+    push(&app, &token, record("a1", "note.txt", "text/plain")).await;
+    for (id, expected) in [
+        ("missing", StatusCode::NOT_FOUND),
+        ("a1", StatusCode::BAD_REQUEST),
+    ] {
+        let request = Request::put(format!("/api/v1/attachments/{id}"))
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-length", "4")
+            .body(unread())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected);
+    }
+}
+
+#[tokio::test]
+async fn pending_upload_leaves_other_accounts_free_and_cancellation_allows_retry() {
+    let app = app().await;
+    let alice = sign_up(&app, "alice").await;
+    let bob = sign_up(&app, "bob").await;
+    let uri = "/api/v1/attachments/a1";
+    for token in [&alice, &bob] {
+        push(&app, token, record("a1", "note.txt", "text/plain")).await;
+    }
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let first = once(async move {
+        started.send(()).unwrap();
+        Ok::<_, Infallible>("hel")
+    });
+    let request = Request::put(uri)
+        .header("authorization", format!("Bearer {alice}"))
+        .body(Body::from_stream(
+            first.chain(futures_util::stream::pending()),
+        ))
+        .unwrap();
+    let mut pending = Box::pin(app.clone().oneshot(request));
+    tokio::select! {
+        result = &mut pending => panic!("unexpected completion: {result:?}"),
+        result = ready => result.unwrap(),
+    }
+    assert_eq!(
+        raw(&app, "PUT", uri, &alice, b"hello").await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        raw(&app, "PUT", uri, &bob, b"hello").await.status,
+        StatusCode::OK
+    );
+    drop(pending);
+    assert_eq!(
+        raw(&app, "PUT", uri, &alice, b"hello").await.status,
+        StatusCode::OK
+    );
 }

@@ -12,7 +12,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use futures_util::stream;
-use taskies_core::{Blob, BlobKey, BlobStore, DomainError, DomainResult, Stored};
+use taskies_core::{Blob, BlobKey, BlobStore, DomainError, DomainResult, StagedBlob, Stored};
 use tokio::fs::{self, File};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::spawn_blocking;
@@ -50,13 +50,14 @@ fn missing(error: &io::Error) -> bool {
 /// Own the name before the first suspension after creation. Dropping either the
 /// opening task's result or the write future unlinks it, including on cancellation.
 struct Pending {
+    target: PathBuf,
     path: PathBuf,
     file: File,
     published: bool,
 }
 
 impl Pending {
-    fn create(folder: &Path) -> io::Result<Self> {
+    fn create(folder: &Path, target: PathBuf) -> io::Result<Self> {
         let mut directories = std::fs::DirBuilder::new();
         let mut options = std::fs::OpenOptions::new();
         #[cfg(unix)]
@@ -75,16 +76,28 @@ impl Pending {
         }
         Ok(Self {
             path,
+            target,
             file: File::from_std(file),
             published: false,
         })
     }
+}
 
-    async fn publish(mut self, target: &Path, bytes: &[u8]) -> io::Result<()> {
-        self.file.write_all(bytes).await?;
-        self.file.sync_all().await?;
+fn failed(error: io::Error) -> DomainError {
+    DomainError::internal("storage.local.write.failed", error)
+}
+
+#[async_trait]
+impl StagedBlob for Pending {
+    async fn write(&mut self, bytes: &[u8]) -> DomainResult<()> {
+        self.file.write_all(bytes).await.map_err(failed)
+    }
+
+    async fn publish(mut self: Box<Self>) -> DomainResult<()> {
+        self.file.flush().await.map_err(failed)?;
+        self.file.sync_all().await.map_err(failed)?;
         // No cancellation point between publication and releasing ownership.
-        std::fs::rename(&self.path, target)?;
+        std::fs::rename(&self.path, &self.target).map_err(failed)?;
         self.published = true;
         Ok(())
     }
@@ -96,11 +109,6 @@ impl Drop for Pending {
             let _ = std::fs::remove_file(&self.path);
         }
     }
-}
-
-async fn write(folder: PathBuf, target: &Path, bytes: &[u8]) -> io::Result<()> {
-    let pending = spawn_blocking(move || Pending::create(&folder)).await??;
-    pending.publish(target, bytes).await
 }
 
 /// Old staging files can survive a process crash. Only the exact names this
@@ -158,10 +166,23 @@ fn modified(metadata: &std::fs::Metadata) -> i64 {
 
 #[async_trait]
 impl BlobStore for LocalBlobs {
-    async fn put(&self, key: &BlobKey, bytes: Bytes) -> DomainResult<()> {
-        write(self.folder(key.user), &self.path(key), &bytes)
+    async fn stage(&self, key: &BlobKey) -> DomainResult<Option<Box<dyn StagedBlob>>> {
+        let folder = self.folder(key.user);
+        let target = self.path(key);
+        let pending = spawn_blocking(move || Pending::create(&folder, target))
             .await
-            .map_err(|error| DomainError::internal("storage.local.write.failed", error))
+            .map_err(|error| failed(error.into()))?
+            .map_err(failed)?;
+        Ok(Some(Box::new(pending)))
+    }
+
+    async fn put(&self, key: &BlobKey, bytes: Bytes) -> DomainResult<()> {
+        let mut pending = self
+            .stage(key)
+            .await?
+            .expect("local disk stages every write");
+        pending.write(&bytes).await?;
+        pending.publish().await
     }
 
     async fn get(&self, key: &BlobKey) -> DomainResult<Option<Blob>> {

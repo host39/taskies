@@ -11,7 +11,9 @@ use taskies_domain::model::{Link, LinkApp};
 use uuid::Uuid;
 
 use crate::domains::sharing::{Role, Share, group_of, list_of};
-use crate::domains::sync::{Kind, Record, RecordRepository, RecordTransaction, Status, Write};
+use crate::domains::sync::{
+    Kind, RawData, Record, RecordRepository, RecordTransaction, Status, Write,
+};
 use crate::shared::errors::DomainResult;
 
 type Key = (Uuid, Kind, String);
@@ -500,7 +502,7 @@ impl RecordTransaction for MemoryTransaction {
         after: i64,
         skip: &[i64],
         limit: usize,
-    ) -> DomainResult<Vec<(bool, Record)>> {
+    ) -> DomainResult<Vec<(bool, Record<RawData>)>> {
         let user = self.user;
         let mut shared = self.state.reached(user);
         shared.retain(|(_, record)| !self.state.live(user, record.kind, &record.id));
@@ -541,8 +543,11 @@ impl RecordTransaction for MemoryTransaction {
             .filter(|(_, record)| record.seq > after && !skip.contains(&record.seq))
             .collect();
         records.sort_by_key(|(_, record)| record.seq);
-        records.truncate(limit);
-        Ok(records)
+        records
+            .into_iter()
+            .take(limit)
+            .map(|(shared, record)| Ok((shared, record.encoded()?)))
+            .collect()
     }
 
     async fn commit(self: Box<Self>) -> DomainResult<()> {

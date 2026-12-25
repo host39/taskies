@@ -77,7 +77,10 @@ impl ApiContext {
         if auth.vault().is_none() {
             return Err("api.config.invalid AUTH_VAULT must be on: end-to-end encryption keeps its keys in the vault".into());
         }
-        let records = Arc::new(SqlxRecordRepository::new(db.clone()));
+        let records = Arc::new(SqlxRecordRepository::with_record_quota(
+            db.clone(),
+            config.record_quota,
+        ));
         let blobs: Arc<dyn BlobStore> = match &config.attachments.storage {
             StorageConfig::Local(dir) => Arc::new(LocalBlobs::new(dir.clone())),
             StorageConfig::S3(s3) => {

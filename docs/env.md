@@ -33,6 +33,7 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `DATABASE_URL` | No | none | Only for the ignored Postgres tests: the server where `#[sqlx::test]` makes a throwaway database per test (`postgres://postgres:postgres@localhost:5432/postgres` locally) |
 | `ATTACHMENTS_STORAGE` | No | `local` | Where attachment files live: `local` (the folder `ATTACHMENTS_DIR`) or `s3` (an S3-compatible bucket, the `S3_*` variables below) ([Attachments](#attachments)) |
 | `ATTACHMENTS_DIR` | No | `data/attachments` | Folder for attachment files with `local` storage, one subfolder per user |
+| `RECORDS_QUOTA_MB` | No | `256` | PostgreSQL record storage per owner in MiB. Growth beyond the [budget](./deployment-container.md) returns `507 QUOTA_EXCEEDED`. Set the same value on every replica. |
 | `ATTACHMENTS_QUOTA_MB` | No | `1024` | Storage per user in MiB; an upload past it answers `507 QUOTA_EXCEEDED` |
 | `ATTACHMENTS_GRACE_HOURS` | No | `24` | How long a file whose attachment record is deleted or missing stays before the hourly cleanup removes it |
 | `BACKUP_KEY` | No | none | The age post-quantum secret key (`AGE-SECRET-KEY-PQ-1...`) server backups are encrypted to; without it (or `BACKUP_KEY_FILE`) server backups are off ([Backups](#backups)) |

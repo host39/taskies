@@ -14,7 +14,7 @@ pub mod testing;
 // Domains
 pub use crate::domains::attachments::{
     AttachmentService, Blob, BlobKey, BlobStore, BlobStream, CHECKSUM_MISMATCH, FileInfo,
-    QUOTA_EXCEEDED, Stored, TOO_LARGE, Uploaded, max_upload,
+    QUOTA_EXCEEDED, StagedBlob, Stored, TOO_LARGE, Upload, Uploaded, max_upload,
 };
 pub use crate::domains::backups::{
     BACKUPS_OFF, BackupRepository, BackupService, Limits, Overview, Ports, Preview, RATE_LIMITED,
@@ -25,9 +25,9 @@ pub use crate::domains::sharing::{
     Role, Share, ShareRepository, SharingService, member_view,
 };
 pub use crate::domains::sync::{
-    Accepted, Change, Kind, MAX_DATA, MAX_ID, MAX_PUSH, PULL_LIMIT, Reason, Record,
-    RecordRepository, RecordTransaction, Rejected, Status, SyncService, Synced, Vaults, Write,
-    encrypted,
+    Accepted, Change, Kind, MAX_DATA, MAX_ID, MAX_PUSH, PULL_BYTES, PULL_LIMIT, RawData, Reason,
+    Record, RecordRepository, RecordTransaction, Rejected, Status, SyncService, Synced, Vaults,
+    Write, encrypted,
 };
 // Ports (interfaces implemented by adapters in other crates)
 pub use crate::ports::clock::{Clock, IdSource};

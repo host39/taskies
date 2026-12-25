@@ -10,7 +10,7 @@ use taskies_core::{
 };
 use uuid::Uuid;
 
-use crate::repositories::records::{lock_users, role_of};
+use crate::repositories::records::{lock_error, lock_users, role_of};
 use crate::types::DbPool;
 
 #[derive(Clone, Debug)]
@@ -154,7 +154,7 @@ impl ShareRepository for SqlxShareRepository {
     }
 
     async fn invite(&self, owner: Uuid, list: &str, member: &NewMember) -> DomainResult<bool> {
-        let failed = |error| DomainError::internal("database.shares.invite.failed", error);
+        let failed = |error| lock_error("database.shares.invite.failed", error);
         let mut transaction = self.start(&[owner]).await.map_err(failed)?;
         let added = sqlx::query(
             "INSERT INTO list_members (owner_id, list_id, user_id, role, invited_as)
@@ -183,7 +183,7 @@ impl ShareRepository for SqlxShareRepository {
         user: Uuid,
         role: Role,
     ) -> DomainResult<bool> {
-        let failed = |error| DomainError::internal("database.shares.role.failed", error);
+        let failed = |error| lock_error("database.shares.role.failed", error);
         // Under the member's lock too: a push of theirs in flight ends under the old role first.
         let mut transaction = self.start(&[owner, user]).await.map_err(failed)?;
         let changed = sqlx::query(
@@ -203,7 +203,7 @@ impl ShareRepository for SqlxShareRepository {
     }
 
     async fn remove(&self, owner: Uuid, list: &str, user: Uuid) -> DomainResult<bool> {
-        let failed = |error| DomainError::internal("database.shares.remove.failed", error);
+        let failed = |error| lock_error("database.shares.remove.failed", error);
         let mut transaction = self.start(&[owner, user]).await.map_err(failed)?;
         let removed = sqlx::query(
             "DELETE FROM list_members WHERE owner_id = $1 AND list_id = $2 AND user_id = $3",
@@ -252,7 +252,7 @@ impl ShareRepository for SqlxShareRepository {
     async fn accept(&self, user: Uuid, invitation: Uuid) -> DomainResult<Joined> {
         self.join(user, invitation)
             .await
-            .map_err(|error| DomainError::internal("database.shares.accept.failed", error))
+            .map_err(|error| lock_error("database.shares.accept.failed", error))
     }
 
     async fn decline(&self, user: Uuid, invitation: Uuid) -> DomainResult<bool> {

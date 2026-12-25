@@ -6,17 +6,15 @@
 //! with `X-Content-Type-Options: nosniff` and a sandboxing CSP, and types a browser would run
 //! (HTML, SVG, XML, scripts) are sent as `application/octet-stream`.
 
-use std::error::Error as _;
-
 use axum::Json;
-use axum::body::{Body, to_bytes};
+use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use http_body_util::LengthLimitError;
+use futures_util::StreamExt;
 use taskies_contracts::{CHECKSUM_HEADER, DetailsResponse, ErrorResponse, UploadedAttachment};
-use taskies_core::{DomainError, TOO_LARGE, max_upload};
-use taskies_domain::attachment::{MAX_SIZE, UNKNOWN_MIME};
+use taskies_core::DomainError;
+use taskies_domain::attachment::UNKNOWN_MIME;
 use taskies_middleware::{Caller, HttpError, PathParams, Session};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -58,31 +56,23 @@ pub async fn upload(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<DetailsResponse<UploadedAttachment>>, HttpError> {
-    let limit = usize::try_from(max_upload()).unwrap_or(usize::MAX);
     let declared = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
-    if declared.is_some_and(|length| length > max_upload()) {
-        return Err(too_large());
+    let mut upload = state
+        .attachments
+        .begin_upload(caller.user_id, &id, declared)
+        .await?;
+    let mut chunks = body.into_data_stream();
+    while let Some(chunk) = chunks.next().await {
+        let bytes = chunk.map_err(|_| DomainError::validation("The upload was interrupted."))?;
+        upload.write(&bytes).await?;
     }
-    let bytes = to_bytes(body, limit).await.map_err(|error| {
-        if error
-            .source()
-            .is_some_and(|source| source.is::<LengthLimitError>())
-        {
-            too_large()
-        } else {
-            HttpError::from(DomainError::validation("The upload was interrupted."))
-        }
-    })?;
     session.check(&state.auth).await?;
     let checksum = headers
         .get(CHECKSUM_HEADER)
         .and_then(|value| value.to_str().ok());
-    let uploaded = state
-        .attachments
-        .upload(caller.user_id, &id, bytes, checksum)
-        .await?;
+    let uploaded = upload.finish(checksum).await?;
     tracing::info!(user_id = %caller.user_id, size = uploaded.size, "api.attachments.uploaded");
     Ok(Json(DetailsResponse {
         data: UploadedAttachment {
@@ -152,16 +142,6 @@ pub async fn delete(
 ) -> Result<StatusCode, HttpError> {
     state.attachments.delete(caller.user_id, &id).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-fn too_large() -> HttpError {
-    HttpError::from(
-        DomainError::business_rule(
-            format!("The file is larger than {} MiB.", MAX_SIZE / (1024 * 1024)),
-            TOO_LARGE,
-        )
-        .with_context("limit", MAX_SIZE),
-    )
 }
 
 /// The `Content-Type` of a download: the stored type, unless a browser could run it (markup,

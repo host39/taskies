@@ -328,6 +328,17 @@ pub struct RecordVersion {
     pub updated_at: i64,
 }
 
+/// JSON forwarded from storage without allocating each nested value.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct StoredJson(pub Box<serde_json::value::RawValue>);
+
+impl PartialEq for StoredJson {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.get() == other.0.get()
+    }
+}
+
 /// A pulled record (`data: null` for a deletion).
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -336,7 +347,8 @@ pub struct SyncRecord {
     pub kind: String,
     pub id: String,
     #[schema(value_type = Option<Object>)]
-    pub data: Option<Value>,
+    #[cfg_attr(test, ts(as = "Option<Value>"))]
+    pub data: Option<StoredJson>,
     #[cfg_attr(test, ts(type = "number"))]
     pub seq: i64,
     #[cfg_attr(test, ts(type = "number"))]

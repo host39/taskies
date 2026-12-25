@@ -97,7 +97,7 @@ fn status_code(error: &DomainError) -> StatusCode {
         DomainError::BusinessRule { rule_code, .. } => match rule_code.as_str() {
             TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
             QUOTA_EXCEEDED => StatusCode::INSUFFICIENT_STORAGE,
-            RATE_LIMITED | INVITE_LIMITED => StatusCode::TOO_MANY_REQUESTS,
+            RATE_LIMITED | INVITE_LIMITED | "ACCOUNT_BUSY" => StatusCode::TOO_MANY_REQUESTS,
             BACKUPS_OFF => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::UNPROCESSABLE_ENTITY,
         },

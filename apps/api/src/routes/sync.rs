@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use taskies_contracts::sync::StoredJson;
 use taskies_contracts::{
     AcceptedChange, ClearRecordsRequest, DetailsResponse, ErrorResponse, PairedLabelRequest,
     PairedPlanningFields, PairedTimeEntry, PairedTimeRequest, PairedTimeSnapshot,
@@ -13,7 +14,7 @@ use taskies_contracts::{
     SyncRequest, SyncResponse, SyncStatus,
 };
 use taskies_core::{
-    Accepted, Change, DomainError, MAX_PUSH, Record, Rejected, Role, Status, Synced,
+    Accepted, Change, DomainError, MAX_PUSH, RawData, Record, Rejected, Role, Status, Synced,
     domains::sync::services::{
         PairedCompletionEdit, PairedDeletionTarget, PairedLabelEdit, PairedLinkEdit,
         PairedNotesEdit, PairedPlanningEdit, PairedTaskCreate, PairedTimeTarget, PairedTitleEdit,
@@ -93,7 +94,7 @@ pub async fn sync(
                 },
             )
             .await?;
-        return Ok(Json(to_response(result)));
+        return Ok(Json(to_response(result)?));
     }
     if let Some(notes) = body.paired_notes {
         if !body.push.is_empty()
@@ -120,7 +121,7 @@ pub async fn sync(
                 },
             )
             .await?;
-        return Ok(Json(to_response(result)));
+        return Ok(Json(to_response(result)?));
     }
     let read_deletion = body.paired_deletion_state.is_some();
     let write_deletion = body.paired_delete.is_some();
@@ -140,14 +141,14 @@ pub async fn sync(
             .sync
             .paired_deletion_state(caller.user_id, deletion_target(target))
             .await?;
-        return Ok(Json(to_response(result)));
+        return Ok(Json(to_response(result)?));
     }
     if let Some(delete) = body.paired_delete {
         let result = state
             .sync
             .delete_paired_task(caller.user_id, deletion_target(delete.target), delete.base)
             .await?;
-        return Ok(Json(to_response(result)));
+        return Ok(Json(to_response(result)?));
     }
     if let Some(planning) = body.paired_planning {
         if !body.push.is_empty()
@@ -175,7 +176,7 @@ pub async fn sync(
             .sync
             .update_paired_planning(caller.user_id, edit)
             .await?;
-        return Ok(Json(to_response(result)));
+        return Ok(Json(to_response(result)?));
     }
     if let Some(create) = body.paired_create {
         if !body.push.is_empty()
@@ -196,7 +197,7 @@ pub async fn sync(
             .sync
             .create_paired_task(caller.user_id, change)
             .await?;
-        return Ok(Json(to_response(result)));
+        return Ok(Json(to_response(result)?));
     }
     if let Some(link) = body.paired_link {
         if !body.push.is_empty() || body.cursor.is_some() || body.paired_title.is_some() {
@@ -210,7 +211,7 @@ pub async fn sync(
             created_at: link.created_at,
         };
         let result = state.sync.add_paired_link(caller.user_id, edit).await?;
-        return Ok(Json(to_response(result)));
+        return Ok(Json(to_response(result)?));
     }
     if let Some(title) = body.paired_title {
         if !body.push.is_empty() || body.cursor.is_some() {
@@ -227,12 +228,12 @@ pub async fn sync(
             .sync
             .update_paired_title(caller.user_id, change)
             .await?;
-        return Ok(Json(to_response(result)));
+        return Ok(Json(to_response(result)?));
     }
     let push = body.push.into_iter().map(to_change).collect();
     let synced = state
         .sync
-        .sync(caller.user_id, body.cursor.unwrap_or(0), push)
+        .exchange(caller.user_id, body.cursor.unwrap_or(0), push, false)
         .await?;
     Ok(Json(with_share_names(&state, synced).await))
 }
@@ -262,7 +263,7 @@ async fn plaintext(
     let push = body.push.into_iter().map(to_change).collect();
     let synced = state
         .sync
-        .sync_plaintext(caller.user_id, body.cursor.unwrap_or(0), push)
+        .exchange(caller.user_id, body.cursor.unwrap_or(0), push, true)
         .await?;
     Ok(Json(with_share_names(&state, synced).await))
 }
@@ -292,7 +293,7 @@ async fn retire_project(
         .sync
         .retire_project(caller.user_id, body.cursor.unwrap_or(0), push)
         .await?;
-    Ok(Json(to_response(result)))
+    Ok(Json(to_response(result)?))
 }
 
 /// Refuses more changes than one sync may push.
@@ -347,7 +348,7 @@ async fn paired_label(
             },
         )
         .await?;
-    Ok(Json(to_response(result)))
+    Ok(Json(to_response(result)?))
 }
 
 /// Read a complete bounded time-entry snapshot for one live reciprocal link.
@@ -474,7 +475,7 @@ fn to_change(change: PushChange) -> Change {
 
 /// Adds display names for joined lists. The sync has already committed, so a directory
 /// lookup failure can only omit names from this response.
-async fn with_share_names(state: &AppState, synced: Synced) -> SyncResponse {
+async fn with_share_names(state: &AppState, synced: Synced<RawData>) -> SyncResponse {
     let names = super::sharing::names(
         state,
         synced
@@ -489,16 +490,19 @@ async fn with_share_names(state: &AppState, synced: Synced) -> SyncResponse {
         Ok(names) => share_response(synced, &names),
         Err(error) => {
             tracing::warn!(?error, "api.sync.share-names.failed");
-            to_response(synced)
+            share_response(synced, &HashMap::new())
         }
     }
 }
 
-fn to_response(synced: Synced) -> SyncResponse {
-    share_response(synced, &HashMap::new())
+fn to_response(synced: Synced) -> Result<SyncResponse, DomainError> {
+    Ok(share_response(
+        synced.map_pull(Record::encoded)?,
+        &HashMap::new(),
+    ))
 }
 
-fn share_response(synced: Synced, names: &HashMap<Uuid, String>) -> SyncResponse {
+fn share_response(synced: Synced<RawData>, names: &HashMap<Uuid, String>) -> SyncResponse {
     SyncResponse {
         cursor: synced.cursor,
         accepted: synced.accepted.into_iter().map(to_accepted).collect(),
@@ -549,11 +553,11 @@ fn to_rejected(rejected: Rejected) -> RejectedChange {
     }
 }
 
-fn to_record(record: Record) -> SyncRecord {
+fn to_record(record: Record<RawData>) -> SyncRecord {
     SyncRecord {
         kind: record.kind.to_string(),
         id: record.id,
-        data: record.data,
+        data: record.data.map(StoredJson),
         seq: record.seq,
         updated_at: record.updated_at,
     }

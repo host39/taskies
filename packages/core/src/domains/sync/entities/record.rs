@@ -5,6 +5,13 @@ use serde_json::Value;
 pub use taskies_domain::sync::Kind;
 use taskies_domain::sync::{INBOX_ID, shareable};
 
+use crate::shared::errors::{DomainError, DomainResult};
+
+/// Stored JSON that can be forwarded without constructing a tree of values.
+pub type RawData = Box<serde_json::value::RawValue>;
+/// Stored JSON bytes per pull, before member filtering.
+pub const PULL_BYTES: usize = 1024 * 1024;
+
 /// Most changes one sync request may push.
 pub const MAX_PUSH: usize = 500;
 /// Most records one sync response pulls.
@@ -140,12 +147,48 @@ impl Change {
 
 /// A stored record; `data` is `None` for a deletion (a tombstone).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Record {
+pub struct Record<T = Value> {
     pub kind: Kind,
     pub id: String,
-    pub data: Option<Value>,
+    pub data: Option<T>,
     pub seq: i64,
     pub updated_at: i64,
+}
+
+impl Record {
+    pub fn encoded(self) -> DomainResult<Record<RawData>> {
+        let data = self
+            .data
+            .as_ref()
+            .map(serde_json::value::to_raw_value)
+            .transpose()
+            .map_err(|error| DomainError::internal("core.record.encode.failed", error))?;
+        Ok(Record {
+            data,
+            kind: self.kind,
+            id: self.id,
+            seq: self.seq,
+            updated_at: self.updated_at,
+        })
+    }
+}
+
+impl Record<RawData> {
+    pub fn decoded(self) -> DomainResult<Record> {
+        let data = self
+            .data
+            .as_ref()
+            .map(|raw| serde_json::from_str(raw.get()))
+            .transpose()
+            .map_err(|error| DomainError::internal("core.record.decode.failed", error))?;
+        Ok(Record {
+            data,
+            kind: self.kind,
+            id: self.id,
+            seq: self.seq,
+            updated_at: self.updated_at,
+        })
+    }
 }
 
 /// A change the server accepted, ready to store with a new `seq`.

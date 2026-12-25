@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use taskies_core::{Environment, LogLevel};
-use taskies_database::{DbConfig, Env, EnvError, EnvParser};
+use taskies_database::{DbConfig, Env, EnvError, EnvParser, SqlxRecordRepository};
 use taskies_middleware::origin;
 use taskies_storage::S3Config;
 
@@ -21,6 +21,7 @@ pub struct AppConfig {
     /// Exact origins browsers may call the API from, besides localhost in `local`.
     pub cors_allowed_origins: Vec<String>,
     pub db: DbConfig,
+    pub record_quota: i64,
     pub attachments: AttachmentConfig,
     pub backups: BackupConfig,
     pub android: AndroidConfig,
@@ -214,6 +215,13 @@ impl AppConfig {
             .filter_map(|entry| origin(entry))
             .collect();
 
+        let records_mb = parser.parse_or::<i64>(
+            "RECORDS_QUOTA_MB",
+            SqlxRecordRepository::DEFAULT_RECORD_QUOTA / MIB as i64,
+        );
+        if records_mb <= 0 || records_mb > i64::MAX / MIB as i64 {
+            parser.reject("RECORDS_QUOTA_MB");
+        }
         let defaults = AttachmentConfig::default();
         let storage = storage(&mut parser, defaults.storage);
         let quota_mb = parser.parse_or::<u64>("ATTACHMENTS_QUOTA_MB", defaults.quota / MIB);
@@ -247,6 +255,7 @@ impl AppConfig {
             auto_migrate,
             cors_allowed_origins,
             db: DbConfig::parse(env)?,
+            record_quota: records_mb * MIB as i64,
             attachments: AttachmentConfig {
                 storage,
                 quota: quota_mb.saturating_mul(MIB),
