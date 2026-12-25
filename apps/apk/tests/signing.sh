@@ -42,7 +42,7 @@ case "$1" in
         test "$2" = --print-certs
         test -s "$3"
         test "${ANDROID_KEYSTORE_PASSWORD:-}" = ''
-        printf 'Signer #1 certificate SHA-256 digest: %s\n' "$MOCK_CERTIFICATE"
+        printf '%s certificate SHA-256 digest: %s\n' "${MOCK_SIGNER:-Signer #1}" "$MOCK_CERTIFICATE"
         ;;
     *) exit 1 ;;
 esac
@@ -59,6 +59,8 @@ sign=(bash "$root/scripts/sign-android-release.sh" "$work/tools")
 printf release > "$work/unsigned.apk"
 "${sign[@]}" "$work/unsigned.apk" "$work/signed.apk"
 test -s "$work/signed.apk"
+MOCK_SIGNER="V3.0 Signer:" "${sign[@]}" "$work/unsigned.apk" "$work/signed-v3.apk"
+test -s "$work/signed-v3.apk"
 
 if MOCK_CERTIFICATE=$(printf 'ff%.0s' {1..32}) "${sign[@]}" "$work/unsigned.apk" "$work/wrong-key.apk" 2>/dev/null; then
     printf '%s\n' 'Accepted an APK signed by an unexpected certificate.' >&2
