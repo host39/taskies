@@ -452,7 +452,7 @@ async fn paired_title_updates_only_the_selected_task_on_an_exact_base() {
 #[tokio::test]
 async fn sync_keeps_the_saved_filter_when_a_query_exceeds_the_limit() {
     let app = app().await;
-    let token = sign_up(&app, "filter-user").await;
+    let token = sign_up(&app, "filter_user").await;
     let route = "/api/v1/sync";
     let filter = |query: &str, updated_at: i64, base: Value| {
         json!({ "push": [{
