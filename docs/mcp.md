@@ -33,6 +33,8 @@ Protocol: MCP `2025-11-25`, `2025-06-18` and `2025-03-26` (negotiated in `initia
 
 Dates are `YYYY-MM-DD`, optionally with a time (`YYYY-MM-DDTHH:MM`). The tools know no user time zone, so tools that depend on "today" take `utcOffsetMinutes` (default 0, UTC). Results carry a readable text and `structuredContent` (JSON). A failed rule (an invalid date, an unknown id) comes back as a result with `isError: true` and a human-readable message; an unknown tool or a malformed request is a JSON-RPC error.
 
+Text arguments can contain up to 2,000 characters, with separate limits of 100,000 characters for task notes and 1,000 characters for time-entry notes. Field-specific limits still apply.
+
 | Tool | Does |
 | --- | --- |
 | `list_projects` | Projects with their sections |

@@ -1626,3 +1626,33 @@ async fn hosted_mcp_chromium() {
     .expect("Node 22 or newer");
     assert!(status.success(), "browser sign-in failed");
 }
+
+#[tokio::test]
+async fn hosted_search_checks_a_query_before_answering_and_keeps_the_session() {
+    let app = opaque_app().await;
+    opaque_sign_up(&app, "alice", PASSWORD).await;
+    let server = reach(listen(&app).await);
+    let mcp = taskies_mcp::http::router(server, URL, vec![]).expect("router");
+    let client = register(&mcp).await;
+    let (access, _) = connect(
+        &mcp,
+        &client,
+        &[("username", "alice"), ("password", PASSWORD)],
+    )
+    .await;
+
+    let nested = format!("{}today{}", "(".repeat(33), ")".repeat(33));
+    for (id, query, expected_error) in [(1, nested.as_str(), true), (2, "today | overdue", false)] {
+        let request = tool(id, "search_tasks", json!({ "query": query }));
+        let response = call(&mcp, "POST", "/mcp", Some(&access), Some(request)).await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+        assert_eq!(
+            response.body["result"]["isError"], expected_error,
+            "{}",
+            response.body
+        );
+        if expected_error {
+            assert!(text(&response.body).contains("nested groups"));
+        }
+    }
+}

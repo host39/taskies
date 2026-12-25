@@ -51,3 +51,32 @@ fn parsers_accept_arbitrary_unicode_without_panicking() {
         assert!(parsed.tokens.iter().all(|token| token.end <= length));
     }
 }
+
+#[test]
+fn filter_length_limit_counts_unicode_characters() {
+    let prefix = "search: ";
+    let query = format!("{prefix}{}", "é".repeat(filter::MAX_QUERY - prefix.len()));
+    assert!(matches!(
+        filter::parse(&query)
+            .expect("query within limit")
+            .as_slice(),
+        [filter::Filter::Search { .. }]
+    ));
+    let error = filter::parse(&(query + "é")).expect_err("query exceeds limit");
+    assert_eq!(
+        (error.start, error.end),
+        (filter::MAX_QUERY, filter::MAX_QUERY + 1)
+    );
+}
+
+#[test]
+fn groups_and_negation_share_a_filter_depth_limit() {
+    let groups = "(".repeat(16);
+    let closing = ")".repeat(16);
+    let negations = "!".repeat(16);
+    let query = format!("{groups}{negations}today{closing}");
+    assert!(filter::parse(&query).is_ok());
+
+    let error = filter::parse(&format!("!{query}")).expect_err("query is too deeply nested");
+    assert_eq!((error.start, error.end), (32, 33));
+}

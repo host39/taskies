@@ -5,9 +5,6 @@ use crate::error::DomainError;
 use crate::filter;
 use crate::model::{SavedFilter, Timestamp, ViewOptions};
 
-/// Longest filter query, in characters.
-pub const MAX_QUERY: usize = 2_000;
-
 /// What a user enters to save a filter, or to change one (all fields replace the old ones).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -34,12 +31,6 @@ fn clean_query(value: &str) -> Result<String, DomainError> {
     let query = value.trim();
     if query.is_empty() {
         return Err(DomainError::invalid("query", "must not be empty"));
-    }
-    if query.chars().count() > MAX_QUERY {
-        return Err(DomainError::invalid(
-            "query",
-            format!("must be at most {MAX_QUERY} characters"),
-        ));
     }
     filter::parse(query).map_err(|error| DomainError::invalid("query", error.message))?;
     Ok(query.to_owned())
