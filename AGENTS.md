@@ -12,4 +12,4 @@ Use Title Case for application page and dialog titles, field and navigation labe
 
 ## Dependency Updates
 
-Wait at least seven days from upstream publication before merging routine dependency updates. For grouped updates, check the newest version in the diff. Expedite a minimal fix for a verified Critical CVE affecting Taskies and record its advisory and verification. Follow the [DotMCP dependency review skill](https://github.com/atb00ker/dotmcp/blob/main/development/skills/dependency-updates/SKILL.md).
+Before `1.0.0`, merge dependency updates without a release wait once their checks pass ([dependency updates](docs/dependency-updates.md)). For a verified Critical CVE affecting Taskies, record the advisory and the verification. Follow the [DotMCP dependency review skill](https://github.com/atb00ker/dotmcp/blob/main/development/skills/dependency-updates/SKILL.md).
