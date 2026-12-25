@@ -80,10 +80,22 @@ pub struct Stored {
     pub modified: i64,
 }
 
+/// An unpublished file. Dropping it discards any bytes received.
+#[async_trait]
+pub trait StagedBlob: Send {
+    async fn write(&mut self, bytes: &[u8]) -> DomainResult<()>;
+    async fn publish(self: Box<Self>) -> DomainResult<()>;
+}
+
 /// File storage for attachments. Every key carries its user, so an adapter keeps each user's
 /// files apart; writes are atomic (a reader sees the old file or the whole new one).
 #[async_trait]
 pub trait BlobStore: Send + Sync {
+    /// Disk adapters can stage while receiving. Single-PUT adapters use a bounded buffer.
+    async fn stage(&self, _key: &BlobKey) -> DomainResult<Option<Box<dyn StagedBlob>>> {
+        Ok(None)
+    }
+
     /// Stores the file, replacing any file under the same key.
     async fn put(&self, key: &BlobKey, bytes: Bytes) -> DomainResult<()>;
 

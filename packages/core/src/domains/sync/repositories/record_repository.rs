@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::domains::sharing::Share;
-use crate::domains::sync::entities::{Kind, Record, Write};
+use crate::domains::sync::entities::{Kind, RawData, Record, Write};
 use crate::shared::errors::DomainResult;
 
 /// The highest `seq` of a user's records and how many live records (not deletions) each kind
@@ -98,13 +98,14 @@ pub trait RecordTransaction: Send {
 
     /// Like [`RecordTransaction::pull`], with the records of the lists the user joined (`true`
     /// next to each) and a deletion for every record that left them. The same shared record wins
-    /// as in [`RecordTransaction::shared_records`].
+    /// as in [`RecordTransaction::shared_records`]. Include the first row over the byte budget
+    /// as lookahead, so a short page can still report more records.
     async fn pull_shared(
         &mut self,
         after: i64,
         skip: &[i64],
         limit: usize,
-    ) -> DomainResult<Vec<(bool, Record)>>;
+    ) -> DomainResult<Vec<(bool, Record<RawData>)>>;
 
     async fn commit(self: Box<Self>) -> DomainResult<()>;
 }

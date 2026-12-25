@@ -106,3 +106,30 @@ async fn reclaims_only_stale_unlocked_staging_files_of_the_requested_user() {
     assert_eq!(blobs.clean_temporary(user).await.unwrap(), 1);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn streamed_chunks_are_private_until_publication_and_cancel_cleanly() {
+    let root = std::env::temp_dir().join(format!("chunks-{}", Uuid::new_v4()));
+    let user = Uuid::new_v4();
+    let folder = root.join(user.to_string());
+    let key = BlobKey::new(user, "report");
+    let target = folder.join(key.name());
+    let blobs = LocalBlobs::new(&root);
+    blobs.put(&key, Bytes::from_static(b"old")).await.unwrap();
+    let mut first = blobs.stage(&key).await.unwrap().unwrap();
+    first.write(b"new").await.unwrap();
+    assert_eq!(staging(&folder).len(), 1);
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    assert_eq!(blobs.list(user).await.unwrap().len(), 1);
+    drop(first);
+    assert!(staging(&folder).is_empty());
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+
+    let mut retry = blobs.stage(&key).await.unwrap().unwrap();
+    retry.write(b"new ").await.unwrap();
+    retry.write(b"file").await.unwrap();
+    retry.publish().await.unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"new file");
+    assert!(staging(&folder).is_empty());
+    fs::remove_dir_all(root).unwrap();
+}

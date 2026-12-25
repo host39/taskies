@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::domains::sharing::{Share, group_of};
 use crate::domains::sync::entities::{
-    Change, Kind, MAX_PUSH, PULL_LIMIT, Record, Verdict, Write, judge, key_id,
+    Change, Kind, MAX_PUSH, PULL_BYTES, PULL_LIMIT, RawData, Record, Verdict, Write, judge, key_id,
 };
 use crate::domains::sync::repositories::{RecordRepository, Status, Vaults};
 use crate::domains::sync::services::shared_lists::{Outcome, Route, SharedLists, seen};
@@ -61,14 +61,35 @@ pub struct Rejected {
 
 /// The answer to one sync request.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Synced {
+pub struct Synced<T = Value> {
     pub cursor: i64,
     pub accepted: Vec<Accepted>,
     pub rejected: Vec<Rejected>,
-    pub pull: Vec<Record>,
+    pub pull: Vec<Record<T>>,
     pub more: bool,
     /// The shared lists the account can reach now; `None` for a paired edit, which does not look.
     pub shares: Option<Vec<Share>>,
+}
+
+impl<T> Synced<T> {
+    pub fn map_pull<U>(
+        self,
+        convert: impl Fn(Record<T>) -> DomainResult<Record<U>>,
+    ) -> DomainResult<Synced<U>> {
+        let pull = self
+            .pull
+            .into_iter()
+            .map(convert)
+            .collect::<DomainResult<_>>()?;
+        Ok(Synced {
+            pull,
+            cursor: self.cursor,
+            accepted: self.accepted,
+            rejected: self.rejected,
+            more: self.more,
+            shares: self.shares,
+        })
+    }
 }
 
 pub struct SyncService {
@@ -117,7 +138,9 @@ impl SyncService {
     /// more records wait, it stops at the last pulled one, and the accepted changes come back in
     /// a later pull (their seqs are higher than every waiting record).
     pub async fn sync(&self, user: Uuid, cursor: i64, push: Vec<Change>) -> DomainResult<Synced> {
-        self.exchange(user, cursor, push, false).await
+        self.exchange(user, cursor, push, false)
+            .await?
+            .map_pull(Record::decoded)
     }
 
     /// [`SyncService::sync`] for a device that is turning encryption off: it takes only
@@ -129,7 +152,9 @@ impl SyncService {
         cursor: i64,
         push: Vec<Change>,
     ) -> DomainResult<Synced> {
-        self.exchange(user, cursor, push, true).await
+        self.exchange(user, cursor, push, true)
+            .await?
+            .map_pull(Record::decoded)
     }
 
     /// Atomically retire one locally verified project copy. Only the caller's own live rows
@@ -214,13 +239,15 @@ impl SyncService {
         })
     }
 
-    async fn exchange(
+    /// Sync with the caller's own data left as stored JSON for the HTTP response.
+    /// `leaving` applies the plaintext-only rules while disabling a vault.
+    pub async fn exchange(
         &self,
         user: Uuid,
         cursor: i64,
         push: Vec<Change>,
         leaving: bool,
-    ) -> DomainResult<Synced> {
+    ) -> DomainResult<Synced<RawData>> {
         if push.len() > MAX_PUSH {
             return Err(DomainError::business_rule(
                 format!("A sync can push at most {MAX_PUSH} changes."),
@@ -352,16 +379,27 @@ impl SyncService {
         ));
         known.extend(&seqs);
 
-        let mut rows = transaction
+        let rows = transaction
             .pull_shared(cursor, &known, PULL_LIMIT + 1)
             .await?;
-        let more = rows.len() > PULL_LIMIT;
-        rows.truncate(PULL_LIMIT);
+        let mut bytes = 0;
+        let mut more = false;
+        let mut pull = Vec::new();
+        for (shared, record) in rows {
+            bytes += record.data.as_ref().map_or(0, |data| data.get().len());
+            // Always advance past a single oversized historical record.
+            if pull.len() == PULL_LIMIT || (bytes > PULL_BYTES && !pull.is_empty()) {
+                more = true;
+                break;
+            }
+            // Members must still see only their allowed fields.
+            pull.push(if shared {
+                seen(record.decoded()?).encoded()?
+            } else {
+                record
+            });
+        }
         transaction.commit().await?;
-        let pull: Vec<Record> = rows
-            .into_iter()
-            .map(|(shared, record)| if shared { seen(record) } else { record })
-            .collect();
 
         let pulled = pull.last().map(|record| record.seq);
         let cursor = if more {

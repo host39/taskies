@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -17,7 +17,7 @@ use taskies_domain::Attachment;
 use taskies_domain::attachment::MAX_SIZE;
 use uuid::Uuid;
 
-use crate::domains::attachments::blobs::{Blob, BlobKey, BlobStore, hex};
+use crate::domains::attachments::blobs::{Blob, BlobKey, BlobStore, StagedBlob, hex};
 use crate::domains::sync::{Kind, RecordRepository, encrypted};
 use crate::shared::errors::{DomainError, DomainResult};
 
@@ -77,6 +77,53 @@ pub struct Uploaded {
     pub sha256: String,
 }
 
+/// One transfer, with no database transaction held while the client is sending bytes.
+pub struct Upload<'a> {
+    service: &'a AttachmentService,
+    key: BlobKey,
+    id: String,
+    expected: Option<u64>,
+    used: u64,
+    size: u64,
+    digest: Sha256,
+    header: Vec<u8>,
+    staged: Option<Box<dyn StagedBlob>>,
+    buffer: BytesMut,
+}
+
+impl Upload<'_> {
+    pub async fn write(&mut self, bytes: &[u8]) -> DomainResult<()> {
+        let next = self.size.saturating_add(bytes.len() as u64);
+        if next > max_upload() {
+            return Err(too_large());
+        }
+        if self.expected.is_some_and(|expected| next > expected) {
+            return Err(wrong_size());
+        }
+        check_quota(self.used, next, self.service.quota)?;
+        if let Some(staged) = &mut self.staged {
+            staged.write(bytes).await?;
+        } else {
+            self.buffer.extend_from_slice(bytes);
+        }
+        self.header.extend(bytes.iter().take(4 - self.header.len()));
+        self.digest.update(bytes);
+        self.size = next;
+        Ok(())
+    }
+
+    pub async fn finish(self, checksum: Option<&str>) -> DomainResult<Uploaded> {
+        self.service.publish(self, checksum).await
+    }
+}
+
+fn wrong_size() -> DomainError {
+    DomainError::new(
+        "The file size differs from its attachment.",
+        CHECKSUM_MISMATCH,
+    )
+}
+
 impl AttachmentService {
     pub fn new(records: Arc<dyn RecordRepository>, blobs: Arc<dyn BlobStore>, quota: u64) -> Self {
         Self {
@@ -105,11 +152,82 @@ impl AttachmentService {
         bytes: Bytes,
         checksum: Option<&str>,
     ) -> DomainResult<Uploaded> {
-        let size = bytes.len() as u64;
-        if size > max_upload() {
+        let mut upload = self
+            .begin_upload(user, id, Some(bytes.len() as u64))
+            .await?;
+        upload.write(&bytes).await?;
+        upload.finish(checksum).await
+    }
+
+    async fn usage(&self, key: &BlobKey) -> DomainResult<u64> {
+        Ok(self
+            .blobs
+            .list(key.user)
+            .await?
+            .iter()
+            .filter(|stored| &stored.key != key)
+            .map(|stored| stored.size)
+            .fold(0, u64::saturating_add))
+    }
+
+    pub async fn begin_upload(
+        &self,
+        user: Uuid,
+        id: &str,
+        declared: Option<u64>,
+    ) -> DomainResult<Upload<'_>> {
+        if declared.is_some_and(|size| size > max_upload()) {
             return Err(too_large());
         }
-        let sha256 = hex(&Sha256::digest(&bytes));
+        let expected = self.record(user, id).await?.content.map(|(size, _)| size);
+        if expected.is_none() && declared.is_some_and(|size| size < sealed_size(0)) {
+            return Err(wrong_size());
+        }
+        if expected.is_some() && declared.is_some_and(|size| size > MAX_SIZE) {
+            return Err(too_large());
+        }
+        if expected
+            .zip(declared)
+            .is_some_and(|(size, announced)| size != announced)
+        {
+            return Err(wrong_size());
+        }
+        let key = BlobKey::new(user, id);
+        let used = self.usage(&key).await?;
+        let expected = expected.or(declared);
+        check_quota(used, expected.unwrap_or_else(|| sealed_size(0)), self.quota)?;
+        let staged = self.blobs.stage(&key).await?;
+        Ok(Upload {
+            service: self,
+            key,
+            id: id.to_owned(),
+            expected,
+            used,
+            size: 0,
+            digest: Sha256::new(),
+            header: Vec::new(),
+            staged,
+            buffer: BytesMut::new(),
+        })
+    }
+
+    async fn publish(&self, upload: Upload<'_>, checksum: Option<&str>) -> DomainResult<Uploaded> {
+        let Upload {
+            key,
+            id,
+            size,
+            expected,
+            digest,
+            header,
+            staged,
+            buffer,
+            ..
+        } = upload;
+        if expected.is_some_and(|expected| expected != size) {
+            return Err(wrong_size());
+        }
+        let user = key.user;
+        let sha256 = hex(&digest.finalize());
         // The repository serializes this account across API processes. Recheck the
         // record under that lock and hold it through the store's atomic publication.
         let mut reservation = self.records.begin(user).await?;
@@ -119,8 +237,8 @@ impl AttachmentService {
             .into_iter()
             .next()
             .and_then(|record| record.data)
-            .ok_or_else(|| DomainError::not_found("Attachment", id))?;
-        let attachment = FileInfo::read(id, data)?;
+            .ok_or_else(|| DomainError::not_found("Attachment", &id))?;
+        let attachment = FileInfo::read(&id, data)?;
         match &attachment.content {
             Some(_) if size > MAX_SIZE => return Err(too_large()),
             Some((expected, _)) if *expected != size => {
@@ -131,7 +249,7 @@ impl AttachmentService {
             }
             Some((_, expected)) if *expected != sha256 => return Err(mismatch()),
             // An encrypted record's file must be encrypted too: never store plaintext next to it.
-            None if !is_sealed_file(&bytes, bytes.len() as u64) => {
+            None if !is_sealed_file(&header, size) => {
                 return Err(DomainError::new(
                     "The file of an encrypted attachment must be encrypted. Update the app and upload it again.",
                     CHECKSUM_MISMATCH,
@@ -142,24 +260,14 @@ impl AttachmentService {
         if checksum.is_some_and(|claimed| !claimed.trim().eq_ignore_ascii_case(&sha256)) {
             return Err(mismatch());
         }
-        let key = BlobKey::new(user, id);
-        let used: u64 = self
-            .blobs
-            .list(user)
-            .await?
-            .iter()
-            .filter(|stored| stored.key != key)
-            .map(|stored| stored.size)
-            .fold(0, u64::saturating_add);
-        check_quota(used, size, self.quota)?;
-        self.blobs.put(&key, bytes).await?;
+        check_quota(self.usage(&key).await?, size, self.quota)?;
+        match staged {
+            Some(file) => file.publish().await?,
+            None => self.blobs.put(&key, buffer.freeze()).await?,
+        }
         // No record mutations. Dropping also releases the lock on failure or cancellation.
         drop(reservation);
-        Ok(Uploaded {
-            id: id.to_owned(),
-            size,
-            sha256,
-        })
+        Ok(Uploaded { id, size, sha256 })
     }
 
     /// The record and the stored file of one of the user's attachments.

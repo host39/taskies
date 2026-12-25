@@ -36,7 +36,13 @@ curl --fail http://127.0.0.1:3000/health/ready
 
 Run the probe once the server logs `api.server.listening`. Terminate TLS at the proxy and forward requests to `http://127.0.0.1:3000`. For a proxy in Docker, use a shared private network and forward to `http://taskies-api:3000` without publishing the port. Keep the API off the public network.
 
-The server closes a connection that has not sent its request headers within 10 seconds and holds at most 1,024 connections at once (more wait to be accepted). A request, including reading its body, that takes longer than 30 seconds, or 10 minutes for the signed-in routes under `/api/v1` (uploads, first syncs, restores), gets `408 REQUEST_TIMEOUT`. Bodies other than files have 60 seconds to arrive. The proxy's own timeouts should not be shorter. The limits are `Limits` in `apps/api/src/helpers/serve.rs` and the timeouts in `packages/middleware/src/deadline.rs`.
+The server closes a connection that has not sent its request headers within 10 seconds and holds at most 1,024 connections at once. Other connections wait for admission. The server allows 30 seconds to read the request body and prepare response headers. Attachment uploads, downloads and backup restores get 10 minutes. A timeout returns `408 REQUEST_TIMEOUT`. These deadlines do not interrupt a streamed response after the headers are ready. Allow at least these intervals at the proxy.
+
+Each API process admits three concurrent authenticated requests per account under `/api/v1`, including at most one attachment upload and one assistant answer. The assistant also has eight slots across all accounts. Requests over the limit receive `429`. A stream holds its slot until completion or disconnect. PostgreSQL limits each wait for an account lock to two seconds. Clients can retry `429 ACCOUNT_BUSY` shortly.
+
+A sync page contains up to 1,000 rows and 1 MiB of stored JSON data, plus record keys, metadata and the other response fields. A single larger historical row travels alone to keep sync moving. PostgreSQL returns one extra row to detect the next page. Local uploads stage incoming chunks in a private file. The S3 adapter buffers one file per uploading account for its atomic PUT, up to 25 MiB plus encryption overhead. These are payload bounds. Process memory also includes request parsing, shared record filtering, response serialization, background jobs and concurrent accounts.
+
+PostgreSQL charges each owner up to `RECORDS_QUOTA_MB` (default 256 MiB) for records, independently of the attachment quota. Each row costs 128 bytes plus the byte length of its ID and the stored sizes of its JSON and any paired deletion proof. Tombstones retain their key and proof. When a batch would increase storage beyond the limit, it rolls back with `507 QUOTA_EXCEEDED`. Existing over-quota data remains readable. Updates and deletions that keep or reduce usage are allowed.
 
 ## Migrations
 

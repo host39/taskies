@@ -67,12 +67,27 @@ async fn relays_the_stream_with_the_operator_model_and_key() {
     );
 
     let body = json!({"model":"different-model", "messages":[], "stream":false, "max_tokens":90000, "customOption":true});
-    let request = Request::post("/api/v1/assistant")
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body.to_string()))
-        .expect("request");
-    let reply = app.oneshot(request).await.expect("reply");
+    let request = |token: &str| {
+        Request::post("/api/v1/assistant")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("request")
+    };
+    let other = sign_up(&app, "other_user").await;
+    let pending = app.clone().oneshot(request(&token)).await.expect("reply");
+    assert_eq!(pending.status(), StatusCode::OK);
+    // Keep a response body open while the other account starts its own answer.
+    let busy = app.clone().oneshot(request(&token)).await.expect("busy");
+    assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
+    let independent = app
+        .clone()
+        .oneshot(request(&other))
+        .await
+        .expect("independent");
+    assert_eq!(independent.status(), StatusCode::OK);
+    drop(pending);
+    let reply = app.oneshot(request(&token)).await.expect("retry");
     assert_eq!(reply.status(), StatusCode::OK);
     let body = reply
         .into_body()

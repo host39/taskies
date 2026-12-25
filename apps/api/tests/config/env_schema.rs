@@ -23,6 +23,7 @@ fn applies_defaults() {
     assert_eq!(config.log_level, LogLevel::Info);
     assert!(config.auto_migrate);
     assert!(config.cors_allowed_origins.is_empty());
+    assert_eq!(config.record_quota, 256 * 1024 * 1024);
     assert_eq!(config.attachments, AttachmentConfig::default());
     assert_eq!(config.backups, BackupConfig::default());
     assert_eq!(config.android, AndroidConfig::default());
@@ -72,6 +73,20 @@ fn rejects_invalid_android_settings() {
     let message = error.to_string();
     assert!(message.contains("ANDROID_PACKAGE"), "{message}");
     assert!(message.contains("ANDROID_CERT_FINGERPRINTS"), "{message}");
+}
+
+#[test]
+fn validates_the_record_quota() {
+    let parse = |size| {
+        AppConfig::parse(&env(&[
+            ("ENVIRONMENT", "local"),
+            ("RECORDS_QUOTA_MB", size),
+        ]))
+    };
+    assert_eq!(parse("512").unwrap().record_quota, 512 * 1024 * 1024);
+    for size in ["0", "-1", "9223372036854775807"] {
+        assert_eq!(parse(size).unwrap_err().fields, ["RECORDS_QUOTA_MB"]);
+    }
 }
 
 #[test]

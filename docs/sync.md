@@ -13,7 +13,7 @@ The server does no pagination, search, filtering, or sorting for the apps ([#64]
 3. Lists, search, filters, sorting, grouping, and paging all run on the device, with the rules of `taskies-domain` through `@taskies/wasm`.
 4. Changes go back as sync pushes, and the client pulls other devices' changes after its cursor.
 
-The only batching is transport: a pull returns at most 1,000 records with `more: true`, so a big account downloads in several requests instead of one slow, fragile one. It is not paging for the UI. Because the server never needs to read a record to answer a request, an account with end-to-end encryption works exactly like a plaintext one ([e2ee.md](./e2ee.md)).
+The only batching is transport: a pull stops at 1,000 records or 1 MiB of stored JSON data and sets `more: true` when another page remains, so a big account downloads in several requests instead of one slow, fragile one. It is not paging for the UI. Because the server never needs to read a record to answer a request, an account with end-to-end encryption works exactly like a plaintext one ([e2ee.md](./e2ee.md)).
 
 ## Accounts
 
@@ -161,7 +161,7 @@ Response:
 }
 ```
 
-- `pull`: records with `seq > cursor`, oldest first, at most 1,000, leaving out the ones this request just accepted. `more: true` means call again with the returned `cursor` (and no `push`) to get the rest.
+- `pull`: records with `seq > cursor`, oldest first, at most 1,000 rows and 1 MiB of stored JSON (a larger historical record travels alone), leaving out the ones this request just accepted. `more: true` means call again with the returned `cursor` (and no `push`) to get the rest.
 - `accepted[].revived`: true when the change brought back a record that another device had deleted and this one had not heard about, see [Edits That Win Over a Deletion](#edits-that-win-over-a-deletion).
 - `cursor`: the highest `seq` covered by `pull` and `accepted`.
 

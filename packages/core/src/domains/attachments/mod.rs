@@ -4,9 +4,12 @@
 pub mod blobs;
 pub mod service;
 
-pub use crate::domains::attachments::blobs::{Blob, BlobKey, BlobStore, BlobStream, Stored, hex};
+pub use crate::domains::attachments::blobs::{
+    Blob, BlobKey, BlobStore, BlobStream, StagedBlob, Stored, hex,
+};
 pub use crate::domains::attachments::service::{
-    AttachmentService, CHECKSUM_MISMATCH, FileInfo, QUOTA_EXCEEDED, TOO_LARGE, Uploaded, max_upload,
+    AttachmentService, CHECKSUM_MISMATCH, FileInfo, QUOTA_EXCEEDED, TOO_LARGE, Upload, Uploaded,
+    max_upload,
 };
 
 #[cfg(test)]

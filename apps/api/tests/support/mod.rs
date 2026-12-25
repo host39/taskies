@@ -58,6 +58,7 @@ pub fn config() -> AppConfig {
             pool_max: 1,
             connection_timeout: Duration::from_millis(500),
         },
+        record_quota: taskies_database::SqlxRecordRepository::DEFAULT_RECORD_QUOTA,
         attachments: AttachmentConfig {
             quota: 64,
             ..AttachmentConfig::default()

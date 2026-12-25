@@ -12,6 +12,7 @@ pub mod backups;
 mod copilot;
 #[cfg(feature = "docs")]
 pub mod docs;
+mod fairness;
 #[cfg(test)]
 #[path = "../../tests/routes/forward.rs"]
 mod forward;
@@ -72,18 +73,24 @@ pub struct ApiDoc;
 /// - `/.well-known/assetlinks.json`: public, the Android app's Digital Asset Links
 /// - `/api/v1/*`: behind rsauth's guard (`401` without a valid bearer token)
 pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
+    let limits = fairness::Limits::default();
     let usual = sync::router()
         .merge(sharing::router())
         .merge(occurrences::router())
         .merge(backups::router())
         .merge(assistant::router());
     // The guard reads the body, so a larger limit goes outside it.
-    let large = behind(auth.guard(), sync::large()).layer(DefaultBodyLimit::max(sync::BODY_LIMIT));
+    let large =
+        behind(&limits, auth.guard(), sync::large()).layer(DefaultBodyLimit::max(sync::BODY_LIMIT));
     let api = auth
         .router()
-        .merge(behind(auth.guard(), usual))
+        .merge(behind(&limits, auth.guard(), usual))
         .merge(large)
-        .merge(behind(auth.guard().stream(), attachments::router()));
+        .merge(behind(
+            &limits,
+            auth.guard().stream(),
+            attachments::router(),
+        ));
     // utoipa fills `info.license` from the workspace `license` in Cargo.toml.
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .merge(health::router())
@@ -94,10 +101,21 @@ pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
 
 /// `routes` behind `guard`. The fallback goes in before the guard, so a wrong method needs a
 /// sign-in too.
-fn behind(guard: Guard, routes: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+fn behind(
+    limits: &fairness::Limits,
+    guard: Guard,
+    routes: OpenApiRouter<AppState>,
+) -> OpenApiRouter<AppState> {
     let (routes, docs) = routes.split_for_parts();
     let routes = routes
         .method_not_allowed_fallback(method_not_allowed)
-        .layer(guard);
+        // The outer guard authenticates the headers. The inner guard reuses the
+        // caller and rechecks the session after receiving a non-streaming body.
+        .layer(guard.clone())
+        .layer(axum::middleware::from_fn_with_state(
+            limits.clone(),
+            fairness::admit,
+        ))
+        .layer(guard.stream());
     OpenApiRouter::with_openapi(docs).merge(OpenApiRouter::from(routes))
 }
