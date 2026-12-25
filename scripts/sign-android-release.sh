@@ -40,9 +40,11 @@ unset ANDROID_KEYSTORE_BASE64
 unset ANDROID_KEYSTORE_PASSWORD
 
 cert=$("$tools/apksigner" verify --print-certs "$work/signed.apk")
+# New Android build-tools label the certificate by signature scheme. Older releases
+# label it by signer number. Every reported signer must have the approved certificate.
 actual=$(printf '%s\n' "$cert" \
-    | sed -En 's/^Signer #[0-9]+ certificate SHA-256 digest:[[:space:]]*([[:xdigit:]:]+)[[:space:]]*$/\1/p' \
-    | tr -d ':' | tr '[:upper:]' '[:lower:]')
+    | sed -En 's/^(V[0-9]+([.][0-9]+)? )?Signer( #[0-9]+)?[ :]+certificate SHA-256 digest:[[:space:]]*([[:xdigit:]:]+)[[:space:]]*$/\4/p' \
+    | tr -d ':' | tr '[:upper:]' '[:lower:]' | sort -u)
 if [[ $actual != "$expected" ]]; then
     printf '%s\n' 'The APK signature does not match the approved release certificate.' >&2
     printf '%s\n' "$cert" >&2
