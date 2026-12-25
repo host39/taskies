@@ -78,3 +78,5 @@ Taskies is source-available under the [PolyForm Noncommercial License 1.0.0](LIC
 - **Commercial use needs permission.** For example running it as a paid service, bundling it into a commercial product, or using it inside a business. Ask for a commercial license by opening an issue at <https://github.com/host39/taskies/issues>.
 
 When you share copies or changed versions, include the license and the `Required Notice` line at the top of [LICENSE](LICENSE).
+
+The Taskies™ name and logo are trademarks of this project and are not covered by the license. See [TRADEMARKS.md](TRADEMARKS.md) before using them anywhere else.
