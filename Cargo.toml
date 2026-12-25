@@ -84,7 +84,7 @@ jiff = { version = "1.1.0", default-features = false, features = ["std", "serde"
 keyring = "4.2.0"
 # S3 request signing (SigV4 presigned URLs) and response parsing, without IO.
 rusty-s3 = "0.12.0"
-rpassword = "7.5.5"
+rpassword = "8.0.0"
 # QR codes of authenticator setup links in the web app (`taskies-crypto-wasm`): the matrix only.
 qrcode = { version = "0.15.0", default-features = false }
 roxmltree = { version = "0.21.2", default-features = false, features = ["std"] }
