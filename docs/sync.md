@@ -239,6 +239,8 @@ The API serves no MCP tools. MCP is its own app, `taskies-mcp` ([mcp.md](./mcp.m
 
 ## Attachments
 
+Taskies previews supported files inside the app. If a preview is unavailable or fails, the file details offer **Save File**. On Linux and Android, supported raster images can also be opened in another app after an explicit choice. The native handoff checks that the filename, type and file signature agree before creating a temporary copy.
+
 A file attached to a task (issue #5) is two things: an `attachments` record that syncs like any other, and the file's bytes, which never travel inside a record.
 
 | Field | Meaning |

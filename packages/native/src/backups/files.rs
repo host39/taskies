@@ -138,16 +138,20 @@ pub fn list(folder: &Path) -> Result<Vec<Entry>, String> {
 /// under a backup's name.
 pub fn write(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     let target = file(folder, name)?;
-    let partial = folder.join(format!(".{name}.partial"));
-    let result = (|| {
-        let mut out = fs::File::create(&partial)?;
-        out.write_all(bytes)?;
-        out.sync_all()?;
-        fs::rename(&partial, &target)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&partial);
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".taskies-backup-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o600));
     }
+    let result = (|| {
+        let mut partial = builder.tempfile_in(folder)?;
+        partial.write_all(bytes)?;
+        partial.as_file().sync_all()?;
+        partial.persist(target).map_err(|error| error.error)?;
+        Ok::<(), std::io::Error>(())
+    })();
     result.map_err(|error| error.to_string())
 }
 
@@ -170,6 +174,10 @@ pub fn prune(folder: &Path, keep: usize) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../tests/backup_permissions.rs"]
+mod permissions;
 
 #[cfg(test)]
 mod tests {

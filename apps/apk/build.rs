@@ -1,3 +1,24 @@
+const COMMANDS: &[&str] = &[
+    "store_load",
+    "store_load_device",
+    "store_write",
+    "blob_get",
+    "blob_put",
+    "blob_delete",
+    "blob_ids",
+    "key_load",
+    "key_save",
+    "key_remove",
+    "open_attachment",
+    "backup_folder",
+    "backup_list",
+    "backup_write",
+    "backup_read",
+    "backup_remove",
+    "backup_schedule_get",
+    "backup_schedule_save",
+];
+
 fn main() {
     // The Android plugins that live in this app (`src/widgets.rs`, `docs/widgets.md`;
     // `src/alarms.rs`, `docs/reminders.md`; `src/credentials.rs`, `docs/e2ee.md`), so their
@@ -39,6 +60,7 @@ fn main() {
         .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
     tauri_build::try_build(
         tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS))
             .plugin("widgets", widgets)
             .plugin("alarms", alarms)
             .plugin("credentials", credentials)

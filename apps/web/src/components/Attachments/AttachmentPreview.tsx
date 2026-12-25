@@ -1,7 +1,13 @@
 import type { Attachment } from "@taskies/wasm";
 import { invoke } from "@tauri-apps/api/core";
+import { AttachmentOptions } from "@web/components/Attachments/AttachmentOptions";
 import { ImagePreview } from "@web/components/Attachments/ImagePreview";
-import { attachmentAction, type Preview } from "@web/components/Attachments/preview";
+import {
+  type AttachmentAction,
+  attachmentAction,
+  attachmentName,
+  type Preview,
+} from "@web/components/Attachments/preview";
 import { download } from "@web/components/Backup/backup";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { message } from "@web/components/Shell/ui";
@@ -14,16 +20,6 @@ function canPlay(kind: "audio" | "video", type: string) {
   return document.createElement(kind).canPlayType(type) !== "";
 }
 
-async function openFile(data: ArrayBuffer, file: Attachment, native: boolean) {
-  if (native) {
-    await invoke("open_attachment", data, {
-      headers: { "x-attachment-name": encodeURIComponent(file.name) },
-    });
-  } else {
-    download(new Uint8Array(data), file.name, "application/octet-stream");
-  }
-}
-
 export function AttachmentPreview({
   file,
   load,
@@ -34,40 +30,59 @@ export function AttachmentPreview({
   close: () => void;
 }) {
   const native = isNative() && (isAndroid() || /Linux/.test(navigator.userAgent));
-  const [content, setContent] = useState<{ kind: Preview; bytes: ArrayBuffer; url?: string }>();
+  const [content, setContent] = useState<{
+    kind: AttachmentAction;
+    bytes: ArrayBuffer;
+    url?: string;
+  }>();
   const [error, setError] = useState<string>();
   const [opening, setOpening] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const handingOff = useRef(false);
 
-  const handoff = useCallback(
-    async (data: ArrayBuffer) => {
-      if (handingOff.current) return;
-      handingOff.current = true;
-      setOpening(true);
-      try {
-        await openFile(data, file, native);
-        close();
-      } catch (failure) {
-        setError(message(failure));
-      } finally {
-        setOpening(false);
-      }
-    },
-    [close, file, native]
-  );
+  const open = async () => {
+    if (!content || handingOff.current) return;
+    handingOff.current = true;
+    setOpening(true);
+    setError(undefined);
+    try {
+      await invoke("open_attachment", content.bytes, {
+        headers: {
+          "x-attachment-name": encodeURIComponent(file.name),
+          "x-attachment-type": file.mimeType,
+        },
+      });
+      close();
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      handingOff.current = false;
+      setOpening(false);
+    }
+  };
+
+  const name = attachmentName(file.name);
+  const save = () => {
+    if (!content) return;
+    try {
+      download(new Uint8Array(content.bytes), name, "application/octet-stream");
+      close();
+    } catch (failure) {
+      setError(message(failure));
+    }
+  };
 
   useEffect(() => {
     let active = true;
     let url: string | undefined;
+    setContent(undefined);
+    setError(undefined);
+    setPreviewFailed(false);
     load()
       .then((bytes) => {
         if (!active) return;
         if (!bytes) throw new Error("This file is not on this device, and no account has it");
-        const kind = attachmentAction(file.mimeType, native, canPlay);
-        if (kind === "open" || kind === "download") {
-          void handoff(bytes);
-          return;
-        }
+        const kind = attachmentAction(file.mimeType, canPlay);
         if (kind === "image" || kind === "audio" || kind === "video") {
           url = URL.createObjectURL(new Blob([bytes], { type: file.mimeType }));
         }
@@ -80,21 +95,19 @@ export function AttachmentPreview({
       active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [file.mimeType, handoff, load, native]);
+  }, [file.mimeType, load]);
 
-  const failed = useCallback(() => {
-    if (content) void handoff(content.bytes);
-  }, [content, handoff]);
+  const failed = useCallback(() => setPreviewFailed(true), []);
 
   return (
     <Dialog
       open
       onClose={close}
-      label={`Preview ${file.name}`}
+      label={`Preview ${name}`}
       className="w-[min(60rem,calc(100%-1rem))] max-w-none overflow-hidden"
     >
       <header className="flex items-center justify-between gap-2 border-b border-line px-3 py-1">
-        <h3 className="truncate text-sm font-semibold">{file.name}</h3>
+        <h3 className="truncate text-sm font-semibold">{name}</h3>
         <button
           type="button"
           className="icon-button"
@@ -105,14 +118,29 @@ export function AttachmentPreview({
           <LuX aria-hidden size={18} />
         </button>
       </header>
-      {error ? (
-        <StatusNotice tone="error" title="Couldn’t open this file" className="m-4">
+      {content ? (
+        content.kind === "save" || previewFailed ? (
+          <AttachmentOptions
+            name={file.name}
+            type={file.mimeType}
+            native={native}
+            failed={previewFailed}
+            error={error}
+            opening={opening}
+            onOpen={open}
+            onSave={save}
+          />
+        ) : (
+          <PreviewContent
+            content={{ ...content, kind: content.kind }}
+            name={name}
+            onError={failed}
+          />
+        )
+      ) : error ? (
+        <StatusNotice tone="error" title="Couldn’t Load File" className="m-4">
           {error}
         </StatusNotice>
-      ) : opening ? (
-        <StatusNotice tone="loading" title="Opening File…" className="m-4" />
-      ) : content ? (
-        <PreviewContent content={content} name={file.name} onError={failed} />
       ) : (
         <StatusNotice tone="loading" title="Loading File…" className="m-4" />
       )}

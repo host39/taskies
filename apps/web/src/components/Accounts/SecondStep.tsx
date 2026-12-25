@@ -1,5 +1,5 @@
 import { describe, Failure, Field } from "@web/components/Accounts/Field";
-import { QrCode } from "@web/components/Accounts/QrCode";
+import { AuthenticatorLink } from "@web/components/Accounts/QrCode";
 import {
   AuthError,
   confirmCode,
@@ -311,10 +311,7 @@ function Enrollment({
       </p>
       {setup ? (
         <>
-          <QrCode uri={setup.uri} />
-          <a href={setup.uri} className="secondary-button block w-full text-center">
-            Open in Authenticator App
-          </a>
+          <AuthenticatorLink uri={setup.uri} />
           <div>
             <p className="field-label">Setup key</p>
             <p className="select-all break-all font-mono text-sm tracking-widest">

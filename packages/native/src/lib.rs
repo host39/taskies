@@ -3,6 +3,7 @@
 //! folder, the main window). Platform code stays in its app: the tray in `apps/dca`, the widgets and alarms in `apps/apk`.
 
 pub mod attachment;
+mod attachment_policy;
 pub mod backups;
 pub mod commands;
 pub mod headless;

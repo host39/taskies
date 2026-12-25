@@ -1,6 +1,7 @@
 import { type Attachment, isPreviewable, type Task } from "@taskies/wasm";
 import { AttachmentPreview } from "@web/components/Attachments/AttachmentPreview";
 import { readFiles, storage } from "@web/components/Attachments/files";
+import { attachmentName } from "@web/components/Attachments/preview";
 import { download, formatSize } from "@web/components/Backup/backup";
 import { message, useUi } from "@web/components/Shell/ui";
 import { log } from "@web/logging";
@@ -101,6 +102,7 @@ export function AttachmentItem({ attachment }: { attachment: Attachment }) {
   const [preview, setPreview] = useState(false);
   const load = useCallback(() => bytes(attachment, workspace, sync), [attachment, workspace, sync]);
   const close = useCallback(() => setPreview(false), []);
+  const name = attachmentName(attachment.name);
 
   const save = () =>
     run(async () => {
@@ -109,7 +111,7 @@ export function AttachmentItem({ attachment }: { attachment: Attachment }) {
         const data = await bytes(attachment, workspace, sync, true);
         if (!data) throw new Error("This file is not on this device, and no account has it");
         // Always a download, never shown inline: the file is the user's, not the app's.
-        download(new Uint8Array(data), attachment.name, "application/octet-stream");
+        download(new Uint8Array(data), name, "application/octet-stream");
       } finally {
         setBusy(false);
       }
@@ -120,7 +122,7 @@ export function AttachmentItem({ attachment }: { attachment: Attachment }) {
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left hover:bg-hover"
-        aria-label={`Open ${attachment.name}`}
+        aria-label={`Preview ${name}`}
         onClick={() => setPreview(true)}
       >
         <span className="attachment-thumb" aria-hidden>
@@ -131,14 +133,14 @@ export function AttachmentItem({ attachment }: { attachment: Attachment }) {
           )}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm">{attachment.name}</span>
+          <span className="block truncate text-sm">{name}</span>
           <span className="block text-xs text-faint">{formatSize(attachment.size)}</span>
         </span>
       </button>
       <button
         type="button"
         className="icon-button"
-        aria-label={`Download ${attachment.name}`}
+        aria-label={`Download ${name}`}
         onClick={save}
         disabled={busy}
       >
@@ -147,7 +149,7 @@ export function AttachmentItem({ attachment }: { attachment: Attachment }) {
       <button
         type="button"
         className="icon-button hover:text-overdue"
-        aria-label={`Delete ${attachment.name}`}
+        aria-label={`Delete ${name}`}
         onClick={() => run(() => workspace.deleteAttachment(attachment.id))}
       >
         <LuTrash2 aria-hidden size={16} />

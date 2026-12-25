@@ -27,7 +27,28 @@
           "url": "http://*"
         }
       ]
-    }
+    },
+    "allow-store-load",
+    "allow-store-load-device",
+    "allow-store-write",
+    "allow-blob-get",
+    "allow-blob-put",
+    "allow-blob-delete",
+    "allow-blob-ids",
+    "allow-key-load",
+    "allow-key-save",
+    "allow-key-remove",
+    "allow-open-attachment",
+    "allow-notify",
+    "allow-tray-timer",
+    "allow-oidc-listen",
+    "allow-backup-folder",
+    "allow-backup-pick",
+    "allow-backup-reset",
+    "allow-backup-list",
+    "allow-backup-write",
+    "allow-backup-read",
+    "allow-backup-remove"
   ],
   "platforms": ["linux", "macOS", "windows"]
 }

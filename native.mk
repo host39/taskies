@@ -15,6 +15,7 @@ apk: wasm
 	pnpm --filter @taskies/apk tauri android build --debug --apk --target aarch64
 
 native-check:
+	node --test packages/native/tests/capabilities.test.mjs
 	mkdir -p apps/web/dist
 	cargo fmt --manifest-path $(NATIVE)/Cargo.toml --all -- --check
 	cargo clippy --manifest-path $(NATIVE)/Cargo.toml --workspace --all-targets -- -D warnings
