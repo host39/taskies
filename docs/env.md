@@ -59,6 +59,10 @@ The API keeps attachment files in one of two stores (crate `taskies-storage`, th
 | `local` (default) | `<ATTACHMENTS_DIR>/<user id>/<SHA-256 of the attachment id>` | No path reaches outside its user's folder; writes go to a temporary file that is flushed and renamed. Back the folder up with the database |
 | `s3` | Object `<user id>/<SHA-256 of the attachment id>` in `S3_BUCKET` | AWS S3, MinIO, and other S3-compatible services. For servers that should not keep files themselves |
 
+All API processes use the same PostgreSQL account lock while they check the attachment quota and publish files. The quota counts stored attachment bytes, including files awaiting cleanup. Replacing a file counts its new size once. Local atomic replacement briefly needs space for both copies. A backup restore checks all missing files against the available quota before writing any. If they do not fit, free space and retry the restore.
+
+Local attachment and backup storage creates directories with mode `0700` and files with mode `0600` on Unix. Existing directories and files retain their permissions until replaced. Cancelling a write removes its temporary file. At startup and hourly, the cleanup jobs reclaim abandoned upload files at least one hour old. They leave active writes alone.
+
 A restored database without its files serves `404` for the missing ones until a device uploads them again.
 
 With `s3`, the adapter (cargo feature `s3` of `taskies-storage`, which the API turns on) signs each request with AWS Signature Version 4 as a presigned URL valid for five minutes (`rusty-s3`, which does no IO) and sends it with hyper over rustls on aws-lc-rs, which prefers the hybrid post-quantum key exchange X25519MLKEM768 ([privacy.md](./privacy.md#transport-security)). Details:

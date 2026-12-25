@@ -7,7 +7,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
@@ -15,6 +15,7 @@ use futures_util::stream;
 use taskies_core::{Blob, BlobKey, BlobStore, DomainError, DomainResult, Stored};
 use tokio::fs::{self, File};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 /// Size of one chunk read while streaming a file.
@@ -46,21 +47,104 @@ fn missing(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound
 }
 
-async fn write(folder: &Path, target: &Path, bytes: &[u8]) -> io::Result<()> {
-    fs::create_dir_all(folder).await?;
-    let temporary = folder.join(format!("{TEMPORARY}{}", Uuid::new_v4().simple()));
-    let result = async {
-        let mut file = File::create(&temporary).await?;
-        file.write_all(bytes).await?;
-        file.sync_all().await?;
-        drop(file);
-        fs::rename(&temporary, target).await
+/// Own the name before the first suspension after creation. Dropping either the
+/// opening task's result or the write future unlinks it, including on cancellation.
+struct Pending {
+    path: PathBuf,
+    file: File,
+    published: bool,
+}
+
+impl Pending {
+    fn create(folder: &Path) -> io::Result<Self> {
+        let mut directories = std::fs::DirBuilder::new();
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+            directories.mode(0o700);
+            options.mode(0o600);
+        }
+        directories.recursive(true).create(folder)?;
+        let path = folder.join(format!("{TEMPORARY}{}", Uuid::new_v4().simple()));
+        let file = options.write(true).create_new(true).open(&path)?;
+        if let Err(error) = file.lock() {
+            let _ = std::fs::remove_file(path);
+            return Err(error);
+        }
+        Ok(Self {
+            path,
+            file: File::from_std(file),
+            published: false,
+        })
     }
-    .await;
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary).await;
+
+    async fn publish(mut self, target: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.file.write_all(bytes).await?;
+        self.file.sync_all().await?;
+        // No cancellation point between publication and releasing ownership.
+        std::fs::rename(&self.path, target)?;
+        self.published = true;
+        Ok(())
     }
-    result
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if !self.published {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+async fn write(folder: PathBuf, target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let pending = spawn_blocking(move || Pending::create(&folder)).await??;
+    pending.publish(target, bytes).await
+}
+
+/// Old staging files can survive a process crash. Only the exact names this
+/// adapter creates are candidates. An active writer keeps the file locked.
+fn reclaim(entry: &std::fs::DirEntry) -> io::Result<bool> {
+    let name = entry.file_name();
+    let Some(suffix) = name.to_str().and_then(|name| name.strip_prefix(TEMPORARY)) else {
+        return Ok(false);
+    };
+    if suffix.len() != 32 || !suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(false);
+    }
+    let metadata = entry.metadata()?;
+    if !metadata.is_file()
+        || metadata.modified()?.elapsed().unwrap_or_default() < Duration::from_secs(3600)
+    {
+        return Ok(false);
+    }
+    let file = std::fs::File::open(entry.path())?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
+        Err(std::fs::TryLockError::Error(error)) => return Err(error),
+    }
+    std::fs::remove_file(entry.path())?;
+    Ok(true)
+}
+
+fn clean_temporary(folder: &Path) -> io::Result<u64> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if missing(&error) => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut deleted = 0;
+    for entry in entries {
+        match reclaim(&entry?) {
+            Ok(removed) => deleted += u64::from(removed),
+            // The writer or another cleanup finished in the meantime.
+            Err(error) if missing(&error) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(deleted)
 }
 
 fn modified(metadata: &std::fs::Metadata) -> i64 {
@@ -75,7 +159,7 @@ fn modified(metadata: &std::fs::Metadata) -> i64 {
 #[async_trait]
 impl BlobStore for LocalBlobs {
     async fn put(&self, key: &BlobKey, bytes: Bytes) -> DomainResult<()> {
-        write(&self.folder(key.user), &self.path(key), &bytes)
+        write(self.folder(key.user), &self.path(key), &bytes)
             .await
             .map_err(|error| DomainError::internal("storage.local.write.failed", error))
     }
@@ -153,6 +237,14 @@ impl BlobStore for LocalBlobs {
         Ok(stored)
     }
 
+    async fn clean_temporary(&self, user: Uuid) -> DomainResult<u64> {
+        let folder = self.folder(user);
+        spawn_blocking(move || clean_temporary(&folder))
+            .await
+            .map_err(|error| DomainError::internal("storage.local.cleanup.failed", error))?
+            .map_err(|error| DomainError::internal("storage.local.cleanup.failed", error))
+    }
+
     async fn users(&self) -> DomainResult<Vec<Uuid>> {
         let key = "storage.local.users.failed";
         let mut entries = match fs::read_dir(&self.root).await {
@@ -166,6 +258,14 @@ impl BlobStore for LocalBlobs {
             .await
             .map_err(|error| DomainError::internal(key, error))?
         {
+            if !entry
+                .file_type()
+                .await
+                .map_err(|error| DomainError::internal(key, error))?
+                .is_dir()
+            {
+                continue;
+            }
             if let Some(user) = entry
                 .file_name()
                 .to_str()

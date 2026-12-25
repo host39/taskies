@@ -99,7 +99,7 @@ impl ApiContext {
             tracing::info!("api.backups.off");
         }
         let backups = Arc::new(backup_service(
-            &config.backups,
+            &config,
             Ports {
                 records: records.clone(),
                 blobs: blobs.clone(),

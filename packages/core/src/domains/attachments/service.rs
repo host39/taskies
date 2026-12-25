@@ -109,8 +109,18 @@ impl AttachmentService {
         if size > max_upload() {
             return Err(too_large());
         }
-        let attachment = self.record(user, id).await?;
         let sha256 = hex(&Sha256::digest(&bytes));
+        // The repository serializes this account across API processes. Recheck the
+        // record under that lock and hold it through the store's atomic publication.
+        let mut reservation = self.records.begin(user).await?;
+        let data = reservation
+            .lock(&[(Kind::Attachments, id.to_owned())])
+            .await?
+            .into_iter()
+            .next()
+            .and_then(|record| record.data)
+            .ok_or_else(|| DomainError::not_found("Attachment", id))?;
+        let attachment = FileInfo::read(id, data)?;
         match &attachment.content {
             Some(_) if size > MAX_SIZE => return Err(too_large()),
             Some((expected, _)) if *expected != size => {
@@ -140,20 +150,11 @@ impl AttachmentService {
             .iter()
             .filter(|stored| stored.key != key)
             .map(|stored| stored.size)
-            .sum();
-        if used.saturating_add(size) > self.quota {
-            return Err(DomainError::business_rule(
-                format!(
-                    "Your storage is full: {} MiB of {} MiB used. Delete attachments to make room.",
-                    used / (1024 * 1024),
-                    self.quota / (1024 * 1024)
-                ),
-                QUOTA_EXCEEDED,
-            )
-            .with_context("quota", self.quota)
-            .with_context("used", used));
-        }
+            .fold(0, u64::saturating_add);
+        check_quota(used, size, self.quota)?;
         self.blobs.put(&key, bytes).await?;
+        // No record mutations. Dropping also releases the lock on failure or cancellation.
+        drop(reservation);
         Ok(Uploaded {
             id: id.to_owned(),
             size,
@@ -187,6 +188,7 @@ impl AttachmentService {
     pub async fn clean(&self, now: i64, grace: i64) -> DomainResult<u64> {
         let mut deleted = 0;
         for user in self.blobs.users().await? {
+            deleted += self.blobs.clean_temporary(user).await?;
             let live: HashSet<BlobKey> = self
                 .records
                 .ids(user, Kind::Attachments)
@@ -205,6 +207,23 @@ impl AttachmentService {
         }
         Ok(deleted)
     }
+}
+
+/// The caller holds the account lock from measuring the store until publication.
+pub(crate) fn check_quota(used: u64, size: u64, quota: u64) -> DomainResult<()> {
+    if used.checked_add(size).is_some_and(|total| total <= quota) {
+        return Ok(());
+    }
+    Err(DomainError::business_rule(
+        format!(
+            "Your storage is full: {} MiB of {} MiB used. Delete attachments to make room.",
+            used / (1024 * 1024),
+            quota / (1024 * 1024)
+        ),
+        QUOTA_EXCEEDED,
+    )
+    .with_context("quota", quota)
+    .with_context("used", used))
 }
 
 fn mismatch() -> DomainError {
