@@ -54,6 +54,7 @@ pub async fn overview(
     security(("bearerAuth" = [])),
     request_body = BackupSettings,
     responses(
+        (status = TOO_MANY_REQUESTS, description = "A backup or restore is running (`BACKUP_RATE_LIMITED`)", body = ErrorResponse),
         (status = OK, description = "Saved; the new overview", body = DetailsResponse<BackupOverview>),
         (status = BAD_REQUEST, description = "An invalid setting (`VALIDATION_ERROR`, `field`)", body = ErrorResponse),
         (status = UNAUTHORIZED, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
@@ -142,6 +143,8 @@ pub async fn preview(
     params(("id" = String, Path, description = "The backup's id")),
     request_body = RestoreRequest,
     responses(
+        (status = TOO_MANY_REQUESTS, description = "A backup or restore is running or a restore was recent (`BACKUP_RATE_LIMITED`)", body = ErrorResponse),
+        (status = UNPROCESSABLE_ENTITY, description = "Account changed while preparing the restore (`BACKUP_ACCOUNT_CHANGED`)", body = ErrorResponse),
         (status = OK, description = "Restored", body = DetailsResponse<RestoreResult>),
         (status = BAD_REQUEST, description = "`confirm` is not `true` (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = UNAUTHORIZED, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
@@ -163,21 +166,27 @@ pub async fn restore(
         .into());
     }
     let id = parse(&id)?;
-    let restored = state
-        .backups
-        .restore(caller.user_id, id, SystemClock.now())
-        .await
-        .inspect_err(|error| log(caller.user_id, error))?;
-    tracing::info!(
-        user_id = %caller.user_id,
-        backup = %id,
-        written = restored.written,
-        deleted = restored.deleted,
-        "api.backups.restored"
-    );
-    Ok(Json(DetailsResponse {
-        data: to_result(restored),
-    }))
+    // Dropping the HTTP future detaches the task. Finish the transaction and retention
+    // even when the caller disconnects, and log the outcome from inside the task.
+    tokio::spawn(async move {
+        let restored = state
+            .backups
+            .restore(caller.user_id, id, SystemClock.now())
+            .await
+            .inspect_err(|error| log(caller.user_id, error))?;
+        tracing::info!(
+            user_id = %caller.user_id,
+            backup = %id,
+            written = restored.written,
+            deleted = restored.deleted,
+            "api.backups.restored"
+        );
+        Ok(Json(DetailsResponse {
+            data: to_result(restored),
+        }))
+    })
+    .await
+    .map_err(|error| DomainError::internal("api.backups.restore.failed", error))?
 }
 
 fn log(user: Uuid, error: &DomainError) {

@@ -4,6 +4,7 @@
 //! transaction.
 
 mod entities;
+mod jobs;
 mod repository;
 mod service;
 #[cfg(test)]
@@ -12,5 +13,6 @@ mod tests;
 pub use crate::domains::backups::entities::{
     Limits, Overview, Preview, Restored, Schedule, Settings, Snapshot, State, Trigger,
 };
+pub use crate::domains::backups::jobs::RATE_LIMITED;
 pub use crate::domains::backups::repository::BackupRepository;
-pub use crate::domains::backups::service::{BACKUPS_OFF, BackupService, Ports, RATE_LIMITED};
+pub use crate::domains::backups::service::{BACKUPS_OFF, BackupService, Ports};

@@ -8,6 +8,7 @@ use crate::archive::{self, Entry};
 use crate::crypto::{self, WORK_FACTOR};
 use crate::data::Data;
 use crate::error::BackupError;
+use crate::import::{MANIFEST_LIMIT, check_sizes};
 use crate::json::{self, FORMAT_VERSION};
 use crate::manifest::{
     Attachment, AttachmentEntry, FORMAT, FileEntry, Manifest, extension, is_safe_id,
@@ -157,7 +158,10 @@ pub fn select(data: &Data, projects: &[String]) -> Data {
 
 /// `data.json`: pretty printed, camelCase fields, ISO 8601 timestamps.
 pub(crate) fn data_json(data: &Data) -> Result<Vec<u8>, BackupError> {
-    let mut value = serde_json::to_value(data).map_err(BackupError::write)?;
+    encode(serde_json::to_value(data).map_err(BackupError::write)?)
+}
+
+fn encode(mut value: serde_json::Value) -> Result<Vec<u8>, BackupError> {
     json::to_iso(&mut value);
     let mut bytes = serde_json::to_vec_pretty(&value).map_err(BackupError::write)?;
     bytes.push(b'\n');
@@ -174,9 +178,33 @@ pub fn export(
         Some(projects) => select(&data.portable(), projects),
         None => data.portable(),
     };
-    let data = &data;
+    write(&data, data_json(&data)?, attachments, options)
+}
+
+/// Preserve the complete sync records while validating the same format as an app backup.
+pub fn export_snapshot(
+    mut records: serde_json::Value,
+    attachments: &[Attachment],
+    app: &str,
+    now: Timestamp,
+) -> Result<Vec<u8>, BackupError> {
+    crate::data::strip_device_fields(&mut records);
+    let data = Data::deserialize(&records).map_err(BackupError::write)?;
+    write(
+        &data,
+        encode(records)?,
+        attachments,
+        &ExportOptions::new(app, now),
+    )
+}
+
+fn write(
+    data: &Data,
+    data_bytes: Vec<u8>,
+    attachments: &[Attachment],
+    options: &ExportOptions,
+) -> Result<Vec<u8>, BackupError> {
     let created_at = jiff::Timestamp::from_millisecond(options.now).map_err(BackupError::write)?;
-    let data_bytes = data_json(data)?;
     // A partial backup carries the files of its attachment records only.
     let chosen: HashSet<&str> = data.attachments.iter().map(|row| row.id.as_str()).collect();
     let attachments: Vec<&Attachment> = attachments
@@ -214,9 +242,15 @@ pub fn export(
         data: FileEntry::new(DATA_PATH.to_owned(), &data_bytes),
         attachments: entries,
     };
+    check_sizes(&manifest).map_err(BackupError::write)?;
     let mut manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(BackupError::write)?;
     manifest_bytes.push(b'\n');
 
+    if manifest_bytes.len() as u64 > MANIFEST_LIMIT {
+        return Err(BackupError::Write(
+            "The manifest exceeds the backup size limit.".to_owned(),
+        ));
+    }
     let mut files = vec![
         Entry {
             path: MANIFEST_PATH.to_owned(),

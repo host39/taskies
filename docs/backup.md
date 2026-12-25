@@ -161,6 +161,8 @@ The format adds ZIP, deflate, SHA-256 and age to the WebAssembly build. To keep 
 
 ## Memory and Large Backups
 
+The reader accepts at most 1,408 MiB of input. The uncompressed limits are 64 MiB each for `manifest.json` and `data.json`, 10,000 attachments, 26 MiB per attachment including encryption overhead, and 1,280 MiB for data and attachment files combined. This allows for the default 1,024 MiB server attachment quota plus records and encryption. The manifest cannot raise these limits. The writer checks the same uncompressed limits. An oversized backup, including one created by an earlier version, fails before import or restore changes any records. The original file remains available.
+
 Today the whole archive is built and read in memory, attachment files included (up to 25 MiB each), and WebAssembly gets the file as one byte array. Encrypted archives are held twice for a moment (ZIP and age). For devices with many large attachments, the next steps are:
 
 - Export: write the ZIP to a `std::io::Write` sink instead of a `Vec` (the `zip` and `age` writers already stream), and on the web pass a sink that forwards chunks to a `WritableStream` (File System Access API, or a service worker download); attachments are read one at a time from the store.
@@ -198,9 +200,11 @@ A Taskies server can keep backups of each account (issue #54), on a schedule and
 | Backups to keep | 1 to `BACKUP_KEEP_MAX`; the oldest are deleted first, past the count or past `BACKUP_STORAGE_MB`, and the newest never |
 | Back up now | `POST /api/v1/backups`, at most once per `BACKUP_NOW_MINUTES` |
 
-A backup is a backup file in the format above, so the same code (`taskies_backup::open`) reads app and server backups:
+Within one API process, only one backup, restore or retention change runs per account at a time. Overlapping requests return `429 BACKUP_RATE_LIMITED`. A busy account stays due for the next scheduled check. Manual backups and restores have separate cooldowns of `BACKUP_NOW_MINUTES` each. A restore can be undone immediately once by restoring its undo copy. Deployments with multiple API processes need to route an account’s backup work to one process for this guarantee.
 
-- The server reads all of the account's live records in one statement (sync is never blocked), puts readable records into their collections of `data.json`, adds the attachment files, and writes the ZIP with `export`.
+App and server backups share the file format and checks described above.
+
+- The server reads all of the account's live records in one statement (sync is never blocked), puts readable records into their collections of `data.json`, adds the attachment files, and writes the ZIP with `export_snapshot`. The server validates the domain types and keeps the original JSON fields, including `occurrenceReceipt`, so retrying a completion after restore does not advance the task again.
 - The whole ZIP is then encrypted to the operator's age post-quantum key (`taskies_backup::seal`, ML-KEM-768 with X25519); `age -d -i <key file>` opens it.
 - End-to-end encrypted records ([e2ee.md](./e2ee.md#server-backups)) cannot go into their collections: they go as they are into a collection `sealed`, one row per record (`{ "id": "<kind>:<id>", "kind", "record", "updatedAt", "data": <envelope> }`), and their encrypted files are named by their storage name (`attachments/<sha256 of the id>.bin`). The keys stay in the vault.
 - `backups` lists each one with its time, size, the number of live records per kind, the account's encryption key id (`kid`), and why it was taken (`manual`, `scheduled`, `restore`).
@@ -211,8 +215,11 @@ Restore (`GET /api/v1/backups/{id}/preview`, then `POST /api/v1/backups/{id}/res
 
 1. The server opens the file first, so a damaged backup fails before anything changes.
 2. It backs up the current state (`restore`), so a restore can be undone by restoring that backup.
-3. It writes the missing attachment files, then, in one sync transaction, every record that differs from the backup (with a new `seq` and the restore time as `updatedAt`) and a deletion for every live record the backup lacks. Devices sync to that state without a reset; a device that was offline loses its older changes to the restore by the usual conflict rule.
-4. The preview compares counts then and now and warns when the account's encryption key changed since (`keyChanged`).
+3. It writes missing attachment files and starts a sync transaction. The transaction compares the live record sequence numbers with those in the undo snapshot. If sync changed the account in the meantime, the restore stops with `422 BACKUP_ACCOUNT_CHANGED`. The caller can retry.
+4. The transaction writes each changed record with a new `seq` and the restore time as `updatedAt`. It deletes live records missing from the backup. Devices sync to that state without a reset. Offline devices lose older changes under the usual conflict rule.
+5. Only after commit does retention run. It protects the source and the undo copy even if that temporarily exceeds the count or storage limit. The next ordinary backup or settings change applies normal retention.
+
+Once started, a restore continues if the client disconnects. If preparation fails, the server removes the provisional undo copy and keeps every earlier backup. If the database cannot confirm commit, both copies remain available for recovery. The preview compares counts and warns when the encryption key changed (`keyChanged`).
 
 A restore never touches the vault. Records of a key that was replaced since open through the vault's retired keys. The device that restores reads the whole account again and encrypts them with the current one; other devices refuse them until then. Attachment files that still exist are kept as they are (a file never changes under one attachment id). Server backups cover the Taskies server's data only: CalDAV accounts keep their data on the CalDAV server and rely on app backups and that server's own backups; operator database backups (`pg_dump`) stay the operator's job.
 
