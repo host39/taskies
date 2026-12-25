@@ -30,27 +30,107 @@ pub fn list_of(kind: Kind, data: &Value) -> Option<&str> {
 /// servers. `None` for a record that is not one of a list.
 pub fn member_view(kind: Kind, data: &Value) -> Option<Value> {
     let view = match kind {
-        Kind::Tasks => {
-            let mut task = parse::<Task>(data)?;
-            task.labels.clear();
-            task.reminders.clear();
-            task.reminder_mode = Default::default();
-            task.links.clear();
-            serde_json::to_value(task)
-        }
-        Kind::Sections => serde_json::to_value(parse::<Section>(data)?),
-        Kind::Projects => {
-            let mut project = parse::<Project>(data)?;
-            project.parent_id = None;
-            project.inbox = false;
-            project.defaults = None;
-            project.account = None;
-            project.links.clear();
-            serde_json::to_value(project)
-        }
+        Kind::Tasks => serde_json::to_value(shared_task(parse(data)?)),
+        Kind::Sections => serde_json::to_value(shared_section(parse(data)?)),
+        Kind::Projects => serde_json::to_value(shared_project(parse(data)?)),
         _ => return None,
     };
     view.ok()
+}
+
+// Exhaustive patterns force each new field to be classified before it can be shared.
+// Returning the existing structs preserves their wire names and defaults.
+fn shared_task(row: Task) -> Task {
+    let Task {
+        id,
+        project_id,
+        section_id,
+        parent_id,
+        title,
+        notes,
+        due,
+        start,
+        recurrence,
+        priority,
+        estimate_minutes,
+        completed_at,
+        order,
+        created_at,
+        updated_at,
+        labels: _,
+        reminders: _,
+        reminder_mode: _,
+        links: _,
+    } = row;
+    Task {
+        id,
+        project_id,
+        section_id,
+        parent_id,
+        title,
+        notes,
+        due,
+        start,
+        recurrence,
+        priority,
+        estimate_minutes,
+        completed_at,
+        order,
+        created_at,
+        updated_at,
+        labels: Vec::new(),
+        reminders: Vec::new(),
+        reminder_mode: Default::default(),
+        links: Vec::new(),
+    }
+}
+
+fn shared_project(row: Project) -> Project {
+    let Project {
+        id,
+        name,
+        color,
+        order,
+        created_at,
+        updated_at,
+        parent_id: _,
+        inbox: _,
+        defaults: _,
+        account: _,
+        links: _,
+    } = row;
+    Project {
+        id,
+        name,
+        color,
+        order,
+        created_at,
+        updated_at,
+        parent_id: None,
+        inbox: false,
+        defaults: None,
+        account: None,
+        links: Vec::new(),
+    }
+}
+
+fn shared_section(row: Section) -> Section {
+    let Section {
+        id,
+        project_id,
+        name,
+        order,
+        created_at,
+        updated_at,
+    } = row;
+    Section {
+        id,
+        project_id,
+        name,
+        order,
+        created_at,
+        updated_at,
+    }
 }
 
 /// A record of a shared list in two parts.
