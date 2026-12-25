@@ -156,9 +156,14 @@ jobs:
       - name: Run TypeScript tests
         run: pnpm test
 
+      - name: Setup Python for DAV fixtures
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
       - name: Install DAV test server dependencies
         run: |
-          python3.12 -m venv /tmp/taskies-dav
+          python -m venv /tmp/taskies-dav
           /tmp/taskies-dav/bin/pip install --require-hashes --only-binary=:all: \
             -r apps/web/tests/support/requirements-dav.txt
 
