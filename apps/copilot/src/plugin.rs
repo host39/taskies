@@ -11,7 +11,7 @@ use copilot_plugin::{
 use http::Method;
 use serde_json::Value;
 use taskies_client::{Answer, Api, BridgeError, BridgeResult};
-use taskies_tools::rpc::{Call, Outcome};
+use taskies_tools::rpc::{Call, Outcome, RECORD_NOTICE};
 
 use crate::session::{AGENT, Device, Session, advice, origin};
 
@@ -68,7 +68,7 @@ impl Plugin for Taskies {
         };
         let outcome = session.call(&Browser, &server, &base, &call).await;
         match outcome {
-            Ok(Outcome::Done(output)) => Ok(output.text),
+            Ok(Outcome::Done(output)) => Ok(format!("{}\n{RECORD_NOTICE}", output.text)),
             Ok(Outcome::Refused(why)) => Err(why),
             Ok(Outcome::Unknown) => Err("There is no such tool.".to_owned()),
             Ok(Outcome::Failed) => Err("The tool failed. Try again later.".to_owned()),

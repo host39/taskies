@@ -4,7 +4,6 @@ import { useHelperReady } from "@web/assistant/hooks";
 import { assistantView, type ViewDetails } from "@web/assistant/view";
 import { startBack } from "@web/back";
 import type { ChatState } from "@web/components/Assistant/Chat";
-import { askText } from "@web/components/Assistant/items";
 import { Banner } from "@web/components/Banner/Banner";
 import { DragProvider } from "@web/components/Drag/DragProvider";
 import { FilterEditor } from "@web/components/Filters/FilterEditor";
@@ -243,7 +242,7 @@ export function Shell({ notices }: { notices: Notices }) {
 
   const ask = (task: Task) => {
     setTaskId(null);
-    openSearch({ tab: "ask", draft: askText(task) });
+    openSearch({ tab: "ask", draft: task.id });
   };
 
   const dismissPersist = () => {
@@ -351,11 +350,13 @@ export function Shell({ notices }: { notices: Notices }) {
           start={searching}
           onStart={setSearching}
           onClose={() => setSearching(null)}
-          view={() =>
+          view={(snapshot) =>
             assistantView(
               location.pathname,
-              location.search,
-              workspace.getState(),
+              snapshot.projects.length === workspace.getState().projects.length
+                ? location.search
+                : "",
+              snapshot,
               details.current,
               hiddenProjects()
             )

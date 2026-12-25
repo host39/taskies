@@ -36,6 +36,7 @@ import {
   type VaultKeys,
   wrapPassword,
 } from "@taskies/wasm/crypto";
+import { forgetAssistant } from "@web/assistant/access";
 import { newId } from "@web/ids";
 import { log } from "@web/logging";
 import {
@@ -1203,6 +1204,12 @@ export class Sync {
     for (const key of meta) this.meta.delete(key);
     this.secrets.delete(id);
     this.secrets.delete(identityKey(id));
+    try {
+      forgetAssistant(id);
+    } catch (error) {
+      // Storage can be disabled. Finish removing the account from memory as well.
+      log("warn", "web.assistant.history.remove-failed", { error: message(error) });
+    }
     this.headers.delete(id);
     this.stale.delete(id);
     const { [id]: _, ...status } = this.state.status;

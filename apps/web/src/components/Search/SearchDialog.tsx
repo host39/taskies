@@ -5,6 +5,7 @@ import { type Place, searchAll } from "@web/components/Search/results";
 import { type SearchStart, useUi } from "@web/components/Shell/ui";
 import { searchPath } from "@web/routes/path";
 import { isMac, keyText } from "@web/shortcuts";
+import type { Snapshot } from "@web/store/types";
 import { colorHex } from "@web/views/colors";
 import { dueLabel } from "@web/views/dates";
 import { clearRecent, loadRecent, rememberSearch } from "@web/views/searches";
@@ -29,7 +30,7 @@ type SearchDialogProps = {
   onStart: (start: SearchStart) => void;
   onClose: () => void;
   /** What the open page shows, for the helper. */
-  view: () => object | undefined;
+  view: (snapshot: Snapshot) => object | undefined;
 };
 
 /** Search (Ctrl K) and Ask AI (Ctrl J) in one dialog. Without a helper there is only search. */

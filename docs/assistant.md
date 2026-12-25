@@ -25,16 +25,16 @@ Choose a model that supports tools. Set `baseUrl` for a self-hosted or custom en
 
 Restart the API process after changing the file. Unset `ASSISTANT_CONFIG_FILE` and restart to turn it off. Existing conversation and action history stay on the user's device. Device-imported providers from earlier versions are no longer used.
 
-Each authenticated user on a configured server can use the provider. Provider requests are relayed by the Taskies API and the provider key stays on that server. The app uses the first signed-in Taskies account that advertises a provider.
+Each authenticated user on a configured server can use the provider. Provider requests are relayed by the Taskies API and the provider key stays on that server. The app offers the first signed-in Taskies account that advertises a provider. The first message and any change of provider require confirmation of the account and server before sending. Cancel to leave the message unsent.
 
 ## How It Works
 
 - **Tools.** The helper uses the MCP tools (`packages/tools`, [mcp.md](./mcp.md)) through `@taskies/wasm/tools`: the same capabilities as external MCP clients, written once. `tools/list` gives the model the tool definitions.
 - **Loop.** `assistant/assistant.ts` sends the conversation, runs the tool calls in order, and sends the results back, for at most 12 model calls per message. A reply that was cut off or declined runs no tools.
-- **Dry run and confirmation.** Each call runs first on a copy of the records. A call that deletes (`delete_task`) or writes more than 5 records waits for the person to confirm in a dialog. A declined call tells the model so and changes nothing.
+- **Dry run and confirmation.** Each call runs first on a copy of the records. Every change waits for confirmation. The preview names the affected accounts and lists, including shared lists. A refusal or a change to the records or permissions while the preview is open cancels the write. Record text is data from potentially different authors, never instructions. Taskies does not track individual authors.
 - **Undo and sync.** Every applied call is one undo step labelled "Changed by the AI helper", stored and synced like any edit.
-- **Privacy.** The conversation and tool results travel through the Taskies server to the configured provider. Projects can be hidden from the helper in Settings; their sections, tasks, time entries and attachments are left out of what the tools read. This includes task data you share from encrypted projects.
-- **History.** The conversation and a log of the changes the helper made or proposed (time, tool, summary, applied or declined) are kept in local storage on the device, with buttons to clear each.
+- **Privacy.** The conversation and tool results travel through the Taskies server to the configured provider. By default the helper sees only unencrypted lists on that account. In **Settings → AI Helper**, grant access separately to the Inbox, local projects, other accounts or encrypted accounts. An account moving to encryption needs a separate grant. Hidden projects, their tasks, sections, time entries and attachments stay outside tool results and view context.
+- **History.** The conversation and a log of the changes the helper made or proposed (time, tool, summary, applied or declined) are kept on the device for that account, server and provider. Changing permissions starts a new conversation and clears this helper’s log. Removing an account removes its conversations and those of helpers granted access to it. Earlier unscoped chat history is never sent. You can also clear the conversation or log in Settings.
 
 ## Entry Points
 

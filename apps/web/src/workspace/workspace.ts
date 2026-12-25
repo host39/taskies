@@ -950,24 +950,9 @@ export class Workspace {
 
   // AI helper (`docs/assistant.md`)
 
-  /**
-   * Stores the writes of the AI helper's tools as one undoable step, synced like any edit. A write
-   * with `null` data deletes the record; kinds the workspace does not hold are left out.
-   */
-  async applyTools(
-    label: string,
-    puts: { kind: string; id: string; data: unknown }[]
-  ): Promise<void> {
-    const change: Record<string, { put: unknown[]; delete: string[] }> = {};
-    for (const put of puts) {
-      if (!(KINDS as string[]).includes(put.kind)) continue;
-      const rows = change[put.kind] ?? { put: [], delete: [] };
-      change[put.kind] = rows;
-      if (put.data === null || put.data === undefined) rows.delete.push(put.id);
-      else rows.put.push(put.data);
-    }
-    if (isEmpty(change as Change)) return;
-    await this.commit(label, change as Change);
+  /** Apply exactly the helper changes the person reviewed, as one synced undo step. */
+  async applyTools(label: string, change: Change): Promise<void> {
+    if (!isEmpty(change)) await this.commit(label, change);
   }
 
   // Undo and messages
