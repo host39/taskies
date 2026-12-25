@@ -173,7 +173,7 @@ describe("Reminders", () => {
     expect(reminders.snoozes()).toEqual([{ taskId: task.id, until: "2026-12-10T11:15:00" }]);
   });
 
-  test("completes from a notification, a recurring task moves to its next date", async () => {
+  test("completes a one-off task from a notification", async () => {
     const task = await workspace.addTask({
       title: "Water plants",
       due: { date: "2026-12-10", time: null },
@@ -234,5 +234,98 @@ describe("reminder edits", () => {
     const saved = workspace.task(task.id);
     expect(saved?.reminders).toEqual([{ kind: "beforeDue", minutes: 30 }]);
     expect(saved?.reminderMode).toBe("nonstop");
+  });
+});
+
+describe("active reminders", () => {
+  async function addDaily() {
+    const task = await workspace.addTask({
+      title: "Morning walk",
+      due: { date: "2026-12-10", time: "10:00:00" },
+      recurrence: { rule: "FREQ=DAILY", fromCompletion: false },
+      reminders: [{ kind: "atDue" }],
+      reminderMode: "nonstop",
+    });
+    await check(at(8));
+    return task;
+  }
+
+  test("advancing a recurring task offline silences this occurrence but keeps the next", async () => {
+    const task = await addDaily();
+    await check(at(10));
+    expect(sound.ringing.has(task.id)).toBe(true);
+    await workspace.toggleTask(task.id);
+    expect(workspace.task(task.id)?.due?.date).toBe("2026-12-11");
+    await check(at(10, 1));
+    expect(sound.ringing.size).toBe(0);
+    expect(notifier.rings).toHaveLength(1);
+    await check(new Date(2026, 11, 11, 10).getTime());
+    expect(notifier.rings).toHaveLength(2);
+    expect(sound.ringing.has(task.id)).toBe(true);
+  });
+
+  test("a synced title change keeps ringing but removing the reminder stops it", async () => {
+    const task = await addDaily();
+    await check(at(10));
+    const renamed = { ...task, title: "Walk the dog", updatedAt: clock + 1 };
+    await workspace.applyRemote({ tasks: { put: [renamed] } });
+    await check(at(10, 1));
+    expect(notifier.rings[1]?.task.title).toBe(renamed.title);
+    await workspace.applyRemote({
+      tasks: { put: [{ ...renamed, reminders: [], updatedAt: clock + 1 }] },
+    });
+    await check(at(10, 2));
+    expect(notifier.rings).toHaveLength(2);
+    expect(sound.ringing.size).toBe(0);
+  });
+
+  test("a snoozed ring repeats after pruning until the task moves", async () => {
+    const task = await addDaily();
+    await check(at(10));
+    await reminders.handle(task.id, "snooze");
+    await check(at(10, 15));
+    await workspace.updateTask(task.id, { title: "Longer walk" });
+    await check(at(10, 16));
+    expect(notifier.rings[2]?.alarm.reason.kind).toBe("snooze");
+    await workspace.toggleTask(task.id);
+    await check(at(10, 17));
+    expect(sound.ringing.size).toBe(0);
+  });
+
+  test("moving the all-day reminder time stops the old five-times ring", async () => {
+    await workspace.addTask({
+      title: "Check mail",
+      due: { date: "2026-12-10", time: null },
+      reminders: [{ kind: "atDue" }],
+      reminderMode: "fiveTimes",
+    });
+    await check(at(8));
+    await check(at(9));
+    expect(sound.ringing.size).toBe(1);
+    await workspace.setReminderTime("10:00:00");
+    await check(at(9, 1));
+    expect(sound.ringing.size).toBe(0);
+    await check(at(10));
+    expect(notifier.rings.map((ring) => ring.alarm.at)).toEqual([
+      "2026-12-10T09:00:00",
+      "2026-12-10T10:00:00",
+    ]);
+  });
+
+  test("dismissing while a notification opens prevents a late sound", async () => {
+    const task = await addDaily();
+    notifier.show = async () => reminders.handle(task.id, "dismiss");
+    await check(at(10));
+    expect(sound.ringing.size).toBe(0);
+  });
+
+  test("stopping the timer also stops any active sounds", async () => {
+    await addDaily();
+    await check(at(10));
+    expect(sound.ringing.size).toBe(1);
+    reminders.stop();
+    expect(sound.ringing.size).toBe(0);
+    await check(at(10, 1));
+    expect(notifier.rings).toHaveLength(1);
   });
 });

@@ -86,7 +86,37 @@ export function describe(alarm: Alarm, task: Task): string {
   }
 }
 
-type Ringing = { count: number; last: number; alarm: Alarm };
+type Ringing = {
+  count: number;
+  last: number;
+  alarm: Alarm;
+  after: string;
+  task: Task;
+  options: ReminderOptions;
+};
+
+/** A repeat belongs to one occurrence, even when completing it keeps the task open. */
+function stillDue(ringing: Ringing, task: Task, options: ReminderOptions): boolean {
+  const { alarm, task: original } = ringing;
+  if (task === original && options.time === ringing.options.time) return true;
+  if (task.createdAt !== original.createdAt || !task.reminders?.length) return false;
+  // Fired snoozes have already been pruned. Keep repeating only for the same dates.
+  if (alarm.reason.kind === "snooze") {
+    return (
+      task.reminderMode === original.reminderMode &&
+      task.due?.date === original.due?.date &&
+      task.due?.time === original.due?.time &&
+      task.start?.date === original.start?.date &&
+      task.start?.time === original.start?.time
+    );
+  }
+  const [current] = dueAlarms([task], [], ringing.after, alarm.at, options);
+  return (
+    current?.at === alarm.at &&
+    current.mode === alarm.mode &&
+    current.reason.kind === alarm.reason.kind
+  );
+}
 
 export class Reminders {
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -126,6 +156,7 @@ export class Reminders {
     this.timer = undefined;
     this.unlisten?.();
     this.unlisten = undefined;
+    for (const taskId of this.ringing.keys()) this.drop(taskId);
   }
 
   /** Calls `opener` when a person opens a task from a notification. */
@@ -154,24 +185,34 @@ export class Reminders {
     const after = this.read(LAST) ?? until;
     this.write(LAST, until);
     if (until <= after) return;
-    const alarms = dueAlarms(this.tasks(), this.snoozes(), after, until, this.options());
+    const options = this.options();
+    const alarms = dueAlarms(this.tasks(), this.snoozes(), after, until, options);
     this.prune(until);
     for (const alarm of alarms) {
-      this.ringing.set(alarm.taskId, { count: 0, last: 0, alarm });
+      const task = this.workspace.task(alarm.taskId);
+      if (task) this.ringing.set(alarm.taskId, { count: 0, last: 0, alarm, after, task, options });
     }
     for (const [taskId, ringing] of this.ringing) {
       await this.ring(taskId, ringing, now);
     }
   }
 
-  private async ring(taskId: string, ringing: Ringing, now: number): Promise<void> {
+  private active(taskId: string, ringing: Ringing): Task | undefined {
+    // A dismissal, shutdown or newer alarm can overtake an asynchronous notification.
+    if (this.ringing.get(taskId) !== ringing) return;
     const task = this.workspace.task(taskId);
-    const limit =
-      ringing.alarm.mode === "once" ? 1 : ringing.alarm.mode === "fiveTimes" ? FIVE : Infinity;
-    if (!task || task.completedAt !== null) {
+    if (!task || task.completedAt !== null || !stillDue(ringing, task, this.options())) {
       this.drop(taskId);
       return;
     }
+    return task;
+  }
+
+  private async ring(taskId: string, ringing: Ringing, now: number): Promise<void> {
+    const task = this.active(taskId, ringing);
+    if (!task) return;
+    const limit =
+      ringing.alarm.mode === "once" ? 1 : ringing.alarm.mode === "fiveTimes" ? FIVE : Infinity;
     // The last ring of five keeps its sound for one more minute.
     if (ringing.count >= limit) {
       if (now - ringing.last >= REPEAT) this.drop(taskId);
@@ -187,6 +228,7 @@ export class Reminders {
       body: describe(ringing.alarm, task),
       sticky: loud,
     });
+    if (!this.active(taskId, ringing)) return;
     if (loud) this.sound?.start(taskId);
     else this.drop(taskId);
   }
