@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use taskies_domain::defaults::{Layers, Typed};
 use taskies_domain::filter::{self, Clock, Context, Sort, SortKey};
 use taskies_domain::quickadd::{self, Options};
+use taskies_domain::sync::INBOX_ID;
 use taskies_domain::{
     NewLabel, Placement, Project, Recurrence, Task, TaskPatch, defaults, tree, views,
 };
@@ -339,8 +340,11 @@ impl Run<'_> {
         let now = self.now;
 
         // A new account has no Inbox until a device makes one; the apps use the id `inbox`.
+        for project in &mut self.data.projects {
+            project.inbox = project.id == INBOX_ID;
+        }
         if !self.data.projects.iter().any(|project| project.inbox) {
-            let inbox = Project::inbox("inbox".to_owned(), now);
+            let inbox = Project::inbox(INBOX_ID.to_owned(), now);
             self.puts.push(put("projects", &inbox.id, &inbox, now)?);
             self.data.projects.push(inbox);
         }

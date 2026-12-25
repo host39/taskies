@@ -32,7 +32,7 @@ impl SqlxShareRepository {
     async fn join(&self, user: Uuid, invitation: Uuid) -> Result<Joined, sqlx::Error> {
         let owner: Option<Uuid> = sqlx::query_scalar(
             "SELECT owner_id FROM list_members
-             WHERE id = $1 AND user_id = $2 AND accepted_at IS NULL",
+             WHERE id = $1 AND user_id = $2 AND accepted_at IS NULL AND list_id <> 'inbox'",
         )
         .bind(invitation)
         .bind(user)
@@ -45,6 +45,11 @@ impl SqlxShareRepository {
         let joined: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(
             "UPDATE list_members SET accepted_at = now()
              WHERE id = $1 AND user_id = $2 AND accepted_at IS NULL
+               AND list_id <> 'inbox'
+               AND EXISTS (SELECT 1 FROM records list
+                           WHERE list.user_id = list_members.owner_id AND list.kind = 'projects'
+                             AND list.id = list_members.list_id AND list.list_id IS NOT NULL
+                             AND list.data -> 'inbox' IS DISTINCT FROM 'true'::jsonb)
                AND NOT EXISTS (SELECT 1 FROM records own
                                WHERE own.user_id = $2 AND own.kind = 'projects'
                                  AND own.id = list_members.list_id AND own.data IS NOT NULL)
@@ -107,7 +112,7 @@ impl ShareRepository for SqlxShareRepository {
                JOIN records list ON list.user_id = member.owner_id AND list.kind = 'projects'
                 AND list.id = member.list_id
                WHERE member.user_id = $1 AND member.list_id = $2
-                 AND member.accepted_at IS NOT NULL
+                 AND member.accepted_at IS NOT NULL AND member.list_id <> 'inbox'
              ) AS access ORDER BY role = 'owner' DESC LIMIT 1",
         )
         .bind(user)
@@ -155,6 +160,7 @@ impl ShareRepository for SqlxShareRepository {
             "INSERT INTO list_members (owner_id, list_id, user_id, role, invited_as)
              SELECT user_id, id, $3, $4, $5 FROM records
              WHERE user_id = $1 AND kind = 'projects' AND id = $2 AND list_id IS NOT NULL
+               AND id <> 'inbox' AND data -> 'inbox' IS DISTINCT FROM 'true'::jsonb
              ON CONFLICT (owner_id, list_id, user_id) DO NOTHING",
         )
         .bind(owner)
@@ -219,7 +225,8 @@ impl ShareRepository for SqlxShareRepository {
              FROM list_members member
              JOIN records list ON list.user_id = member.owner_id AND list.kind = 'projects'
               AND list.id = member.list_id AND list.list_id IS NOT NULL
-             WHERE member.user_id = $1 AND member.accepted_at IS NULL
+             WHERE member.user_id = $1 AND member.accepted_at IS NULL AND member.list_id <> 'inbox'
+               AND list.data -> 'inbox' IS DISTINCT FROM 'true'::jsonb
              ORDER BY member.created_at, member.id",
         )
         .bind(user)

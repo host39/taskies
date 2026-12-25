@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use taskies_domain::sync::INBOX_ID;
 use uuid::Uuid;
 
 use crate::domains::sharing::entities::{
@@ -55,6 +56,9 @@ impl SharingService {
     }
 
     async fn may_invite(&self, caller: Uuid, list: &str) -> DomainResult<Access> {
+        if list == INBOX_ID {
+            return Err(refused("The Inbox cannot be shared.", "INBOX_NOT_SHARED"));
+        }
         let access = self.owned(caller, list).await?;
         if access.inbox {
             return Err(refused("The Inbox cannot be shared.", "INBOX_NOT_SHARED"));
@@ -150,6 +154,9 @@ impl SharingService {
     pub async fn invitations(&self, caller: Uuid) -> DomainResult<Vec<Invitation>> {
         let mut open = Vec::new();
         for invitation in self.shares.invitations(caller).await? {
+            if invitation.list == INBOX_ID {
+                continue;
+            }
             let ready = match group_of(&invitation.project) {
                 Some(group) => self.vaults.group(caller, group).await?.is_some(),
                 None => true,

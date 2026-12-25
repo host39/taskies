@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rsauth::vault::{Envelope, Group, Keys, Random, VaultError};
 use serde_json::{Value, json};
 use taskies_crypto::{Part, Shared};
-use taskies_domain::sync::{Kind, Parts, join, list_of, member_view, split};
+use taskies_domain::sync::{INBOX_ID, Kind, Parts, join, list_of, member_view, split};
 use taskies_tools::{Put, Record};
 
 use crate::error::{BridgeError, BridgeResult};
@@ -75,6 +75,9 @@ impl Sealer {
     }
 
     fn open_shared(&mut self, kind: &str, id: &str, data: &Shared) -> Result<Value, Closed> {
+        if data.list == INBOX_ID {
+            return Err(Closed::Refused("the Inbox cannot be shared"));
+        }
         let Some(keys) = self.lists.key(&data.group, &data.shared.kid) else {
             return Err(Closed::Waits(data.group.clone()));
         };
@@ -101,7 +104,13 @@ impl Sealer {
         );
         // Whoever has a group's key can write for any list.
         match self.lists.group(&data.list) {
-            Some(group) if group == data.group => Ok(join(parts)),
+            Some(group) if group == data.group => {
+                let mut record = join(parts);
+                if parsed == Kind::Projects {
+                    record["inbox"] = Value::Bool(false);
+                }
+                Ok(record)
+            }
             Some(_) => Err(Closed::Refused("another group")),
             // The list's project may still come.
             None => Err(Closed::Waits(data.group.clone())),

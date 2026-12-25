@@ -1,6 +1,6 @@
 import { checkSyncRecord } from "@taskies/wasm";
 import { newId } from "@web/ids";
-import { KINDS, syncKey } from "@web/store/types";
+import { isRemoteInbox, KINDS, syncKey } from "@web/store/types";
 import { basic, DavClient } from "@web/sync/dav";
 import { digest } from "@web/sync/digest";
 import { accountsFor } from "@web/sync/outbox";
@@ -118,7 +118,7 @@ async function read(client: Client): Promise<Stored | undefined> {
         (row.data && row.data.id !== row.id)
       )
         throw new Error();
-      if (row.kind === "projects" && (row.id === "inbox" || row.data?.inbox === true)) {
+      if (isRemoteInbox(row.kind, row.id, row.data)) {
         throw new Error();
       }
       if (row.data) checkSyncRecord(row.kind, row.data);
