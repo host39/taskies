@@ -143,6 +143,6 @@ Three weights only: 400, 600, 700. Respect the system font size; never set text 
 - Use the files as they are. Don't stretch, rotate, outline, add shadows or gradients, recolour outside the palette, or put the rose icon on a rose background (use `taskies-icon-light` or `taskies-lockup-rose`).
 - Inside the app the mark takes the accent colour the user picked (`apps/web/src/components/Logo/Logo.tsx`). App icons, store listings, and the favicon are always rose.
 
-## Trademark
+## Branding Permissions
 
-The Taskies™ name and logo are trademarks of this project. The repository's license does not cover them or the image files in this folder, and nobody may use them for another project. See [TRADEMARKS.md](../../TRADEMARKS.md).
+See [BRANDING.md](../../BRANDING.md) for logo and icon reuse, including in forks.

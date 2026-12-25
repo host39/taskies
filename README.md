@@ -79,4 +79,4 @@ Taskies is source-available under the [PolyForm Noncommercial License 1.0.0](LIC
 
 When you share copies or changed versions, include the license and the `Required Notice` line at the top of [LICENSE](LICENSE).
 
-The Taskies™ name and logo are trademarks of this project and are not covered by the license. See [TRADEMARKS.md](TRADEMARKS.md) before using them anywhere else.
+See [BRANDING.md](BRANDING.md) for logo and icon reuse, including in forks.
