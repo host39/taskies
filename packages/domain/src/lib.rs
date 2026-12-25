@@ -4,6 +4,8 @@
 //! these types and rules, so a task behaves the same everywhere. The crate does no IO: callers
 //! pass in the current time and new ids, and store the results themselves.
 
+#![warn(clippy::string_slice, clippy::disallowed_methods)]
+
 pub mod attachment;
 pub mod board;
 pub mod calendar;

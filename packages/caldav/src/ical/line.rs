@@ -106,30 +106,29 @@ fn quote(value: &str) -> String {
 /// Splits `NAME;P=a,"b";Q=c:value` outside of quotes.
 fn split(line: &str) -> Option<(String, Vec<Param>, String)> {
     let end = line.find([';', ':'])?;
-    let name = line[..end].to_owned();
+    let (name, mut rest) = line.split_at_checked(end)?;
     let mut params = Vec::new();
-    let mut rest = &line[end..];
     while let Some(after) = rest.strip_prefix(';') {
         let equals = after.find(['=', ':', ';'])?;
-        if after.as_bytes()[equals] != b'=' {
+        let (param, remainder) = after.split_at_checked(equals)?;
+        let Some(remainder) = remainder.strip_prefix('=') else {
             // A parameter without a value: keep its name.
             params.push(Param {
-                name: after[..equals].to_owned(),
+                name: param.to_owned(),
                 values: Vec::new(),
             });
-            rest = &after[equals..];
+            rest = remainder;
             continue;
-        }
-        let param = after[..equals].to_owned();
-        let (values, remainder) = values(&after[equals + 1..])?;
+        };
+        let (values, remainder) = values(remainder)?;
         params.push(Param {
-            name: param,
+            name: param.to_owned(),
             values,
         });
         rest = remainder;
     }
     let value = rest.strip_prefix(':')?;
-    Some((name, params, value.to_owned()))
+    Some((name.to_owned(), params, value.to_owned()))
 }
 
 /// Reads parameter values up to the next unquoted `;` or `:`.
@@ -143,7 +142,7 @@ fn values(text: &str) -> Option<(Vec<String>, &str)> {
             ',' if !quoted => values.push(decode_param(&std::mem::take(&mut current))),
             ';' | ':' if !quoted => {
                 values.push(decode_param(&current));
-                return Some((values, &text[index..]));
+                return Some((values, text.get(index..)?));
             }
             _ => current.push(char),
         }

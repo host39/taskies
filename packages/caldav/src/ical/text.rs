@@ -46,13 +46,13 @@ pub fn split_list(text: &str) -> Vec<String> {
         match char {
             '\\' if !escaped => escaped = true,
             ',' if !escaped => {
-                items.push(unescape(&text[start..index]));
+                items.push(unescape(text.get(start..index).unwrap_or_default()));
                 start = index + 1;
             }
             _ => escaped = false,
         }
     }
-    items.push(unescape(&text[start..]));
+    items.push(unescape(text.get(start..).unwrap_or_default()));
     items.retain(|item| !item.trim().is_empty());
     items
 }

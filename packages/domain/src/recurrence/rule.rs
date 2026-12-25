@@ -139,10 +139,7 @@ fn parse_until(value: &str) -> Result<Until, DomainError> {
         digits(text.get(from..to).ok_or_else(error)?)
     };
     let narrow = |value: i16| i8::try_from(value).map_err(|_| error());
-    let (day, rest) = value.split_at(value.len().min(8));
-    if day.len() != 8 {
-        return Err(error());
-    }
+    let (day, rest) = value.split_at_checked(8).ok_or_else(error)?;
     let date = Date::new(
         part(day, 0, 4)?,
         narrow(part(day, 4, 6)?)?,
@@ -178,9 +175,9 @@ fn parse_by_day(value: &str) -> Result<Vec<ByDay>, DomainError> {
     for item in value.split(',') {
         let item = item.trim();
         let split = item.len().saturating_sub(2);
-        let (ordinal, code) = item.split_at(split);
-        let weekday = parse_weekday(code)
-            .ok_or_else(|| invalid(format!("BYDAY has an unknown weekday: {item}")))?;
+        let weekday_error = || invalid(format!("BYDAY has an unknown weekday: {item}"));
+        let (ordinal, code) = item.split_at_checked(split).ok_or_else(weekday_error)?;
+        let weekday = parse_weekday(code).ok_or_else(weekday_error)?;
         let nth = if ordinal.is_empty() {
             0
         } else {
@@ -252,8 +249,8 @@ impl Rule {
     /// unsupported parts are rejected with a message that names them.
     pub fn parse(text: &str) -> Result<Self, DomainError> {
         let text = text.trim();
-        let text = match text.get(..6) {
-            Some(prefix) if prefix.eq_ignore_ascii_case("RRULE:") => &text[6..],
+        let text = match text.split_at_checked(6) {
+            Some((prefix, rest)) if prefix.eq_ignore_ascii_case("RRULE:") => rest,
             _ => text,
         };
         let mut frequency = None;
