@@ -119,7 +119,7 @@ Sign-in is [rsauth](https://github.com/atb00ker/rsauth) with passwords, OpenID C
 | Variable | Default | Description |
 | --- | --- | --- |
 | `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email`, `passkey`, `forward` (for example `password,oidc,email`). `passkey` needs `AUTH_MFA=true` and `AUTH_MFA_WEBAUTHN=true` ([Passkey Sign-In](#passkey-sign-in)), `forward` a reverse proxy ([Forward Auth](#forward-auth)). The web app shows the ones `GET /api/auth/setup` reports |
-| `AUTH_PUBLIC_URL` | required | The address the web app, the desktop and phone apps and the other clients reach the API at, without a path: `https://tasks.example.com` with the web app and the API on one host, the API's own (`https://api.example.com`, the web app's `PUBLIC_API_URL`) when it has another one. Every sign-in is made for this address ([sync.md](./sync.md#authentication)), so with another value, or at another address, nobody signs in. `http://localhost:3000` and `http://127.0.0.1:3000` are two addresses. Behind a reverse proxy it is the proxy's `https` address. Plain `http` works for loopback addresses only |
+| `AUTH_PUBLIC_URL` | required | The address the web app, the desktop and phone apps and the other clients reach the API at, without a path: `https://tasks.example.com` with the web app and the API on one host, the API's own (`https://api.example.com`) when it has another one. Every sign-in is made for this address ([sync.md](./sync.md#authentication)), so with another value, or at another address, nobody signs in. `http://localhost:3000` and `http://127.0.0.1:3000` are two addresses. Behind a reverse proxy it is the proxy's `https` address. Plain `http` works for loopback addresses only |
 | `AUTH_ENCRYPTION_KEY` | required | 32 random bytes as base64url (`openssl rand -base64 32 \| tr '+/' '-_'`), the key that seals display names in the database (rsauth ADR-020). Without it the API does not start; staging and production refuse the sample's value. The same on every instance, from the secret store. Keep a copy apart from the database for as long as any database backup made under it: a restored backup needs the same key |
 | `AUTH_OPAQUE_SETUP` | required while `password` is in `AUTH_METHODS` | The OPAQUE server setup of password sign-in (`opaque-v1:` and 128 bytes as base64url; see [Passwords](#passwords)). Without it the API does not start. A long-lived secret: the same on every instance, from the secret store, and backed up |
 | `AUTH_OPAQUE_SETUP_PREVIOUS` | unset | The setup `AUTH_OPAQUE_SETUP` replaced, while a rotation moves records off it ([Rotate the Setup](#rotate-the-setup)). The API does not start when it is unreadable, equals the current setup, or is set without `password` in `AUTH_METHODS`; staging and production refuse the sample's value. A secret like the current setup |
@@ -339,12 +339,6 @@ rsauth's built-in SMTP mailer (its `smtp` feature, rsauth ADR-013: lettre over r
 
 Locally, `docker compose` (`make dev`) runs [Mailpit](https://mailpit.axllent.org), and the sample sends to it (`AUTH_SMTP_URL=smtp://localhost:1025`): read the codes and links at <http://localhost:8025>. A failed delivery is logged as `rsauth.mail.send.failed` with the masked address; the person sees the same answer either way.
 
-## Web (`apps/web/.env.local`)
-
-| Variable | Required | Default | Description |
-| --- | --- | --- | --- |
-| `PUBLIC_API_URL` | No | `http://localhost:3000` | Base URL for API requests from the browser (inlined at build time) |
-
-### AI Helper
+## AI Helper
 
 Set `ASSISTANT_CONFIG_FILE` to the path of the private JSON file supplied by the Taskies server administrator. See [AI Helper](./assistant.md#server-configuration) for the file format. Leave it unset to keep the helper disabled.

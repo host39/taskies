@@ -92,10 +92,8 @@ docker run -d --name taskies-mcp --read-only -p 3100:3100 \
 ```bash
 pnpm install --frozen-lockfile
 make wasm
-PUBLIC_API_URL=https://api.example.com pnpm --filter @taskies/web build
+pnpm --filter @taskies/web build
 ```
-
-`PUBLIC_API_URL` is the API's `AUTH_PUBLIC_URL`.
 
 Serve `apps/web/dist` from a static host with a fallback to `index.html` for client-side routes. [pwa.md](pwa.md#serving-it) has the headers that the installed web app needs. Add the web origin (`https://app.example.com`) to the API's `CORS_ALLOWED_ORIGINS`.
 
