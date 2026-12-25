@@ -13,6 +13,7 @@ import type {
   VaultRotation,
 } from "@taskies/wasm/crypto";
 import { baseUrl } from "@web/sync/auth";
+import { accountRequest } from "@web/sync/request";
 import { type Fetch, SyncError, type Vault, type VaultInput } from "@web/sync/types";
 import { z } from "zod";
 
@@ -127,7 +128,7 @@ export class AuthRoutes {
     };
     if (body !== undefined) headers["content-type"] = "application/json";
     try {
-      return await this.fetcher(`${baseUrl(account.url)}${path}`, {
+      return await accountRequest(this.fetcher, `${baseUrl(account.url)}${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),

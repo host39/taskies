@@ -89,7 +89,9 @@ fn encrypts_deterministically() {
             "wDkNMUPUFESxc0Kz0jqUrm6BnPu9OYOJn8VSMc_YjamfRkJi5CSHWZmv-Ps__dg5dwOR1gzIg56z4SUfyBSR9nVpF34DpgoFEs3E69B8GdnjANpTY6swRA2hGnue2jBzRTQrWjwYbA",
         ),
     ] {
-        let sealed = keys.deterministic_encrypt(&input[..length]);
+        let sealed = keys
+            .deterministic_encrypt(&input[..length])
+            .expect("sealed fixture");
         assert_eq!(sodium::base64(&sealed), expected, "length {length}");
         assert_eq!(
             keys.deterministic_decrypt(&sealed).unwrap(),
@@ -103,10 +105,14 @@ fn encrypts_and_detaches_tags() {
     let keys = Keys::new(&key(), COLLECTION);
     let mut fill = counter();
     let text = b"This Is Some Test Cleartext.";
-    let sealed = keys.encrypt(text, b"ad", &mut fill);
+    let sealed = keys
+        .encrypt(text, b"ad", &mut fill)
+        .expect("sealed fixture");
     assert_eq!(keys.decrypt(&sealed, b"ad").unwrap(), text);
     assert!(keys.decrypt(&sealed, b"other").is_err());
-    let (tag, sealed) = keys.encrypt_detached(text, b"ad", &mut fill);
+    let (tag, sealed) = keys
+        .encrypt_detached(text, b"ad", &mut fill)
+        .expect("sealed fixture");
     assert_eq!(keys.decrypt_detached(&sealed, &tag, b"ad").unwrap(), text);
 }
 
@@ -183,7 +189,8 @@ struct LoginOutTest {
 fn signs_up_and_reads_the_login() {
     let main = key();
     let mut fill = counter();
-    let body = account::signup_body(&main, "alice", "alice@example.com", &[9; 32], &mut fill);
+    let body = account::signup_body(&main, "alice", "alice@example.com", &[9; 32], &mut fill)
+        .expect("sealed fixture");
     let signup: SignupIn = wire::decode(&body).unwrap();
     assert_eq!(signup.user.username, "alice");
     assert_eq!(signup.user.email, "alice@example.com");
@@ -465,13 +472,18 @@ fn reads_items_in_several_chunks() {
         let padded = sodium::pad(part, sodium::padding(part.len()));
         item.content.chunks.push((
             sodium::base64(&keys.mac(part)),
-            Some(ByteBuf::from(keys.encrypt(&padded, &[], &mut fill))),
+            Some(ByteBuf::from(
+                keys.encrypt(&padded, &[], &mut fill)
+                    .expect("sealed fixture"),
+            )),
         ));
     }
     let hash = crate::item::revision_hash(&keys, &item.uid, &item.content).unwrap();
     let meta = wire::encode(&wire::Meta::default());
     let padded = sodium::pad(&meta, meta.len() + 1);
-    let (tag, sealed) = keys.encrypt_detached(&padded, &hash, &mut fill);
+    let (tag, sealed) = keys
+        .encrypt_detached(&padded, &hash, &mut fill)
+        .expect("sealed fixture");
     item.content.uid = sodium::base64(&tag);
     item.content.meta = ByteBuf::from(sealed);
     let entry = crate::item::read(&collection_keys, &item);

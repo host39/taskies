@@ -323,6 +323,26 @@ describe("CalDAV adapter", () => {
     expect(calls.at(-1)?.headers.get("depth")).toBe("1");
   });
 
+  for (const [field, href] of [
+    ["d:current-user-principal", "https://calendar.example.net/principals/sam/"],
+    ["c:calendar-home-set", "http://dav.example.com/cal/"],
+    ["c:calendar-home-set", "https://dav.example.com:8443/cal/"],
+  ] as const) {
+    test(`rejects a ${field} on a different origin before discovery continues: ${href}`, async () => {
+      const xml = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+        <d:response><d:href>/remote.php/dav</d:href><d:propstat><d:prop>
+        <${field}><d:href>${href}</d:href></${field}></d:prop>
+        <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`;
+      const { calls, fetcher } = davServer([
+        on("PROPFIND", "/remote.php/dav", () => multistatus(xml)),
+      ]);
+      await expect(discover(account().url, "sam", "fixture", fetcher)).rejects.toThrow(
+        "configured server"
+      );
+      expect(calls.map(({ url }) => url)).toEqual([account().url]);
+    });
+  }
+
   test("a blocked request explains CORS and links to the docs", async () => {
     const fetcher = async () => {
       throw new TypeError("Failed to fetch");

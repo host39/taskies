@@ -104,7 +104,7 @@ pub(crate) fn seal(
     content: &[u8],
     deleted: bool,
     fill: Fill,
-) -> Revision {
+) -> Result<Revision, EtesyncError> {
     let mut revision = Revision {
         deleted,
         ..Revision::default()
@@ -114,14 +114,14 @@ pub(crate) fn seal(
         let padded = sodium::pad(content, sodium::padding(content.len()));
         revision
             .chunks
-            .push((mac, Some(ByteBuf::from(keys.encrypt(&padded, &[], fill)))));
+            .push((mac, Some(ByteBuf::from(keys.encrypt(&padded, &[], fill)?))));
     }
-    let hash = revision_hash(keys, uid, &revision).unwrap_or_default();
+    let hash = revision_hash(keys, uid, &revision)?;
     let padded = sodium::pad(&wire::encode(meta), wire::encode(meta).len() + 1);
-    let (tag, sealed) = keys.encrypt_detached(&padded, &hash, fill);
+    let (tag, sealed) = keys.encrypt_detached(&padded, &hash, fill)?;
     revision.uid = sodium::base64(&tag);
     revision.meta = ByteBuf::from(sealed);
-    revision
+    Ok(revision)
 }
 
 /// A random uid for a new item or collection (24 bytes, Base64).

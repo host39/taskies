@@ -147,7 +147,16 @@ function createClient(fetcher: Fetch, url: string, username: string, password: s
     name: "CalDAV",
     help: CORS_HELP,
     join: joinHref,
-    parse: parseMultistatus,
+    parse: (xml, address) => {
+      const result = parseMultistatus(xml);
+      // Resolve before dropping origins. Every response may name a principal, home or resource.
+      for (const row of result.responses) {
+        row.href = canonicalHref(joinHref(address, row.href));
+        if (row.principal) row.principal = joinHref(address, row.principal);
+        if (row.home) row.home = joinHref(address, row.home);
+      }
+      return result;
+    },
   });
 }
 
@@ -506,7 +515,7 @@ export class CaldavAdapter implements Adapter {
     if (response.status !== 207) {
       throw new SyncError(`The CalDAV server answered ${response.status} to REPORT.`, "error");
     }
-    return { state, multistatus: parseMultistatus(text) };
+    return { state, multistatus: client.parse(state.href, text) };
   }
 
   private async push(

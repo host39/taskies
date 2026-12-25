@@ -3,6 +3,7 @@ import { OpenAiProvider } from "@web/assistant/openai";
 import { type Provider, type ProviderConfig, ProviderError } from "@web/assistant/types";
 import { baseUrl } from "@web/sync/auth";
 import type { Sync } from "@web/sync/engine";
+import { accountRequest } from "@web/sync/request";
 import { z } from "zod";
 
 const PATH = "/api/v1/assistant";
@@ -56,11 +57,15 @@ export class Providers {
     const offered = await Promise.all(
       connections.map(async (connection) => {
         try {
-          const response = await this.fetcher(`${baseUrl(connection.url)}${PATH}`, {
-            headers: { authorization: `Bearer ${connection.token}` },
-            redirect: "error",
-            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
-          });
+          const response = await accountRequest(
+            this.fetcher,
+            `${baseUrl(connection.url)}${PATH}`,
+            {
+              headers: { authorization: `Bearer ${connection.token}` },
+              signal: controller.signal,
+            },
+            5000
+          );
           if (!response.ok || response.status === 204) return;
           const parsed = metadata.safeParse(await response.json());
           if (parsed.success) return { connection, config: { id: connection.id, ...parsed.data } };
@@ -91,16 +96,20 @@ export class Providers {
     const { connection, config } = active;
     const server = baseUrl(connection.url);
     const relay: typeof fetch = (_input, init) =>
-      this.fetcher(`${server}${PATH}`, {
-        method: "POST",
-        redirect: "error",
-        body: init?.body,
-        signal: init?.signal,
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${connection.token}`,
+      accountRequest(
+        this.fetcher,
+        `${server}${PATH}`,
+        {
+          method: "POST",
+          body: init?.body,
+          signal: init?.signal,
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${connection.token}`,
+          },
         },
-      });
+        120_000
+      );
     return config.kind === "anthropic"
       ? new AnthropicProvider("server-managed", config.model, server, relay)
       : new OpenAiProvider("", config.model, server, config.name, relay);

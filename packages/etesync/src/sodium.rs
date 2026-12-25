@@ -102,11 +102,16 @@ fn cipher(key: &[u8; KEY_SIZE]) -> XChaCha20Poly1305 {
 }
 
 /// Seals `message`: the nonce, then the ciphertext with its tag.
-pub fn seal(key: &[u8; KEY_SIZE], nonce: &[u8; NONCE_SIZE], message: &[u8], aad: &[u8]) -> Vec<u8> {
+pub fn seal(
+    key: &[u8; KEY_SIZE],
+    nonce: &[u8; NONCE_SIZE],
+    message: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, EtesyncError> {
     let sealed = cipher(key)
         .encrypt(&XNonce::from(*nonce), Payload { msg: message, aad })
-        .unwrap_or_default();
-    [nonce.as_slice(), &sealed].concat()
+        .map_err(|_| EtesyncError::crypto("could not seal the encrypted value"))?;
+    Ok([nonce.as_slice(), &sealed].concat())
 }
 
 /// Opens what [`seal`] made.
@@ -127,12 +132,12 @@ pub fn seal_detached(
     nonce: &[u8; NONCE_SIZE],
     message: &[u8],
     aad: &[u8],
-) -> ([u8; TAG_SIZE], Vec<u8>) {
+) -> Result<([u8; TAG_SIZE], Vec<u8>), EtesyncError> {
     let mut buffer = message.to_vec();
     let tag = cipher(key)
         .encrypt_inout_detached(&XNonce::from(*nonce), aad, buffer.as_mut_slice().into())
-        .unwrap_or_default();
-    (tag.into(), [nonce.as_slice(), &buffer].concat())
+        .map_err(|_| EtesyncError::crypto("could not seal the encrypted value"))?;
+    Ok((tag.into(), [nonce.as_slice(), &buffer].concat()))
 }
 
 /// Opens what [`seal_detached`] made.

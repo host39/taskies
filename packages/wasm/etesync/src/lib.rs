@@ -147,13 +147,7 @@ pub fn signup_body(
     salt: &str,
 ) -> Result<Vec<u8>, JsError> {
     let salt = sodium::unbase64(salt).map_err(fail)?;
-    Ok(account::signup_body(
-        &key(main_key)?,
-        username,
-        email,
-        &salt,
-        &mut system,
-    ))
+    account::signup_body(&key(main_key)?, username, email, &salt, &mut system).map_err(fail)
 }
 
 /// The `{code, detail}` of an error body, or `undefined`.
@@ -169,7 +163,7 @@ pub fn read_refusal(body: &[u8]) -> Result<JsValue, JsError> {
 
 #[wasm_bindgen(js_name = listBody)]
 pub fn list_body(account_key: &str) -> Result<Vec<u8>, JsError> {
-    Ok(collection::list_body(&key(account_key)?))
+    collection::list_body(&key(account_key)?).map_err(fail)
 }
 
 /// An `EtesyncLists`.

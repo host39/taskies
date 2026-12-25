@@ -19,6 +19,7 @@ serde = { workspace = true }
 taskies-domain = { workspace = true }
 thiserror = { workspace = true }
 ts-rs = { workspace = true, optional = true }
+url = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

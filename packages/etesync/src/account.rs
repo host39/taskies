@@ -108,20 +108,23 @@ pub fn signup_body(
     email: &str,
     salt: &[u8],
     fill: Fill,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, EtesyncError> {
     let keys = Keys::new(main_key, MAIN);
     let mut account_key = [0; KEY_SIZE];
     fill(&mut account_key);
     let mut identity = [0; KEY_SIZE];
     fill(&mut identity);
-    let content = [account_key.as_slice(), identity.as_slice()].concat();
+    let mut content = [account_key.as_slice(), identity.as_slice()].concat();
     let encrypted_content = keys.encrypt(&content, &[], fill);
-    let body = wire::encode(&Signup {
-        user: User { username, email },
-        salt,
-        login_pubkey: &crypto::login_key(&keys.seed),
-        pubkey: &crypto::identity_key(&identity),
-        encrypted_content: &encrypted_content,
+    zeroize::Zeroize::zeroize(&mut content);
+    let body = encrypted_content.map(|encrypted_content| {
+        wire::encode(&Signup {
+            user: User { username, email },
+            salt,
+            login_pubkey: &crypto::login_key(&keys.seed),
+            pubkey: &crypto::identity_key(&identity),
+            encrypted_content: &encrypted_content,
+        })
     });
     zeroize::Zeroize::zeroize(&mut account_key);
     zeroize::Zeroize::zeroize(&mut identity);

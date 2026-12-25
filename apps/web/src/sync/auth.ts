@@ -20,6 +20,7 @@ import { bindToServer } from "@web/sync/bind";
 import { deviceToken, keepDevice } from "@web/sync/devices";
 import { type OpaqueFlow, type OpaqueResult, opaqueFlow } from "@web/sync/opaque/flow";
 import type { OpaqueWork } from "@web/sync/opaque/protocol";
+import { accountRequest } from "@web/sync/request";
 import type { Fetch } from "@web/sync/types";
 import { z } from "zod";
 
@@ -267,12 +268,10 @@ async function call<T extends z.ZodType>(
   if (options.token) headers.authorization = `Bearer ${options.token}`;
   let response: Response;
   try {
-    response = await (options.fetcher ?? fetch)(`${baseUrl(url)}${path}`, {
+    response = await accountRequest(options.fetcher ?? fetch, `${baseUrl(url)}${path}`, {
       method: options.method ?? "GET",
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      // Codes and tokens go to this server only. Tauri reads `maxRedirections` instead of `redirect`.
-      ...{ redirect: "error", maxRedirections: 0 },
     });
   } catch {
     throw new AuthError(

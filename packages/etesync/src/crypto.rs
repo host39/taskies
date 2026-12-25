@@ -49,7 +49,7 @@ impl Keys {
         }
     }
 
-    pub fn encrypt(&self, message: &[u8], aad: &[u8], fill: Fill) -> Vec<u8> {
+    pub fn encrypt(&self, message: &[u8], aad: &[u8], fill: Fill) -> Result<Vec<u8>, EtesyncError> {
         let mut nonce = [0; NONCE_SIZE];
         fill(&mut nonce);
         sodium::seal(&self.cipher, &nonce, message, aad)
@@ -60,7 +60,12 @@ impl Keys {
     }
 
     /// Encrypts with the tag apart: `(tag, nonce and ciphertext)`.
-    pub fn encrypt_detached(&self, message: &[u8], aad: &[u8], fill: Fill) -> ([u8; 16], Vec<u8>) {
+    pub fn encrypt_detached(
+        &self,
+        message: &[u8],
+        aad: &[u8],
+        fill: Fill,
+    ) -> Result<([u8; 16], Vec<u8>), EtesyncError> {
         let mut nonce = [0; NONCE_SIZE];
         fill(&mut nonce);
         sodium::seal_detached(&self.cipher, &nonce, message, aad)
@@ -76,7 +81,7 @@ impl Keys {
     }
 
     /// The same message always gives the same ciphertext: the nonce is its MAC.
-    pub fn deterministic_encrypt(&self, message: &[u8]) -> Vec<u8> {
+    pub fn deterministic_encrypt(&self, message: &[u8]) -> Result<Vec<u8>, EtesyncError> {
         let mac = self.mac(message);
         let mut nonce = [0; NONCE_SIZE];
         nonce.copy_from_slice(&mac[..NONCE_SIZE]);

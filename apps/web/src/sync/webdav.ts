@@ -61,23 +61,13 @@ function folder(address: string): string {
 function client(url: string, username: string, secret: string | undefined, fetcher: Fetch) {
   if (!secret) throw new SyncError("Enter the WebDAV password to sync.", "signedOut");
   const address = folder(url);
-  const transport = new DavClient(
-    (input, init) =>
-      fetcher(input, {
-        ...init,
-        redirect: "error",
-        cache: "no-store",
-        signal: AbortSignal.timeout(20_000),
-      }),
-    address,
-    basic(username, secret),
-    {
-      name: "WebDAV",
-      help: WEBDAV_HELP,
-      join: (base, href) => new URL(href, base).href,
-      parse: JSON.parse,
-    }
-  );
+  const transport = new DavClient(fetcher, address, basic(username, secret), {
+    name: "WebDAV",
+    help: WEBDAV_HELP,
+    join: (base, href) => new URL(href, base).href,
+    parse: (xml) => JSON.parse(xml),
+    timeout: 20_000,
+  });
   return { send: transport.send.bind(transport), address };
 }
 

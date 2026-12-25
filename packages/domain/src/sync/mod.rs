@@ -342,34 +342,31 @@ impl NewAccount {
 }
 
 fn clean_url(value: &str) -> Result<String, DomainError> {
-    let url = value.trim().trim_end_matches('/');
-    let (scheme, rest) = url
-        .split_once("://")
-        .ok_or_else(|| DomainError::invalid("url", "must start with https://"))?;
-    let host = rest
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default()
-        .rsplit('@')
-        .next()
-        .unwrap_or_default();
-    let name = match host.find(']') {
-        Some(end) if host.starts_with('[') => host.get(..=end).unwrap_or(host),
-        _ => host.split(':').next().unwrap_or_default(),
-    };
-    if name.is_empty() || rest.contains(char::is_whitespace) {
-        return Err(DomainError::invalid("url", "is not a web address"));
+    let raw = value.trim();
+    let invalid = || DomainError::invalid("url", "is not a web address");
+    if raw.contains(['\\', '?', '#'])
+        || raw.contains(char::is_whitespace)
+        || raw.contains(char::is_control)
+    {
+        return Err(invalid());
     }
-    let local = matches!(name, "localhost" | "127.0.0.1" | "[::1]");
-    match scheme.to_ascii_lowercase().as_str() {
-        "https" => Ok(url.to_owned()),
-        "http" if local => Ok(url.to_owned()),
-        "http" => Err(DomainError::invalid(
+    let url = url::Url::parse(raw).map_err(|_| invalid())?;
+    if raw.split_once("://").is_none_or(|(scheme, rest)| {
+        !scheme.eq_ignore_ascii_case(url.scheme()) || rest.starts_with('/')
+    }) || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(invalid());
+    }
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if url.scheme() != "https" && !(local && url.scheme() == "http") {
+        return Err(DomainError::invalid(
             "url",
             "must use https:// (plain http is only allowed for localhost)",
-        )),
-        _ => Err(DomainError::invalid("url", "must start with https://")),
+        ));
     }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
 #[cfg(test)]

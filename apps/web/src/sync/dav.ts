@@ -2,6 +2,7 @@
 // account URL, and the errors every such server shares. The protocol pieces (bodies, hrefs,
 // multistatus parsing) come from the adapter's WebAssembly module.
 
+import { accountRequest } from "@web/sync/request";
 import { type Fetch, SyncError } from "@web/sync/types";
 
 /** The `Authorization` header for a user name and password. */
@@ -24,7 +25,8 @@ export type DavProtocol<Multistatus> = {
   /** The page that explains how to allow this site (CORS). */
   help: string;
   join: (base: string, href: string) => string;
-  parse: (xml: string) => Multistatus;
+  parse: (xml: string, address: string) => Multistatus;
+  timeout?: number;
 };
 
 /** HTTP for one account. */
@@ -36,19 +38,34 @@ export class DavClient<Multistatus> {
     private readonly protocol: DavProtocol<Multistatus>
   ) {}
 
+  private resolve(href: string): string {
+    const target = this.protocol.join(this.url, href);
+    if (new URL(target).origin !== new URL(this.url).origin) {
+      throw new SyncError("Use a calendar on the configured server.", "error");
+    }
+    return target;
+  }
+
   async send(method: string, href: string, options: DavOptions = {}): Promise<Response> {
     const headers: Record<string, string> = { authorization: this.auth, ...options.headers };
     if (options.depth !== undefined) headers.depth = String(options.depth);
     if (options.body !== undefined) {
       headers["content-type"] = options.type ?? "application/xml; charset=utf-8";
     }
+    const target = this.resolve(href);
     let response: Response;
     try {
-      response = await this.fetcher(this.protocol.join(this.url, href), {
-        method,
-        headers,
-        body: options.body,
-      });
+      response = await accountRequest(
+        this.fetcher,
+        target,
+        {
+          method,
+          headers,
+          body: options.body,
+          cache: "no-store",
+        },
+        this.protocol.timeout
+      );
     } catch {
       throw new SyncError(
         `The ${this.protocol.name} server cannot be reached from this browser. It may be offline, or it does not allow this site (CORS).`,
@@ -73,8 +90,12 @@ export class DavClient<Multistatus> {
         "error"
       );
     }
+    return this.parse(href, text);
+  }
+
+  parse(href: string, text: string): Multistatus {
     try {
-      return this.protocol.parse(text);
+      return this.protocol.parse(text, this.resolve(href));
     } catch (error) {
       throw new SyncError(
         `The ${this.protocol.name} server sent an unreadable answer: ${error}`,

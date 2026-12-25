@@ -3987,6 +3987,7 @@ dependencies = [
  "taskies-domain",
  "thiserror 2.0.21",
  "ts-rs",
+ "url",
 ]
 
 [[package]]

@@ -14,6 +14,7 @@ import {
 import type { Account, Project } from "@taskies/wasm";
 import type { Change, Kind, Rows, Snapshot } from "@web/store/types";
 import { baseUrl } from "@web/sync/auth";
+import { accountRequest } from "@web/sync/request";
 import { readState } from "@web/sync/taskies";
 import type { Fetch } from "@web/sync/types";
 import type { z } from "zod";
@@ -165,7 +166,7 @@ export class Sharing {
   private async request(method: string, path: string, body?: unknown): Promise<Response> {
     let response: Response;
     try {
-      response = await this.fetcher(`${baseUrl(this.url)}${path}`, {
+      response = await accountRequest(this.fetcher, `${baseUrl(this.url)}${path}`, {
         method,
         headers: {
           authorization: `Bearer ${this.token}`,
