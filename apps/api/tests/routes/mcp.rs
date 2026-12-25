@@ -777,6 +777,39 @@ async fn connect(mcp: &Router, client: &str, extra: &[(&str, &str)]) -> (String,
     )
 }
 
+/// A person who asks for encryption must never be connected to a plain account.
+#[tokio::test]
+async fn explicit_encryption_requires_an_available_vault() {
+    let app = opaque_app().await;
+    let token = opaque_sign_up(&app, "alice", PASSWORD).await;
+    let mcp =
+        taskies_mcp::http::router(reach(listen(&app).await), URL, Vec::new()).expect("router");
+    let client = register(&mcp).await;
+    let count = async || {
+        let response = call(&app, "GET", "/api/auth/sessions", Some(&token), None).await;
+        assert_eq!(response.status, StatusCode::OK);
+        response.body.to_string().matches("userAgent").count()
+    };
+    let before = count().await;
+    let refused = authorize(
+        &mcp,
+        &client,
+        &[
+            ("username", "alice"),
+            ("password", PASSWORD),
+            ("secret", "expect encryption"),
+        ],
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert!(refused.text.contains("could not confirm encryption"));
+    assert!(!refused.headers.contains_key("location"));
+    assert_eq!(count().await, before);
+    let response = call(&app, "POST", "/api/v1/sync", Some(&token), Some(json!({}))).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.body["pull"], json!([]));
+}
+
 /// The HTTP transport is its own OAuth server: a client registers, a person signs in on its page
 /// with their Taskies password, and the tools run on their records through the sync API with the
 /// session that sign-in opened, which revoking in Taskies ends.
@@ -1000,7 +1033,15 @@ async fn the_http_transport_signs_people_in_with_oauth() {
     )
     .await;
     assert_eq!(again.status, StatusCode::BAD_REQUEST);
+    let ended = call(&mcp, "POST", "/mcp", Some(&access), Some(ping.clone())).await;
+    assert_eq!(ended.status, StatusCode::UNAUTHORIZED);
 
+    let (access, _) = connect(
+        &mcp,
+        &client,
+        &[("username", "alice"), ("password", PASSWORD)],
+    )
+    .await;
     // A batch answers each message; an empty one is refused.
     let batch = json!([rpc(5, "ping", json!({})), search.clone()]);
     let response = call(&mcp, "POST", "/mcp", Some(&access), Some(batch)).await;

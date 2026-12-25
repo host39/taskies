@@ -7,6 +7,7 @@
 //! operator of the HTTP transport allows it for a private network (`Server::internal`). Errors never
 //! carry the token.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ use hyper_util::rt::TokioExecutor;
 use rustls::{ClientConfig, RootCertStore};
 use serde_json::Value;
 use taskies_client::{Answer, Api, BridgeError, BridgeResult};
+use tokio::sync::Semaphore;
 use url::{Host, Url};
 
 /// The user agent of `taskies-mcp`, as the account's session list shows it after `login`.
@@ -37,7 +39,10 @@ const PROVIDER_LIMIT: usize = 1024 * 1024;
 /// Longest wait for a sign-in provider's answer.
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(20);
 
+#[derive(Clone)]
 pub struct Server {
+    visitor: Option<IpAddr>,
+    remaining: Option<Arc<Semaphore>>,
     base: Url,
     /// The origin people open Taskies at, which a sign-in is made for.
     app: String,
@@ -70,6 +75,8 @@ impl Server {
             .enable_http1()
             .wrap_connector(http);
         Self {
+            visitor: None,
+            remaining: None,
             app: base.origin().ascii_serialization(),
             base,
             client: Client::builder(TokioExecutor::new()).build(https),
@@ -81,6 +88,22 @@ impl Server {
     pub fn opened_at(mut self, url: &str) -> BridgeResult<Self> {
         self.app = parse(url)?.origin().ascii_serialization();
         Ok(self)
+    }
+
+    /// Only Taskies receives the resolved visitor address. Provider requests use fetch().
+    pub(crate) fn for_visitor(&self, visitor: Option<IpAddr>) -> Self {
+        Self {
+            visitor,
+            ..self.clone()
+        }
+    }
+
+    /// Maximum total API response bytes the hosted bridge can read in one tool call.
+    pub(crate) fn bounded(&self, bytes: usize) -> Self {
+        Self {
+            remaining: Some(Arc::new(Semaphore::new(bytes))),
+            ..self.clone()
+        }
     }
 
     pub fn base(&self) -> &str {
@@ -113,6 +136,19 @@ impl Server {
         timeout: Duration,
     ) -> BridgeResult<Answer> {
         let exchange = async {
+            let limit = self
+                .remaining
+                .as_ref()
+                .map_or(limit, |left| limit.min(left.available_permits()));
+            let full = || {
+                BridgeError::Refused(
+                    "This account exceeds the hosted sync limit. Use taskies-mcp on your device."
+                        .into(),
+                )
+            };
+            if limit == 0 {
+                return Err(full());
+            }
             let response = self
                 .client
                 .request(request)
@@ -122,8 +158,19 @@ impl Server {
             let bytes = Limited::new(response.into_body(), limit)
                 .collect()
                 .await
-                .map_err(|error| BridgeError::Network(error.to_string()))?
+                .map_err(|error| {
+                    if self.remaining.is_some() && error.is::<http_body_util::LengthLimitError>() {
+                        full()
+                    } else {
+                        BridgeError::Network(error.to_string())
+                    }
+                })?
                 .to_bytes();
+            if let Some(left) = &self.remaining
+                && left.forget_permits(bytes.len()) < bytes.len()
+            {
+                return Err(full());
+            }
             let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             Ok(Answer { status, body })
         };
@@ -163,6 +210,9 @@ impl Api for Server {
             .header(CONTENT_TYPE, "application/json")
             .header(USER_AGENT, agent)
             .header("accept", "application/json, text/event-stream");
+        if let Some(visitor) = self.visitor {
+            request = request.header("x-forwarded-for", visitor.to_string());
+        }
         if let Some(token) = token {
             let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
                 .map_err(|_| BridgeError::Expired)?;

@@ -84,7 +84,7 @@ pub fn authorize(request: &Request<'_>, error: Option<&str>, username: &str) -> 
 <input type="password" id="password" name="password" autocomplete="current-password" required>
 <label for="secret">Encryption passphrase or recovery key</label>
 <input type="password" id="secret" name="secret" autocomplete="off">
-<p class="hint">Only for an account with end-to-end encryption that the sign-in password does not unlock.</p>"#,
+<p class="hint">Leave this empty for an account without encryption. Enter a passphrase or recovery key if your password cannot unlock your encrypted tasks.</p>"#,
             escape(username)
         )
     } else {

@@ -3931,6 +3931,7 @@ dependencies = [
  "taskies-core",
  "taskies-database",
  "taskies-domain",
+ "taskies-http",
  "taskies-logger",
  "taskies-mcp",
  "taskies-middleware",
@@ -4153,6 +4154,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "taskies-http"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "axum",
+ "hyper",
+ "hyper-util",
+ "tokio",
+ "tower",
+ "tracing",
+]
+
+[[package]]
 name = "taskies-logger"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -4184,6 +4197,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "taskies-client",
+ "taskies-http",
  "taskies-tools",
  "tokio",
  "tokio-rustls",

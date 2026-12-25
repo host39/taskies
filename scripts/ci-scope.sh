@@ -32,7 +32,7 @@ classify() (
       # The sync tests in the Rust job run the web app against the API.
       apps/web/*) rust=true web=true ;;
       apps/api/*|apps/copilot/*|apps/mcp/*|packages/client/*|packages/core/*|packages/database/*|\
-      packages/logger/*|packages/middleware/*)
+      packages/logger/*|packages/http/*|packages/middleware/*)
         rust=true ;;
       rustfmt.toml) rust=true ;;
       # The web app runs these as WebAssembly (or shares their types).

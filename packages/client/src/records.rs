@@ -172,6 +172,8 @@ pub struct Cache {
     /// The highest `seq` seen.
     pub cursor: i64,
     records: BTreeMap<(String, String), Entry>,
+    /// Previously verified joined list IDs when the application evicts the underlying rows.
+    pinned: BTreeSet<String>,
     /// Lists of other owners. Encrypted accounts use the pinned groups in the sealer instead.
     joined: BTreeSet<String>,
     /// Records left out because they did not open, since the last [`Cache::take_skipped`].
@@ -212,11 +214,31 @@ impl Cache {
             sealer,
             cursor: 0,
             records: BTreeMap::new(),
+            pinned: BTreeSet::new(),
             joined: BTreeSet::new(),
             skipped: 0,
             waiting: BTreeMap::new(),
             sharing: None,
         }
+    }
+
+    /// Release record bodies without forgetting the account keys, sharing revision or
+    /// previously checked list ownership. The next tool must pull from the beginning.
+    pub fn discard_records(&mut self) {
+        if let Some(sealer) = &mut self.sealer {
+            self.pinned.extend(
+                self.records
+                    .keys()
+                    .filter(|(kind, id)| kind == Kind::Projects.as_str() && sealer.lists.joined(id))
+                    .map(|(_, id)| id.clone()),
+            );
+            sealer.lists.release_groups();
+        }
+        self.records.clear();
+        self.waiting.clear();
+        self.joined.clear();
+        self.skipped = 0;
+        self.cursor = 0;
     }
 
     /// The account's keys, the current one first; `None` without end-to-end encryption.
@@ -281,9 +303,9 @@ impl Cache {
             if let Some(sealer) = &mut self.sealer {
                 let records = &self.records;
                 let project = |list: &str| (Kind::Projects.as_str().to_owned(), list.to_owned());
-                sealer
-                    .lists
-                    .set_joined(shares, |list| records.contains_key(&project(list)));
+                sealer.lists.set_joined(shares, |list| {
+                    self.pinned.contains(list) || records.contains_key(&project(list))
+                });
             } else {
                 self.joined = shares
                     .iter()
@@ -458,6 +480,9 @@ impl Cache {
         let data = &item["data"];
         self.waiting.remove(&key);
         if data.is_null() {
+            if parsed == Kind::Projects {
+                self.pinned.remove(id);
+            }
             self.records.remove(&key);
             return;
         }

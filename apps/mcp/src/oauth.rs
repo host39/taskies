@@ -36,6 +36,9 @@ pub const GRANTS: usize = 1024;
 pub const PER_ACCOUNT: usize = 10;
 /// The most authorization codes waiting for their exchange.
 const CODES: usize = 256;
+/// Never forget an earlier credential while its grant is live. Require a new sign-in
+/// instead of keeping an unbounded history for a frequently refreshed grant.
+const MAX_ROTATIONS: usize = 1024;
 /// The prefix of client ids, with the format's version.
 const CLIENT_PREFIX: &str = "tmc1.";
 /// Limits of a registration.
@@ -238,6 +241,7 @@ type Hash = [u8; 32];
 struct Entry {
     grant: Arc<Grant>,
     used: Instant,
+    spent: Vec<Hash>,
 }
 
 struct Pending {
@@ -253,6 +257,8 @@ struct State {
     access: HashMap<Hash, (Hash, Instant)>,
     /// Refresh token hash to grant id.
     refresh: HashMap<Hash, Hash>,
+    /// Hashes of redeemed codes and rotated refresh tokens, only for live grants.
+    spent: HashMap<Hash, Hash>,
 }
 
 impl State {
@@ -260,7 +266,22 @@ impl State {
     fn end(&mut self, id: &Hash) -> Option<Arc<Grant>> {
         self.access.retain(|_, (grant, _)| grant != id);
         self.refresh.retain(|_, grant| grant != id);
-        self.grants.remove(id).map(|entry| entry.grant)
+        let entry = self.grants.remove(id)?;
+        for spent in entry.spent {
+            self.spent.remove(&spent);
+        }
+        Some(entry.grant)
+    }
+
+    fn reject_spent(&mut self, digest: &Hash) -> Vec<Zeroizing<String>> {
+        let Some(id) = self.spent.get(digest).copied() else {
+            return Vec::new();
+        };
+        tracing::info!("mcp.oauth.grant-ended.credential-reused");
+        self.end(&id)
+            .map(|grant| grant.session.clone())
+            .into_iter()
+            .collect()
     }
 
     /// Drops expired codes and tokens and idle grants; returns their sessions to sign out.
@@ -360,10 +381,11 @@ impl Authority {
         verifier: &str,
     ) -> (Result<Tokens, Refusal>, Vec<Zeroizing<String>>) {
         let mut state = self.lock();
-        let Some(pending) = state.codes.remove(&hash(code)) else {
+        let digest = hash(code);
+        let Some(pending) = state.codes.remove(&digest) else {
             return (
                 Err(invalid_grant("The authorization code is unknown or used.")),
-                Vec::new(),
+                state.reject_spent(&digest),
             );
         };
         let approval = pending.approval;
@@ -383,41 +405,66 @@ impl Authority {
         }
         let ended = state.trim(&approval.grant.account);
         let id = hash(&token());
+        state.spent.insert(digest, id);
         state.grants.insert(
             id,
             Entry {
                 grant: Arc::new(approval.grant),
                 used: Instant::now(),
+                spent: vec![digest],
             },
         );
         (Ok(issue(&mut state, id)), ended)
     }
 
-    /// The grant of a refresh token, so the caller can check its session before [`Self::refresh`].
-    pub fn holder(&self, refresh: &str) -> Option<(Hash, Arc<Grant>)> {
-        let state = self.lock();
-        let id = *state.refresh.get(&hash(refresh))?;
-        let entry = state.grants.get(&id)?;
-        Some((id, Arc::clone(&entry.grant)))
+    /// The grant of a refresh token, or any ended sessions to sign out before [`Self::refresh`].
+    pub fn holder(&self, refresh: &str) -> Result<(Hash, Arc<Grant>), Vec<Zeroizing<String>>> {
+        let mut state = self.lock();
+        let digest = hash(refresh);
+        let Some(id) = state.refresh.get(&digest).copied() else {
+            return Err(state.reject_spent(&digest));
+        };
+        let entry = state.grants.get(&id).ok_or_else(Vec::new)?;
+        Ok((id, Arc::clone(&entry.grant)))
     }
 
-    /// Exchanges a refresh token for new tokens; the old refresh token stops working.
-    pub fn refresh(&self, refresh: &str, client: &str) -> Result<Tokens, Refusal> {
+    /// Check again under the rotation lock after the asynchronous session check. A parallel
+    /// rotation that already used this credential must retire the same family.
+    pub fn refresh(
+        &self,
+        refresh: &str,
+        client: &str,
+    ) -> (Result<Tokens, Refusal>, Vec<Zeroizing<String>>) {
         let mut state = self.lock();
-        let Some(id) = state.refresh.get(&hash(refresh)).copied() else {
-            return Err(invalid_grant("The refresh token is unknown or used."));
+        let digest = hash(refresh);
+        let unknown = || Err(invalid_grant("The refresh token is unknown or used."));
+        let Some(id) = state.refresh.get(&digest).copied() else {
+            return (unknown(), state.reject_spent(&digest));
         };
         let Some(entry) = state.grants.get_mut(&id) else {
-            return Err(invalid_grant("The refresh token is unknown or used."));
+            return (unknown(), Vec::new());
         };
         if entry.grant.client != client {
-            return Err(invalid_grant(
-                "The refresh token belongs to another client.",
-            ));
+            return (
+                Err(invalid_grant(
+                    "The refresh token belongs to another client.",
+                )),
+                Vec::new(),
+            );
+        }
+        if entry.spent.len() > MAX_ROTATIONS {
+            let ended = state
+                .end(&id)
+                .map(|grant| grant.session.clone())
+                .into_iter()
+                .collect();
+            return (Err(invalid_grant("Sign in again to continue.")), ended);
         }
         entry.used = Instant::now();
-        state.refresh.remove(&hash(refresh));
-        Ok(issue(&mut state, id))
+        entry.spent.push(digest);
+        state.spent.insert(digest, id);
+        state.refresh.remove(&digest);
+        (Ok(issue(&mut state, id)), Vec::new())
     }
 
     /// The grant of an access token, with its id.
@@ -579,17 +626,23 @@ mod tests {
         assert!(authority.grant(&tokens.refresh).is_none());
 
         // Refresh rotates: the old refresh and access tokens are spent, the grant stays.
-        assert!(authority.refresh(&tokens.refresh, "b").is_err());
-        assert!(authority.holder(&tokens.refresh).is_some());
-        let fresh = authority.refresh(&tokens.refresh, "a").expect("refreshed");
-        assert!(authority.refresh(&tokens.refresh, "a").is_err());
+        assert!(authority.refresh(&tokens.refresh, "b").0.is_err());
+        assert!(authority.holder(&tokens.refresh).is_ok());
+        let fresh = authority
+            .refresh(&tokens.refresh, "a")
+            .0
+            .expect("refreshed");
+
         assert!(authority.grant(&tokens.access).is_none());
         assert!(authority.grant(&fresh.access).is_some());
 
-        // Ending the grant stops every token.
-        assert!(authority.end(&id).is_some());
+        // The existing one-use check also retires the grant and returns its session.
+        let (refusal, ended) = authority.refresh(&tokens.refresh, "a");
+        assert!(refusal.is_err());
+        assert_eq!(ended.len(), 1);
+        assert!(authority.end(&id).is_none());
         assert!(authority.grant(&fresh.access).is_none());
-        assert!(authority.refresh(&fresh.refresh, "a").is_err());
+        assert!(authority.refresh(&fresh.refresh, "a").0.is_err());
         assert_eq!(authority.grants(), 0);
     }
 
@@ -613,3 +666,7 @@ mod tests {
         assert!(authority.grant(&first.expect("first")).is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/hosted/grants.rs"]
+mod grant_tests;

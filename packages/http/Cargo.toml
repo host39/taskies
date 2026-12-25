@@ -1,0 +1,22 @@
+[package]
+name = "taskies-http"
+description = "Bounded HTTP/1 listener shared by the Taskies API and hosted MCP server."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+axum = { workspace = true }
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["server-graceful", "service", "tokio"] }
+tokio = { workspace = true, features = ["sync"] }
+tower = { workspace = true, features = ["util"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util"] }
+
+[lints]
+workspace = true

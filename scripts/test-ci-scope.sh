@@ -69,7 +69,7 @@ for crate in domain wasm/caldav backup caldav crypto etesync storage tools; do
   commit
   expect push "$(git rev-parse HEAD^)" 'true true false false'
 done
-for crate in apps/mcp apps/copilot packages/client; do
+for crate in apps/mcp apps/copilot packages/client packages/http; do
   mkdir -p "$crate"
   touch "$crate/lib.rs"
   commit
