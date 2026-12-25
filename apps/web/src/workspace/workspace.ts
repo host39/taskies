@@ -67,6 +67,7 @@ import { log } from "@web/logging";
 import {
   type Change,
   type DeviceChange,
+  INBOX,
   isEmpty,
   KINDS,
   type Rows,
@@ -77,7 +78,7 @@ import {
 } from "@web/store/types";
 import { localDate, localDateTime, rescheduledLabel } from "@web/views/dates";
 
-export const INBOX = "inbox";
+export { INBOX } from "@web/store/types";
 
 /** How many actions `undo` can take back. */
 const UNDO_LIMIT = 50;
@@ -181,11 +182,25 @@ export class Workspace {
   /** Loads the store and creates the Inbox on first run. */
   static async open(store: Store, now: Clock = Date.now, id: Ids = newId): Promise<Workspace> {
     const snapshot = await store.load();
-    if (!snapshot.projects.some((project) => project.inbox)) {
+    const inboxProjects: Project[] = [];
+    const storedInbox = snapshot.projects.find((project) => project.id === INBOX);
+    if (!storedInbox) {
       const inbox = createInbox(INBOX, now());
-      await store.write({ projects: { put: [inbox] } });
       snapshot.projects.push(inbox);
+      inboxProjects.push(inbox);
     }
+    snapshot.projects = snapshot.projects.map((project) => {
+      const inbox = project.id === INBOX;
+      if (project.inbox === inbox && (!inbox || (!project.account && !project.parentId))) {
+        return project;
+      }
+      const fixed = inbox
+        ? { ...project, inbox, account: null, parentId: null }
+        : { ...project, inbox };
+      inboxProjects.push(fixed);
+      return fixed;
+    });
+    if (inboxProjects.length) await store.write({ projects: { put: inboxProjects } });
     // Blobs outlive their attachment while an undo may bring it back; undo history ends with
     // the page, so blobs without an attachment are dropped here.
     const attached = new Set(snapshot.attachments.map((attachment) => attachment.id));

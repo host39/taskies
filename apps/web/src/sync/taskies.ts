@@ -48,8 +48,15 @@ import {
   standing,
   type VaultHeader,
 } from "@taskies/wasm/crypto";
-import type { Change, Kind, SyncMeta } from "@web/store/types";
-import { KINDS, syncKey } from "@web/store/types";
+import {
+  type Change,
+  INBOX,
+  isRemoteInbox,
+  KINDS,
+  type Kind,
+  type SyncMeta,
+  syncKey,
+} from "@web/store/types";
 import { baseUrl } from "@web/sync/auth";
 import { digest } from "@web/sync/digest";
 import {
@@ -491,6 +498,7 @@ class Run {
     id: string,
     data: SharedEnvelope
   ): Promise<Opened | undefined> {
+    if (data.list === INBOX) return this.damaged(kind);
     const own = data.own && this.holder(kind, data.own.kid);
     if (data.own && !own) return undefined;
     let key: DataKey;
@@ -515,8 +523,9 @@ class Run {
         this.misplaced = true;
         return undefined;
       }
+      const joined = joinShared({ shared, own: mine });
       return {
-        data: joinShared({ shared, own: mine }),
+        data: kind === "projects" ? { ...joined, inbox: false } : joined,
         current: this.inForm(data, own),
       };
     } catch {
@@ -573,7 +582,9 @@ class Run {
   async absorb(response: SyncResponse): Promise<void> {
     if (response.shares) {
       this.state.shares = Object.fromEntries(
-        response.shares.map(({ id, ...share }) => [id, shareSchema.parse(share)])
+        response.shares
+          .filter(({ id }) => id !== INBOX)
+          .map(({ id, ...share }) => [id, shareSchema.parse(share)])
       );
       for (const list of this.mine) this.claim(list);
       this.pin();
@@ -628,8 +639,13 @@ class Run {
 
   /** Opens a record of the server, and notes when it or its file is in another form. */
   private async adopt(kind: Kind, id: string, data: unknown, seq: number, updatedAt: number) {
+    if (isRemoteInbox(kind, id)) return undefined;
     const opened = await this.open(kind, id, data);
     if (!opened) return undefined;
+    const record = opened.data as Record<string, unknown> | null;
+    if (isRemoteInbox(kind, id, record) || (record && listOf(kind, record) === INBOX)) {
+      return undefined;
+    }
     const key = syncKey(this.account, kind, id);
     if (opened.current) this.repairs.delete(key);
     else this.repairs.set(key, { kind, id, data: opened.data, updatedAt, base: seq });

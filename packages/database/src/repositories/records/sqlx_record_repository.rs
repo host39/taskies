@@ -424,7 +424,7 @@ impl RecordTransaction for SqlxRecordTransaction {
              FROM list_members member
              JOIN records list ON list.user_id = member.owner_id AND list.kind = 'projects'
               AND list.id = member.list_id
-             WHERE member.user_id = $1 AND member.accepted_at IS NOT NULL
+             WHERE member.user_id = $1 AND member.accepted_at IS NOT NULL AND member.list_id <> 'inbox'
                AND NOT EXISTS (SELECT 1 FROM records own
                                WHERE own.user_id = $1 AND own.kind = 'projects'
                                  AND own.id = member.list_id AND own.data IS NOT NULL)
@@ -436,7 +436,7 @@ impl RecordTransaction for SqlxRecordTransaction {
                FROM list_members WHERE owner_id = list.user_id AND list_id = list.id
              ) people
              WHERE list.user_id = $1 AND list.kind = 'projects' AND list.list_id IS NOT NULL
-               AND (list.group_id IS NOT NULL OR people.ids <> '{}')
+               AND list.id <> 'inbox' AND (list.group_id IS NOT NULL OR people.ids <> '{}')
              ORDER BY 2",
         )
         .bind(self.user)
@@ -470,7 +470,7 @@ impl RecordTransaction for SqlxRecordTransaction {
              FROM list_members member
              JOIN records record ON record.user_id = member.owner_id
               AND record.list_id = member.list_id
-             WHERE member.user_id = $1 AND member.accepted_at IS NOT NULL
+             WHERE member.user_id = $1 AND member.accepted_at IS NOT NULL AND member.list_id <> 'inbox'
                AND (record.kind, record.id) IN (SELECT * FROM UNNEST($2::text[], $3::text[]))
              ORDER BY member.accepted_at, member.id
              FOR UPDATE OF record",
@@ -536,7 +536,7 @@ impl RecordTransaction for SqlxRecordTransaction {
                FROM list_members member
                JOIN records record ON record.user_id = member.owner_id
                 AND record.list_id = member.list_id
-               WHERE member.user_id = $1 AND member.accepted_at IS NOT NULL
+               WHERE member.user_id = $1 AND member.accepted_at IS NOT NULL AND member.list_id <> 'inbox'
                  AND NOT EXISTS (SELECT 1 FROM records own
                                  WHERE own.user_id = $1 AND own.kind = record.kind
                                    AND own.id = record.id AND own.data IS NOT NULL)
@@ -544,7 +544,7 @@ impl RecordTransaction for SqlxRecordTransaction {
                                  JOIN records twin ON twin.user_id = earlier.owner_id
                                   AND twin.kind = record.kind AND twin.id = record.id
                                   AND twin.list_id = earlier.list_id
-                                 WHERE earlier.user_id = $1
+                                 WHERE earlier.user_id = $1 AND earlier.list_id <> 'inbox'
                                    AND (earlier.accepted_at, earlier.id)
                                      < (member.accepted_at, member.id))
              ), pulled AS (

@@ -137,6 +137,32 @@ describe("sync engine", () => {
     expect(device.meta).toEqual([{ id: syncKey(id, "tasks", "remote-1"), seq: 7 }]);
   });
 
+  test("preserves the local Inbox while importing a remote list", async () => {
+    const id = await account();
+    const inbox = workspace.inbox();
+    const localTask = await workspace.addTask({ title: "Local task" });
+    const project = await workspace.addProject({ name: "Work", account: id });
+    adapter.answer = () => ({
+      state: {},
+      remote: {
+        projects: {
+          put: [
+            { ...inbox, name: "Remote Inbox", inbox: false },
+            { ...project, name: "Updated Work" },
+          ],
+        },
+        tasks: { delete: [localTask.id] },
+      },
+      meta: [],
+      done: [],
+      warnings: [],
+    });
+    await sync.run(id);
+    expect(workspace.inbox()).toEqual(inbox);
+    expect(workspace.task(localTask.id)).toEqual(localTask);
+    expect(workspace.project(project.id)?.name).toBe("Updated Work");
+  });
+
   test("keeps entries changed again during a run", async () => {
     const id = await account();
     const project = await workspace.addProject({ name: "Work", account: id });

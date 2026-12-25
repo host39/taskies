@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 
 pub use self::revive::{Revival, Revived, revive};
 pub use self::shared::{Parts, join, list_of, member_view, shareable, split};
+
+/// The project reserved for the device Inbox.
+pub const INBOX_ID: &str = "inbox";
 use crate::attachment;
 use crate::commands::clean_title;
 use crate::error::DomainError;

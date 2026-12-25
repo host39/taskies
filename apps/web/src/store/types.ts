@@ -20,6 +20,17 @@ export type ViewSetting = { id: string; order: number; options: ViewOptions };
 /** The id of the one settings row. */
 export const SETTINGS = "settings";
 
+/** The Inbox belongs to this device. Remote project records cannot replace it. */
+export const INBOX = "inbox";
+
+export function isRemoteInbox(
+  kind: Kind,
+  id: string,
+  data?: Record<string, unknown> | null
+): boolean {
+  return kind === "projects" && (id === INBOX || data?.inbox === true);
+}
+
 /**
  * App settings: one row, id `settings`. `defaults` are the global task defaults (#8); absent
  * fields mean the app's own. Per-project defaults live on each project. `parallelTimers` lets

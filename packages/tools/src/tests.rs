@@ -135,6 +135,21 @@ fn an_account_without_an_inbox_gets_one() {
 }
 
 #[test]
+fn task_creation_uses_the_canonical_inbox() {
+    let mut store = Store::new();
+    store.records.insert(
+        0,
+        record(
+            "projects",
+            "another",
+            json!({ "id": "another", "name": "Another List", "inbox": true, "createdAt": 1, "updatedAt": 1 }),
+        ),
+    );
+    let added = store.data("add_task", json!({ "text": "First" }));
+    assert_eq!(added["task"]["projectId"], "inbox");
+}
+
+#[test]
 fn completing_a_recurring_task_moves_it_to_its_next_date() {
     let mut store = Store::new();
     let added = store.data(

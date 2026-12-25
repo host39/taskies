@@ -221,8 +221,8 @@ impl World {
             viewer,
             stranger,
         };
-        let mut inbox = list("inbox", "Inbox");
-        inbox.data.as_mut().expect("data")["inbox"] = json!(true);
+        // The reserved id is protected even without an Inbox flag.
+        let inbox = list("inbox", "Inbox");
         let private = json!({
             "sectionId": "shelf", "labels": ["private"], "dueDate": "2026-12-24",
             "links": [{ "app": "habits", "server": "https://habits.example.com", "id": "h1" }],

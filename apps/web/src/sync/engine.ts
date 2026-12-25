@@ -44,6 +44,8 @@ import {
   DEVICE_SETTINGS,
   type Device,
   type DeviceChange,
+  INBOX,
+  isRemoteInbox,
   KINDS,
   type Kind,
   type OutboxEntry,
@@ -697,6 +699,15 @@ export class Sync {
     const result: Change = {};
     const local = this.workspace.settings();
     const snapshot = this.workspace.snapshot();
+    const inboxTasks = new Set(
+      snapshot.tasks.filter((task) => task.projectId === INBOX).map(({ id }) => id)
+    );
+    const belongsToInbox = (kind: Kind, row: Row) =>
+      isRemoteInbox(kind, row.id, row) ||
+      ((kind === "tasks" || kind === "sections") && row.projectId === INBOX) ||
+      ((kind === "attachments" || kind === "timeEntries") &&
+        typeof row.taskId === "string" &&
+        inboxTasks.has(row.taskId));
     const elsewhere = new Set(
       snapshot.projects
         .filter((project) => project.account !== account && roleOf(this.state.accounts, project))
@@ -714,11 +725,15 @@ export class Sync {
               .map((row) => row.id)
           : []
       );
-      const keep = (id: string) => !other.has(id) && !changed(syncKey(account, kind, id));
+      const localInbox = new Set(
+        (snapshot[kind] as Row[]).filter((row) => belongsToInbox(kind, row)).map(({ id }) => id)
+      );
+      const keep = (id: string) =>
+        !localInbox.has(id) && !other.has(id) && !changed(syncKey(account, kind, id));
       const put = (rows.put ?? [])
-        .filter((row) => keep(row.id))
+        .filter((row) => keep(row.id) && !belongsToInbox(kind, row))
         .map((row) => adopt(kind, row, account, local));
-      const remove = (rows.delete ?? []).filter(keep);
+      const remove = (rows.delete ?? []).filter((id) => keep(id) && !isRemoteInbox(kind, id));
       if (put.length || remove.length) {
         (result[kind] as Rows<Row>) = { put, delete: remove };
       }

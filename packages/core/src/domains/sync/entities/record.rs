@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 pub use taskies_domain::sync::Kind;
-use taskies_domain::sync::shareable;
+use taskies_domain::sync::{INBOX_ID, shareable};
 
 /// Most changes one sync request may push.
 pub const MAX_PUSH: usize = 500;
@@ -26,6 +26,9 @@ fn check_data(kind: Kind, id: &str, data: &Value) -> Result<(), String> {
             return Err(format!("A {kind} record cannot be in a shared list."));
         }
         let shared = taskies_crypto::parse_shared(data).map_err(invalid)?;
+        if shared.list == INBOX_ID {
+            return Err("The Inbox cannot be shared.".to_owned());
+        }
         // A project record is the list, and the only one that says which group it has.
         let listed = if kind == Kind::Projects {
             shared.list == id
