@@ -1081,6 +1081,6 @@ async function sealed(names: string[]) {
     await fresh.sync.unlock(fresh.account, "another passphrase for all");
     await fresh.synced();
     expect(await fresh.bytes(attachment.id)).toEqual(bytes);
-    // Each passphrase takes a deliberately slow Argon2id run.
-  }, 20_000);
+    // Several password derivations run serially on the devices in this fixture.
+  }, 60_000);
 });
