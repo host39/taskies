@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Real Authelia, PostgreSQL, Chromium, and the built Taskies apps.
+set -euo pipefail
+umask 077
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(cd "$here/../../../.." && pwd)"
+api="${AUTHELIA_TEST_API:-$repo/target/release/server}"
+chrome="${CHROME_BIN:-chromium}"
+postgres="${AUTHELIA_TEST_POSTGRES_CONTAINER:?set this to the disposable Postgres test container}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/taskies-authelia.XXXXXXXX")"
+provider_port=5485
+api_port=5486
+web_port=5487
+db="taskies_oidc_$(openssl rand -hex 8)"
+db_created=0
+pids=()
+
+cleanup() {
+  local pid
+  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+  for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+  if [[ "$db_created" == 1 ]]; then
+    docker exec "$postgres" sh -c 'dropdb -U "$POSTGRES_USER" "$1"' sh "$db"
+  fi
+  rm -r -- "$work"
+}
+trap cleanup EXIT
+
+test -x "$api"
+command -v "$chrome" >/dev/null
+test -f "$repo/apps/web/dist/index.html"
+
+version=v4.39.28
+archive="authelia-$version-linux-amd64.tar.gz"
+checksum=e8ad9ff965cbf3b93138945e13cb4b7874c999c254772b2bb77952863177699c
+if [[ -n "${AUTHELIA_TEST_ARCHIVE:-}" ]]; then
+  cp "$AUTHELIA_TEST_ARCHIVE" "$work/$archive"
+else
+  curl --fail --silent --show-error --location --retry 2 \
+    "https://github.com/authelia/authelia/releases/download/$version/$archive" -o "$work/$archive"
+fi
+(
+  cd "$work"
+  printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check
+  tar -xzf "$archive" authelia
+  unlink "$archive"
+)
+
+# Only the disposable API trusts this generated CA. Chrome pins the signed leaf's public key.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Taskies smoke test CA' \
+  -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+  -keyout "$work/ca.key" -out "$work/ca.pem" 2>/dev/null
+openssl req -new -newkey rsa:2048 -nodes -subj '/CN=127.0.0.1' \
+  -keyout "$work/server.key" -out "$work/server.csr" 2>/dev/null
+cat > "$work/server.ext" <<'EXTENSIONS'
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=IP:127.0.0.1
+EXTENSIONS
+openssl x509 -req -in "$work/server.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" \
+  -CAcreateserial -days 1 -extfile "$work/server.ext" -out "$work/server.pem" 2>/dev/null
+fingerprint="$(openssl x509 -in "$work/server.pem" -pubkey -noout |
+  openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/oidc.key" 2>/dev/null
+awk -v key="$work/oidc.key" '
+  /%%OIDC_SIGNING_KEY%%/ { while ((getline line < key) > 0) print "          " line; close(key); next }
+  { print }
+' "$here/provider.yml" > "$work/configuration.yml"
+
+password="$(openssl rand -hex 24)"
+digest="$("$work/authelia" crypto hash generate argon2 --password "$password" |
+  sed -n 's/^Digest: //p')"
+test -n "$digest"
+cat > "$work/users.yml" <<YAML
+users:
+  smoke:
+    displayname: 'OIDC Smoke User'
+    email: 'smoke@example.test'
+    password: '$digest'
+    groups: ['fixture']
+YAML
+setup="$(openssl rand -hex 24)"
+docker exec "$postgres" sh -c 'createdb -U "$POSTGRES_USER" "$1"' sh "$db"
+db_created=1
+
+ready() {
+  local attempt url="$1" pid="$2"
+  shift 2
+  for attempt in {1..40}; do
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    if curl --fail --silent --max-time 2 "$@" "$url" >/dev/null; then return; fi
+    sleep 1
+  done
+  printf 'Fixture endpoint did not become ready: %s\n' "$url" >&2
+  return 1
+}
+
+provider_env=(
+  PATH="$PATH" HOME="$work"
+  AUTHELIA_SESSION_SECRET="$(openssl rand -hex 32)"
+  AUTHELIA_STORAGE_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+  AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET="$(openssl rand -hex 32)"
+  AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET="$(openssl rand -hex 32)"
+)
+(
+  cd "$work"
+  env -i "${provider_env[@]}" ./authelia config validate --config configuration.yml
+)
+(
+  cd "$work"
+  exec env -i "${provider_env[@]}" ./authelia --config configuration.yml
+) > "$work/provider.log" 2>&1 &
+pids+=("$!")
+ready "https://127.0.0.1:$provider_port/.well-known/openid-configuration" "${pids[0]}" --cacert "$work/ca.pem"
+
+# Start with a clean environment and no existing app or provider credentials.
+env -i PATH="$PATH" HOME="$work" SSL_CERT_FILE="$work/ca.pem" ENVIRONMENT=local \
+  HOST=127.0.0.1 PORT="$api_port" LOG_LEVEL=error \
+  AUTH_METHODS=oidc AUTH_PUBLIC_URL="http://127.0.0.1:$api_port" \
+  AUTH_SETUP_TOKEN="$setup" AUTH_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr "+/" "-_")" \
+  AUTH_OIDC_ISSUER="https://127.0.0.1:$provider_port" AUTH_OIDC_CLIENT_ID=taskies-smoke \
+  AUTH_OIDC_NAME=Authelia AUTH_OIDC_NEW_ACCOUNTS=active \
+  CORS_ALLOWED_ORIGINS="http://127.0.0.1:$web_port" \
+  DB_HOST=127.0.0.1 DB_PORT=5432 DB_NAME="$db" DB_USER=postgres DB_PASSWORD=postgres \
+  ATTACHMENTS_DIR="$work/attachments" "$api" > "$work/api.log" 2>&1 &
+pids+=("$!")
+
+(
+  cd "$repo/apps/web"
+  exec node_modules/.bin/rsbuild preview --host 127.0.0.1 --port "$web_port"
+) > "$work/web.log" 2>&1 &
+pids+=("$!")
+
+ready "http://127.0.0.1:$api_port/health/ready" "${pids[1]}"
+ready "http://127.0.0.1:$web_port/settings/accounts" "${pids[2]}"
+
+CHROME_BIN="$chrome" OIDC_SETUP="$setup" OIDC_PASSWORD="$password" \
+  node "$here/browser.mjs" "$work" "$fingerprint"

@@ -303,6 +303,14 @@ jobs:
       - name: Run sync tests against the API
         run: make test-sync
 
+      - name: Sign in and sync with a real Authelia provider
+        env:
+          AUTHELIA_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          CHROME_BIN: google-chrome
+        run: |
+          PUBLIC_API_URL=http://127.0.0.1:5486 pnpm --filter @taskies/web build
+          bash apps/api/tests/authelia/run.sh
+
       - name: Verify the static container and manual migration command
         if: needs.scope.outputs.image == 'true' && github.event_name != 'push'
         run: |
