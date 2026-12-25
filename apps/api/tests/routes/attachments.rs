@@ -1,12 +1,16 @@
+use std::convert::Infallible;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use futures_util::StreamExt;
+use futures_util::stream::once;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::*;
-use crate::helpers::testing::{app, call, sign_up};
+use crate::helpers::testing::{PASSWORD, app, call, sign_in, sign_up};
 
 const HELLO_SHA: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
@@ -108,6 +112,31 @@ async fn uploads_and_downloads_as_an_attachment() {
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
     let gone = raw(&app, "GET", "/api/v1/attachments/a1", &token, b"").await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_session_that_ends_during_the_upload_stores_nothing() {
+    let app = app().await;
+    let token = sign_up(&app, "alice").await;
+    push(&app, &token, record("a1", "a.txt", "text/plain")).await;
+    let (held, ended) = (app.clone(), token.clone());
+    let first = once(async { Ok::<_, Infallible>("hel") });
+    let rest = once(async move {
+        let response = call(&held, "POST", "/api/auth/logout", Some(&ended), None).await;
+        assert!(response.status.is_success(), "{}", response.body);
+        Ok("lo")
+    });
+    let request = Request::put("/api/v1/attachments/a1")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::from_stream(first.chain(rest)))
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("infallible");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let again = sign_in(&app, "alice", PASSWORD).await;
+    let token = again.body["data"]["token"].as_str().expect("token");
+    let file = raw(&app, "GET", "/api/v1/attachments/a1", token, b"").await;
+    assert_eq!(file.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

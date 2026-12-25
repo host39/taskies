@@ -44,7 +44,7 @@ docker run --rm --env-file api.env taskies-api migrate
 docker run -d --env-file api.env -p 3000:3000 taskies-api
 ```
 
-The first account signs up with the setup token from `AUTH_SETUP_TOKEN` and becomes the administrator. Sign-in methods, email, attachments and every other setting are in [docs/env.md](docs/env.md). The [container guide](docs/deployment-container.md) covers health checks and storage.
+Set `AUTH_PUBLIC_URL` in `api.env` to the address the apps reach the API at. The first account signs up with the setup token from `AUTH_SETUP_TOKEN` and becomes the administrator. Sign-in methods, email, attachments and every other setting are in [docs/env.md](docs/env.md). The [container guide](docs/deployment-container.md) covers health checks and storage.
 
 **Working on the code?** `make setup` and then `make dev` start Postgres, the API on port 3000 and the web app on port 4000. See [docs/dev.md](docs/dev.md).
 

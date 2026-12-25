@@ -36,7 +36,8 @@ pub mod sync;
 #[path = "../../tests/routes/vault.rs"]
 mod vault;
 
-use rsauth::RsAuth;
+use axum::extract::DefaultBodyLimit;
+use rsauth::{Guard, RsAuth};
 use taskies_contracts::ErrorResponse;
 use taskies_middleware::method_not_allowed;
 use utoipa::OpenApi;
@@ -71,23 +72,32 @@ pub struct ApiDoc;
 /// - `/.well-known/assetlinks.json`: public, the Android app's Digital Asset Links
 /// - `/api/v1/*`: behind rsauth's guard (`401` without a valid bearer token)
 pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
-    let v1 = sync::router()
+    let usual = sync::router()
         .merge(sharing::router())
         .merge(occurrences::router())
-        .merge(attachments::router())
         .merge(backups::router())
         .merge(assistant::router());
-    // The fallback goes in before the guard, so a wrong method needs a sign-in too.
-    let (v1, v1_docs) = v1.split_for_parts();
-    let v1 = v1
-        .method_not_allowed_fallback(method_not_allowed)
-        .layer(auth.guard());
-    let mut api = auth.router().merge(OpenApiRouter::from(v1));
-    api.get_openapi_mut().merge(v1_docs);
+    // The guard reads the body, so a larger limit goes outside it.
+    let large = behind(auth.guard(), sync::large()).layer(DefaultBodyLimit::max(sync::BODY_LIMIT));
+    let api = auth
+        .router()
+        .merge(behind(auth.guard(), usual))
+        .merge(large)
+        .merge(behind(auth.guard().stream(), attachments::router()));
     // utoipa fills `info.license` from the workspace `license` in Cargo.toml.
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .merge(health::router())
         .merge(oidc::router())
         .merge(assetlinks::router())
         .nest("/api", api)
+}
+
+/// `routes` behind `guard`. The fallback goes in before the guard, so a wrong method needs a
+/// sign-in too.
+fn behind(guard: Guard, routes: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+    let (routes, docs) = routes.split_for_parts();
+    let routes = routes
+        .method_not_allowed_fallback(method_not_allowed)
+        .layer(guard);
+    OpenApiRouter::with_openapi(docs).merge(OpenApiRouter::from(routes))
 }

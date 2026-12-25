@@ -191,6 +191,9 @@ const FORGED =
 const UNPROVEN =
   "The server says that encryption was turned off or got a new key, but this device cannot check that. Sync is stopped until you confirm it in Settings, Accounts.";
 
+const ENDED =
+  "The server says that encryption was turned off. Sync is stopped until you confirm it in Settings, Accounts.";
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -350,8 +353,6 @@ class Run {
   header: VaultHeader | null | undefined;
   /** The keys that the held key replaced: records under them still open. */
   older: DataKey[] = [];
-  /** The same, also once no record may be under them: the sharing key can still be. */
-  former: DataKey[] = [];
   /** A pulled record needs a key this run does not know: read the vault again first. */
   stopped = false;
   /** Records of unknown keys are leftovers to skip, as the vault was read again already. */
@@ -741,6 +742,7 @@ class Run {
       warnings: this.warnings,
       ...(this.formChanged ? { formChanged: true } : {}),
       ...(this.locked ? { locked: true } : {}),
+      ...(this.incomplete ? { incomplete: true } : {}),
       ...(this.header !== undefined ? { vault: this.header } : {}),
     };
   }
@@ -797,7 +799,7 @@ export class TaskiesAdapter implements Adapter {
   }
 
   /** The sharing keys of an account this device can unlock with `key`. */
-  async groups(input: VaultInput, key: DataKey, older: DataKey[] = []): Promise<Groups> {
+  async groups(input: VaultInput, key: DataKey): Promise<Groups> {
     const { id, state } = input.account;
     const held = this.held.get(id);
     if (held?.key.kid === key.kid) {
@@ -806,7 +808,7 @@ export class TaskiesAdapter implements Adapter {
     }
     await loadCrypto();
     const { sharing } = readState(state);
-    const groups = await Groups.load(this.sharing, input, key, older, sharing);
+    const groups = await Groups.load(this.sharing, input, key, sharing);
     this.held.set(id, groups);
     return groups;
   }
@@ -819,7 +821,7 @@ export class TaskiesAdapter implements Adapter {
     const { state, key } = run;
     if (run.standing !== "unlocked" || !key) return;
     try {
-      run.groups = await this.groups({ account, secret }, key, run.former);
+      run.groups = await this.groups({ account, secret }, key);
       const unread = state.unread ?? [];
       delete state.unread;
       for (const group of unread) {
@@ -857,27 +859,37 @@ export class TaskiesAdapter implements Adapter {
    * Throws when the server cannot be trusted with anything: it went back in time, changed the
    * vault, or cannot prove that the held key ended.
    */
-  private async readVault({ account, secret }: RunInput, run: Run, again = false): Promise<void> {
-    const { state, key } = run;
+  private async readVault(
+    { account, secret, turningOff = false }: RunInput,
+    run: Run,
+    again = false
+  ): Promise<void> {
+    const { state } = run;
     const input = { account, secret };
     const header = await this.vault.get(input);
     run.header = header ?? null;
     if (!header && !state.vault) {
-      // Never on, or off with proof when it was read before.
+      // Never on, or off when it was read before.
       run.standing = "off";
+      if (!run.key) return;
+      // The person confirmed the end: the key opens what is left under it, and then goes.
+      await loadCrypto();
+      run.older = olderKeys(run.key, await this.vault.retired(input));
       return;
     }
     await loadCrypto();
-    // The sharing key can still be under a key that no record is under any more.
-    const shared = state.sharing?.kid === key?.kid;
-    const known = header?.kid === key?.kid && state.form === header?.kid && shared && !again;
+    // A key whose end the person confirmed says nothing about a vault that came after it.
+    const key = state.vault || header?.kid === run.key?.kid ? run.key : undefined;
+    const known = header?.kid === key?.kid && state.form === header?.kid && !again;
     const retired = key && !known ? await this.vault.retired(input) : [];
     try {
-      run.standing = standing(key, state.vaultEpoch ?? 0, header, retired);
+      run.standing = standing(key, state.vaultEpoch ?? 0, header, retired, turningOff);
     } catch (error) {
       if (isVaultError(error, "Unproven")) throw new UnprovenError(UNPROVEN);
       throw new SyncError(FORGED, "error");
     }
+    // The server can keep an end that it refused, so the proof alone does not say that it is over.
+    if (run.standing === "ended") throw new UnprovenError(ENDED);
     const replaced = retired.some((ended) => ended.kid === state.vault && ended.nextKid);
     // Only a holder of the key can replace it, so what it said about the lists still holds.
     if (header?.kid !== state.vault && !replaced) delete state.groups;
@@ -895,8 +907,7 @@ export class TaskiesAdapter implements Adapter {
     }
     if (state.form !== state.vault) delete state.form;
     // Once everything is under the current key, a replaced one opens nothing any more.
-    run.former = key && retired.length ? olderKeys(key, retired) : [];
-    run.older = run.settled ? [] : run.former;
+    run.older = key && retired.length && !run.settled ? olderKeys(key, retired) : [];
     // This device refused what others wrote back in plaintext before the vault went.
     if (!header) state.cursor = 0;
   }
@@ -1020,10 +1031,9 @@ export class TaskiesAdapter implements Adapter {
     // The vault stays while a group needs it. Nothing is encrypted for one any more.
     await run.groups?.end();
     this.held.delete(account.id);
-    await this.vault.disable(
-      { account, secret },
-      disableVault(header, key, state.vaultEpoch ?? null)
-    );
+    const vault = { account, secret };
+    await this.vault.mayDisable(vault);
+    await this.vault.disable(vault, disableVault(header, key, state.vaultEpoch ?? null));
     // A server that keeps the vault after this answer has an old one.
     state.vaultEpoch = header.epoch + 1;
     run.header = null;

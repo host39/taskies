@@ -242,6 +242,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
   const sync = useSync();
   const { run } = useUi();
   const [mode, setMode] = useState<"signIn" | "rename" | "remove" | null>(null);
+  const [passwords, setPasswords] = useState(0);
   const current = status?.status ?? "syncing";
   // After a 401 the token is still stored but no longer works: offer to sign in again.
   const signedIn = (sync?.hasSecret(account.id) ?? false) && current !== "signedOut";
@@ -351,8 +352,11 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
       </PrefGroup>
       {account.kind === "taskies" && (
         <>
-          {signedIn && <Password account={account} />}
-          {signedIn && <TwoStep account={account} />}
+          {signedIn && (
+            <Password account={account} onChanged={() => setPasswords((count) => count + 1)} />
+          )}
+          {/* A new password deletes the sign-in passkeys, so the list is read again. */}
+          {signedIn && <TwoStep key={passwords} account={account} />}
           <Encryption account={account} />
           <PrefGroup title="Connected Apps">
             <PrefRoute

@@ -2,7 +2,7 @@
 // username field's autofill, its refusals, and registering a key that signs in on its own.
 
 import { afterEach, describe, expect, test } from "@rstest/core";
-import { type FakeBrowser, FakeKey, fakeBrowser } from "@test/authenticator";
+import { type FakeBrowser, FakeKey, fakeBrowser, signedChallenge } from "@test/authenticator";
 import {
   type AuthError,
   addPasskey,
@@ -11,10 +11,12 @@ import {
   passkeyCreation,
   type Setup,
 } from "@web/sync/auth";
+import { bindToServer } from "@web/sync/bind";
 import { passkeySignIn } from "@web/sync/passkey";
 import { autofillSupported, registerKey } from "@web/sync/webauthn";
 
 const SERVER = "https://tasks.example.com";
+const CHALLENGE = "Y2hhbGxlbmdl";
 
 const SESSION = {
   data: {
@@ -38,7 +40,7 @@ function begun(token: string, expiresAt = "2027-01-01T00:05:00Z") {
       token,
       expiresAt,
       options: {
-        challenge: "Y2hhbGxlbmdl",
+        challenge: CHALLENGE,
         timeout: 300000,
         rpId: "tasks.example.com",
         allowCredentials: [],
@@ -99,6 +101,8 @@ describe("passkey sign-in", () => {
     expect(JSON.stringify(calls[1]?.body)).not.toContain("prf");
     expect(browser.calls[0]?.mediation).toBeUndefined();
     expect(browser.calls[0]?.options).toMatchObject({ allowCredentials: [] });
+    // The key signs a challenge made for this server.
+    expect(signedChallenge(browser)).toBe(await bindToServer(SERVER, CHALLENGE));
   });
 
   test("the autofill asks conditionally and stops when the page aborts it", async () => {
@@ -112,7 +116,7 @@ describe("passkey sign-in", () => {
       { mediation: "conditional", signal: controller.signal },
       fetcher
     );
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(browser.calls[0]?.mediation).toBe("conditional");
     controller.abort();
     const error = await waiting.catch((caught: unknown) => caught);

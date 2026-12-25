@@ -16,8 +16,8 @@ use js_sys::Error;
 use rsauth::vault::encoding::{decode, encode};
 use rsauth::vault::prf::{self, Credential, Setup, Target};
 use rsauth::vault::{
-    Header, Keys, RecoveryKey, RetiredKey, Secret, Slot, SlotKind, Standing, VaultError,
-    check_rp_id,
+    Header, Keys, RecoveryKey, RetiredKey, SaveSharing, Secret, Slot, SlotKind, Standing,
+    VaultError, check_rp_id,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -377,9 +377,10 @@ pub fn disable_vault(value: JsValue, held: JsValue, seen: Option<f64>) -> Result
     )
 }
 
-/// What the vault the device just read means for it: `off`, `locked` or `unlocked`
+/// What the vault the device just read means for it: `off`, `ended`, `locked` or `unlocked`
 /// ([`rsauth::vault::standing`]). `held` is the key it keeps, if any, `seen` the highest epoch it
 /// stored (0 for none), `value` the vault, if any, and `retired` the account's retired keys.
+/// `turning_off` is true only while the person turns encryption off on this device.
 /// Throws `Rollback`, `Forged` or `Unproven`: the device must send nothing.
 #[wasm_bindgen]
 pub fn standing(
@@ -387,15 +388,18 @@ pub fn standing(
     seen: f64,
     value: JsValue,
     retired: JsValue,
+    turning_off: bool,
 ) -> Result<String, JsValue> {
     let held = (!held.is_undefined()).then(|| keys(held)).transpose()?;
     let header = (!value.is_undefined()).then(|| header(value)).transpose()?;
     let retired: Vec<RetiredKey> = read(retired)?;
     let seen = epoch(Some(seen))?.unwrap_or_default();
+    let (held, header) = (held.as_ref(), header.as_ref());
     let standing =
-        rsauth::vault::standing(held.as_ref(), seen, header.as_ref(), &retired).map_err(thrown)?;
+        rsauth::vault::standing(held, seen, header, &retired, turning_off).map_err(thrown)?;
     Ok(match standing {
         Standing::Off => "off",
+        Standing::Ended => "ended",
         Standing::Locked => "locked",
         Standing::Unlocked => "unlocked",
     }
@@ -443,19 +447,22 @@ struct Rotated {
 
 /// The request that replaces the vault's key `held` with `replacement` ([`new_keys`]), after
 /// checking `value`. The old key goes along wrapped under the new one, so records that are not
-/// encrypted again yet still open.
+/// encrypted again yet still open. `sharing` is the account's sharing key sealed under the new key
+/// (`saveSharing`), when it has one.
 #[wasm_bindgen(js_name = rotateVault)]
 pub fn rotate_vault(
     value: JsValue,
     held: JsValue,
     replacement: JsValue,
     seen: Option<f64>,
+    sharing: JsValue,
 ) -> Result<JsValue, JsValue> {
     let header = header(value)?;
+    let sharing: Option<SaveSharing> = read(sharing)?;
     let old = keys(held)?;
     let Replacement { keys: new, slots } = read(replacement)?;
     let (rotation, header) = import(&new)?
-        .rotate(&mut system, &old, &header, slots, epoch(seen)?)
+        .rotate(&mut system, &old, &header, slots, epoch(seen)?, sharing)
         .map_err(thrown)?;
     write(&Rotated { rotation, header })
 }

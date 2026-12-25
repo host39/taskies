@@ -56,9 +56,13 @@ describe("recover page", () => {
 
   test("shows the success and a link to settings", () => {
     const html = render(
-      <RecoverView state={{ step: "done", username: "jane" }} onSubmit={() => undefined} />
+      <RecoverView
+        state={{ step: "done", username: "jane", note: "Codes can still sign in." }}
+        onSubmit={() => undefined}
+      />
     );
     expect(html).toContain("Password changed");
+    expect(html).toContain("Codes can still sign in.");
     expect(html).toContain("Go to settings");
   });
 });

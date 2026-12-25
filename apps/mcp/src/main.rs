@@ -16,7 +16,8 @@ Usage:
   taskies-mcp [--profile NAME] status
   taskies-mcp [--profile NAME] config
   taskies-mcp [--profile NAME] serve      (what the AI client runs; the default)
-  taskies-mcp http --server URL --url URL [--listen ADDRESS] [--allow-http] [--origin ORIGIN]...
+  taskies-mcp http --server URL --url URL [--app-url URL] [--listen ADDRESS] [--allow-http]
+                   [--origin ORIGIN]...
 
 login signs in with a password (or a pasted session token with --token) and unlocks the
 account's key vault with its encryption passphrase (or a recovery key with --recovery).
@@ -29,8 +30,9 @@ http serves the tools over HTTP at POST /mcp for many people, each signed in thr
 this server's own OAuth sign-in page with their Taskies account (encrypted or not).
 --url (TASKIES_MCP_URL) is the https:// address AI clients reach it at. It listens on
 127.0.0.1:3100 by default (TASKIES_MCP_LISTEN) and reaches the API at --server
-(TASKIES_MCP_SERVER). --allow-http permits plain http:// to an API on a private network
-(TASKIES_MCP_ALLOW_HTTP=true); --origin (or the comma-separated TASKIES_MCP_ORIGINS)
+(TASKIES_MCP_SERVER). When that is an internal address, --app-url (TASKIES_MCP_APP_URL)
+is the one people open Taskies at. --allow-http permits plain http:// to an API on a
+private network (TASKIES_MCP_ALLOW_HTTP=true); --origin (or the comma-separated TASKIES_MCP_ORIGINS)
 lists browser origins that may call /mcp.";
 
 /// The default address of `taskies-mcp http`.
@@ -81,6 +83,7 @@ async fn run(args: Vec<String>) -> BridgeResult<()> {
             &rest,
             flag("--allow-http"),
             value("--server"),
+            value("--app-url"),
             value("--url"),
             value("--listen"),
         )?)
@@ -124,6 +127,7 @@ fn hosting(
     rest: &[String],
     allow: bool,
     server: Option<String>,
+    app: Option<String>,
     url: Option<String>,
     listen: Option<String>,
 ) -> BridgeResult<http::Options> {
@@ -165,6 +169,7 @@ fn hosting(
     Ok(http::Options {
         listen,
         server,
+        app: app.or_else(|| env("TASKIES_MCP_APP_URL")),
         url,
         plain: allow || env("TASKIES_MCP_ALLOW_HTTP").as_deref() == Some("true"),
         origins,

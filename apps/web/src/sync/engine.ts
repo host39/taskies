@@ -237,6 +237,8 @@ export class Sync {
   private readonly held = new Map<string, DataKey>();
   /** Accounts whose key stays on this device across restarts. */
   private readonly kept = new Set<string>();
+  /** Accounts whose encryption the person is turning off right now. Never stored. */
+  private readonly turningOff = new Set<string>();
   /** The last key vault header read per account (`docs/e2ee.md`, "Key Vault"). */
   private readonly headers = new Map<string, VaultHeader>();
   /**
@@ -477,6 +479,7 @@ export class Sync {
         account,
         secret,
         key: this.key(account.id),
+        turningOff: this.turningOff.has(account.id),
         changes,
         meta: this.meta,
         snapshot: this.workspace.snapshot(),
@@ -532,6 +535,7 @@ export class Sync {
         this.setStatus(account.id, { ...LOCKED, message: [LOCKED.message, ...warnings].join(" ") });
         return;
       }
+      if (output.vault === null && !output.formChanged && !output.incomplete) await this.drop(next);
       if (adapter.files) warnings.push(...(await this.uploads(next, adapter.files)));
       this.holdUntil.delete(account.id);
       this.setStatus(account.id, {
@@ -1196,11 +1200,10 @@ export class Sync {
   async groups(id: string): Promise<Groups> {
     await this.idle(id);
     const { account, key } = this.unlocked(id);
-    const groups = this.adapters[account.kind]?.groups;
-    if (!groups) throw new Error("This account has no shared lists.");
+    const adapter = this.adapters[account.kind];
+    if (!adapter?.groups) throw new Error("This account has no shared lists.");
     try {
-      const input = { account, secret: this.secrets.get(id) };
-      return await groups.call(this.adapters[account.kind], input, key);
+      return await adapter.groups({ account, secret: this.secrets.get(id) }, key);
     } catch (error) {
       if (refused(error, "STEP_UP_REQUIRED")) throw new Error(FRESH);
       throw error;
@@ -1427,7 +1430,12 @@ export class Sync {
   async disableEncryption(id: string): Promise<void> {
     await this.idle(id);
     const { account, state } = this.unlocked(id);
-    await this.saveKeys(account, { ...state, leaving: true }, undefined);
+    this.turningOff.add(id);
+    try {
+      await this.saveKeys(account, { ...state, leaving: true }, undefined);
+    } finally {
+      this.turningOff.delete(id);
+    }
     if (!encrypted(this.account(id)?.state)) return;
     const reason = this.state.status[id]?.message;
     throw new Error(
@@ -1456,7 +1464,9 @@ export class Sync {
    * Step two, once the user saved the recovery key: puts the new key in the vault, then encrypts
    * every record and file with it. An interruption goes on with the next sync, here or on another
    * device that unlocks with the new passphrase; until then the old key still opens the rest,
-   * through the new one. Security keys and the password have to be added again.
+   * through the new one. Security keys and the password have to be added again. The sharing key is
+   * replaced in the same request. A server with two-factor authentication wants a recent second
+   * step for that and answers `STEP_UP_REQUIRED` (a `VaultFailure`): nothing changed then.
    */
   async replaceKey(id: string, { replacement }: PreparedKey): Promise<void> {
     await this.idle(id);
@@ -1464,31 +1474,45 @@ export class Sync {
     if (state.leaving) throw new Error("Encryption is being turned off for this account.");
     await loadCrypto();
     const header = await this.ownVault(account);
-    const { rotation, header: next } = rotateVault(header, key, replacement, seenEpoch(account));
     const { client, input } = this.vaultClient(account);
-    let stored: VaultHeader;
+    const groups = await this.adapters[account.kind]?.groups?.(input, key);
+    const rotate = async () => {
+      const sharing = await groups?.replace(replacement.keys);
+      const made = rotateVault(header, key, replacement, seenEpoch(account), sharing);
+      return { stored: await client.rotate(input, made.rotation), epoch: made.header.epoch };
+    };
+    let result: Awaited<ReturnType<typeof rotate>>;
     try {
-      stored = await client.rotate(input, rotation);
+      result = await rotate().catch(async (error) => {
+        if (!refused(error, "SHARING_CONFLICT")) throw error;
+        // Another device saved the sharing key in between.
+        await groups?.reload();
+        return rotate();
+      });
     } catch (error) {
       throw await this.vaultProblem(account, error);
     }
-    checkVault(stored, replacement.keys, next.epoch);
+    const { stored, epoch } = result;
+    checkVault(stored, replacement.keys, epoch);
+    this.adapters[account.kind]?.forget?.(id);
     this.remember(id, stored);
     this.stale.delete(id);
     await this.saveKeys(account, this.changed(state, stored), replacement.keys);
   }
 
   /**
-   * The person confirmed that encryption was turned off or got a new key, which this device could
-   * not check (`UnprovenError`): forgets the key and the epoch it held, and starts over.
+   * The person confirmed that encryption was turned off or got a new key (`UnprovenError`): writes
+   * what the held key still opens back in plaintext when the server has no vault, forgets the key
+   * and the epoch, and starts over.
    */
   async confirmEnded(id: string): Promise<void> {
     await this.idle(id);
     const account = this.taskies(id);
     if (!this.state.status[id]?.unproven) return;
-    await this.drop(account);
     const { shares } = readState(account.state);
     await this.saveKeys(account, { cursor: 0, ...(shares ? { shares } : {}) }, undefined);
+    const { state } = this.taskies(id);
+    if (encrypted(state) && !usableKey(state, this.key(id))) await this.drop(account);
   }
 
   /**

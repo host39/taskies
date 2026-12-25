@@ -5,10 +5,17 @@ use http::Method;
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::{ClientError, Login, Registration};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::api::{Answer, Api};
 use crate::error::{BridgeError, BridgeResult};
+
+/// `value` bound to the server at `origin`, so a sign-in works there only (rsauth ADR-027). rsauth's
+/// own `bind_to_server` comes with random numbers that the plugin for Copilot cannot get.
+pub fn bind_to_server(origin: &str, value: &str) -> String {
+    encode(&Sha256::digest(format!("{origin}\n{value}")))
+}
 
 /// The session a sign-in opened.
 pub struct Session {
@@ -47,19 +54,27 @@ pub struct SignedIn {
     /// The single-use grant to register the password again under the server's current OPAQUE
     /// setup (rsauth ADR-017), when the record is still under the previous one.
     pub rekey: Option<String>,
+    /// This device's token: kept for the server and the username, also after signing out, and sent
+    /// with the next sign-in, which strangers who guess passwords then cannot lock out.
+    pub device: Option<String>,
 }
 
 /// Signs in with `username` and `password`, sending `agent` as the user agent the account's
-/// session list shows.
+/// session list shows. `device` is the token of this device's last sign-in there.
 pub async fn password(
     server: &impl Api,
     username: &str,
     password: &str,
+    device: Option<&str>,
     agent: &str,
 ) -> BridgeResult<SignedIn> {
     let secret = Zeroizing::new(password.to_owned());
     let (login, request) = stretch(server, move || Login::start(&secret)).await?;
-    let body = json!({ "username": username, "credentialRequest": encode(&request) });
+    let body = json!({
+        "username": username,
+        "credentialRequest": encode(&request),
+        "device": device,
+    });
     let started = server
         .send_as(
             Method::POST,
@@ -83,7 +98,11 @@ pub async fn password(
     };
     let secret = Zeroizing::new(password.to_owned());
     let finished = stretch(server, move || login.finish(&secret, &response)).await?;
-    let body = json!({ "login": state, "credentialFinalization": encode(&finished.finalization) });
+    let body = json!({
+        "login": state,
+        "credentialFinalization": encode(&finished.finalization),
+        "serverProof": bind_to_server(server.origin(), &encode(&finished.session_key)),
+    });
     let answer = server
         .send_as(
             Method::POST,
@@ -98,7 +117,11 @@ pub async fn password(
     }
     if !answer.ok() {
         return Err(match answer.error() {
-            BridgeError::Expired => wrong(),
+            // The password opened the server's record, so it is not that.
+            BridgeError::Expired => BridgeError::Refused(format!(
+                "it does not accept a sign-in made for {}. That has to be its AUTH_PUBLIC_URL",
+                server.origin()
+            )),
             other => other,
         });
     }
@@ -106,6 +129,7 @@ pub async fn password(
         session: Session::read(&answer)?,
         export_key: finished.export_key,
         rekey: answer.body["data"]["rekey"].as_str().map(str::to_owned),
+        device: answer.body["data"]["device"].as_str().map(str::to_owned),
     })
 }
 
@@ -117,9 +141,10 @@ pub async fn moving(
     server: &impl Api,
     username: &str,
     password: &str,
+    device: Option<&str>,
     agent: &str,
 ) -> BridgeResult<SignedIn> {
-    let signed = crate::signin::password(server, username, password, agent).await?;
+    let signed = crate::signin::password(server, username, password, device, agent).await?;
     if let Some(grant) = &signed.rekey
         && let Err(error) = rekey(server, &signed.session.token, grant, password).await
     {

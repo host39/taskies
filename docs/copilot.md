@@ -15,9 +15,9 @@ A browser also needs the Taskies API to accept Copilot's origin. Add it to `CORS
 
 ## Sign-In
 
-- **The password is used once.** The plugin signs in over OPAQUE, so Taskies never sees the password, and then deletes it, also when it was wrong. It keeps the session's token. The username stays for the next time.
+- **The password is used once.** The plugin signs in over OPAQUE, so Taskies never sees the password, and then deletes it, also when it was wrong. It keeps the session's token, and a device token, so that wrong passwords from elsewhere do not lock it out. The username stays for the next time. The address has to be the server's `AUTH_PUBLIC_URL` ([env.md](./env.md#authentication)): the sign-in is made for it.
 - **The session is one of its own.** Settings, Accounts lists it as "Taskies in Copilot". Ending it there stops the plugin at its next call. The plugin then forgets the session and the key, and asks for the password again. A page cannot set `User-Agent`, so the plugin names itself in the header `X-Client-Name`, which the API puts in front of the browser's name.
-- **Unlocking.** The [password slot](./e2ee.md#password-slot) opens the vault at sign-in. Without one, the plugin uses the passphrase or recovery key that was entered, and deletes it afterwards. The device keeps the data key.
+- **Unlocking.** The [password slot](./e2ee.md#password-slot) opens the vault at sign-in. Without one, the plugin uses the passphrase or recovery key that was entered, and deletes it afterwards. The device keeps the data key. When the account's encryption ended or its key changed, the plugin stops and says what to do. It never goes on in plaintext by itself.
 - **Where it is kept.** Copilot's apps keep the session and the key in the system's secret store. A browser keeps them in memory only, so they have to be entered again after Copilot was closed or reloaded. The session of the time before stays in the list until it ends or expires.
 - **Key checks** are those of [`taskies-mcp`](./mcp.md#stdio), from the same code. A server that hides the vault, offers an older one or another key is refused, and nothing is read or sent. A device that never opened the account cannot know that it is encrypted ([trust on first use](./e2ee.md#limits)). Entering the passphrase tells it: the plugin then refuses a server that reports no encryption.
 

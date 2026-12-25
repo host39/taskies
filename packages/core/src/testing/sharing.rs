@@ -884,11 +884,11 @@ impl World {
             .expect("invited");
         let sharing = &self.sharing;
         let open = sharing.invitations(self.editor).await.expect("open");
-        assert!(open.is_empty(), "nothing before the owner gave the key");
-        self.enter(self.editor, "g");
-        let open = sharing.invitations(self.editor).await.expect("open");
         assert_eq!((open.len(), open[0].list.as_str()), (1, "home"));
         assert!(open[0].project.get("own").is_none());
+        let early = sharing.accept(self.editor, open[0].id).await;
+        assert_eq!(code(early), "KEY_NOT_ACCEPTED");
+        self.enter(self.editor, "g");
         let joined = sharing.accept(self.editor, open[0].id).await;
         joined.expect("joined");
     }

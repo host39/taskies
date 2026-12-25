@@ -5,8 +5,10 @@
 
 use std::future::Future;
 
+use http::Uri;
 use serde::{Deserialize, Serialize};
 use taskies_client::account::{self, Account};
+use taskies_client::lists::Seen as SharingSeen;
 use taskies_client::{Api, BridgeError, BridgeResult, Profile, signin, sync, vault};
 use taskies_tools::rpc::{Call, Outcome};
 use zeroize::Zeroizing;
@@ -19,6 +21,9 @@ const PASSPHRASE: &str = "passphrase";
 const PROFILE: &str = "session";
 /// The stored [`Seen`]. It is no secret, and a browser forgets those.
 const SEEN: &str = "seen";
+/// The stored [`Known`], where a browser keeps it. It opens nothing: with it, somebody else's wrong
+/// passwords do not lock this device out.
+const DEVICE: &str = "device";
 
 const NOT_ENCRYPTED: &str = "The user entered an encryption passphrase, but the server says that this account has no encryption. Nothing was read or written. Ask the user to check the account in the Taskies app. If it has no encryption, they enter only their password for this plugin in Copilot's settings.";
 
@@ -43,6 +48,15 @@ pub trait Device: Sync {
 struct Seen {
     server: String,
     epoch: i64,
+    sharing: Option<SharingSeen>,
+}
+
+/// The device token of the last sign-in, for its server and username.
+#[derive(Deserialize, Serialize)]
+struct Known {
+    server: String,
+    username: String,
+    device: String,
 }
 
 /// One device's connection to Taskies, with the records in memory.
@@ -113,7 +127,24 @@ impl Session {
         if newer {
             save(device, &profile).await?;
         }
-        self.account.run(server, &profile, keys, call).await
+        let (outcome, newer) = self.account.run(server, &mut profile, keys, call).await?;
+        if newer {
+            save(device, &profile).await?;
+        }
+        Ok(outcome)
+    }
+}
+
+/// The origin of an address, as a browser writes it: the server compares it with its own.
+pub fn origin(address: &str) -> String {
+    let uri: Uri = address.parse().unwrap_or_default();
+    let (scheme, host) = (uri.scheme_str().unwrap_or_default(), uri.host());
+    let host = host.unwrap_or_default().to_lowercase();
+    match uri.port_u16() {
+        Some(port) if !matches!((scheme, port), ("https", 443) | ("http", 80)) => {
+            format!("{scheme}://{host}:{port}")
+        }
+        _ => format!("{scheme}://{host}"),
     }
 }
 
@@ -138,6 +169,7 @@ async fn save(device: &impl Device, profile: &Profile) -> BridgeResult<()> {
         let seen = Seen {
             server: profile.server.clone(),
             epoch: profile.epoch,
+            sharing: profile.sharing.clone(),
         };
         let text = serde_json::to_string(&seen).map_err(internal)?;
         device.write(SEEN, &text).await?;
@@ -158,12 +190,30 @@ async fn sign_in(
     let username = entered(device, USERNAME)
         .await?
         .ok_or(BridgeError::SignedOut)?;
-    let signed = signin::password(server, username.trim(), password, AGENT).await;
+    let username = username.trim();
+    let name = username.to_lowercase();
+    let known: Option<Known> = device
+        .read(DEVICE)
+        .await?
+        .and_then(|text| serde_json::from_str(&text).ok());
+    let known = known.filter(|known| known.server == address && known.username == name);
+    let token = known.as_ref().map(|known| known.device.as_str());
+    let signed = signin::password(server, username, password, token, AGENT).await;
     // Asked once: a wrong password that stays would lock the account.
     if !matches!(signed, Err(BridgeError::Network(_))) {
         device.keep(PASSWORD, None).await?;
     }
     let signed = signed?;
+    if let Some(token) = &signed.device {
+        let known = Known {
+            server: address.to_owned(),
+            username: name,
+            device: token.clone(),
+        };
+        let text = serde_json::to_string(&known)
+            .map_err(|error| BridgeError::Internal(error.to_string()))?;
+        device.write(DEVICE, &text).await?;
+    }
     let token = &signed.session.token;
     if signed.session.pending {
         signin::sign_out(server, token).await;
@@ -178,16 +228,20 @@ async fn sign_in(
     let seen: Seen = seen
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default();
-    let known = if seen.server == address {
-        seen.epoch
+    let seen = if seen.server == address {
+        seen
     } else {
-        0
+        Seen::default()
     };
     let profile = Profile {
         server: address.to_owned(),
         token: token.to_string(),
         keys: saved.as_ref().and_then(|saved| saved.keys.clone()),
-        epoch: saved.as_ref().map_or(0, |saved| saved.epoch).max(known),
+        epoch: saved
+            .as_ref()
+            .map_or(0, |saved| saved.epoch)
+            .max(seen.epoch),
+        sharing: seen.sharing,
     };
     save(device, &profile).await?;
     Ok((profile, signed.export_key))

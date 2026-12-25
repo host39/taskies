@@ -7,6 +7,7 @@ use zeroize::Zeroize;
 
 use crate::api::Api;
 use crate::error::{BridgeError, BridgeResult};
+use crate::lists::Seen;
 use crate::records::Cache;
 use crate::sync;
 
@@ -27,6 +28,9 @@ pub struct Profile {
     /// or the person confirmed that encryption was turned off.
     #[serde(default)]
     pub epoch: i64,
+    /// The highest revision of the account's sharing key this device opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sharing: Option<Seen>,
 }
 
 impl Profile {
@@ -86,7 +90,7 @@ pub async fn check(server: &impl Api, profile: &mut Profile) -> BridgeResult<(Op
     let keys = match (standing, held) {
         (Standing::Off, _) => None,
         (Standing::Unlocked, Some(keys)) => Some(keys),
-        // The key was replaced on another device, or this one never unlocked.
+        // The key was replaced on another device or ended, or this one never unlocked.
         (_, Some(_)) => return Err(BridgeError::KeyChanged),
         (_, None) => return Err(BridgeError::Locked),
     };
@@ -108,14 +112,15 @@ struct Held {
 }
 
 impl Account {
-    /// Runs a tool on the records, under the key that [`check`] returned.
+    /// Runs a tool on the records, under the key that [`check`] returned. `true` when `profile`
+    /// changed and has to be saved.
     pub async fn run(
         &mut self,
         server: &impl Api,
-        profile: &Profile,
+        profile: &mut Profile,
         keys: Option<Keys>,
         call: &Call,
-    ) -> BridgeResult<Outcome> {
+    ) -> BridgeResult<(Outcome, bool)> {
         let kid = keys.as_ref().map(|keys| keys.kid().to_string());
         let held = match self.0.take().filter(|held| {
             held.server == profile.server && held.token == profile.token && held.cache.kid() == kid
@@ -131,7 +136,11 @@ impl Account {
             },
         };
         let cache = &mut self.0.insert(held).cache;
-        sync::run(server, &profile.token, cache, call).await
+        cache.sharing.clone_from(&profile.sharing);
+        let outcome = sync::run(server, &profile.token, cache, call).await?;
+        let newer = cache.sharing != profile.sharing;
+        profile.sharing.clone_from(&cache.sharing);
+        Ok((outcome, newer))
     }
 }
 
@@ -146,6 +155,7 @@ mod tests {
             token: "secret-token".into(),
             keys: Some("kid.key".into()),
             epoch: 3,
+            sharing: None,
         };
         let text = format!("{profile:?}");
         assert!(!text.contains("secret-token"));

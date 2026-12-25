@@ -7,11 +7,14 @@
 use axum::Router;
 use axum::http::StatusCode;
 use rsauth::base64url::{decode, encode};
+use rsauth::bind_to_server;
 use rsauth::opaque::{Login, Registration};
 use rsauth::vault::{Change, Header, Keys, RecoveryKey, VaultError, new_id, unlock};
 use serde_json::{Value, json};
 
-use crate::helpers::testing::{PASSWORD, TestResponse, call, opaque_app, opaque_sign_up};
+use crate::helpers::testing::{
+    PASSWORD, PUBLIC_URL, TestResponse, call, opaque_app, opaque_sign_up,
+};
 
 const NEW_PASSWORD: &str = "a new and longer password";
 
@@ -52,6 +55,7 @@ async fn login(app: &Router, password: &str) -> (String, Vec<u8>) {
     let body = json!({
         "login": started.body["data"]["login"],
         "credentialFinalization": encode(&logged.finalization),
+        "serverProof": bind_to_server(PUBLIC_URL, &encode(&logged.session_key)),
     });
     let finished = call(
         app,
@@ -93,6 +97,7 @@ async fn change(app: &Router, token: &str) -> Vec<u8> {
     let body = json!({
         "change": data["change"],
         "credentialFinalization": encode(&proved.finalization),
+        "serverProof": bind_to_server(PUBLIC_URL, &encode(&proved.session_key)),
         "registrationRecord": encode(&registered.upload),
     });
     let finished = call(
@@ -103,7 +108,7 @@ async fn change(app: &Router, token: &str) -> Vec<u8> {
         Some(body),
     )
     .await;
-    assert_eq!(finished.status, StatusCode::NO_CONTENT, "{}", finished.body);
+    assert_eq!(finished.status, StatusCode::OK, "{}", finished.body);
     registered.export_key.to_vec()
 }
 

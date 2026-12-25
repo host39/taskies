@@ -2,7 +2,8 @@
 // runs the authorization code flow with PKCE (S256) at the provider the server names, then trades
 // the ID token once for a Taskies session. `oauth4webapi` checks the discovery document's issuer,
 // the `state`, the provider's error answers, and the token response (ID token `iss`, `aud`,
-// `exp` and `nonce`); the server checks the ID token's signature and the nonce again.
+// `exp` and `nonce`); the server checks the ID token's signature and the nonce again. The provider
+// gets the nonce bound to the server, so the ID token works at that server only.
 //
 // The flow's secrets (`state`, `nonce`, PKCE verifier) and the setup token of a first run stay in
 // this tab's sessionStorage (the apps': localStorage, `flowStore`) until the callback, which removes
@@ -11,6 +12,7 @@
 
 import { isNative } from "@web/native";
 import { oidcSession, type Provider, type SignIn } from "@web/sync/auth";
+import { bindToServer } from "@web/sync/bind";
 import { browserStore, type Intent, intentSchema, type KeyStore, recall } from "@web/sync/signin";
 import type { Fetch } from "@web/sync/types";
 import * as oauth from "oauth4webapi";
@@ -117,7 +119,7 @@ export async function startOidc(
     redirect_uri: flow.redirectUri,
     scope: "openid profile email",
     state: flow.state,
-    nonce: flow.nonce,
+    nonce: await bindToServer(server, flow.nonce),
     code_challenge: await oauth.calculatePKCECodeChallenge(flow.verifier),
     code_challenge_method: "S256",
   }).toString();
@@ -170,7 +172,7 @@ export async function finishOidc(current: URL, options: OidcOptions): Promise<Oi
       fetchOptions(options.fetcher)
     );
     const tokens = await oauth.processAuthorizationCodeResponse(metadata, client, response, {
-      expectedNonce: flow.nonce,
+      expectedNonce: await bindToServer(flow.server, flow.nonce),
       requireIdToken: true,
     });
     idToken = tokens.id_token;

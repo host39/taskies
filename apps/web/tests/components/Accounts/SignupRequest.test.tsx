@@ -110,8 +110,9 @@ describe("password recovery steps", () => {
   });
 
   test("the last step sends the person back to sign in", () => {
-    const html = steps({ step: "done", username: "jane" });
+    const html = steps({ step: "done", username: "jane", note: "Codes can still sign in." });
     expect(html).toContain("Password changed. Sign in with it.");
+    expect(html).toContain("Codes can still sign in.");
     expect(html).toContain("Sign In");
   });
 });

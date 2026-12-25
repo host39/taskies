@@ -18,7 +18,7 @@ pub mod panics;
 pub mod request_id;
 pub mod request_logger;
 
-pub use crate::auth::Caller;
+pub use crate::auth::{Caller, Session};
 pub use crate::client_name::client_name;
 pub use crate::cors::{CorsOptions, cors, origin};
 pub use crate::deadline::{REQUEST_TIMEOUT, deadline};

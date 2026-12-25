@@ -1,6 +1,7 @@
 //! Helpers for colocated route tests: the real app on rsauth's in-memory fakes and an in-memory
 //! record store, so no test needs Postgres.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,7 +10,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use rsauth::base64url::encode;
-use rsauth::opaque::{Registration, Server, generate_setup};
+use rsauth::opaque::{Login, Registration, Server, generate_setup};
 use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes};
 use rsauth::{
     AuthConfig, AuthMethod, Email, EmailConfig, ForwardConfig, MfaConfig, NewAccounts, OidcConfig,
@@ -28,6 +29,9 @@ use crate::{AppDependencies, backup_service, create_app};
 
 /// The setup token of the first account in tests.
 pub const SETUP: &str = "a-long-enough-setup-token";
+
+/// The address people open the test server at, which sign-ins are made for.
+pub const PUBLIC_URL: &str = "https://tasks.example.com";
 
 /// Where [`signin_app`] mails signup requests.
 pub const ADMIN_MAIL: &str = "admin@example.com";
@@ -79,6 +83,7 @@ pub fn test_key() -> String {
 /// rsauth on in-memory fakes, with open registration after the first (setup) account.
 pub async fn auth() -> RsAuth {
     let config = AuthConfig::builder()
+        .public_url(PUBLIC_URL)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .registration(Signups::Open)
@@ -107,6 +112,7 @@ pub async fn signin_app() -> (Router, Fakes) {
 pub async fn signin_app_at(issuer: &str, new_accounts: NewAccounts) -> (Router, Fakes) {
     let fakes = Fakes::new();
     let settings = AuthConfig::builder()
+        .public_url(PUBLIC_URL)
         .methods(vec![
             AuthMethod::Password,
             AuthMethod::Oidc,
@@ -142,8 +148,11 @@ pub async fn signin_app_at(issuer: &str, new_accounts: NewAccounts) -> (Router, 
         )
         .build()
         .expect("valid auth config");
+    // The token port that computes what real clients bind to the server.
+    let mut ports = fakes.ports();
+    ports.tokens = Arc::new(rsauth::ports::RandomTokens);
     let auth = RsAuth::builder()
-        .ports(fakes.ports())
+        .ports(ports)
         .config(settings)
         .build()
         .await
@@ -159,6 +168,7 @@ pub async fn forward_app(proxy: &str, forward: bool) -> Router {
         methods.push(AuthMethod::Forward);
     }
     let settings = AuthConfig::builder()
+        .public_url(PUBLIC_URL)
         .methods(methods)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
@@ -184,15 +194,15 @@ pub async fn forward_app(proxy: &str, forward: bool) -> Router {
 /// authentication with security keys for the relying party `example.com`; `passkey` off leaves
 /// the passkey routes unmounted.
 pub async fn passkey_app(passkey: bool) -> Router {
-    let relying_party =
-        WebAuthnConfig::builder("example.com", vec!["https://example.com".to_owned()])
-            .build()
-            .expect("valid relying party");
+    let relying_party = WebAuthnConfig::builder("example.com", vec![PUBLIC_URL.to_owned()])
+        .build()
+        .expect("valid relying party");
     let mut methods = vec![AuthMethod::Password];
     if passkey {
         methods.push(AuthMethod::Passkey);
     }
     let settings = AuthConfig::builder()
+        .public_url(PUBLIC_URL)
         .methods(methods)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
@@ -226,6 +236,7 @@ pub async fn opaque_app() -> Router {
 /// and after a setup rotation (rsauth ADR-017).
 pub async fn opaque_app_on(fakes: &Fakes, setup: &str, previous: Option<&str>) -> Router {
     let mut settings = AuthConfig::builder()
+        .public_url(PUBLIC_URL)
         .setup_token(SETUP)
         .opaque_setup(setup)
         .registration(Signups::Open)
@@ -238,6 +249,8 @@ pub async fn opaque_app_on(fakes: &Fakes, setup: &str, previous: Option<&str>) -
     ports.opaque = Some(Arc::new(Server::new()));
     // The vault's proof verifier as real clients compute it (SHA-256), for vault changes.
     ports.digest = Some(Arc::new(rsauth::ports::ShaDigest));
+    // The token port also checks the proof that a sign-in is for this server.
+    ports.tokens = Arc::new(rsauth::ports::RandomTokens);
     let auth = RsAuth::builder()
         .ports(ports)
         .config(settings)
@@ -333,6 +346,13 @@ pub async fn call(
     send(app.clone(), request).await
 }
 
+/// A client of the API that listens at `address` and that people open at [`PUBLIC_URL`].
+pub fn reach(address: SocketAddr) -> taskies_mcp::client::Server {
+    let server = taskies_mcp::client::Server::new(&format!("http://{address}"));
+    let server = server.expect("server").opened_at(PUBLIC_URL);
+    server.expect("public address")
+}
+
 /// Registers an account over OPAQUE (the first one with the setup token) and returns its session
 /// token. The fakes stand in for the OPAQUE client: their messages carry the password in the
 /// clear, which only a test may do.
@@ -389,6 +409,7 @@ pub async fn sign_in(app: &Router, username: &str, password: &str) -> TestRespon
     let finish = json!({
         "login": started.body["data"]["login"],
         "credentialFinalization": encode(&FakeOpaque::finalization(password)),
+        "serverProof": FakeOpaque::proof(PUBLIC_URL, password),
     });
     call(
         app,
@@ -398,6 +419,28 @@ pub async fn sign_in(app: &Router, username: &str, password: &str) -> TestRespon
         Some(finish),
     )
     .await
+}
+
+/// Tries wrong passwords for `username` until the server locks the account.
+pub async fn lock_out(app: &Router, username: &str) {
+    for _ in 0..50 {
+        let (_, request) = Login::start("not the password at all").expect("starts");
+        let start = json!({ "username": username, "credentialRequest": encode(&request) });
+        let path = "/api/auth/opaque/login/start";
+        let started = call(app, "POST", path, None, Some(start)).await;
+        if started.status == StatusCode::TOO_MANY_REQUESTS {
+            assert_eq!(started.body["code"], "ACCOUNT_LOCKED", "{}", started.body);
+            return;
+        }
+        let finish = json!({
+            "login": started.body["data"]["login"],
+            "credentialFinalization": encode(&[7; 64]),
+            "serverProof": encode(&[7; 32]),
+        });
+        let path = "/api/auth/opaque/login/finish";
+        call(app, "POST", path, None, Some(finish)).await;
+    }
+    panic!("the account is not locked");
 }
 
 /// Registers an account on [`opaque_app`] with rsauth's OPAQUE client (the first one with the

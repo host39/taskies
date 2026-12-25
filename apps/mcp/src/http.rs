@@ -85,6 +85,8 @@ pub struct Options {
     pub listen: SocketAddr,
     /// The Taskies API (`https://tasks.example.com`).
     pub server: String,
+    /// The address people open Taskies at, when it is not `server`'s.
+    pub app: Option<String>,
     /// The address AI clients reach this server at (`https://mcp.tasks.example.com`): the OAuth
     /// issuer and the base of the resource `/mcp`.
     pub url: String,
@@ -173,6 +175,10 @@ pub async fn serve(options: Options) -> BridgeResult<()> {
         Server::internal(&options.server)?
     } else {
         Server::new(&options.server)?
+    };
+    let server = match &options.app {
+        Some(app) => server.opened_at(app)?,
+        None => server,
     };
     let listener = tokio::net::TcpListener::bind(options.listen)
         .await
@@ -528,8 +534,9 @@ async fn sign_in(
     if !room {
         return again(FULL, StatusCode::SERVICE_UNAVAILABLE);
     }
-    let signed = match signin::password(&hosted.server, username, &password, &checked.agent()).await
-    {
+    // The device token is not kept: here it would stand for everybody who uses this server.
+    let agent = checked.agent();
+    let signed = match signin::password(&hosted.server, username, &password, None, &agent).await {
         Ok(signed) => signed,
         Err(error) => return again(&readable(&error), StatusCode::UNAUTHORIZED),
     };

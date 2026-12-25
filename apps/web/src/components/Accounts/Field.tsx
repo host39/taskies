@@ -13,6 +13,15 @@ export function Field({ id, label, children }: { id: string; label: string; chil
   );
 }
 
+/** Where a mailed code goes: a person could be made to type the code of another server here. */
+export function CodeServer({ url }: { url: string }) {
+  return (
+    <p className="text-xs text-muted">
+      The code goes to {new URL(url).origin}. Type it only if the mail names this address.
+    </p>
+  );
+}
+
 /** The failure of the last attempt, announced to screen readers. */
 export function Failure({ error }: { error: { message: string } | null }) {
   if (!error) return null;

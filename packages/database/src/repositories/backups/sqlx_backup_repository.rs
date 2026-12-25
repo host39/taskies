@@ -254,6 +254,7 @@ mod tests {
             .await
             .expect("migrated");
         let config = AuthConfig::builder()
+            .public_url("https://tasks.example.com")
             .setup_token("a-long-enough-setup-token")
             .opaque_setup(generate_setup())
             .encryption(

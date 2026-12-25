@@ -95,6 +95,10 @@ impl Bridge {
         if newer {
             self.store.save(&profile)?;
         }
-        self.account.run(&server, &profile, keys, call).await
+        let (outcome, newer) = self.account.run(&server, &mut profile, keys, call).await?;
+        if newer {
+            self.store.save(&profile)?;
+        }
+        Ok(outcome)
     }
 }

@@ -71,7 +71,10 @@ pub async fn login(store: &Store, name: &str, options: Login) -> BridgeResult<()
             None => ask("Username: ")?,
         };
         let password = secret("Password: ")?;
-        let signed = match signin::moving(&server, &username, &password, AGENT).await {
+        let username = username.trim();
+        let device = store.device(server.base(), username);
+        let signed = signin::moving(&server, username, &password, device.as_deref(), AGENT).await;
+        let signed = match signed {
             Err(BridgeError::SecondStep) => {
                 return Err(BridgeError::Usage(
                     "This account needs a second sign-in step, which taskies-mcp login does not offer. Sign in with --token instead.".into(),
@@ -79,6 +82,9 @@ pub async fn login(store: &Store, name: &str, options: Login) -> BridgeResult<()
             }
             other => other?,
         };
+        if let Some(device) = signed.device {
+            store.keep_device(server.base(), username, device)?;
+        }
         signed.session.token
     };
     // What this device knew of the account's vault survives a new sign-in to the same server.
@@ -92,6 +98,7 @@ pub async fn login(store: &Store, name: &str, options: Login) -> BridgeResult<()
         token: token.to_string(),
         keys: previous.as_ref().and_then(|old| old.keys.clone()),
         epoch: previous.as_ref().map_or(0, |old| old.epoch),
+        sharing: previous.as_ref().and_then(|old| old.sharing.clone()),
     };
     unlock_vault(store, &server, &mut profile, options.recovery, options.off).await?;
     say("");
@@ -128,7 +135,7 @@ async fn unlock_vault(
     let Some(header) = header else {
         // Only a device that held the key can check that a person turned encryption off, so a
         // server that simply reports no vault is not believed without confirmation.
-        if standing.is_err() {
+        if !matches!(standing, Ok(Standing::Off)) {
             if !off {
                 return Err(BridgeError::Usage(
                     "The server reports no end-to-end encryption for an account this device knew as encrypted. If you turned encryption off in the Taskies app, run this again with --encryption-off. For another account on the same server, use --profile NAME.".into(),
@@ -141,6 +148,7 @@ async fn unlock_vault(
             }
             profile.keys = None;
             profile.epoch = 0;
+            profile.sharing = None;
         }
         store.save(profile)?;
         say(
@@ -219,6 +227,9 @@ pub async fn status(store: &Store) -> BridgeResult<()> {
         }
         Ok(Standing::Off) => {
             "no end-to-end encryption: the tools run here on records synced in the clear"
+        }
+        Ok(Standing::Ended) => {
+            "encryption was turned off, confirm it: see `taskies-mcp unlock --encryption-off`"
         }
         Ok(Standing::Unlocked) => "end-to-end encrypted, unlocked on this device",
         Ok(Standing::Locked) => "end-to-end encrypted, locked: run `taskies-mcp unlock`",

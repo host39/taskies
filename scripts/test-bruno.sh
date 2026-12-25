@@ -11,6 +11,8 @@ cd "$ROOT"
 BASE_URL="${BASE_URL:-http://localhost:3000}"
 # The setup token of the first account (the local sample's, as in the Bruno environment).
 SETUP_TOKEN="${SETUP_TOKEN:-local-setup-token-change-me}"
+# The address the API's sign-ins are made for.
+PUBLIC_URL="$(bash scripts/with-env.sh apps/api/.env.local printenv AUTH_PUBLIC_URL)"
 RUN_DIR="apps/api/tests/bruno/.run"
 mkdir -p "$RUN_DIR"
 
@@ -43,7 +45,7 @@ if ! curl -sf "$BASE_URL/health" >/dev/null; then
   fi
 fi
 
-read -r username token < <(cargo run -q -p taskies-api --example opaque-session -- "$BASE_URL" "$SETUP_TOKEN")
+read -r username token < <(cargo run -q -p taskies-api --example opaque-session -- "$BASE_URL" "$SETUP_TOKEN" "$PUBLIC_URL")
 
 cd apps/api/tests/bruno
 "$ROOT/node_modules/.bin/bru" run --env development --env-var "username=$username" --env-var "token=$token"

@@ -63,6 +63,7 @@ export class FakeKey {
 }
 
 type Options = {
+  challenge?: Binary | string;
   extensions?: {
     prf?: {
       eval?: { first: Binary | string };
@@ -85,6 +86,11 @@ export type FakeBrowser = {
   hold?: boolean;
   restore: () => void;
 };
+
+/** The challenge of the browser's first ceremony, base64url. */
+export function signedChallenge({ calls }: FakeBrowser): string {
+  return text(calls[0]?.options.challenge ?? "");
+}
 
 /** Rejects as a browser does once `signal` aborts the request. */
 function aborted(signal: AbortSignal | undefined): Promise<never> {

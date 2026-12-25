@@ -114,6 +114,19 @@ async fn refuses_too_many_changes_with_413() {
 }
 
 #[tokio::test]
+async fn takes_a_push_over_two_megabytes() {
+    let app = app().await;
+    let token = sign_up(&app, "alice").await;
+    let push: Vec<Value> = (0..400)
+        .map(|index| label(&format!("l{index}"), &"x".repeat(6 * 1024), 1, Value::Null))
+        .collect();
+    let body = json!({ "push": push });
+    assert!(body.to_string().len() > 2 * 1024 * 1024);
+    let response = call(&app, "POST", "/api/v1/sync", Some(&token), Some(body)).await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+}
+
+#[tokio::test]
 async fn refuses_malformed_bodies_with_400() {
     let app = app().await;
     let token = sign_up(&app, "alice").await;

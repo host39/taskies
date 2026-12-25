@@ -10,9 +10,10 @@ env=(bash scripts/with-env.sh apps/api/.env.sample)
 
 export DB_NAME="taskies_sync_test_$$"
 export PORT="${TASKIES_TEST_PORT:-3093}"
-export AUTH_SETUP_TOKEN="sync-test-$$-$RANDOM$RANDOM$RANDOM$RANDOM"
+export AUTH_SETUP_TOKEN="$RANDOM$RANDOM$RANDOM$RANDOM-sync-test-$$"
 export AUTH_RATE_LIMIT_PER_MINUTE=1000
 url="http://127.0.0.1:$PORT"
+export AUTH_PUBLIC_URL="$url"
 work="$(mktemp -d)"
 export ATTACHMENTS_DIR="$work/attachments" BACKUP_DIR="$work/backups"
 

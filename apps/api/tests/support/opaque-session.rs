@@ -2,8 +2,9 @@
 //! Bruno smoke tests (`scripts/test-bruno.sh`): a collection cannot run an OPAQUE client, so this
 //! plays the client with rsauth's Rust one and writes `<username> <token>` to stdout.
 //!
-//! `cargo run -p taskies-api --example opaque-session -- <base url> <setup token>`. The first
-//! account of a database takes the setup token; later ones need `AUTH_REGISTRATION=open`.
+//! `cargo run -p taskies-api --example opaque-session -- <base url> <setup token> <public url>`,
+//! the last one the server's `AUTH_PUBLIC_URL`. The first account of a database takes the setup
+//! token; later ones need `AUTH_REGISTRATION=open`.
 //! It refuses any server but this machine's (`localhost`, `127.0.0.1`, `[::1]`), and the
 //! account's password is random and never printed.
 
@@ -70,6 +71,7 @@ fn main() -> Result<(), Failure> {
         .next()
         .unwrap_or_else(|| "http://localhost:3000".to_owned());
     let setup = args.next().unwrap_or_default();
+    let public = args.next().unwrap_or_else(|| base.clone());
     if !local(&base) {
         return Err(format!(
             "{base} is not this machine: this example only runs against a local API"
@@ -85,9 +87,9 @@ fn main() -> Result<(), Failure> {
         .enable_all()
         .build()?;
     let token = runtime.block_on(async {
-        let server = Server::new(&base)?;
+        let server = Server::new(&base)?.opened_at(&public)?;
         register(&server, &username, &password, &setup).await?;
-        let token = taskies_client::signin::password(&server, &username, &password, "bruno")
+        let token = taskies_client::signin::password(&server, &username, &password, None, "bruno")
             .await?
             .session
             .token;

@@ -38,6 +38,12 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Security
 
+- **Encryption ends only when a person says so** ([#292](https://github.com/host39/taskies/issues/292), [e2ee.md](./docs/e2ee.md#turning-off)): when encryption was turned off on another device, each device that holds the key asks once before it goes on in plaintext. Before, a server that had refused the end could show its signed statement later and get every record in the clear. The app asks the server first whether anything still needs the keys, and signs nothing when it does.
+- **A new encryption key brings a new sharing key** ([#293](https://github.com/host39/taskies/issues/293), [e2ee.md](./docs/e2ee.md#replacing-the-key)): both change in one request. With two-factor authentication the app asks for a second step first. The apps, `taskies-mcp` and the plugin for Copilot open the sharing key with the current key only, and never an older one.
+- **A sign-in is made for one server** ([sync.md](./docs/sync.md#authentication)), so a dishonest server cannot pass it on to another one: password, OpenID Connect, passkeys and security keys.
+- **Strangers cannot lock a known device out**: a device that signed in before counts wrong passwords for itself. Other lockouts end after an hour at most.
+- **A new way to sign in needs a fresh confirmation**: the first second factor and every sign-in passkey ask for the password or a mailed code. A new password ends the sign-in passkeys, and the app names the address whose mailed codes can still sign in, with a button to remove it.
+- **An upload stores nothing after its session ended.** Other request bodies have to arrive within 60 seconds.
 - **A key vault that was turned off does not come back** ([e2ee.md](./docs/e2ee.md#vault-client-rules)): a server that confirmed the end of the vault and kept it could offer it again to the device that ended it. That device now refuses it.
 - **Shared lists of encrypted accounts keep their key** ([e2ee.md](./docs/e2ee.md#shared-lists)): a member's device keeps using the key a list came with when the server names another one, and devices and `taskies-mcp` refuse records that people of another shared list wrote for this one. A server that claims to have no sharing key no longer makes a device forget whose keys the person accepted.
 - **Encrypted accounts trust the server less** ([e2ee.md](./docs/e2ee.md#client-rules)): once everything is encrypted with the current key, a device refuses records that are plaintext or under a replaced key, which a hostile server or the finder of a lost device could have made. The server can no longer make a device encrypt one of the account's own lists for somebody else, and a file under a replaced key opens only when it matches its record.
@@ -107,6 +113,11 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 There is no upgrade path between versions before `1.0.0`. Start from a new database (`make clean`, then `make setup`; in production a new database), clear the app's local data where it says it cannot open its store, and sign in again.
 
+- Set `AUTH_PUBLIC_URL` to the address the apps reach the API at ([env.md](./docs/env.md#authentication)). The API does not start without it, and nobody can sign in at another address. Behind a reverse proxy it is the proxy's `https` address. Plain `http` works for loopback addresses only.
+- Remove `AUTH_*` settings of sign-in methods and features that are off. They stop the start and are named in the log.
+- Set `AUTH_LOCKOUT_MAX_MINUTES=1440` to keep lockouts of up to a day.
+- Set `TASKIES_MCP_APP_URL` for `taskies-mcp http` when it reaches the API at another address than `AUTH_PUBLIC_URL`.
+- Update the web app, the desktop and phone apps, `taskies-mcp` and the plugin for Copilot together with the server. Older ones cannot sign in with a password. Linked Habits and Milestones servers need their own update to the same RSAuth.
 - Write `CORS_ALLOWED_ORIGINS` as full origins: `https://app.example.com` instead of `app.example.com` or `.example.com`.
 - Prefix `AUTH_OPAQUE_SETUP` (and `AUTH_OPAQUE_SETUP_PREVIOUS`, if set) with `opaque-v1:` on every instance (rsauth ADR-018); without it the API does not start.
 

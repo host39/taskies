@@ -9,29 +9,31 @@
 import {
   loadCrypto,
   type OpaqueClient,
+  type OpaqueFinished,
+  type OpaqueSignedIn,
   opaqueLogin,
   opaqueRegistration,
 } from "@taskies/wasm/crypto";
 
-/** A sign-in (`login`), or a sign-up or new password (`registration`). */
-export type OpaqueKind = "login" | "registration";
+/** A sign-in to the server at an origin (`login`), or a sign-up or new password (`registration`). */
+export type OpaqueWork = { kind: "login"; server: string } | { kind: "registration" };
 
 /**
  * What the page sends: the password once, then the server's answer; after a sign-in's finish,
  * `rekey` starts a registration of the same password, which the next `finish` completes.
  */
 export type Command =
-  | { type: "start"; kind: OpaqueKind; password: string }
+  | { type: "start"; work: OpaqueWork; password: string }
   | { type: "finish"; response: string }
   | { type: "rekey" };
 
 /**
- * What the worker answers: the start's request, the finish's message with the export key, or a
- * failure by name.
+ * What the worker answers: the start's request, the finish's message with the export key and a
+ * sign-in's proof for the server, or a failure by name.
  */
 export type Reply =
   | { type: "request"; request: string }
-  | { type: "message"; message: string; exportKey: Uint8Array }
+  | { type: "message"; message: string; exportKey: Uint8Array; serverProof?: string }
   | { type: "failed"; name: string; message: string };
 
 /** Posts a reply; `transfer` lists the buffers that move with it instead of being copied. */
@@ -49,25 +51,26 @@ function failed(caught: unknown): Reply {
 
 /** The OPAQUE clients the worker runs: rsauth's, or stand-ins in tests. */
 export type Clients = {
-  login(password: string): OpaqueClient;
+  login(password: string, server: string): OpaqueClient<OpaqueSignedIn>;
   registration(password: string): OpaqueClient;
 };
 
 const CLIENTS: Clients = { login: opaqueLogin, registration: opaqueRegistration };
 
 export function serve(post: Post, clients: Clients = CLIENTS): Server {
-  let client: OpaqueClient | undefined;
+  let client: OpaqueClient<OpaqueFinished | OpaqueSignedIn> | undefined;
   let used = false;
   // A sign-in's password, kept for one rekey once its finish succeeded.
   let kept: string | undefined;
   let finished = false;
 
-  const start = async (kind: OpaqueKind, password: string) => {
+  const start = async (work: OpaqueWork, password: string) => {
     if (used) throw new Error("This password flow has already started.");
     used = true;
     await loadCrypto();
-    client = clients[kind](password);
-    if (kind === "login") kept = password;
+    const login = work.kind === "login";
+    client = login ? clients.login(password, work.server) : clients.registration(password);
+    if (login) kept = password;
     post({ type: "request", request: client.request });
   };
 
@@ -88,7 +91,7 @@ export function serve(post: Post, clients: Clients = CLIENTS): Server {
     // `finish` releases the WebAssembly state; the password lives on only in this worker's heap,
     // which the page discards when it terminates the worker. A failed sign-in keeps nothing for a
     // rekey. The export key's buffer moves to the page.
-    let result: ReturnType<OpaqueClient["finish"]>;
+    let result: OpaqueFinished | OpaqueSignedIn;
     try {
       result = current.finish(response);
     } catch (caught) {
@@ -96,14 +99,13 @@ export function serve(post: Post, clients: Clients = CLIENTS): Server {
       throw caught;
     }
     finished = true;
-    const { message, exportKey } = result;
-    post({ type: "message", message, exportKey }, [exportKey.buffer as ArrayBuffer]);
+    post({ type: "message", ...result }, [result.exportKey.buffer as ArrayBuffer]);
   };
 
   return {
     async handle(command) {
       try {
-        if (command.type === "start") await start(command.kind, command.password);
+        if (command.type === "start") await start(command.work, command.password);
         else if (command.type === "rekey") rekey();
         else finish(command.response);
       } catch (caught) {

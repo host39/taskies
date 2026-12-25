@@ -242,7 +242,7 @@ async fn invitations(
         (status = NO_CONTENT, description = "Joined"),
         (status = UNAUTHORIZED, description = "Sign in required", body = ErrorResponse),
         (status = NOT_FOUND, description = "No such open invitation", body = ErrorResponse),
-        (status = UNPROCESSABLE_ENTITY, description = "`ENCRYPTION_ON` or `LIST_EXISTS`", body = ErrorResponse),
+        (status = UNPROCESSABLE_ENTITY, description = "`ENCRYPTION_ON`, `KEY_NOT_ACCEPTED` or `LIST_EXISTS`", body = ErrorResponse),
     )
 )]
 async fn accept(

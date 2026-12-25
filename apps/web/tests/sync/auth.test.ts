@@ -1,8 +1,8 @@
 // Password sign-in over OPAQUE: the API calls, and that the password never leaves the device.
 // Then the second step of an account with two-factor authentication.
 
-import { afterEach, beforeAll, describe, expect, test } from "@rstest/core";
-import { type FakeBrowser, FakeKey, fakeBrowser } from "@test/authenticator";
+import { afterEach, beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
+import { type FakeBrowser, FakeKey, fakeBrowser, signedChallenge } from "@test/authenticator";
 import { loadTestCrypto } from "@test/domain";
 import { FakeWorker, standIns } from "@test/opaque";
 import {
@@ -11,7 +11,10 @@ import {
   beginTotp,
   changePassword,
   confirmCode,
+  confirmed,
+  confirmPassword,
   emailVerify,
+  endedNote,
   expired,
   finishTotp,
   isStep,
@@ -34,6 +37,7 @@ import {
   verifyCode,
   verifyKey,
 } from "@web/sync/auth";
+import { bindToServer } from "@web/sync/bind";
 import { registerKey, signInKey } from "@web/sync/webauthn";
 
 const SERVER = "https://tasks.example.com";
@@ -218,6 +222,92 @@ describe("password sign-in", () => {
   });
 });
 
+// The stand-in sign-in always proves the password.
+describe("a sign-in made for one server", () => {
+  const started = (finish: Record<string, unknown> = {}) =>
+    json({ data: { login: "login-1", credentialResponse: "response", expiresAt: "x", ...finish } });
+  const known = (device: string) => json({ data: { ...SESSION.data, device } });
+  const items = new Map<string, string>();
+  const global = globalThis as { localStorage?: unknown };
+
+  beforeEach(() => {
+    items.clear();
+    FakeWorker.install(standIns().clients);
+    global.localStorage = {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+    };
+  });
+  afterEach(() => {
+    delete global.localStorage;
+    FakeWorker.reset();
+  });
+
+  test("proves the password for the address it goes to", async () => {
+    const { calls, fetcher } = server(started(), json(SESSION));
+    await signIn(`${SERVER}/tasks/`, { username: "jane", password: PASSWORD }, fetcher);
+    expect(calls[1]?.body.serverProof).toBe(`proof for ${SERVER}`);
+    expect(calls[1]?.url).toBe(`${SERVER}/tasks/api/auth/opaque/login/finish`);
+  });
+
+  test("a refusal after the proof names the address", async () => {
+    const wrong = json({ error: "Wrong.", code: "INVALID_CREDENTIALS" }, 401);
+    const { fetcher } = server(started(), wrong);
+    const failed = signIn(SERVER, { username: "jane", password: PASSWORD }, fetcher);
+    await expect(failed).rejects.toThrow(`a sign-in made for ${SERVER}`);
+  });
+
+  test("the device token goes along for the same person and server only", async () => {
+    const at = async (url: string, username: string) => {
+      const { calls, fetcher } = server(started(), known(`${username} at ${url}`));
+      await signIn(url, { username, password: PASSWORD }, fetcher);
+      return calls[0]?.body.device;
+    };
+    const other = "https://other.example.com";
+    expect(await at(SERVER, "jane")).toBeUndefined();
+    expect(await at(`${SERVER}/`, " Jane ")).toBe(`jane at ${SERVER}`);
+    expect(await at(SERVER, "sam")).toBeUndefined();
+    expect(await at(other, "jane")).toBeUndefined();
+    // Signing out keeps it, and it never holds a password.
+    await signOut(SERVER, "session-token", server(json({ data: {} })).fetcher);
+    expect(await at(SERVER, "sam")).toBe(`sam at ${SERVER}`);
+    expect(JSON.stringify([...items])).not.toContain(PASSWORD);
+  });
+
+  test("a new password says what it ended", async () => {
+    const answer = Buffer.concat([POINT, POINT]).toString("base64url");
+    const ended = { passkeysEnded: 2, signInEmail: "jane@example.com" };
+    const start = started({ change: "change-1", registrationResponse: answer });
+    const { calls, fetcher } = server(start, json({ data: ended }));
+    const passwords = { current: PASSWORD, next: "a new and longer password" };
+    const result = await changePassword(SERVER, "session-token", passwords, fetcher);
+    expect(calls[1]?.body.serverProof).toBe(`proof for ${SERVER}`);
+    expect(endedNote(result)).toContain("Passkeys no longer sign in");
+    expect(endedNote(result)).toContain("jane@example.com can still sign in");
+    expect(endedNote({ passkeysEnded: 0 })).toBe("");
+  });
+
+  test("a first factor asks the person to confirm it is them, once", async () => {
+    const me = { id: "u1", username: "jane", displayName: "Jane", pending: false };
+    const { calls, fetcher } = server(
+      json({ error: "Sign in again.", code: "REAUTH_REQUIRED" }, 401),
+      json({ data: me }),
+      started(),
+      new Response(null, { status: 204 }),
+      json({ data: { secret: "JBSWY3DPEHPK3PXP", uri: "otpauth://totp/x" } })
+    );
+    const setup = await confirmed(
+      () => confirmPassword(SERVER, "session-token", PASSWORD, fetcher),
+      () => beginTotp(SERVER, "session-token", fetcher)
+    );
+    expect(setup.secret).toBe("JBSWY3DPEHPK3PXP");
+    expect(calls[3]?.url).toBe(`${SERVER}/api/auth/opaque/confirm`);
+    expect(calls[3]?.body.serverProof).toBe(`proof for ${SERVER}`);
+    expect(calls[3]?.authorization).toBe("Bearer session-token");
+    expect(sent(calls)).not.toContain(PASSWORD);
+  });
+});
+
 const STEP = {
   data: {
     status: "mfa_required",
@@ -300,6 +390,7 @@ describe("second sign-in step", () => {
       `${SERVER}/api/auth/mfa/webauthn/finish`,
     ]);
     expect(calls[0]?.body).toEqual({ challenge: "challenge-1" });
+    expect(signedChallenge(browser)).toBe(await bindToServer(SERVER, "Y2hhbGxlbmdl"));
     expect(calls[1]?.body).toMatchObject({
       challenge: "challenge-1",
       credential: { id: key.id, rawId: key.id, type: "public-key", clientExtensionResults: {} },

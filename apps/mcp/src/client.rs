@@ -39,6 +39,8 @@ const PROVIDER_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct Server {
     base: Url,
+    /// The origin people open Taskies at, which a sign-in is made for.
+    app: String,
     client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
 }
 
@@ -68,9 +70,17 @@ impl Server {
             .enable_http1()
             .wrap_connector(http);
         Self {
+            app: base.origin().ascii_serialization(),
             base,
             client: Client::builder(TokioExecutor::new()).build(https),
         }
+    }
+
+    /// For an API reached at another address than the one people open Taskies at (`url`, the
+    /// server's `AUTH_PUBLIC_URL`).
+    pub fn opened_at(mut self, url: &str) -> BridgeResult<Self> {
+        self.app = parse(url)?.origin().ascii_serialization();
+        Ok(self)
     }
 
     pub fn base(&self) -> &str {
@@ -167,6 +177,10 @@ impl Api for Server {
 
     fn agent(&self) -> &str {
         AGENT
+    }
+
+    fn origin(&self) -> &str {
+        &self.app
     }
 
     fn now(&self) -> i64 {

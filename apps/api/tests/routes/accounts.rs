@@ -8,10 +8,10 @@ use axum::Router;
 use axum::http::StatusCode;
 use rsauth::base64url::encode;
 use rsauth::testing::{FakeMailer, FakeOpaque, FakeVerifier, Fakes};
-use rsauth::{Mail, Purpose};
+use rsauth::{Mail, Purpose, bind_to_server};
 use serde_json::{Value, json};
 
-use crate::helpers::testing::{ADMIN_MAIL, PASSWORD, call, get, sign_up, signin_app};
+use crate::helpers::testing::{ADMIN_MAIL, PASSWORD, PUBLIC_URL, call, get, sign_up, signin_app};
 
 const ADDRESS: &str = "jane@example.com";
 
@@ -94,7 +94,8 @@ async fn email_link_signs_in_once() {
 #[tokio::test]
 async fn oidc_exchange_needs_the_nonce() {
     let (app, fakes) = signin_app().await;
-    let identity = FakeVerifier::openid("sub-jane", Some("jane"), Some("Jane"), "nonce-1");
+    let bound = bind_to_server(PUBLIC_URL, "nonce-1");
+    let identity = FakeVerifier::openid("sub-jane", Some("jane"), Some("Jane"), &bound);
     fakes.oidc.accept("id.jane", identity);
     let wrong = json!({ "idToken": "id.jane", "nonce": "nonce-2" });
     let response = call(&app, "POST", "/api/auth/oidc/session", None, Some(wrong)).await;

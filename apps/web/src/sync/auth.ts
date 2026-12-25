@@ -10,13 +10,16 @@
 // server's previous OPAQUE setup moves the record to the current one right away (the rekey of
 // rsauth ADR-017), in the same worker, which still holds the password. The schemas mirror the parts of
 // `@rsauth/contracts` (rsauth `docs/integration.md`, section 10) the app reads; the package
-// itself is not a dependency yet, so these are kept to what is used.
+// itself is not a dependency yet, so these are kept to what is used. Every sign-in is made for the
+// server it goes to (`@web/sync/bind`).
 
 import { apiRoutes, errorResponseSchema } from "@taskies/contracts";
-import { isOpaqueError, type OpaqueFinished } from "@taskies/wasm/crypto";
+import { isOpaqueError } from "@taskies/wasm/crypto";
 import { log } from "@web/logging";
-import { type OpaqueFlow, opaqueFlow } from "@web/sync/opaque/flow";
-import type { OpaqueKind } from "@web/sync/opaque/protocol";
+import { bindToServer } from "@web/sync/bind";
+import { deviceToken, keepDevice } from "@web/sync/devices";
+import { type OpaqueFlow, type OpaqueResult, opaqueFlow } from "@web/sync/opaque/flow";
+import type { OpaqueWork } from "@web/sync/opaque/protocol";
 import type { Fetch } from "@web/sync/types";
 import { z } from "zod";
 
@@ -46,6 +49,8 @@ const signInSchema = z.object({
     expiresAt: z.string(),
     user: userSchema,
     rekey: z.string().min(1).optional(),
+    /** This device's token (`@web/sync/devices`), after a password sign-in. */
+    device: z.string().min(1).optional(),
   }),
 });
 
@@ -135,8 +140,21 @@ const changeStartSchema = z.object({
   }),
 });
 
+/** What a new password ended, and the address that can still sign in with a mailed code. */
+const passwordSetSchema = z.object({
+  data: z.object({
+    passkeysEnded: z.number().int().nonnegative(),
+    signInEmail: z.string().optional(),
+  }),
+});
+
 /** The signed-in account (`GET /auth/me`). */
-const meSchema = z.object({ data: userSchema });
+const meSchema = z.object({
+  data: userSchema.extend({
+    /** The confirmed address, which mailed codes sign in with. */
+    email: z.string().optional(),
+  }),
+});
 
 /** The answer to the OPAQUE enrollment start. */
 const enrollStartSchema = z.object({
@@ -166,6 +184,7 @@ const reviewSchema = z.object({
 const decisionSchema = z.object({ data: z.object({ user: userSchema, verdict: verdictSchema }) });
 
 export type Setup = z.output<typeof setupSchema>["data"];
+export type PasswordSet = z.output<typeof passwordSetSchema>["data"];
 export type SignIn = z.output<typeof signInSchema>["data"];
 export type MfaStep = z.output<typeof stepSchema>["data"];
 export type TotpSetup = z.output<typeof totpSchema>["data"];
@@ -301,6 +320,11 @@ export async function setupStatus(url: string, fetcher?: Fetch): Promise<Setup> 
 
 const WRONG = "Wrong username or password.";
 
+/** A server that does not take a sign-in made for its address. */
+function refusedAddress(url: string): string {
+  return `The server refused a sign-in made for ${new URL(url).origin}. Check the address. The administrator sets it as AUTH_PUBLIC_URL.`;
+}
+
 /** An OPAQUE client failure as what the form shows. */
 function opaqueFailure(error: unknown): AuthError {
   if (isOpaqueError(error, "WrongPassword")) {
@@ -324,12 +348,17 @@ function opaqueFailure(error: unknown): AuthError {
  * Starts an OPAQUE client in its own worker (the key stretching would freeze the page); its
  * failures (a short new password) become form errors.
  */
-async function opaque(kind: OpaqueKind, password: string): Promise<OpaqueFlow> {
+async function opaque(work: OpaqueWork, password: string): Promise<OpaqueFlow> {
   try {
-    return await opaqueFlow(kind, password);
+    return await opaqueFlow(work, password);
   } catch (caught) {
     throw opaqueFailure(caught);
   }
+}
+
+/** The password sign-in work for the server at `url`. */
+function loginTo(url: string): OpaqueWork {
+  return { kind: "login", server: new URL(url).origin };
 }
 
 /** Sends the client's first message; ends the flow when the start fails. */
@@ -343,7 +372,7 @@ async function first<T>(flow: OpaqueFlow, send: () => Promise<T>): Promise<T> {
 }
 
 /** The client's second message for the server's answer, and the operation's export key. */
-async function second(flow: OpaqueFlow, response: string): Promise<OpaqueFinished> {
+async function second(flow: OpaqueFlow, response: string): Promise<OpaqueResult> {
   try {
     return await flow.finish(response);
   } catch (caught) {
@@ -463,27 +492,34 @@ export async function signIn(
   credentials: { username: string; password: string },
   fetcher?: Fetch
 ): Promise<Signed<SignIn | MfaStep>> {
-  const flow = await opaque("login", credentials.password);
-  const body = { username: credentials.username, credentialRequest: flow.request };
+  const { username, password } = credentials;
+  const flow = await opaque(loginTo(url), password);
+  const body = {
+    username,
+    credentialRequest: flow.request,
+    device: deviceToken(url, username),
+  };
   const started = await first(flow, async () => {
     const options = { method: "POST", body, fetcher };
     return (await call(loginStartSchema, url, apiRoutes.opaqueLoginStart, options)).data;
   });
-  const { message, exportKey } = await second(flow, started.credentialResponse);
-  const finish = { login: started.login, credentialFinalization: message };
+  const { message, exportKey, serverProof } = await second(flow, started.credentialResponse);
+  const finish = { login: started.login, credentialFinalization: message, serverProof };
   const outcome = await first(flow, () =>
     finished(exportKey, async () => {
       try {
         const options = { method: "POST", body: finish, fetcher };
         return (await call(outcomeSchema, url, apiRoutes.opaqueLoginFinish, options)).data;
       } catch (caught) {
+        // The device already proved the password, so it is the address.
         if (caught instanceof AuthError && caught.status === 401) {
-          throw new AuthError(WRONG, 401, caught.code);
+          throw new AuthError(refusedAddress(url), 401, caught.code);
         }
         throw caught;
       }
     })
   );
+  if (!isStep(outcome) && outcome.device) keepDevice(url, username, outcome.device);
   if (!outcome.rekey) {
     flow.close();
     return { outcome, exportKey };
@@ -502,7 +538,7 @@ export async function register(
   input: { username: string; password: string; displayName: string; setupToken?: string },
   fetcher?: Fetch
 ): Promise<Signed<SignIn>> {
-  const flow = await opaque("registration", input.password);
+  const flow = await opaque({ kind: "registration" }, input.password);
   const body = { username: input.username, registrationRequest: flow.request };
   const started = await first(flow, async () => {
     const options = { method: "POST", body, fetcher };
@@ -525,8 +561,8 @@ export async function register(
 /**
  * Changes the signed-in account's password over OPAQUE (`POST /auth/opaque/password/start` and
  * `/finish`): a sign-in with the current password and a registration of the new one, in one round
- * trip, so neither leaves the device. Signs out the account's other sessions. Returns the new
- * password's export key, to wrap the vault's password slot again right away (rsauth ADR-016);
+ * trip, so neither leaves the device. Signs out the account's other sessions. Returns what it ended
+ * and the new password's export key, to wrap the vault's password slot again right away (rsauth ADR-016);
  * the current password's is zeroed. A wrong current password fails on the device.
  */
 export async function changePassword(
@@ -534,11 +570,11 @@ export async function changePassword(
   token: string,
   passwords: { current: string; next: string },
   fetcher?: Fetch
-): Promise<Uint8Array> {
-  const login = await opaque("login", passwords.current);
+): Promise<PasswordSet & { exportKey: Uint8Array }> {
+  const login = await opaque(loginTo(url), passwords.current);
   let registration: OpaqueFlow;
   try {
-    registration = await opaque("registration", passwords.next);
+    registration = await opaque({ kind: "registration" }, passwords.next);
   } catch (caught) {
     login.close();
     throw caught;
@@ -550,7 +586,7 @@ export async function changePassword(
       return (await call(changeStartSchema, url, apiRoutes.opaquePasswordStart, options)).data;
     })
   );
-  let proof: OpaqueFinished;
+  let proof: OpaqueResult;
   try {
     proof = await login.finish(started.credentialResponse);
   } catch (caught) {
@@ -568,13 +604,77 @@ export async function changePassword(
   const finish = {
     change: started.change,
     credentialFinalization: proof.message,
+    serverProof: proof.serverProof,
     registrationRecord: record.message,
   };
-  await finished(record.exportKey, async () => {
+  const ended = await finished(record.exportKey, async () => {
     const options = { method: "POST", body: finish, token, fetcher };
-    await call(z.unknown(), url, apiRoutes.opaquePasswordFinish, options);
+    return (await call(passwordSetSchema, url, apiRoutes.opaquePasswordFinish, options)).data;
   });
-  return record.exportKey;
+  return { ...ended, exportKey: record.exportKey };
+}
+
+/** What a new password ended, and who can still sign in, for the person to check. */
+export function endedNote(ended: PasswordSet): string {
+  const notes: string[] = [];
+  if (ended.passkeysEnded > 0) {
+    notes.push("Passkeys no longer sign in: add them again under Two-step sign-in.");
+  }
+  if (ended.signInEmail) {
+    notes.push(`Codes mailed to ${ended.signInEmail} can still sign in.`);
+  }
+  return notes.join(" ");
+}
+
+/** The address whose mailed codes sign in to the account. */
+export async function emailAddress(
+  url: string,
+  token: string,
+  fetcher?: Fetch
+): Promise<string | undefined> {
+  return (await call(meSchema, url, apiRoutes.me, { token, fetcher })).data.email;
+}
+
+/**
+ * Removes the account's email address, so mailed codes no longer sign in or recover the password;
+ * the account's other sessions end. Needs a recent sign-in (`REAUTH_REQUIRED`).
+ */
+export async function removeEmail(url: string, token: string, fetcher?: Fetch): Promise<void> {
+  await call(z.unknown(), url, apiRoutes.email, { method: "DELETE", token, fetcher });
+}
+
+/**
+ * Confirms the signed-in account's password (`POST /auth/opaque/confirm`), which the server wants
+ * before the first second factor and every sign-in passkey (`REAUTH_REQUIRED`).
+ */
+export async function confirmPassword(
+  url: string,
+  token: string,
+  password: string,
+  fetcher?: Fetch
+): Promise<void> {
+  const { username } = (await call(meSchema, url, apiRoutes.me, { token, fetcher })).data;
+  const flow = await opaque(loginTo(url), password);
+  try {
+    const body = {
+      username,
+      credentialRequest: flow.request,
+      device: deviceToken(url, username),
+    };
+    const start = { method: "POST", body, fetcher };
+    const started = (await call(loginStartSchema, url, apiRoutes.opaqueLoginStart, start)).data;
+    const proof = await second(flow, started.credentialResponse);
+    proof.exportKey.fill(0);
+    const finish = {
+      login: started.login,
+      credentialFinalization: proof.message,
+      serverProof: proof.serverProof,
+    };
+    const options = { method: "POST", body: finish, token, fetcher };
+    await call(z.unknown(), url, apiRoutes.opaqueConfirm, options);
+  } finally {
+    flow.close();
+  }
 }
 
 /**
@@ -680,6 +780,11 @@ export async function verifyCode(
   return finishStep(url, apiRoutes.mfaVerify, { challenge, code: code.trim() }, fetcher);
 }
 
+/** The server's options with the challenge bound to the server, as every ceremony needs them. */
+async function bound<T extends { challenge: string }>(url: string, options: T): Promise<T> {
+  return { ...options, challenge: await bindToServer(url, options.challenge) };
+}
+
 /** Starts the security key factor of the second step: the options for the browser. */
 export async function keyOptions(
   url: string,
@@ -687,7 +792,7 @@ export async function keyOptions(
   fetcher?: Fetch
 ): Promise<KeyOptions> {
   const options = { method: "POST", body: { challenge }, fetcher };
-  return (await call(keyOptionsSchema, url, apiRoutes.webauthnBegin, options)).data;
+  return bound(url, (await call(keyOptionsSchema, url, apiRoutes.webauthnBegin, options)).data);
 }
 
 /** Finishes the second step with the security key's assertion. */
@@ -809,7 +914,7 @@ export async function resetPassword(
 /**
  * Sets the password of an enrollment (a recovery, or an administrator's invitation) over OPAQUE:
  * the password stays on the device, which checks its length. Returns the account's username to
- * sign in with. The export key is zeroed at once: this device may not hold the vault's key, and
+ * sign in with and what the new password ended. The export key is zeroed at once: this device may not hold the vault's key, and
  * the next sign-in gives the same one (a vault's password slot from before is stale now).
  */
 export async function enroll(
@@ -817,8 +922,8 @@ export async function enroll(
   enrollment: string,
   password: string,
   fetcher?: Fetch
-): Promise<string> {
-  const flow = await opaque("registration", password);
+): Promise<PasswordSet & { username: string }> {
+  const flow = await opaque({ kind: "registration" }, password);
   const body = { enrollment, registrationRequest: flow.request };
   const started = await first(flow, async () => {
     const options = { method: "POST", body, fetcher };
@@ -827,12 +932,9 @@ export async function enroll(
   const { message, exportKey } = await second(flow, started.registrationResponse);
   exportKey.fill(0);
   const finish = { registration: started.registration, registrationRecord: message };
-  await call(z.unknown(), url, apiRoutes.opaqueEnrollFinish, {
-    method: "POST",
-    body: finish,
-    fetcher,
-  });
-  return started.username;
+  const options = { method: "POST", body: finish, fetcher };
+  const ended = (await call(passwordSetSchema, url, apiRoutes.opaqueEnrollFinish, options)).data;
+  return { ...ended, username: started.username };
 }
 
 /**
@@ -929,9 +1031,31 @@ export type Registration = {
 /** A fresh second factor: a code (authenticator or recovery) or a security key's assertion. */
 export type Proof = { code: string } | { credential: Assertion };
 
+/** Mails a code to the account's own `email`, which confirms the person like the password does. */
+export async function mailConfirmation(
+  url: string,
+  token: string,
+  email: string,
+  fetcher?: Fetch
+): Promise<void> {
+  const options = { method: "POST", body: { email }, token, fetcher };
+  await call(z.unknown(), url, apiRoutes.emailChange, options);
+}
+
+/** Confirms the person with the code of {@link mailConfirmation}. */
+export async function confirmMailed(
+  url: string,
+  token: string,
+  code: string,
+  fetcher?: Fetch
+): Promise<void> {
+  const options = { method: "POST", body: { code: code.trim() }, token, fetcher };
+  await call(z.unknown(), url, apiRoutes.emailConfirm, options);
+}
+
 /** Whether a call failed with that error code. */
 export function failed(error: unknown, code: string): boolean {
-  return error instanceof AuthError && error.code === code;
+  return error instanceof Error && (error as { code?: unknown }).code === code;
 }
 
 /** The body of a fresh factor, with a typed code trimmed. */
@@ -982,7 +1106,8 @@ export async function stepUpOptions(
   fetcher?: Fetch
 ): Promise<KeyOptions> {
   const options = { method: "POST", body: {}, token, fetcher };
-  return (await call(keyOptionsSchema, url, apiRoutes.webauthnStepUpBegin, options)).data;
+  const path = apiRoutes.webauthnStepUpBegin;
+  return bound(url, (await call(keyOptionsSchema, url, path, options)).data);
 }
 
 /**
@@ -1035,7 +1160,8 @@ export async function keyCreation(
   fetcher?: Fetch
 ): Promise<CreationOptions> {
   const options = { method: "POST", body: {}, token, fetcher };
-  return (await call(creationSchema, url, apiRoutes.webauthnRegisterBegin, options)).data;
+  const path = apiRoutes.webauthnRegisterBegin;
+  return bound(url, (await call(creationSchema, url, path, options)).data);
 }
 
 /** Finishes registering a security key with the browser's credential; other sessions end. */
@@ -1095,6 +1221,23 @@ export async function proven<T>(
   }
 }
 
+/**
+ * Runs a call that adds the first factor or a sign-in passkey: on `REAUTH_REQUIRED`, `confirm` has
+ * the person confirm it is them ({@link confirmPassword}, {@link confirmMailed}), then it retries.
+ */
+export async function confirmed<T>(
+  confirm: () => Promise<void>,
+  action: () => Promise<T>
+): Promise<T> {
+  try {
+    return await action();
+  } catch (caught) {
+    if (!failed(caught, "REAUTH_REQUIRED")) throw caught;
+    await confirm();
+    return action();
+  }
+}
+
 /** Runs a call that needs a recent step-up; on `STEP_UP_REQUIRED` asks for a factor, then retries. */
 export async function stepped<T>(
   url: string,
@@ -1141,7 +1284,8 @@ export function offersPasskeys(setup: Setup | null): boolean {
  */
 export async function passkeyBegin(url: string, fetcher?: Fetch): Promise<PasskeyStart> {
   const options = { method: "POST", body: {}, fetcher };
-  return (await call(passkeyBeginSchema, url, apiRoutes.passkeyBegin, options)).data;
+  const { data } = await call(passkeyBeginSchema, url, apiRoutes.passkeyBegin, options);
+  return { ...data, options: await bound(url, data.options) };
 }
 
 /**
@@ -1165,7 +1309,8 @@ export async function passkeyCreation(
   fetcher?: Fetch
 ): Promise<CreationOptions> {
   const options = { method: "POST", body: { passkey: true }, token, fetcher };
-  return (await call(creationSchema, url, apiRoutes.webauthnRegisterBegin, options)).data;
+  const path = apiRoutes.webauthnRegisterBegin;
+  return bound(url, (await call(creationSchema, url, path, options)).data);
 }
 
 /** Finishes registering a sign-in passkey, as {@link passkeyCreation} asked; other sessions end. */

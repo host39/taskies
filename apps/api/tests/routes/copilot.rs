@@ -9,11 +9,11 @@ use axum::Router;
 use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
 use serde_json::{Value, json};
 use taskies_client::{Api, BridgeError, BridgeResult, signin};
-use taskies_copilot::{Device, Session};
+use taskies_copilot::{Device, Session, session::origin};
 use taskies_mcp::client::Server;
 use taskies_tools::rpc::{Call, Outcome};
 
-use crate::helpers::testing::{PASSWORD, call, opaque_app, opaque_sign_up};
+use crate::helpers::testing::{PASSWORD, call, lock_out, opaque_app, opaque_sign_up, reach};
 
 type Entries = Mutex<HashMap<String, String>>;
 
@@ -72,15 +72,15 @@ impl Plugin {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("listener");
-        let address = format!("http://{}", listener.local_addr().expect("address"));
+        let address = listener.local_addr().expect("address");
         let served = app
             .clone()
             .into_make_service_with_connect_info::<SocketAddr>();
         tokio::spawn(async move { axum::serve(listener, served).await });
         Self {
             app,
-            server: Server::new(&address).expect("server"),
-            address,
+            server: reach(address),
+            address: format!("http://{address}"),
             device: Memory::default(),
             session: Session::default(),
         }
@@ -117,7 +117,7 @@ impl Plugin {
 
     /// A session of the web app.
     async fn web(&self) -> String {
-        signin::password(&self.server, "alice", PASSWORD, "Browser")
+        signin::password(&self.server, "alice", PASSWORD, None, "Browser")
             .await
             .expect("signed in")
             .session
@@ -257,10 +257,10 @@ async fn hiding_the_vault(app: &Router) -> Server {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("listener");
-    let address = format!("http://{}", listener.local_addr().expect("address"));
+    let address = listener.local_addr().expect("address");
     let served = app.into_make_service_with_connect_info::<SocketAddr>();
     tokio::spawn(async move { axum::serve(listener, served).await });
-    Server::new(&address).expect("server")
+    reach(address)
 }
 
 /// A browser forgets the secrets when it closes, but not that the account was encrypted.
@@ -293,6 +293,22 @@ async fn never_takes_an_encrypted_account_for_a_plain_one() {
     }
 }
 
+#[tokio::test]
+async fn a_known_browser_stays_in_while_strangers_guess() {
+    let mut plugin = Plugin::new().await;
+    for guessed in [false, true] {
+        if guessed {
+            lock_out(&plugin.app, "alice").await;
+            // The browser closed, and the user writes the name in another way.
+            plugin.device.secrets.lock().expect("entries").clear();
+            plugin.session = Session::default();
+        }
+        plugin.enter("username", if guessed { "Alice" } else { "alice" });
+        plugin.enter("password", PASSWORD);
+        plugin.today().await.expect("signed in");
+    }
+}
+
 /// The first sign-in on a device knows only from the user that the account is encrypted.
 #[tokio::test]
 async fn believes_the_user_who_enters_a_passphrase() {
@@ -306,4 +322,20 @@ async fn believes_the_user_who_enters_a_passphrase() {
     assert!(matches!(refused, Err(BridgeError::Usage(_))), "{refused:?}");
     let again = plugin.tool("add_task", write).await;
     assert!(matches!(again, Err(BridgeError::SignedOut)), "{again:?}");
+}
+
+/// The sign-in is made for the origin of the address the user typed, written as the server has it.
+#[test]
+fn an_address_has_one_origin() {
+    for (address, expected) in [
+        ("https://Tasks.Example.com", "https://tasks.example.com"),
+        (
+            "https://tasks.example.com:443/taskies",
+            "https://tasks.example.com",
+        ),
+        ("http://localhost:3000", "http://localhost:3000"),
+        ("http://[::1]:80", "http://[::1]"),
+    ] {
+        assert_eq!(origin(address), expected);
+    }
 }

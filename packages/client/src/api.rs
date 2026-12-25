@@ -23,6 +23,10 @@ pub trait Api: Sync {
     /// The agent of every request but a sign-in.
     fn agent(&self) -> &str;
 
+    /// The origin the person opens the server at (`https://tasks.example.com`), from this client's
+    /// own configuration: a sign-in is made for it.
+    fn origin(&self) -> &str;
+
     /// Milliseconds since 1970.
     fn now(&self) -> i64;
 

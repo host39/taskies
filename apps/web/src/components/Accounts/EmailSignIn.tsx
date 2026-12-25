@@ -1,4 +1,4 @@
-import { describe, Failure, Field } from "@web/components/Accounts/Field";
+import { CodeServer, describe, Failure, Field } from "@web/components/Accounts/Field";
 import {
   AuthError,
   claimSetup,
@@ -151,6 +151,7 @@ export function EmailSignIn({
           onChange={(event) => setCode(event.target.value)}
         />
       </Field>
+      <CodeServer url={url} />
       <Failure error={error} />
       <div className="pref-actions">
         <button
