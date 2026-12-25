@@ -71,6 +71,8 @@ export type RunOutput = {
   meta: SyncMeta[];
   /** Outbox entry ids the backend confirmed (or that need no upload). */
   done: string[];
+  /** Acknowledged writes, distinct from refused changes that also leave the queue. */
+  accepted?: ReadonlySet<string>;
   /** Tasks whose edit won over a deletion this device had not seen (Taskies only). */
   revived?: string[];
   /** Changes the backend refused, shown with the account. */

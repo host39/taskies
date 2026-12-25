@@ -212,6 +212,7 @@ export const MAX_PUSH = 500;
 const seqSchema = z.number().int().nonnegative();
 
 export const pushChangeSchema = z.object({
+  sourceList: z.string().min(1).max(200).optional(),
   kind: z.string(),
   id: z.string().min(1).max(200),
   data: z.json().nullable(),

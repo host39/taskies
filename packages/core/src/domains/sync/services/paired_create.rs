@@ -100,6 +100,7 @@ impl SyncService {
             task.links.push(link);
             let data: Value = json!(task);
             let change = Change {
+                source_list: None,
                 kind: "tasks".to_owned(),
                 id: id.clone(),
                 base: None,

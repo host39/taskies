@@ -75,6 +75,7 @@ impl SyncService {
             data.insert("links".to_owned(), json!(task.links));
             data.insert("updatedAt".to_owned(), json!(now));
             let change = Change {
+                source_list: None,
                 kind: "tasks".to_owned(),
                 id: edit.id.clone(),
                 data: Some(Value::Object(data)),

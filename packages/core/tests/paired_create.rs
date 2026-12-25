@@ -29,6 +29,7 @@ async fn replays_only_the_selected_task_and_preserves_a_replaced_or_deleted_row(
             [("health", "Health"), ("travel", "Travel")]
                 .into_iter()
                 .map(|(id, name)| Change {
+                    source_list: None,
                     kind: "projects".to_owned(),
                     id: id.to_owned(),
                     updated_at: 10,
@@ -81,6 +82,7 @@ async fn replays_only_the_selected_task_and_preserves_a_replaced_or_deleted_row(
     data["title"] = json!("Edited in Taskies");
     data["notes"] = json!("Keep these");
     let push = |data, seq| Change {
+        source_list: None,
         kind: "tasks".to_owned(),
         id: ID.to_owned(),
         updated_at: record.updated_at + 1,

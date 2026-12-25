@@ -183,6 +183,8 @@ pub struct Cache {
     /// The highest `seq` seen.
     pub cursor: i64,
     records: BTreeMap<(String, String), Entry>,
+    /// Lists of other owners. Encrypted accounts use the pinned groups in the sealer instead.
+    joined: BTreeSet<String>,
     /// Records left out because they did not open, since the last [`Cache::take_skipped`].
     skipped: usize,
     /// Pulled records of shared lists whose group is not open, and that group.
@@ -221,6 +223,7 @@ impl Cache {
             sealer,
             cursor: 0,
             records: BTreeMap::new(),
+            joined: BTreeSet::new(),
             skipped: 0,
             waiting: BTreeMap::new(),
             sharing: None,
@@ -285,12 +288,20 @@ impl Cache {
     /// Stores one page of a pull (`pull` of `POST /api/v1/sync`) and the response's cursor.
     /// Returns `more`.
     pub fn pull(&mut self, response: &Value) -> BridgeResult<bool> {
-        if let (Some(sealer), Some(shares)) = (&mut self.sealer, response["shares"].as_array()) {
-            let records = &self.records;
-            let project = |list: &str| (Kind::Projects.as_str().to_owned(), list.to_owned());
-            sealer
-                .lists
-                .set_joined(shares, |list| records.contains_key(&project(list)));
+        if let Some(shares) = response["shares"].as_array() {
+            if let Some(sealer) = &mut self.sealer {
+                let records = &self.records;
+                let project = |list: &str| (Kind::Projects.as_str().to_owned(), list.to_owned());
+                sealer
+                    .lists
+                    .set_joined(shares, |list| records.contains_key(&project(list)));
+            } else {
+                self.joined = shares
+                    .iter()
+                    .filter(|share| share["role"] != "owner")
+                    .filter_map(|share| share["id"].as_str().map(str::to_owned))
+                    .collect();
+            }
         }
         for item in response["pull"]
             .as_array()
@@ -335,17 +346,26 @@ impl Cache {
                         Some(sealer) => sealer.seal(random, &put.kind, &put.id, data)?,
                     },
                 };
-                let base = self
-                    .records
-                    .get(&(put.kind.clone(), put.id.clone()))
-                    .map(|entry| entry.seq);
-                Ok(json!({
+                let previous = self.records.get(&(put.kind.clone(), put.id.clone()));
+                let base = previous.map(|entry| entry.seq);
+                let mut change = json!({
                     "kind": put.kind,
                     "id": put.id,
                     "data": data,
                     "updatedAt": put.updated_at,
                     "base": base,
-                }))
+                });
+                if let Some(entry) = previous
+                    && let Some(kind) = Kind::parse(&put.kind)
+                    && let Some(list) = list_of(kind, &entry.data)
+                    && self.sealer.as_ref().map_or_else(
+                        || self.joined.contains(list),
+                        |sealer| sealer.lists.joined(list),
+                    )
+                {
+                    change["sourceList"] = json!(list);
+                }
+                Ok(change)
             })
             .collect()
     }

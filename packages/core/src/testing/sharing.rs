@@ -17,6 +17,9 @@ use crate::domains::sync::{
 use crate::shared::errors::{DomainError, DomainResult};
 use crate::testing::e2ee;
 
+#[path = "../../tests/support/shared_origins.rs"]
+mod shared_origins;
+
 /// Accounts with encryption on, and the groups they are in.
 #[derive(Default)]
 struct SomeVaults(Mutex<HashSet<Uuid>>, Mutex<HashSet<(Uuid, String)>>);
@@ -53,6 +56,7 @@ struct Device {
     user: Uuid,
     cursor: i64,
     records: BTreeMap<(Kind, String), (Value, i64)>,
+    joined: HashSet<String>,
 }
 
 impl Device {
@@ -61,6 +65,7 @@ impl Device {
             user,
             cursor: 0,
             records: BTreeMap::new(),
+            joined: HashSet::new(),
         }
     }
 
@@ -101,6 +106,13 @@ impl Device {
             .sync(self.user, self.cursor, push.clone())
             .await
             .expect("synced");
+        if let Some(shares) = &synced.shares {
+            self.joined = shares
+                .iter()
+                .filter(|share| share.role != Role::Owner)
+                .map(|share| share.list.clone())
+                .collect();
+        }
         for accepted in &synced.accepted {
             let change = push
                 .iter()
@@ -131,12 +143,16 @@ impl Device {
             .records
             .get(&(kind, id.to_owned()))
             .expect("the device holds it");
+        let source_list = crate::domains::sharing::list_of(kind, data)
+            .filter(|list| self.joined.contains(*list))
+            .map(str::to_owned);
         let mut data = data.clone();
         for (field, value) in fields.as_object().expect("fields") {
             data[field] = value.clone();
         }
         data["updatedAt"] = json!(at);
         Change {
+            source_list,
             kind: kind.as_str().to_owned(),
             id: id.to_owned(),
             data: Some(data),
@@ -154,6 +170,7 @@ impl Device {
 
 fn change(kind: Kind, data: Value) -> Change {
     Change {
+        source_list: None,
         kind: kind.as_str().to_owned(),
         id: data["id"].as_str().expect("id").to_owned(),
         updated_at: data["updatedAt"].as_i64().unwrap_or_default(),
@@ -900,7 +917,8 @@ impl World {
         assert!(!editor.has("gift"));
 
         // What a member sends for the owner alone is dropped.
-        let edit = sealed(Kind::Tasks, "milk", "home", "Oat milk", Some("forged"));
+        let mut edit = sealed(Kind::Tasks, "milk", "home", "Oat milk", Some("forged"));
+        edit.source_list = Some("home".to_owned());
         let sent = edit.data.clone().expect("data");
         let synced = editor.sync(self, vec![at(edit, 20)]).await;
         assert_eq!(synced.accepted.len(), 1, "{:?}", synced.rejected);
@@ -968,6 +986,7 @@ fn sealed(kind: Kind, id: &str, list: &str, text: &str, own: Option<&str>) -> Ch
     let names = [kind.as_str(), id];
     let data = e2ee::shared(names, [list, "g"], &json!({ "text": text }), own.as_ref());
     Change {
+        source_list: None,
         kind: kind.as_str().to_owned(),
         id: id.to_owned(),
         data: Some(data),

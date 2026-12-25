@@ -26,6 +26,7 @@ async fn paired_reference_only_changes_the_selected_live_task_and_replays() {
             owner,
             0,
             vec![Change {
+                source_list: None,
                 kind: "tasks".to_owned(),
                 id: "exercise".to_owned(),
                 data: Some(data.clone()),

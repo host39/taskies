@@ -65,6 +65,7 @@ async fn share(pool: &PgPool, owner: Uuid, list: &str, member: Uuid) {
 
 fn task(id: &str, list: &str) -> Change {
     Change {
+        source_list: None,
         kind: "tasks".to_owned(),
         id: id.to_owned(),
         data: Some(json!({
@@ -205,4 +206,16 @@ async fn concurrent_pushes_into_each_others_lists_all_arrive(pool: PgPool) {
         .expect("everything arrived")
         .expect("joined");
     assert_eq!(seen.len(), 82);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn shared_writes_require_the_original_list(pool: PgPool) {
+    world(pool).await.checks_origins(false).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn encrypted_shared_writes_require_the_original_list(pool: PgPool) {
+    world(pool).await.checks_origins(true).await;
 }

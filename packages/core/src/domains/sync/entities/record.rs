@@ -78,6 +78,8 @@ fn has_nul(value: &Value) -> bool {
 /// saw (`None` for a record it never got from the server).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
+    /// The joined list the device read this record from, before any move or deletion.
+    pub source_list: Option<String>,
     pub kind: String,
     pub id: String,
     pub data: Option<Value>,
@@ -98,6 +100,14 @@ impl Change {
         }
         if self.id.chars().any(char::is_control) {
             return Err("The id cannot contain control characters.".to_owned());
+        }
+        if let Some(list) = &self.source_list
+            && (!shareable(kind)
+                || list.is_empty()
+                || list.chars().count() > MAX_ID
+                || list.chars().any(char::is_control))
+        {
+            return Err("The shared source list is invalid.".to_owned());
         }
         if !(0..=MAX_TIME).contains(&self.updated_at) {
             return Err("The updatedAt time must be a Unix time in milliseconds.".to_owned());
@@ -175,6 +185,7 @@ mod tests {
 
     fn change(kind: &str, id: &str, data: Option<Value>) -> Change {
         Change {
+            source_list: None,
             kind: kind.to_owned(),
             id: id.to_owned(),
             data,

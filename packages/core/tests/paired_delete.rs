@@ -12,6 +12,7 @@ async fn paired_delete_requires_the_current_link_and_exact_live_leaf_revision() 
     let remote_id = "01934567-89ab-7cde-8fab-123456789abc";
     let server = "https://plan.example.org";
     let task = |id: &str, parent| Change {
+        source_list: None,
         kind: "tasks".into(),
         id: id.into(),
         base: None,

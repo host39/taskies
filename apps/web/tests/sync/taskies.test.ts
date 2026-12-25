@@ -119,6 +119,17 @@ function input(changes: Outgoing[], meta: [string, number][] = []): RunInput {
 }
 
 describe("Taskies adapter", () => {
+  test("sends a shared move and deletion with their original list", async () => {
+    const { calls, adapter } = server(sync());
+    const changes = [change("tasks", "t1", { projectId: "other" }), change("tasks", "t2", null)];
+    for (const { entry } of changes) entry.sourceList = "team";
+    await adapter.run(input(changes));
+    expect(calls[0]?.body.push).toMatchObject([
+      { id: "t1", sourceList: "team", data: { projectId: "other" } },
+      { id: "t2", sourceList: "team", data: null },
+    ]);
+  });
+
   test("pushes with base seqs and stores accepted seqs", async () => {
     const { calls, adapter } = server(
       sync({ cursor: 41, accepted: [{ kind: "tasks", id: "t1", seq: 41 }] })

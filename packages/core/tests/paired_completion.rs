@@ -32,6 +32,7 @@ async fn paired_completion_preserves_fields_and_rejects_stale_and_non_leaf_write
         "links": [{ "app": "milestones", "server": SERVER, "id": REMOTE }],
     });
     let put = |id: &str, data, base| Change {
+        source_list: None,
         kind: "tasks".into(),
         id: id.into(),
         data: Some(data),
