@@ -104,7 +104,7 @@ jobs:
     # An Etebase server in debug mode (throwaway SQLite, open signup) for the live EteSync tests.
     services:
       etesync:
-        image: etesync/test-server:0.15.0
+        image: etesync/test-server:0.15.0@sha256:e241ea683ea77e3867a38a8f5f169aa844ed48c7ff2b81354393e53c761fe9ef
         ports:
           - 3735:3735
     steps:
@@ -156,13 +156,17 @@ jobs:
       - name: Run TypeScript tests
         run: pnpm test
 
+      - name: Install DAV test server dependencies
+        run: |
+          python3.12 -m venv /tmp/taskies-dav
+          /tmp/taskies-dav/bin/pip install --require-hashes --only-binary=:all: \
+            -r apps/web/tests/support/requirements-dav.txt
+
       # The CalDAV adapter against real servers (Radicale and Xandikos on localhost, throwaway
       # storage); every test makes and removes its own calendar.
       - name: Run live CalDAV tests
         run: |
-          python3 -m venv /tmp/rad
-          /tmp/rad/bin/pip install --quiet radicale==3.9.3 xandikos==0.4.11
-          bash apps/web/tests/support/caldav-servers.sh --background
+          RAD_BIN=/tmp/taskies-dav/bin bash apps/web/tests/support/caldav-servers.sh --background
           for url in http://127.0.0.1:5232/tester/ http://127.0.0.1:5233/; do
             CALDAV_TEST_URL="$url" CALDAV_TEST_USER=tester CALDAV_TEST_PASSWORD=tester-pass \
               pnpm --filter @taskies/web exec rstest run tests/sync/caldav.live.test.ts
@@ -170,9 +174,7 @@ jobs:
 
       - name: Run live WebDAV tests
         run: |
-          python3 -m venv /tmp/taskies-webdav
-          /tmp/taskies-webdav/bin/pip install --quiet WsgiDAV==4.3.3 cheroot==11.1.2
-          PATH="/tmp/taskies-webdav/bin:$PATH" bash apps/web/tests/support/webdav-server.sh
+          PATH="/tmp/taskies-dav/bin:$PATH" bash apps/web/tests/support/webdav-server.sh
 
       # The EteSync adapter against a real Etebase server (the service container above).
       - name: Run live EteSync tests
