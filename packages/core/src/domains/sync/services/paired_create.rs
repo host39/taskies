@@ -7,8 +7,9 @@ use taskies_domain::{
 };
 use uuid::{Uuid, Version};
 
+use crate::domains::sync::services::paired_task::{accepted, local_id, write_task};
 use crate::{
-    Accepted, Change, DomainError, DomainResult, Kind, MAX_ID, SyncService, Synced, Write,
+    Change, DomainError, DomainResult, Kind, SyncService, Synced,
     domains::{attachments::hex, sync::encrypted},
 };
 
@@ -38,9 +39,7 @@ impl SyncService {
                 id.get_version() == Some(Version::SortRand) && id.to_string() == edit.remote_id
             })
             .ok_or_else(|| DomainError::validation("Choose one Milestones task."))?;
-        if edit.project_id.is_empty()
-            || edit.project_id.chars().count() > MAX_ID
-            || edit.project_id.chars().any(char::is_control)
+        if !local_id(&edit.project_id)
             || !(1..=160).contains(&edit.title.chars().count())
             || edit.title.contains('\0')
             || edit.title.trim() != edit.title
@@ -108,33 +107,16 @@ impl SyncService {
                 updated_at: now,
             };
             change.check().map_err(DomainError::validation)?;
-            transaction
-                .write(&[Write {
-                    kind: Kind::Tasks,
-                    id: id.clone(),
-                    data: change.data,
-                    updated_at: now,
-                }])
-                .await?
-                .into_iter()
-                .next()
-                .ok_or_else(|| {
-                    DomainError::internal("task.create.paired.failed", "Missing task sequence")
-                })?
+            write_task(
+                transaction.as_mut(),
+                &id,
+                change.data,
+                now,
+                "task.create.paired.failed",
+            )
+            .await?
         };
         transaction.commit().await?;
-        Ok(Synced {
-            cursor: seq,
-            accepted: vec![Accepted {
-                kind: Kind::Tasks,
-                id,
-                seq,
-                revived: false,
-            }],
-            rejected: vec![],
-            pull: vec![],
-            more: false,
-            shares: None,
-        })
+        Ok(accepted(Kind::Tasks, id, seq))
     }
 }

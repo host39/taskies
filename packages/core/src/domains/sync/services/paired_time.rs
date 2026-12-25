@@ -1,7 +1,8 @@
 use taskies_domain::model::{Link, LinkApp, Task, TimeEntry};
-use uuid::{Uuid, Variant, Version};
+use uuid::Uuid;
 
-use crate::{DomainError, DomainResult, Kind, MAX_ID, SyncService};
+use crate::domains::sync::services::paired_task::{linked, local_id, milestones_id};
+use crate::{DomainError, DomainResult, Kind, SyncService};
 
 const MAX_ENTRIES: usize = 250;
 
@@ -24,15 +25,7 @@ impl SyncService {
         user: Uuid,
         target: PairedTimeTarget,
     ) -> DomainResult<PairedTimeSnapshot> {
-        if target.id.is_empty()
-            || target.id.chars().count() > MAX_ID
-            || target.id.chars().any(char::is_control)
-            || !Uuid::parse_str(&target.remote_id).is_ok_and(|id| {
-                id.get_variant() == Variant::RFC4122
-                    && id.get_version() == Some(Version::SortRand)
-                    && id.to_string() == target.remote_id
-            })
-        {
+        if !local_id(&target.id) || !milestones_id(&target.remote_id) {
             return Err(DomainError::validation(
                 "Use the selected task and its reciprocal link.",
             ));
@@ -54,9 +47,7 @@ impl SyncService {
             server: target.server,
             id: target.remote_id,
         };
-        if !task.links.contains(&reference)
-            || task.links.iter().any(|link| link.app == LinkApp::Habits)
-        {
+        if !linked(&task, &reference) {
             return Err(DomainError::business_rule(
                 "Time sync needs both task links and a task without a Habits link.",
                 "PAIRED_TIME_UNAVAILABLE",
