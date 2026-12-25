@@ -93,13 +93,10 @@ async fn a_task_added_by_mcp_can_be_completed_by_the_app() {
     let address = listen(&app).await;
     let folder = folder("synced-project");
     let store = Store::File(folder.join("default.json"));
-    store
-        .save(&Profile {
-            server: format!("http://{address}/"),
-            token: token.clone(),
-            ..Profile::default()
-        })
-        .expect("profile");
+    let mut profile = Profile::default();
+    profile.server = format!("http://{address}/");
+    profile.token = token.clone();
+    store.save(&profile).expect("profile");
     let mut bridge = Bridge::new(store);
 
     let no_list = tool(1, "add_task", json!({ "text": "Buy oats @groceries" }));
