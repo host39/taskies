@@ -7,6 +7,7 @@ import {
   type NewVault,
   openRecord,
   type RetiredKey,
+  sealPart,
   sealRecord,
   type VaultHeader,
   type VaultKeys,
@@ -161,7 +162,7 @@ describe("Taskies adapter", () => {
   });
 
   test("a conflict stores the server's copy; an invalid change is dropped with a warning", async () => {
-    const current = { id: "t1", title: "Theirs", updatedAt: 20 };
+    const current = { id: "t1", projectId: "p1", title: "Theirs", createdAt: 1, updatedAt: 20 };
     const { adapter } = server(
       sync({
         rejected: [
@@ -186,14 +187,146 @@ describe("Taskies adapter", () => {
     expect(output.warnings[0]).toContain("name: must not be empty");
   });
 
+  test("invalid records are skipped while other records on the page are stored", async () => {
+    const good = { id: "l1", name: "Home", createdAt: 1, updatedAt: 1 };
+    const { adapter } = server(
+      sync({
+        cursor: 43,
+        pull: [
+          { kind: "labels", id: "l2", data: { id: "l2", name: "" }, seq: 42, updatedAt: 1 },
+          { kind: "labels", id: good.id, data: good, seq: 43, updatedAt: 1 },
+        ],
+      })
+    );
+    const output = await adapter.run(input([]));
+    expect(output.remote.labels?.put).toEqual([good]);
+    expect(output.state).toMatchObject({ cursor: 43 });
+    expect(output.warnings.join(" ")).toContain("data is invalid");
+  });
+
+  test("a rejected edit stays pending when the replacement fails validation", async () => {
+    const { adapter } = server(
+      sync({
+        cursor: 42,
+        rejected: [
+          {
+            kind: "tasks",
+            id: "t1",
+            reason: "conflict",
+            current: {
+              kind: "tasks",
+              id: "t1",
+              seq: 41,
+              updatedAt: 2,
+              data: { id: "t1", projectId: "home", title: "", createdAt: 1, updatedAt: 2 },
+            },
+          },
+        ],
+      })
+    );
+    const run = input([change("tasks", "t1", { title: "Pending" })]);
+    run.snapshot.projects.push({
+      id: "home",
+      account: ACCOUNT.id,
+      name: "Home",
+      color: "",
+      order: 0,
+      parentId: null,
+      inbox: false,
+      createdAt: 1,
+      updatedAt: 2,
+    });
+    const output = await adapter.run(run);
+    expect(output.done).toEqual([]);
+    expect(output.remote.tasks).toBeUndefined();
+    expect(output.warnings.join(" ")).toContain("Home");
+  });
+
+  for (const encrypted of [false, true]) {
+    test(`${encrypted ? "encrypted" : "plain"} list members see valid shared rows and a named warning`, async () => {
+      const project = { id: "home", name: "Groceries", createdAt: 1, updatedAt: 1 };
+      const task = {
+        id: "milk",
+        projectId: "home",
+        title: "Milk",
+        labels: ["own"],
+        reminders: [{ kind: "beforeDue", minutes: 5 }],
+        links: [{ app: "habits", server: "https://habits.example", id: "one" }],
+        createdAt: 1,
+        updatedAt: 2,
+      };
+      const { title: _, ...incomplete } = task;
+      const rows = [
+        task,
+        incomplete,
+        { ...task, labels: false },
+        { ...task, links: [{ ...task.links[0], app: "unknown" }] },
+        {
+          ...task,
+          due: { date: "2026-10-01", time: null },
+          recurrence: { rule: "FREQ=NOT_A_FREQUENCY", fromCompletion: false },
+        },
+        { ...task, id: "other" },
+        { ...task, id: "last", title: "Bread" },
+      ];
+      const group = encrypted ? "groceries-group" : undefined;
+      const record = (kind: string, id: string, body: object, seq: number) => ({
+        kind,
+        id,
+        seq,
+        updatedAt: seq,
+        data: group
+          ? { list: project.id, group, shared: sealPart(old.keys, "shared", kind, id, body) }
+          : body,
+      });
+      const { adapter } = withVault(
+        encrypted ? { header: vault.header } : {},
+        sync({
+          cursor: 48,
+          shares: [{ id: project.id, role: "editor", owner: "other", group }],
+          pull: [
+            record("projects", project.id, project, 41),
+            ...rows.map((body, index) =>
+              record("tasks", body.id === "last" ? "last" : "milk", body, 42 + index)
+            ),
+          ],
+        })
+      );
+      const run = input([]);
+      if (encrypted) {
+        run.account = {
+          ...ACCOUNT,
+          state: { cursor: 40, vault: vault.keys.kid, vaultEpoch: 1, form: vault.keys.kid },
+        };
+        run.key = vault.keys;
+        // Only key lookup is stubbed. The adapter opens real shared envelopes.
+        adapter.groups = async () =>
+          ({ keys: async () => old.keys }) as unknown as Awaited<ReturnType<typeof adapter.groups>>;
+      }
+      const output = await adapter.run(run);
+      const tasks = output.remote.tasks?.put ?? [];
+      expect(tasks.map(({ title }) => title)).toEqual(["Milk", "Bread"]);
+      expect(tasks[0].labels).toEqual([]);
+      expect(tasks[0].reminders).toBeUndefined();
+      expect(tasks[0].links).toBeUndefined();
+      expect(output.warnings.join(" ")).toContain("Groceries");
+    });
+  }
+
   test("pages while more is true; its own accepted records come back as no-ops", async () => {
-    const mine = { id: "t1", title: "Mine", updatedAt: 9 };
+    const mine = { id: "t1", projectId: "p1", title: "Mine", createdAt: 1, updatedAt: 9 };
     const { calls, adapter } = server(
       sync({
         cursor: 45,
         accepted: [{ kind: "tasks", id: "t1", seq: 50 }],
         pull: [
-          { kind: "projects", id: "p1", data: { id: "p1", name: "P" }, seq: 45, updatedAt: 1 },
+          {
+            kind: "projects",
+            id: "p1",
+            data: { id: "p1", name: "P", createdAt: 1, updatedAt: 1 },
+            seq: 45,
+            updatedAt: 1,
+          },
         ],
         more: true,
       }),
@@ -204,7 +337,7 @@ describe("Taskies adapter", () => {
           {
             kind: "tasks",
             id: "t1",
-            data: { updatedAt: 9, title: "Mine", id: "t1" },
+            data: { updatedAt: 9, title: "Mine", id: "t1", projectId: "p1", createdAt: 1 },
             seq: 50,
             updatedAt: 9,
           },
@@ -301,6 +434,7 @@ describe("Taskies adapter with a key vault", () => {
   });
 
   test("decrypts pulled records and encrypts plaintext until everything is encrypted", async () => {
+    const fields = { projectId: "p1", createdAt: 1, updatedAt: 1 };
     const { calls, adapter } = withVault(
       { header: vault.header },
       sync({
@@ -309,14 +443,14 @@ describe("Taskies adapter with a key vault", () => {
           {
             kind: "tasks",
             id: "t1",
-            data: sealed("tasks", "t1", { title: "Mine" }),
+            data: sealed("tasks", "t1", { title: "Mine", ...fields }),
             seq: 43,
             updatedAt: 1,
           },
           {
             kind: "tasks",
             id: "t2",
-            data: { id: "t2", title: "Straggler" },
+            data: { id: "t2", title: "Straggler", ...fields },
             seq: 44,
             updatedAt: 1,
           },
@@ -335,8 +469,8 @@ describe("Taskies adapter with a key vault", () => {
     const account = on({ form: undefined });
     const output = await adapter.run({ ...input([]), account, key: vault.keys });
     expect(output.remote.tasks?.put).toEqual([
-      { id: "t1", title: "Mine" },
-      { id: "t2", title: "Straggler" },
+      { id: "t1", title: "Mine", ...fields },
+      { id: "t2", title: "Straggler", ...fields },
     ]);
     expect(calls[1]?.body.push).toMatchObject([
       { id: "t2", data: { kid: vault.keys.kid }, updatedAt: 1, base: 44 },
@@ -397,7 +531,13 @@ describe("Taskies adapter with a key vault", () => {
       sync({
         cursor: 42,
         pull: [
-          { kind: "labels", id: "l1", data: { id: "l1", name: "Old" }, seq: 41, updatedAt: 1 },
+          {
+            kind: "labels",
+            id: "l1",
+            data: { id: "l1", name: "Old", createdAt: 1, updatedAt: 1 },
+            seq: 41,
+            updatedAt: 1,
+          },
           {
             kind: "tasks",
             id: "t1",
@@ -411,7 +551,9 @@ describe("Taskies adapter with a key vault", () => {
     const output = await adapter.run({ ...input([]), account: plain() });
     expect(calls).toHaveLength(1);
     expect(output.locked).toBe(true);
-    expect(output.remote.labels?.put).toEqual([{ id: "l1", name: "Old" }]);
+    expect(output.remote.labels?.put).toEqual([
+      { id: "l1", name: "Old", createdAt: 1, updatedAt: 1 },
+    ]);
     expect(output.remote.tasks).toBeUndefined();
     // Stopped right before the record it cannot read.
     expect(output.state).toMatchObject({ cursor: 41, vault: vault.keys.kid });
@@ -429,14 +571,22 @@ describe("Taskies adapter with a key vault", () => {
             seq: 41,
             updatedAt: 1,
           },
-          { kind: "labels", id: "l1", data: { id: "l1", name: "New" }, seq: 42, updatedAt: 1 },
+          {
+            kind: "labels",
+            id: "l1",
+            data: { id: "l1", name: "New", createdAt: 1, updatedAt: 1 },
+            seq: 42,
+            updatedAt: 1,
+          },
         ],
       });
     const { calls, adapter } = server(page(), page());
     const output = await adapter.run({ ...input([]), account: plain() });
     expect(calls.map((call) => call.body.cursor)).toEqual([40, 40]);
     expect(output.locked).toBeUndefined();
-    expect(output.remote.labels?.put).toEqual([{ id: "l1", name: "New" }]);
+    expect(output.remote.labels?.put).toEqual([
+      { id: "l1", name: "New", createdAt: 1, updatedAt: 1 },
+    ]);
     expect(output.warnings.join(" ")).toContain("no key for it");
     expect(output.state).toMatchObject({ cursor: 42 });
   });

@@ -9,9 +9,9 @@ fn moves_and_deletes_keep_the_joined_list_the_tool_read() {
         .pull(&json!({
             "shares": [{"id":"home","role":"editor"}, {"id":"work","role":"owner"}],
             "pull":[
-                {"kind":"tasks","id":"a","seq":1,"data":{"id":"a","projectId":"home"}},
-                {"kind":"tasks","id":"b","seq":2,"data":{"id":"b","projectId":"work"}},
-                {"kind":"sections","id":"c","seq":3,"data":{"id":"c","projectId":"home"}}
+                {"kind":"tasks","id":"a","seq":1,"data":{"id":"a","projectId":"home","title":"First","createdAt":1,"updatedAt":1}},
+                {"kind":"tasks","id":"b","seq":2,"data":{"id":"b","projectId":"work","title":"Second","createdAt":1,"updatedAt":2}},
+                {"kind":"sections","id":"c","seq":3,"data":{"id":"c","projectId":"home","name":"Today","createdAt":1,"updatedAt":3}}
             ]
         }))
         .expect("loaded shared rows");

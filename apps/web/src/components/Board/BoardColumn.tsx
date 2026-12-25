@@ -3,6 +3,7 @@ import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import type { Column, Section, Task } from "@taskies/wasm";
 import { BoardCard } from "@web/components/Board/BoardCard";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
+import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { AddTask } from "@web/components/QuickAdd/AddTask";
 import { type Defaults, useUi } from "@web/components/Shell/ui";
@@ -126,16 +127,17 @@ export function BoardColumn({
           {column.ids.map((id) => {
             const task = tasks.get(id);
             return task ? (
-              <BoardCard
-                key={id}
-                task={task}
-                column={column.key}
-                mixed={mixed}
-                sortable={sortable}
-                first={first}
-                last={last}
-                onShift={onShift}
-              />
+              <ErrorBoundary part="task" key={id}>
+                <BoardCard
+                  task={task}
+                  column={column.key}
+                  mixed={mixed}
+                  sortable={sortable}
+                  first={first}
+                  last={last}
+                  onShift={onShift}
+                />
+              </ErrorBoundary>
             ) : null;
           })}
         </ul>

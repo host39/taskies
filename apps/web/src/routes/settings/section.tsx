@@ -1,4 +1,5 @@
 import { useHelperLoading, useHelperReady } from "@web/assistant/hooks";
+import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { SettingsNav } from "@web/components/Settings/SettingsNav";
 import { isSection, SECTIONS, type SectionId } from "@web/components/Settings/sections";
@@ -30,7 +31,9 @@ export function SettingsSection({ id }: { id: SectionId }) {
     id === "assistant" && loading ? (
       <StatusNotice tone="loading" title="Checking for the AI Helper…" />
     ) : (
-      <Content />
+      <ErrorBoundary part="settings" key={id + search}>
+        <Content />
+      </ErrorBoundary>
     );
   // A page inside the section (an account, adding one) has its own way back.
   const back = search ? settingsPath(id) : path.settings;

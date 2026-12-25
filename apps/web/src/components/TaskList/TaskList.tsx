@@ -5,6 +5,7 @@ import {
 } from "@dnd-kit/sortable";
 import type { Task } from "@taskies/wasm";
 import { useDragging } from "@web/components/Drag/useDragging";
+import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import { AddTask } from "@web/components/QuickAdd/AddTask";
 import { collapsedIds, useCollapsed } from "@web/components/Shell/collapsed";
 import type { Defaults } from "@web/components/Shell/ui";
@@ -88,16 +89,17 @@ export function TaskRows({
   return (
     <ul aria-label={label}>
       {rows.map((row) => (
-        <TaskRow
-          key={row.task.id}
-          task={row.task}
-          depth={row.depth}
-          subtasks={row.children}
-          collapsed={keys.has(`task:${row.task.id}`)}
-          project={mixed ? projectsById.get(row.task.projectId) : undefined}
-          parent={row.task.parentId ? titles?.get(row.task.parentId) : undefined}
-          sortable={sortable}
-        />
+        <ErrorBoundary part="task" key={row.task.id}>
+          <TaskRow
+            task={row.task}
+            depth={row.depth}
+            subtasks={row.children}
+            collapsed={keys.has(`task:${row.task.id}`)}
+            project={mixed ? projectsById.get(row.task.projectId) : undefined}
+            parent={row.task.parentId ? titles?.get(row.task.parentId) : undefined}
+            sortable={sortable}
+          />
+        </ErrorBoundary>
       ))}
     </ul>
   );

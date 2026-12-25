@@ -491,7 +491,10 @@ export class Sync {
   }
 
   private async once(account: Account, adapter: Adapter): Promise<void> {
-    const entries = [...this.outbox.values()].filter((entry) => entry.account === account.id);
+    const held = this.workspace.pendingGuard();
+    const entries = [...this.outbox.values()].filter(
+      (entry) => entry.account === account.id && !held(entry.kind, entry.record)
+    );
     const versions = new Map(entries.map((entry) => [entry.id, entry.version]));
     try {
       const secret = this.secrets.get(account.id);
@@ -775,7 +778,10 @@ export class Sync {
         (snapshot[kind] as Row[]).filter((row) => belongsToInbox(kind, row)).map(({ id }) => id)
       );
       const keep = (id: string) =>
-        !localInbox.has(id) && !other.has(id) && !changed(syncKey(account, kind, id));
+        !this.workspace.quarantined(kind, id) &&
+        !localInbox.has(id) &&
+        !other.has(id) &&
+        !changed(syncKey(account, kind, id));
       const put = (rows.put ?? [])
         .filter((row) => keep(row.id) && !belongsToInbox(kind, row))
         .map((row) => adopt(kind, row, account, local));

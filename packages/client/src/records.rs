@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rsauth::vault::{Envelope, Group, Keys, Random, VaultError};
 use serde_json::{Value, json};
 use taskies_crypto::{Part, Shared};
-use taskies_domain::sync::{INBOX_ID, Kind, Parts, join, list_of, member_view, split};
+use taskies_domain::sync::{INBOX_ID, Kind, Parts, join_incoming, list_of, member_view, split};
 use taskies_tools::{Put, Record};
 
 use crate::error::{BridgeError, BridgeResult};
@@ -39,6 +39,7 @@ enum Closed {
     /// Its group is not open yet, or not known to be its list's.
     Waits(String),
     Refused(&'static str),
+    Invalid,
 }
 
 impl From<VaultError> for Closed {
@@ -66,9 +67,13 @@ impl Sealer {
         }
         let envelope = taskies_crypto::parse(data)?;
         let opened = self.any(|keys| taskies_crypto::open(keys, kind, id, &envelope))?;
-        if kind == Kind::Projects.as_str() {
+        let parsed = Kind::parse(kind).ok_or(Closed::Refused("unknown kind"))?;
+        parsed
+            .check_incoming(id, &opened)
+            .map_err(|_| Closed::Invalid)?;
+        if parsed == Kind::Projects {
             self.lists.set_own(id, None);
-        } else if let Some(list) = Kind::parse(kind).and_then(|kind| list_of(kind, &opened)) {
+        } else if let Some(list) = list_of(parsed, &opened) {
             self.lists.claim(list);
         }
         Ok(opened)
@@ -83,49 +88,33 @@ impl Sealer {
         };
         let shared = taskies_crypto::open_part(&keys, Part::Shared, kind, id, &data.shared)?;
         let parsed = Kind::parse(kind).ok_or(Closed::Refused("unknown kind"))?;
-        // The server says which list a record is in; the record itself has to agree.
-        if list_of(parsed, &shared) != Some(data.list.as_str()) {
-            return Err(Closed::Refused("another list"));
-        }
         let mut own = match &data.own {
             None => Value::Null,
             Some(envelope) => {
                 self.any(|keys| taskies_crypto::open_part(keys, Part::Own, kind, id, envelope))?
             }
         };
-        let fields = own.as_object_mut().map(std::mem::take).unwrap_or_default();
-        let parts = self.owned(
-            parsed,
-            data,
-            Parts {
-                shared,
-                own: fields,
-            },
-        );
-        // Whoever has a group's key can write for any list.
+        let mut own = own.as_object_mut().map(std::mem::take).unwrap_or_default();
+        let group = own.remove("group");
+        let mut opened = join_incoming(parsed, id, &data.list, Parts { shared, own })
+            .map_err(|_| Closed::Invalid)?;
+        if parsed == Kind::Projects
+            && let Some(group) = group
+        {
+            let agreed = (group == data.group.as_str()).then_some(data.group.as_str());
+            self.lists.set_own(&data.list, agreed);
+        }
         match self.lists.group(&data.list) {
             Some(group) if group == data.group => {
-                let mut record = join(parts);
                 if parsed == Kind::Projects {
-                    record["inbox"] = Value::Bool(false);
+                    opened["inbox"] = Value::Bool(false);
                 }
-                Ok(record)
+                Ok(opened)
             }
             Some(_) => Err(Closed::Refused("another group")),
             // The list's project may still come.
             None => Err(Closed::Waits(data.group.clone())),
         }
-    }
-
-    /// Takes the group out of the owner's part of a project, where only the owner can put it.
-    fn owned(&mut self, kind: Kind, data: &Shared, mut parts: Parts) -> Parts {
-        if kind == Kind::Projects
-            && let Some(group) = parts.own.remove("group")
-        {
-            let agreed = (group == data.group.as_str()).then_some(data.group.as_str());
-            self.lists.set_own(&data.list, agreed);
-        }
-        parts
     }
 
     /// The data to push for a write: under the list's group key when it has one, else under the
@@ -443,9 +432,10 @@ impl Cache {
     fn kept(&self, kind: &str, data: Value) -> Value {
         let theirs = Kind::parse(kind).filter(|kind| {
             list_of(*kind, &data).is_some_and(|list| {
-                self.sealer
-                    .as_ref()
-                    .is_some_and(|sealer| sealer.lists.joined(list))
+                self.sealer.as_ref().map_or_else(
+                    || self.joined.contains(list),
+                    |sealer| sealer.lists.joined(list),
+                )
             })
         });
         theirs
@@ -459,6 +449,10 @@ impl Cache {
         };
         // The cursor moves with the response's `cursor` only: a refused write's copy can carry
         // a `seq` above records this device has not pulled yet.
+        let Some(parsed) = Kind::parse(kind) else {
+            self.skipped += 1;
+            return;
+        };
         let seq = item["seq"].as_i64().unwrap_or(0);
         let key = (kind.to_owned(), id.to_owned());
         let data = &item["data"];
@@ -472,15 +466,23 @@ impl Cache {
             None if taskies_crypto::claims(data) => {
                 Err(Closed::Refused("an envelope without a key"))
             }
-            None => Ok(data.clone()),
+            None => parsed
+                .check_incoming(id, data)
+                .map(|()| data.clone())
+                .map_err(|_| Closed::Invalid),
         };
         match opened {
             Ok(data) => {
+                let data = self.kept(kind, data);
                 self.records.insert(key, Entry { seq, data });
             }
             Err(Closed::Waits(group)) => {
                 self.records.remove(&key);
                 self.waiting.insert(key, (group, item.clone()));
+            }
+            Err(Closed::Invalid) => {
+                tracing::warn!(kind, list = data["list"].as_str(), "client.records.invalid");
+                self.skipped += 1;
             }
             Err(Closed::Refused(why)) => {
                 // A plaintext leftover, a record of an unknown key, a damaged record, or an
@@ -533,7 +535,8 @@ mod tests {
     #[test]
     fn pull_opens_envelopes_and_skips_the_rest() {
         let mut cache = cache();
-        let label = json!({ "id": "l1", "name": "Home" });
+        let label = json!({ "id": "l1", "name": "Home", "createdAt": 1, "updatedAt": 1 });
+        let old = json!({ "id": "l4", "name": "Home", "createdAt": 1, "updatedAt": 1 });
         let more = cache
             .pull(&json!({
                 "cursor": 9,
@@ -542,7 +545,7 @@ mod tests {
                     { "kind": "labels", "id": "l1", "data": sealed("labels", "l1", &label), "seq": 3 },
                     { "kind": "labels", "id": "l2", "data": { "id": "l2", "name": "Plain" }, "seq": 4 },
                     { "kind": "labels", "id": "l3", "data": sealed("labels", "l1", &label), "seq": 5 },
-                    { "kind": "labels", "id": "l4", "data": sealed_with(8, "labels", "l4", &label), "seq": 6 },
+                    { "kind": "labels", "id": "l4", "data": sealed_with(8, "labels", "l4", &old), "seq": 6 },
                     { "kind": "labels", "id": "l5", "data": sealed_with(7, "labels", "l5", &label), "seq": 7 },
                 ],
             }))
@@ -553,7 +556,7 @@ mod tests {
         // The current key's record, and one under the key it replaced.
         let ids: Vec<_> = records.iter().map(|record| record.id.as_str()).collect();
         assert_eq!(ids, vec!["l1", "l4"]);
-        assert_eq!(records[1].data, Some(label));
+        assert_eq!(records[1].data, Some(old));
         // The plaintext record, the one moved from another id, and the one of an unknown key.
         assert_eq!(cache.take_skipped(), 3);
     }
@@ -561,7 +564,7 @@ mod tests {
     #[test]
     fn writes_are_sealed_with_their_base() {
         let mut cache = cache();
-        let label = json!({ "id": "l1", "name": "Home" });
+        let label = json!({ "id": "l1", "name": "Home", "createdAt": 1, "updatedAt": 1 });
         cache
             .pull(&json!({ "cursor": 3, "pull": [
                 { "kind": "labels", "id": "l1", "data": sealed("labels", "l1", &label), "seq": 3 },
@@ -744,13 +747,13 @@ mod tests {
             };
             json!({ "kind": kind, "id": id, "seq": seq, "data": sealed })
         };
-        let task = |id: &str| json!({ "id": id, "projectId": "p1", "title": id });
+        let task = |id: &str| json!({ "id": id, "projectId": "p1", "title": id, "createdAt": 1, "updatedAt": 1 });
         let shares = |group: &Group| json!([{ "id": "p1", "role": "editor", "owner": "o", "group": group.header().group }]);
 
         let mut cache = cache();
         cache
             .pull(&json!({ "cursor": 2, "shares": shares(&right), "pull": [
-                row(&right, "projects", "p1", json!({ "id": "p1", "name": "Home" }), 1),
+                row(&right, "projects", "p1", json!({ "id": "p1", "name": "Home", "createdAt": 1, "updatedAt": 1 }), 1),
                 row(&right, "tasks", "t1", task("t1"), 2),
             ] }))
             .expect("pull");
@@ -780,7 +783,7 @@ mod tests {
     #[test]
     fn a_list_of_the_account_cannot_become_somebody_elses() {
         let mut cache = cache();
-        let task = json!({ "id": "t1", "projectId": "p1", "title": "Milk" });
+        let task = json!({ "id": "t1", "projectId": "p1", "title": "Milk", "createdAt": 1, "updatedAt": 1 });
         cache
             .pull(&json!({
                 "cursor": 1,
@@ -807,7 +810,7 @@ mod tests {
     #[test]
     fn a_conflict_keeps_the_servers_copy() {
         let mut cache = cache();
-        let theirs = json!({ "id": "l1", "name": "Theirs" });
+        let theirs = json!({ "id": "l1", "name": "Theirs", "createdAt": 1, "updatedAt": 2 });
         let puts = vec![Put {
             kind: "labels".into(),
             id: "l1".into(),
@@ -830,7 +833,7 @@ mod tests {
     #[test]
     fn a_plain_account_keeps_records_as_pulled_and_skips_envelopes() {
         let mut cache = Cache::plain();
-        let label = json!({ "id": "l1", "name": "Home" });
+        let label = json!({ "id": "l1", "name": "Home", "createdAt": 1, "updatedAt": 1 });
         cache
             .pull(&json!({ "cursor": 4, "pull": [
                 { "kind": "labels", "id": "l1", "data": label, "seq": 2 },

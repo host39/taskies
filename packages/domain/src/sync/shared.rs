@@ -83,6 +83,23 @@ pub fn join(parts: Parts) -> Value {
     shared
 }
 
+/// Opens the readable parts of a shared record. Only the authenticated owner's part may
+/// contribute private fields, and both forms must name the envelope's record and list.
+pub fn join_incoming(kind: Kind, id: &str, list: &str, mut parts: Parts) -> Result<Value, String> {
+    kind.check_incoming(id, &parts.shared)?;
+    if list_of(kind, &parts.shared) != Some(list) {
+        return Err("The record belongs to a different list.".to_owned());
+    }
+    parts.shared = member_view(kind, &parts.shared)
+        .ok_or_else(|| "The record is not supported in shared lists.".to_owned())?;
+    let record = join(parts);
+    kind.check_incoming(id, &record)?;
+    if list_of(kind, &record) != Some(list) {
+        return Err("The record belongs to a different list.".to_owned());
+    }
+    Ok(record)
+}
+
 fn parse<T: DeserializeOwned>(data: &Value) -> Option<T> {
     serde_json::from_value(data.clone()).ok()
 }

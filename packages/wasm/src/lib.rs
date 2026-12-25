@@ -1011,10 +1011,14 @@ pub fn create_account(input: JsValue, id: String, now: f64) -> Result<JsValue, J
 
 /// Rejects an invalid plaintext sync record before it reaches local storage.
 #[wasm_bindgen(js_name = checkSyncRecord)]
-pub fn check_sync_record(kind: JsValue, data: JsValue) -> Result<(), JsError> {
+pub fn check_sync_record(kind: JsValue, data: JsValue, id: Option<String>) -> Result<(), JsError> {
     let kind: sync::Kind = read(kind)?;
-    kind.check(&read(data)?)
-        .map_err(|error| JsError::new(&error))
+    let data = read(data)?;
+    match id {
+        Some(id) => kind.check_incoming(&id, &data),
+        None => kind.check(&data),
+    }
+    .map_err(|error| JsError::new(&error))
 }
 
 /// The account of each record (`null` for local), in order.
@@ -1057,10 +1061,17 @@ pub fn split_shared(kind: &str, data: JsValue) -> Result<JsValue, JsError> {
     write(&parts.ok_or_else(|| JsError::new("The record is not one of a list."))?)
 }
 
-/// The record `splitShared` took apart.
+/// Validates the parts of an incoming shared record and joins them.
 #[wasm_bindgen(js_name = joinShared)]
-pub fn join_shared(parts: JsValue) -> Result<JsValue, JsError> {
-    write(&sync::join(read(parts)?))
+pub fn join_shared(
+    kind: JsValue,
+    id: &str,
+    list: &str,
+    parts: JsValue,
+) -> Result<JsValue, JsError> {
+    let data = sync::join_incoming(read(kind)?, id, list, read(parts)?)
+        .map_err(|error| JsError::new(&error))?;
+    write(&data)
 }
 
 // Attachments (issue #5).
