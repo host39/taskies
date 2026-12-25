@@ -25,7 +25,9 @@ const session = (token: string, user: typeof alice) => ({
 });
 
 beforeAll(loadTestDomain);
-afterEach(() => rstest.unstubAllGlobals());
+afterEach(() => {
+  rstest.unstubAllGlobals();
+});
 
 function gate() {
   let open: () => void = () => undefined;
