@@ -82,11 +82,19 @@ pub fn test_key() -> String {
 
 /// rsauth on in-memory fakes, with open registration after the first (setup) account.
 pub async fn auth() -> RsAuth {
+    auth_with_registration(Signups::Open).await
+}
+
+pub async fn closed_registration_app() -> Router {
+    app_on(config(), auth_with_registration(Signups::Off).await)
+}
+
+async fn auth_with_registration(registration: Signups) -> RsAuth {
     let config = AuthConfig::builder()
         .public_url(PUBLIC_URL)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
-        .registration(Signups::Open)
+        .registration(registration)
         .vault(true)
         .build()
         .expect("valid auth config");

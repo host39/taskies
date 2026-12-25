@@ -213,3 +213,73 @@ async fn mails_a_recovery_link_to_the_web_page() {
     let me = call(&app, "GET", "/api/auth/me", Some(&session), None).await;
     assert_eq!(me.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn administrator_invites_and_disables_an_account_with_registration_off() {
+    use crate::helpers::testing::{closed_registration_app, sign_in};
+
+    let app = closed_registration_app().await;
+    assert_eq!(
+        get(app.clone(), "/api/auth/setup").await.body["data"]["registration"],
+        "off"
+    );
+    let administrator = sign_up(&app, "operator").await;
+    let invite = call(
+        &app,
+        "POST",
+        "/api/admin/users/invite",
+        Some(&administrator),
+        Some(json!({ "username": "colleague", "displayName": "Colleague", "role": "user" })),
+    )
+    .await;
+    assert_eq!(invite.status, StatusCode::CREATED);
+    let account = &invite.body["data"];
+    let id = account["user"]["id"].as_str().expect("user id");
+    let registered = call(
+        &app,
+        "POST",
+        "/api/auth/opaque/enroll/start",
+        None,
+        Some(json!({
+            "enrollment": account["enrollment"],
+            "registrationRequest": encode(&FakeOpaque::request()),
+        })),
+    )
+    .await;
+    assert_eq!(registered.status, StatusCode::OK);
+    let finish = call(
+        &app,
+        "POST",
+        "/api/auth/opaque/enroll/finish",
+        None,
+        Some(json!({
+            "registration": registered.body["data"]["registration"],
+            "registrationRecord": encode(&FakeOpaque::upload(PASSWORD)),
+        })),
+    )
+    .await;
+    assert_eq!(finish.status, StatusCode::OK);
+    let signed = sign_in(&app, "colleague", PASSWORD).await;
+    assert_eq!(signed.status, StatusCode::OK);
+    let token = signed.body["data"]["token"].as_str().expect("session");
+    let sync_path = "/api/v1/sync/status";
+    let before = call(&app, "GET", sync_path, Some(token), None).await;
+    assert_eq!(before.status, StatusCode::OK);
+    let member_view = call(&app, "GET", "/api/admin/users", Some(token), None).await;
+    assert_eq!(member_view.status, StatusCode::FORBIDDEN);
+    let listed = call(&app, "GET", "/api/admin/users", Some(&administrator), None).await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.body["total"], 2);
+    let disabled = call(
+        &app,
+        "PATCH",
+        &format!("/api/admin/users/{id}"),
+        Some(&administrator),
+        Some(json!({ "disabled": true })),
+    )
+    .await;
+    assert_eq!(disabled.status, StatusCode::OK);
+    assert_eq!(disabled.body["data"]["disabled"], true);
+    let after = call(&app, "GET", sync_path, Some(token), None).await;
+    assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+}

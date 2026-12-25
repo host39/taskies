@@ -98,3 +98,17 @@ PUBLIC_API_URL=https://api.example.com pnpm --filter @taskies/web build
 `PUBLIC_API_URL` is the API's `AUTH_PUBLIC_URL`.
 
 Serve `apps/web/dist` from a static host with a fallback to `index.html` for client-side routes. [pwa.md](pwa.md#serving-it) has the headers that the installed web app needs. Add the web origin (`https://app.example.com`) to the API's `CORS_ALLOWED_ORIGINS`.
+
+## Server Account Management
+
+Sign in as an administrator in the web app. Open **Settings → Accounts and Sync**, choose the account for the server, then open **Manage Server Accounts**. With `AUTH_REGISTRATION=off`, use **Invite Account** and share the single-use password setup link privately. The web host must serve `index.html` for `/auth/enroll`. With `AUTH_REGISTRATION=pending`, approve accounts from the same page. RSAuth checks the administrator role and can require a recent confirmation before changing an account.
+
+- **Lost device or departing user.** Disable the account to end its Taskies sessions and stop sign-in and sync. Device-local copies are unaffected. For continued access, help the account owner recover on a trusted device before enabling it again.
+- **Leaked password.** Disable the account first, then use **Reset Password** and send the new one-use link to the owner through a trusted channel. Review the other sign-in methods before enabling the account. To remove an obsolete email address, use **Remove Email Address**. If the person also lost their second factors, **Reset Two-Step Sign-In** is available when `AUTH_MFA_ADMIN_RESET` is enabled. Resetting the sign-in password does not recover an end-to-end encryption password or key.
+- **Locked administrator.** Use a known device or configured recovery by email first. Another administrator can use **Unlock Account**. If you have database operator access and the only administrator is locked out, run the following command using credentials with permission to execute RSAuth's account-unlock function on that database.
+
+  ```bash
+  docker run --rm --read-only --env-file /etc/taskies/operator.env taskies-api unlock <username>
+  ```
+
+  This invokes `/server unlock <username>` in the image. It clears the password lockout for that account and its known devices. The command keeps the password, active sessions, account state, and second factors intact.

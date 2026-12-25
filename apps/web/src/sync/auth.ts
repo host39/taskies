@@ -251,7 +251,8 @@ export function baseUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
 }
 
-async function call<T extends z.ZodType>(
+/** Validated transport for auth and administration requests. Redirects are refused. */
+export async function call<T extends z.ZodType>(
   schema: T,
   url: string,
   path: string,

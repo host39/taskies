@@ -36,7 +36,14 @@ export function SettingsSection({ id }: { id: SectionId }) {
       </ErrorBoundary>
     );
   // A page inside the section (an account, adding one) has its own way back.
-  const back = search ? settingsPath(id) : path.settings;
+  const params = new URLSearchParams(search);
+  const account = params.get("account");
+  const back =
+    id === "accounts" && account && params.get("manage") === "1"
+      ? `${settingsPath(id)}?${new URLSearchParams({ account })}`
+      : search
+        ? settingsPath(id)
+        : path.settings;
 
   if (phone) {
     return (

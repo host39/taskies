@@ -3,6 +3,7 @@ import { type Notices, Shell } from "@web/components/Shell/Shell";
 import AssistantPage from "@web/routes/assistant/page";
 import CallbackPage from "@web/routes/auth/callback";
 import EmailLinkPage from "@web/routes/auth/email";
+import EnrollPage from "@web/routes/auth/enroll";
 import RecoverPage from "@web/routes/auth/recover";
 import SignupPage from "@web/routes/auth/signup";
 import { AllTasksPage, CompletedPage, NoDatePage } from "@web/routes/builtin/page";
@@ -44,6 +45,7 @@ export function AppRouter({ notices }: { notices: Notices }) {
       </Route>
       <Route path={path.authCallback} element={<CallbackPage />} />
       <Route path={path.authEmail} element={<EmailLinkPage />} />
+      <Route path={path.authEnroll} element={<EnrollPage />} />
       <Route path={path.authRecover} element={<RecoverPage />} />
       <Route path={path.authSignup} element={<SignupPage />} />
       <Route path={path.notFound} element={<NotFoundPage />} />
