@@ -8,6 +8,7 @@ use tauri::ipc::Request;
 use tauri::{AppHandle, Manager, Runtime};
 use tempfile::TempDir;
 
+use crate::attachment_policy::{external_image, safe_name};
 use crate::commands::bytes;
 
 const FOLDER: &str = "opened-attachments";
@@ -29,14 +30,6 @@ impl Opened {
     }
 }
 
-fn safe_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 255
-        && !name.starts_with('.')
-        && !name.contains(['/', '\\', ':'])
-        && !name.chars().any(char::is_control)
-}
-
 fn stage_file(cache: &Path, name: &str, data: &[u8]) -> Result<Opened, String> {
     if data.len() > MAX_BYTES || !safe_name(name) {
         return Err("Invalid attachment name or size.".into());
@@ -44,9 +37,14 @@ fn stage_file(cache: &Path, name: &str, data: &[u8]) -> Result<Opened, String> {
     fs::create_dir_all(cache).map_err(|_| "Could not create the attachment cache.")?;
     let dir = tempfile::tempdir_in(cache).map_err(|_| "Could not prepare the attachment.")?;
     let path = dir.path().join(name);
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
         .open(&path)
         .and_then(|mut file| file.write_all(data))
         .map_err(|_| "Could not write the attachment.")?;
@@ -63,6 +61,16 @@ pub fn stage<R: Runtime>(app: &AppHandle<R>, request: Request<'_>) -> Result<Ope
     let name = percent_encoding::percent_decode_str(encoded)
         .decode_utf8()
         .map_err(|_| "Invalid attachment name.")?;
+    let mime = request
+        .headers()
+        .get("x-attachment-type")
+        .and_then(|value| value.to_str().ok())
+        .ok_or("Missing attachment type.")?;
+    if !external_image(&name, mime, &data) {
+        return Err(
+            "This attachment cannot be opened in another app. Save the file instead.".into(),
+        );
+    }
     let cache = app
         .path()
         .app_cache_dir()

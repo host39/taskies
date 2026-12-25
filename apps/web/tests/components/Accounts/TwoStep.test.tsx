@@ -158,6 +158,20 @@ describe("two-step sign-in", () => {
     expect(html).not.toContain("http");
   });
 
+  test("an HTTPS setup URI leaves only the manual authenticator key", () => {
+    const html = renderToString(
+      <AppDialog
+        open
+        setup={{ secret: "JBSWY3DPEHPK3PXP", uri: "https://example.invalid/setup" }}
+        onCode={async () => undefined}
+        onClose={() => undefined}
+      />
+    );
+    expect(html).toContain("JBSW Y3DP EHPK 3PXP");
+    expect(html).not.toContain("Open in Authenticator App");
+    expect(html).not.toContain("https://example.invalid/setup");
+  });
+
   test("recovery codes are shown once with copy, download and a warning", () => {
     const html = renderToString(
       <CodesDialog

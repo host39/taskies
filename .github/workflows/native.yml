@@ -92,6 +92,9 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
+      - name: Check Window Capabilities and Android Backup Rules
+        run: node --test packages/native/tests/capabilities.test.mjs
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 

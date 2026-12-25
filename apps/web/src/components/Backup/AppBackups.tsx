@@ -3,6 +3,7 @@ import { useAppBackupState, useAppBackups } from "@web/backups/hooks";
 import { type BackupFolder, canPick, type StoredBackup } from "@web/backups/shelf";
 import { download, formatSize } from "@web/components/Backup/backup";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
+import { Dialog } from "@web/components/Dialog/Dialog";
 import {
   PrefButton,
   PrefChoice,
@@ -49,6 +50,8 @@ export function AppBackups() {
   const [list, setList] = useState<StoredBackup[]>([]);
   const [shown, setShown] = useState<string>();
   const [picked, setPicked] = useState<StoredBackup>();
+  const [scheduled, setScheduled] = useState<Exclude<Schedule, "off">>();
+  const [configuring, setConfiguring] = useState(false);
   const [folder, setFolder] = useState<BackupFolder>();
   const shelf = backups?.shelf;
   const pickable = shelf && canPick(shelf) ? shelf : undefined;
@@ -77,6 +80,22 @@ export function AppBackups() {
       const password = await backups.configure({ ...settings, ...change });
       if (password) setShown(password);
     });
+  const changeSchedule = (schedule: Schedule) => {
+    if (schedule !== "off" && settings.schedule === "off" && !settings.encrypt) {
+      setScheduled(schedule);
+    } else {
+      void save({ schedule });
+    }
+  };
+  const configureSchedule = async (encrypt: boolean) => {
+    if (!scheduled || configuring) return;
+    setConfiguring(true);
+    try {
+      if (await save({ schedule: scheduled, encrypt })) setScheduled(undefined);
+    } finally {
+      setConfiguring(false);
+    }
+  };
   const keeps = [1, 3, 7, 14, 30, MAX_KEEP];
   const line = status.failedAt
     ? `Last backup failed at ${when(status.failedAt)}: ${status.error ?? "unknown error"}`
@@ -126,7 +145,7 @@ export function AppBackups() {
         value={settings.schedule}
         choices={SCHEDULES}
         summary={`${SCHEDULES.find((choice) => choice.value === settings.schedule)?.label} · ${line}`}
-        onChange={(schedule) => save({ schedule })}
+        onChange={changeSchedule}
       />
       {settings.schedule !== "off" && (
         <PrefTime
@@ -225,6 +244,49 @@ export function AppBackups() {
           }
         />
       ))}
+      <Dialog
+        open={scheduled !== undefined}
+        onClose={() => {
+          if (!configuring) setScheduled(undefined);
+        }}
+        label="Set Up Automatic Backups"
+        className="md:w-[min(31rem,calc(100vw-2rem))]"
+      >
+        <div className="space-y-3 p-5">
+          <h2 className="text-base font-bold">Set Up Automatic Backups</h2>
+          <p className="text-sm text-muted">
+            A password protects the contents of the backup. Taskies will generate one for you to
+            save.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={configuring}
+              onClick={() => setScheduled(undefined)}
+              data-autofocus
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={configuring}
+              onClick={() => void configureSchedule(false)}
+            >
+              Schedule Without Password
+            </button>
+            <button
+              type="button"
+              className="primary-button"
+              disabled={configuring}
+              onClick={() => void configureSchedule(true)}
+            >
+              Encrypt and Schedule
+            </button>
+          </div>
+        </div>
+      </Dialog>
       <ConfirmDialog
         open={picked !== undefined}
         title="Restore this backup?"

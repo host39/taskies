@@ -1,6 +1,6 @@
 import type { Account } from "@taskies/wasm";
 import { describe, Failure } from "@web/components/Accounts/Field";
-import { QrCode, QrSvg } from "@web/components/Accounts/QrCode";
+import { AuthenticatorLink } from "@web/components/Accounts/QrCode";
 import { CodeForm, grouped } from "@web/components/Accounts/SecondStep";
 import { useReauth } from "@web/components/Accounts/useReauth";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
@@ -628,10 +628,7 @@ export function AppDialog({
         Scan the code with your authenticator app, or type the setup key. Then enter the code it
         shows.
       </p>
-      {rows ? <QrSvg rows={rows} /> : <QrCode uri={setup.uri} />}
-      <a href={setup.uri} className="secondary-button block w-full text-center">
-        Open in Authenticator App
-      </a>
+      <AuthenticatorLink uri={setup.uri} rows={rows} />
       <div>
         <p className="field-label">Setup key</p>
         <p className="select-all break-all font-mono text-sm tracking-widest">
