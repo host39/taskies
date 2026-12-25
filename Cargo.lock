@@ -4096,14 +4096,17 @@ dependencies = [
 name = "taskies-database"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "age",
  "async-trait",
  "rcgen",
  "rsauth",
  "rustls",
  "serde_json",
  "sqlx",
+ "taskies-backup",
  "taskies-core",
  "taskies-logger",
+ "taskies-storage",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",

@@ -578,6 +578,20 @@ impl RecordTransaction for SqlxRecordTransaction {
         .map_err(|error| DomainError::internal("database.shares.departed.failed", error))
     }
 
+    async fn clear_paired_deletions(&mut self) -> DomainResult<()> {
+        sqlx::query(
+            "UPDATE records SET paired_deletion = NULL
+             WHERE user_id = $1 AND kind = 'tasks' AND paired_deletion IS NOT NULL",
+        )
+        .bind(self.user)
+        .execute(&mut *self.transaction)
+        .await
+        .map_err(|error| {
+            DomainError::internal("database.records.clear-paired-deletions.failed", error)
+        })?;
+        Ok(())
+    }
+
     async fn end_sharing(&mut self, encrypted: bool) -> DomainResult<()> {
         sqlx::query(
             "DELETE FROM list_members member

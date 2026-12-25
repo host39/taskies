@@ -44,8 +44,8 @@ In a shared encrypted list, the group's key seals a task for everybody. Labels, 
 | Id of the key, size of the content | Refuses content under a replaced key | About how long a text is, in steps of 256 bytes. The size of an attached file is exact |
 | `list_id`, `group_id` | Delivers a shared list to its members | Which records are in the same shared list |
 | `list_members`: owner, member, role, times | Decides who may read and write | Who works with whom |
-| `list_members.invited_as` | Shows the owner whom they invited | The username or email address that the owner typed |
-| `paired_deletion` | Proves to Milestones that a linked task was deleted here | Address of the Milestones server, the linked id and the parent task |
+| `list_members.invited_as` | Shows the owner whom they invited | The username or email address until the person accepts |
+| `paired_deletion` | Proves to Milestones that a linked task was deleted here | Address of the Milestones server, linked id and parent task until the first encrypted sync |
 | `backup_settings`, `backups` | The server makes backups on time | Schedule, time zone, sizes and counts for each kind |
 
 Ids are random, with exceptions. `inbox`, `settings` and `today` are fixed. A label that came from CalDAV has the id `caldav-<name>`, which contains its name and stays readable after encryption is turned on.
@@ -63,15 +63,6 @@ Ids are random, with exceptions. `inbox`, `settings` and `today` are fixed. A la
 
 ## Leftovers and Copies
 
-- **Server backups** hold an encrypted account's records as they are in the database, still sealed. A backup from before encryption was turned on holds them readable for whoever has the operator's `age` key, until retention or a person deletes it.
+- **Server backups** hold an encrypted account's records as they are in the database, still sealed. A backup from before encryption was turned on holds them readable for whoever has the operator's `age` key, until retention or [explicit cleanup](./e2ee.md#server-backups) deletes it.
 - **Database dumps, write-ahead logs and unused space** in PostgreSQL can hold earlier readable versions until they expire or are overwritten.
-- **Deleted linked tasks** keep `paired_deletion`. Turning encryption on does not clear it.
 - **The request log** has the method, path, status and duration of each request, never a body or query.
-
-## Differences From the Design
-
-Found while writing this page and not changed.
-
-1. `paired_deletion` stays readable in an encrypted account. [What the server sees](./e2ee.md) does not list it.
-2. Neither [the encryption page](./e2ee.md) nor the settings say that earlier server backups stay readable for the operator.
-3. `invited_as` keeps what the owner typed, also after the invitation was accepted.

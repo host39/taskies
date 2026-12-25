@@ -15,6 +15,7 @@ import { useUi } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isWindows } from "@web/native";
 import { latest, passwordKey, setupStatus, stepped } from "@web/sync/auth";
+import { ServerBackups } from "@web/sync/backups";
 import { type Prepared, type PreparedKey, STALE_PASSWORD } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import type { Progress } from "@web/sync/types";
@@ -147,7 +148,13 @@ function lastUse(slot: VaultSlot): string {
  * (slots) with a new recovery key, a new security key, and removal. Nothing secret is shown
  * after a recovery key step.
  */
-export function Encryption({ account }: { account: Account }) {
+export function Encryption({
+  account,
+  onBackupsChanged,
+}: {
+  account: Account;
+  onBackupsChanged: () => void;
+}) {
   const sync = useSync();
   const offered = useOffered(account.url);
   const { accounts, status } = useSyncState();
@@ -245,7 +252,12 @@ export function Encryption({ account }: { account: Account }) {
           </div>
         </Frame>
       )}
-      <EnableDialog open={mode === "enable" && !plain} account={account} onClose={close} />
+      <EnableDialog
+        open={mode === "enable" && !plain}
+        account={account}
+        onClose={close}
+        onBackupsChanged={onBackupsChanged}
+      />
       <DisableDialog open={mode === "disable"} account={account} onClose={close} />
       <ChangeDialog
         open={mode === "passphrase"}
@@ -895,12 +907,16 @@ function EnableDialog({
   open,
   account,
   onClose,
+  onBackupsChanged,
 }: {
   open: boolean;
   account: Account;
   onClose: () => void;
+  onBackupsChanged: () => void;
 }) {
   const sync = useSync();
+  const { notify } = useUi();
+  const [clean, setClean] = useState(false);
   const [value, setValue] = useState("");
   const [again, setAgain] = useState("");
   const { step, dialog } = useStepped(account);
@@ -914,6 +930,7 @@ function EnableDialog({
     setAgain("");
     setCreated(null);
     setSaved(false);
+    setClean(false);
     setProblem(null);
     onClose();
   };
@@ -933,12 +950,42 @@ function EnableDialog({
     }
   };
 
+  const cleanup = async () => {
+    if (!sync) return;
+    try {
+      const token = sync.secret(account.id);
+      const encryption = sync.encryption(account.id);
+      if (
+        !token ||
+        !encryption.enabled ||
+        encryption.pending ||
+        encryption.leaving ||
+        sync.getState().status[account.id]?.status !== "synced"
+      ) {
+        throw new Error("Sync incomplete");
+      }
+      const backups = new ServerBackups(account.url, token);
+      const overview = await backups.overview();
+      if (overview.backups.some((backup) => !backup.encrypted)) {
+        await backups.deleteReadable();
+      }
+    } catch {
+      notify({
+        text: "Encryption is on. Older backups may remain readable. Finish syncing and retry in Server Backups.",
+      });
+    } finally {
+      // A retry can follow a partial deletion. Refresh even if the response was lost.
+      onBackupsChanged();
+    }
+  };
+
   const confirm = async (event: FormEvent) => {
     event.preventDefault();
     if (!created || !saved || !sync) return;
     setBusy(true);
     try {
       await step(() => sync.enableEncryption(account.id, created));
+      if (clean) await cleanup();
       reset();
     } catch (error) {
       setProblem(message(error));
@@ -960,6 +1007,9 @@ function EnableDialog({
               <li>
                 AI apps connected through a Taskies MCP server ask you to sign in again, and that
                 server can read your tasks while they are connected.
+              </li>
+              <li>
+                Older server backups remain readable to the server operator unless you delete them.
               </li>
               <li>CalDAV, WebDAV and DAVx⁵ accounts are unavailable while encryption is on.</li>
               <li>
@@ -997,13 +1047,29 @@ function EnableDialog({
             </p>
             <RecoveryKey account={account} recovery={created.recovery} />
             <Saved checked={saved} onChange={setSaved} />
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={clean}
+                disabled={busy}
+                onChange={(event) => setClean(event.target.checked)}
+              />
+              <span>
+                Delete Older Server Backups (Recommended)
+                <span className="block text-muted">
+                  Permanently delete this account’s server backups made without end-to-end
+                  encryption after sync finishes. You cannot undo this.
+                </span>
+              </span>
+            </label>
             <Problem text={problem} />
             <div className="sheet-actions pt-1">
               <button type="button" className="secondary-button" onClick={reset}>
                 Cancel
               </button>
               <button type="submit" className="primary-button" disabled={!saved || busy}>
-                {busy ? <Working label="Encrypting..." /> : "Turn on encryption"}
+                {busy ? <Working label="Encrypting..." /> : "Turn On Encryption"}
               </button>
             </div>
           </form>

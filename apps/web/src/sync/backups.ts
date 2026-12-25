@@ -65,6 +65,17 @@ export class ServerBackups {
     return request(this.url, this.token, apiRoutes.backups, backupOverviewSchema, {}, this.fetcher);
   }
 
+  deleteReadable(): Promise<BackupOverview> {
+    return request(
+      this.url,
+      this.token,
+      `${apiRoutes.backups}/readable`,
+      backupOverviewSchema,
+      { method: "DELETE" },
+      this.fetcher
+    );
+  }
+
   save(settings: BackupSettings): Promise<BackupOverview> {
     return request(
       this.url,

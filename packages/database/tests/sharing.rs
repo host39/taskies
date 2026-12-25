@@ -61,6 +61,12 @@ async fn share(pool: &PgPool, owner: Uuid, list: &str, member: Uuid) {
     assert!(shares.invite(owner, list, &new).await.expect("invited"));
     let open = shares.invitations(member).await.expect("open");
     shares.accept(member, open[0].id).await.expect("joined");
+    let address: String = sqlx::query_scalar("SELECT invited_as FROM list_members WHERE id = $1")
+        .bind(open[0].id)
+        .fetch_one(pool)
+        .await
+        .expect("accepted membership");
+    assert!(address.is_empty());
 }
 
 fn task(id: &str, list: &str) -> Change {

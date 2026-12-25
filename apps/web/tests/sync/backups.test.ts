@@ -38,6 +38,32 @@ describe("server backups", () => {
     expect(headers.authorization).toBe("Bearer token-1");
   });
 
+  it("requests deletion only for the signed-in account on explicit cleanup", async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const overview = {
+      enabled: true,
+      settings: { schedule: "off", minute: 0, weekday: 0, zone: "UTC", keep: 7 },
+      nextAt: null,
+      failedAt: null,
+      error: null,
+      maxKeep: 10,
+      backups: [{ ...info, id: "sealed", encrypted: true }],
+    };
+    let current = { ...overview, backups: [...overview.backups, info] };
+    const client = new ServerBackups("https://tasks.example", "token-1", async (input, init) => {
+      calls.push({ url: String(input), init });
+      if (init?.method === "DELETE") current = overview;
+      return Response.json({ data: current });
+    });
+    expect((await client.overview()).backups).toHaveLength(2);
+    expect(calls.map((call) => call.init?.method)).toEqual(["GET"]);
+    await expect(client.deleteReadable()).resolves.toEqual(overview);
+    await expect(client.overview()).resolves.toEqual(overview);
+    expect(calls[1]?.url).toBe("https://tasks.example/api/v1/backups/readable");
+    expect(calls[1]?.init?.method).toBe("DELETE");
+    expect(new Headers(calls[1]?.init?.headers).get("authorization")).toBe("Bearer token-1");
+  });
+
   it("shows the server's error message", async () => {
     const fetcher = (async () =>
       new Response(JSON.stringify({ error: "Try again later.", code: "BACKUP_RATE_LIMITED" }), {

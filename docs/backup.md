@@ -195,7 +195,9 @@ A Taskies server can keep backups of each account (issue #54), on a schedule and
 | Backups to keep | 1 to `BACKUP_KEEP_MAX`; the oldest are deleted first, past the count or past `BACKUP_STORAGE_MB`, and the newest never |
 | Back up now | `POST /api/v1/backups`, at most once per `BACKUP_NOW_MINUTES` |
 
-Within one API process, only one backup, restore or retention change runs per account at a time. Overlapping requests return `429 BACKUP_RATE_LIMITED`. A busy account stays due for the next scheduled check. Manual backups and restores have separate cooldowns of `BACKUP_NOW_MINUTES` each. A restore can be undone immediately once by restoring its undo copy. Deployments with multiple API processes need to route an account’s backup work to one process for this guarantee.
+Within one API process, only one backup, restore, cleanup or retention change runs per account at a time. Overlapping requests return `429 BACKUP_RATE_LIMITED`. A busy account stays due for the next scheduled check. Manual backups and restores have separate cooldowns of `BACKUP_NOW_MINUTES` each. A restore can be undone immediately once by restoring its undo copy. Deployments with multiple API processes need to route an account’s backup work to one process for this guarantee.
+
+The [encryption dialog](./e2ee.md#server-backups) offers an optional permanent cleanup. `DELETE /api/v1/backups/readable` removes only the signed-in account’s backups without an end-to-end key id. It checks the active vault, live records and encrypted attachment files first. A pending conversion returns `422 BACKUP_ENCRYPTION_PENDING`. Retry from **Server Backups** once sync finishes. During conversion, ordinary backups wait for encryption. An emergency copy taken to undo a restore remains available and is marked readable if it includes unsealed data.
 
 App and server backups share the file format and checks described above.
 

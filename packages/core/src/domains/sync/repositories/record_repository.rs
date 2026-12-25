@@ -91,6 +91,9 @@ pub trait RecordTransaction: Send {
     /// Those of `lists` the user was in once and can no longer reach.
     async fn departed(&mut self, lists: &[String]) -> DomainResult<Vec<String>>;
 
+    /// Discards the account's plaintext Milestones retry metadata, keeping tombstones intact.
+    async fn clear_paired_deletions(&mut self) -> DomainResult<()>;
+
     /// Takes the user out of every list others share with them, and everyone else out of the
     /// user's own lists, open invitations to them included. `encrypted` lists stay unless it is
     /// `true`.

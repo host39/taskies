@@ -43,7 +43,7 @@ impl SqlxShareRepository {
         };
         let mut transaction = self.start(&[owner, user]).await?;
         let joined: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(
-            "UPDATE list_members SET accepted_at = now()
+            "UPDATE list_members SET accepted_at = now(), invited_as = ''
              WHERE id = $1 AND user_id = $2 AND accepted_at IS NULL
                AND list_id <> 'inbox'
                AND EXISTS (SELECT 1 FROM records list

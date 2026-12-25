@@ -194,3 +194,22 @@ async fn off_without_a_key() {
     let anonymous = call(&app, "GET", "/api/v1/backups", None, None).await;
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn readable_backup_cleanup_requires_an_authenticated_encrypted_account() {
+    let app = app().await;
+    let path = "/api/v1/backups/readable";
+    assert_eq!(
+        call(&app, "DELETE", path, None, None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let token = sign_up(&app, "ada").await;
+    let refused = call(&app, "DELETE", path, Some(&token), None).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        refused.body
+    );
+    assert_eq!(refused.body["code"], json!("BACKUP_ENCRYPTION_PENDING"));
+}
