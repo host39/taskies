@@ -45,7 +45,7 @@ The shared classes in `main.css` are the component kit; reuse them before adding
 
 | Component | Class | Notes |
 | --- | --- | --- |
-| Task checkbox | `.task-check` | Rounded square like the logo's bullet, 18 px with a 5 px radius (22 px and 7 px on touch); border tinted by priority, fills with the accent when ticked. The same shape on the Android widgets |
+| Task checkbox | `.task-check` | Rounded square, 18 px with a 5 px radius (22 px and 7 px on touch); border tinted by priority, fills with the accent when ticked. The same shape on the Android widgets |
 | Task row | `.task-row` | 8 px radius, hover tint on pointer devices only |
 | Chip | `.task-chip` | Pill, 12 px text, for dates, labels, projects |
 | Segments | `.segments`, `.segment` | One choice out of a few that all stay visible (List and Board, Light and Dark) |

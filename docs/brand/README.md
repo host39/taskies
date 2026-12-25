@@ -2,7 +2,7 @@
 
 The brand for **Taskies**, a self-hosted todo list application for the web, Linux and Android: the logo, app icons, social images and colour tokens. How the app itself is laid out (spacing, components, motion, voice) is in [docs/design.md](../design.md).
 
-The mark is a short list whose first item is done: a rose rounded-square bullet with a white tick and a bold line, then two lighter rows that fade out. It shows what Taskies is at a glance, the square bullets set it apart from the round checkboxes of most task apps, and it holds up from a store icon down to a favicon.
+The mark is a stack of three hexagon pieces seen from above, flat edge in front. The top piece is lifted and ticked, a task that is done, and the two under it are faded, the tasks still to do. The gaps and the tick are holes, so the mark works on any background and as a themed Android icon.
 
 ## What's Inside
 
@@ -11,11 +11,11 @@ The mark is a short list whose first item is done: a rose rounded-square bullet 
   - `taskies-icon-light`: rose mark on a white squircle, for places where the rose tile would clash, such as a rose background.
   - `taskies-icon-dark`: rose mark on near-black, for dark surfaces.
   - `taskies-lockup`: icon plus wordmark, for headers and stores. `-white` is for dark backgrounds; `-rose` is a white icon and wordmark for rose backgrounds.
-  - `taskies-wordmark`: "taskies" in Inter Bold, as outlines (no font needed). `-white` for dark backgrounds.
+  - `taskies-wordmark`: "Taskies" in Inter Bold, as outlines (no font needed). `-white` for dark backgrounds.
   - `taskies-mark`: the mark alone in rose, on light backgrounds. `-white` for rose backgrounds; `-ink` in one colour for print and monochrome places.
   - `taskies-favicon`: the rose tile edge to edge, for browser tabs.
   - `taskies-maskable`: full-bleed rose square with the mark inside the safe zone.
-- `icons`: `favicon.ico` (16, 32, 48), `favicon.svg`, `icon-16` to `icon-1024` PNGs, `apple-touch-icon-180.png`, `android-chrome-192.png`, `android-chrome-512.png`, `maskable-512.png`.
+- `icons`: `favicon.ico` (16, 32, 48), `favicon.svg`, `icon-16` to `icon-1024` PNGs, `apple-touch-icon-180.png`, `android-chrome-192.png`, `android-chrome-512.png`, `maskable-512.png`, `monochrome-432.png` (themed icons).
 - `social`: `github-avatar-500.png` and `banner-1280x640` (repo social preview).
 - `colors`: `taskies-tokens.css` (CSS variables, light then dark) and `tokens.json`.
 
@@ -62,7 +62,7 @@ The same script writes the icons the apps ship:
 | --- | --- | --- |
 | Web | `apps/web/src/assets/icons/`: `favicon.svg`, `apple-touch-icon.png` (wired in `rsbuild.config.ts`); `apps/web/public/icons/`: `android-chrome-192.png`, `android-chrome-512.png`, `maskable-512.png` (listed in `public/manifest.webmanifest`) | Rose tile, edge to edge, for the favicon; rose square for home screens |
 | Linux, Windows, macOS | `apps/dca/icon.svg`, `apps/dca/icons/` (`*.png`, `icon.ico`, `icon.icns`, Windows `Square*Logo.png`) | Rose squircle with a white mark, transparent corners |
-| Android | `mipmap-*` in `apps/apk/icons/android` and `apps/apk/gen/android/.../res` | Adaptive icon: white mark (foreground and themed monochrome) on rose (`ic_launcher_background`), inside the 66 dp safe zone; round and square legacy icons for Android 7 |
+| Android | `mipmap-*` in `apps/apk/icons/android` and `apps/apk/gen/android/.../res` | Adaptive icon: white mark (foreground, also the themed monochrome layer) on rose (`ic_launcher_background`), inside the 66 dp safe zone; round and square legacy icons for Android 7 |
 
 ## Colors
 
@@ -139,6 +139,6 @@ Three weights only: 400, 600, 700. Respect the system font size; never set text 
 
 - Clear space around the icon is at least a quarter of its width. Nothing else sits inside it.
 - Smallest sizes: icon 16 px, lockup 96 px wide.
-- The wordmark is lowercase ("taskies"). In running text the name is "Taskies".
+- The name is "Taskies", with a capital T, in the wordmark and in running text.
 - Use the files as they are. Don't stretch, rotate, outline, add shadows or gradients, recolour outside the palette, or put the rose icon on a rose background (use `taskies-icon-light` or `taskies-lockup-rose`).
 - Inside the app the mark takes the accent colour the user picked (`apps/web/src/components/Logo/Logo.tsx`). App icons, store listings, and the favicon are always rose.

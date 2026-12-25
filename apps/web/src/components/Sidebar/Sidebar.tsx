@@ -96,7 +96,7 @@ export function Sidebar({ onHide }: { onHide: () => void }) {
     <nav aria-label="Main" className="sidebar-nav">
       <div className="flex items-center gap-2.5 px-2 pb-3">
         <Logo size={28} />
-        <span className="flex-1 text-lg font-bold tracking-tight">taskies</span>
+        <span className="flex-1 text-lg font-bold tracking-tight">Taskies</span>
         <button
           type="button"
           className="icon-button max-md:hidden"
