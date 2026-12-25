@@ -61,3 +61,13 @@ async fn encryption_ends_sharing() {
 async fn encrypted_accounts_share_through_a_group() {
     world().await.checks_encrypted_lists().await;
 }
+
+#[tokio::test]
+async fn shared_writes_require_the_original_list() {
+    world().await.checks_origins(false).await;
+}
+
+#[tokio::test]
+async fn encrypted_shared_writes_require_the_original_list() {
+    world().await.checks_origins(true).await;
+}

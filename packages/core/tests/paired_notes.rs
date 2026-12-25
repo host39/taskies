@@ -19,6 +19,7 @@ async fn paired_notes_keep_raw_text_and_refuse_loss_of_existing_notes() {
         "links": [{ "app": "milestones", "server": SERVER, "id": REMOTE }],
     });
     let put = |data, base, updated_at| Change {
+        source_list: None,
         kind: "tasks".into(),
         id: "cycle".into(),
         data: Some(data),

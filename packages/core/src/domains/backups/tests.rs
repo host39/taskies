@@ -96,6 +96,7 @@ fn file_record(id: &str, bytes: &[u8]) -> Value {
 
 async fn push(setup: &Setup, kind: &str, id: &str, data: Option<Value>, updated_at: i64) {
     let change = Change {
+        source_list: None,
         kind: kind.to_owned(),
         id: id.to_owned(),
         data,

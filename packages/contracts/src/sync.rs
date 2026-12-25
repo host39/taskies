@@ -237,6 +237,7 @@ pub struct PairedLabelRequest {
 }
 
 /// One pushed change. `data: null` deletes the record.
+/// `sourceList` identifies the joined list the device read from before any move or deletion.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
@@ -255,6 +256,9 @@ pub struct PushChange {
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
     pub base: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub source_list: Option<String>,
 }
 
 /// `POST /api/v1/sync` response. Not wrapped in `{ data }`: `docs/sync.md` defines this shape.

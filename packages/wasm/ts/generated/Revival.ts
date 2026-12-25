@@ -16,10 +16,6 @@ tasks: Array<Task>, projects: Array<Project>,
  */
 returned: Array<string>, 
 /**
- * Tasks deleted in this run, here or on the server.
- */
-deletedTasks: Array<string>, 
-/**
  * The other records the run deleted, as this device last had them.
  */
 lost: Revived, };

@@ -163,6 +163,63 @@ describe("sync engine", () => {
     expect(workspace.project(project.id)?.name).toBe("Updated Work");
   });
 
+  test("keeps the first shared origin across moves, offline edits and deletion", async () => {
+    const id = await account();
+    const source = await workspace.addProject({ name: "Team", account: id });
+    const target = await workspace.addProject({ name: "Work", account: id });
+    const task = await workspace.addTask({ title: "Call", projectId: source.id });
+    adapter.answer = (input) => ({
+      state: { shares: { [source.id]: { role: "editor", owner: "u2" } } },
+      remote: {},
+      meta: [],
+      done: input.changes.map(({ entry }) => entry.id),
+      warnings: [],
+    });
+    await sync.run(id);
+    await workspace.moveTask(task.id, { projectId: target.id });
+    await workspace.updateTask(task.id, { title: "Call tomorrow" });
+    await workspace.deleteTask(task.id);
+    expect((await store.loadDevice()).outbox[0]?.sourceList).toBe(source.id);
+    await sync.run(id);
+    const change = adapter.calls.at(-1)?.changes[0];
+    expect(change?.data).toBeNull();
+    expect(change?.entry.sourceList).toBe(source.id);
+    expect((await store.loadDevice()).outbox).toEqual([]);
+  });
+
+  test("a second edit follows a move only after the server accepts it", async () => {
+    const id = await account();
+    const source = await workspace.addProject({ name: "First", account: id });
+    const target = await workspace.addProject({ name: "Second", account: id });
+    const task = await workspace.addTask({ title: "Call", projectId: source.id });
+    const state = {
+      shares: {
+        [source.id]: { role: "editor", owner: "u2" },
+        [target.id]: { role: "editor", owner: "u3" },
+      },
+    };
+    let moving = false;
+    adapter.answer = async (input) => {
+      if (moving) {
+        moving = false;
+        await workspace.updateTask(task.id, { title: "Call tomorrow" });
+      }
+      const done = input.changes.map(({ entry }) => entry.id);
+      return { state, remote: {}, meta: [], done, accepted: new Set(done), warnings: [] };
+    };
+    await sync.run(id);
+    adapter.calls = [];
+    await workspace.moveTask(task.id, { projectId: target.id });
+    moving = true;
+    await sync.run(id);
+    expect(adapter.calls.map(({ changes }) => changes[0]?.entry.sourceList)).toEqual([
+      source.id,
+      target.id,
+    ]);
+    expect(adapter.calls.at(-1)?.changes[0]?.data?.title).toBe("Call tomorrow");
+    expect((await store.loadDevice()).outbox).toEqual([]);
+  });
+
   test("keeps entries changed again during a run", async () => {
     const id = await account();
     const project = await workspace.addProject({ name: "Work", account: id });

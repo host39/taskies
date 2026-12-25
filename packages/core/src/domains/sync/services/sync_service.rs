@@ -460,6 +460,7 @@ mod tests {
 
     fn change(kind: &str, id: &str, data: Option<Value>, updated_at: i64) -> Change {
         Change {
+            source_list: None,
             kind: kind.to_owned(),
             id: id.to_owned(),
             data,

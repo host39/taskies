@@ -81,6 +81,7 @@ impl SyncService {
             let at = Timestamp::now().as_millisecond().max(current.updated_at);
             data.insert("updatedAt".to_owned(), json!(at));
             let change = Change {
+                source_list: None,
                 kind: "tasks".to_owned(),
                 id: edit.id.clone(),
                 data: Some(Value::Object(data)),

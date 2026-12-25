@@ -652,6 +652,7 @@ mod tests {
 
     fn label(id: &str, name: &str, updated_at: i64, base: Option<i64>) -> Change {
         Change {
+            source_list: None,
             kind: "labels".to_owned(),
             id: id.to_owned(),
             data: Some(json!({ "id": id, "name": name, "createdAt": 1, "updatedAt": updated_at })),
@@ -919,6 +920,7 @@ mod tests {
         let records = Arc::new(SqlxRecordRepository::new(pool.clone()));
         let sync = SyncService::new(records.clone());
         let attachment = |id: &str| Change {
+            source_list: None,
             kind: "attachments".to_owned(),
             id: id.to_owned(),
             data: Some(json!({
@@ -978,6 +980,7 @@ mod tests {
         vault.set(Some(kid()));
         let sync = SyncService::new(records.clone()).vaults(vault);
         let change = |kind: &str, id: &str, data: serde_json::Value| Change {
+            source_list: None,
             kind: kind.to_owned(),
             id: id.to_owned(),
             data: Some(data),

@@ -10,6 +10,7 @@ const SERVER: &str = "https://plan.example.org";
 
 fn put(kind: &str, id: &str, data: Option<serde_json::Value>, base: Option<i64>) -> Change {
     Change {
+        source_list: None,
         kind: kind.into(),
         id: id.into(),
         data,

@@ -340,6 +340,7 @@ class Run {
   /** New `seq` by outbox key. */
   readonly seqs = new Map<string, number>();
   readonly done: string[] = [];
+  private readonly accepted = new Set<string>();
   readonly warnings: string[] = [];
   /** Changes the server refused as invalid, by outbox key, with the message. */
   readonly invalid = new Map<string, string>();
@@ -610,6 +611,7 @@ class Run {
     if (view) remoteRow(this.remote, accepted.kind as Kind, accepted.id, view);
     this.repairs.delete(key);
     this.seqs.set(key, accepted.seq);
+    this.accepted.add(key);
     this.done.push(key);
     if (accepted.revived && accepted.kind === "tasks") this.revived.push(accepted.id);
   }
@@ -719,7 +721,9 @@ class Run {
       }
       this.pushed.set(key, data);
       this.repaired.add(key);
-      push.push({ kind, id, data: sent, updatedAt, base });
+      const list = data && listOf(kind, data as object);
+      const sourceList = typeof list === "string" && this.joined(list) ? list : undefined;
+      push.push({ kind, id, data: sent, updatedAt, base, sourceList });
     }
     this.repairs.clear();
     return push;
@@ -738,6 +742,7 @@ class Run {
       remote: this.remote,
       meta,
       done,
+      accepted: this.accepted,
       revived: this.revived,
       warnings: this.warnings,
       ...(this.formChanged ? { formChanged: true } : {}),
@@ -954,6 +959,7 @@ export class TaskiesAdapter implements Adapter {
         data: sent,
         updatedAt,
         base: meta.get(entry.id) ?? null,
+        sourceList: entry.sourceList,
       });
     }
     return push;

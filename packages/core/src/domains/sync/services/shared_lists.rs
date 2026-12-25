@@ -22,6 +22,8 @@ const READ_ONLY: &str = "You can only view this list.";
 const OWNER_ONLY: &str = "Only the owner can change a shared list.";
 /// Why a change to a list the caller left is refused.
 const LEFT: &str = "This list is no longer shared with you.";
+const CHANGED_LIST: &str =
+    "This record belongs to a different list. Review it before editing again.";
 
 type Key = (Kind, String);
 
@@ -127,26 +129,40 @@ impl SharedLists {
         };
         let target = destination(kind, change);
         let into = target.and_then(|list| self.joined.get(list));
+        // The visible copy can change while a device is offline. Never infer the
+        // origin from the destination, the record id or its changing sequence.
+        let source = theirs
+            .and_then(|(_, record)| record.data.as_ref())
+            .and_then(|data| list_of(kind, data));
+        let current = || {
+            mine.cloned()
+                .or_else(|| theirs.map(|(_, record)| seen(record.clone())))
+        };
+        if source != change.source_list.as_deref() || (theirs.is_some() && source.is_none()) {
+            let left = change
+                .source_list
+                .as_ref()
+                .is_some_and(|id| !self.joined.contains_key(id));
+            return Some(Route::refuse(
+                kind,
+                current(),
+                if left { LEFT } else { CHANGED_LIST },
+            ));
+        }
         if theirs.is_none() && into.is_none() {
             let left = mine.is_none() && target.is_some_and(|list| self.departed.contains(list));
             return left.then(|| Route::refuse(kind, None, LEFT));
         }
-        let current = mine
-            .cloned()
-            .or_else(|| theirs.map(|(_, record)| seen(record.clone())));
         if kind == Kind::Projects {
-            return Some(Route::refuse(kind, current, OWNER_ONLY));
+            return Some(Route::refuse(kind, current(), OWNER_ONLY));
         }
-        let from = theirs
-            .and_then(|(_, record)| record.data.as_ref())
-            .and_then(|data| list_of(kind, data))
-            .map(|list| {
-                self.joined
-                    .get(list)
-                    .is_some_and(|share| share.role.can_edit())
-            });
+        let from = source.map(|list| {
+            self.joined
+                .get(list)
+                .is_some_and(|share| share.role.can_edit())
+        });
         if from == Some(false) || into.is_some_and(|share| !share.role.can_edit()) {
-            return Some(Route::refuse(kind, current, READ_ONLY));
+            return Some(Route::refuse(kind, current(), READ_ONLY));
         }
         Some(Route {
             kind,

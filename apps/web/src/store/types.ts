@@ -107,6 +107,8 @@ export type OutboxEntry = {
   version: number;
   /** When it was written: a deletion has no record left to carry its time (conflicts). */
   at: number;
+  /** The joined list before the first pending edit, even after moving or deleting the row. */
+  sourceList?: string;
   /** The record a deletion took away: it comes back when a later edit elsewhere wins. */
   was?: { id: string };
 };

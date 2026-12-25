@@ -4,7 +4,7 @@
 //! Records sync one by one, so a task edited on one device while another deletes it, its project
 //! or its parent comes back alone. The device that still has the rest puts it back.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -20,8 +20,6 @@ pub struct Revival {
     pub projects: Vec<Project>,
     /// Tasks that won over their own deletion in this run.
     pub returned: Vec<String>,
-    /// Tasks deleted in this run, here or on the server.
-    pub deleted_tasks: Vec<String>,
     /// The other records the run deleted, as this device last had them.
     pub lost: Revived,
 }
@@ -46,7 +44,6 @@ pub fn revive(input: Revival, now: Timestamp) -> Revived {
         tasks,
         projects,
         returned,
-        deleted_tasks,
         lost,
     } = input;
     let present: HashSet<&str> = projects.iter().map(|project| project.id.as_str()).collect();
@@ -77,11 +74,15 @@ pub fn revive(input: Revival, now: Timestamp) -> Revived {
         .filter_map(|task| task.section_id.as_deref())
         .collect();
     let live: HashSet<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
-    let deleted: HashSet<&str> = deleted_tasks.iter().map(String::as_str).collect();
+    let deleted: HashMap<_, _> = lost
+        .tasks
+        .iter()
+        .map(|task| (task.id.as_str(), task.project_id.as_str()))
+        .collect();
     let orphaned = |task: &&Task| {
-        task.parent_id
-            .as_deref()
-            .is_some_and(|parent| deleted.contains(parent) && !live.contains(parent))
+        task.parent_id.as_deref().is_some_and(|parent| {
+            deleted.get(parent) == Some(&task.project_id.as_str()) && !live.contains(parent)
+        })
     };
     let back: HashSet<&str> = returned
         .iter()
@@ -195,8 +196,8 @@ mod tests {
             Revival {
                 tasks: vec![task("t", "kept")],
                 projects: vec![project("kept", "Kept", None, 0.0)],
-                deleted_tasks: vec!["u".to_owned()],
                 lost: Revived {
+                    tasks: vec![task("u", "p")],
                     projects: vec![project("p", "P", None, 0.0)],
                     ..Revived::default()
                 },
@@ -218,7 +219,10 @@ mod tests {
                 // The parent of "waiting" may still be on its way: only a deletion counts.
                 tasks: vec![subtask("orphan", "gone"), subtask("waiting", "unseen")],
                 projects: vec![project("p", "P", None, 0.0)],
-                deleted_tasks: vec!["gone".to_owned()],
+                lost: Revived {
+                    tasks: vec![task("gone", "p")],
+                    ..Revived::default()
+                },
                 ..Revival::default()
             },
             NOW,
@@ -252,7 +256,6 @@ mod tests {
                     time_entries: vec![entry("e1", "back"), entry("e2", "kept")],
                     ..Revived::default()
                 },
-                ..Revival::default()
             },
             NOW,
         );

@@ -2,7 +2,7 @@
 // membership (`recordAccounts`); this module only gathers the rows before and after a change
 // and turns the answers into outbox entries.
 
-import { type Members, type Project, type RecordKind, recordAccounts } from "@taskies/wasm";
+import { listOf, type Members, type Project, type RecordKind, recordAccounts } from "@taskies/wasm";
 import {
   type Change,
   KINDS,
@@ -57,9 +57,10 @@ export function outboxEntries(
   before: Snapshot,
   after: Snapshot,
   change: Change,
-  accounts: ReadonlySet<string>,
+  accounts: ReadonlyMap<string, ReadonlySet<string> | undefined>,
   version: number,
-  at: number
+  at: number,
+  pending: ReadonlyMap<string, OutboxEntry>
 ): OutboxEntry[] {
   if (!accounts.size) return [];
   const touched: [Kind, string][] = [];
@@ -91,14 +92,39 @@ export function outboxEntries(
   );
   const entries = new Map<string, OutboxEntry>();
   touched.forEach(([kind, record], index) => {
-    for (const account of [old[index], now[index]]) {
+    const original = find(before, kind, record);
+    const was = find(after, kind, record) ? undefined : original;
+    const source = old[index];
+    const origin = source ? sharedOrigin(accounts.get(source), kind, original) : undefined;
+    for (const account of new Set([source, now[index]])) {
       if (!account || !accounts.has(account)) continue;
       const id = syncKey(account, kind, record);
-      const was = find(after, kind, record) ? undefined : find(before, kind, record);
-      entries.set(id, { id, account, kind, record, version, at, ...(was ? { was } : {}) });
+      const previous = pending.get(id);
+      const sourceList = previous ? previous.sourceList : account === source ? origin : undefined;
+      entries.set(id, {
+        id,
+        account,
+        kind,
+        record,
+        version,
+        at,
+        sourceList,
+        ...(was ? { was } : {}),
+      });
     }
   });
   return [...entries.values()];
+}
+
+/** Never expose an encrypted private record's project id to the server. */
+export function sharedOrigin(
+  joined: ReadonlySet<string> | undefined,
+  kind: Kind,
+  row: Row | null | undefined
+): string | undefined {
+  if (!row || !joined?.size) return undefined;
+  const list = listOf(kind, row);
+  return list && joined.has(list) ? list : undefined;
 }
 
 /** The account of each project (sub-projects follow their top-level project). */

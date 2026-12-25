@@ -17,6 +17,7 @@ fn task(id: &str, parent: Option<&str>) -> Value {
 
 fn push(id: &str, data: Value, base: Option<i64>) -> Change {
     Change {
+        source_list: None,
         kind: "tasks".to_owned(),
         id: id.to_owned(),
         data: Some(data),

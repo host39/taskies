@@ -68,9 +68,9 @@ import { digest } from "@web/sync/digest";
 import type { Groups } from "@web/sync/groups";
 import type { KeyStore } from "@web/sync/keys";
 import { Links } from "@web/sync/links";
-import { accountsFor, outboxEntries } from "@web/sync/outbox";
+import { accountsFor, outboxEntries, sharedOrigin } from "@web/sync/outbox";
 import { changeVault, createVault, newKeys, unlockPassphrase } from "@web/sync/passphrase/stretch";
-import { refusals, roleOf, without } from "@web/sync/shares";
+import { isJoined, refusals, roleOf, without } from "@web/sync/shares";
 import { encrypted, readState, type TaskiesState, usableKey } from "@web/sync/taskies";
 import {
   type AccountStatus,
@@ -379,12 +379,33 @@ export class Sync {
 
   // Outbox
 
+  private joinedLists(state: unknown): Set<string> {
+    return new Set(
+      Object.entries(readState(state).shares ?? {})
+        .filter(([, share]) => isJoined(share.role))
+        .map(([id]) => id)
+    );
+  }
+
   private record(before: Snapshot, after: Snapshot, change: Change): DeviceChange | undefined {
     if (change.projects) this.checkDavxProjects(before.projects, after.projects);
     const [refused] = refusals(this.state.accounts, before, change);
     if (refused) throw new Error(refused.message);
-    const accounts = new Set(this.state.accounts.map((account) => account.id));
-    const entries = outboxEntries(before, after, change, accounts, this.version++, this.now());
+    const accounts = new Map(
+      this.state.accounts.map(
+        ({ id, kind, state }) =>
+          [id, kind === "taskies" ? this.joinedLists(state) : undefined] as const
+      )
+    );
+    const entries = outboxEntries(
+      before,
+      after,
+      change,
+      accounts,
+      this.version++,
+      this.now(),
+      this.outbox
+    );
     return entries.length ? { outbox: { put: entries } } : undefined;
   }
 
@@ -504,10 +525,14 @@ export class Sync {
         return entry !== undefined && entry.version !== versions.get(id);
       };
       const incoming = this.incoming(account.id, output.remote, changed);
+      const joined = this.joinedLists(output.state);
       const { change: remote, entries: again } =
         account.kind === "taskies"
-          ? this.repaired(account.id, changes, incoming, output.revived ?? [])
+          ? this.repaired(account.id, changes, incoming, output.revived ?? [], joined)
           : { change: incoming, entries: [] };
+      if (output.accepted?.size) {
+        again.push(...this.afterAccepted(changes, output.accepted, joined));
+      }
       const pushed = output.done.filter((id) => versions.has(id) && !changed(id));
       const done = pushed.filter((id) => !again.some((entry) => entry.id === id));
       const current = this.account(account.id);
@@ -670,6 +695,23 @@ export class Sync {
     });
   }
 
+  /** An edit made during an accepted move starts in the acknowledged destination.
+   * Never rebind a queued change to a conflicting remote copy. */
+  private afterAccepted(
+    changes: Outgoing[],
+    accepted: ReadonlySet<string>,
+    joined: ReadonlySet<string>
+  ): OutboxEntry[] {
+    const next: OutboxEntry[] = [];
+    for (const { entry, data } of changes) {
+      const pending = this.outbox.get(entry.id);
+      if (!pending || entry.version === pending.version || !accepted.has(entry.id)) continue;
+      const sourceList = sharedOrigin(joined, entry.kind, data);
+      if (sourceList !== pending.sourceList) next.push({ ...pending, sourceList });
+    }
+    return next;
+  }
+
   /** The records of the outbox entries as they are now, `null` where gone from the account. */
   private outgoing(account: string, entries: OutboxEntry[]): Outgoing[] {
     const snapshot = this.workspace.snapshot();
@@ -755,7 +797,8 @@ export class Sync {
     account: string,
     changes: Outgoing[],
     remote: Change,
-    revived: string[]
+    revived: string[],
+    joined: ReadonlySet<string>
   ): { change: Change; entries: OutboxEntry[] } {
     const before = this.workspace.snapshot();
     const after = apply(before, remote);
@@ -776,7 +819,7 @@ export class Sync {
         }),
       ] as Snapshot[K];
     };
-    const gone = lost("tasks").map((task) => task.id);
+    const gone = lost("tasks");
     const projects = lost("projects");
     const sections = lost("sections");
     const back = new Set((remote.tasks?.put ?? []).map((task) => task.id));
@@ -789,11 +832,10 @@ export class Sync {
       tasks: after.tasks,
       projects: after.projects,
       returned,
-      deletedTasks: gone,
       lost: {
         projects,
         sections,
-        tasks: [],
+        tasks: gone,
         timeEntries: lost("timeEntries"),
         attachments: lost("attachments"),
       },
@@ -809,9 +851,11 @@ export class Sync {
         put: [...put.filter((row) => !ids.has(row.id)), ...rows],
         delete: remove.filter((id) => !ids.has(id)),
       };
-      for (const record of ids) {
+      for (const row of rows) {
+        const record = row.id;
         const id = syncKey(account, kind, record);
-        entries.push({ id, account, kind, record, version, at: now });
+        const sourceList = sharedOrigin(joined, kind, row);
+        entries.push({ id, account, kind, record, version, at: now, sourceList });
       }
     }
     return { change, entries };

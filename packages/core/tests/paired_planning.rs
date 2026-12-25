@@ -19,6 +19,7 @@ async fn paired_planning_preserves_unrepresented_fields_and_rejects_stale_or_los
         "links": [{ "app": "milestones", "server": "https://plan.example.org", "id": "01934567-89ab-7cde-8fab-123456789abc" }],
     });
     let put = |data, base| Change {
+        source_list: None,
         kind: "tasks".into(),
         id: "cycle".into(),
         data: Some(data),

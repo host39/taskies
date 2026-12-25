@@ -3,6 +3,7 @@ import type { JsonValue } from "./serde_json/JsonValue";
 
 /**
  * One pushed change. `data: null` deletes the record.
+ * `sourceList` identifies the joined list the device read from before any move or deletion.
  */
 export type PushChange = { 
 /**
@@ -18,4 +19,4 @@ updatedAt: number,
  * The `seq` of the record when the device last saw it; `null` for a record it never got
  * from the server.
  */
-base: number | null, };
+base: number | null, sourceList?: string, };

@@ -431,6 +431,7 @@ pub(crate) fn deletion_target(
 
 fn to_change(change: PushChange) -> Change {
     Change {
+        source_list: change.source_list,
         kind: change.kind,
         id: change.id,
         data: change.data,

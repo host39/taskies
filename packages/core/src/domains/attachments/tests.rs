@@ -42,6 +42,7 @@ fn record(id: &str, bytes: &[u8]) -> Value {
 
 async fn push(setup: &Setup, owner: Uuid, id: &str, data: Option<Value>) {
     let change = Change {
+        source_list: None,
         kind: "attachments".to_owned(),
         id: id.to_owned(),
         // A deletion comes later than the record it deletes.
@@ -254,6 +255,7 @@ mod e2ee {
             blobs,
         };
         let changes = vec![Change {
+            source_list: None,
             kind: "attachments".to_owned(),
             id: "a1".to_owned(),
             data: Some(envelope("attachments", "a1", &json!({ "id": "a1" }))),

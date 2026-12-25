@@ -36,11 +36,16 @@ fn index(tasks: &[Task]) -> HashMap<&str, &Task> {
     tasks.iter().map(|task| (task.id.as_str(), task)).collect()
 }
 
-/// Children by parent id.
+/// Children by parent id, within the parent's list.
 fn children(tasks: &[Task]) -> HashMap<&str, Vec<&Task>> {
+    let by_id = index(tasks);
     let mut map: HashMap<&str, Vec<&Task>> = HashMap::new();
     for task in tasks {
-        if let Some(parent) = task.parent_id.as_deref() {
+        if let Some(parent) = task.parent_id.as_deref()
+            && by_id
+                .get(parent)
+                .is_some_and(|parent| parent.project_id == task.project_id)
+        {
             map.entry(parent).or_default().push(task);
         }
     }
@@ -82,16 +87,21 @@ fn height(tasks: &[Task], id: &str) -> usize {
     walk(&children, id, 0)
 }
 
+fn parent_in_list<'a>(tasks: &HashMap<&str, &'a Task>, task: &Task) -> Option<&'a Task> {
+    let parent = tasks.get(task.parent_id.as_deref()?)?;
+    (parent.project_id == task.project_id).then_some(*parent)
+}
+
 /// Level of a task counted from the top (1 for a top-level task).
 fn depth(tasks: &HashMap<&str, &Task>, id: &str) -> usize {
     let mut level = 1;
-    let mut current = tasks.get(id).and_then(|task| task.parent_id.as_deref());
-    while let Some(parent) = current {
+    let mut current = tasks.get(id).copied();
+    while let Some(parent) = current.and_then(|task| parent_in_list(tasks, task)) {
         level += 1;
         if level > MAX_DEPTH * 4 {
             break;
         }
-        current = tasks.get(parent).and_then(|task| task.parent_id.as_deref());
+        current = Some(parent);
     }
     level
 }
@@ -332,10 +342,7 @@ pub fn reopen(tasks: &[Task], id: &str, now: Timestamp) -> Result<Vec<Task>, Dom
         if guard > MAX_DEPTH * 4 {
             break;
         }
-        current = task
-            .parent_id
-            .as_deref()
-            .and_then(|parent| by_id.get(parent).copied());
+        current = parent_in_list(&by_id, task);
     }
     Ok(changed)
 }
