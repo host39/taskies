@@ -23,10 +23,10 @@ export const COLORS = {
   white: "#ffffff",
 };
 
-/** "taskies" in Inter Bold (SIL Open Font License 1.1), as outlines in font units (2048/em). */
+/** "Taskies" in Inter Bold (SIL Open Font License 1.1), as outlines in font units (2048/em). */
 const WORDMARK =
-  "M683 -1118H474V-1384H174V-1118H20V-889H174V-301C174 -96 296 16 520 16C580 16 647 9 714 -11L671 -236C649 -230 599 -223 576 -223C503 -223 474 -256 474 -327V-889H683ZM1159.28 22C1324.28 22 1432.28 -51 1486.28 -155H1496.28V0H1780.28V-753C1780.28 -1024 1546.28 -1132 1306.28 -1132C1056.28 -1132 876.28 -1021 819.28 -827L1094.28 -781C1118.28 -853 1189.28 -910 1305.28 -910C1417.28 -910 1480.28 -856 1480.28 -761V-756C1480.28 -683 1401.28 -675 1209.28 -656C989.28 -635 787.28 -563 787.28 -313C787.28 -92 946.28 22 1159.28 22ZM1244.28 -189C1145.28 -189 1075.28 -234 1075.28 -321C1075.28 -411 1149.28 -454 1260.28 -470C1326.28 -479 1445.28 -495 1482.28 -521V-400C1482.28 -282 1384.28 -189 1244.28 -189ZM2449.56 22C2742.56 22 2949.56 -125 2949.56 -345C2949.56 -504 2845.56 -603 2629.56 -647L2428.56 -687C2322.56 -709 2284.56 -748 2284.56 -804C2284.56 -871 2360.56 -917 2458.56 -917C2567.56 -917 2630.56 -863 2654.56 -787L2920.56 -834C2878.56 -1016 2719.56 -1132 2454.56 -1132C2171.56 -1132 1984.56 -1000 1984.56 -785C1984.56 -618 2090.56 -512 2306.56 -468L2499.56 -428C2597.56 -408 2643.56 -372 2643.56 -313C2643.56 -246 2572.56 -198 2458.56 -198C2335.56 -198 2263.56 -249 2234.56 -354L1955.56 -306C1994.56 -98 2179.56 22 2449.56 22ZM3121.84 0H3421.84V-359L3507.84 -456L3819.84 0H4172.84L3733.84 -633L4151.84 -1118H3804.84L3438.84 -688H3421.84V-1490H3121.84ZM4279.12 0H4579.12V-1118H4279.12ZM4429.12 -1264C4519.12 -1264 4594.12 -1332 4594.12 -1418C4594.12 -1503 4519.12 -1572 4429.12 -1572C4338.12 -1572 4264.12 -1503 4264.12 -1418C4264.12 -1332 4338.12 -1264 4429.12 -1264ZM5308.4 22C5568.4 22 5746.4 -99 5801.4 -285L5529.4 -336C5497.4 -250 5418.4 -204 5313.4 -204C5162.4 -204 5060.4 -298 5053.4 -481H5818.4V-565C5818.4 -947 5585.4 -1132 5293.4 -1132C4966.4 -1132 4756.4 -898 4756.4 -553C4756.4 -200 4966.4 22 5308.4 22ZM5055.4 -669C5067.4 -807 5153.4 -906 5296.4 -906C5435.4 -906 5514.4 -815 5529.4 -669ZM6436.679999999999 22C6729.679999999999 22 6936.679999999999 -125 6936.679999999999 -345C6936.679999999999 -504 6832.679999999999 -603 6616.679999999999 -647L6415.679999999999 -687C6309.679999999999 -709 6271.679999999999 -748 6271.679999999999 -804C6271.679999999999 -871 6347.679999999999 -917 6445.679999999999 -917C6554.679999999999 -917 6617.679999999999 -863 6641.679999999999 -787L6907.679999999999 -834C6865.679999999999 -1016 6706.679999999999 -1132 6441.679999999999 -1132C6158.679999999999 -1132 5971.679999999999 -1000 5971.679999999999 -785C5971.679999999999 -618 6077.679999999999 -512 6293.679999999999 -468L6486.679999999999 -428C6584.679999999999 -408 6630.679999999999 -372 6630.679999999999 -313C6630.679999999999 -246 6559.679999999999 -198 6445.679999999999 -198C6322.679999999999 -198 6250.679999999999 -249 6221.679999999999 -354L5942.679999999999 -306C5981.679999999999 -98 6166.679999999999 22 6436.679999999999 22Z";
-const WORDMARK_WIDTH = 7020;
+  "M75 -1237H531V0H837V-1237H1292V-1490H75ZM1657 22C1822 22 1930 -51 1984 -155H1994V0H2278V-753C2278 -1024 2044 -1132 1804 -1132C1554 -1132 1374 -1021 1317 -827L1592 -781C1616 -853 1687 -910 1803 -910C1915 -910 1978 -856 1978 -761V-756C1978 -683 1899 -675 1707 -656C1487 -635 1285 -563 1285 -313C1285 -92 1444 22 1657 22ZM1742 -189C1643 -189 1573 -234 1573 -321C1573 -411 1647 -454 1758 -470C1824 -479 1943 -495 1980 -521V-400C1980 -282 1882 -189 1742 -189ZM2978 22C3271 22 3478 -125 3478 -345C3478 -504 3374 -603 3158 -647L2957 -687C2851 -709 2813 -748 2813 -804C2813 -871 2889 -917 2987 -917C3096 -917 3159 -863 3183 -787L3449 -834C3407 -1016 3248 -1132 2983 -1132C2700 -1132 2513 -1000 2513 -785C2513 -618 2619 -512 2835 -468L3028 -428C3126 -408 3172 -372 3172 -313C3172 -246 3101 -198 2987 -198C2864 -198 2792 -249 2763 -354L2484 -306C2523 -98 2708 22 2978 22ZM3681 0H3981V-359L4067 -456L4379 0H4732L4293 -633L4711 -1118H4364L3998 -688H3981V-1490H3681ZM4869 0H5169V-1118H4869ZM5019 -1264C5109 -1264 5184 -1332 5184 -1418C5184 -1503 5109 -1572 5019 -1572C4928 -1572 4854 -1503 4854 -1418C4854 -1332 4928 -1264 5019 -1264ZM5929 22C6189 22 6367 -99 6422 -285L6150 -336C6118 -250 6039 -204 5934 -204C5783 -204 5681 -298 5674 -481H6439V-565C6439 -947 6206 -1132 5914 -1132C5587 -1132 5377 -898 5377 -553C5377 -200 5587 22 5929 22ZM5676 -669C5688 -807 5774 -906 5917 -906C6056 -906 6135 -815 6150 -669ZM7088 22C7381 22 7588 -125 7588 -345C7588 -504 7484 -603 7268 -647L7067 -687C6961 -709 6923 -748 6923 -804C6923 -871 6999 -917 7097 -917C7206 -917 7269 -863 7293 -787L7559 -834C7517 -1016 7358 -1132 7093 -1132C6810 -1132 6623 -1000 6623 -785C6623 -618 6729 -512 6945 -468L7138 -428C7236 -408 7282 -372 7282 -313C7282 -246 7211 -198 7097 -198C6974 -198 6902 -249 6873 -354L6594 -306C6633 -98 6818 22 7088 22Z";
+const WORDMARK_WIDTH = 7663;
 const WORDMARK_TOP = -1490; // ascender of the `k`; the baseline is 0
 
 const round = (value) => Number(value.toFixed(1));
@@ -48,28 +48,42 @@ export function squircle(size, inset = 0, n = 5) {
 }
 
 /**
- * The mark: a short list whose first item is done. A rounded square bullet with a tick and a bold
- * line, then two lighter rows that fade out. One colour; `check` is the tick, usually the colour
- * behind the mark. `scale` 1 is 586 by 514 units, centred on (cx, cy).
+ * The mark as outlines on a 1024 canvas, centred on (512, 512): three hexagon pieces seen from
+ * above, the top one lifted and ticked, the two under it faded. Each entry is an opacity and a path.
+ * The gaps and the tick are holes, so whatever is behind shows through (themed Android icons too).
  */
-export function mark(color, scale = 1, cx = 512, cy = 512, check = COLORS.white) {
-  const n = (value) => round(value * scale);
-  const x = (value) => round(cx + value * scale);
-  const y = (value) => round(cy + value * scale);
-  const square = (left, top, size, radius, opacity) =>
-    `<rect x="${x(left)}" y="${y(top)}" width="${n(size)}" height="${n(size)}" rx="${n(radius)}" fill="${color}" fill-opacity="${opacity}"/>`;
-  const line = (left, middle, width, height, opacity) =>
-    `<rect x="${x(left)}" y="${y(middle - height / 2)}" width="${n(width)}" height="${n(height)}" rx="${n(height / 2)}" fill="${color}" fill-opacity="${opacity}"/>`;
-  const tick = `<path d="M${x(-239.3)} ${y(-161.1)} l${n(28.8)} ${n(28.8)} l${n(52.8)} ${n(-57.6)}" fill="none" stroke="${check}" stroke-width="${n(23)}" stroke-linecap="round" stroke-linejoin="round"/>`;
-  return [
-    square(-293, -257, 188, 56, 1),
-    tick,
-    line(-67, -163, 360, 104, 1),
-    square(-241, 5, 84, 26, 0.6),
-    line(-99, 47, 392, 80, 0.6),
-    square(-241, 175, 84, 26, 0.35),
-    line(-99, 217, 330, 80, 0.35),
-  ].join("");
+export const MARK = [
+  [
+    1.0,
+    "M653.5 177.1L370.5 177.1L233.3 334.0L370.5 490.9L653.5 490.9L790.7 334.0ZM406.0 359.1L401.8 355.3L400.1 353.0L397.2 348.1L395.3 342.8L394.8 340.0L394.6 334.3L394.9 331.4L395.5 328.7L397.5 323.3L400.5 318.5L404.3 314.3L406.6 312.5L408.9 311.0L414.1 308.6L419.6 307.3L425.3 307.1L430.9 308.0L436.3 310.0L441.1 312.9L487.1 347.9L587.3 264.8L592.0 261.6L594.6 260.4L600.0 258.7L605.7 258.2L611.3 258.7L616.8 260.3L621.8 263.0L626.2 266.5L629.8 270.9L632.5 275.9L633.5 278.6L634.6 284.2L634.8 287.0L634.3 292.7L633.6 295.4L631.4 300.7L630.0 303.1L626.4 307.6L506.4 407.2L501.8 410.4L496.7 412.5L494.0 413.3L488.5 413.9L483.0 413.5L477.6 412.0L472.6 409.6Z",
+  ],
+  [0.88, "M668.0 528.3L794.0 384.2L794.0 360.6L668.0 504.7Z"],
+  [
+    0.76,
+    "M648.0 544.9L648.0 510.9L376.0 510.9L376.0 544.9ZM665.3 561.7L661.8 564.1L658.0 564.9L366.0 564.9L363.6 564.6L360.4 563.2L358.5 561.5L283.0 475.2L233.3 532.0L370.5 688.9L653.5 688.9L790.7 532.0L741.0 475.2ZM665.3 759.7L661.8 762.1L658.0 762.9L366.0 762.9L363.6 762.6L360.4 761.2L358.5 759.5L241.9 626.2L233.3 636.0L370.5 792.9L653.5 792.9L790.7 636.0L782.1 626.2Z",
+  ],
+  [
+    0.67,
+    "M794.0 582.2L794.0 558.6L668.0 702.7L668.0 726.3ZM794.0 686.2L794.0 662.6L668.0 806.7L668.0 830.3Z",
+  ],
+  [0.66, "M230.0 384.2L356.0 528.3L356.0 504.7L230.0 360.6Z"],
+  [
+    0.58,
+    "M648.0 742.9L648.0 708.9L376.0 708.9L376.0 742.9ZM648.0 846.9L648.0 812.9L376.0 812.9L376.0 846.9Z",
+  ],
+  [
+    0.5,
+    "M356.0 726.3L356.0 702.7L230.0 558.6L230.0 582.2ZM356.0 830.3L356.0 806.7L230.0 662.6L230.0 686.2Z",
+  ],
+];
+
+/** The mark in one colour, `scale` 1 being 564 by 670 units, centred on (cx, cy). */
+export function mark(color, scale = 1, cx = 512, cy = 512) {
+  const paths = MARK.map(
+    ([opacity, d]) =>
+      `<path d="${d}" fill="${color}" fill-opacity="${opacity}" fill-rule="evenodd"/>`
+  ).join("");
+  return `<g transform="translate(${cx} ${cy}) scale(${scale}) translate(-512 -512)">${paths}</g>`;
 }
 
 /** The wordmark "taskies", `height` tall from baseline to ascender, its left edge at x and baseline at y. */
@@ -88,8 +102,8 @@ const edge = (background, inset) =>
     : "";
 
 /** An app tile: the mark on a squircle. Rose with a white mark is the app icon. */
-const tile = (background = COLORS.white, color = COLORS.rose, inset = 40, scale = 1.1) =>
-  `<path d="${squircle(1024, inset)}" fill="${background}"/>${edge(background, inset)}${mark(color, scale, 512, 512, background === COLORS.white || background === COLORS.night ? COLORS.white : background)}`;
+const tile = (background = COLORS.white, color = COLORS.rose, inset = 40, scale = 1) =>
+  `<path d="${squircle(1024, inset)}" fill="${background}"/>${edge(background, inset)}${mark(color, scale)}`;
 
 /** Icon and wordmark side by side; `text` is the wordmark colour. */
 function lockup(text, background = COLORS.rose, color = COLORS.white) {
@@ -102,11 +116,11 @@ function lockup(text, background = COLORS.rose, color = COLORS.white) {
 }
 
 /** The full-bleed rose tile of the favicon: browser tabs are small and often white. */
-const favicon = () => tile(COLORS.rose, COLORS.white, 0, 1.25);
+const favicon = () => tile(COLORS.rose, COLORS.white, 0, 1.12);
 
 /** A full-bleed rose square with the mark inside the centre 80% circle, for maskable icons. */
 const maskable = () =>
-  `<rect width="1024" height="1024" fill="${COLORS.rose}"/>${mark(COLORS.white, 1, 512, 512, COLORS.rose)}`;
+  `<rect width="1024" height="1024" fill="${COLORS.rose}"/>${mark(COLORS.white, 1.1)}`;
 
 /** The repo social preview: the lockup centred on the sidebar tone, over a faint dot grid. */
 function banner() {
@@ -127,7 +141,7 @@ function banner() {
 const LOGO = "docs/brand/logo/svg/taskies";
 
 export function sources() {
-  const markOnly = (color, check) => svg(1024, 1024, mark(color, 1.5, 512, 512, check));
+  const markOnly = (color) => svg(1024, 1024, mark(color, 1.35));
   const words = (color) => {
     const height = 200;
     const width = Math.ceil((WORDMARK_WIDTH * height) / -WORDMARK_TOP);
@@ -139,9 +153,9 @@ export function sources() {
     [`${LOGO}-icon.svg`]: icon,
     [`${LOGO}-icon-light.svg`]: svg(1024, 1024, tile()),
     [`${LOGO}-icon-dark.svg`]: svg(1024, 1024, tile(COLORS.night, COLORS.rose)),
-    [`${LOGO}-mark.svg`]: markOnly(COLORS.rose, COLORS.white),
-    [`${LOGO}-mark-white.svg`]: markOnly(COLORS.white, COLORS.rose),
-    [`${LOGO}-mark-ink.svg`]: markOnly(COLORS.ink, COLORS.white),
+    [`${LOGO}-mark.svg`]: markOnly(COLORS.rose),
+    [`${LOGO}-mark-white.svg`]: markOnly(COLORS.white),
+    [`${LOGO}-mark-ink.svg`]: markOnly(COLORS.ink),
     [`${LOGO}-wordmark.svg`]: words(COLORS.ink),
     [`${LOGO}-wordmark-white.svg`]: words(COLORS.white),
     [`${LOGO}-lockup.svg`]: lockup(COLORS.ink),
@@ -160,16 +174,16 @@ export function sources() {
 
 // Raster targets: [file, size, svg body on a 1024 canvas].
 function rasters() {
-  // Every app icon is the rose tile with a white mark; the tick takes the rose behind it.
+  // Every app icon is the rose tile with a white mark.
   const { rose, white } = COLORS;
   const desktop = tile(rose, white);
   // Home screens mask the corners and refuse transparency: a full-bleed square.
-  const square = `<rect width="1024" height="1024" fill="${rose}"/>${mark(white, 1.1, 512, 512, rose)}`;
+  const square = `<rect width="1024" height="1024" fill="${rose}"/>${mark(white)}`;
   // Android adaptive icon: 108 dp canvas, everything inside the 66 dp safe circle, on rose
   // (`ic_launcher_background`).
-  const foreground = mark(white, 0.8, 512, 512, rose);
-  const round = `<circle cx="512" cy="512" r="510" fill="${rose}"/>${mark(white, 1, 512, 512, rose)}`;
-  const legacy = tile(rose, white, 48, 1.05);
+  const foreground = mark(white, 0.85);
+  const round = `<circle cx="512" cy="512" r="510" fill="${rose}"/>${mark(white)}`;
+  const legacy = tile(rose, white, 48, 0.98);
   const icons = "apps/dca/icons";
   const list = [
     [`${icons}/32x32.png`, 32, desktop],
@@ -362,7 +376,7 @@ async function brand() {
   }
   const { rose, white } = COLORS;
   const desktop = tile(rose, white);
-  const square = `<rect width="1024" height="1024" fill="${rose}"/>${mark(white, 1.1, 512, 512, rose)}`;
+  const square = `<rect width="1024" height="1024" fill="${rose}"/>${mark(white)}`;
   const icons = "docs/brand/icons";
   // Below 64 px the edge-to-edge favicon tile reads better than the inset one.
   for (const size of [16, 32, 48]) write(`${icons}/icon-${size}.png`, await png(size, favicon()));
@@ -372,6 +386,8 @@ async function brand() {
   write(`${icons}/android-chrome-192.png`, await png(192, desktop));
   write(`${icons}/android-chrome-512.png`, await png(512, desktop));
   write(`${icons}/maskable-512.png`, await png(512, maskable()));
+  // The Android themed icon: the adaptive foreground alone, tinted by the system.
+  write(`${icons}/monochrome-432.png`, await png(432, mark(white, 0.85)));
   const tabs = [];
   for (const size of [16, 32, 48]) tabs.push([size, await png(size, favicon())]);
   write(`${icons}/favicon.ico`, ico(tabs));
