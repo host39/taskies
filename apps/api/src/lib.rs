@@ -44,11 +44,14 @@ pub struct AppDependencies {
 
 /// The server backup service: backups of `records` and their attachment files (`blobs`),
 /// written to `ports.files` (`BACKUP_DIR`) and encrypted to `BACKUP_KEY`.
-pub fn backup_service(config: &BackupConfig, ports: Ports) -> BackupService {
+pub fn backup_service(config: &AppConfig, ports: Ports) -> BackupService {
+    let attachment_quota = config.attachments.quota;
+    let config = &config.backups;
     BackupService::new(
         ports,
         config.key.as_ref().map(|key| key.expose().to_owned()),
         Limits {
+            attachment_quota,
             keep: config.keep,
             storage: config.storage,
             interval: i64::try_from(config.interval.as_millis()).unwrap_or(i64::MAX),

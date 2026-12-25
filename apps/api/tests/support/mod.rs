@@ -269,7 +269,7 @@ fn app_on(config: AppConfig, auth: RsAuth) -> Router {
     let records = Arc::new(MemoryRecords::default());
     let blobs = Arc::new(MemoryBlobs::default());
     let backups = Arc::new(backup_service(
-        &config.backups,
+        &config,
         Ports {
             records: records.clone(),
             blobs: blobs.clone(),

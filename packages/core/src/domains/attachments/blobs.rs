@@ -96,6 +96,11 @@ pub trait BlobStore: Send + Sync {
     /// Every file of the user.
     async fn list(&self, user: Uuid) -> DomainResult<Vec<Stored>>;
 
+    /// Reclaims abandoned staging files. Object stores publish complete objects directly.
+    async fn clean_temporary(&self, _user: Uuid) -> DomainResult<u64> {
+        Ok(0)
+    }
+
     /// Every user with at least one stored file (for the cleanup job).
     async fn users(&self) -> DomainResult<Vec<Uuid>>;
 }

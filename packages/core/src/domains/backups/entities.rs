@@ -208,6 +208,8 @@ pub struct Snapshot {
 pub struct Limits {
     /// The most backups a user may keep.
     pub keep: u16,
+    /// Attachment quota applied when restoring missing files.
+    pub attachment_quota: u64,
     /// Bytes of backups one user may keep; the oldest are deleted past it, never the newest.
     pub storage: u64,
     /// Milliseconds between manual backups or between restores, tracked separately per user.
@@ -219,6 +221,7 @@ impl Default for Limits {
         Self {
             keep: 30,
             storage: 1024 * 1024 * 1024,
+            attachment_quota: 1024 * 1024 * 1024,
             interval: 10 * 60 * 1000,
         }
     }

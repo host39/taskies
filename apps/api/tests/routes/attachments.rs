@@ -245,3 +245,30 @@ async fn answers_quota_and_size_limits() {
     let response = app.clone().oneshot(request).await.expect("infallible");
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+#[tokio::test]
+async fn an_interrupted_upload_can_be_retried() {
+    let app = app().await;
+    let token = sign_up(&app, "alice").await;
+    push(&app, &token, record("a1", "note.txt", "text/plain")).await;
+    let uri = "/api/v1/attachments/a1";
+    let body = futures_util::stream::iter([
+        Ok("hel"),
+        Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset)),
+    ]);
+    let request = Request::put(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::from_stream(body))
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("infallible");
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        raw(&app, "GET", uri, &token, b"").await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        raw(&app, "PUT", uri, &token, b"hello").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(raw(&app, "GET", uri, &token, b"").await.bytes, b"hello");
+}

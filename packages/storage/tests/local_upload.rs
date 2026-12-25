@@ -1,0 +1,108 @@
+use std::fs::{self, FileTimes};
+use std::future::poll_fn;
+use std::path::{Path, PathBuf};
+use std::task::Poll;
+use std::time::{Duration, SystemTime};
+
+use bytes::Bytes;
+use taskies_core::{BlobKey, BlobStore};
+use taskies_storage::LocalBlobs;
+use uuid::Uuid;
+
+fn staging(folder: &Path) -> Vec<PathBuf> {
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".upload-")
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn cancelling_a_staged_upload_keeps_the_old_copy_and_allows_retry() {
+    let root = std::env::temp_dir().join(format!("upload-{}", Uuid::new_v4()));
+    let user = Uuid::new_v4();
+    let folder = root.join(user.to_string());
+    let key = BlobKey::new(user, "report");
+    let target = folder.join(key.name());
+    let blobs = LocalBlobs::new(&root);
+    blobs
+        .put(&key, Bytes::from_static(b"old"))
+        .await
+        .expect("original");
+    // Drive the normal operation only up to staging. The filesystem worker creates
+    // the file even though the caller no longer polls its future.
+    let mut upload = blobs.put(&key, Bytes::from_static(b"new"));
+    poll_fn(|cx| {
+        assert!(upload.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while staging(&folder).is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("staged");
+    drop(upload);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !staging(&folder).is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("staging cleaned");
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    blobs
+        .put(&key, Bytes::from_static(b"new"))
+        .await
+        .expect("retry");
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    assert!(staging(&folder).is_empty());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        for (path, expected) in [(&root, 0o700), (&folder, 0o700), (&target, 0o600)] {
+            assert_eq!(
+                fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                expected
+            );
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn reclaims_only_stale_unlocked_staging_files_of_the_requested_user() {
+    let root = std::env::temp_dir().join(format!("cleanup-{}", Uuid::new_v4()));
+    let user = Uuid::new_v4();
+    let folder = root.join(user.to_string());
+    let blobs = LocalBlobs::new(&root);
+    let key = BlobKey::new(user, "report");
+    blobs.put(&key, Bytes::from_static(b"kept")).await.unwrap();
+    let stage = || folder.join(format!(".upload-{}", Uuid::new_v4().simple()));
+    let (old, recent, active, unrelated) =
+        (stage(), stage(), stage(), folder.join(".upload-notes"));
+    let past = FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(7200));
+    for path in [&old, &active, &unrelated] {
+        fs::File::create(path).unwrap().set_times(past).unwrap();
+    }
+    fs::write(&recent, b"recent").unwrap();
+    let held = fs::File::open(&active).unwrap();
+    held.lock().unwrap();
+    assert_eq!(blobs.clean_temporary(Uuid::new_v4()).await.unwrap(), 0);
+    assert_eq!(blobs.clean_temporary(user).await.unwrap(), 1);
+    assert!(!old.exists());
+    assert!(active.exists() && recent.exists() && unrelated.exists());
+    assert_eq!(blobs.list(user).await.unwrap().len(), 1);
+    drop(held);
+    assert_eq!(blobs.clean_temporary(user).await.unwrap(), 1);
+    fs::remove_dir_all(root).unwrap();
+}

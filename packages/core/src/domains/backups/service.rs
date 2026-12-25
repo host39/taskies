@@ -13,6 +13,7 @@ use taskies_backup::import::{ARCHIVE_LIMIT, open_snapshot};
 use taskies_backup::{Attachment, Backup, is_safe_id};
 use uuid::Uuid;
 
+use crate::domains::attachments::service::check_quota;
 use crate::domains::attachments::{BlobKey, BlobStore, BlobStream};
 use crate::domains::backups::entities::{
     Limits, Overview, Preview, Restored, Settings, Snapshot, State, Trigger,
@@ -396,6 +397,43 @@ impl BackupService {
         })
     }
 
+    /// Account for all missing files before publishing any of them. Use the same
+    /// reservation as uploads, including when the API runs on several hosts.
+    async fn restore_files(&self, user: Uuid, backup: Backup) -> DomainResult<()> {
+        let reservation = self.records.begin(user).await?;
+        let stored = self.blobs.list(user).await?;
+        let used = stored
+            .iter()
+            .map(|file| file.size)
+            .fold(0, u64::saturating_add);
+        let mut keys: HashSet<_> = stored.into_iter().map(|file| file.key).collect();
+        let readable: HashSet<_> = backup.data.attachments.iter().map(|row| &row.id).collect();
+        let mut missing = Vec::new();
+        let mut extra = 0_u64;
+        for file in backup.attachments {
+            let key = if readable.contains(&file.id) {
+                BlobKey::new(user, &file.id)
+            } else {
+                let Some(key) = BlobKey::parse(user, &file.id) else {
+                    continue;
+                };
+                key
+            };
+            if keys.insert(key.clone()) {
+                extra = extra.saturating_add(file.bytes.len() as u64);
+                missing.push((key, file.bytes));
+            }
+        }
+        if !missing.is_empty() {
+            check_quota(used, extra, self.limits.attachment_quota)?;
+        }
+        for (key, bytes) in missing {
+            self.blobs.put(&key, Bytes::from(bytes)).await?;
+        }
+        drop(reservation);
+        Ok(())
+    }
+
     async fn prepare(
         &self,
         user: Uuid,
@@ -404,26 +442,8 @@ impl BackupService {
         mut revisions: HashSet<i64>,
         now: i64,
     ) -> DomainResult<(Box<dyn RecordTransaction>, usize, usize)> {
-        // Files first, and only missing ones: attachment files never change under one id, and
-        // a restore that fails later leaves at most unused files, which cleanup removes.
-        let readable: HashSet<&str> = backup
-            .data
-            .attachments
-            .iter()
-            .map(|row| row.id.as_str())
-            .collect();
-        for file in backup.attachments {
-            let key = if readable.contains(file.id.as_str()) {
-                BlobKey::new(user, &file.id)
-            } else {
-                let Some(key) = BlobKey::parse(user, &file.id) else {
-                    continue;
-                };
-                key
-            };
-            if self.blobs.get(&key).await?.is_none() {
-                self.blobs.put(&key, Bytes::from(file.bytes)).await?;
-            }
+        if !backup.attachments.is_empty() {
+            self.restore_files(user, backup).await?;
         }
 
         let mut transaction = self.records.begin(user).await?;
@@ -487,6 +507,7 @@ impl BackupService {
     pub async fn clean(&self, now: i64, grace: i64) -> DomainResult<u64> {
         let mut deleted = 0;
         for user in self.files.users().await? {
+            deleted += self.files.clean_temporary(user).await?;
             let known: HashSet<String> = self
                 .repository
                 .list(user)

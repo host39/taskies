@@ -245,3 +245,51 @@ async fn immediate_undo_is_allowed_once_per_restore_interval() {
         .await
         .expect("later");
 }
+
+#[tokio::test]
+async fn restore_reserves_all_missing_files_before_writing_any() {
+    let setup = setup_with(Limits {
+        attachment_quota: 10,
+        ..Limits::default()
+    });
+    push(&setup, "tasks", "t1", Some(task("t1", "Work")), 1).await;
+    for id in ["a", "b"] {
+        push(
+            &setup,
+            "attachments",
+            id,
+            Some(file_record(id, b"hello")),
+            1,
+        )
+        .await;
+        setup
+            .attachments
+            .upload(user(), id, Bytes::from_static(b"hello"), None)
+            .await
+            .expect("file");
+    }
+    let source = setup.service.run(user(), NOON).await.expect("backup");
+    for id in ["a", "b"] {
+        setup.attachments.delete(user(), id).await.expect("delete");
+    }
+    let existing = BlobKey::new(user(), "other");
+    setup
+        .blobs
+        .put(&existing, Bytes::from_static(b"keep"))
+        .await
+        .expect("original");
+    let error = setup
+        .service
+        .restore(user(), source.id, NOON + 1)
+        .await
+        .expect_err("full");
+    assert_eq!(error.code(), crate::QUOTA_EXCEEDED);
+    assert_eq!(setup.blobs.count(), 1);
+    assert!(setup.blobs.delete(&existing).await.expect("free space"));
+    setup
+        .service
+        .restore(user(), source.id, NOON + 2)
+        .await
+        .expect("retry");
+    assert_eq!(setup.blobs.count(), 2);
+}
