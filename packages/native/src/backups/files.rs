@@ -176,7 +176,7 @@ pub fn prune(folder: &Path, keep: usize) -> Result<(), String> {
 }
 
 #[cfg(all(test, unix))]
-#[path = "../../tests/backup_permissions.rs"]
+#[path = "../../tests/backups/permissions.rs"]
 mod permissions;
 
 #[cfg(test)]
