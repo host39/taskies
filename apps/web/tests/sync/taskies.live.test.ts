@@ -934,7 +934,17 @@ async function sealed(names: string[]) {
     const { workspace, sync } = device;
     const office = await workspace.addProject({ name: "Office", account: device.account });
     const garden = await workspace.addProject({ name: "Garden", account: second.id });
-    const report = await workspace.addTask({ projectId: office.id, title: "Report" });
+    const report = await workspace.addTask({
+      projectId: office.id,
+      title: "Report",
+      notes: "Keep the original notes",
+    });
+    const bytes = file(200_003);
+    await workspace.addAttachment(report.id, {
+      name: "report.txt",
+      type: "text/plain",
+      bytes,
+    });
     await workspace.addTask({ projectId: garden.id, title: "Roses" });
     await workspace.addTask({ projectId: INBOX, title: "Only here" });
     await device.synced();
@@ -948,7 +958,23 @@ async function sealed(names: string[]) {
     expect(await titles(work)).toEqual(["Report"]);
     expect(await titles(home)).toEqual(["Roses"]);
 
-    // Moving a project moves its records, and only them.
+    const observers = await Promise.all(
+      [false, true].map(async (destinationFirst) => {
+        const observer = await Device.open(work);
+        const destination = await observer.sync.addAccount(
+          { kind: "taskies", name: "Home", url: SERVER, order: 1 },
+          home
+        );
+        await observer.synced();
+        expect(observer.task(report.id)?.title).toBe("Report");
+        const order = destinationFirst
+          ? [destination.id, observer.account]
+          : [observer.account, destination.id];
+        return { observer, order };
+      })
+    );
+
+    // Move the project and sync the accounts in both orders on devices that already have it.
     const moved = await workspace.moveToAccount(office.id, second.id);
     await device.synced();
     expect(await titles(work)).toEqual([]);
@@ -957,6 +983,19 @@ async function sealed(names: string[]) {
     expect(device.workspace.snapshot().tasks.find((task) => task.projectId === moved)?.title).toBe(
       "Report"
     );
+    for (const { observer, order } of observers) {
+      await observer.sync.run(order[0]);
+      await observer.restart();
+      await observer.sync.run(order[1]);
+      const state = observer.workspace.snapshot();
+      const movedTasks = state.tasks.filter((task) => task.projectId === moved);
+      expect(movedTasks).toHaveLength(1);
+      expect(movedTasks[0]).toMatchObject({ title: "Report", notes: "Keep the original notes" });
+      expect(observer.task(report.id)).toBeUndefined();
+      const attachments = state.attachments.filter((row) => row.taskId === movedTasks[0].id);
+      expect(attachments).toHaveLength(1);
+      expect(await observer.bytes(attachments[0].id)).toEqual(new Uint8Array(bytes));
+    }
   });
 
   test("turning encryption on and off keeps every record and file", async () => {
