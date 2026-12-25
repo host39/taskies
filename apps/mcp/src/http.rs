@@ -14,21 +14,22 @@
 //! initialize-based protocol versions allow, so there is no GET stream: other methods get `405`.
 
 use std::collections::HashMap;
-use std::future::IntoFuture;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Form, Query, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Form, Query, Request, State};
 use axum::http::header::{
     AUTHORIZATION, CACHE_CONTROL, CONTENT_SECURITY_POLICY, COOKIE, LOCATION, ORIGIN, SET_COOKIE,
     WWW_AUTHENTICATE, X_FRAME_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::{Next, from_fn};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
+use rsauth::{IpRange, RateLimiter};
 use serde_json::{Value, json};
 use taskies_client::records::Cache;
 use taskies_client::signin::{self, Session};
@@ -45,10 +46,6 @@ use crate::pages;
 
 /// The largest request body.
 const BODY_LIMIT: usize = 1024 * 1024;
-
-/// How long open requests have to finish once the server is asked to stop: below the 10 seconds
-/// `docker stop` waits before it kills the process.
-const SHUTDOWN: Duration = Duration::from_secs(8);
 
 /// The longest a sign-in waits for a free slot.
 const WAIT: Duration = Duration::from_secs(20);
@@ -94,6 +91,8 @@ pub struct Options {
     pub plain: bool,
     /// Origins that may call `/mcp` from a browser; any other `Origin` header is refused.
     pub origins: Vec<String>,
+    /// Reverse proxies allowed to report the original visitor's address.
+    pub proxies: Vec<IpRange>,
 }
 
 struct Hosted {
@@ -103,6 +102,9 @@ struct Hosted {
     origins: Vec<String>,
     authority: Authority,
     signing: Semaphore,
+    tools: Semaphore,
+    proxies: Vec<IpRange>,
+    attempts: RateLimiter,
     /// Sign-ins at the API's OpenID Connect provider that are under way.
     flows: Flows,
     /// The API's sign-in methods, kept a while so page views do not each cost it a request.
@@ -185,32 +187,66 @@ pub async fn serve(options: Options) -> BridgeResult<()> {
         .map_err(|error| {
             BridgeError::Usage(format!("Cannot listen on {}: {error}", options.listen))
         })?;
-    let app = router(server, &options.url, options.origins)?;
+    let app = hosted_router(server, &options.url, options.origins, options.proxies)?;
     tracing::info!(listen = %options.listen, url = %options.url, "mcp.http.listening");
-    let server = axum::serve(listener, app).with_graceful_shutdown(stop());
-    let late = async {
-        stop().await;
-        tokio::time::sleep(SHUTDOWN).await;
+    taskies_http::serve(listener, app, taskies_http::Limits::default(), stop())
+        .await
+        .map_err(|error| BridgeError::Internal(error.to_string()))
+}
+
+async fn deadline(request: Request, next: Next) -> Response {
+    let seconds = if request.uri().path() == "/mcp" {
+        180
+    } else {
+        60
     };
-    tokio::select! {
-        served = server.into_future() => {
-            served.map_err(|error| BridgeError::Internal(error.to_string()))
-        }
-        () = late => {
-            tracing::warn!("mcp.http.shutdown.requests-dropped");
-            Ok(())
-        }
-    }
+    tokio::time::timeout(Duration::from_secs(seconds), next.run(request))
+        .await
+        .unwrap_or_else(|_| StatusCode::REQUEST_TIMEOUT.into_response())
+}
+
+fn attempts() -> RateLimiter {
+    RateLimiter::per(
+        Arc::new(rsauth::ports::SystemClock),
+        10,
+        Duration::from_secs(15 * 60).try_into().expect("15 minutes"),
+    )
+}
+
+type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
+
+fn visitor(peer: Peer, headers: &HeaderMap, trusted: &[IpRange]) -> Option<IpAddr> {
+    let forwarded = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|header| header.to_str().ok());
+    rsauth::client_ip(
+        peer.map(|Extension(ConnectInfo(addr))| addr.ip()),
+        forwarded,
+        trusted,
+    )
 }
 
 /// The routes, for `serve` and tests. `url` is the public address (see [`Options::url`]).
 pub fn router(server: Server, url: &str, origins: Vec<String>) -> BridgeResult<Router> {
+    hosted_router(server, url, origins, Vec::new())
+}
+
+fn hosted_router(
+    server: Server,
+    url: &str,
+    origins: Vec<String>,
+    proxies: Vec<IpRange>,
+) -> BridgeResult<Router> {
     let hosted = Arc::new(Hosted {
         server,
         url: public(url)?,
         origins,
         authority: Authority::default(),
         signing: Semaphore::new(SIGN_INS),
+        tools: Semaphore::new(4),
+        proxies,
+        attempts: attempts(),
         flows: Flows::default(),
         offer: tokio::sync::Mutex::default(),
     });
@@ -225,6 +261,7 @@ pub fn router(server: Server, url: &str, origins: Vec<String>) -> BridgeResult<R
         .route("/unlock", post(open))
         .route("/token", post(token))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(from_fn(deadline))
         .with_state(hosted))
 }
 
@@ -496,6 +533,7 @@ fn foreign(hosted: &Hosted, headers: &HeaderMap) -> Option<Response> {
 /// the code back, or sends the browser to the API's OpenID Connect provider.
 async fn sign_in(
     State(hosted): State<Arc<Hosted>>,
+    peer: Peer,
     headers: HeaderMap,
     Form(params): Form<HashMap<String, String>>,
 ) -> Response {
@@ -510,6 +548,17 @@ async fn sign_in(
         Ok(offer) => offer,
         Err(error) => return unreachable(&error),
     };
+    let address = visitor(peer, &headers, &hosted.proxies);
+    if hosted.attempts.check(address).is_err() {
+        return form(
+            &hosted,
+            &checked,
+            &offer,
+            Some("Too many sign-in attempts. Try again later."),
+            "",
+            StatusCode::TOO_MANY_REQUESTS,
+        );
+    }
     if params.get("method").map(String::as_str) == Some("provider") {
         return leave(&hosted, &checked, &offer, params).await;
     }
@@ -536,7 +585,8 @@ async fn sign_in(
     }
     // The device token is not kept: here it would stand for everybody who uses this server.
     let agent = checked.agent();
-    let signed = match signin::password(&hosted.server, username, &password, None, &agent).await {
+    let server = hosted.server.for_visitor(address);
+    let signed = match signin::password(&server, username, &password, None, &agent).await {
         Ok(signed) => signed,
         Err(error) => return again(&readable(&error), StatusCode::UNAUTHORIZED),
     };
@@ -546,7 +596,15 @@ async fn sign_in(
         return again(PENDING, StatusCode::FORBIDDEN);
     }
     let key = Some(signed.export_key.as_slice());
-    let opened = match unlock(&hosted.server, &session.token, key, &secret).await {
+    let opened = match unlock(
+        &hosted.server,
+        &session.token,
+        key,
+        &secret,
+        !secret.is_empty(),
+    )
+    .await
+    {
         Ok(opened) => opened,
         Err(error) => {
             signin::sign_out(&hosted.server, &session.token).await;
@@ -620,7 +678,11 @@ async fn leave(
             StatusCode::BAD_REQUEST,
         );
     };
+    let encrypted = request.get("secret").is_some_and(|value| !value.is_empty());
     request.retain(|name, _| KEPT.contains(&name.as_str()));
+    if encrypted {
+        request.insert("encrypted".into(), String::new());
+    }
     if !Flows::fits(&request) {
         return html(
             StatusCode::BAD_REQUEST,
@@ -648,6 +710,7 @@ async fn leave(
 /// for the passphrase of an encrypted account first.
 async fn callback(
     State(hosted): State<Arc<Hosted>>,
+    peer: Peer,
     headers: HeaderMap,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
@@ -667,7 +730,10 @@ async fn callback(
     let again = |message: &str, status: StatusCode| {
         form(&hosted, &checked, &offer, Some(message), "", status)
     };
-    let session = match oidc::redeem(&hosted.server, &trip, &params, &checked.agent()).await {
+    let server = hosted
+        .server
+        .for_visitor(visitor(peer, &headers, &hosted.proxies));
+    let session = match oidc::redeem(&server, &trip, &params, &checked.agent()).await {
         Ok(session) => session,
         Err(error) => return again(&readable(&error), StatusCode::UNAUTHORIZED),
     };
@@ -675,7 +741,15 @@ async fn callback(
         signin::sign_out(&hosted.server, &session.token).await;
         return again(PENDING, StatusCode::FORBIDDEN);
     }
-    match unlock(&hosted.server, &session.token, None, "").await {
+    match unlock(
+        &hosted.server,
+        &session.token,
+        None,
+        "",
+        request.contains_key("encrypted"),
+    )
+    .await
+    {
         Ok(opened) => {
             let read_only = request.contains_key("read_only");
             approve(&hosted, &checked, read_only, session, opened)
@@ -711,7 +785,7 @@ async fn open(
     let secret = Zeroizing::new(params.remove("secret").unwrap_or_default());
     let permit = tokio::time::timeout(WAIT, hosted.signing.acquire()).await;
     let (message, tries, status) = if let Ok(Ok(_permit)) = permit {
-        match unlock(&hosted.server, &session.token, None, &secret).await {
+        match unlock(&hosted.server, &session.token, None, &secret, true).await {
             Ok(opened) => {
                 let read_only = request.contains_key("read_only");
                 return approve(&hosted, &checked, read_only, session, opened)
@@ -719,6 +793,13 @@ async fn open(
                     .unwrap_or_else(|| {
                         html(StatusCode::SERVICE_UNAVAILABLE, pages::problem(FULL))
                     });
+            }
+            Err(BridgeError::KeyChanged) => {
+                signin::sign_out(&hosted.server, &session.token).await;
+                return html(
+                    StatusCode::UNAUTHORIZED,
+                    pages::problem(&readable(&BridgeError::KeyChanged)),
+                );
             }
             Err(error) => (readable(&error), tries + 1, StatusCode::UNAUTHORIZED),
         }
@@ -788,6 +869,7 @@ fn readable(error: &BridgeError) -> String {
     match error {
         BridgeError::Usage(message) | BridgeError::NoSlot(message) => message.clone(),
         BridgeError::SecondStep => "This account needs a second sign-in step, which this sign-in page does not offer yet. Use taskies-mcp on your own device with a session token instead.".into(),
+        BridgeError::KeyChanged => "The server could not confirm encryption. Check your account in Taskies before reconnecting.".into(),
         BridgeError::Locked => "This account is end-to-end encrypted, and its sign-in does not unlock it. Enter its encryption passphrase or a recovery key.".into(),
         BridgeError::WrongSecret | BridgeError::RecoveryTypo | BridgeError::Tampered => error.to_string(),
         BridgeError::Server { status: 429, .. } => "Too many sign-in attempts. Wait a while and try again.".into(),
@@ -805,8 +887,12 @@ async fn unlock(
     token: &str,
     export_key: Option<&[u8]>,
     secret: &str,
+    encrypted: bool,
 ) -> BridgeResult<(Option<String>, Cache)> {
     let Some(header) = sync::vault(server, token).await? else {
+        if encrypted {
+            return Err(BridgeError::KeyChanged);
+        }
         return Ok((None, Cache::plain()));
     };
     let keys = vault::unlock(server, token, header, export_key, secret, 0).await?;
@@ -858,12 +944,15 @@ async fn token(
 /// The refresh grant, after checking the session with the API: a revoked session ends the
 /// grant here too, not only at the next tool call.
 async fn refresh(
-    hosted: &Hosted,
+    hosted: &Arc<Hosted>,
     token: &str,
     client: &str,
 ) -> Result<crate::oauth::Tokens, Refusal> {
     let refused = || Refusal::new("invalid_grant", "The refresh token is unknown or used.");
-    let (id, grant) = hosted.authority.holder(token).ok_or_else(refused)?;
+    let (id, grant) = hosted.authority.holder(token).map_err(|ended| {
+        hosted.sign_out(ended);
+        refused()
+    })?;
     match sync::vault(&hosted.server, &grant.session).await {
         Err(BridgeError::Expired) => {
             hosted.authority.end(&id);
@@ -882,7 +971,9 @@ async fn refresh(
         }
         Ok(_) => {}
     }
-    hosted.authority.refresh(token, client)
+    let (result, ended) = hosted.authority.refresh(token, client);
+    hosted.sign_out(ended);
+    result
 }
 
 // --- MCP ---
@@ -1002,7 +1093,14 @@ async fn tool(
     grant: &Grant,
     call: &Call,
 ) -> BridgeResult<Outcome> {
-    let kid = match sync::vault(&hosted.server, &grant.session).await {
+    let mut cache = grant.cache.lock().await;
+    let _slot = hosted
+        .tools
+        .acquire()
+        .await
+        .map_err(|_| BridgeError::Expired)?;
+    let server = hosted.server.bounded(32 * 1024 * 1024);
+    let kid = match sync::vault(&server, &grant.session).await {
         Err(BridgeError::Expired) => {
             hosted.authority.end(id);
             tracing::info!("mcp.oauth.session-ended");
@@ -1017,6 +1115,19 @@ async fn tool(
         tracing::warn!("mcp.oauth.vault-changed");
         return Err(BridgeError::KeyChanged);
     }
-    let mut cache = grant.cache.lock().await;
-    sync::run(&hosted.server, &grant.session, &mut cache, call).await
+    let records = ActiveRecords(&mut cache);
+    sync::run(&server, &grant.session, records.0, call).await
 }
+
+/// A cancelled or timed-out tool must release its rows just like a completed one.
+struct ActiveRecords<'a>(&'a mut Cache);
+
+impl Drop for ActiveRecords<'_> {
+    fn drop(&mut self) {
+        self.0.discard_records();
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/hosted/http.rs"]
+mod tests;

@@ -83,9 +83,10 @@ docker run -d --name taskies-mcp --read-only -p 3100:3100 \
 - `TASKIES_MCP_SERVER` is the API's base URL. When that is not the API's `AUTH_PUBLIC_URL`, set `TASKIES_MCP_APP_URL` to it: sign-ins are made for that address. To reach the API over a private network without TLS (`http://api:3000` on a Docker network), also set `TASKIES_MCP_ALLOW_HTTP=true`; never across the internet, as session tokens would travel in the clear.
 - With OpenID Connect on the API, register `https://mcp.example.com/callback` as another redirect URI of the same client ([mcp.md](./mcp.md#openid-connect)); the container then needs outbound HTTPS to the provider. Do not put a portal in front of this host: AI clients cannot pass it.
 - `TASKIES_MCP_ORIGINS` lists browser origins that may call `/mcp` (comma-separated); requests with any other `Origin` header are refused.
-- It keeps sign-ins, data keys and records in memory and nothing on disk, so it needs no volume; after a restart people sign in again. Logs go to stderr; `TASKIES_MCP_LOG=info` logs sign-ins and each tool call by name, never a secret.
+- It keeps sign-ins, data keys and records in memory and nothing on disk, so it needs no volume; after a restart people sign in again. Hosted logs go to stderr. By default they include sign-ins, session endings and tool names. Set `TASKIES_MCP_LOG=warn` to reduce output.
 - Whoever runs it can read the tasks of everyone who signs in there, encrypted accounts included ([mcp.md](./mcp.md#trust)).
-- Every sign-in through it reaches the API from its address, so the API's per-address limit (`AUTH_IP_FAILURE_LIMIT`, [env.md](./env.md#authentication)) counts the failed sign-ins of everyone using it together; the per-account lockout still applies to each account. It keeps no device token, as one would stand for everybody who signs in there.
+- On the MCP server, set `TASKIES_MCP_TRUSTED_PROXIES` to the addresses or narrow CIDR ranges of your reverse proxies. Configure those proxies to set or append the real visitor address in `X-Forwarded-For`. With no trusted proxy the socket peer counts as the visitor.
+- On the API, add the MCP server's dedicated source address to `AUTH_TRUSTED_PROXIES` so rsauth uses the visitor address MCP supplies. If another proxy sits between them, configure each trusted hop. Never trust a shared client network. Without this setting the API counts all MCP sign-in failures against one address, and one visitor can interrupt other people's sign-ins. Per-account lockout still applies.
 
 ## Web App
 

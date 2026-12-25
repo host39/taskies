@@ -43,14 +43,25 @@ async fn main() -> ExitCode {
     // The server client passes its provider explicitly; this keeps any other TLS client on
     // aws-lc-rs with the hybrid post-quantum key exchange first. Fails only when one is installed.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let command = if args.first().is_some_and(|arg| arg == "--profile") {
+        args.get(2)
+    } else {
+        args.first()
+    };
+    let default = if command.is_some_and(|arg| arg == "http") {
+        "taskies_mcp=info,warn"
+    } else {
+        "warn"
+    };
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("TASKIES_MCP_LOG")
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default)),
         )
         .init();
-    match run(std::env::args().skip(1).collect()).await {
+    match run(args).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             say(&advice(&error));
@@ -166,7 +177,21 @@ fn hosting(
             .filter(|origin| !origin.is_empty())
             .map(str::to_owned),
     );
+    let proxies = env("TASKIES_MCP_TRUSTED_PROXIES")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value.parse().map_err(|_| {
+                BridgeError::Usage(
+                    "Expected IP addresses or CIDR ranges in TASKIES_MCP_TRUSTED_PROXIES.".into(),
+                )
+            })
+        })
+        .collect::<BridgeResult<_>>()?;
     Ok(http::Options {
+        proxies,
         listen,
         server,
         app: app.or_else(|| env("TASKIES_MCP_APP_URL")),

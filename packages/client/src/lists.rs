@@ -89,6 +89,12 @@ impl Lists {
         }
     }
 
+    /// Drop open group material between hosted tool calls. Keep the list ownership and
+    /// group bindings checked during the grant's previous calls.
+    pub(crate) fn release_groups(&mut self) {
+        self.groups.clear();
+    }
+
     pub fn hold(&mut self, group: Group) {
         self.groups.insert(group.header().group.clone(), group);
     }

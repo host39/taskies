@@ -133,6 +133,12 @@ Notifications (`notifications/initialized`) get `202`.
 | `--listen ADDRESS` | `TASKIES_MCP_LISTEN` | `127.0.0.1:3100` |
 | `--allow-http` | `TASKIES_MCP_ALLOW_HTTP=true` | Off: plain `http://` to the API only on `localhost`; on, also to an API on a private network |
 | `--origin ORIGIN` (repeatable) | `TASKIES_MCP_ORIGINS` (comma-separated) | None |
+| Environment only | `TASKIES_MCP_TRUSTED_PROXIES` | None. Comma-separated IP addresses or CIDR ranges for reverse proxies that set `X-Forwarded-For` |
+| Environment only | `TASKIES_MCP_LOG` | `taskies_mcp=info,warn` in HTTP mode and `warn` over stdio |
+
+The HTTP listener accepts up to 1,024 connections and waits 10 seconds for headers. The request deadline is 60 seconds for sign-in and 180 seconds for MCP. Each visitor address has a budget of ten sign-in attempts, refilled over 15 minutes. A proxy setup needs [trusted addresses on both services](./deployment-container.md#mcp) so that other visitors keep their own budgets.
+
+The hosted server runs up to four tool calls at a time. Each call reads up to 32 MiB of API responses in total. It releases record bodies when the call finishes or is cancelled and pulls again for the next call. The grant retains its vault keys, sharing revision and list ownership bindings. For larger accounts, use the [stdio transport](#stdio).
 
 ### Sign-In
 
@@ -157,19 +163,20 @@ To run the hosted sign-in check with Node 22 or newer and Chromium, use `cargo t
 On submit with a password `taskies-mcp`:
 
 1. Signs in to the API over OPAQUE with rsauth's client (the key stretching runs on this machine, at most two sign-ins at a time; others wait up to 20 seconds, then get "busy, try again"). It keeps no device token, which would stand for everybody who signs in here, so an account that strangers locked waits here too. The result is a normal rsauth session, which the account's session list (`GET /api/auth/sessions`, Settings, Accounts) shows as `taskies-mcp (<client name>)`.
-2. Reads the vault. Without one, the connection is plain. With one, the sign-in's OPAQUE export key opens the vault's [password slot](./e2ee.md#password-slot), with no other prompt; without a password slot (or a stale one), the passphrase or recovery key typed on the page opens it. A wrong or missing key signs the new session out again and shows the page with the error.
+2. Reads the vault. Without one, a connection can proceed only when the encryption field is empty. Supplying a passphrase or recovery key requires a vault. The unlock page always requires a vault. If the server cannot confirm encryption, MCP signs the new session out. With one, the sign-in's OPAQUE export key opens the vault's [password slot](./e2ee.md#password-slot), with no other prompt; without a password slot (or a stale one), the passphrase or recovery key typed on the page opens it. A wrong or missing key signs the new session out again and shows the page with the error.
 3. Keeps a grant in memory: the session, the vault's key id, the data key inside the records cache, and the access (full or read only). The code it sends back is good for one exchange within 60 seconds.
 
 A grant ends, and its tokens stop working at once, when:
 
 - **The session is revoked or expires** in Taskies (signing it out, "Sign out other devices", a password change). Every tool call and every refresh first reads the account's vault with the session (`GET /api/auth/vault`), so the next one answers `401` (or `invalid_grant`) and the client starts the sign-in again.
+- **A redeemed authorization code or rotated refresh token is presented again.** The server ends the grant, including its current tokens. A grant also needs a fresh sign-in after 1,024 refreshes to bound the credential history.
 - **The vault changes**: the account turned encryption on, off, or to another key. The grant ends and its session is signed out, so a server can never switch a connection to plaintext or another key; the person confirms by signing in again.
 - **`taskies-mcp` restarts**: grants, data keys and records live in memory only, so people sign in again.
 - It is unused for 30 days, or the same account signs in an eleventh time (each account keeps its 10 most recently used grants). One server holds at most 1,024 grants across everyone; past that, the page says it is full. A code that is never exchanged expires after 60 seconds and its session is signed out.
 
 An account that still waits for an administrator's approval is told so and not connected. Accounts whose password sign-in needs a second step (two-factor authentication), and accounts that sign in with email or a passkey only, cannot use the page yet. They use the [stdio](#stdio) transport with `--token` on their own device.
 
-Writes follow the same rules as stdio: each is sealed under the vault's key id before it leaves, a pulled record that is not an envelope of that key is left out (until an app has encrypted it again), and tools never write attachments. The sign-in does not move a password record after a rotation of the server's OPAQUE setup (rsauth ADR-017); the person's next sign-in in the Taskies app does that and wraps the password slot again.
+For encrypted accounts, writes follow the same rules as stdio. Each is sealed under the vault's key id before it leaves, a pulled record that is not an envelope of that key is left out (until an app has encrypted it again), and tools never write attachments. The sign-in does not move a password record after a rotation of the server's OPAQUE setup (rsauth ADR-017); the person's next sign-in in the Taskies app does that and wraps the password slot again.
 
 ### OpenID Connect
 

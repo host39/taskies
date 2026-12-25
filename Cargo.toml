@@ -33,6 +33,7 @@ taskies-crypto = { path = "packages/crypto" }
 taskies-database = { path = "packages/database" }
 taskies-domain = { path = "packages/domain" }
 taskies-etesync = { path = "packages/etesync" }
+taskies-http = { path = "packages/http" }
 taskies-logger = { path = "packages/logger" }
 taskies-mcp = { path = "apps/mcp" }
 taskies-middleware = { path = "packages/middleware" }
