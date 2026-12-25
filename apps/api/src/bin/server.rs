@@ -1,20 +1,25 @@
-//! HTTP server and one-shot migration command.
+//! HTTP server and one-shot operator commands.
 
 use std::process::ExitCode;
 
 use taskies_api::helpers::bootstrap::ApiContext;
 use taskies_api::helpers::serve::{Limits, serve as serve_app};
 use taskies_core::BoxError;
-use taskies_database::operations::migrate;
+use taskies_database::operations::{migrate, unlock};
 use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> Result<ExitCode, BoxError> {
     let mut args = std::env::args_os().skip(1);
-    match (args.next(), args.next()) {
-        (None, None) => Ok(run().await),
-        (Some(command), None) if command == "migrate" => Ok(migrate::execute().await),
-        _ => Err("usage: server [migrate]".into()),
+    match (args.next(), args.next(), args.next()) {
+        (None, None, None) => Ok(run().await),
+        (Some(command), None, None) if command == "migrate" => Ok(migrate::execute().await),
+        (Some(command), Some(username), None) if command == "unlock" => {
+            let username = username.to_str().ok_or("username must be UTF-8")?;
+            unlock::execute(username).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        _ => Err("usage: server [migrate | unlock <username>]".into()),
     }
 }
 

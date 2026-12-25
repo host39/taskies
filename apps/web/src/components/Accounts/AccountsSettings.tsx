@@ -6,6 +6,7 @@ import { Encryption } from "@web/components/Accounts/Encryption";
 import { Password } from "@web/components/Accounts/Password";
 import { ReconnectNotice } from "@web/components/Accounts/ReconnectNotice";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
+import { ServerAccounts, ServerAccountsLink } from "@web/components/Accounts/ServerAccounts";
 import { ServerBackups } from "@web/components/Accounts/ServerBackups";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { TwoStep } from "@web/components/Accounts/TwoStep";
@@ -97,6 +98,7 @@ export function AccountsSettings() {
   // One account on a page of its own (`?account=<id>`): its status, actions and task lists.
   const viewing = accounts.find((account) => account.id === params.get("account"));
   if (viewing) {
+    if (params.get("manage") === "1") return <ServerAccounts account={viewing} />;
     return (
       <Prefs>
         <AccountGroups key={viewing.id} account={viewing} status={status[viewing.id]} />
@@ -381,6 +383,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
           </PrefGroup>
           {signedIn && (
             <ErrorBoundary part="settings">
+              <ServerAccountsLink account={account} />
               <ServerBackups account={account} />
             </ErrorBoundary>
           )}
