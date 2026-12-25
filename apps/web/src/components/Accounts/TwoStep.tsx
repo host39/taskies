@@ -39,7 +39,7 @@ import {
   type TotpSetup,
 } from "@web/sync/auth";
 import { useSync } from "@web/sync/hooks";
-import { registerKey, signInKey, signInKeys } from "@web/sync/webauthn";
+import { registerKey, signInKey, signInKeysFor } from "@web/sync/webauthn";
 import {
   type FormEvent,
   type ReactNode,
@@ -128,8 +128,8 @@ export function TwoStep({
   const [asking, setAsking] = useState<Asking | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const device = keys ?? signInKeys();
   const url = account.url;
+  const device = signInKeysFor(url, keys);
   const reauth = useReauth(url, token ?? "");
 
   const reload = useCallback(async () => {

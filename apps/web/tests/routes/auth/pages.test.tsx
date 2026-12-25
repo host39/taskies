@@ -50,10 +50,11 @@ const WAITING = { server: SERVER, email: "jane@example.com", expiresAt: 1 };
 
 describe("recover page", () => {
   test("reads the link against the recovery this browser waits for", () => {
-    expect(read(null, WAITING)).toMatchObject({ step: "failed" });
-    expect(read("tok", null)).toMatchObject({ step: "failed" });
-    expect(read("tok", WAITING)).toEqual({ step: "ready", waiting: WAITING });
-    const lost = read("tok", null);
+    expect(read(null, WAITING, null)).toMatchObject({ step: "failed" });
+    expect(read("tok", null, WAITING.server)).toMatchObject({ step: "failed" });
+    expect(read("tok", WAITING, WAITING.server)).toEqual({ step: "ready", waiting: WAITING });
+    expect(read("tok", WAITING, "https://different.example")).toMatchObject({ step: "failed" });
+    const lost = read("tok", null, WAITING.server);
     expect(lost.step === "failed" && lost.message).toContain("browser where you asked");
   });
 

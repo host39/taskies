@@ -3,7 +3,7 @@ import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { AuthPanel } from "@web/routes/auth/callback";
 import { settingsPath } from "@web/routes/path";
 import { AuthError, endedNote } from "@web/sync/auth";
-import { linkToken, masked } from "@web/sync/email";
+import { mailLink, masked, sameMailServer } from "@web/sync/email";
 import { recover, type Waiting, waiting } from "@web/sync/recovery";
 import { browserStore, host } from "@web/sync/signin";
 import { useEffect, useRef, useState } from "react";
@@ -23,26 +23,26 @@ export type RecoverState =
  * this browser asked for the mail.
  */
 export default function RecoverPage() {
-  const token = useRef<string | null>(null);
+  const link = useRef<ReturnType<typeof mailLink> | null>(null);
   const held = useRef<{ enrollment?: string }>({});
   const [state, setState] = useState<RecoverState>({ step: "loading" });
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (token.current === null) token.current = linkToken(window.location.hash);
+    link.current ??= mailLink(window.location);
     window.history.replaceState(null, "", window.location.pathname);
     const storage = browserStore("local");
-    setState(read(token.current, storage ? waiting(storage) : null));
+    setState(read(link.current.token, storage ? waiting(storage) : null, link.current.server));
   }, []);
 
   const submit = async (password: string) => {
-    if (state.step !== "ready" || !token.current) return;
+    if (state.step !== "ready" || !link.current?.token) return;
     const found = state.waiting;
     setState({ step: "busy", waiting: found });
     setError(null);
     try {
-      const set = await recover(found.server, token.current, password, held.current);
-      token.current = null;
+      const set = await recover(found.server, link.current.token, password, held.current);
+      link.current = null;
       setState({ step: "done", username: set.username, note: endedNote(set) });
     } catch (caught) {
       if (caught instanceof AuthError && caught.code === "INVALID_CODE") {
@@ -58,13 +58,24 @@ export default function RecoverPage() {
 }
 
 /** What the page can do with the token and the recovery this browser waits for. */
-export function read(token: string | null, found: Waiting | null): RecoverState {
+export function read(
+  token: string | null,
+  found: Waiting | null,
+  sender: string | null
+): RecoverState {
   if (!token) return { step: "failed", message: "This recovery link is incomplete." };
   if (!found) {
     return {
       step: "failed",
       message:
         "This browser did not ask for this link, or it expired. Open it in the browser where you asked for it, or type the code from the mail there.",
+    };
+  }
+  if (!sameMailServer(found.server, sender)) {
+    return {
+      step: "failed",
+      message:
+        "This link is for a different server. Open the link for this server or use the code from your email.",
     };
   }
   return { step: "ready", waiting: found };

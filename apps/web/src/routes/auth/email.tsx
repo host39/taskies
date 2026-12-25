@@ -6,7 +6,7 @@ import { AuthPanel } from "@web/routes/auth/callback";
 import { settingsPath } from "@web/routes/path";
 import { OriginalAccountRequired } from "@web/sync/account-identity";
 import { emailVerify, isStep, type MfaStep, type SignIn } from "@web/sync/auth";
-import { forget, linkToken, masked, type Waiting, waiting } from "@web/sync/email";
+import { forget, mailLink, masked, sameMailServer, type Waiting, waiting } from "@web/sync/email";
 import { useSync } from "@web/sync/hooks";
 import { browserStore, complete, host, returnSection } from "@web/sync/signin";
 import { useEffect, useRef, useState } from "react";
@@ -29,23 +29,23 @@ export type LinkState =
 export default function EmailLinkPage() {
   const sync = useSync();
   const navigate = useNavigate();
-  const token = useRef<string | null>(null);
+  const link = useRef<ReturnType<typeof mailLink> | null>(null);
   const [state, setState] = useState<LinkState>({ step: "loading" });
 
   useEffect(() => {
-    if (token.current === null) token.current = linkToken(window.location.hash);
+    link.current ??= mailLink(window.location);
     window.history.replaceState(null, "", window.location.pathname);
     const storage = browserStore("local");
-    setState(read(token.current, storage ? waiting(storage) : null));
+    setState(read(link.current.token, storage ? waiting(storage) : null, link.current.server));
   }, []);
 
   const proceed = async () => {
-    if (state.step !== "ready" || !token.current || !sync) return;
+    if (state.step !== "ready" || !link.current?.token || !sync) return;
     const found = state.waiting;
     setState({ step: "busy", waiting: found });
     try {
-      const outcome = await emailVerify(found.server, { token: token.current });
-      token.current = null;
+      const outcome = await emailVerify(found.server, { token: link.current.token });
+      link.current = null;
       const storage = browserStore("local");
       if (storage) forget(storage);
       if (isStep(outcome)) setState({ step: "second", waiting: found, challenge: outcome });
@@ -94,13 +94,24 @@ export default function EmailLinkPage() {
 }
 
 /** What the page can do with the token and the sign-in this browser waits for. */
-export function read(token: string | null, found: Waiting | null): LinkState {
+export function read(
+  token: string | null,
+  found: Waiting | null,
+  sender: string | null
+): LinkState {
   if (!token) return { step: "failed", message: "This sign-in link is incomplete." };
   if (!found) {
     return {
       step: "failed",
       message:
         "This browser did not ask for this link, or it expired. Open it in the browser where you asked for it, or type the code from the mail there.",
+    };
+  }
+  if (!sameMailServer(found.server, sender)) {
+    return {
+      step: "failed",
+      message:
+        "This link is for a different server. Open the link for this server or use the code from your email.",
     };
   }
   if (found.setup) {

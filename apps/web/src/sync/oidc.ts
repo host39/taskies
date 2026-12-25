@@ -11,7 +11,7 @@
 // answer back to the same callback route (`@web/sync/return`).
 
 import { isNative } from "@web/native";
-import { oidcSession, type Provider, type SignIn } from "@web/sync/auth";
+import { oidcSession, type Provider, type SignIn, setupStatus } from "@web/sync/auth";
 import { bindToServer } from "@web/sync/bind";
 import { browserStore, type Intent, intentSchema, type KeyStore, recall } from "@web/sync/signin";
 import type { Fetch } from "@web/sync/types";
@@ -59,8 +59,57 @@ export class OidcError extends Error {
   }
 }
 
-function fetchOptions(fetcher?: Fetch) {
-  return fetcher ? { [oauth.customFetch]: fetcher as typeof fetch } : {};
+/** Accept HTTPS provider URLs and plain HTTP only for a provider on this device. */
+export function providerAddress(value: string): URL | null {
+  try {
+    const url = new URL(value);
+    const loopback =
+      url.hostname === "localhost" ||
+      url.hostname === "[::1]" ||
+      /^127(?:\.[0-9]{1,3}){3}$/.test(url.hostname);
+    if (url.username || url.password) return null;
+    return url.protocol === "https:" || (url.protocol === "http:" && loopback) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Finds another configured server that already uses this issuer and client ID. */
+export async function providerConflict(
+  server: string,
+  provider: Provider,
+  addresses: string[],
+  fetcher?: Fetch
+): Promise<string | undefined> {
+  const issuer = providerAddress(provider.issuer)?.href;
+  const target = new URL(server).origin;
+  const otherServers = new Set(
+    addresses.flatMap((address) => {
+      const url = providerAddress(address);
+      return url && url.origin !== target ? [url.href] : [];
+    })
+  );
+  const results = await Promise.all(
+    [...otherServers].map(async (address) => {
+      const setup = await setupStatus(address, fetcher).catch(() => undefined);
+      const other = setup?.oidc;
+      if (
+        setup?.methods.includes("oidc") &&
+        other?.clientId === provider.clientId &&
+        providerAddress(other.issuer)?.href === issuer
+      ) {
+        return new URL(address).host;
+      }
+    })
+  );
+  return results.find((host) => host !== undefined);
+}
+
+function fetchOptions(address: URL, fetcher?: Fetch) {
+  return {
+    ...(fetcher ? { [oauth.customFetch]: fetcher as typeof fetch } : {}),
+    [oauth.allowInsecureRequests]: address.protocol === "http:",
+  };
 }
 
 /** The web app's redirect URI on `origin`: `<origin>/auth/callback`. */
@@ -84,18 +133,23 @@ export async function startOidc(
   intent: Intent,
   options: OidcOptions & { redirectUri: string; setupToken?: string }
 ): Promise<URL> {
-  const issuer = new URL(provider.issuer);
+  const issuer = providerAddress(provider.issuer);
+  if (!issuer) throw new OidcError("The provider address must use HTTPS or local HTTP.");
   let metadata: oauth.AuthorizationServer;
   try {
     const response = await oauth.discoveryRequest(issuer, {
       algorithm: "oidc",
-      ...fetchOptions(options.fetcher),
+      ...fetchOptions(issuer, options.fetcher),
     });
     metadata = await oauth.processDiscoveryResponse(issuer, response);
   } catch {
     throw new OidcError(`${provider.name} cannot be reached. Try again later.`);
   }
-  if (!metadata.authorization_endpoint || !metadata.token_endpoint) {
+  const authorization = metadata.authorization_endpoint
+    ? providerAddress(metadata.authorization_endpoint)
+    : null;
+  const token = metadata.token_endpoint ? providerAddress(metadata.token_endpoint) : null;
+  if (!authorization || !token) {
     throw new OidcError(`${provider.name} does not offer sign-in for apps like this one.`);
   }
   const flow: Flow = {
@@ -112,7 +166,7 @@ export async function startOidc(
     startedAt: (options.now ?? Date.now)(),
   };
   options.storage.setItem(FLOW_KEY, JSON.stringify(flow));
-  const url = new URL(metadata.authorization_endpoint);
+  const url = authorization;
   url.search = new URLSearchParams({
     response_type: "code",
     client_id: provider.clientId,
@@ -160,6 +214,8 @@ export async function finishOidc(current: URL, options: OidcOptions): Promise<Oi
     }
     throw new OidcError("Unexpected sign-in response. Start again.");
   }
+  const token = metadata.token_endpoint ? providerAddress(metadata.token_endpoint) : null;
+  if (!token) throw new OidcError("The provider token address must use HTTPS or local HTTP.");
   let idToken: string | undefined;
   try {
     const response = await oauth.authorizationCodeGrantRequest(
@@ -169,7 +225,7 @@ export async function finishOidc(current: URL, options: OidcOptions): Promise<Oi
       params,
       flow.redirectUri,
       flow.verifier,
-      fetchOptions(options.fetcher)
+      fetchOptions(token, options.fetcher)
     );
     const tokens = await oauth.processAuthorizationCodeResponse(metadata, client, response, {
       expectedNonce: await bindToServer(flow.server, flow.nonce),

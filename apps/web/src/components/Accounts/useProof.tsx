@@ -1,6 +1,6 @@
 import { ProofDialog } from "@web/components/Accounts/TwoStep";
 import { type Ask, mfaStatus, type Proof, stepUpOptions } from "@web/sync/auth";
-import { signInKey, signInKeys } from "@web/sync/webauthn";
+import { signInKey, signInKeysFor } from "@web/sync/webauthn";
 import { type ReactNode, useState } from "react";
 
 /** A factor prompt waiting for the person. */
@@ -34,7 +34,7 @@ export function useProof(url: string, token: string): { ask: Ask; dialog: ReactN
         again,
         code: factors.includes("totp") || codes > 0,
         recovery: codes > 0,
-        key: factors.includes("webauthn") && signInKeys(),
+        key: factors.includes("webauthn") && signInKeysFor(url),
         resolve,
         reject,
       })

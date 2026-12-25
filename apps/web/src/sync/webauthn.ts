@@ -105,6 +105,18 @@ export function signInKeys(): boolean {
   return !isNative() && Boolean(api() && globalThis.navigator?.credentials);
 }
 
+/** Server sign-in keys may only answer requests to the web app's own origin. */
+export function signInKeysFor(server: string, available = signInKeys()): boolean {
+  const page = globalThis.location?.origin;
+  if (!available || !page || isNative()) return false;
+  try {
+    const target = new URL(server);
+    return (target.protocol === "https:" || target.protocol === "http:") && target.origin === page;
+  } catch {
+    return false;
+  }
+}
+
 function bytes(text: string): ArrayBuffer {
   const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="));

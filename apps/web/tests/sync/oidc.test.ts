@@ -2,7 +2,14 @@
 
 import { describe, expect, test } from "@rstest/core";
 import { bindToServer } from "@web/sync/bind";
-import { FLOW_KEY, finishOidc, OidcError, startOidc, webRedirect } from "@web/sync/oidc";
+import {
+  FLOW_KEY,
+  finishOidc,
+  OidcError,
+  providerConflict,
+  startOidc,
+  webRedirect,
+} from "@web/sync/oidc";
 
 const ISSUER = "https://auth.example.com";
 const SERVER = "https://tasks.example.com";
@@ -82,6 +89,73 @@ async function started(storage = new MapStore(), redirectUri = webRedirect(ORIGI
   const flow = JSON.parse(storage.getItem(FLOW_KEY) ?? "null");
   return { storage, url, flow, discovery };
 }
+
+test("refuses a provider shared with a different configured server before navigation", async () => {
+  const connected = "https://work.example";
+  const setup = {
+    data: {
+      needsSetup: false,
+      registration: "off",
+      methods: ["oidc"],
+      passwordRecovery: false,
+      oidc: PROVIDER,
+    },
+  };
+  const existing = network(json(setup));
+  await expect(
+    providerConflict(SERVER, PROVIDER, [SERVER, connected], existing.fetcher)
+  ).resolves.toBe("work.example");
+  expect(existing.calls).toHaveLength(1);
+  expect(existing.calls[0]?.url).toMatch(/^https:\/\/work\.example\//);
+  const different = network(json(setup));
+  await expect(
+    providerConflict(
+      SERVER,
+      { ...PROVIDER, clientId: "personal-tasks" },
+      [connected],
+      different.fetcher
+    )
+  ).resolves.toBeUndefined();
+});
+
+test("rejects non-HTTPS provider pages except on this device", async () => {
+  const redirectUri = webRedirect(ORIGIN);
+  const intent = { kind: "add", name: "Work" } as const;
+  const storage = new MapStore();
+  const invalidIssuer = network();
+  await expect(
+    startOidc(SERVER, { ...PROVIDER, issuer: "http://auth.example.com" }, intent, {
+      storage,
+      redirectUri,
+      fetcher: invalidIssuer.fetcher,
+    })
+  ).rejects.toThrow("provider address must use HTTPS");
+  expect(invalidIssuer.calls).toHaveLength(0);
+
+  const invalidPage = network(
+    json({ ...DISCOVERY, authorization_endpoint: "http://auth.example.com/login" })
+  );
+  await expect(
+    startOidc(SERVER, PROVIDER, intent, { storage, redirectUri, fetcher: invalidPage.fetcher })
+  ).rejects.toThrow("does not offer sign-in");
+  expect(storage.getItem(FLOW_KEY)).toBeNull();
+
+  const issuer = "http://127.0.0.1:8081";
+  const local = network(
+    json({
+      ...DISCOVERY,
+      issuer,
+      authorization_endpoint: `${issuer}/authorize`,
+      token_endpoint: `${issuer}/token`,
+    })
+  );
+  const target = await startOidc(SERVER, { ...PROVIDER, issuer }, intent, {
+    storage,
+    redirectUri,
+    fetcher: local.fetcher,
+  });
+  expect(target.origin).toBe(issuer);
+});
 
 describe("startOidc", () => {
   test("sends the browser to the provider with PKCE S256, state and nonce", async () => {
