@@ -3,7 +3,7 @@
 import { describe, expect, test } from "@rstest/core";
 import { read } from "@web/routes/auth/email";
 import { emailStart, emailVerify } from "@web/sync/auth";
-import { EMAIL_KEY, forget, linkToken, masked, remember, waiting } from "@web/sync/email";
+import { EMAIL_KEY, forget, linkToken, mailLink, masked, remember, waiting } from "@web/sync/email";
 
 const SERVER = "https://tasks.example.com";
 
@@ -120,13 +120,34 @@ describe("link page", () => {
 
   test("continues only for a sign-in this browser started, never a first run", () => {
     const found = { server: SERVER, email: "jane@example.com", intent, setup: false, expiresAt: 1 };
-    expect(read("x".repeat(43), found)).toEqual({ step: "ready", waiting: found });
-    expect(read(null, found).step).toBe("failed");
-    expect(read("x".repeat(43), null).step).toBe("failed");
-    expect(read("x".repeat(43), { ...found, setup: true }).step).toBe("failed");
+    expect(read("x".repeat(43), found, found.server)).toEqual({ step: "ready", waiting: found });
+    expect(read(null, found, found.server).step).toBe("failed");
+    expect(read("x".repeat(43), null, found.server).step).toBe("failed");
+    expect(read("x".repeat(43), { ...found, setup: true }, found.server).step).toBe("failed");
   });
 
   test("masks the address it shows", () => {
     expect(masked("jane@example.com")).toBe("j***@example.com");
   });
+});
+
+test("mail links match the original server before they are offered", () => {
+  const token = "x".repeat(43);
+  const storage = new MapStore();
+  const origin = "https://app.example";
+  const server = "https://tasks.example";
+  remember(
+    storage,
+    { server, email: "hello@example.com", intent: { kind: "add", name: "" }, setup: false },
+    60
+  );
+  const found = waiting(storage);
+  const get = (search: string) => {
+    const link = mailLink({ hash: `#token=${token}`, search, origin });
+    return read(link.token, found, link.server).step;
+  };
+  expect(get(`?server=${encodeURIComponent(server)}`)).toBe("ready");
+  expect(get("?server=https://other.example")).toBe("failed");
+  expect(get("?server=https://tasks.example&server=https://other.example")).toBe("failed");
+  expect(get("")).toBe("failed");
 });

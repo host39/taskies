@@ -2,6 +2,7 @@
 // signing in on their own.
 
 import { describe, expect, test } from "@rstest/core";
+import { FakeKey, fakeBrowser } from "@test/authenticator";
 import { EmailSignIn } from "@web/components/Accounts/EmailSignIn";
 import { grouped, SecondStep } from "@web/components/Accounts/SecondStep";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
@@ -42,17 +43,22 @@ function render(node: ReactNode): string {
   );
 }
 
-function signIn(initial: Setup, keys = false): string {
-  return render(
-    <TaskiesSignIn
-      url="https://tasks.example.com"
-      intent={{ kind: "add", name: "" }}
-      onToken={async () => undefined}
-      onCancel={() => undefined}
-      initial={initial}
-      keys={keys}
-    />
-  );
+function signIn(initial: Setup, keys = false, url = SERVER): string {
+  const browser = keys ? fakeBrowser(new FakeKey("taskies")) : undefined;
+  try {
+    return render(
+      <TaskiesSignIn
+        url={url}
+        intent={{ kind: "add", name: "" }}
+        onToken={async () => undefined}
+        onCancel={() => undefined}
+        initial={initial}
+        keys={keys}
+      />
+    );
+  } finally {
+    browser?.restore();
+  }
 }
 
 describe("sign-in screen", () => {
@@ -84,6 +90,7 @@ describe("sign-in screen", () => {
   test("offers every method the server reports", () => {
     const html = signIn(ALL);
     expect(html).toContain("Sign in with Authelia");
+    expect(html).toContain("auth.example.com");
     expect(html).toContain("User Name");
     expect(html).toContain("Sign in with an email code instead");
     expect(html).not.toContain("Setup Token");
@@ -139,6 +146,12 @@ describe("sign-in screen", () => {
     expect(html).toContain('autoComplete="username webauthn"');
   });
 
+  test("never offers a passkey or autofill to another server", () => {
+    const html = signIn({ ...ALL, methods: ["password", "passkey"] }, true, "https://team.example");
+    expect(html).not.toContain("Sign in with a passkey");
+    expect(html).not.toContain("username webauthn");
+  });
+
   test("no passkey without the method, without WebAuthn, or on a first run", () => {
     const off = signIn({ ...ALL, methods: ["password"] }, true);
     expect(off).not.toContain("passkey");
@@ -186,19 +199,24 @@ const STEP: MfaStep = {
 };
 
 function second(step: MfaStep, keys: boolean): string {
-  return render(
-    <SecondStep
-      url="https://tasks.example.com"
-      step={step}
-      onSession={async () => undefined}
-      onCancel={() => undefined}
-      keys={keys}
-      setup={{
-        secret: "JBSWY3DPEHPK3PXP",
-        uri: "otpauth://totp/Taskies:jane?secret=JBSWY3DPEHPK3PXP",
-      }}
-    />
-  );
+  const browser = fakeBrowser(new FakeKey("taskies"));
+  try {
+    return render(
+      <SecondStep
+        url="https://tasks.example.com"
+        step={step}
+        onSession={async () => undefined}
+        onCancel={() => undefined}
+        keys={keys}
+        setup={{
+          secret: "JBSWY3DPEHPK3PXP",
+          uri: "otpauth://totp/Taskies:jane?secret=JBSWY3DPEHPK3PXP",
+        }}
+      />
+    );
+  } finally {
+    browser.restore();
+  }
 }
 
 describe("second sign-in step", () => {

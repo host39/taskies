@@ -24,10 +24,17 @@ import {
   signIn,
   wipe,
 } from "@web/sync/auth";
-import { flowStore, startOidc, webRedirect } from "@web/sync/oidc";
+import { useSync } from "@web/sync/hooks";
+import {
+  flowStore,
+  providerAddress,
+  providerConflict,
+  startOidc,
+  webRedirect,
+} from "@web/sync/oidc";
 import { appRedirect, openExternal } from "@web/sync/return";
 import type { Intent } from "@web/sync/signin";
-import { signInKeys } from "@web/sync/webauthn";
+import { signInKeysFor } from "@web/sync/webauthn";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 
 type TaskiesSignInProps = {
@@ -164,7 +171,7 @@ function SignInForm({
   const forward = offersForward(setup, url, isNative() ? undefined : globalThis.location?.origin);
   const { methods, method, form, provider, firstRun, canCreate } = shape(setup, picked, again);
   // Passkeys sign in to existing accounts only, in browsers (the app web views lack WebAuthn).
-  const passkeys = offersPasskeys(setup) && !firstRun && (keys ?? signInKeys());
+  const passkeys = offersPasskeys(setup) && !firstRun && signInKeysFor(url, keys);
   // A first run sends the setup token along with whichever method signs in.
   const claim = firstRun ? setupToken : undefined;
 
@@ -326,11 +333,26 @@ function ProviderButton({
 }) {
   const [busy, setBusy] = useState(false);
   const [away, setAway] = useState(false);
+  const address = providerAddress(provider.issuer);
+  const sync = useSync();
   const redirect = async () => {
     setBusy(true);
     setAway(false);
     onError(null);
-    const problem = await leave(url, home, provider, intent, claim);
+    const sources = (sync?.getState().accounts ?? []).flatMap((account) => {
+      if (account.kind !== "taskies") return [];
+      const habits = sync?.links.view(account.id)?.server;
+      const milestones = sync?.links.milestonesAccount(account.id)?.server;
+      return [account.url, ...(habits ? [habits] : []), ...(milestones ? [milestones] : [])];
+    });
+    if (!isNative() && globalThis.location?.origin) sources.push(globalThis.location.origin);
+    const signal = AbortSignal.timeout(5000);
+    const conflict = await providerConflict(url, provider, sources, (input, init) =>
+      fetch(input, { ...init, signal })
+    );
+    const problem = conflict
+      ? { message: `This sign-in provider and client ID are already used by ${conflict}.` }
+      : await leave(url, home, provider, intent, claim);
     onError(problem);
     // The web app stays busy while the browser leaves; the apps wait for the browser to return.
     const native = isNative();
@@ -339,9 +361,23 @@ function ProviderButton({
   };
   return (
     <>
-      <button type="button" className="secondary-button w-full" disabled={busy} onClick={redirect}>
-        {`Sign in with ${provider.name}`}
-      </button>
+      {address ? (
+        <div className="space-y-1">
+          <button
+            type="button"
+            className="secondary-button w-full"
+            disabled={busy}
+            onClick={redirect}
+          >
+            {`Sign in with ${provider.name}`}
+          </button>
+          <p className="text-sm text-muted break-words">{address.host}</p>
+        </div>
+      ) : (
+        <StatusNotice tone="error" title="Provider Unavailable">
+          The provider address must use HTTPS or local HTTP.
+        </StatusNotice>
+      )}
       {away && (
         <p role="status" className="text-xs text-muted">
           {`Finish signing in with ${provider.name} in your browser. Taskies opens again when you are done.`}

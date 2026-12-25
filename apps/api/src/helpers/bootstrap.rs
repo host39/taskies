@@ -207,9 +207,46 @@ impl ApiContext {
 /// encryption keeps its keys there (`docs/e2ee.md`).
 fn auth_vars(env: &Env) -> HashMap<String, String> {
     let mut vars = env.vars().clone();
+    identify_mail_server(&mut vars);
     vars.entry("AUTH_VAULT".to_owned())
         .or_insert_with(|| "true".to_owned());
     vars
+}
+
+/// Taskies' emailed code links identify the server that generated them even when the
+/// browser's callback page is on a different origin.
+fn identify_mail_server(vars: &mut HashMap<String, String>) {
+    let Some(server) = vars
+        .get("AUTH_PUBLIC_URL")
+        .and_then(|value| url::Url::parse(value).ok())
+    else {
+        return;
+    };
+    let origin = server.origin().ascii_serialization();
+    for key in ["AUTH_EMAIL_LINK_URL", "AUTH_PASSWORD_RECOVERY_URL"] {
+        let Some(value) = vars.get_mut(key) else {
+            continue;
+        };
+        if value
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+        {
+            continue;
+        }
+        let Ok(mut link) = url::Url::parse(value) else {
+            continue;
+        };
+        let fields: Vec<_> = link
+            .query_pairs()
+            .into_owned()
+            .filter(|(name, _)| name != "server")
+            .collect();
+        link.query_pairs_mut()
+            .clear()
+            .extend_pairs(fields)
+            .append_pair("server", &origin);
+        *value = link.into();
+    }
 }
 
 #[cfg(test)]

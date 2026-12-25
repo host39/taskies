@@ -2,7 +2,7 @@
 // a code (typed in the tab that asked) and a link to the web app's `/auth/email` page. The link
 // page may open in another tab, so the server and the account the sign-in is for wait in
 // localStorage: never the code, the link's token, or a setup token. The page posts the token only
-// to a server this browser asked for a mail, never to one named by the link.
+// to a server this browser asked for a mail, after matching the link's server to the request.
 
 import { type Intent, intentSchema, type KeyStore, recall } from "@web/sync/signin";
 import { z } from "zod";
@@ -53,6 +53,23 @@ export function forget(storage: KeyStore): void {
 export function linkToken(hash: string): string | null {
   const token = new URLSearchParams(hash.replace(/^#/, "")).get("token");
   return token && /^[A-Za-z0-9_-]{20,200}$/.test(token) ? token : null;
+}
+
+/** Captures the sender and token before the page removes them from the address bar. */
+export function mailLink(location: Pick<Location, "hash" | "search" | "origin">) {
+  const sources = new URLSearchParams(location.search).getAll("server");
+  return {
+    token: linkToken(location.hash),
+    server: sources.length > 1 ? null : (sources[0] ?? location.origin),
+  };
+}
+
+export function sameMailServer(waiting: string, sender: string | null): boolean {
+  try {
+    return new URL(waiting).origin === sender;
+  } catch {
+    return false;
+  }
 }
 
 /** An address shown masked (`j***@example.com`), as the server logs it. */

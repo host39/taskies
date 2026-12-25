@@ -291,7 +291,7 @@ The first administrator gives the setup token in the web app and picks "Sign in 
 
 ### Email
 
-Add `email` to `AUTH_METHODS` and configure a mailer ([Mail](#mail)); without one the API refuses to start. The server mails one challenge: a code (`ABCD-EFGH`) typed into the tab that asked, and a link that opens the web app's `/auth/email` page, which signs in only after "Continue signing in" is pressed (mail scanners open links first). The link page works in the browser that asked for the mail; elsewhere, type the code.
+Add `email` to `AUTH_METHODS` and configure a mailer ([Mail](#mail)); without one the API refuses to start. The server mails one challenge: a code (`ABCD-EFGH`) typed into the tab that asked, and a link that opens the web app's `/auth/email` page, which signs in only after "Continue signing in" is pressed (mail scanners open links first). The link page works in the browser that asked for the mail. Login and recovery links carry the server's `AUTH_PUBLIC_URL` so the app can match the pending request even when the API and web app have different origins. Use the emailed code if the browser did not request the mail or an older cross-origin link lacks the server address.
 
 | Variable | Default | Description |
 | --- | --- | --- |

@@ -3,6 +3,7 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import type { Account } from "@taskies/wasm";
 import { qrCode } from "@taskies/wasm/crypto";
+import { FakeKey, fakeBrowser } from "@test/authenticator";
 import { loadTestCrypto, loadTestDomain } from "@test/domain";
 import {
   AppDialog,
@@ -40,11 +41,16 @@ beforeAll(async () => {
 });
 
 function render(initial: Loaded, keys = true): string {
-  return renderToString(
-    <SyncContext.Provider value={sync}>
-      <TwoStep account={account} initial={initial} keys={keys} />
-    </SyncContext.Provider>
-  );
+  const browser = fakeBrowser(new FakeKey("taskies"));
+  try {
+    return renderToString(
+      <SyncContext.Provider value={sync}>
+        <TwoStep account={account} initial={initial} keys={keys} />
+      </SyncContext.Provider>
+    );
+  } finally {
+    browser.restore();
+  }
 }
 
 const KEY = { id: "k1", label: "Blue key", createdAt: "2026-12-01T00:00:00Z" };
