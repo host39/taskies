@@ -114,7 +114,20 @@ export type OutboxEntry = {
 };
 
 /** What an account last saw of a record: the Taskies API `seq` (`base` of the next push). */
-export type SyncMeta = { id: string; seq: number };
+export type SyncMeta = { id: string; seq: number; move?: ProjectMove };
+
+/** A device-local transfer. Neither the old IDs nor the account IDs leave the device. */
+export type ProjectMove = {
+  source: string;
+  destination: string;
+  rows: {
+    kind: "projects" | "sections" | "tasks" | "timeEntries" | "attachments";
+    original: string;
+    copy: string;
+    base?: number;
+    expected?: { id: string };
+  }[];
+};
 
 /** Data that never leaves the device: not synced, not in backups. */
 export type Device = {

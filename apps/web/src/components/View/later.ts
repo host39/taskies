@@ -41,6 +41,14 @@ export function setShowLater(view: string, show: boolean): void {
   for (const listener of listeners) listener();
 }
 
+/** Keep the original preference until the source project has been retired. */
+export function copyShowLater(projects: ReadonlyMap<string, string>): void {
+  const selected = read();
+  for (const [source, target] of projects) {
+    if (selected.has(`project:${source}`)) setShowLater(`project:${target}`, true);
+  }
+}
+
 /** Whether `view` shows the tasks starting later; re-renders when it changes. */
 export function useShowLater(view: string): boolean {
   return useSyncExternalStore(subscribe, read, () => EMPTY).has(view);

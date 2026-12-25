@@ -42,6 +42,51 @@ async function device(url: string, adapter = new WebdavAdapter()) {
 describe.skipIf(!base)("WebDAV with a real server", () => {
   beforeAll(loadTestDomain);
 
+  for (const conflict of [false, true]) {
+    test(`cross-folder retirement checks the locked revision (conflict: ${conflict})`, async () => {
+      await folder(async (source) => {
+        await folder(async (target) => {
+          const adapter = new WebdavAdapter();
+          const alice = await device(source, adapter);
+          const bob = await device(source);
+          const destination = await alice.engine.addAccount(
+            { kind: "webdav", name: "Other", url: target, username, order: 1 },
+            password,
+            await connectWebdav(target, username, password)
+          );
+          const project = await alice.workspace.addProject({
+            name: "Office",
+            account: alice.account.id,
+          });
+          const task = await alice.workspace.addTask({ projectId: project.id, title: "Report" });
+          await alice.sync();
+          await bob.sync();
+          const retire = adapter.retire.bind(adapter);
+          adapter.retire = async (input) => {
+            if (conflict) {
+              await bob.workspace.addTask({ projectId: project.id, title: "New task" });
+              await bob.sync();
+            }
+            return retire(input);
+          };
+          const moved = await alice.workspace.moveToAccount(project.id, destination.id);
+          await alice.engine.runAll();
+          const copy = await device(target);
+          expect(copy.workspace.project(moved)?.account).toBe(copy.account.id);
+          expect(copy.workspace.snapshot().tasks.map((row) => row.title)).toEqual(["Report"]);
+          await bob.sync();
+          if (conflict) {
+            expect(bob.workspace.project(project.id)).toBeDefined();
+            expect(bob.workspace.snapshot().tasks).toHaveLength(2);
+          } else {
+            expect(bob.workspace.project(project.id)).toBeUndefined();
+            expect(bob.workspace.task(task.id)).toBeUndefined();
+          }
+        });
+      });
+    });
+  }
+
   test("round-trips projects, sections, recurring tasks, notes, time, attachment bytes and deletions", async () => {
     await folder(async (url) => {
       const alice = await device(url);

@@ -132,6 +132,88 @@ impl SyncService {
         self.exchange(user, cursor, push, true).await
     }
 
+    /// Atomically retire one locally verified project copy. Only the caller's own live rows
+    /// can be retired. A concurrent write (including a new child) cancels the entire operation.
+    pub async fn retire_project(
+        &self,
+        user: Uuid,
+        cursor: i64,
+        push: Vec<Change>,
+    ) -> DomainResult<Synced> {
+        if cursor <= 0 || push.is_empty() || push.len() > MAX_PUSH {
+            return Err(DomainError::validation(
+                "Send one complete project and its latest cursor.",
+            ));
+        }
+        let (valid, rejected) = sort(push);
+        if !rejected.is_empty()
+            || !valid.iter().any(|(kind, _)| *kind == Kind::Projects)
+            || valid.iter().any(|(kind, change)| {
+                change.source_list.is_some()
+                    || change.data.is_some()
+                    || change.base.is_none()
+                    || !matches!(
+                        kind,
+                        Kind::Projects
+                            | Kind::Sections
+                            | Kind::Tasks
+                            | Kind::TimeEntries
+                            | Kind::Attachments
+                    )
+            })
+        {
+            return Err(DomainError::validation(
+                "Send only project deletions with exact revisions.",
+            ));
+        }
+        let mut transaction = self.records.begin_shared(user).await?;
+        let shares = transaction.shares().await?;
+        let keys: Vec<_> = valid
+            .iter()
+            .map(|(kind, change)| (*kind, change.id.clone()))
+            .collect();
+        let current = transaction.lock(&keys).await?;
+        let bases: HashMap<_, _> = current
+            .iter()
+            .filter(|row| row.data.is_some())
+            .map(|row| ((row.kind, row.id.as_str()), row.seq))
+            .collect();
+        if !transaction.pull(cursor, &[], 1).await?.is_empty()
+            || valid.iter().any(|(kind, change)| {
+                bases.get(&(*kind, change.id.as_str())).copied() != change.base
+                    || (*kind == Kind::Projects
+                        && shares.iter().any(|share| share.list == change.id))
+            })
+        {
+            return Ok(Synced::default());
+        }
+        let writes: Vec<_> = valid
+            .into_iter()
+            .map(|(kind, change)| Write {
+                kind,
+                id: change.id,
+                data: None,
+                updated_at: change.updated_at,
+            })
+            .collect();
+        let seqs = transaction.write(&writes).await?;
+        transaction.commit().await?;
+        Ok(Synced {
+            cursor: seqs.iter().copied().max().unwrap_or(cursor),
+            accepted: writes
+                .into_iter()
+                .zip(seqs)
+                .map(|(write, seq)| Accepted {
+                    kind: write.kind,
+                    id: write.id,
+                    seq,
+                    revived: false,
+                })
+                .collect(),
+            ..Synced::default()
+        })
+    }
+
     async fn exchange(
         &self,
         user: Uuid,
