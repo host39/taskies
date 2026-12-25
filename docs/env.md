@@ -40,7 +40,7 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `BACKUP_DIR` | No | `data/backups` | The folder on the server that server backup files are written to, one subfolder per user; the only backup destination |
 | `BACKUP_KEEP_MAX` | No | `30` | The most backups a user may keep (1 to 1000) |
 | `BACKUP_STORAGE_MB` | No | `1024` | Backup storage per user in MiB; past it the oldest backups are deleted, never the newest |
-| `BACKUP_NOW_MINUTES` | No | `10` | Minutes between two "Back up now" requests of one user (`429 BACKUP_RATE_LIMITED`); `0` for no limit |
+| `BACKUP_NOW_MINUTES` | No | `10` | Separate cooldowns in minutes for manual backups and restores per account (`429 BACKUP_RATE_LIMITED`). One immediate Undo is allowed. Set `0` to disable cooldowns. Concurrent jobs still conflict |
 | `S3_ENDPOINT` | No | `https://s3.<S3_REGION>.amazonaws.com` | With `s3` storage: base URL of the service, `https://` or `http://` (a MinIO on a private network, for example `http://minio:9000`) |
 | `S3_REGION` | No | `us-east-1` | With `s3` storage: the region requests are signed for (MinIO accepts `us-east-1` unless configured otherwise) |
 | `S3_BUCKET` | With `s3` | none | Bucket for the files; it must exist. Use one bucket (or none shared with other data) for Taskies |

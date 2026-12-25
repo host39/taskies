@@ -34,6 +34,18 @@ async fn backs_up_previews_and_restores() {
     assert_eq!(overview.body["data"]["settings"]["schedule"], json!("off"));
     assert_eq!(overview.body["data"]["backups"], json!([]));
 
+    let mut settings = overview.body["data"]["settings"].clone();
+    settings["keep"] = json!(1);
+    let saved = call(
+        &app,
+        "PUT",
+        "/api/v1/backups/settings",
+        Some(&token),
+        Some(settings),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+
     let taken = call(&app, "POST", "/api/v1/backups", Some(&token), None).await;
     assert_eq!(taken.status, StatusCode::CREATED, "{}", taken.body);
     assert_eq!(taken.body["data"]["counts"]["labels"], json!(1));
@@ -78,6 +90,25 @@ async fn backs_up_previews_and_restores() {
     assert_eq!(restored.body["data"]["deleted"], json!(1));
     assert_eq!(restored.body["data"]["undo"]["trigger"], json!("restore"));
 
+    let undo = restored.body["data"]["undo"]["id"]
+        .as_str()
+        .expect("undo id");
+    for (backup, count) in [(id.as_str(), 1), (undo, 2)] {
+        let preview = call(
+            &app,
+            "GET",
+            &format!("/api/v1/backups/{backup}/preview"),
+            Some(&token),
+            None,
+        )
+        .await;
+        assert_eq!(preview.status, StatusCode::OK, "{}", preview.body);
+        assert_eq!(
+            preview.body["data"]["backup"]["counts"]["labels"],
+            json!(count)
+        );
+    }
+
     let status = call(&app, "GET", "/api/v1/sync/status", Some(&token), None).await;
     assert_eq!(
         status.body["data"]["counts"]["labels"],
@@ -97,6 +128,18 @@ async fn backs_up_previews_and_restores() {
     )
     .await;
     assert_eq!(theirs.status, StatusCode::NOT_FOUND, "{}", theirs.body);
+
+    let undone = call(
+        &app,
+        "POST",
+        &format!("/api/v1/backups/{undo}/restore"),
+        Some(&token),
+        Some(json!({ "confirm": true })),
+    )
+    .await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    let status = call(&app, "GET", "/api/v1/sync/status", Some(&token), None).await;
+    assert_eq!(status.body["data"]["counts"]["labels"], json!(2));
 }
 
 #[tokio::test]

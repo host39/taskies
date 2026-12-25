@@ -170,6 +170,23 @@ pub(crate) fn combine<T: Record>(backup: &[T], current: &[T], mode: Mode) -> (Ve
 /// credentials, the outbox and per-record sync state. Backups leave them out.
 pub const DEVICE_ONLY: [&str; 4] = ["accounts", "secrets", "outbox", "meta"];
 
+/// The same device-only fields as `Data::portable`, for snapshots that preserve raw rows.
+pub(crate) fn strip_device_fields(records: &mut Value) {
+    if let Some(collections) = records.as_object_mut() {
+        for name in DEVICE_ONLY {
+            collections.remove(name);
+        }
+        if let Some(projects) = collections
+            .get_mut("projects")
+            .and_then(Value::as_array_mut)
+        {
+            for project in projects.iter_mut().filter_map(Value::as_object_mut) {
+                project.remove("account");
+            }
+        }
+    }
+}
+
 impl Data {
     /// Drops what only means something on this device: the device-only collections, and each
     /// project's sync account (an id of an account on this device).

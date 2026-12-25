@@ -15,7 +15,33 @@ use crate::repair::{plural, repair};
 use crate::report::{Mode, Plan, Report};
 
 /// The largest `manifest.json` read (1 MiB per 10,000 attachments is plenty).
-const MANIFEST_LIMIT: u64 = 64 * 1024 * 1024;
+pub(crate) const MANIFEST_LIMIT: u64 = 64 * 1024 * 1024;
+/// Includes room for archive headers and encryption overhead.
+pub const ARCHIVE_LIMIT: u64 = 1408 * 1024 * 1024;
+const DATA_LIMIT: u64 = 64 * 1024 * 1024;
+/// The 25 MiB attachment limit plus room for encryption.
+const FILE_LIMIT: u64 = 26 * 1024 * 1024;
+const TOTAL_LIMIT: u64 = 1280 * 1024 * 1024;
+const COUNT_LIMIT: usize = 10_000;
+
+pub(crate) fn check_sizes(manifest: &Manifest) -> Result<(), BackupError> {
+    if manifest.data.size > DATA_LIMIT || manifest.attachments.len() > COUNT_LIMIT {
+        return Err(BackupError::invalid(
+            "Too many attachments or too much data.",
+        ));
+    }
+    let mut total = manifest.data.size;
+    for attachment in &manifest.attachments {
+        let size = attachment.file.size;
+        if size > FILE_LIMIT || size > TOTAL_LIMIT - total {
+            return Err(BackupError::invalid(
+                "Attachment data exceeds the backup size limit.",
+            ));
+        }
+        total += size;
+    }
+    Ok(())
+}
 
 /// A backup that opened and passed every check.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +74,21 @@ fn read_json(bytes: &[u8], what: &str) -> Result<Value, BackupError> {
 /// Opens a backup: decrypts it when needed, then checks the format version, the files, their
 /// checksums and the JSON shape. Nothing is changed; the result goes to `plan`.
 pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Backup, BackupError> {
+    read(bytes, password).map(|(backup, _)| backup)
+}
+
+/// Server restores need the original JSON as well as the checked domain data. Fields
+/// written by other services, such as occurrence receipts, are part of the record.
+pub fn open_snapshot(bytes: &[u8]) -> Result<(Backup, Value), BackupError> {
+    read(bytes, None)
+}
+
+fn read(bytes: &[u8], password: Option<&str>) -> Result<(Backup, Value), BackupError> {
+    if bytes.len() as u64 > ARCHIVE_LIMIT {
+        return Err(BackupError::invalid(
+            "The archive exceeds the backup size limit.",
+        ));
+    }
     let decrypted;
     let zip = if crypto::is_encrypted(bytes) {
         let password = password
@@ -69,11 +110,9 @@ pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Backup, BackupError>
         .ok_or_else(|| BackupError::invalid("manifest.json has no format version"))?;
     // Check the version before reading further: a newer format may lay files out differently.
     json::check(version)?;
-    let entry = manifest
-        .get("data")
-        .cloned()
-        .ok_or_else(|| BackupError::invalid("manifest.json does not list data.json"))?;
-    let entry: crate::manifest::FileEntry = parse(entry, MANIFEST_PATH)?;
+    let manifest: Manifest = parse(manifest, MANIFEST_PATH)?;
+    check_sizes(&manifest)?;
+    let entry = &manifest.data;
     if entry.path != DATA_PATH {
         return Err(BackupError::invalid(
             "manifest.json lists an unexpected data file",
@@ -83,10 +122,12 @@ pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Backup, BackupError>
     if !entry.matches(&data_bytes) {
         return Err(BackupError::Checksum(DATA_PATH.to_owned()));
     }
-    let mut data = read_json(&data_bytes, DATA_PATH)?;
-    let manifest: Manifest = parse(manifest, MANIFEST_PATH)?;
-    json::to_millis(&mut data)?;
-    let data = parse::<Data>(data, DATA_PATH)?.portable();
+    let mut raw = read_json(&data_bytes, DATA_PATH)?;
+    drop(data_bytes);
+    json::to_millis(&mut raw)?;
+    crate::data::strip_device_fields(&mut raw);
+    let data = Data::deserialize(&raw)
+        .map_err(|error| BackupError::invalid(format!("{DATA_PATH}: {error}")))?;
     for (name, rows) in &data.other {
         if !rows
             .iter()
@@ -125,11 +166,14 @@ pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Backup, BackupError>
             bytes,
         });
     }
-    Ok(Backup {
-        manifest,
-        data,
-        attachments,
-    })
+    Ok((
+        Backup {
+            manifest,
+            data,
+            attachments,
+        },
+        raw,
+    ))
 }
 
 /// Points the backup's Inbox at the current one, so merging keeps a single Inbox.

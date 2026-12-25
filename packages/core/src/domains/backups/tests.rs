@@ -475,3 +475,6 @@ async fn off_without_a_key() {
     assert_eq!(error.code(), BACKUPS_OFF);
     assert!(service.tick(NOON).await.expect("tick").is_empty());
 }
+
+#[path = "../../../tests/backups/restore.rs"]
+mod restore;

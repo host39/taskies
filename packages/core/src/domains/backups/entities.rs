@@ -210,7 +210,7 @@ pub struct Limits {
     pub keep: u16,
     /// Bytes of backups one user may keep; the oldest are deleted past it, never the newest.
     pub storage: u64,
-    /// Milliseconds between two "Back up now" requests of one user.
+    /// Milliseconds between manual backups or between restores, tracked separately per user.
     pub interval: i64,
 }
 
