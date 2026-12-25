@@ -88,17 +88,17 @@ export async function complete(
 ): Promise<Outcome> {
   const { server, intent, session, method, setupToken } = input;
   let pending = session.user.pending;
-  if (setupToken && method !== "password") {
+  if (intent.kind !== "again" && setupToken && method !== "password") {
     await claimSetup(server, method, session.token, setupToken);
     pending = false;
   }
   if (intent.kind === "again") {
-    await sync.setSecret(intent.account, session.token);
+    await sync.setSecret(intent.account, session.token, server);
   } else if (intent.kind === "link") {
     if (!pending) await sync.links.connect(intent.account, intent.app, server, session.token);
   } else {
-    await sync.addAccount(
-      { kind: "taskies", name: intent.name || host(server), url: server, order: 0 },
+    await sync.connectTaskies(
+      { name: intent.name || host(server), url: server, order: 0 },
       session.token
     );
   }

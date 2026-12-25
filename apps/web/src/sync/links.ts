@@ -173,14 +173,24 @@ export class Links {
     }
   }
 
-  async verifyReplacement(id: string, secret: string) {
-    await this.latest(id);
-    const link = this.data.get(id) ?? this.milestones.get(id)?.binding;
-    if (!link) return;
-    const url = peerBase(this.sync.account(id)?.url || location.origin);
-    if (url !== link.taskies) throw different();
-    const owner = await new Peer(url, new AbortController().signal).subject(secret);
-    if (owner !== link.owner) throw different();
+  /** A legacy identity already verified by a link, without changing the links or their state. */
+  linkedOwner(id: string, server: string, secrets: Secret[]): string | undefined {
+    const habit = secrets.find((entry) => entry.id === prefix + id);
+    const milestones = secrets.find((entry) => entry.id === milestonesPairPrefix + id);
+    const connection = habit && restore(habit.secret);
+    const pairing = milestones && restoreMilestonesLink(milestones.secret, peerBase)?.binding;
+    if ((habit && !connection) || (milestones && !pairing)) throw different();
+
+    const url = peerBase(server);
+    let owner: string | undefined;
+    for (const binding of [connection, pairing]) {
+      if (!binding) continue;
+      if (binding.taskies !== url || (owner !== undefined && owner !== binding.owner)) {
+        throw different();
+      }
+      owner = binding.owner;
+    }
+    return owner;
   }
 
   private async latest(id: string) {

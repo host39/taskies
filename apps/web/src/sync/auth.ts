@@ -24,7 +24,7 @@ import type { Fetch } from "@web/sync/types";
 import { z } from "zod";
 
 const userSchema = z.object({
-  id: z.string(),
+  id: z.string().min(1),
   username: z.string(),
   displayName: z.string(),
   /** The account waits for an administrator's approval (any method, `AUTH_REGISTRATION=pending`). */
@@ -626,13 +626,18 @@ export function endedNote(ended: PasswordSet): string {
   return notes.join(" ");
 }
 
+/** The stable ID and profile of the user authenticated by this session. */
+export async function signedInUser(url: string, token: string, fetcher?: Fetch) {
+  return (await call(meSchema, url, apiRoutes.me, { token, fetcher })).data;
+}
+
 /** The address whose mailed codes sign in to the account. */
 export async function emailAddress(
   url: string,
   token: string,
   fetcher?: Fetch
 ): Promise<string | undefined> {
-  return (await call(meSchema, url, apiRoutes.me, { token, fetcher })).data.email;
+  return (await signedInUser(url, token, fetcher)).email;
 }
 
 /**

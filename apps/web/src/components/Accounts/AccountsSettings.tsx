@@ -4,6 +4,7 @@ import { AddDavx } from "@web/components/Accounts/AddDavx";
 import { Calendars } from "@web/components/Accounts/Calendars";
 import { Encryption } from "@web/components/Accounts/Encryption";
 import { Password } from "@web/components/Accounts/Password";
+import { ReconnectNotice } from "@web/components/Accounts/ReconnectNotice";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { ServerBackups } from "@web/components/Accounts/ServerBackups";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
@@ -20,7 +21,8 @@ import {
 } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
 import { settingsPath } from "@web/routes/path";
-import { signOut, wipe } from "@web/sync/auth";
+import { OriginalAccountRequired } from "@web/sync/account-identity";
+import { wipe } from "@web/sync/auth";
 import { SYNC_HELP } from "@web/sync/caldav";
 import { hasDavx } from "@web/sync/davx";
 import { connect as connectEtesync } from "@web/sync/etesync";
@@ -243,19 +245,16 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
   const { run } = useUi();
   const [mode, setMode] = useState<"signIn" | "rename" | "remove" | null>(null);
   const [passwords, setPasswords] = useState(0);
+  const [reconnectProblem, setReconnectProblem] = useState<string>();
   const current = status?.status ?? "syncing";
   // After a 401 the token is still stored but no longer works: offer to sign in again.
   const signedIn = (sync?.hasSecret(account.id) ?? false) && current !== "signedOut";
 
-  const leave = async () => {
-    if (!sync) return;
-    if (account.kind === "taskies") {
-      const token = sync.secret(account.id);
-      sync.links.confirm(account.id, false);
-      if (token) await signOut(account.url, token);
-    }
-    await sync.setSecret(account.id, undefined);
+  const closeSignIn = () => {
+    setReconnectProblem(undefined);
+    setMode(null);
   };
+  const identity = sync?.identityName(account.id);
 
   return (
     <div className="flex flex-col gap-3">
@@ -263,7 +262,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
         <PrefItem
           icon={<span className="sync-dot size-2.5" data-status={current} aria-hidden />}
           title={<StatusText status={status} />}
-          summary={<AccountText account={account} status={status} />}
+          summary={<AccountText account={account} status={status} identity={identity} />}
         />
         <PrefButton
           icon={<LuRefreshCw aria-hidden size={24} />}
@@ -274,7 +273,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
           <PrefButton
             icon={<LuLogOut aria-hidden size={24} />}
             title={account.kind === "taskies" ? "Sign Out" : "Forget Password"}
-            onClick={() => run(leave)}
+            onClick={() => run(async () => sync?.signOutAccount(account.id))}
           />
         ) : (
           <PrefButton
@@ -292,12 +291,16 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
                 again
                 url={account.url}
                 intent={{ kind: "again", account: account.id }}
-                onCancel={() => setMode(null)}
+                onCancel={closeSignIn}
                 onToken={async (token, keys) => {
-                  setMode(null);
+                  setReconnectProblem(undefined);
                   try {
-                    await sync?.setSecret(account.id, token);
+                    await sync?.setSecret(account.id, token, account.url);
                     if (sync && keys) await autoUnlock(sync, account.id, keys);
+                    closeSignIn();
+                  } catch (error) {
+                    if (!(error instanceof OriginalAccountRequired)) throw error;
+                    setReconnectProblem(error.message);
                   } finally {
                     if (keys) wipe(keys);
                   }
@@ -319,6 +322,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
                 }}
               />
             )}
+            {reconnectProblem && <ReconnectNotice message={reconnectProblem} />}
           </PrefBlock>
         )}
         <PrefButton
@@ -374,12 +378,20 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
 }
 
 /** Where an account syncs, and why its last sync failed. */
-function AccountText({ account, status }: { account: Account; status?: AccountStatus }) {
+function AccountText({
+  account,
+  status,
+  identity,
+}: {
+  account: Account;
+  status?: AccountStatus;
+  identity?: string;
+}) {
   return (
     <>
       <span className="block">
         {KIND_LABEL[account.kind]}
-        {account.username && ` · ${account.username}`}
+        {(identity || account.username) && ` · ${identity || account.username}`}
       </span>
       <span className="block break-all">{account.url}</span>
       {status?.message && (

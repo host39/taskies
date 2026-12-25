@@ -146,6 +146,42 @@ describe("accounts", () => {
     expect(form).toMatch(/aria-label="Back"[^>]*href="\/settings\/accounts"/);
   });
 
+  test("shows the verified name of a Taskies account even when signed out", async () => {
+    const store = new MemoryStore();
+    const space = await Workspace.open(store);
+    const account: Account = {
+      id: "alice",
+      kind: "taskies",
+      name: "Work",
+      url: "https://tasks.example.com",
+      username: "",
+      state: null,
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    await store.write(
+      {},
+      {
+        accounts: { put: [account] },
+        secrets: {
+          put: [
+            {
+              id: "identity:taskies:alice",
+              secret: JSON.stringify({
+                server: account.url,
+                subject: "alice-id",
+                name: "Alice Owner",
+              }),
+            },
+          ],
+        },
+      }
+    );
+    const engine = await Sync.open(space, store, {});
+    expect(detail(engine, space)).toContain("Alice Owner");
+  });
+
   test("the sidebar groups projects by account with a status dot", () => {
     const html = render("/inbox");
     expect(html).toContain(">Local</button>");

@@ -40,6 +40,8 @@ A sync backend the user connects is an **account** (an "instance" in #4). Any nu
 
 Credentials (a Taskies session token, a CalDAV password or app password, an EteSync session or a WebDAV password) are kept apart from the account, in the device's secret store: a `secrets` store kind keyed by account id in the web app (IndexedDB; a browser has no keychain, so sign-in tokens and app passwords stay in its storage for the site), the same `secrets` kind in the Tauri apps' SQLite file, in a folder only the person's account can read (the system keychain is planned). Accounts and secrets never leave the device: they are not synced and backups leave them out.
 
+A Taskies connection remembers the server and the signed-in user's stable ID separately from its sync position. Settings shows the verified display name. Signing in again checks that the new session belongs to that same person before replacing the token or starting sync. A legacy connection can establish its identity from a still-valid previous session or an existing verified linked account. If it can’t, its tasks, queued edits and sync position stay on the device. Use **Add Separate Account** to connect another person without giving them the existing connection.
+
 Membership:
 
 - Every project has an optional `account` (account id). Empty means local only. Sections, tasks, time entries and attachments belong to the account of their project (time entries and attachments through their task).

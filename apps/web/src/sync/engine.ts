@@ -59,6 +59,15 @@ import {
   syncKey,
 } from "@web/store/types";
 import {
+  accountIdentity,
+  type Identity,
+  identityKey,
+  OriginalAccountRequired,
+  priorIdentity,
+  readIdentity,
+} from "@web/sync/account-identity";
+import { baseUrl, signOut } from "@web/sync/auth";
+import {
   calendarProjects,
   readState as readCalendars,
   startCalendars,
@@ -107,6 +116,10 @@ export type Options = {
   /** The system's secret store, in the Tauri apps. */
   keys?: KeyStore;
 };
+
+function signInChanged(): Error {
+  return new Error("This account changed while you were signing in. Reload Taskies and try again.");
+}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -260,6 +273,7 @@ export class Sync {
   constructor(
     private readonly workspace: Workspace,
     device: Device,
+    private readonly store: Store,
     private readonly adapters: Partial<Record<AccountKind, Adapter>>,
     options: Options = {}
   ) {
@@ -295,7 +309,7 @@ export class Sync {
     adapters: Partial<Record<AccountKind, Adapter>>,
     options: Options = {}
   ): Promise<Sync> {
-    const sync = new Sync(workspace, await store.loadDevice(), adapters, options);
+    const sync = new Sync(workspace, await store.loadDevice(), store, adapters, options);
     await sync.loadKeys();
     if (options.schedule) sync.start();
     return sync;
@@ -873,6 +887,17 @@ export class Sync {
     state: unknown = null,
     projects: Change = {}
   ): Promise<Account> {
+    return this.storeAccount(this.prepareAccount(input, state), secret, projects);
+  }
+
+  /** Connects a Taskies account with the user verified by its server. */
+  async connectTaskies(input: Omit<NewAccount, "kind">, token: string): Promise<Account> {
+    const account = this.prepareAccount({ ...input, kind: "taskies" }, null);
+    const identity = await accountIdentity(account.url, token);
+    return this.storeAccount(account, token, {}, identity);
+  }
+
+  private prepareAccount(input: NewAccount, state: unknown): Account {
     const blocked = this.plainBlocked(input.kind);
     if (blocked) throw new Error(blocked);
     if (
@@ -883,12 +908,21 @@ export class Sync {
     )
       throw new Error("This WebDAV folder is already connected.");
     const order = this.state.accounts.reduce((max, other) => Math.max(max, other.order + 1), 0);
-    const account = { ...createAccount({ ...input, order }, this.id(), this.now()), state };
-    const secrets: Rows<Secret> = secret ? { put: [{ id: account.id, secret }] } : {};
-    this.replaceAccount(account);
-    if (secret) this.secrets.set(account.id, secret);
+    return { ...createAccount({ ...input, order }, this.id(), this.now()), state };
+  }
+
+  private async storeAccount(
+    account: Account,
+    secret: string | undefined,
+    projects: Change,
+    identity?: Identity
+  ): Promise<Account> {
+    const put: Secret[] = secret ? [{ id: account.id, secret }] : [];
+    if (identity) put.push({ id: identityKey(account.id), secret: JSON.stringify(identity) });
     const bound = this.bind(projects, account.id);
-    await this.workspace.applyRemote(bound, { accounts: { put: [account] }, secrets });
+    await this.workspace.applyRemote(bound, { accounts: { put: [account] }, secrets: { put } });
+    for (const entry of put) this.secrets.set(entry.id, entry.secret);
+    this.replaceAccount(account);
     this.setStatus(account.id, { status: "syncing" });
     await this.run(account.id, true);
     return account;
@@ -900,24 +934,110 @@ export class Sync {
     return projects ? { ...change, projects: { ...change.projects, put: projects } } : change;
   }
 
+  /** The name verified by Taskies for this account, even while signed out. */
+  identityName(id: string): string | undefined {
+    return readIdentity(this.secrets.get(identityKey(id)))?.name;
+  }
+
+  /** Signs out while keeping the identity, including when a legacy session still proves it. */
+  async signOutAccount(id: string): Promise<void> {
+    const account = this.account(id);
+    const token = this.secret(id);
+    if (account?.kind === "taskies" && token) {
+      await this.rememberIdentity(account, token).catch(() => undefined);
+      await signOut(account.url, token);
+    }
+    await this.setSecret(id, undefined);
+  }
+
+  private async rememberIdentity(account: Account, token: string): Promise<void> {
+    const { id, url } = account;
+    if (this.secrets.has(identityKey(id))) return;
+    const identity = await priorIdentity(url, token);
+    if (!identity) return;
+    const { binding, linked } = await this.savedSignIn(account, token);
+    if (binding || (linked && linked !== identity.subject)) return;
+
+    const row = { id: identityKey(id), secret: JSON.stringify(identity) };
+    await this.store.write({}, { secrets: { put: [row] } });
+    this.secrets.set(row.id, row.secret);
+  }
+
   /** Stores a new token or password (`undefined` signs out) and syncs. */
-  async setSecret(id: string, secret: string | undefined): Promise<void> {
+  async setSecret(id: string, secret: string | undefined, server?: string): Promise<void> {
+    const account = this.account(id);
+    if (!account || (server !== undefined && account.kind !== "taskies")) {
+      throw new Error("The requested sync account is no longer available.");
+    }
+    const put: Secret[] = secret ? [{ id, secret }] : [];
+    if (secret && account.kind === "taskies") {
+      const identity = await this.verifyIdentity(account, secret, server);
+      put.push({ id: identityKey(id), secret: JSON.stringify(identity) });
+    }
+    await this.store.write({}, { secrets: secret ? { put } : { delete: [id] } });
+    for (const entry of put) this.secrets.set(entry.id, entry.secret);
+    if (!secret) this.secrets.delete(id);
     this.links.confirm(id, false);
-    if (secret) await this.links.verifyReplacement(id, secret);
-    if (secret) this.secrets.set(id, secret);
-    else this.secrets.delete(id);
-    await this.workspace.applyRemote(
-      {},
-      { secrets: secret ? { put: [{ id, secret }] } : { delete: [id] } }
-    );
     if (secret) {
       this.holdUntil.delete(id);
       await this.run(id, true);
     } else {
-      const account = this.account(id);
-      if (account) await this.drop(account);
+      await this.drop(account);
       this.setStatus(id, { status: "signedOut", message: "Signed out." });
     }
+  }
+
+  private async verifyIdentity(
+    account: Account,
+    token: string,
+    server?: string
+  ): Promise<Identity> {
+    const { id, url, name } = account;
+    if (server !== undefined && baseUrl(server) !== baseUrl(url)) {
+      throw new OriginalAccountRequired(name, this.identityName(id));
+    }
+    const previous = this.secret(id);
+    const before = await this.savedSignIn(account, previous);
+    const known = readIdentity(before.binding);
+    const linked = before.linked;
+    if (before.binding !== undefined && known?.server !== baseUrl(url)) {
+      throw new OriginalAccountRequired(name);
+    }
+    if (known && linked && known.subject !== linked) {
+      throw new OriginalAccountRequired(name, known.name);
+    }
+    const original = known ?? (linked ? undefined : await priorIdentity(url, previous));
+    const subject = original?.subject ?? linked;
+    if (!subject) throw new OriginalAccountRequired(name);
+
+    const proposed = await accountIdentity(url, token);
+    if (proposed.subject !== subject) {
+      throw new OriginalAccountRequired(name, original?.name ?? (account.username || undefined));
+    }
+
+    await this.idle(id);
+    const after = await this.savedSignIn(account, previous);
+    if (after.binding !== before.binding || after.linked !== linked) throw signInChanged();
+    return proposed;
+  }
+
+  private async savedSignIn(account: Account, token: string | undefined) {
+    const { id, url } = account;
+    const { accounts, secrets } = await this.store.loadDevice();
+    const saved = accounts.find((entry) => entry.id === id);
+    if (
+      saved?.kind !== "taskies" ||
+      saved.url !== url ||
+      this.account(id)?.url !== url ||
+      this.secret(id) !== token ||
+      secrets.find((entry) => entry.id === id)?.secret !== token
+    )
+      throw signInChanged();
+
+    return {
+      binding: secrets.find((entry) => entry.id === identityKey(id))?.secret,
+      linked: this.links.linkedOwner(id, url, secrets),
+    };
   }
 
   async renameAccount(id: string, name: string): Promise<void> {
@@ -1069,13 +1189,14 @@ export class Sync {
     const meta = [...this.meta.keys()].filter((key) => key.startsWith(prefix));
     await this.workspace.applyRemote(change, {
       accounts: { delete: [id] },
-      secrets: { delete: [id] },
+      secrets: { delete: [id, identityKey(id)] },
       outbox: { delete: outbox.map((entry) => entry.id) },
       meta: { delete: meta },
     });
     for (const entry of outbox) this.outbox.delete(entry.id);
     for (const key of meta) this.meta.delete(key);
     this.secrets.delete(id);
+    this.secrets.delete(identityKey(id));
     this.headers.delete(id);
     this.stale.delete(id);
     const { [id]: _, ...status } = this.state.status;

@@ -2,6 +2,8 @@
 
 import { describe, expect, test } from "@rstest/core";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
+import { CallbackView } from "@web/routes/auth/callback";
+import { EmailLinkView } from "@web/routes/auth/email";
 import { RecoverView, read, failure as recoverFailure } from "@web/routes/auth/recover";
 import {
   type Choice,
@@ -26,6 +28,23 @@ function render(node: ReactNode): string {
     </MemoryRouter>
   );
 }
+
+test("refused re-sign-ins offer to add a separate Taskies account", () => {
+  const failure = {
+    step: "failed" as const,
+    message: "Sign in as Alice Owner to reconnect Work.",
+    separate: true,
+  };
+  for (const html of [
+    render(<CallbackView progress={failure} />),
+    render(<EmailLinkView state={failure} onContinue={() => undefined} />),
+  ]) {
+    expect(html).toContain("Alice Owner");
+    expect(html).toContain("Original Account Required");
+    expect(html).toContain(">Add Separate Account</a>");
+    expect(html).toContain('?add=taskies"');
+  }
+});
 
 const WAITING = { server: SERVER, email: "jane@example.com", expiresAt: 1 };
 

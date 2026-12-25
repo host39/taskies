@@ -124,7 +124,9 @@ async function linked() {
   rstest.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     calls.push(url);
     if (url === TASKIES + apiRoutes.me)
-      return Response.json({ data: { id: server.owner, pending: false } });
+      return Response.json({
+        data: { id: server.owner, username: server.owner, displayName: "Owner", pending: false },
+      });
     if (url.startsWith(MILESTONES)) return milestonesResponse(url, init, server.user);
     if (url === `${HABITS}/api/v1/links/taskies`)
       return Response.json({ app: "habits", enabled: true });
@@ -259,6 +261,15 @@ test("encryption and linking exclude each other", async () => {
   await sync.runAll(true);
   await expect(sync.links.refresh(id)).rejects.toThrow();
   expect(calls).toEqual([]);
+});
+
+test("a verified linked owner can reconnect a legacy account without its old token", async () => {
+  const { sync, id } = await linked();
+  await sync.setSecret(id, undefined);
+  expect(sync.identityName(id)).toBeUndefined();
+  await sync.setSecret(id, "replacement");
+  expect(sync.secret(id)).toBe("replacement");
+  expect(sync.identityName(id)).toBe("Owner");
 });
 
 test("a replacement Taskies identity cannot send queued marks to Habits", async () => {
