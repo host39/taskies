@@ -12,6 +12,7 @@ use crate::record::Record;
 /// The records of one user. Records that do not parse are skipped.
 pub struct Data {
     pub projects: Vec<Project>,
+    pub joined_projects: Vec<String>,
     pub sections: Vec<Section>,
     pub labels: Vec<Label>,
     pub tasks: Vec<Task>,
@@ -27,6 +28,7 @@ impl Data {
     pub fn parse(records: &[Record]) -> Self {
         let mut data = Self {
             projects: Vec::new(),
+            joined_projects: Vec::new(),
             sections: Vec::new(),
             labels: Vec::new(),
             tasks: Vec::new(),
@@ -39,7 +41,12 @@ impl Data {
         for record in records {
             let Some(value) = &record.data else { continue };
             match record.kind.as_str() {
-                "projects" => push(&mut data.projects, value),
+                "projects" => {
+                    push(&mut data.projects, value);
+                    if record.joined {
+                        data.joined_projects.push(record.id.clone());
+                    }
+                }
                 "sections" => push(&mut data.sections, value),
                 "labels" => push(&mut data.labels, value),
                 "tasks" => push(&mut data.tasks, value),

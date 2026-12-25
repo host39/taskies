@@ -339,22 +339,12 @@ impl Run<'_> {
         let moment = self.moment(input.utc_offset_minutes)?;
         let now = self.now;
 
-        // A new account has no Inbox until a device makes one; the apps use the id `inbox`.
-        for project in &mut self.data.projects {
-            project.inbox = project.id == INBOX_ID;
-        }
-        if !self.data.projects.iter().any(|project| project.inbox) {
-            let inbox = Project::inbox(INBOX_ID.to_owned(), now);
-            self.puts.push(put("projects", &inbox.id, &inbox, now)?);
-            self.data.projects.push(inbox);
-        }
-
         for (field, id) in [
             ("projectId", &input.project_id),
             ("parentId", &input.parent_id),
         ] {
             let missing = match (field, id) {
-                ("projectId", Some(id)) => self.data.project(id).is_none(),
+                ("projectId", Some(id)) => id != INBOX_ID && self.data.project(id).is_none(),
                 ("parentId", Some(id)) => self.data.tasks.iter().all(|task| task.id != *id),
                 _ => false,
             };
@@ -367,16 +357,54 @@ impl Run<'_> {
             }
         }
 
+        let target = input.project_id.as_deref().or_else(|| {
+            let parent = input.parent_id.as_deref()?;
+            self.data
+                .tasks
+                .iter()
+                .find(|task| task.id == parent)
+                .map(|task| task.project_id.as_str())
+        });
         let parsed = quickadd::parse(
             &input.text,
             self.data.catalog(),
             &Options {
                 today: moment.clock.today,
                 now: moment.clock.now,
-                project_id: input.project_id.as_deref(),
+                project_id: target,
                 ignore: &[],
+                joined_projects: &self.data.joined_projects,
             },
         );
+        if target.is_none() && !parsed.project_choices.is_empty() {
+            let choices: Vec<_> = parsed
+                .project_choices
+                .iter()
+                .filter_map(|id| self.data.project(id))
+                .map(|project| {
+                    json!({
+                        "projectId": project.id,
+                        "name": project.name,
+                        "shared": self.data.joined_projects.contains(&project.id),
+                    })
+                })
+                .collect();
+            return Ok(Output::new(
+                "More than one list matches. Ask which list to use, then call add_task with its projectId.",
+                json!({ "projectChoices": choices }),
+            ));
+        }
+
+        // A new account has no Inbox until a device makes one; the apps use the id `inbox`.
+        for project in &mut self.data.projects {
+            project.inbox = project.id == INBOX_ID;
+        }
+        if !self.data.projects.iter().any(|project| project.inbox) {
+            let inbox = Project::inbox(INBOX_ID.to_owned(), now);
+            self.puts.push(put("projects", &inbox.id, &inbox, now)?);
+            self.data.projects.push(inbox);
+        }
+
         let mut typed = Typed {
             project_id: input.project_id.clone(),
             section_id: input.section_id.clone(),

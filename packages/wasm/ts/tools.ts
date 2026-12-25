@@ -9,7 +9,13 @@ import init, * as wasm from "#pkg/taskies_tools_wasm.js";
 export type ToolsSource = Parameters<typeof init>[0];
 
 /** One record on the device: the synced kind, the id, and the document (`null` once deleted). */
-export type ToolRecord = { kind: string; id: string; data: unknown };
+export type ToolRecord = {
+  kind: string;
+  id: string;
+  data: unknown;
+  /** Sync metadata marking a project owned by someone else. */
+  joined?: boolean;
+};
 
 /** A write a tool asks for: the new document, or `null` to delete the record. */
 export type ToolPut = { kind: string; id: string; data: unknown; updatedAt: number };

@@ -18,6 +18,8 @@ import {
 } from "@taskies/wasm";
 import { type Defaults, useUi } from "@web/components/Shell/ui";
 import { SETTINGS } from "@web/store/types";
+import { useSyncState } from "@web/sync/hooks";
+import { joinedProjects } from "@web/sync/shares";
 import { localTime } from "@web/views/dates";
 import { shiftIgnored, toContext } from "@web/views/quickadd";
 import { useWorkspaceState } from "@web/workspace/hooks";
@@ -39,6 +41,7 @@ export type Reading = {
 type Catalog = {
   projects: Project[];
   sections: Section[];
+  joinedProjects?: string[];
   labels: Label[];
   /** The global task defaults (Settings). */
   global: TaskDefaults;
@@ -65,6 +68,7 @@ export function readDraft(
     now,
     projectId: typed.projectId ?? context.projectId,
     ignore: draft.ignored,
+    joinedProjects: catalog.joinedProjects,
   });
   const fields = resolveDefaults(
     { global, context, parsed: parsed.fields, typed },
@@ -94,6 +98,7 @@ export function useDraft(defaults: Defaults) {
   const state = useWorkspaceState();
   const { projects, sections, labels, settings } = state;
   const { today } = useUi();
+  const { accounts } = useSyncState();
   const [draft, setDraft] = useState<Draft>(EMPTY);
 
   const reading = useMemo(
@@ -105,12 +110,13 @@ export function useDraft(defaults: Defaults) {
           projects,
           sections,
           labels,
+          joinedProjects: joinedProjects(accounts),
           global: settings.find((row) => row.id === SETTINGS)?.defaults ?? {},
         },
         today,
         localTime(new Date())
       ),
-    [draft, defaults, projects, sections, labels, settings, today]
+    [draft, defaults, projects, sections, labels, settings, today, accounts]
   );
 
   return {

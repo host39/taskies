@@ -1034,7 +1034,12 @@ export class Workspace {
     this.set({ undo });
   }
 
-  /** Applies a change to memory, then to the store; reverts memory if the store fails. */
+  /** The device's connected accounts, including their cached sharing metadata. */
+  async deviceAccounts() {
+    return (await this.store.loadDevice()).accounts;
+  }
+
+  /** Device-only credentials and integration state. */
   async deviceSecrets() {
     return (await this.store.loadDevice()).secrets;
   }

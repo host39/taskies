@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::defaults::{Catalog, Typed};
 use crate::model::{Due, Recurrence};
-use crate::quickadd::words::{Word, fold, longest, split};
+use crate::quickadd::words::{Word, fold, longest, longest_matches, split};
 
 /// What a token is.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -62,6 +62,8 @@ pub struct QuickAdd {
     pub fields: Typed,
     pub new_labels: Vec<String>,
     pub tokens: Vec<Token>,
+    /// Lists that still match after preferring owned ones. An unresolved token stays in the title.
+    pub project_choices: Vec<String>,
 }
 
 /// The user's clock and what to leave alone.
@@ -72,6 +74,8 @@ pub struct Options<'a> {
     /// The project of the view, for `/Section` without `#Project`.
     pub project_id: Option<&'a str>,
     pub ignore: &'a [Span],
+    /// Lists owned by somebody else, from the caller's sharing metadata.
+    pub joined_projects: &'a [String],
 }
 
 struct Parser<'a> {
@@ -81,6 +85,7 @@ struct Parser<'a> {
     options: &'a Options<'a>,
     tokens: Vec<Token>,
     found: QuickAdd,
+    unresolved_project: Option<Span>,
     date: Option<Date>,
     time: Option<Time>,
     rule: Option<(crate::recurrence::Rule, bool)>,
@@ -113,10 +118,13 @@ impl Parser<'_> {
         true
     }
 
-    /// `#Project`: the longest known project name after the `#`.
+    /// `#Project`: the longest known name, preferring owned lists at the same length.
     fn project(&mut self, index: usize) -> Option<usize> {
         let word = &self.words[index];
-        if !word.core.starts_with('#') || self.found.fields.project_id.is_some() {
+        if !word.core.starts_with('#')
+            || self.found.fields.project_id.is_some()
+            || !self.found.project_choices.is_empty()
+        {
             return None;
         }
         let names = self
@@ -124,45 +132,91 @@ impl Parser<'_> {
             .projects
             .iter()
             .map(|project| (project.id.as_str(), project.name.as_str()));
-        let (id, end) = longest(&self.lower, word.start + 1, names)?;
-        let id = id.to_owned();
+        let (mut ids, end) = longest_matches(&self.lower, word.start + 1, names)?;
         let next = self.word_after(end);
-        self.take(Kind::Project, index, next).then(|| {
+        if self.ignored(word.start, self.words[next - 1].end) {
+            return None;
+        }
+        if ids.iter().any(|id| !self.joined(id)) {
+            ids.retain(|id| !self.joined(id));
+        }
+        let chosen = self
+            .options
+            .project_id
+            .filter(|id| ids.len() > 1 && ids.contains(id))
+            .or_else(|| (ids.len() == 1).then_some(ids[0]));
+        if let Some(id) = chosen.map(str::to_owned) {
+            self.take(Kind::Project, index, next);
             self.found.fields.project_id = Some(id);
-            next
-        })
+        } else {
+            self.found.project_choices = ids.into_iter().map(str::to_owned).collect();
+            self.unresolved_project = Some(Span {
+                start: word.start,
+                end,
+            });
+        }
+        Some(next)
     }
 
-    /// `/Section`, in the project named in the text, else the view's, else any project.
+    fn joined(&self, id: &str) -> bool {
+        self.options
+            .joined_projects
+            .iter()
+            .any(|joined| joined == id)
+    }
+
+    /// `/Section`, in the named list, the open list, or an owned list.
     fn section(&mut self, index: usize) -> Option<usize> {
         let word = &self.words[index];
-        if !word.core.starts_with('/') || self.found.fields.section_id.is_some() {
+        if !word.core.starts_with('/')
+            || self.found.fields.section_id.is_some()
+            || !self.found.project_choices.is_empty()
+        {
             return None;
         }
         let project = self
             .found
             .fields
             .project_id
-            .clone()
-            .or_else(|| self.options.project_id.map(str::to_owned));
-        let names = self
-            .catalog
-            .sections
-            .iter()
-            .filter(|section| project.as_ref().is_none_or(|id| section.project_id == *id))
-            .map(|section| (section.id.as_str(), section.name.as_str()));
-        let (id, end) = longest(&self.lower, word.start + 1, names)?;
-        let id = id.to_owned();
+            .as_deref()
+            .or(self.options.project_id);
+        let matching = self.catalog.sections.iter().filter(|section| {
+            project.map_or_else(
+                || !self.joined(&section.project_id),
+                |id| section.project_id == id,
+            )
+        });
+        let (ids, end) = longest_matches(
+            &self.lower,
+            word.start + 1,
+            matching
+                .clone()
+                .map(|section| (section.id.as_str(), section.name.as_str())),
+        )?;
         let next = self.word_after(end);
-        if !self.take(Kind::Section, index, next) {
+        if self.ignored(word.start, self.words[next - 1].end) {
             return None;
         }
-        if project.is_none()
-            && let Some(section) = self.catalog.sections.iter().find(|item| item.id == id)
-        {
-            self.found.fields.project_id = Some(section.project_id.clone());
+        let mut sections = matching.filter(|section| ids.contains(&section.id.as_str()));
+        let first = sections.next()?;
+        let mut projects = vec![first.project_id.as_str()];
+        for section in sections {
+            let id = section.project_id.as_str();
+            if !projects.contains(&id) {
+                projects.push(id);
+            }
         }
-        self.found.fields.section_id = Some(id);
+        if projects.len() > 1 {
+            self.found.project_choices = projects.into_iter().map(str::to_owned).collect();
+            return Some(next);
+        }
+        let section = first.id.clone();
+        let fallback = project.is_none().then(|| first.project_id.clone());
+        self.take(Kind::Section, index, next);
+        if let Some(id) = fallback {
+            self.found.fields.project_id = Some(id);
+        }
+        self.found.fields.section_id = Some(section);
         Some(next)
     }
 
@@ -331,6 +385,7 @@ pub fn parse(text: &str, catalog: Catalog<'_>, options: &Options<'_>) -> QuickAd
         options,
         tokens: Vec::new(),
         found: QuickAdd::default(),
+        unresolved_project: None,
         date: None,
         time: None,
         rule: None,
@@ -343,6 +398,10 @@ pub fn parse(text: &str, catalog: Catalog<'_>, options: &Options<'_>) -> QuickAd
     let mut index = 0;
     while index < parser.words.len() {
         let start = parser.words[index].start;
+        if let Some(span) = parser.unresolved_project.filter(|span| span.start == start) {
+            index = parser.word_after(span.end);
+            continue;
+        }
         let project = parser
             .tokens
             .iter()

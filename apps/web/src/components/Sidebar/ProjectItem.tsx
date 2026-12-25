@@ -7,7 +7,7 @@ import { useUi } from "@web/components/Shell/ui";
 import { AddProject } from "@web/components/Sidebar/AddProject";
 import { ProjectMenu } from "@web/components/Sidebar/ProjectMenu";
 import { projectPath } from "@web/routes/path";
-import { useRole } from "@web/sync/hooks";
+import { useProjectShare } from "@web/sync/hooks";
 import { isJoined } from "@web/sync/shares";
 import { colorHex } from "@web/views/colors";
 import { dragId } from "@web/views/drag";
@@ -36,7 +36,8 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState(project.name);
-  const role = useRole(project.id);
+  const share = useProjectShare(project.id);
+  const role = share?.role;
   const joined = isJoined(role);
   const sortable = useSortable({
     disabled: { draggable: joined },
@@ -112,8 +113,14 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
               className="color-square mx-1"
               style={{ background: colorHex(project.color) }}
             />
-            <span className={`flex-1 truncate ${subprojects ? "md:pr-6" : ""}`}>
+            <span
+              className={`flex-1 truncate ${subprojects ? "md:pr-6" : ""}`}
+              title={share?.ownerName}
+            >
               {project.name}
+              {joined && share?.ownerName && (
+                <span className="ml-1.5 text-xs font-normal text-muted">· {share.ownerName}</span>
+              )}
             </span>
             {role && <SharedMark viewOnly={role === "viewer"} />}
             {count > 0 && (

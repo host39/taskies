@@ -51,8 +51,8 @@ English only, case-insensitive. A token is recognised only as whole words: `Mayd
 
 | Kind | Examples | Notes |
 | --- | --- | --- |
-| Project | `#Home`, `#Work Ops` | Longest existing name, spaces allowed; an unknown name stays text |
-| Section | `/Next Up` | In the project from the text, else the view's, else any project (which then sets the project) |
+| Project | `#Home`, `#Work Ops` | Longest existing name, spaces allowed. Your own lists win ties with shared lists. An unknown name stays text. |
+| Section | `/Next Up` | In the project from the text, then the open project, then your own projects. A match in your own projects selects its project. |
 | Label | `@bills`, `@deep work` | Longest existing name, else a new label named by the word, created with the task in the same undo step |
 | Priority | `p1` to `p4` | |
 | Date | `today`, `tod`, `tomorrow`, `tmr`, `monday`, `mon`, `on sat`, `next monday`, `this friday`, `next week`, `next month`, `weekend`, `in 3 days`, `in a week`, `dec 24`, `24 dec`, `24th of december`, `24/12`, `24/12/2027`, `2026-12-24` | A weekday is the next one after today; `this friday` may be today; `next week` is next Monday and `next month` the 1st; `24/12` reads day first, or month first when only that is valid; a date already past this year means next year |

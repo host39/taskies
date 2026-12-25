@@ -80,6 +80,173 @@ fn folder(name: &str) -> PathBuf {
     ))
 }
 
+#[tokio::test]
+async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
+    let app = app().await;
+    let owner = sign_up(&app, "owner").await;
+    let member = sign_up(&app, "member").await;
+    let sync = "/api/v1/sync";
+    let project = |id: &str, name: &str, order: i32| {
+        json!({
+            "kind": "projects", "id": id, "updatedAt": 1,
+            "data": { "id": id, "name": name, "order": order, "createdAt": 1, "updatedAt": 1 },
+        })
+    };
+    let section = json!({
+        "kind": "sections", "id": "shared-login", "updatedAt": 1,
+        "data": {
+            "id": "shared-login", "projectId": "a-shared", "name": "login",
+            "createdAt": 1, "updatedAt": 1,
+        },
+    });
+    let shared = call(
+        &app,
+        "POST",
+        sync,
+        Some(&owner),
+        Some(json!({ "push": [project("a-shared", "Work", 0), section] })),
+    )
+    .await;
+    assert_eq!(shared.status, StatusCode::OK, "{}", shared.body);
+    assert_eq!(
+        shared.body["accepted"].as_array().expect("accepted").len(),
+        2
+    );
+
+    let invite = call(
+        &app,
+        "POST",
+        "/api/v1/lists/a-shared/members",
+        Some(&owner),
+        Some(json!({ "account": "member", "role": "editor" })),
+    )
+    .await;
+    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
+    let invites = call(&app, "GET", "/api/v1/invitations", Some(&member), None).await;
+    let id = invites.body["items"][0]["id"]
+        .as_str()
+        .expect("invitation id");
+    let accept = call(
+        &app,
+        "POST",
+        &format!("/api/v1/invitations/{id}/accept"),
+        Some(&member),
+        None,
+    )
+    .await;
+    assert_eq!(accept.status, StatusCode::NO_CONTENT, "{}", accept.body);
+
+    let own = call(
+        &app,
+        "POST",
+        sync,
+        Some(&member),
+        Some(json!({ "push": [
+            project("z-mine", "Work", 9),
+            project("option-one", "Ideas", 10),
+            project("option-two", "Ideas", 11),
+        ] })),
+    )
+    .await;
+    assert_eq!(own.status, StatusCode::OK, "{}", own.body);
+    let before = own.body["cursor"].as_i64().expect("cursor");
+
+    let address = listen(&app).await;
+    let folder = folder("quick-add-lists");
+    let path = folder.join("default.json");
+    Store::File(path.clone())
+        .save(&Profile {
+            server: format!("http://{address}/"),
+            token: member.clone(),
+            keys: None,
+            epoch: 0,
+            sharing: None,
+        })
+        .expect("profile");
+    let mut bridge = Bridge::new(Store::File(path));
+
+    let request = tool(1, "add_task", json!({ "text": "Draft @new #Ideas" }));
+    let answer = bridge.line(&request.to_string()).await.expect("answer");
+    let result = &answer["result"]["structuredContent"];
+    assert_eq!(
+        result["projectChoices"],
+        json!([
+            { "projectId": "option-one", "name": "Ideas", "shared": false },
+            { "projectId": "option-two", "name": "Ideas", "shared": false },
+        ]),
+        "{answer}"
+    );
+    let pull = call(
+        &app,
+        "POST",
+        sync,
+        Some(&member),
+        Some(json!({ "cursor": before })),
+    )
+    .await;
+    assert_eq!(
+        pull.body["pull"],
+        json!([]),
+        "an unresolved task writes nothing"
+    );
+
+    for (index, input, title, list, section) in [
+        (
+            2,
+            json!({ "text": "Ask for a raise #Work" }),
+            "Ask for a raise",
+            "z-mine",
+            Value::Null,
+        ),
+        (
+            3,
+            json!({ "text": "Fix the /login page before the audit" }),
+            "Fix the /login page before the audit",
+            "inbox",
+            Value::Null,
+        ),
+        (
+            4,
+            json!({ "text": "Draft #Ideas", "projectId": "option-two" }),
+            "Draft",
+            "option-two",
+            Value::Null,
+        ),
+        (
+            5,
+            json!({ "text": "Update /login", "projectId": "a-shared" }),
+            "Update",
+            "a-shared",
+            json!("shared-login"),
+        ),
+    ] {
+        let request = tool(index, "add_task", input);
+        let answer = bridge.line(&request.to_string()).await.expect("answer");
+        let task = &answer["result"]["structuredContent"]["task"];
+        assert_eq!(task["title"], title, "{answer}");
+        assert_eq!(task["projectId"], list, "{answer}");
+        assert_eq!(task["sectionId"], section, "{answer}");
+    }
+
+    let theirs = call(
+        &app,
+        "POST",
+        sync,
+        Some(&owner),
+        Some(json!({ "cursor": 0 })),
+    )
+    .await;
+    let tasks: Vec<_> = theirs.body["pull"]
+        .as_array()
+        .expect("pull")
+        .iter()
+        .filter(|record| record["kind"] == "tasks")
+        .map(|record| &record["data"]["title"])
+        .collect();
+    assert_eq!(tasks, [&json!("Update")]);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// The stdio bridge runs the tools on the device for an account with a vault, and the server
 /// only ever holds ciphertext; a plain account is served the same way, in the clear.
 #[tokio::test]

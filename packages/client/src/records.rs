@@ -298,7 +298,7 @@ impl Cache {
             } else {
                 self.joined = shares
                     .iter()
-                    .filter(|share| share["role"] != "owner")
+                    .filter(|share| matches!(share["role"].as_str(), Some("editor" | "viewer")))
                     .filter_map(|share| share["id"].as_str().map(str::to_owned))
                     .collect();
             }
@@ -324,6 +324,11 @@ impl Cache {
                 kind: kind.clone(),
                 id: id.clone(),
                 data: Some(entry.data.clone()),
+                joined: kind == Kind::Projects.as_str()
+                    && self.sealer.as_ref().map_or_else(
+                        || self.joined.contains(id),
+                        |sealer| sealer.lists.joined(id),
+                    ),
             })
             .collect()
     }
@@ -665,6 +670,7 @@ mod tests {
             assert_eq!((cache.waiting(), cache.take_skipped()), (0, 1));
             let records = cache.records();
             assert_eq!(records.len(), 2);
+            assert_eq!(records[0].joined, !own);
             let labels = if own { json!(["l1"]) } else { json!([]) };
             let data = records[1].data.clone().expect("task");
             assert_eq!(data["labels"], labels);

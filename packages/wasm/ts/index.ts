@@ -569,6 +569,8 @@ export function resolveDefaults(layers: Layers, catalog: Catalog, today: string)
 
 /** What quick-add parsing needs besides the text. */
 export interface QuickAddOptions extends Catalog {
+  /** Projects that belong to somebody else. */
+  joinedProjects?: string[];
   /** Local date, `YYYY-MM-DD`. */
   today: string;
   /** Local time, `HH:MM:SS`. */

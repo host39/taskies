@@ -1,6 +1,8 @@
 //! Sync routes (`docs/sync.md`, "Taskies API"), mounted under `/api` behind rsauth's guard. Every
 //! call works on the caller's own records only.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -21,6 +23,7 @@ use taskies_core::{
 use taskies_middleware::{Caller, HttpError, JsonBody};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
+use uuid::Uuid;
 
 use crate::config::AppState;
 
@@ -230,7 +233,7 @@ pub async fn sync(
         .sync
         .sync(caller.user_id, body.cursor.unwrap_or(0), push)
         .await?;
-    Ok(Json(to_response(synced)))
+    Ok(Json(with_share_names(&state, synced).await))
 }
 
 /// The sync of a device that is turning end-to-end encryption off: it takes only plaintext, also
@@ -260,7 +263,7 @@ async fn plaintext(
         .sync
         .sync_plaintext(caller.user_id, body.cursor.unwrap_or(0), push)
         .await?;
-    Ok(Json(to_response(synced)))
+    Ok(Json(with_share_names(&state, synced).await))
 }
 
 /// Refuses more changes than one sync may push.
@@ -440,7 +443,33 @@ fn to_change(change: PushChange) -> Change {
     }
 }
 
-pub(crate) fn to_response(synced: Synced) -> SyncResponse {
+/// Adds display names for joined lists. The sync has already committed, so a directory
+/// lookup failure can only omit names from this response.
+async fn with_share_names(state: &AppState, synced: Synced) -> SyncResponse {
+    let names = super::sharing::names(
+        state,
+        synced
+            .shares
+            .iter()
+            .flatten()
+            .filter(|share| share.role != Role::Owner)
+            .map(|share| share.owner),
+    )
+    .await;
+    match names {
+        Ok(names) => share_response(synced, &names),
+        Err(error) => {
+            tracing::warn!(?error, "api.sync.share-names.failed");
+            to_response(synced)
+        }
+    }
+}
+
+fn to_response(synced: Synced) -> SyncResponse {
+    share_response(synced, &HashMap::new())
+}
+
+fn share_response(synced: Synced, names: &HashMap<Uuid, String>) -> SyncResponse {
     SyncResponse {
         cursor: synced.cursor,
         accepted: synced.accepted.into_iter().map(to_accepted).collect(),
@@ -453,6 +482,10 @@ pub(crate) fn to_response(synced: Synced) -> SyncResponse {
                 .map(|share| SharedList {
                     id: share.list,
                     owner: share.owner.to_string(),
+                    owner_name: names
+                        .get(&share.owner)
+                        .cloned()
+                        .filter(|_| share.role != Role::Owner),
                     group: share.group,
                     people: (share.role == Role::Owner)
                         .then(|| share.people.iter().map(ToString::to_string).collect()),

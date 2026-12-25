@@ -57,26 +57,42 @@ fn boundary(lower: &[char], end: usize) -> bool {
     }
 }
 
-/// The longest of `names` (id, name) that the text spells at `start`, case-insensitively and
-/// ending at a word boundary: its id and the offset after it. Names may contain spaces.
-pub(crate) fn longest<'a>(
+/// All equally longest names that the text spells at `start`, in catalog order.
+pub(crate) fn longest_matches<'a>(
     lower: &[char],
     start: usize,
     names: impl Iterator<Item = (&'a str, &'a str)>,
-) -> Option<(&'a str, usize)> {
-    let mut best: Option<(&str, usize)> = None;
+) -> Option<(Vec<&'a str>, usize)> {
+    let mut ids = Vec::new();
+    let mut longest = start;
     for (id, name) in names {
         let name = fold(name.trim());
         if name.is_empty() {
             continue;
         }
         let end = start + name.len();
-        if end > lower.len() || lower[start..end] != name[..] || !boundary(lower, end) {
+        if end < longest
+            || end > lower.len()
+            || lower[start..end] != name[..]
+            || !boundary(lower, end)
+        {
             continue;
         }
-        if best.is_none_or(|(_, longest)| end > longest) {
-            best = Some((id, end));
+        if end > longest {
+            ids.clear();
+            longest = end;
         }
+        ids.push(id);
     }
-    best
+    (!ids.is_empty()).then_some((ids, longest))
+}
+
+/// The first longest match, for tokens whose choice follows catalog order.
+pub(crate) fn longest<'a>(
+    lower: &[char],
+    start: usize,
+    names: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<(&'a str, usize)> {
+    let (ids, end) = longest_matches(lower, start, names)?;
+    Some((ids[0], end))
 }

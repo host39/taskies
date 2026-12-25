@@ -79,7 +79,7 @@ async fn a_list_is_shared_from_invitation_to_leaving() {
     let synced = sync(&app, &member, milk).await;
     assert_eq!(
         synced["shares"],
-        json!([{ "id": "home", "owner": olive, "role": "editor" }])
+        json!([{ "id": "home", "owner": olive, "ownerName": "olive", "role": "editor" }])
     );
     let synced = sync(&app, &owner, json!([])).await;
     assert_eq!(

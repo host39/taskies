@@ -18,6 +18,10 @@ role: string,
  */
 owner: string, 
 /**
+ * The display name, supplied to the members who have joined this list.
+ */
+ownerName?: string, 
+/**
  * The rsauth group whose key encrypts the list. Missing for one the server can read.
  */
 group?: string, 

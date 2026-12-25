@@ -29,6 +29,7 @@ fn parsers_accept_arbitrary_unicode_without_panicking() {
         now: Time::constant(12, 0, 0, 0),
         project_id: None,
         ignore: &[],
+        joined_projects: &[],
     };
     let snippets = [
         'a', '2', ':', '(', ' ', '+', '-', 'é', '火', '🌍', '\u{0301}',

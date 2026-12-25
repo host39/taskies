@@ -41,11 +41,18 @@ fn one(
             let outcome = match result {
                 Ok(Some((output, written))) => {
                     for put in &written {
-                        records.retain(|record| !(record.kind == put.kind && record.id == put.id));
+                        let matched =
+                            |record: &Record| record.kind == put.kind && record.id == put.id;
+                        let joined = records
+                            .iter()
+                            .find(|record| matched(record))
+                            .is_some_and(|record| record.joined);
+                        records.retain(|record| !matched(record));
                         records.push(Record {
                             kind: put.kind.clone(),
                             id: put.id.clone(),
                             data: put.data.clone(),
+                            joined,
                         });
                     }
                     puts.extend(written);

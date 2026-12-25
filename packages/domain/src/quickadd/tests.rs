@@ -47,6 +47,7 @@ fn run_with(text: &str, ignore: &[Span], project_id: Option<&str>) -> QuickAdd {
         now: NOON,
         project_id,
         ignore,
+        joined_projects: &[],
     };
     parse(text, catalog, &options)
 }

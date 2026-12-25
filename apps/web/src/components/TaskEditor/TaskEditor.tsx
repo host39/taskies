@@ -55,6 +55,7 @@ export function TaskEditor({ defaults, onCancel, onSaved }: TaskEditorProps) {
   const { run, today } = useUi();
   const draft = useDraft(defaults);
   const { text, parsed, fields, title, change } = draft;
+  const ambiguous = parsed.projectChoices.length > 0 && !draft.typed.projectId;
   const [more, setMore] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
   const titleField = useRef<HTMLInputElement>(null);
@@ -77,6 +78,10 @@ export function TaskEditor({ defaults, onCancel, onSaved }: TaskEditorProps) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!title || saving.current) return;
+    if (ambiguous) {
+      setPicker("project");
+      return;
+    }
     saving.current = true;
     const saved = await run(() => saveDraft(workspace, draft));
     saving.current = false;
@@ -93,6 +98,11 @@ export function TaskEditor({ defaults, onCancel, onSaved }: TaskEditorProps) {
           onChange={draft.edit}
           onIgnore={ignore}
         />
+        {ambiguous && (
+          <p role="status" className="mt-1 text-sm text-muted">
+            More than one project matches. Choose a project before adding this task.
+          </p>
+        )}
         <textarea
           aria-label="Description"
           placeholder="Description"
