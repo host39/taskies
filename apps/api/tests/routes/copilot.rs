@@ -167,7 +167,11 @@ async fn uses_the_password_once_and_stops_when_the_session_ends() {
 
     plugin.enter("password", PASSWORD);
     plugin
-        .tool("add_task", json!({ "text": "Buy oat milk" }))
+        .tool("add_project", json!({ "name": "Groceries" }))
+        .await
+        .expect("project");
+    plugin
+        .tool("add_task", json!({ "text": "Buy oat milk #Groceries" }))
         .await
         .expect("added");
     assert!(!plugin.entered("password"));
@@ -216,7 +220,11 @@ async fn opens_and_seals_an_encrypted_account() {
 
     plugin.enter("passphrase", &recovery);
     plugin
-        .tool("add_task", json!({ "text": "Buy oat milk" }))
+        .tool("add_project", json!({ "name": "Groceries" }))
+        .await
+        .expect("project");
+    plugin
+        .tool("add_task", json!({ "text": "Buy oat milk #Groceries" }))
         .await
         .expect("added");
     assert!(!plugin.entered("passphrase"));

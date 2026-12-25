@@ -51,6 +51,28 @@ pub fn call(
     now: i64,
     ids: &mut dyn FnMut() -> String,
 ) -> Result<Option<(Output, Vec<Put>)>, ToolError> {
+    run_call(records, name, arguments, now, ids, true)
+}
+
+/// Runs a tool on a server account. The device Inbox stays local.
+pub fn call_synced(
+    records: &[Record],
+    name: &str,
+    arguments: Value,
+    now: i64,
+    ids: &mut dyn FnMut() -> String,
+) -> Result<Option<(Output, Vec<Put>)>, ToolError> {
+    run_call(records, name, arguments, now, ids, false)
+}
+
+fn run_call(
+    records: &[Record],
+    name: &str,
+    arguments: Value,
+    now: i64,
+    ids: &mut dyn FnMut() -> String,
+    local_inbox: bool,
+) -> Result<Option<(Output, Vec<Put>)>, ToolError> {
     let mut run = Run {
         data: Data::parse(records),
         now,
@@ -68,7 +90,7 @@ pub fn call(
         }
         "search_tasks" => run.search(args::parse(arguments)?)?,
         "get_task" => run.get(args::parse(arguments)?)?,
-        "add_task" => run.add(args::parse(arguments)?)?,
+        "add_task" => run.add(args::parse(arguments)?, local_inbox)?,
         "update_task" => run.update(args::parse(arguments)?)?,
         "complete_task" => run.complete(args::parse(arguments)?)?,
         "reopen_task" => run.reopen(args::parse(arguments)?)?,
@@ -335,7 +357,40 @@ impl Run<'_> {
         Ok(Output::new(text, json!({ "task": value })))
     }
 
-    fn add(&mut self, input: args::Add) -> Result<Output, ToolError> {
+    fn check_add_destination(
+        &self,
+        project: &str,
+        section: Option<&String>,
+        local_inbox: bool,
+    ) -> Result<(), ToolError> {
+        if !local_inbox
+            && (project == INBOX_ID
+                || self
+                    .data
+                    .project(project)
+                    .is_none_or(|project| project.inbox))
+        {
+            return Err(ToolError::validation(
+                "Choose a synced project with list_projects, then retry with projectId or #Project. The Inbox is local to the app.",
+            )
+            .with_field("projectId"));
+        }
+        if let Some(section) = section
+            && !self
+                .data
+                .sections
+                .iter()
+                .any(|item| item.id == *section && item.project_id == project)
+        {
+            return Err(ToolError::validation(format!(
+                "sectionId does not match a section of that project: {section}."
+            ))
+            .with_field("sectionId"));
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, input: args::Add, local_inbox: bool) -> Result<Output, ToolError> {
         let moment = self.moment(input.utc_offset_minutes)?;
         let now = self.now;
 
@@ -357,13 +412,13 @@ impl Run<'_> {
             }
         }
 
-        let target = input.project_id.as_deref().or_else(|| {
+        let target = input.project_id.clone().or_else(|| {
             let parent = input.parent_id.as_deref()?;
             self.data
                 .tasks
                 .iter()
                 .find(|task| task.id == parent)
-                .map(|task| task.project_id.as_str())
+                .map(|task| task.project_id.clone())
         });
         let parsed = quickadd::parse(
             &input.text,
@@ -371,7 +426,7 @@ impl Run<'_> {
             &Options {
                 today: moment.clock.today,
                 now: moment.clock.now,
-                project_id: target,
+                project_id: target.as_deref(),
                 ignore: &[],
                 joined_projects: &self.data.joined_projects,
             },
@@ -395,18 +450,19 @@ impl Run<'_> {
             ));
         }
 
-        // A new account has no Inbox until a device makes one; the apps use the id `inbox`.
-        for project in &mut self.data.projects {
-            project.inbox = project.id == INBOX_ID;
-        }
-        if !self.data.projects.iter().any(|project| project.inbox) {
-            let inbox = Project::inbox(INBOX_ID.to_owned(), now);
-            self.puts.push(put("projects", &inbox.id, &inbox, now)?);
-            self.data.projects.push(inbox);
+        if local_inbox {
+            for project in &mut self.data.projects {
+                project.inbox = project.id == INBOX_ID;
+            }
+            if self.data.project(INBOX_ID).is_none() {
+                let inbox = Project::inbox(INBOX_ID.to_owned(), now);
+                self.puts.push(put("projects", &inbox.id, &inbox, now)?);
+                self.data.projects.push(inbox);
+            }
         }
 
         let mut typed = Typed {
-            project_id: input.project_id.clone(),
+            project_id: target,
             section_id: input.section_id.clone(),
             parent_id: input.parent_id.clone(),
             notes: input.notes.clone(),
@@ -416,9 +472,6 @@ impl Run<'_> {
         if let Some(due) = &input.due {
             typed.due = Some(Some(args::due("due", due)?));
         }
-        if let Some(names) = &input.labels {
-            typed.labels = Some(self.label_ids(names)?);
-        }
         let layers = Layers {
             global: self.data.defaults.clone(),
             parsed: parsed.fields,
@@ -426,6 +479,10 @@ impl Run<'_> {
             ..Layers::default()
         };
         let mut new = defaults::resolve(&layers, self.data.catalog(), moment.clock.today);
+        self.check_add_destination(&new.project_id, input.section_id.as_ref(), local_inbox)?;
+        if let Some(names) = &input.labels {
+            new.labels = self.label_ids(names)?;
+        }
         for name in &parsed.new_labels {
             for id in self.label_ids(std::slice::from_ref(name))? {
                 if !new.labels.contains(&id) {

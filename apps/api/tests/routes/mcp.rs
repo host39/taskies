@@ -38,6 +38,12 @@ fn text(answer: &Value) -> &str {
         .expect("text")
 }
 
+async fn bridge_project(bridge: &mut Bridge, name: &str) {
+    let request = tool(98, "add_project", json!({ "name": name }));
+    let answer = bridge.line(&request.to_string()).await.expect("project");
+    assert_eq!(answer["result"]["isError"], false, "{answer}");
+}
+
 /// Serves `app` on a local socket and returns its address.
 async fn listen(app: &Router) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -78,6 +84,89 @@ fn folder(name: &str) -> PathBuf {
         std::process::id(),
         uuid::Uuid::new_v4()
     ))
+}
+
+#[tokio::test]
+async fn a_task_added_by_mcp_can_be_completed_by_the_app() {
+    let app = app().await;
+    let token = sign_up(&app, "alice").await;
+    let address = listen(&app).await;
+    let folder = folder("synced-project");
+    let store = Store::File(folder.join("default.json"));
+    store
+        .save(&Profile {
+            server: format!("http://{address}/"),
+            token: token.clone(),
+            ..Profile::default()
+        })
+        .expect("profile");
+    let mut bridge = Bridge::new(store);
+
+    let no_list = tool(1, "add_task", json!({ "text": "Buy oats @groceries" }));
+    let refused = bridge.line(&no_list.to_string()).await.expect("answer");
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert!(text(&refused).contains("Choose a synced project"));
+    let empty = call(&app, "POST", "/api/v1/sync", Some(&token), Some(json!({}))).await;
+    assert_eq!(empty.body["pull"], json!([]));
+
+    bridge_project(&mut bridge, "Groceries").await;
+    for (argument, field) in [
+        (
+            json!({ "text": "Buy oats #Groceries", "sectionId": "missing" }),
+            "sectionId",
+        ),
+        (
+            json!({ "text": "Buy oats", "projectId": "inbox" }),
+            "projectId",
+        ),
+    ] {
+        let invalid = tool(2, "add_task", argument);
+        let refused = bridge.line(&invalid.to_string()).await.expect("answer");
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        assert!(text(&refused).contains(field), "{refused}");
+    }
+    let add = tool(3, "add_task", json!({ "text": "Buy oats #Groceries" }));
+    let added = bridge.line(&add.to_string()).await.expect("answer");
+    assert_eq!(added["result"]["isError"], false, "{added}");
+    let pulled = call(&app, "POST", "/api/v1/sync", Some(&token), Some(json!({}))).await;
+    let records = pulled.body["pull"].as_array().expect("records");
+    assert_eq!(records.len(), 2, "one synced project and task");
+    let row = records
+        .iter()
+        .find(|row| row["kind"] == "tasks")
+        .expect("task");
+    let task: taskies_domain::Task = serde_json::from_value(row["data"].clone()).expect("task");
+    assert_ne!(task.project_id, "inbox");
+
+    // Apply the same domain completion the app uses, then push it with the app's sync route.
+    let id = task.id.clone();
+    let now = task.updated_at + 1_000;
+    let local = "2026-12-25T10:00:00".parse().expect("clock");
+    let completion = taskies_domain::tree::complete(&[task], &id, now, local).expect("completed");
+    let pushed = call(
+        &app,
+        "POST",
+        "/api/v1/sync",
+        Some(&token),
+        Some(json!({
+            "push": [{ "kind": "tasks", "id": id, "base": row["seq"], "updatedAt": now,
+                       "data": completion.changed[0] }],
+        })),
+    )
+    .await;
+    assert_eq!(
+        pushed.body["accepted"].as_array().expect("accepted").len(),
+        1,
+        "{}",
+        pushed.body
+    );
+    let get = tool(4, "get_task", json!({ "id": id }));
+    let read = bridge.line(&get.to_string()).await.expect("answer");
+    assert_eq!(
+        read["result"]["structuredContent"]["task"]["completed"], true,
+        "{read}"
+    );
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[tokio::test]
@@ -200,9 +289,9 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
         ),
         (
             3,
-            json!({ "text": "Fix the /login page before the audit" }),
+            json!({ "text": "Fix the /login page before the audit", "projectId": "z-mine" }),
             "Fix the /login page before the audit",
-            "inbox",
+            "z-mine",
             Value::Null,
         ),
         (
@@ -266,8 +355,9 @@ async fn the_bridge_serves_encrypted_and_plain_accounts() {
     };
     Store::File(path.clone()).save(&profile).expect("profile");
 
-    let add = tool(1, "add_task", json!({ "text": "Buy oat milk" }));
+    let add = tool(1, "add_task", json!({ "text": "Buy oat milk #Groceries" }));
     let mut bridge = Bridge::new(Store::File(path.clone()));
+    bridge_project(&mut bridge, "Groceries").await;
     let answer = bridge.line(&add.to_string()).await.expect("answer");
     assert_eq!(answer["result"]["isError"], false, "{answer}");
 
@@ -338,6 +428,7 @@ async fn the_bridge_serves_encrypted_and_plain_accounts() {
     plain.epoch = 0;
     Store::File(path.clone()).save(&plain).expect("profile");
     let mut bridge = Bridge::new(Store::File(path.clone()));
+    bridge_project(&mut bridge, "Groceries").await;
     let answer = bridge.line(&add.to_string()).await.expect("answer");
     assert_eq!(answer["result"]["isError"], false, "{answer}");
     let answer = bridge.line(&search.to_string()).await.expect("answer");
@@ -442,8 +533,13 @@ async fn every_tool_answers_alike_with_and_without_encryption() {
 
     // Steps name the task they act on by its title; its id differs between the accounts.
     let steps: Vec<(&str, Value, Option<&str>)> = vec![
-        ("add_task", json!({ "text": "Buy oat milk" }), None),
-        ("add_task", json!({ "text": "Call the plumber" }), None),
+        ("add_project", json!({ "name": "Home" }), None),
+        ("add_task", json!({ "text": "Buy oat milk #Home" }), None),
+        (
+            "add_task",
+            json!({ "text": "Call the plumber #Home" }),
+            None,
+        ),
         ("list_projects", json!({}), None),
         ("list_labels", json!({}), None),
         ("search_tasks", json!({ "text": "oat" }), None),
@@ -970,7 +1066,14 @@ async fn the_http_transport_signs_people_in_with_oauth() {
     assert!(response.body.to_string().contains("add_task"));
 
     // Tools run on the caller's records and write through the sync API.
-    let add = tool(3, "add_task", json!({ "text": "Water the plants" }));
+    let project = tool(97, "add_project", json!({ "name": "Garden" }));
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(project)).await;
+    assert_eq!(
+        response.body["result"]["isError"], false,
+        "{}",
+        response.body
+    );
+    let add = tool(3, "add_task", json!({ "text": "Water the plants #Garden" }));
     let response = call(&mcp, "POST", "/mcp", Some(&access), Some(add.clone())).await;
     assert_eq!(
         response.body["result"]["isError"], false,
@@ -1151,7 +1254,18 @@ async fn the_http_transport_serves_encrypted_accounts() {
         &[("username", "carol"), ("password", PASSWORD)],
     )
     .await;
-    let add = tool(1, "add_task", json!({ "text": "Renew the passport" }));
+    let project = tool(97, "add_project", json!({ "name": "Documents" }));
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(project)).await;
+    assert_eq!(
+        response.body["result"]["isError"], false,
+        "{}",
+        response.body
+    );
+    let add = tool(
+        1,
+        "add_task",
+        json!({ "text": "Renew the passport #Documents" }),
+    );
     let response = call(&mcp, "POST", "/mcp", Some(&access), Some(add.clone())).await;
     assert_eq!(
         response.body["result"]["isError"], false,
@@ -1289,6 +1403,13 @@ async fn the_http_transport_serves_encrypted_accounts() {
         ],
     )
     .await;
+    let project = tool(97, "add_project", json!({ "name": "Documents" }));
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(project)).await;
+    assert_eq!(
+        response.body["result"]["isError"], false,
+        "{}",
+        response.body
+    );
     let response = call(&mcp, "POST", "/mcp", Some(&access), Some(add)).await;
     assert_eq!(
         response.body["result"]["isError"], false,

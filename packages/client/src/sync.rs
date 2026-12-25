@@ -87,7 +87,8 @@ pub async fn run(
     let records = cache.records();
     let now = server.now();
     let mut ids = || id(server);
-    let result = taskies_tools::call(&records, &call.name, call.arguments.clone(), now, &mut ids);
+    let result =
+        taskies_tools::call_synced(&records, &call.name, call.arguments.clone(), now, &mut ids);
     let Ok(Some((mut output, puts))) = result else {
         return Ok(Outcome::from(
             result.map(|done| done.map(|(output, _)| output)),
