@@ -16,7 +16,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 pub use self::revive::{Revival, Revived, revive};
-pub use self::shared::{Parts, join, list_of, member_view, shareable, split};
+pub use self::shared::{Parts, join, join_incoming, list_of, member_view, shareable, split};
 
 /// The project reserved for the device Inbox.
 pub const INBOX_ID: &str = "inbox";
@@ -74,6 +74,14 @@ impl Kind {
     /// The kind of a store name.
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// Checks the identity and shape of a record read from another source.
+    pub fn check_incoming(self, id: &str, data: &serde_json::Value) -> Result<(), String> {
+        if data.get("id").and_then(serde_json::Value::as_str) != Some(id) {
+            return Err("The record does not match the id in its envelope.".to_owned());
+        }
+        self.check(data)
     }
 
     /// Checks a plaintext record of this kind (`docs/sync.md`, "Domain Rules"): kinds with a

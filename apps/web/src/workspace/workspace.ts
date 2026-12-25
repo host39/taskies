@@ -70,6 +70,7 @@ import {
   INBOX,
   isEmpty,
   KINDS,
+  type Kind,
   type Rows,
   SETTINGS,
   type Settings,
@@ -77,6 +78,8 @@ import {
   type Store,
 } from "@web/store/types";
 import { localDate, localDateTime, rescheduledLabel } from "@web/views/dates";
+
+import { pendingGuard, reviewStored } from "@web/workspace/recovery";
 
 export { INBOX } from "@web/store/types";
 
@@ -162,7 +165,8 @@ export class Workspace {
     private readonly store: Store,
     snapshot: Snapshot,
     private readonly now: Clock,
-    private readonly id: Ids
+    private readonly id: Ids,
+    private readonly recovery: ReturnType<typeof reviewStored>
   ) {
     this.state = {
       projects: byOrder(snapshot.projects),
@@ -175,19 +179,21 @@ export class Workspace {
       timeEntries: [...snapshot.timeEntries].sort((a, b) => a.startedAt - b.startedAt),
       attachments: [...snapshot.attachments].sort((a, b) => a.createdAt - b.createdAt),
       undo: null,
-      error: null,
+      error: recovery.warning,
     };
   }
 
   /** Loads the store and creates the Inbox on first run. */
   static async open(store: Store, now: Clock = Date.now, id: Ids = newId): Promise<Workspace> {
     const snapshot = await store.load();
+    const recovery = reviewStored(snapshot);
     const inboxProjects: Project[] = [];
     const storedInbox = snapshot.projects.find((project) => project.id === INBOX);
     if (!storedInbox) {
       const inbox = createInbox(INBOX, now());
       snapshot.projects.push(inbox);
-      inboxProjects.push(inbox);
+      // A damaged Inbox can be replaced in memory without overwriting its original.
+      if (!recovery.hidden.get("projects")?.has(INBOX)) inboxProjects.push(inbox);
     }
     snapshot.projects = snapshot.projects.map((project) => {
       const inbox = project.id === INBOX;
@@ -204,13 +210,23 @@ export class Workspace {
     // Blobs outlive their attachment while an undo may bring it back; undo history ends with
     // the page, so blobs without an attachment are dropped here.
     const attached = new Set(snapshot.attachments.map((attachment) => attachment.id));
+    for (const id of recovery.hidden.get("attachments") ?? []) attached.add(id);
     try {
       const orphans = (await store.blobIds()).filter((blob) => !attached.has(blob));
       await store.deleteBlobs(orphans);
     } catch (error) {
       log("warn", "web.store.blobs.clean-failed", { error: message(error) });
     }
-    return new Workspace(store, snapshot, now, id);
+    return new Workspace(store, snapshot, now, id, recovery);
+  }
+
+  /** Hidden rows still exist on disk. They are neither tombstones nor free ids. */
+  quarantined(kind: Kind, id: string): boolean {
+    return this.recovery.hidden.get(kind)?.has(id) ?? false;
+  }
+
+  pendingGuard() {
+    return pendingGuard(this.state, this.recovery.hidden);
   }
 
   getState = (): State => this.state;
@@ -1059,7 +1075,25 @@ export class Workspace {
     const device = secrets ? { ...recorded, secrets } : recorded;
     this.set({ ...after, error: null });
     try {
-      await this.store.write(change, device, expectedTasks(before, change));
+      const expected = expectedTasks(before, change);
+      if (expected?.delete && this.recovery.tasks.size) {
+        expected.delete = expected.delete.filter((id) => {
+          const stored = this.recovery.tasks.get(id);
+          if (!stored) return true;
+          expected.put ??= [];
+          expected.put.push(stored);
+          return false;
+        });
+      }
+      await this.store.write(change, device, expected);
+      // A successful local replacement (for example an import) can sync again.
+      for (const [kind, ids] of this.recovery.hidden) {
+        for (const row of change[kind]?.put ?? []) {
+          ids.delete(row.id);
+          if (!ids.size) this.recovery.hidden.delete(kind);
+          if (kind === "tasks") this.recovery.tasks.delete(row.id);
+        }
+      }
       this.recorder?.written(device);
     } catch (error) {
       log("error", "web.store.write.failed", { error: message(error) });

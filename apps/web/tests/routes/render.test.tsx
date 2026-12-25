@@ -7,6 +7,8 @@ import { type Ui, UiContext } from "@web/components/Shell/ui";
 import { TaskEditor } from "@web/components/TaskEditor/TaskEditor";
 import { AppRouter } from "@web/routes";
 import { MemoryStore } from "@web/store/memory";
+import { Sync } from "@web/sync/engine";
+import { SyncContext } from "@web/sync/hooks";
 import { localDate } from "@web/views/dates";
 import { WorkspaceContext } from "@web/workspace/hooks";
 import { Workspace } from "@web/workspace/workspace";
@@ -92,6 +94,50 @@ describe("pages", () => {
     const link = render("/auth/email");
     expect(link).toContain("Reading the link");
     expect(link).not.toContain("Continue signing in");
+  });
+
+  test("a stored invalid task leaves Today, Inbox and account removal available", async () => {
+    const store = new MemoryStore();
+    const original = await Workspace.open(store);
+    const valid = await original.addTask({
+      title: "Keep this task",
+      due: { date: localDate(new Date()), time: null },
+    });
+    await store.write(
+      { tasks: { put: [{ ...valid, id: "unfinished", title: "" }] } },
+      {
+        accounts: {
+          put: [
+            {
+              id: "a1",
+              name: "Work",
+              kind: "taskies",
+              url: "https://tasks.example",
+              username: "",
+              order: 0,
+              state: {},
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+        },
+      }
+    );
+    const recovered = await Workspace.open(store);
+    const sync = await Sync.open(recovered, store, {});
+    const page = (route: string) =>
+      renderToString(
+        <MemoryRouter initialEntries={[route]}>
+          <WorkspaceContext.Provider value={recovered}>
+            <SyncContext.Provider value={sync}>
+              <AppRouter notices={{ memory: false, persistence: "persisted" }} />
+            </SyncContext.Provider>
+          </WorkspaceContext.Provider>
+        </MemoryRouter>
+      );
+    expect(page("/today")).toContain("Keep this task");
+    expect(page("/inbox")).toContain("original data is still on this device");
+    expect(page("/settings/accounts?account=a1")).toContain("Remove Work");
   });
 
   test("Inbox lists its tasks with labelled checkboxes", () => {

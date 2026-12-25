@@ -65,6 +65,31 @@ beforeEach(async () => {
 });
 
 describe("sync engine", () => {
+  test("startup quarantine leaves pending edits intact and syncs healthy rows", async () => {
+    const id = await account();
+    const project = await workspace.addProject({ name: "Work", account: id });
+    const pending = await workspace.addTask({ title: "Draft", projectId: project.id });
+    const good = await workspace.addTask({ title: "Send", projectId: project.id });
+    await workspace.startTimer(pending.id);
+    const timer = workspace.getState().timeEntries[0];
+    const invalid = { ...pending, title: "" };
+    await store.write({ tasks: { put: [invalid] } });
+    const restarted = await Workspace.open(store);
+    const fresh = await Sync.open(restarted, store, { taskies: adapter });
+    await fresh.run(id);
+    const sent = adapter.calls.flatMap((call) => call.changes);
+    expect(sent.some(({ entry }) => entry.record === pending.id)).toBe(false);
+    expect(sent.some(({ entry }) => entry.record === good.id)).toBe(true);
+    expect((await store.loadDevice()).outbox.map(({ record }) => record)).toEqual([
+      pending.id,
+      timer.id,
+    ]);
+    expect((await store.load()).tasks).toContainEqual(invalid);
+    await fresh.removeAccount(id, true);
+    expect(fresh.account(id)).toBeUndefined();
+    expect(restarted.task(good.id)?.title).toBe("Send");
+  });
+
   test("records nothing while no account exists", async () => {
     await workspace.addTask({ title: "Local" });
     expect((await store.loadDevice()).outbox).toEqual([]);

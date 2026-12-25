@@ -57,6 +57,10 @@ Membership:
 
 ## Client Engine
 
+The web and Rust clients validate the record id and domain fields on receipt, including after decryption. A shared row must also match its list. Members receive the shared fields only. The adapter skips invalid rows with a warning, keeps the last valid copy and leaves a pending edit in the outbox when the server’s conflict copy is invalid.
+
+At startup the workspace checks stored rows before views and reminders run. It hides unreadable rows and names the affected list when known. Original rows, attachment files and pending edits stay on the device. Sync leaves hidden rows and their pending edits alone. Importing a valid copy with the same id replaces a hidden row and resumes sync for it. The workspace checks stored rows again when it next opens.
+
 The web app wraps its store so every local write also records the changed record in an **outbox** (`kind`, `id`), in the same IndexedDB transaction. A sync run, per account and independently of other accounts:
 
 1. Collect the outbox entries that belong to the account.

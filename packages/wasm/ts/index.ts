@@ -741,8 +741,8 @@ export function createAccount(input: NewAccount, id: string, now: number): Accou
 }
 
 /** Checks a stored plaintext sync record against the domain rules. */
-export function checkSyncRecord(kind: RecordKind, data: unknown): void {
-  wasm.checkSyncRecord(kind, data);
+export function checkSyncRecord(kind: RecordKind, data: unknown, id?: string): void {
+  wasm.checkSyncRecord(kind, data, id);
 }
 
 /**
@@ -788,9 +788,14 @@ export function splitShared(kind: RecordKind, data: object): SharedParts {
   return wasm.splitShared(kind, defined(data));
 }
 
-/** The record `splitShared` took apart. */
-export function joinShared(parts: SharedParts): Record<string, unknown> {
-  return wasm.joinShared(parts);
+/** Validates the parts of a shared record and joins them. */
+export function joinShared(
+  kind: RecordKind,
+  id: string,
+  list: string,
+  parts: SharedParts
+): Record<string, unknown> {
+  return wasm.joinShared(kind, id, list, parts);
 }
 
 // Attachments (issue #5).

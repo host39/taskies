@@ -115,6 +115,36 @@ describe.each(implementations)("%s store", (_name, open) => {
     expect(await (await store()).load()).toEqual(emptySnapshot());
   });
 
+  test("opening a damaged store preserves valid edits, original records and files", async () => {
+    const db = await store();
+    const workspace = await Workspace.open(db);
+    const project = await workspace.addProject("Groceries");
+    const valid = await workspace.addTask({ projectId: project.id, title: "Milk" });
+    const invalid = { ...valid, id: "bad", title: "" };
+    const file = await workspace.addAttachment(valid.id, {
+      name: "list.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("notes").buffer,
+    });
+    await db.write({
+      tasks: { put: [invalid] },
+      attachments: { put: [{ ...file, sha256: "invalid" }] },
+    });
+    const recovered = await Workspace.open(db);
+    expect(recovered.getState().error).toContain("Groceries");
+    expect(recovered.snapshot().tasks).toEqual([valid]);
+    expect(recovered.snapshot().attachments).toEqual([]);
+    await recovered.updateTask(valid.id, { title: "Bread" });
+    const reopened = await Workspace.open(db);
+    expect(reopened.task(valid.id)?.title).toBe("Bread");
+    expect(reopened.task("bad")).toBeUndefined();
+    expect((await db.load()).tasks).toContainEqual(invalid);
+    expect(await (await db.getBlob(file.id))?.text()).toBe("notes");
+    await reopened.importBackup({ tasks: { put: [{ ...invalid, title: "Repaired" }] } });
+    expect(reopened.quarantined("tasks", "bad")).toBe(false);
+    expect((await Workspace.open(db)).task("bad")?.title).toBe("Repaired");
+  });
+
   test("writes, overwrites and deletes", async () => {
     const db = await store();
     await db.write({

@@ -271,7 +271,7 @@ mod tests {
             "past": [],
             "members": [ACCOUNT],
         });
-        let task = json!({ "projectId": "list" });
+        let task = json!({ "id": "task", "projectId": "list", "title": "Milk", "createdAt": 1, "updatedAt": 1 });
         let shared = taskies_crypto::seal_part(
             group.keys(),
             &mut counting(),

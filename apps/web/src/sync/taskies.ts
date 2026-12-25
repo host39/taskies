@@ -26,7 +26,14 @@ import {
   sharedListSchema,
   syncResponseSchema,
 } from "@taskies/contracts";
-import { type Attachment, joinShared, listOf, type Project, splitShared } from "@taskies/wasm";
+import {
+  type Attachment,
+  checkSyncRecord,
+  joinShared,
+  listOf,
+  type Project,
+  splitShared,
+} from "@taskies/wasm";
 import {
   disableVault,
   fileProbeBytes,
@@ -378,6 +385,7 @@ class Run {
   private readonly mine: Set<string>;
   /** Lists on this device, whose group stays the one they came with. */
   private readonly present: Set<string>;
+  private readonly listNames: Map<string, string>;
   /** What members see of a record this run sent to somebody else's list, by outbox key. */
   private readonly views = new Map<string, unknown>();
 
@@ -389,6 +397,7 @@ class Run {
   ) {
     const own = projects.filter((project) => project.account === account);
     this.present = new Set(own.map(({ id }) => id));
+    this.listNames = new Map(own.map(({ id, name }) => [id, name]));
     this.mine = new Set([...this.present].filter((id) => !this.joined(id)));
   }
 
@@ -421,7 +430,10 @@ class Run {
    */
   private async open(kind: Kind, id: string, data: unknown): Promise<Opened | undefined> {
     if (data === null || !CONTENT.has(kind)) return { data, current: true };
-    if (typeof data !== "object") return undefined;
+    if (typeof data !== "object") {
+      this.invalidRecord(kind);
+      return undefined;
+    }
     if (!("sealed" in data) && !("shared" in data)) {
       if (!this.target) return { data, current: true };
       if (this.settled || this.joined(listOf(kind, data))) return this.foreign(kind);
@@ -434,6 +446,7 @@ class Run {
     if (!key) return undefined;
     try {
       const opened = openRecord(key, kind, id, data);
+      checkSyncRecord(kind, opened, id);
       const list = listOf(kind, opened as object);
       if (list !== undefined) this.claim(list);
       return { data: opened, current: key === this.target && !this.groupOf(list) };
@@ -469,6 +482,13 @@ class Run {
       this.warn(`An encrypted ${kind} record was skipped: this device has no key for it.`);
     }
     return key;
+  }
+
+  private invalidRecord(kind: Kind, list?: unknown): void {
+    const name = typeof list === "string" ? (this.listNames.get(list) ?? list.slice(0, 100)) : "";
+    this.warn(
+      `A ${kind} record from ${name ? `“${name}”` : "the server"} was skipped because its data is invalid.`
+    );
   }
 
   private damaged(kind: string): undefined {
@@ -514,10 +534,15 @@ class Run {
     }
     try {
       const shared = openPart(key, "shared", kind, id, data.shared) as object;
-      // The server says which list a record is in; the record itself has to agree.
-      if (listOf(kind, shared) !== data.list) return this.damaged(kind);
       const fields = own && data.own ? openPart(own, "own", kind, id, data.own) : {};
       const { group, ...mine } = fields as Record<string, unknown>;
+      let record: object;
+      try {
+        record = joinShared(kind, id, data.list, { shared, own: mine });
+      } catch {
+        this.invalidRecord(kind, data.list);
+        return undefined;
+      }
       if (kind === "projects" && group === data.group) this.regroup(id, data.group);
       // Whoever has a group's key can write for any list. An own list whose project comes later is
       // read again then.
@@ -525,9 +550,8 @@ class Run {
         this.misplaced = true;
         return undefined;
       }
-      const joined = joinShared({ shared, own: mine });
       return {
-        data: kind === "projects" ? { ...joined, inbox: false } : joined,
+        data: kind === "projects" ? { ...record, inbox: false } : record,
         current: this.inForm(data, own),
       };
     } catch {
@@ -634,22 +658,33 @@ class Run {
     if (rejected.message) this.warn(rejected.message);
     const { data, seq, updatedAt } = rejected.current;
     const opened = await this.adopt(rejected.kind as Kind, rejected.id, data, seq, updatedAt);
-    if (this.stopped) return;
-    if (opened) remoteRow(this.remote, rejected.kind as Kind, rejected.id, opened.data);
+    if (this.stopped || !opened) return;
+    remoteRow(this.remote, rejected.kind as Kind, rejected.id, opened.data);
     this.seqs.set(key, seq);
     this.done.push(key);
   }
 
   /** Opens a record of the server, and notes when it or its file is in another form. */
   private async adopt(kind: Kind, id: string, data: unknown, seq: number, updatedAt: number) {
-    if (isRemoteInbox(kind, id)) return undefined;
+    if (!KINDS.includes(kind) || isRemoteInbox(kind, id)) return undefined;
     const opened = await this.open(kind, id, data);
     if (!opened) return undefined;
-    const record = opened.data as Record<string, unknown> | null;
-    if (isRemoteInbox(kind, id, record) || (record && listOf(kind, record) === INBOX)) {
+    let record = opened.data as Record<string, unknown> | null;
+    try {
+      if (record !== null) checkSyncRecord(kind, record, id);
+      const list = record ? listOf(kind, record) : undefined;
+      if (isRemoteInbox(kind, id, record) || list === INBOX) return undefined;
+      if (record && list && this.joined(list)) {
+        record = joinShared(kind, id, list, { shared: record, own: {} });
+        opened.data = record;
+      }
+    } catch {
+      this.invalidRecord(kind, kind === "projects" ? id : record?.projectId);
       return undefined;
     }
     const key = syncKey(this.account, kind, id);
+    if (kind === "projects" && typeof record?.name === "string")
+      this.listNames.set(id, record.name);
     if (opened.current) this.repairs.delete(key);
     else this.repairs.set(key, { kind, id, data: opened.data, updatedAt, base: seq });
     if (kind === "attachments") {

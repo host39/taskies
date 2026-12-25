@@ -9,6 +9,7 @@ import { ServerBackups } from "@web/components/Accounts/ServerBackups";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { TwoStep } from "@web/components/Accounts/TwoStep";
 import { Dialog } from "@web/components/Dialog/Dialog";
+import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import {
   PrefBlock,
   PrefButton,
@@ -353,11 +354,19 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
       {account.kind === "taskies" && (
         <>
           {signedIn && (
-            <Password account={account} onChanged={() => setPasswords((count) => count + 1)} />
+            <ErrorBoundary part="settings">
+              <Password account={account} onChanged={() => setPasswords((count) => count + 1)} />
+            </ErrorBoundary>
           )}
           {/* A new password deletes the sign-in passkeys, so the list is read again. */}
-          {signedIn && <TwoStep key={passwords} account={account} />}
-          <Encryption account={account} />
+          {signedIn && (
+            <ErrorBoundary part="settings">
+              <TwoStep key={passwords} account={account} />
+            </ErrorBoundary>
+          )}
+          <ErrorBoundary part="settings">
+            <Encryption account={account} />
+          </ErrorBoundary>
           <PrefGroup title="Connected Apps">
             <PrefRoute
               to={settingsPath("apps")}
@@ -365,10 +374,18 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
               title="Habits and Milestones"
             />
           </PrefGroup>
-          {signedIn && <ServerBackups account={account} />}
+          {signedIn && (
+            <ErrorBoundary part="settings">
+              <ServerBackups account={account} />
+            </ErrorBoundary>
+          )}
         </>
       )}
-      {account.kind === "caldav" && <Calendars account={account} />}
+      {account.kind === "caldav" && (
+        <ErrorBoundary part="settings">
+          <Calendars account={account} />
+        </ErrorBoundary>
+      )}
     </div>
   );
 }
