@@ -14,6 +14,8 @@ on:
       - "packages/domain/**"
       - "packages/wasm/**"
       - "native.mk"
+      - "scripts/android-release-config.mjs"
+      - "scripts/sign-android-release.sh"
       - ".github/workflows/native.yml"
   push:
     branches: ["main"]
@@ -25,6 +27,8 @@ on:
       - "packages/domain/**"
       - "packages/wasm/**"
       - "native.mk"
+      - "scripts/android-release-config.mjs"
+      - "scripts/sign-android-release.sh"
       - ".github/workflows/native.yml"
   workflow_dispatch:
   release:
@@ -40,8 +44,6 @@ permissions:
 jobs:
   desktop:
     name: Linux desktop
-    permissions:
-      contents: write
     # The oldest supported Ubuntu: an AppImage runs on systems with this glibc or newer.
     runs-on: ubuntu-22.04
     timeout-minutes: 40
@@ -111,22 +113,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Attach the packages to the release
-        if: github.event_name == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-            packages/native/target/release/bundle/deb/*.deb \
-            packages/native/target/release/bundle/appimage/*.AppImage
-
-  # The Android app: a debug APK (signed with the debug key, so it installs by hand) on every
-  # run; the runner image has the Android SDK and NDK.
+  # Development runs produce debug APKs. Release runs hand off an unsigned release APK.
   android:
     name: Android
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -179,10 +168,46 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Test release signing safeguards
+        run: bash apps/apk/tests/signing.sh
+
+      - name: Check for Android release changes
+        id: release-check
+        if: github.event_name != 'release'
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == "workflow_dispatch" ]] || ! git diff --quiet HEAD^1 HEAD -- \
+            apps/apk/gen/android/app/build.gradle.kts apps/apk/tests/signing.sh apps/apk/tests/sign-with-sdk.sh \
+            scripts/sign-android-release.sh scripts/android-release-config.mjs native.mk .github/workflows/native.yml; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test the release build with a disposable key
+        if: steps.release-check.outputs.run == 'true'
+        env:
+          ANDROID_RELEASE_TAG: v0.1.0-test
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          make apk-release
+          bash apps/apk/tests/sign-with-sdk.sh
+
       - name: Build the APK
+        if: github.event_name != 'release'
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           make apk
+
+      - name: Build the unsigned release APK
+        if: github.event_name == 'release'
+        env:
+          ANDROID_RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          make apk-release
+          mapfile -t packages < <(find apps/apk/gen/android/app/build/outputs/apk -type f -name '*-release-unsigned.apk')
+          test "${#packages[@]}" -eq 1
+          cp -- "${packages[0]}" taskies-android-arm64-unsigned.apk
 
       - name: Check for changes the device tests cover
         id: device
@@ -241,6 +266,7 @@ jobs:
           ./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug
 
       - name: Keep the APK
+        if: github.event_name != 'release'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
@@ -248,15 +274,119 @@ jobs:
             apps/apk/gen/android/app/build/outputs/apk/**/*.apk
             !apps/apk/gen/android/app/build/outputs/apk/androidTest/**
             !apps/apk/gen/android/app/build/outputs/apk/x86_64/**
+            !apps/apk/gen/android/app/build/outputs/apk/**/*-release-unsigned.apk
           if-no-files-found: error
           retention-days: 14
 
-      - name: Attach the APK to the release
+      - name: Keep the unsigned APK for signing
         if: github.event_name == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-unsigned-release
+          path: taskies-android-arm64-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-android:
+    name: Sign the Android release APK
+    if: github.event_name == 'release'
+    needs: android
+    environment: android-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the release signing script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the unsigned APK
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: android-unsigned-release
+
+      - name: Sign and verify the release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          tools="$(find "$sdk_root/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          bash scripts/sign-android-release.sh "$tools" taskies-android-arm64-unsigned.apk \
+            "taskies-${TAG#v}-android-arm64.apk"
+
+      - name: Keep the signed APK for publishing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-signed-release
+          path: taskies-*-android-arm64.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-linux:
+    name: Publish the Linux packages
+    if: github.event_name == 'release'
+    needs: desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - name: Download the Linux packages
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: linux
+          path: artifacts
+
+      - name: Record build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            artifacts/**/*.deb
+            artifacts/**/*.AppImage
+
+      - name: Attach packages and checksums to the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          apk="$(find apps/apk/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)"
-          cp "$apk" "taskies-${TAG#v}-android-arm64-debug.apk"
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "taskies-${TAG#v}-android-arm64-debug.apk"
+          mkdir release-files
+          find artifacts -type f \( -name '*.deb' -o -name '*.AppImage' \) -exec cp -- {} release-files/ \;
+          cd release-files
+          sha256sum -- *.deb *.AppImage > SHA256SUMS-linux.txt
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber -- *.deb *.AppImage SHA256SUMS-linux.txt
+
+  publish-android:
+    name: Publish the signed Android APK
+    if: github.event_name == 'release'
+    needs: sign-android
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - name: Download the signed APK
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: android-signed-release
+
+      - name: Record build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: taskies-*-android-arm64.apk
+
+      - name: Attach the signed APK and its checksum to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          apk="taskies-${TAG#v}-android-arm64.apk"
+          sha256sum -- "$apk" > SHA256SUMS-android.txt
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber -- "$apk" SHA256SUMS-android.txt
