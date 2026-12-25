@@ -163,6 +163,9 @@ impl DbConfig {
         if port == 0 {
             parser.reject("DB_PORT");
         }
+        if password == "postgres" && !environment.is_local() {
+            parser.reject("DB_PASSWORD");
+        }
         parser.finish("database.env.invalid")?;
 
         Ok(Self {
@@ -184,10 +187,14 @@ impl ReadonlyConfig {
         let mut parser = EnvParser::new(env);
         let username = parser.optional("DB_READONLY_USER");
         let password = parser.optional("DB_READONLY_PASSWORD");
+        if password.as_deref() == Some("readonly") && env.get("ENVIRONMENT") != Some("local") {
+            parser.reject("DB_READONLY_PASSWORD");
+        }
 
         match (username, password) {
             (None, None) => Ok(None),
             (Some(username), Some(password)) if username == READONLY_ROLE => {
+                parser.finish("database.env.readonly-invalid")?;
                 Ok(Some(Self { username, password }))
             }
             (username, password) => {
@@ -225,7 +232,7 @@ mod tests {
             ("DB_PORT", "5432"),
             ("DB_NAME", "taskies"),
             ("DB_USER", "postgres"),
-            ("DB_PASSWORD", "postgres"),
+            ("DB_PASSWORD", "database-test-password"),
         ]
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value.to_owned()))

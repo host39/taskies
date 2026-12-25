@@ -84,6 +84,9 @@ jobs:
         if: needs.scope.outputs.markdown == 'true'
         run: pnpm check:markdown
 
+      - name: Verify release environment samples
+        run: bash apps/api/tests/support/release-env.sh
+
       # Rust sources and manifests name hosts too.
       - name: Reject third-party hosts
         if: needs.scope.outputs.rust == 'true' || needs.scope.outputs.web == 'true'

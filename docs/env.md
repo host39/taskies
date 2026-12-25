@@ -16,7 +16,7 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
 | `ENVIRONMENT` | Yes | none | `local`, `development`, `staging`, or `production` |
-| `HOST` | No | `127.0.0.1` | Bind address (`0.0.0.0` in containers) |
+| `HOST` | No | `127.0.0.1` | Bind address. `local` requires loopback. A deployed container usually binds `0.0.0.0` behind the HTTPS proxy |
 | `PORT` | No | `3000` | HTTP port |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, or `error` |
 | `CORS_ALLOWED_ORIGINS` | No | none | Comma-separated exact origins (`https://app.example.com`, `tauri://localhost`) browsers may call from, without a path, wildcard or default port (`:443` for `https`); a malformed entry stops startup. Localhost over HTTP is always allowed in `local` |

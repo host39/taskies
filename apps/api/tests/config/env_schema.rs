@@ -5,7 +5,7 @@ const DB: [(&str, &str); 5] = [
     ("DB_PORT", "5432"),
     ("DB_NAME", "taskies"),
     ("DB_USER", "postgres"),
-    ("DB_PASSWORD", "postgres"),
+    ("DB_PASSWORD", "database-test-password"),
 ];
 
 fn env(extra: &[(&str, &str)]) -> Env {
@@ -240,6 +240,60 @@ fn production_refuses_the_sample_setup_token_and_email_secret() {
             |environment| AppConfig::parse(&env(&[("ENVIRONMENT", environment), (name, value)]));
         assert_eq!(parse("production").expect_err("sample").fields, vec![name]);
         parse("local").expect("local may use it");
+    }
+}
+
+#[test]
+fn confines_the_development_sample_to_local_loopback() {
+    let sample = include_str!("../../.env.sample");
+    let parse = |environment, host, public| {
+        let values = sample
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split_once('='))
+            .chain([
+                ("ENVIRONMENT", environment),
+                ("HOST", host),
+                ("AUTH_PUBLIC_URL", public),
+            ])
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+            .collect();
+        AppConfig::parse(&values)
+    };
+    let localhost = "http://localhost:3000";
+    assert!(parse("local", "127.0.0.1", localhost).is_ok());
+    assert!(parse("local", "::1", "http://[::1]:3000").is_ok());
+    assert_eq!(
+        parse("local", "localhost", localhost)
+            .expect("local host")
+            .host,
+        "127.0.0.1"
+    );
+    for host in ["0.0.0.0", "::", "192.0.2.1", "taskies.example.com"] {
+        assert_eq!(
+            parse("local", host, localhost)
+                .expect_err("outside listener")
+                .fields,
+            ["HOST"]
+        );
+    }
+    assert_eq!(
+        parse("local", "127.0.0.1", "https://taskies.example.com")
+            .expect_err("public proxy address")
+            .fields,
+        ["AUTH_PUBLIC_URL"],
+    );
+    for environment in ["development", "staging", "production"] {
+        let error =
+            parse(environment, "127.0.0.1", localhost).expect_err("public sample credentials");
+        for name in [
+            "AUTH_SETUP_TOKEN",
+            "AUTH_ENCRYPTION_KEY",
+            "AUTH_OPAQUE_SETUP",
+            "AUTH_EMAIL_SECRET",
+        ] {
+            assert!(error.fields.contains(&name), "missing {name}: {error}");
+        }
     }
 }
 

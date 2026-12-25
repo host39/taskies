@@ -2,6 +2,7 @@
 //! variables are rsauth's, parsed by `rsauth::AuthConfig` and, for mail, `rsauth::smtp::SmtpConfig`
 //! in the composition root; this file only keeps rsauth's development mail switches in `local`.
 
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -127,7 +128,7 @@ impl Default for AttachmentConfig {
 
 const MIB: u64 = 1024 * 1024;
 
-/// The `AUTH_OPAQUE_SETUP` committed in `.env.sample`, which staging and production refuse.
+/// The `AUTH_OPAQUE_SETUP` committed in `.env.sample`, refused outside local use.
 const SAMPLE_OPAQUE_SETUP: &str = "opaque-v1:WSw6lCyyEEoHyikgt6hWSW033-5axKpy4QWJ1qzT1a5bCf5kzdEXv0u7a6vjDeCTLe49zMWiX5eRwSX0gw7ttvORLrbRslVGBMpL4pa36zFGaCeT5N3KEMiE0BZQCtMB_kVfN2y4Cv2Y__Bh7NAEhfM30T20zxf4f4xF8OODS1w";
 
 /// The `AUTH_ENCRYPTION_KEY` committed in `.env.sample`, refused in the same places.
@@ -153,13 +154,54 @@ fn is_sample(value: &str) -> bool {
     .contains(&value)
 }
 
+fn sample_auth(parser: &mut EnvParser<'_>, environment: Environment) {
+    let mut using_sample = false;
+    for name in [
+        "AUTH_ENCRYPTION_KEY",
+        "AUTH_OPAQUE_SETUP",
+        "AUTH_OPAQUE_SETUP_PREVIOUS",
+        "AUTH_SETUP_TOKEN",
+        "AUTH_EMAIL_SECRET",
+    ] {
+        if parser.optional(name).is_some_and(|value| is_sample(&value)) {
+            using_sample = true;
+            if !environment.is_local() {
+                parser.reject(name);
+            }
+        }
+    }
+    // A proxy can publish a loopback listener. Keep sample credentials local in either case.
+    if environment.is_local()
+        && using_sample
+        && let Some(public) = parser.optional("AUTH_PUBLIC_URL")
+    {
+        let loopback = url::Url::parse(&public).is_ok_and(|url| match url.host() {
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+            None => false,
+        });
+        if !loopback {
+            parser.reject("AUTH_PUBLIC_URL");
+        }
+    }
+}
+
 impl AppConfig {
     pub fn parse(env: &Env) -> Result<Self, EnvError> {
         let mut parser = EnvParser::new(env);
         let environment = parser.parse::<Environment>("ENVIRONMENT");
-        let host = parser
+        let mut host = parser
             .optional("HOST")
             .unwrap_or_else(|| "127.0.0.1".to_owned());
+        if environment.is_local() {
+            if host.eq_ignore_ascii_case("localhost") {
+                host = "127.0.0.1".to_owned();
+            }
+            if !host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
+                parser.reject("HOST");
+            }
+        }
         let port = parser.parse_or::<u16>("PORT", 3000);
         let log_level = parser.parse_or("LOG_LEVEL", LogLevel::Info);
         let auto_migrate = parser.parse_or("AUTO_MIGRATE", true);
@@ -188,21 +230,7 @@ impl AppConfig {
         if cors_allowed_origins.len() != cors_entries.len() {
             parser.reject("CORS_ALLOWED_ORIGINS");
         }
-        // The sample's secrets are public: refuse them outside local development, the OPAQUE setup
-        // also as the one a rotation keeps answering (rsauth ADR-017).
-        if matches!(environment, Environment::Staging | Environment::Production) {
-            for name in [
-                "AUTH_ENCRYPTION_KEY",
-                "AUTH_OPAQUE_SETUP",
-                "AUTH_OPAQUE_SETUP_PREVIOUS",
-                "AUTH_SETUP_TOKEN",
-                "AUTH_EMAIL_SECRET",
-            ] {
-                if parser.optional(name).is_some_and(|value| is_sample(&value)) {
-                    parser.reject(name);
-                }
-            }
-        }
+        sample_auth(&mut parser, environment);
         if quota_mb == 0 || quota_mb > u64::MAX / MIB {
             parser.reject("ATTACHMENTS_QUOTA_MB");
         }
