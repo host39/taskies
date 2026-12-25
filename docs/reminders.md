@@ -30,6 +30,8 @@ Any action on a notification (Open, Complete, Snooze, Dismiss, or closing it) st
 
 On Android, "Five times" and "Until dismissed" ring like an alarm clock, also with the app closed and the phone locked: a looping alarm sound and vibration on the Alarms channel (alarm volume; it rings in Do Not Disturb modes that let alarms through), and a full-screen alarm on the lock screen with Complete, Snooze 15 min, Open, and Dismiss. The app schedules them with the system's alarm clock, so they wake the phone from Doze to the minute, and schedules them again after a restart. Android 14 asks the person to allow full-screen alarms, and Android 12 and later to allow exact alarms: Settings, Reminders shows a button for each while it is off. A button pressed while the app is closed waits on the phone (`alarm-actions.json`) until the app runs again, which then completes or snoozes the task as of the moment it was pressed; Snooze also rings again in 15 minutes by itself.
 
+The desktop app and the browser stop repeating an old alarm on their next check if an edit or sync moves the occurrence or removes the reminder.
+
 The desktop app and the browser beep with Web Audio (no sound file), and on Linux the notification asks for the sound theme's alarm sound.
 
 ## Snooze
