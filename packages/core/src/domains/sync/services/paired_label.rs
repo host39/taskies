@@ -1,9 +1,10 @@
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use taskies_domain::model::{Label, Link, LinkApp, Task};
-use uuid::{Uuid, Variant, Version};
+use uuid::Uuid;
 
-use crate::{Accepted, DomainError, DomainResult, Kind, MAX_ID, SyncService, Synced, Write};
+use crate::domains::sync::services::paired_task::{accepted, linked, local_id, milestones_id};
+use crate::{DomainError, DomainResult, Kind, SyncService, Synced, Write};
 
 pub struct PairedLabelEdit {
     pub id: String,
@@ -15,18 +16,6 @@ pub struct PairedLabelEdit {
     pub remote_label: String,
     pub linked: bool,
     pub verify_assignment: bool,
-}
-
-fn local_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().count() <= MAX_ID && !id.chars().any(char::is_control)
-}
-
-fn milestones_id(id: &str) -> bool {
-    Uuid::parse_str(id).is_ok_and(|value| {
-        value.get_variant() == Variant::RFC4122
-            && value.get_version() == Some(Version::SortRand)
-            && value.to_string() == id
-    })
 }
 
 fn unavailable() -> DomainError {
@@ -75,9 +64,7 @@ impl SyncService {
             server: edit.server.clone(),
             id: edit.remote_task,
         };
-        if !task.links.contains(&task_link)
-            || task.links.iter().any(|link| link.app == LinkApp::Habits)
-        {
+        if !linked(&task, &task_link) {
             return Err(unavailable());
         }
         // Labels that belong to a different home account are intentionally absent
@@ -132,16 +119,7 @@ impl SyncService {
                 })?;
         }
         tx.commit().await?;
-        Ok(Synced {
-            cursor: sequence,
-            accepted: vec![Accepted {
-                kind: Kind::Labels,
-                id: edit.id,
-                seq: sequence,
-                revived: false,
-            }],
-            ..Synced::default()
-        })
+        Ok(accepted(Kind::Labels, edit.id, sequence))
     }
 }
 

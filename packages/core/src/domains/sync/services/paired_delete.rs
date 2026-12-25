@@ -1,8 +1,11 @@
 use jiff::Timestamp;
 use taskies_domain::model::{Link, LinkApp, Task};
-use uuid::{Uuid, Variant, Version};
+use uuid::Uuid;
 
-use crate::{Accepted, DomainError, DomainResult, Kind, MAX_ID, SyncService, Synced, Write};
+use crate::domains::sync::services::paired_task::{
+    accepted, linked, local_id, milestones_id, write_task,
+};
+use crate::{DomainError, DomainResult, Kind, SyncService, Synced};
 
 pub struct PairedDeletionTarget {
     pub id: String,
@@ -12,15 +15,7 @@ pub struct PairedDeletionTarget {
 
 impl PairedDeletionTarget {
     fn reference(self) -> DomainResult<(String, Link)> {
-        if self.id.is_empty()
-            || self.id.chars().count() > MAX_ID
-            || self.id.chars().any(char::is_control)
-            || !Uuid::parse_str(&self.remote_id).is_ok_and(|id| {
-                id.get_variant() == Variant::RFC4122
-                    && id.get_version() == Some(Version::SortRand)
-                    && id.to_string() == self.remote_id
-            })
-        {
+        if !local_id(&self.id) || !milestones_id(&self.remote_id) {
             return Err(DomainError::validation(
                 "Use the selected task and its reciprocal link.",
             ));
@@ -57,7 +52,7 @@ impl SyncService {
                 .map_err(|error| DomainError::internal("task.deletion.record.invalid", error))?;
             let leaf = !transaction.has_task_children(&id).await?;
             transaction.commit().await?;
-            (leaf && eligible(&task, &reference)).then_some(record)
+            (leaf && linked(&task, &reference)).then_some(record)
         } else {
             transaction.commit().await?;
             self.records
@@ -103,40 +98,22 @@ impl SyncService {
         }
         let task: Task = serde_json::from_value(data)
             .map_err(|error| DomainError::internal("task.deletion.record.invalid", error))?;
-        if !eligible(&task, &reference) || transaction.has_task_children(&id).await? {
+        if !linked(&task, &reference) || transaction.has_task_children(&id).await? {
             return Err(DomainError::business_rule(
                 "Deletion sync requires the linked leaf task.",
                 "PAIRED_DELETE_UNAVAILABLE",
             ));
         }
         let now = Timestamp::now().as_millisecond().max(current.updated_at);
-        let seq = transaction
-            .write(&[Write {
-                kind: Kind::Tasks,
-                id: id.clone(),
-                data: None,
-                updated_at: now,
-            }])
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(|| {
-                DomainError::internal("task.deletion.write.failed", "Missing task sequence")
-            })?;
+        let seq = write_task(
+            transaction.as_mut(),
+            &id,
+            None,
+            now,
+            "task.deletion.write.failed",
+        )
+        .await?;
         transaction.commit().await?;
-        Ok(Synced {
-            cursor: seq,
-            accepted: vec![Accepted {
-                kind: Kind::Tasks,
-                id,
-                seq,
-                revived: false,
-            }],
-            ..Synced::default()
-        })
+        Ok(accepted(Kind::Tasks, id, seq))
     }
-}
-
-fn eligible(task: &Task, reference: &Link) -> bool {
-    task.links.contains(reference) && !task.links.iter().any(|link| link.app == LinkApp::Habits)
 }
