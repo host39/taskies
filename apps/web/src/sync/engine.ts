@@ -10,6 +10,7 @@ import {
   createAccount,
   moveToAccount,
   type NewAccount,
+  type Project,
   revive,
 } from "@taskies/wasm";
 import { type Collection, loadCaldav } from "@taskies/wasm/caldav";
@@ -44,11 +45,11 @@ import {
   DEVICE_SETTINGS,
   type Device,
   type DeviceChange,
-  INBOX,
   isRemoteInbox,
   KINDS,
   type Kind,
   type OutboxEntry,
+  type ProjectMove,
   type Rows,
   SETTINGS,
   type Secret,
@@ -80,7 +81,8 @@ import { Links } from "@web/sync/links";
 import { accountsFor, outboxEntries, sharedOrigin } from "@web/sync/outbox";
 import { changeVault, createVault, newKeys, unlockPassphrase } from "@web/sync/passphrase/stretch";
 import { isJoined, refusals, roleOf, without } from "@web/sync/shares";
-import { encrypted, readState, type TaskiesState, usableKey } from "@web/sync/taskies";
+import { encrypted, readState, same, type TaskiesState, usableKey } from "@web/sync/taskies";
+import { canVerify, finishMove } from "@web/sync/transfers";
 import {
   type AccountStatus,
   type Adapter,
@@ -88,6 +90,7 @@ import {
   type Files,
   type Outgoing,
   type Row,
+  type RunOutput,
   SyncError,
   UnprovenError,
   type Vault,
@@ -222,11 +225,16 @@ function portable(kind: Kind, row: Row): Row {
 function adopt(kind: Kind, row: Row, account: string, local: Settings): Row {
   if (kind === "projects") return { ...row, account };
   if (kind !== "settings" || row.id !== SETTINGS) return row;
-  const own: Partial<Settings> = {};
+  const settings = { ...row } as Settings;
   for (const field of DEVICE_SETTINGS) {
-    if (local[field] !== undefined) own[field] = local[field];
+    if (local[field] === undefined) delete settings[field];
+    else settings[field] = local[field];
   }
-  return { ...row, ...own } as Row;
+  return settings;
+}
+
+function uploadKey(account: string, id: string): string {
+  return `${account}|uploads|${id}`;
 }
 
 /**
@@ -236,7 +244,29 @@ function adopt(kind: Kind, row: Row, account: string, local: Settings): Row {
 function deletedFiles(account: string, changes: Outgoing[], remote: Change): string[] {
   const here = changes.filter(({ entry, data }) => entry.kind === "attachments" && !data);
   const ids = [...here.map(({ entry }) => entry.record), ...(remote.attachments?.delete ?? [])];
-  return ids.map((id) => blobKey(account, id));
+  return ids.flatMap((id) => [blobKey(account, id), uploadKey(account, id)]);
+}
+
+function confirmedUploads(
+  account: string,
+  changes: Outgoing[],
+  done: string[],
+  output: RunOutput
+): SyncMeta[] {
+  // Only a local write confirmed by this account can authorize a deferred file upload.
+  const sent = new Set(done);
+  const revisions = new Map(output.meta.map(({ id, seq }) => [id, seq]));
+  const seen = new Map(output.remote.attachments?.put?.map((row) => [row.id, row]));
+  const meta = [...output.meta];
+  for (const { entry, data } of changes) {
+    if (entry.kind !== "attachments" || !data || !sent.has(entry.id)) continue;
+    const seq = revisions.get(entry.id);
+    const remoteFile = seen.get(entry.record);
+    if (seq && (!remoteFile || same(remoteFile, data))) {
+      meta.push({ id: uploadKey(account, entry.record), seq });
+    }
+  }
+  return meta;
 }
 
 export class Sync {
@@ -246,6 +276,8 @@ export class Sync {
   private readonly secrets: Map<string, string>;
   private readonly outbox: Map<string, OutboxEntry>;
   private readonly meta: Map<string, number>;
+  private readonly moves = new Map<string, ProjectMove>();
+  private finishing?: Promise<void>;
   /** The data key of each account this device can read, after unlock. */
   private readonly held = new Map<string, DataKey>();
   /** Accounts whose key stays on this device across restarts. */
@@ -287,6 +319,7 @@ export class Sync {
     );
     this.outbox = new Map(device.outbox.map((entry) => [entry.id, entry]));
     this.meta = new Map(device.meta.map((row) => [row.id, row.seq]));
+    for (const row of device.meta) if (row.move) this.moves.set(row.id, row.move);
     this.version = Math.max(this.now(), ...device.outbox.map((entry) => entry.version + 1));
     this.state = {
       accounts: byOrder(device.accounts),
@@ -297,7 +330,8 @@ export class Sync {
     this.links = new Links(this, workspace, device.secrets, this.now, () => this.set({}));
     workspace.track({
       complete: (id, now, all) => this.links.complete(id, now, all),
-      record: (before, after, change) => this.record(before, after, change),
+      record: (before, after, change, move) => this.record(before, after, change, move),
+      download: (id) => this.download(id, { cache: false }),
       allowed: (before, change) => this.allowed(before, change),
       written: (written) => this.written(written),
     });
@@ -401,7 +435,12 @@ export class Sync {
     );
   }
 
-  private record(before: Snapshot, after: Snapshot, change: Change): DeviceChange | undefined {
+  private record(
+    before: Snapshot,
+    after: Snapshot,
+    change: Change,
+    move?: ProjectMove
+  ): DeviceChange | undefined {
     if (change.projects) this.checkDavxProjects(before.projects, after.projects);
     const [refused] = refusals(this.state.accounts, before, change);
     if (refused) throw new Error(refused.message);
@@ -420,7 +459,9 @@ export class Sync {
       this.now(),
       this.outbox
     );
-    return entries.length ? { outbox: { put: entries } } : undefined;
+    if (!entries.length) return undefined;
+    const marker = move && this.stage(move, before, change);
+    return { outbox: { put: entries }, ...(marker ? { meta: { put: [marker] } } : {}) };
   }
 
   /** The change without what the roles in shared lists refuse. */
@@ -455,7 +496,44 @@ export class Sync {
       );
   }
 
+  private stage(move: ProjectMove, before: Snapshot, change: Change): SyncMeta | undefined {
+    const source = this.account(move.source);
+    const destination = this.account(move.destination);
+    if (!source || !destination) throw new Error("Choose a connected account.");
+    const projects = new Set(
+      move.rows.filter((row) => row.kind === "projects").map((row) => row.original)
+    );
+    if (
+      before.projects.some(
+        (project) => projects.has(project.id) && roleOf(this.state.accounts, project)
+      )
+    ) {
+      throw new Error("Stop sharing the project and its sub-projects before moving them.");
+    }
+    if (!canVerify(source) || !canVerify(destination)) return undefined;
+    if (this.moves.size)
+      throw new Error("Finish the pending project move before starting another.");
+    const targets = new Map(
+      KINDS.flatMap((kind) =>
+        (change[kind]?.put ?? []).map(
+          (value) =>
+            [syncKey(move.destination, kind, value.id), portable(kind, value as Row)] as const
+        )
+      )
+    );
+    for (const row of move.rows) {
+      const key = syncKey(move.source, row.kind, row.original);
+      row.base = this.meta.get(key);
+      row.expected = targets.get(syncKey(move.destination, row.kind, row.copy));
+      if (!row.base || this.outbox.has(key) || !row.expected) {
+        throw new Error("Sync this project before moving it to another account.");
+      }
+    }
+    return { id: `${move.source}|moves|${this.id()}`, seq: 1, move };
+  }
+
   private written(device: DeviceChange | undefined): void {
+    for (const row of device?.meta?.put ?? []) if (row.move) this.moves.set(row.id, row.move);
     const entries = device?.outbox?.put ?? [];
     if (!entries.length) return;
     for (const entry of entries) this.outbox.set(entry.id, entry);
@@ -473,6 +551,7 @@ export class Sync {
    * once. `force` ignores a server's request to wait (a 429), for "Sync now".
    */
   async run(id: string, force = false): Promise<void> {
+    if (this.finishing) await this.finishing;
     if (this.runs.has(id)) {
       this.again.add(id);
       return;
@@ -494,6 +573,12 @@ export class Sync {
       this.runs.delete(id);
     }
     if (this.again.delete(id)) await this.run(id);
+    if (!this.runs.size && this.moves.size && !this.finishing) {
+      this.finishing = this.finishMoves().finally(() => {
+        this.finishing = undefined;
+      });
+      await this.finishing;
+    }
   }
 
   /**
@@ -504,6 +589,99 @@ export class Sync {
     for (let current = this.runs.get(id); current; current = this.runs.get(id)) await current;
   }
 
+  private moveSide(id: string, snapshot: Snapshot) {
+    const account = this.account(id);
+    const adapter = account && this.adapters[account.kind];
+    if (!account || !adapter || this.state.status[id]?.status !== "synced") return;
+    return {
+      adapter,
+      input: {
+        account,
+        snapshot,
+        changes: [],
+        secret: this.secret(id),
+        key: this.key(id),
+        meta: this.meta,
+        now: this.now(),
+      },
+    };
+  }
+
+  private async finishMoves(): Promise<void> {
+    for (const [id, move] of this.moves) {
+      try {
+        const before = this.workspace.getState();
+        const source = this.moveSide(move.source, before);
+        const destination = this.moveSide(move.destination, before);
+        if (!source || !destination) continue;
+        if (
+          move.rows.some(
+            ({ kind, copy, original }) =>
+              this.outbox.has(syncKey(move.destination, kind, copy)) ||
+              this.outbox.has(syncKey(move.source, kind, original))
+          )
+        )
+          continue;
+        const unchanged = () =>
+          this.workspace.getState() === before &&
+          this.account(move.source) === source.input.account &&
+          this.account(move.destination) === destination.input.account;
+        const result = await finishMove(move, source, destination, unchanged);
+        if (result === "retry") continue;
+        await this.workspace.applyRemote(typeof result === "string" ? {} : result, {
+          meta: { delete: [id] },
+        });
+        this.moves.delete(id);
+        if (result === "conflict") {
+          this.setStatus(move.source, {
+            status: "synced",
+            message:
+              "The original could not be removed safely. Both copies were kept. Review them before deleting either one.",
+          });
+        }
+      } catch (error) {
+        this.fail(move.source, error);
+      }
+    }
+  }
+
+  /** Connecting an account pulls before it can be selected as Home. Replay skipped globals
+   * after selection, even across a restart, without sending the device's empty settings first. */
+  private homeRead(account: Account, entries: OutboxEntry[]) {
+    const id = `${account.id}|readHome`;
+    const replay = this.meta.has(id) && this.workspace.settings().homeAccount === account.id;
+    const reread =
+      replay && account.kind === "taskies"
+        ? { ...account, state: { ...readState(account.state), cursor: 0 } }
+        : account;
+    const meta =
+      replay && account.kind === "webdav"
+        ? new Map(
+            [...this.meta].filter(
+              ([key]) =>
+                !["labels", "filters", "views", "settings"].some((kind) =>
+                  key.startsWith(`${account.id}|${kind}|`)
+                )
+            )
+          )
+        : this.meta;
+    const changes = this.outgoing(account.id, entries);
+    const empty =
+      replay &&
+      changes.find(
+        ({ entry, data }) =>
+          entry.kind === "settings" && same(data, { id: SETTINGS, order: 0, defaults: {} })
+      );
+    return {
+      id,
+      replay,
+      account: reread,
+      meta,
+      changes: empty ? changes.filter((row) => row !== empty) : changes,
+      placeholder: empty ? empty.entry.id : undefined,
+    };
+  }
+
   private async once(account: Account, adapter: Adapter): Promise<void> {
     const held = this.workspace.pendingGuard();
     const entries = [...this.outbox.values()].filter(
@@ -512,14 +690,15 @@ export class Sync {
     const versions = new Map(entries.map((entry) => [entry.id, entry.version]));
     try {
       const secret = this.secrets.get(account.id);
-      const changes = this.outgoing(account.id, entries);
+      const home = this.homeRead(account, entries);
+      const changes = home.changes;
       const output = await adapter.run({
-        account,
+        account: home.account,
         secret,
         key: this.key(account.id),
         turningOff: this.turningOff.has(account.id),
         changes,
-        meta: this.meta,
+        meta: home.meta,
         snapshot: this.workspace.snapshot(),
         now: this.now(),
         progress: (progress) =>
@@ -541,7 +720,7 @@ export class Sync {
         const entry = this.outbox.get(id);
         return entry !== undefined && entry.version !== versions.get(id);
       };
-      const incoming = this.incoming(account.id, output.remote, changed);
+      const { change: incoming, skipped } = this.incoming(account, output.remote, changed, changes);
       const joined = this.joinedLists(output.state);
       const { change: remote, entries: again } =
         account.kind === "taskies"
@@ -551,15 +730,39 @@ export class Sync {
         again.push(...this.afterAccepted(changes, output.accepted, joined));
       }
       const pushed = output.done.filter((id) => versions.has(id) && !changed(id));
+      if (
+        home.placeholder &&
+        !changed(home.placeholder) &&
+        incoming.settings?.put?.some((row) => row.id === SETTINGS)
+      )
+        pushed.push(home.placeholder);
       const done = pushed.filter((id) => !again.some((entry) => entry.id === id));
       const current = this.account(account.id);
       if (!current) return; // Removed during the run.
       const next: Account = { ...current, state: output.state, updatedAt: this.now() };
-      const gone = deletedFiles(account.id, changes, output.remote);
+      const gone = deletedFiles(account.id, changes, incoming);
+      const meta = confirmedUploads(account.id, changes, done, output);
+      const global = output.remote;
+      if (
+        canVerify(account) &&
+        this.workspace.settings().homeAccount !== account.id &&
+        (output.locked || global.labels || global.filters || global.views || global.settings)
+      ) {
+        meta.push({ id: home.id, seq: 1 });
+      } else if (
+        home.replay &&
+        !output.locked &&
+        !output.incomplete &&
+        !output.formChanged &&
+        !output.warnings.length
+      ) {
+        gone.push(home.id);
+        if (home.placeholder && !pushed.includes(home.placeholder)) this.again.add(account.id);
+      }
       await this.workspace.applyRemote(remote, {
         accounts: { put: [next] },
         outbox: { put: again, delete: done },
-        meta: { put: output.meta, delete: gone },
+        meta: { put: meta, delete: gone },
         ...(output.secret ? { secrets: { put: [{ id: account.id, secret: output.secret }] } } : {}),
       });
       if (output.secret) this.secrets.set(account.id, output.secret);
@@ -568,11 +771,15 @@ export class Sync {
         for (const entry of again) this.outbox.set(entry.id, entry);
         this.again.add(account.id); // They go out right after this run.
       }
-      for (const row of output.meta) this.meta.set(row.id, row.seq);
+      for (const row of meta) this.meta.set(row.id, row.seq);
       for (const id of gone) this.meta.delete(id);
       if (output.vault !== undefined) this.remember(account.id, output.vault);
       this.replaceAccount(next);
       const warnings = [...output.warnings];
+      if (skipped)
+        warnings.push(
+          "Some changes were ignored because they belong to another account or this device."
+        );
       if (output.locked) {
         this.setStatus(account.id, { ...LOCKED, message: [LOCKED.message, ...warnings].join(" ") });
         return;
@@ -622,6 +829,9 @@ export class Sync {
       (attachment) =>
         local.has(attachment.id) &&
         !this.meta.has(blobKey(account.id, attachment.id)) &&
+        this.meta.has(uploadKey(account.id, attachment.id)) &&
+        this.meta.get(uploadKey(account.id, attachment.id)) ===
+          this.meta.get(syncKey(account.id, "attachments", attachment.id)) &&
         !this.outbox.has(syncKey(account.id, "attachments", attachment.id))
     );
     const warnings: string[] = [];
@@ -631,6 +841,7 @@ export class Sync {
         const file = await this.workspace.blob(attachment.id);
         if (!file) continue;
         try {
+          if (!(await this.canUpload(account.id, attachment, file))) continue;
           const secret = this.secrets.get(account.id);
           if (await files.upload({ account, secret, key, attachment, file })) {
             uploaded.push({ id: blobKey(account.id, attachment.id), seq: 1 });
@@ -644,6 +855,13 @@ export class Sync {
       await this.markUploaded(uploaded);
     }
     return warnings;
+  }
+
+  private async canUpload(account: string, attachment: Attachment, file: Blob): Promise<boolean> {
+    if (file.size !== attachment.size || (await digest(file)) !== attachment.sha256.toLowerCase()) {
+      throw new Error("The stored file does not match the attachment.");
+    }
+    return same(this.attachments(account).get(attachment.id), attachment);
   }
 
   private async markUploaded(rows: SyncMeta[]): Promise<void> {
@@ -753,58 +971,79 @@ export class Sync {
     });
   }
 
-  /**
-   * What a run brought in, ready to store: projects join the account, settings keep this
-   * device's own fields, and records with newer local edits are left alone. So are those of a
-   * shared list that reached this device through another account already.
-   */
-  private incoming(account: string, remote: Change, changed: (id: string) => boolean): Change {
-    const result: Change = {};
+  /** Filters by local ownership before using changes to establish the owner of new children. */
+  private incoming(
+    account: Account,
+    remote: Change,
+    changed: (id: string) => boolean,
+    outgoing: Outgoing[]
+  ) {
+    const change: Change = {};
+    let skipped = false;
     const local = this.workspace.settings();
     const snapshot = this.workspace.snapshot();
-    const inboxTasks = new Set(
-      snapshot.tasks.filter((task) => task.projectId === INBOX).map(({ id }) => id)
+    // A winning task edit may refer to a project this device just deleted. Only this
+    // account's own captured deletions may establish that ownership for revive().
+    const present = new Set(snapshot.projects.map((row) => row.id));
+    const deleted = outgoing.flatMap(({ entry, data }) =>
+      entry.kind === "projects" &&
+      entry.was &&
+      data === null &&
+      entry.account === account.id &&
+      !present.has(entry.record)
+        ? [entry.was as Project]
+        : []
     );
-    const belongsToInbox = (kind: Kind, row: Row) =>
-      isRemoteInbox(kind, row.id, row) ||
-      ((kind === "tasks" || kind === "sections") && row.projectId === INBOX) ||
-      ((kind === "attachments" || kind === "timeEntries") &&
-        typeof row.taskId === "string" &&
-        inboxTasks.has(row.taskId));
-    const elsewhere = new Set(
-      snapshot.projects
-        .filter((project) => project.account !== account && roleOf(this.state.accounts, project))
-        .map((project) => project.id)
-    );
-    const list = (kind: Kind, row: Row | undefined) =>
-      kind === "projects" ? row?.id : (row as { projectId?: string } | undefined)?.projectId;
+    let candidate = deleted.length ? apply(snapshot, { projects: { put: deleted } }) : snapshot;
     for (const kind of KINDS) {
       const rows = remote[kind] as Rows<Row> | undefined;
       if (!rows) continue;
-      const other = new Set(
-        elsewhere.size
-          ? [...(snapshot[kind] as Row[]), ...(rows.put ?? [])]
-              .filter((row) => elsewhere.has(list(kind, row) ?? ""))
-              .map((row) => row.id)
-          : []
+      const incomingIds = new Set([
+        ...(rows.put ?? []).map(({ id }) => id),
+        ...(rows.delete ?? []),
+      ]);
+      const existing = (snapshot[kind] as Row[]).filter(({ id }) => incomingIds.has(id));
+      const owners = accountsFor(
+        existing.map((row) => [kind, row]),
+        snapshot
       );
-      const localInbox = new Set(
-        (snapshot[kind] as Row[]).filter((row) => belongsToInbox(kind, row)).map(({ id }) => id)
+      const collisions = new Set(
+        existing.filter((_, index) => owners[index] !== account.id).map(({ id }) => id)
       );
+      if (collisions.size) skipped = true;
       const keep = (id: string) =>
         !this.workspace.quarantined(kind, id) &&
-        !localInbox.has(id) &&
-        !other.has(id) &&
-        !changed(syncKey(account, kind, id));
-      const put = (rows.put ?? [])
-        .filter((row) => keep(row.id) && !belongsToInbox(kind, row))
-        .map((row) => adopt(kind, row, account, local));
+        !collisions.has(id) &&
+        !changed(syncKey(account.id, kind, id));
+      const proposed = (rows.put ?? [])
+        .filter((row) => keep(row.id) && !isRemoteInbox(kind, row.id, row))
+        .map((row) => adopt(kind, row, account.id, local));
+      // Projects arrive before their descendants. For a project batch, resolve its own nesting.
+      const parents =
+        kind === "projects"
+          ? apply(candidate, { projects: { put: proposed as Snapshot["projects"] } })
+          : candidate;
+      const destination = accountsFor(
+        proposed.map((row) => [kind, row]),
+        parents
+      );
+      const localCalendarLabels =
+        kind === "labels" && (account.kind === "caldav" || account.kind === "etesync");
+      const put = proposed.filter(
+        (_, index) => localCalendarLabels || destination[index] === account.id
+      );
+      if (put.length !== proposed.length) skipped = true;
       const remove = (rows.delete ?? []).filter((id) => keep(id) && !isRemoteInbox(kind, id));
       if (put.length || remove.length) {
-        (result[kind] as Rows<Row>) = { put, delete: remove };
+        (change[kind] as Rows<Row>) = { put, delete: remove };
+      }
+      // Ownership checks use the accepted parent rows and retain deleted parents until all
+      // their child changes have been checked.
+      if ((kind === "projects" || kind === "tasks") && put.length) {
+        candidate = apply(candidate, { [kind]: { put } } as Change);
       }
     }
-    return result;
+    return { change, skipped };
   }
 
   /**
@@ -1159,11 +1398,21 @@ export class Sync {
     );
   }
 
+  private accountMeta(id: string): string[] {
+    const prefix = `${id}|`;
+    const meta = [...this.meta.keys()].filter((key) => key.startsWith(prefix));
+    for (const [key, move] of this.moves) {
+      if (move.destination === id || move.source === id) meta.push(key);
+    }
+    return meta;
+  }
+
   /**
    * Disconnects an account. Its projects stay on the device as local ones (`keep`) or are
    * deleted from it; nothing changes on the server or in other accounts.
    */
   async removeAccount(id: string, keep: boolean): Promise<void> {
+    if (this.finishing) await this.finishing;
     await this.links.disconnect(id, true);
     await this.links.leaveMilestones(id);
     const removed = this.account(id);
@@ -1191,8 +1440,7 @@ export class Sync {
       change.settings = { put: [next] };
     }
     const outbox = [...this.outbox.values()].filter((entry) => entry.account === id);
-    const prefix = `${id}|`;
-    const meta = [...this.meta.keys()].filter((key) => key.startsWith(prefix));
+    const meta = this.accountMeta(id);
     await this.workspace.applyRemote(change, {
       accounts: { delete: [id] },
       secrets: { delete: [id, identityKey(id)] },
@@ -1200,7 +1448,10 @@ export class Sync {
       meta: { delete: meta },
     });
     for (const entry of outbox) this.outbox.delete(entry.id);
-    for (const key of meta) this.meta.delete(key);
+    for (const key of meta) {
+      this.meta.delete(key);
+      this.moves.delete(key);
+    }
     this.secrets.delete(id);
     this.secrets.delete(identityKey(id));
     this.headers.delete(id);

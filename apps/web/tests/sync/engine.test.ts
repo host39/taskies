@@ -245,6 +245,30 @@ describe("sync engine", () => {
     expect((await store.loadDevice()).outbox).toEqual([]);
   });
 
+  test("keeps an existing project and its tasks with their original account", async () => {
+    const first = await account("First");
+    const second = await account("Second");
+    const project = await workspace.addProject({ name: "Original", account: first });
+    const task = await workspace.addTask({ title: "Keep this task", projectId: project.id });
+    await workspace.setHomeAccount(first);
+    adapter.answer = () => ({
+      state: {},
+      remote: {
+        projects: { put: [{ ...project, name: "Another copy" }] },
+        tasks: { delete: [task.id] },
+        settings: { put: [{ ...workspace.settings(), parallelTimers: true }] },
+      },
+      meta: [],
+      done: [],
+      warnings: [],
+    });
+    await sync.run(second);
+    expect(workspace.project(project.id)).toEqual(project);
+    expect(workspace.task(task.id)).toEqual(task);
+    expect(workspace.settings().parallelTimers).not.toBe(true);
+    expect(sync.getState().status[second]?.message).toContain("another account");
+  });
+
   test("keeps entries changed again during a run", async () => {
     const id = await account();
     const project = await workspace.addProject({ name: "Work", account: id });
@@ -307,6 +331,68 @@ describe("sync engine", () => {
     expect(sync.getState().status[id]).toMatchObject({ status: "signedOut" });
   });
 
+  test("selecting Home after the first pull replays skipped labels and settings after restart", async () => {
+    adapter.answer = ({ account, changes }) => {
+      const cursor = (account.state as { cursor?: number } | null)?.cursor ?? 0;
+      const label = {
+        id: "travel",
+        name: "Travel",
+        color: "",
+        order: 0,
+        createdAt: 1,
+        updatedAt: 2,
+      };
+      return {
+        state: { cursor: 3 },
+        remote:
+          cursor === 0
+            ? {
+                labels: { put: [label] },
+                settings: {
+                  put: [{ id: "settings", order: 0, defaults: {}, parallelTimers: true }],
+                },
+              }
+            : {},
+        done: changes.map(({ entry }) => entry.id),
+        warnings: [],
+        meta: [],
+      };
+    };
+    const id = await account();
+    expect(workspace.snapshot().labels).toHaveLength(0);
+    await workspace.setHomeAccount(id);
+    const reopened = await Workspace.open(store);
+    const engine = await Sync.open(reopened, store, { taskies: adapter });
+    await engine.run(id);
+    expect(reopened.snapshot().labels.map((row) => row.name)).toEqual(["Travel"]);
+    expect(reopened.settings()).toMatchObject({ homeAccount: id, parallelTimers: true });
+    expect(adapter.calls[0]?.changes).toHaveLength(0);
+    expect(engine.pending(id)).toBe(0);
+    await engine.run(id);
+    expect(adapter.calls.at(-1)?.account.state).toMatchObject({ cursor: 3 });
+  });
+
+  test("an edit that wins against this device's project deletion revives that project", async () => {
+    const id = await account();
+    const project = await workspace.addProject({ account: id, name: "Garden" });
+    const task = await workspace.addTask({ projectId: project.id, title: "Prune" });
+    await sync.run(id);
+    await workspace.deleteProject(project.id);
+    adapter.answer = ({ changes }) => ({
+      state: {},
+      meta: [],
+      warnings: [],
+      done: changes.map(({ entry }) => entry.id),
+      remote: changes.some(({ entry, data }) => entry.kind === "tasks" && data === null)
+        ? { tasks: { put: [{ ...task, title: "Keep this task" }] } }
+        : {},
+    });
+    await sync.run(id);
+    expect(workspace.task(task.id)?.title).toBe("Keep this task");
+    expect(workspace.project(project.id)?.account).toBe(id);
+    expect(sync.getState().status[id]?.message).toBeUndefined();
+  });
+
   test("the home account gets labels and settings without device fields", async () => {
     const id = await account();
     await workspace.addLabel("errand");
@@ -328,26 +414,15 @@ describe("sync engine", () => {
     expect(workspace.settings()).toMatchObject({ homeAccount: id, defaults: { priority: 1 } });
   });
 
-  test("moving a project queues it for both accounts", async () => {
+  test("an unconfirmed project stays in its original account", async () => {
     const first = await account("First");
     const second = await account("Second");
     const project = await workspace.addProject({ name: "Work", account: first });
     const task = await workspace.addTask({ title: "Call", projectId: project.id });
-    await sync.runAll();
-    adapter.calls = [];
-
-    await workspace.moveToAccount(project.id, second);
-    await sync.runAll();
-    const by = (id: string) => adapter.calls.find((call) => call.account.id === id);
-    const removed = by(first)?.changes.map((change) => [change.entry.record, change.data]);
-    expect(removed?.sort()).toEqual(
-      [
-        [project.id, null],
-        [task.id, null],
-      ].sort()
-    );
-    const added = by(second)?.changes.map((change) => change.data?.id);
-    expect(added?.sort()).toEqual([project.id, task.id].sort());
+    await expect(workspace.moveToAccount(project.id, second)).rejects.toThrow("Sync this project");
+    expect(workspace.project(project.id)?.account).toBe(first);
+    expect(workspace.task(task.id)?.projectId).toBe(project.id);
+    expect(sync.pending(second)).toBe(0);
   });
 
   test("removing an account keeps or deletes its projects", async () => {

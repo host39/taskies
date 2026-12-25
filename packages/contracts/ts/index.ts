@@ -176,6 +176,7 @@ export const apiRoutes = {
   passkeyBegin: "/api/auth/passkey/begin",
   passkeyFinish: "/api/auth/passkey/finish",
   sync: "/api/v1/sync",
+  syncRetire: "/api/v1/sync/retire",
   syncPlaintext: "/api/v1/sync/plaintext",
   syncStatus: "/api/v1/sync/status",
   pairedTime: "/api/v1/sync/paired-time",

@@ -91,6 +91,8 @@ export type RunOutput = {
 
 export interface Adapter {
   run(input: RunInput): Promise<RunOutput>;
+  /** Remove a verified original only if every source revision is still current. */
+  retire?(input: RunInput): Promise<boolean>;
   /** Attachment files, for backends that store them (Taskies); CalDAV keeps them local. */
   files?: Files;
   /** The account's key vault, for backends that keep one (Taskies). */

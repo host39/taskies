@@ -116,11 +116,14 @@ class FakeFiles implements Files {
 
 class FakeAdapter implements Adapter {
   files = new FakeFiles();
+  confirm = true;
   async run(input: RunInput) {
     return {
       state: {},
       remote: {},
-      meta: [],
+      meta: this.confirm
+        ? input.changes.filter(({ data }) => data).map(({ entry }) => ({ id: entry.id, seq: 1 }))
+        : [],
       done: input.changes.map((change) => change.entry.id),
       warnings: [],
     };
@@ -172,6 +175,30 @@ describe("sync engine and attachment files", () => {
     await sync.run(account);
     expect(adapter.files.uploads).toEqual([attachment.id]);
     expect(sync.synced(attachment.id)).toBe(true);
+  });
+
+  test("keeps bytes local without confirmation of the attachment record", async () => {
+    const { account, attachment } = await attached();
+    adapter.confirm = false;
+    await sync.run(account);
+    expect(adapter.files.uploads).toEqual([]);
+    expect(await (await workspace.blob(attachment.id))?.text()).toBe("hello");
+  });
+
+  test("pulling metadata after an unconfirmed write does not authorize an upload", async () => {
+    const { account, attachment } = await attached();
+    adapter.confirm = false;
+    await sync.run(account);
+    adapter.run = async () => ({
+      state: {},
+      remote: {},
+      meta: [{ id: syncKey(account, "attachments", attachment.id), seq: 2 }],
+      done: [],
+      warnings: [],
+    });
+    await sync.run(account);
+    expect(adapter.files.uploads).toEqual([]);
+    expect(await (await workspace.blob(attachment.id))?.text()).toBe("hello");
   });
 
   test("uploads the file again when a deleted attachment comes back", async () => {

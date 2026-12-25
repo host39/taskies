@@ -42,6 +42,7 @@ pub fn large() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(sync))
         .routes(routes!(plaintext))
+        .routes(routes!(retire_project))
         .routes(routes!(paired_time))
         .routes(routes!(paired_label))
 }
@@ -264,6 +265,34 @@ async fn plaintext(
         .sync_plaintext(caller.user_id, body.cursor.unwrap_or(0), push)
         .await?;
     Ok(Json(with_share_names(&state, synced).await))
+}
+
+/// Retire the verified source of a project transfer. No accepted rows means nothing changed.
+#[utoipa::path(
+    post,
+    path = "/v1/sync/retire",
+    tag = "sync",
+    security(("bearerAuth" = [])),
+    request_body = PlaintextSyncRequest,
+    responses(
+        (status = OK, description = "All source deletions accepted, or none", body = SyncResponse),
+        (status = BAD_REQUEST, description = "Malformed retirement", body = ErrorResponse),
+        (status = UNAUTHORIZED, description = "Sign in first", body = ErrorResponse),
+        (status = PAYLOAD_TOO_LARGE, description = "Project too large", body = ErrorResponse),
+    )
+)]
+async fn retire_project(
+    State(state): State<AppState>,
+    caller: Caller,
+    JsonBody(body): JsonBody<PlaintextSyncRequest>,
+) -> Result<Json<SyncResponse>, HttpError> {
+    limit(&body.push)?;
+    let push = body.push.into_iter().map(to_change).collect();
+    let result = state
+        .sync
+        .retire_project(caller.user_id, body.cursor.unwrap_or(0), push)
+        .await?;
+    Ok(Json(to_response(result)))
 }
 
 /// Refuses more changes than one sync may push.

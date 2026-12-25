@@ -297,6 +297,26 @@ function fileName(account: FileInput["account"], id: string): string {
 export class WebdavAdapter implements Adapter {
   constructor(private readonly fetcher: Fetch = (input, init) => fetch(input, init)) {}
 
+  async retire(input: RunInput): Promise<boolean> {
+    const state = stateSchema.parse(input.account.state);
+    const client = this.client(input);
+    return locked(client, async (token) => {
+      const current = await read(client);
+      if (
+        !current ||
+        current.document.dataset !== state.dataset ||
+        current.document.revision !== state.revision
+      )
+        return false;
+      const { output, next } = reconcile(input, current.document);
+      if (output.done.length !== input.changes.length) return false;
+      return (
+        (await save(client, current.document, token, undefined, RECOVERY)) &&
+        (await save(client, next, token, current.etag))
+      );
+    });
+  }
+
   async run(input: RunInput): Promise<RunOutput> {
     const client = this.client(input);
     const state = stateSchema.safeParse(input.account.state);

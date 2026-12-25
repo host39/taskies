@@ -949,11 +949,14 @@ async function sealed(names: string[]) {
     expect(await titles(home)).toEqual(["Roses"]);
 
     // Moving a project moves its records, and only them.
-    await workspace.moveToAccount(office.id, second.id);
+    const moved = await workspace.moveToAccount(office.id, second.id);
     await device.synced();
     expect(await titles(work)).toEqual([]);
     expect((await titles(home)).sort()).toEqual(["Report", "Roses"]);
-    expect(device.task(report.id)?.title).toBe("Report");
+    expect(device.task(report.id)).toBeUndefined();
+    expect(device.workspace.snapshot().tasks.find((task) => task.projectId === moved)?.title).toBe(
+      "Report"
+    );
   });
 
   test("turning encryption on and off keeps every record and file", async () => {

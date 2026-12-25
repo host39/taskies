@@ -101,7 +101,7 @@ function sync(body: Partial<Record<string, unknown>> = {}): Response {
   return json({ cursor: 40, accepted: [], rejected: [], pull: [], more: false, ...body });
 }
 
-function change(kind: "tasks" | "labels", id: string, data: object | null): Outgoing {
+function change(kind: "tasks" | "labels" | "projects", id: string, data: object | null): Outgoing {
   return {
     entry: { id: syncKey("a1", kind, id), account: "a1", kind, record: id, version: 1, at: 4_000 },
     data: data ? { id, ...data } : null,
@@ -129,6 +129,38 @@ describe("Taskies adapter", () => {
       { id: "t1", sourceList: "team", data: { projectId: "other" } },
       { id: "t2", sourceList: "team", data: null },
     ]);
+  });
+
+  test("retires the whole project with exact bases and never falls back to a normal sync", async () => {
+    const { calls, adapter } = server(
+      json({}, 404),
+      sync({
+        accepted: [
+          { kind: "projects", id: "p", seq: 41 },
+          { kind: "tasks", id: "t", seq: 42 },
+        ],
+      })
+    );
+    const batch = input(
+      [change("projects", "p", null), change("tasks", "t", null)],
+      [
+        [syncKey("a1", "projects", "p"), 20],
+        [syncKey("a1", "tasks", "t"), 29],
+      ]
+    );
+    expect(await adapter.retire(batch)).toBe(false);
+    expect(await adapter.retire(batch)).toBe(true);
+    expect(calls.map(({ url }) => new URL(url).pathname)).toEqual([
+      "/api/v1/sync/retire",
+      "/api/v1/sync/retire",
+    ]);
+    expect(calls[0]?.body).toMatchObject({
+      cursor: 40,
+      push: [
+        { kind: "projects", data: null, base: 20 },
+        { kind: "tasks", data: null, base: 29 },
+      ],
+    });
   });
 
   test("pushes with base seqs and stores accepted seqs", async () => {
@@ -159,6 +191,19 @@ describe("Taskies adapter", () => {
     expect(output.state).toEqual({ cursor: 41 });
     expect(output.done).toEqual([syncKey("a1", "tasks", "t1")]);
     expect(output.meta).toEqual([{ id: syncKey("a1", "tasks", "t1"), seq: 41 }]);
+  });
+
+  test("records acknowledgements only for changes in the current request", async () => {
+    const { adapter } = server(
+      sync({
+        accepted: [{ kind: "attachments", id: "unused", seq: 41 }],
+        rejected: [{ kind: "tasks", id: "unsent", reason: "invalid" }],
+      })
+    );
+    const output = await adapter.run(input([]));
+    expect(output.done).toEqual([]);
+    expect(output.meta).toEqual([]);
+    expect(output.warnings).toEqual([]);
   });
 
   test("a conflict stores the server's copy; an invalid change is dropped with a warning", async () => {

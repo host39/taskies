@@ -606,7 +606,7 @@ class Run {
   private readonly revived: string[] = [];
 
   /** Adds one sync response. */
-  async absorb(response: SyncResponse): Promise<void> {
+  async absorb(response: SyncResponse, batch: readonly PushChange[]): Promise<void> {
     if (response.shares) {
       this.state.shares = Object.fromEntries(
         response.shares
@@ -616,8 +616,15 @@ class Run {
       for (const list of this.mine) this.claim(list);
       this.pin();
     }
-    for (const accepted of response.accepted) this.accept(accepted);
-    for (const rejected of response.rejected) await this.reject(rejected);
+    const sent = new Set(batch.map(({ kind, id }) => syncKey(this.account, kind as Kind, id)));
+    for (const accepted of response.accepted) {
+      if (sent.has(syncKey(this.account, accepted.kind as Kind, accepted.id)))
+        this.accept(accepted);
+    }
+    for (const rejected of response.rejected) {
+      if (sent.has(syncKey(this.account, rejected.kind as Kind, rejected.id)))
+        await this.reject(rejected);
+    }
     for (const record of response.pull) {
       if (this.stopped) return;
       await this.store(record);
@@ -965,7 +972,7 @@ export class TaskiesAdapter implements Adapter {
     do {
       const batch = batches[next++] ?? [];
       const response = await this.post(input, run, batch);
-      await run.absorb(response);
+      await run.absorb(response, batch);
       more = response.more;
       if (run.stopped) {
         await this.readVault(input, run, true);
@@ -1093,14 +1100,35 @@ export class TaskiesAdapter implements Adapter {
     if (!run.locked) await this.repair(input, run);
   }
 
+  async retire(input: RunInput): Promise<boolean> {
+    if (!input.secret || !input.changes.length || input.changes.length > MAX_PUSH) return false;
+    const push: PushChange[] = input.changes.map(({ entry }) => ({
+      kind: entry.kind,
+      id: entry.record,
+      updatedAt: input.now,
+      base: input.meta.get(entry.id) ?? null,
+      data: null,
+    }));
+    const response = await this.post(input, { state: readState(input.account.state) }, push, true);
+    const accepted = new Set(
+      response.accepted.map(({ kind, id }) => syncKey(input.account.id, kind as Kind, id))
+    );
+    return input.changes.every(({ entry }) => accepted.has(entry.id));
+  }
+
   private async post(
     { account, secret }: RunInput,
-    run: Run,
-    push: PushChange[]
+    run: Pick<Run, "state">,
+    push: PushChange[],
+    retire = false
   ): Promise<SyncResponse> {
     const { cursor, leaving } = run.state;
     // Only this route takes plaintext while the account still has its vault.
-    const route = leaving ? apiRoutes.syncPlaintext : apiRoutes.sync;
+    const route = retire
+      ? apiRoutes.syncRetire
+      : leaving
+        ? apiRoutes.syncPlaintext
+        : apiRoutes.sync;
     let response: Response;
     try {
       response = await accountRequest(this.fetcher, `${baseUrl(account.url)}${route}`, {
@@ -1113,6 +1141,10 @@ export class TaskiesAdapter implements Adapter {
       });
     } catch {
       throw new SyncError("The server cannot be reached.", "offline");
+    }
+    if (retire && [404, 405, 413, 501].includes(response.status)) {
+      // Older servers have no atomic retirement endpoint. Never fall back to ordinary sync.
+      return { cursor, accepted: [], rejected: [], pull: [], more: false };
     }
     if (!response.ok) throw await failure(response);
     const json: unknown = await response.json().catch(() => undefined);

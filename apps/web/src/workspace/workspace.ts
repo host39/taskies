@@ -71,6 +71,7 @@ import {
   isEmpty,
   KINDS,
   type Kind,
+  type ProjectMove,
   type Rows,
   SETTINGS,
   type Settings,
@@ -78,8 +79,8 @@ import {
   type Store,
 } from "@web/store/types";
 import { localDate, localDateTime, rescheduledLabel } from "@web/views/dates";
-
 import { pendingGuard, reviewStored } from "@web/workspace/recovery";
+import { copyProject } from "@web/workspace/transfer";
 
 export { INBOX } from "@web/store/types";
 
@@ -137,7 +138,13 @@ type Row = { id: string; order: number };
  */
 export interface Recorder {
   complete?(id: string, now: number, all: boolean): Promise<boolean> | undefined;
-  record(before: Snapshot, after: Snapshot, change: Change): DeviceChange | undefined;
+  record(
+    before: Snapshot,
+    after: Snapshot,
+    change: Change,
+    move?: ProjectMove
+  ): DeviceChange | undefined;
+  download?(id: string): Promise<Blob | undefined>;
   /** Leaves out what `record` would refuse, for writes that keep the rest (a backup). */
   allowed?(before: Snapshot, change: Change): Change;
   written(device: DeviceChange | undefined): void;
@@ -669,9 +676,36 @@ export class Workspace {
    * or makes it local (`null`). Every record of the projects is written again, so the next sync
    * pushes it to the new account and deletes it from the old one.
    */
-  async moveToAccount(id: string, account: string | null): Promise<void> {
+  async moveToAccount(
+    id: string,
+    account: string | null,
+    prepareViews?: (projects: ReadonlyMap<string, string>) => void
+  ): Promise<string> {
     const moved = moveToAccount(this.state.projects, id, account, this.now());
-    if (!moved.length) return;
+    if (!moved.length) return id;
+    const source = this.project(id)?.account;
+    if (source && account) {
+      const before = this.state;
+      const plan = copyProject(before, moved, id, source, account, this.id);
+      for (const [original, copy] of plan.files) {
+        const bytes = (await this.blob(original)) ?? (await this.recorder?.download?.(original));
+        const row = this.attachment(original);
+        if (
+          !bytes ||
+          !row ||
+          bytes.size !== row.size ||
+          hex(await crypto.subtle.digest("SHA-256", await bytes.arrayBuffer())) !==
+            row.sha256.toLowerCase()
+        ) {
+          throw new Error("An attachment could not be verified. The original project was kept.");
+        }
+        await this.saveBlob(copy, bytes);
+      }
+      if (before !== this.state) throw new Error("The project changed. Try moving it again.");
+      prepareViews?.(plan.projects);
+      await this.write(plan.put, undefined, plan.move);
+      return plan.id;
+    }
     const ids = new Set(moved.map((project) => project.id));
     const tasks = this.state.tasks.filter((task) => ids.has(task.projectId));
     const taskIds = new Set(tasks.map((task) => task.id));
@@ -684,6 +718,7 @@ export class Workspace {
         put: this.state.attachments.filter((attachment) => taskIds.has(attachment.taskId)),
       },
     });
+    return id;
   }
 
   /**
@@ -1073,10 +1108,14 @@ export class Workspace {
     if (this.state.undo && !this.history.includes(this.state.undo)) this.dismissUndo();
   }
 
-  private async write(change: Change, secrets?: DeviceChange["secrets"]): Promise<void> {
+  private async write(
+    change: Change,
+    secrets?: DeviceChange["secrets"],
+    move?: ProjectMove
+  ): Promise<void> {
     const before = this.state;
     const after = apply(before, change);
-    const recorded = this.recorder?.record(pick(before), after, change);
+    const recorded = this.recorder?.record(pick(before), after, change, move);
     const device = secrets ? { ...recorded, secrets } : recorded;
     this.set({ ...after, error: null });
     try {

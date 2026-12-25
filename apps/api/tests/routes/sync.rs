@@ -490,3 +490,49 @@ async fn sync_keeps_the_saved_filter_when_a_query_exceeds_the_limit() {
     let pulled = call(&app, "POST", route, Some(&token), Some(json!({}))).await;
     assert_eq!(pulled.body["pull"][0]["data"]["query"], "today");
 }
+
+#[tokio::test]
+async fn project_retirement_checks_all_revisions_in_one_transaction() {
+    let app = app().await;
+    let token = sign_up(&app, "alice").await;
+    let path = "/api/v1/sync/retire";
+    let project = json!({
+        "kind":"projects", "id":"work", "updatedAt":1,
+        "data":{"id":"work","name":"Work","createdAt":1,"updatedAt":1}
+    });
+    let task = |title: &str, time: i64| {
+        json!({
+            "kind":"tasks", "id":"call", "updatedAt":time,
+            "data":{"id":"call","projectId":"work","title":title,"createdAt":1,"updatedAt":time}
+        })
+    };
+    let first = json!({"push":[project,task("Call",2)]});
+    let created = call(&app, "POST", "/api/v1/sync", Some(&token), Some(first)).await;
+    assert_eq!(
+        created.body["accepted"].as_array().expect("accepted").len(),
+        2
+    );
+    let retirement = |cursor: &Value, task_seq: &Value| {
+        json!({"cursor":cursor,"push":[
+            {"kind":"projects","id":"work","updatedAt":10,"base":created.body["accepted"][0]["seq"],"data":null},
+            {"kind":"tasks","id":"call","updatedAt":10,"base":task_seq,"data":null}
+        ]})
+    };
+    let update = json!({"push":[task("Call back",3)]});
+    let edited = call(&app, "POST", "/api/v1/sync", Some(&token), Some(update)).await;
+    for cursor in [&created.body["cursor"], &edited.body["cursor"]] {
+        let stale = retirement(cursor, &created.body["accepted"][1]["seq"]);
+        let refused = call(&app, "POST", path, Some(&token), Some(stale)).await;
+        assert_eq!(refused.status, StatusCode::OK, "{}", refused.body);
+        assert_eq!(refused.body["accepted"], json!([]));
+    }
+    let intact = call(&app, "POST", "/api/v1/sync", Some(&token), Some(json!({}))).await;
+    assert_eq!(intact.body["pull"][0]["data"]["name"], "Work");
+    assert_eq!(intact.body["pull"][1]["data"]["title"], "Call back");
+    let latest = retirement(&edited.body["cursor"], &edited.body["accepted"][0]["seq"]);
+    let retired = call(&app, "POST", path, Some(&token), Some(latest)).await;
+    assert_eq!(
+        retired.body["accepted"].as_array().expect("accepted").len(),
+        2
+    );
+}
