@@ -28,6 +28,11 @@ async fn serves_the_openapi_document() {
     ] {
         assert!(response.body["paths"][path].is_object(), "{path} missing");
     }
+    for method in ["get", "post"] {
+        let operation = &response.body["paths"]["/api/v1/assistant"][method];
+        assert!(operation["security"][0]["bearerAuth"].is_array());
+        assert!(operation["responses"]["401"].is_object());
+    }
     assert!(response.body["components"]["securitySchemes"]["bearerAuth"].is_object());
 }
 

@@ -1,6 +1,7 @@
 use super::*;
 use axum::extract::Json;
 use axum::http::{HeaderMap, Request};
+use axum::{Router, routing};
 use tower::ServiceExt;
 
 use crate::config::AssistantConfig;
@@ -16,6 +17,17 @@ async fn requires_a_session_and_is_off_until_configured() {
     let token = sign_up(&app, "assistant_user").await;
     let response = call(&app, "GET", "/api/v1/assistant", Some(&token), None).await;
     assert_eq!(response.status, StatusCode::NO_CONTENT);
+    let response = call(
+        &app,
+        "POST",
+        "/api/v1/assistant",
+        Some(&token),
+        Some(json!({"messages": []})),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert_eq!(response.body["code"], "ASSISTANT_OFF");
+    assert!(response.body["requestId"].is_string());
 }
 
 #[tokio::test]
