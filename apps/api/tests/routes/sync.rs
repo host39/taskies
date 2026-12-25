@@ -431,6 +431,15 @@ async fn paired_title_updates_only_the_selected_task_on_an_exact_base() {
     let base = seeded.body["accepted"][0]["seq"].clone();
     assert!(base.is_i64());
     let edit = json!({"pairedTitle":{"id":"exercise","base":base,"title":"Cycle","server":"https://plan.example","remoteId":"exercise"}});
+    let mut mixed = edit.clone();
+    mixed["cursor"] = json!(0);
+    let response = call(&app, "POST", sync, Some(&owner), Some(mixed)).await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(response.body["code"], "VALIDATION_ERROR");
+    assert_eq!(
+        response.body["error"],
+        "Send a paired title edit by itself."
+    );
     let foreign = call(&app, "POST", sync, Some(&other), Some(edit.clone())).await;
     assert_eq!(foreign.status, StatusCode::NOT_FOUND);
     let mut wrong = edit.clone();

@@ -1,6 +1,8 @@
 //! Sync routes (`docs/sync.md`, "Taskies API"), mounted under `/api` behind rsauth's guard. Every
 //! call works on the caller's own records only.
 
+mod action;
+
 use std::collections::HashMap;
 
 use axum::Json;
@@ -27,6 +29,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::config::AppState;
+use crate::routes::sync::action::Action;
 
 /// Largest sync request body. 500 changes of the largest size (256 KiB) would not fit: a device
 /// with large records pushes them in smaller batches.
@@ -68,174 +71,92 @@ pub async fn sync(
     JsonBody(body): JsonBody<SyncRequest>,
 ) -> Result<Json<SyncResponse>, HttpError> {
     limit(&body.push)?;
-    if let Some(completion) = body.paired_completion {
-        if !body.push.is_empty()
-            || body.cursor.is_some()
-            || body.paired_title.is_some()
-            || body.paired_notes.is_some()
-            || body.paired_create.is_some()
-            || body.paired_link.is_some()
-            || body.paired_planning.is_some()
-            || body.paired_deletion_state.is_some()
-            || body.paired_delete.is_some()
-        {
-            return Err(DomainError::validation("Send a paired completion edit by itself.").into());
+    let user = caller.user_id;
+    let service = &state.sync;
+    let result = match Action::try_from(body)? {
+        Action::Exchange { cursor, push } => {
+            let push = push.into_iter().map(to_change).collect();
+            let synced = service.exchange(user, cursor, push, false).await?;
+            return Ok(Json(with_share_names(&state, synced).await));
         }
-        let result = state
-            .sync
-            .update_paired_completion(
-                caller.user_id,
-                PairedCompletionEdit {
-                    id: completion.id,
-                    base: completion.base,
-                    server: completion.server,
-                    remote_id: completion.remote_id,
-                    done: completion.done,
-                },
-            )
-            .await?;
-        return Ok(Json(to_response(result)?));
-    }
-    if let Some(notes) = body.paired_notes {
-        if !body.push.is_empty()
-            || body.cursor.is_some()
-            || body.paired_title.is_some()
-            || body.paired_create.is_some()
-            || body.paired_link.is_some()
-            || body.paired_planning.is_some()
-            || body.paired_deletion_state.is_some()
-            || body.paired_delete.is_some()
-        {
-            return Err(DomainError::validation("Send a paired notes edit by itself.").into());
+        Action::Completion(completion) => {
+            let edit = PairedCompletionEdit {
+                id: completion.id,
+                base: completion.base,
+                server: completion.server,
+                remote_id: completion.remote_id,
+                done: completion.done,
+            };
+            service.update_paired_completion(user, edit).await
         }
-        let result = state
-            .sync
-            .update_paired_notes(
-                caller.user_id,
-                PairedNotesEdit {
-                    id: notes.id,
-                    base: notes.base,
-                    server: notes.server,
-                    remote_id: notes.remote_id,
-                    notes: notes.notes,
-                },
-            )
-            .await?;
-        return Ok(Json(to_response(result)?));
-    }
-    let read_deletion = body.paired_deletion_state.is_some();
-    let write_deletion = body.paired_delete.is_some();
-    if (read_deletion || write_deletion)
-        && ((read_deletion && write_deletion)
-            || !body.push.is_empty()
-            || body.cursor.is_some()
-            || body.paired_title.is_some()
-            || body.paired_create.is_some()
-            || body.paired_link.is_some()
-            || body.paired_planning.is_some())
-    {
-        return Err(DomainError::validation("Send one paired deletion request by itself.").into());
-    }
-    if let Some(target) = body.paired_deletion_state {
-        let result = state
-            .sync
-            .paired_deletion_state(caller.user_id, deletion_target(target))
-            .await?;
-        return Ok(Json(to_response(result)?));
-    }
-    if let Some(delete) = body.paired_delete {
-        let result = state
-            .sync
-            .delete_paired_task(caller.user_id, deletion_target(delete.target), delete.base)
-            .await?;
-        return Ok(Json(to_response(result)?));
-    }
-    if let Some(planning) = body.paired_planning {
-        if !body.push.is_empty()
-            || body.cursor.is_some()
-            || body.paired_title.is_some()
-            || body.paired_link.is_some()
-            || body.paired_create.is_some()
-        {
-            return Err(DomainError::validation("Send a paired planning edit by itself.").into());
+        Action::Notes(notes) => {
+            let edit = PairedNotesEdit {
+                id: notes.id,
+                base: notes.base,
+                server: notes.server,
+                remote_id: notes.remote_id,
+                notes: notes.notes,
+            };
+            service.update_paired_notes(user, edit).await
         }
-        let fields = match planning.planning {
-            PairedPlanningFields::Schedule { start, due } => {
-                PlanningFields::Schedule { start, due }
-            }
-            PairedPlanningFields::Priority { priority } => PlanningFields::Priority(priority),
-        };
-        let edit = PairedPlanningEdit {
-            id: planning.id,
-            base: planning.base,
-            server: planning.server,
-            remote_id: planning.remote_id,
-            fields,
-        };
-        let result = state
-            .sync
-            .update_paired_planning(caller.user_id, edit)
-            .await?;
-        return Ok(Json(to_response(result)?));
-    }
-    if let Some(create) = body.paired_create {
-        if !body.push.is_empty()
-            || body.cursor.is_some()
-            || body.paired_title.is_some()
-            || body.paired_link.is_some()
-        {
-            return Err(DomainError::validation("Send a paired task creation by itself.").into());
+        Action::DeletionState(target) => {
+            service
+                .paired_deletion_state(user, deletion_target(target))
+                .await
         }
-        let change = PairedTaskCreate {
-            project_id: create.project_id,
-            title: create.title,
-            server: create.server,
-            peer_user_id: create.peer_user_id,
-            remote_id: create.remote_id,
-        };
-        let result = state
-            .sync
-            .create_paired_task(caller.user_id, change)
-            .await?;
-        return Ok(Json(to_response(result)?));
-    }
-    if let Some(link) = body.paired_link {
-        if !body.push.is_empty() || body.cursor.is_some() || body.paired_title.is_some() {
-            return Err(DomainError::validation("Send a paired task link by itself.").into());
+        Action::Delete(delete) => {
+            service
+                .delete_paired_task(user, deletion_target(delete.target), delete.base)
+                .await
         }
-        let edit = PairedLinkEdit {
-            id: link.id,
-            base: link.base,
-            server: link.server,
-            remote_id: link.remote_id,
-            created_at: link.created_at,
-        };
-        let result = state.sync.add_paired_link(caller.user_id, edit).await?;
-        return Ok(Json(to_response(result)?));
-    }
-    if let Some(title) = body.paired_title {
-        if !body.push.is_empty() || body.cursor.is_some() {
-            return Err(DomainError::validation("Send a paired title edit by itself.").into());
+        Action::Planning(planning) => {
+            let fields = match planning.planning {
+                PairedPlanningFields::Schedule { start, due } => {
+                    PlanningFields::Schedule { start, due }
+                }
+                PairedPlanningFields::Priority { priority } => PlanningFields::Priority(priority),
+            };
+            let edit = PairedPlanningEdit {
+                id: planning.id,
+                base: planning.base,
+                server: planning.server,
+                remote_id: planning.remote_id,
+                fields,
+            };
+            service.update_paired_planning(user, edit).await
         }
-        let change = PairedTitleEdit {
-            id: title.id,
-            base: title.base,
-            title: title.title,
-            server: title.server,
-            remote_id: title.remote_id,
-        };
-        let result = state
-            .sync
-            .update_paired_title(caller.user_id, change)
-            .await?;
-        return Ok(Json(to_response(result)?));
-    }
-    let push = body.push.into_iter().map(to_change).collect();
-    let synced = state
-        .sync
-        .exchange(caller.user_id, body.cursor.unwrap_or(0), push, false)
-        .await?;
-    Ok(Json(with_share_names(&state, synced).await))
+        Action::Create(create) => {
+            let change = PairedTaskCreate {
+                project_id: create.project_id,
+                title: create.title,
+                server: create.server,
+                peer_user_id: create.peer_user_id,
+                remote_id: create.remote_id,
+            };
+            service.create_paired_task(user, change).await
+        }
+        Action::Link(link) => {
+            let edit = PairedLinkEdit {
+                id: link.id,
+                base: link.base,
+                server: link.server,
+                remote_id: link.remote_id,
+                created_at: link.created_at,
+            };
+            service.add_paired_link(user, edit).await
+        }
+        Action::Title(title) => {
+            let change = PairedTitleEdit {
+                id: title.id,
+                base: title.base,
+                title: title.title,
+                server: title.server,
+                remote_id: title.remote_id,
+            };
+            service.update_paired_title(user, change).await
+        }
+    }?;
+    Ok(Json(to_response(result)?))
 }
 
 /// The sync of a device that is turning end-to-end encryption off: it takes only plaintext, also
