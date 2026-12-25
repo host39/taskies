@@ -710,7 +710,7 @@ function OtherMethods({
 function shape(setup: Setup, picked: Method | null, again: boolean) {
   const methods = setup.methods;
   const method = picked ?? first(setup);
-  const firstRun = setup.needsSetup;
+  const firstRun = setup.needsSetup && !again;
   return {
     methods,
     method,

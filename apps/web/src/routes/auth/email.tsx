@@ -1,8 +1,10 @@
+import { ReconnectNotice } from "@web/components/Accounts/ReconnectNotice";
 import { SecondStep } from "@web/components/Accounts/SecondStep";
 import { SignupRequest } from "@web/components/Accounts/SignupRequest";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { AuthPanel } from "@web/routes/auth/callback";
 import { settingsPath } from "@web/routes/path";
+import { OriginalAccountRequired } from "@web/sync/account-identity";
 import { emailVerify, isStep, type MfaStep, type SignIn } from "@web/sync/auth";
 import { forget, linkToken, masked, type Waiting, waiting } from "@web/sync/email";
 import { useSync } from "@web/sync/hooks";
@@ -16,7 +18,7 @@ export type LinkState =
   | { step: "busy"; waiting: Waiting }
   | { step: "second"; waiting: Waiting; challenge: MfaStep }
   | { step: "pending"; server: string; token: string }
-  | { step: "failed"; message: string };
+  | { step: "failed"; message: string; separate?: boolean };
 
 /**
  * The page of the mailed sign-in link (`AUTH_EMAIL_LINK_URL`, `/auth/email#token=...`). Mail
@@ -57,6 +59,7 @@ export default function EmailLinkPage() {
     setState({
       step: "failed",
       message: error instanceof Error ? error.message : "Sign-in failed. Request a new link.",
+      separate: error instanceof OriginalAccountRequired,
     });
 
   const finish = async (found: Waiting, session: SignIn) => {
@@ -78,7 +81,7 @@ export default function EmailLinkPage() {
         <SecondStep
           url={state.waiting.server}
           step={state.challenge}
-          onSession={(session) => finish(state.waiting, session)}
+          onSession={(session) => finish(state.waiting, session).catch(fail)}
           onCancel={() =>
             navigate(settingsPath(returnSection(state.waiting.intent)), { replace: true })
           }
@@ -143,7 +146,11 @@ export function EmailLinkView({ state, onContinue }: { state: LinkState; onConti
       )}
       {state.step === "failed" && (
         <>
-          <StatusNotice tone="error">{state.message}</StatusNotice>
+          {state.separate ? (
+            <ReconnectNotice message={state.message} />
+          ) : (
+            <StatusNotice tone="error">{state.message}</StatusNotice>
+          )}
           <Link to={settingsPath("accounts")} className="secondary-button inline-block">
             Go to settings
           </Link>

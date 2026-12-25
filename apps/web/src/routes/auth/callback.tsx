@@ -1,9 +1,11 @@
+import { ReconnectNotice } from "@web/components/Accounts/ReconnectNotice";
 import { SignupRequest } from "@web/components/Accounts/SignupRequest";
 import { CenteredPage } from "@web/components/Layout/CenteredPage";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { Logo } from "@web/components/Logo/Logo";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { settingsPath } from "@web/routes/path";
+import { OriginalAccountRequired } from "@web/sync/account-identity";
 import { useSync } from "@web/sync/hooks";
 import { finishOidc, flowStore } from "@web/sync/oidc";
 import { complete, returnSection } from "@web/sync/signin";
@@ -13,7 +15,7 @@ import { Link, useNavigate } from "react-router-dom";
 export type Progress =
   | { step: "working" }
   | { step: "pending"; server: string; token: string }
-  | { step: "failed"; message: string };
+  | { step: "failed"; message: string; separate?: boolean };
 
 /**
  * The redirect URI of OpenID Connect sign-in (`/auth/callback`): checks the provider's answer
@@ -49,6 +51,7 @@ export default function CallbackPage() {
         setProgress({
           step: "failed",
           message: error instanceof Error ? error.message : "Sign-in failed. Start again.",
+          separate: error instanceof OriginalAccountRequired,
         });
       });
   }, [sync, navigate]);
@@ -70,7 +73,12 @@ export function CallbackView({ progress }: { progress: Progress }) {
           action={<SettingsLink />}
         />
       )}
-      {progress.step === "failed" && <StatusNotice tone="error">{progress.message}</StatusNotice>}
+      {progress.step === "failed" &&
+        (progress.separate ? (
+          <ReconnectNotice message={progress.message} />
+        ) : (
+          <StatusNotice tone="error">{progress.message}</StatusNotice>
+        ))}
       {progress.step === "failed" && <SettingsLink />}
     </AuthPanel>
   );
