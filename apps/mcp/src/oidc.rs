@@ -16,7 +16,7 @@ use hyper::Method;
 use rsauth::base64url::encode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use taskies_client::signin::Session;
+use taskies_client::signin::{Session, bind_to_server};
 use taskies_client::{Api, BridgeError, BridgeResult};
 use url::{Host, Url};
 use zeroize::Zeroizing;
@@ -85,6 +85,7 @@ pub struct Trip {
     issuer_promised: bool,
     redirect: String,
     state: String,
+    /// The provider gets it bound to the server, and only the API gets it as it is.
     nonce: String,
     verifier: Zeroizing<String>,
 }
@@ -125,7 +126,7 @@ pub async fn start(
         .append_pair("redirect_uri", &trip.redirect)
         .append_pair("scope", "openid profile email")
         .append_pair("state", &trip.state)
-        .append_pair("nonce", &trip.nonce)
+        .append_pair("nonce", &bind_to_server(server.origin(), &trip.nonce))
         .append_pair(
             "code_challenge",
             &encode(&Sha256::digest(trip.verifier.as_bytes())),

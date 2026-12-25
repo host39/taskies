@@ -258,11 +258,12 @@ async function sealed(names: string[]) {
     const other = { ...invitation, owner: joining.id };
     await expect(reader.invited(other)).rejects.toThrow("cannot be read");
     expect(await reader.invited(invitation)).toBe(title);
+    await reader.join(group);
     await own.accept(invitation.id);
     lists.push({ list, group, task });
   }
   await member.synced();
-  return { owner, member, lists };
+  return { owner, member, lists, people, own, name };
 }
 
 (SERVER ? describe : describe.skip)("Taskies devices against a real API", () => {
@@ -335,10 +336,12 @@ async function sealed(names: string[]) {
     const invite = () => people.invite(list.id, { account: name, role: "editor" });
     await expect(invite()).rejects.toThrow();
 
-    // The list gets a key of its own, and the invitation shows once the member has it.
+    // The list gets a key of its own. The invitation says nothing until the member has it.
     await owner.sync.encryptList(owner.account, list.id);
     const joining = await invite();
-    expect(await own.invitations()).toEqual([]);
+    const [early] = await own.invitations();
+    expect(JSON.stringify(early)).not.toContain("Home");
+    await expect(own.accept(early.id)).rejects.toThrow("Accept the key of this list first.");
     const group = groupOf(owner.row, list.id) as string;
     const keys = await owner.sync.groups(owner.account);
     await expect(keys.admit(group, joining.id)).rejects.toThrow("Check this person's key");
@@ -359,6 +362,7 @@ async function sealed(names: string[]) {
     expect(inviter?.code).toBe(keys.code);
     if (inviter) await reader.accept(inviter, true);
     expect(await reader.invited(invitation)).toBe("Home");
+    await reader.join(group);
     await own.accept(invitation.id);
     await member.synced();
     expect(member.task(milk.id)).toMatchObject({ title: "Milk", labels: [] });
@@ -505,6 +509,37 @@ async function sealed(names: string[]) {
     const keys = await member.sync.groups(member.account);
     const person = await keys.person((await owner.sync.groups(owner.account)).user);
     expect(person?.familiarity).toBe("verified");
+  }, 40_000);
+
+  test("somebody who left an encrypted list comes back once they allow it", async () => {
+    const { owner, member, lists, people, own, name } = await sealed(["Home"]);
+    const [{ list, group, task }] = lists;
+    // Turning encryption off leaves the lists of others.
+    await member.sync.disableEncryption(member.account);
+    await owner.synced();
+    const again = await member.sync.prepareEncryption(member.account, PASSPHRASE);
+    await member.sync.enableEncryption(member.account, again);
+
+    const joining = await people.invite(list, { account: name, role: "editor" });
+    const keys = await owner.sync.groups(owner.account);
+    const person = await keys.person(joining.id);
+    expect(person?.familiarity).toBe("changed");
+    if (person) await keys.accept(person, true);
+    await expect(keys.admit(group, joining.id)).rejects.toThrow("choose Allow");
+    const before = await member.sync.groups(member.account);
+    expect(await before.has(group)).toBe(false);
+    await before.rejoin(group);
+    await keys.admit(group, joining.id);
+
+    const reader = await member.sync.groups(member.account);
+    const [invitation] = await own.invitations();
+    const inviter = await reader.person(invitation.owner);
+    if (inviter) await reader.accept(inviter, true);
+    expect(await reader.invited(invitation)).toBe("Home");
+    await reader.join(group);
+    await own.accept(invitation.id);
+    await member.synced();
+    expect(member.task(task)?.title).toBe("Home task");
   }, 40_000);
 
   test("a viewer's device changes nothing in a shared list", async () => {
@@ -958,6 +993,10 @@ async function sealed(names: string[]) {
 
     await one.sync.disableEncryption(one.account);
     await one.synced();
+    // Nobody turned it off on the second device, so it asks before it goes on in plaintext.
+    await two.sync.runAll(true);
+    expect(two.status).toMatchObject({ status: "error", unproven: true });
+    await two.sync.confirmEnded(two.account);
     await two.synced();
     expect(two.records()).toEqual(one.records());
     const plain = await Device.open(token);

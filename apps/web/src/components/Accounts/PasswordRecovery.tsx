@@ -1,5 +1,5 @@
-import { describe, Failure, Field } from "@web/components/Accounts/Field";
-import { AuthError, enroll, forgotPassword, resetPassword } from "@web/sync/auth";
+import { CodeServer, describe, Failure, Field } from "@web/components/Accounts/Field";
+import { AuthError, endedNote, enroll, forgotPassword, resetPassword } from "@web/sync/auth";
 import { masked } from "@web/sync/email";
 import { forget, remember } from "@web/sync/recovery";
 import { browserStore } from "@web/sync/signin";
@@ -14,7 +14,7 @@ type Step =
   | { step: "email" }
   | { step: "code"; email: string }
   | { step: "password"; enrollment: string }
-  | { step: "done"; username: string };
+  | { step: "done"; username: string; note: string };
 
 type PasswordRecoveryProps = {
   url: string;
@@ -83,6 +83,7 @@ export function PasswordRecovery({ url, onBack, initial }: PasswordRecoveryProps
     return (
       <CodeStep
         {...status}
+        url={url}
         email={email}
         onCancel={() => onBack()}
         onBackStep={() => {
@@ -109,17 +110,17 @@ export function PasswordRecovery({ url, onBack, initial }: PasswordRecoveryProps
         onCancel={() => onBack()}
         onSubmit={(password) =>
           attempt(async () => {
-            const username = await enroll(url, enrollment, password);
-            setState({ step: "done", username });
+            const set = await enroll(url, enrollment, password);
+            setState({ step: "done", username: set.username, note: endedNote(set) });
           })
         }
       />
     );
   }
-  const { username } = state;
+  const { username, note } = state;
   return (
     <div className="space-y-3" role="status">
-      <p className="text-sm">Password changed. Sign in with it.</p>
+      <p className="text-sm">Password changed. Sign in with it. {note}</p>
       <p className="text-sm text-muted">{RESET_NOTE}</p>
       <div className="pref-actions">
         <button type="button" className="primary-button" onClick={() => onBack(username)}>
@@ -176,6 +177,7 @@ function EmailStep({
 }
 
 function CodeStep({
+  url,
   email,
   busy,
   error,
@@ -183,6 +185,7 @@ function CodeStep({
   onBackStep,
   onCancel,
 }: StepStatus & {
+  url: string;
   email: string;
   onVerify: (code: string) => void;
   onBackStep: () => void;
@@ -214,6 +217,7 @@ function CodeStep({
           onChange={(event) => setCode(event.target.value)}
         />
       </Field>
+      <CodeServer url={url} />
       <Failure error={error} />
       <div className="pref-actions">
         <button

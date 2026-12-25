@@ -13,7 +13,7 @@ use serde_json::Value;
 use taskies_client::{Answer, Api, BridgeError, BridgeResult};
 use taskies_tools::rpc::{Call, Outcome};
 
-use crate::session::{AGENT, Device, Session, advice};
+use crate::session::{AGENT, Device, Session, advice, origin};
 
 thread_local! {
     /// `None` while a call uses it: calls run one after another.
@@ -62,7 +62,11 @@ impl Plugin for Taskies {
         };
         let mut held = Held::take().await;
         let session = held.0.get_or_insert_default();
-        let outcome = session.call(&Browser, &Server(&base), &base, &call).await;
+        let server = Server {
+            base: &base,
+            origin: origin(&base),
+        };
+        let outcome = session.call(&Browser, &server, &base, &call).await;
         match outcome {
             Ok(Outcome::Done(output)) => Ok(output.text),
             Ok(Outcome::Refused(why)) => Err(why),
@@ -95,8 +99,11 @@ impl Device for Browser {
     }
 }
 
-/// The Taskies server at a base address without a slash at its end.
-struct Server<'a>(&'a str);
+/// The Taskies server at a base address without a slash at its end, and that address's origin.
+struct Server<'a> {
+    base: &'a str,
+    origin: String,
+}
 
 impl Api for Server<'_> {
     async fn send_as(
@@ -107,7 +114,7 @@ impl Api for Server<'_> {
         body: Option<&Value>,
         agent: &str,
     ) -> BridgeResult<Answer> {
-        let url = format!("{}/{path}", self.0);
+        let url = format!("{}/{path}", self.base);
         let body = body.map(Value::to_string);
         let authorization = token.map(|token| format!("Bearer {token}"));
         // A page cannot set its `User-Agent`.
@@ -134,6 +141,10 @@ impl Api for Server<'_> {
 
     fn agent(&self) -> &str {
         AGENT
+    }
+
+    fn origin(&self) -> &str {
+        &self.origin
     }
 
     fn now(&self) -> i64 {

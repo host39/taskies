@@ -72,13 +72,16 @@ export function refused(error: unknown, code: string): boolean {
   return error instanceof VaultFailure && error.code === code;
 }
 
-/** A failed answer: signed out on 401 unless the server asks for a fresh sign-in. */
+/** `401` answers that ask for more proof of a session that still works. */
+const PROOFS = new Set(["REAUTH_REQUIRED", "STEP_UP_REQUIRED", "MFA_ENROLLMENT_REQUIRED"]);
+
+/** A failed answer: signed out on 401 unless the server asks for a fresh sign-in or factor. */
 async function failure(response: Response): Promise<VaultFailure> {
   const json: unknown = await response.json().catch(() => undefined);
   const body = errorResponseSchema.safeParse(json).data;
   const text = body?.error ?? `The server answered ${response.status}.`;
   const code = body?.code;
-  if (response.status === 401 && code !== "REAUTH_REQUIRED") {
+  if (response.status === 401 && !PROOFS.has(code ?? "")) {
     return new VaultFailure("Your session ended. Sign in again.", "signedOut", code);
   }
   if (response.status === 429) {
@@ -96,6 +99,11 @@ export async function parsed<T>(response: Response, schema: z.ZodType<T>): Promi
   const result = schema.safeParse(await response.json().catch(() => undefined));
   if (result.success) return result.data;
   throw new SyncError("The server sent an answer this app does not understand.", "error");
+}
+
+/** Checks an answer that says nothing. */
+export async function told(response: Response): Promise<void> {
+  if (!response.ok) throw await failure(response);
 }
 
 /** The header of a vault answer. */
@@ -131,8 +139,7 @@ export class AuthRoutes {
 
   /** Sends a request whose answer says nothing. */
   protected async tell(input: VaultInput, path: string, method: string, body?: unknown) {
-    const response = await this.send(input, path, method, body);
-    if (!response.ok) throw await failure(response);
+    await told(await this.send(input, path, method, body));
   }
 }
 
@@ -168,6 +175,10 @@ export class TaskiesVault extends AuthRoutes implements Vault {
   async rotate(input: VaultInput, rotation: VaultRotation): Promise<VaultHeader> {
     const response = await this.send(input, `${VAULT}/rotate`, "POST", rotation);
     return header(response);
+  }
+
+  async mayDisable(input: VaultInput): Promise<void> {
+    await this.tell(input, `${VAULT}/disable`, "GET");
   }
 
   async disable(input: VaultInput, request: VaultDisable): Promise<void> {

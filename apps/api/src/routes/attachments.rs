@@ -17,12 +17,13 @@ use http_body_util::LengthLimitError;
 use taskies_contracts::{CHECKSUM_HEADER, DetailsResponse, ErrorResponse, UploadedAttachment};
 use taskies_core::{DomainError, TOO_LARGE, max_upload};
 use taskies_domain::attachment::{MAX_SIZE, UNKNOWN_MIME};
-use taskies_middleware::{Caller, HttpError, PathParams};
+use taskies_middleware::{Caller, HttpError, PathParams, Session};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::config::AppState;
 
+/// The upload reads its body as it arrives, so mount these behind a guard that streams.
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(upload, download, delete))
 }
@@ -52,6 +53,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 pub async fn upload(
     State(state): State<AppState>,
     caller: Caller,
+    session: Session,
     PathParams(id): PathParams<String>,
     headers: HeaderMap,
     body: Body,
@@ -73,6 +75,7 @@ pub async fn upload(
             HttpError::from(DomainError::validation("The upload was interrupted."))
         }
     })?;
+    session.check(&state.auth).await?;
     let checksum = headers
         .get(CHECKSUM_HEADER)
         .and_then(|value| value.to_str().ok());

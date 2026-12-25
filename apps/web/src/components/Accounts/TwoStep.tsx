@@ -2,6 +2,7 @@ import type { Account } from "@taskies/wasm";
 import { describe, Failure } from "@web/components/Accounts/Field";
 import { QrCode, QrSvg } from "@web/components/Accounts/QrCode";
 import { CodeForm, grouped } from "@web/components/Accounts/SecondStep";
+import { useReauth } from "@web/components/Accounts/useReauth";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import {
@@ -17,6 +18,7 @@ import {
   addKey,
   addPasskey,
   beginTotp,
+  confirmed,
   failed,
   finishTotp,
   keyCreation,
@@ -84,11 +86,8 @@ function cancelled(): Error {
   return error;
 }
 
-/** A failure as the section shows it; a refused old sign-in says what to do. */
+/** A failure as the section shows it. */
 function explain(error: unknown): string {
-  if (failed(error, "REAUTH_REQUIRED")) {
-    return "For your safety, sign in again first: Sign out, then Sign in, and try again.";
-  }
   if (failed(error, "MFA_LOCKED") && error instanceof AuthError && error.wait) {
     const minutes = Math.max(1, Math.ceil(error.wait / 60));
     return `Too many wrong codes. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`;
@@ -131,6 +130,7 @@ export function TwoStep({
   const [problem, setProblem] = useState<string | null>(null);
   const device = keys ?? signInKeys();
   const url = account.url;
+  const reauth = useReauth(url, token ?? "");
 
   const reload = useCallback(async () => {
     if (!token) return;
@@ -166,6 +166,10 @@ export function TwoStep({
       })
     );
 
+  /** Starts a new factor, which the server lets a person add only after they confirmed. */
+  const adding = <T,>(start: () => Promise<T>) =>
+    confirmed(reauth.confirm, () => stepped(url, token, ask, start));
+
   /** Runs one change; a cancelled prompt is no failure. The state is read again after. */
   const act = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -182,7 +186,7 @@ export function TwoStep({
 
   const startApp = () =>
     act(async () => {
-      const setup = await stepped(url, token, ask, () => beginTotp(url, token));
+      const setup = await adding(() => beginTotp(url, token));
       setMode({ kind: "app", setup });
     });
 
@@ -252,10 +256,10 @@ export function TwoStep({
         onClose={close}
         onAdd={async (label, signIn) => {
           if (signIn) {
-            const options = await stepped(url, token, ask, () => passkeyCreation(url, token));
+            const options = await adding(() => passkeyCreation(url, token));
             await addPasskey(url, token, await registerKey(options), label);
           } else {
-            const options = await stepped(url, token, ask, () => keyCreation(url, token));
+            const options = await adding(() => keyCreation(url, token));
             await addKey(url, token, await registerKey(options), label);
           }
           close();
@@ -309,6 +313,7 @@ export function TwoStep({
       {mode?.kind === "codes" && (
         <CodesDialog open account={account} codes={mode.codes} onClose={close} />
       )}
+      {reauth.dialog}
       {asking && (
         <ProofDialog
           open

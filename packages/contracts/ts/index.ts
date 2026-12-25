@@ -125,6 +125,8 @@ export const apiRoutes = {
   opaqueLoginFinish: "/api/auth/opaque/login/finish",
   opaqueRegisterStart: "/api/auth/opaque/register/start",
   opaqueRegisterFinish: "/api/auth/opaque/register/finish",
+  /** The password again, before a signed-in account adds its first factor or a sign-in passkey. */
+  opaqueConfirm: "/api/auth/opaque/confirm",
   /** A password change of the signed-in account: the current password and the new one. */
   opaquePasswordStart: "/api/auth/opaque/password/start",
   opaquePasswordFinish: "/api/auth/opaque/password/finish",
@@ -142,6 +144,11 @@ export const apiRoutes = {
   emailStart: "/api/auth/email/start",
   emailVerify: "/api/auth/email/verify",
   emailSetup: "/api/auth/email/setup",
+  /** The signed-in account's own address, to remove it. */
+  email: "/api/auth/email",
+  /** Mails a code to an address of the signed-in account, and takes it back. */
+  emailChange: "/api/auth/email/change",
+  emailConfirm: "/api/auth/email/confirm",
   /** Password recovery by email (rsauth ADR-013); the new password is an OPAQUE enrollment. */
   passwordForgot: "/api/auth/password/forgot",
   passwordReset: "/api/auth/password/reset",

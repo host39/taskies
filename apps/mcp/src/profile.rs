@@ -5,13 +5,17 @@
 //! person's user can read instead, for machines without a secret store; that file holds the
 //! data key in the clear, like the desktop app's local store.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use taskies_client::{BridgeError, BridgeResult, Profile};
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 /// The secret store's service name.
 const SERVICE: &str = "taskies-mcp";
+/// Where the device tokens of earlier sign-ins are kept: no profile can have this name.
+const DEVICES: &str = "sign-in.devices";
 
 /// Where profiles are kept, one per name (`default` unless `--profile` says otherwise).
 pub enum Store {
@@ -46,35 +50,69 @@ impl Store {
     }
 
     pub fn load(&self) -> BridgeResult<Option<Profile>> {
-        let mut text = match self {
-            Self::Keychain(name) => match entry(name)?.get_password() {
-                Ok(text) => text,
-                Err(keyring::Error::NoEntry) => return Ok(None),
-                Err(error) => return Err(BridgeError::Store(error.to_string())),
-            },
-            Self::File(path) => match std::fs::read_to_string(path) {
-                Ok(text) => text,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                Err(error) => return Err(BridgeError::Store(error.to_string())),
-            },
+        let Some(text) = self.read()? else {
+            return Ok(None);
         };
-        let profile = serde_json::from_str(&text)
-            .map_err(|_| BridgeError::Store("the saved profile is damaged".into()));
-        text.zeroize();
-        profile.map(Some)
+        serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|_| BridgeError::Store("the saved profile is damaged".into()))
     }
 
     pub fn save(&self, profile: &Profile) -> BridgeResult<()> {
-        let mut text = serde_json::to_string(profile)
+        self.write(profile)
+    }
+
+    /// The device token of the last sign-in of `username` at `server`, from any profile.
+    pub fn device(&self, server: &str, username: &str) -> Option<String> {
+        self.devices().remove(&account(server, username))
+    }
+
+    /// Keeps a device token, also when the profile is removed.
+    pub fn keep_device(&self, server: &str, username: &str, token: String) -> BridgeResult<()> {
+        let mut devices = self.devices();
+        devices.insert(account(server, username), token);
+        self.beside().write(&devices)
+    }
+
+    fn devices(&self) -> BTreeMap<String, String> {
+        let text = self.beside().read().ok().flatten();
+        text.and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn beside(&self) -> Self {
+        match self {
+            Self::Keychain(_) => Self::Keychain(DEVICES.to_owned()),
+            Self::File(path) => Self::File(path.with_file_name(format!("{DEVICES}.json"))),
+        }
+    }
+
+    fn read(&self) -> BridgeResult<Option<Zeroizing<String>>> {
+        let failed = |error: String| Err(BridgeError::Store(error));
+        match self {
+            Self::Keychain(name) => match entry(name)?.get_password() {
+                Ok(text) => Ok(Some(Zeroizing::new(text))),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(error) => failed(error.to_string()),
+            },
+            Self::File(path) => match std::fs::read_to_string(path) {
+                Ok(text) => Ok(Some(Zeroizing::new(text))),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => failed(error.to_string()),
+            },
+        }
+    }
+
+    fn write(&self, value: &impl Serialize) -> BridgeResult<()> {
+        let text = serde_json::to_string(value)
+            .map(Zeroizing::new)
             .map_err(|error| BridgeError::Internal(error.to_string()))?;
-        let result = match self {
+        match self {
             Self::Keychain(name) => entry(name)?
                 .set_password(&text)
                 .map_err(|error| BridgeError::Store(error.to_string())),
             Self::File(path) => write_private(path, &text),
-        };
-        text.zeroize();
-        result
+        }
     }
 
     /// Removes the profile; a missing one is fine.
@@ -91,6 +129,10 @@ impl Store {
             },
         }
     }
+}
+
+fn account(server: &str, username: &str) -> String {
+    format!("{server} {}", username.to_lowercase())
 }
 
 fn entry(name: &str) -> BridgeResult<keyring::Entry> {
@@ -159,18 +201,21 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("taskies-mcp-{}", std::process::id()));
         let path = folder.join("default.json");
         let store = Store::File(path.clone());
-        let profile = Profile {
-            server: "https://example.com/".into(),
-            token: "t".into(),
-            keys: None,
-            epoch: 0,
-        };
+        let mut profile = Profile::default();
+        profile.server = "https://example.com".into();
+        profile.token = "t".into();
         store.save(&profile).expect("save");
         let mode = std::fs::metadata(&path).expect("file").permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(store.load().expect("load").expect("profile").token, "t");
+        let kept = store.keep_device(&profile.server, "Alice", "d".into());
+        kept.expect("kept");
         store.remove().expect("remove");
         assert!(store.load().expect("load").is_none());
+        let device = |server, username| store.device(server, username);
+        assert_eq!(device("https://example.com", "alice").as_deref(), Some("d"));
+        assert_eq!(device("https://other.example", "alice"), None);
+        assert_eq!(device("https://example.com", "bob"), None);
         let _ = std::fs::remove_dir_all(folder);
     }
 }

@@ -6,6 +6,7 @@ import {
   type VaultSlot,
   type VaultSlotKind,
 } from "@taskies/wasm/crypto";
+import { useProof } from "@web/components/Accounts/useProof";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefButton, PrefGroup, PrefItem, PrefSwitch } from "@web/components/Settings/Pref";
@@ -13,7 +14,7 @@ import { KeyCode } from "@web/components/Sharing/KeyCheck";
 import { useUi } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isWindows } from "@web/native";
-import { latest, passwordKey, setupStatus } from "@web/sync/auth";
+import { latest, passwordKey, setupStatus, stepped } from "@web/sync/auth";
 import { type Prepared, type PreparedKey, STALE_PASSWORD } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import type { Progress } from "@web/sync/types";
@@ -42,6 +43,14 @@ type Mode = "enable" | "disable" | "passphrase" | "unlock" | "replace";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Asks for the second step that the server wants for an action, and the `dialog` to render. */
+function useStepped(account: Account) {
+  const token = useSync()?.secret(account.id) ?? "";
+  const { ask, dialog } = useProof(account.url, token);
+  const step = <T,>(action: () => Promise<T>) => stepped(account.url, token, ask, action);
+  return { step, dialog };
 }
 
 /** What each kind of key vault slot is called. */
@@ -328,7 +337,7 @@ function Unproven({ account }: { account: Account }) {
         tone="danger"
         icon={<LuTriangleAlert aria-hidden size={24} />}
         title="Encryption Changed Elsewhere?"
-        summary="The server says encryption was turned off or has a new key. This device cannot check it, so nothing syncs until you confirm."
+        summary="The server says encryption was turned off or has a new key. It could be wrong, so nothing syncs until you confirm."
         onClick={() => setOpen(true)}
       />
       <ConfirmDialog
@@ -339,8 +348,8 @@ function Unproven({ account }: { account: Account }) {
         onCancel={() => setOpen(false)}
       >
         If you turned encryption off, or off and on again, confirm it. If you did not, do not: the
-        server may be trying to get your data unencrypted. After you confirm, this device forgets
-        its key and follows the server.
+        server may be trying to get your data unencrypted. After you confirm, this device follows
+        the server: without encryption, your data is stored readable there.
       </ConfirmDialog>
     </>
   );
@@ -894,6 +903,7 @@ function EnableDialog({
   const sync = useSync();
   const [value, setValue] = useState("");
   const [again, setAgain] = useState("");
+  const { step, dialog } = useStepped(account);
   const [created, setCreated] = useState<Prepared | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -928,7 +938,7 @@ function EnableDialog({
     if (!created || !saved || !sync) return;
     setBusy(true);
     try {
-      await sync.enableEncryption(account.id, created);
+      await step(() => sync.enableEncryption(account.id, created));
       reset();
     } catch (error) {
       setProblem(message(error));
@@ -938,66 +948,69 @@ function EnableDialog({
   };
 
   return (
-    <Frame open={open} label={`Turn on encryption for ${account.name}`} onClose={reset}>
-      {!created ? (
-        <form onSubmit={prepare} className="space-y-3">
-          <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
-            <li>
-              Your devices encrypt every record and file before sending them. The server sees only
-              ids, dates of changes and sizes.
-            </li>
-            <li>
-              AI apps connected through a Taskies MCP server ask you to sign in again, and that
-              server can read your tasks while they are connected.
-            </li>
-            <li>CalDAV, WebDAV and DAVx⁵ accounts are unavailable while encryption is on.</li>
-            <li>
-              Lists you share now stop being shared, and you leave the ones others share with you.
-              You can share again with people whose accounts are encrypted too.
-            </li>
-            <li>
-              If you forget the passphrase and lose the recovery key, nobody can decrypt your data,
-              not even the server's operator.
-            </li>
-          </ul>
-          <NewPassphrase
-            value={value}
-            again={again}
-            onChange={(one, two) => {
-              setValue(one);
-              setAgain(two);
-            }}
-          />
-          <Problem text={problem} />
-          <div className="sheet-actions pt-1">
-            <button type="button" className="secondary-button" onClick={reset}>
-              Cancel
-            </button>
-            <button type="submit" className="primary-button" disabled={busy}>
-              {busy ? <Working label="Making keys..." /> : "Continue"}
-            </button>
-          </div>
-        </form>
-      ) : (
-        <form onSubmit={confirm} className="space-y-3">
-          <p className="text-sm">
-            This is your recovery key. It unlocks your data if you forget the passphrase. It is
-            shown only now: print it, or keep it in a password manager.
-          </p>
-          <RecoveryKey account={account} recovery={created.recovery} />
-          <Saved checked={saved} onChange={setSaved} />
-          <Problem text={problem} />
-          <div className="sheet-actions pt-1">
-            <button type="button" className="secondary-button" onClick={reset}>
-              Cancel
-            </button>
-            <button type="submit" className="primary-button" disabled={!saved || busy}>
-              {busy ? <Working label="Encrypting..." /> : "Turn on encryption"}
-            </button>
-          </div>
-        </form>
-      )}
-    </Frame>
+    <>
+      <Frame open={open} label={`Turn on encryption for ${account.name}`} onClose={reset}>
+        {!created ? (
+          <form onSubmit={prepare} className="space-y-3">
+            <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
+              <li>
+                Your devices encrypt every record and file before sending them. The server sees only
+                ids, dates of changes and sizes.
+              </li>
+              <li>
+                AI apps connected through a Taskies MCP server ask you to sign in again, and that
+                server can read your tasks while they are connected.
+              </li>
+              <li>CalDAV, WebDAV and DAVx⁵ accounts are unavailable while encryption is on.</li>
+              <li>
+                Lists you share now stop being shared, and you leave the ones others share with you.
+                You can share again with people whose accounts are encrypted too.
+              </li>
+              <li>
+                If you forget the passphrase and lose the recovery key, nobody can decrypt your
+                data, not even the server's operator.
+              </li>
+            </ul>
+            <NewPassphrase
+              value={value}
+              again={again}
+              onChange={(one, two) => {
+                setValue(one);
+                setAgain(two);
+              }}
+            />
+            <Problem text={problem} />
+            <div className="sheet-actions pt-1">
+              <button type="button" className="secondary-button" onClick={reset}>
+                Cancel
+              </button>
+              <button type="submit" className="primary-button" disabled={busy}>
+                {busy ? <Working label="Making keys..." /> : "Continue"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <form onSubmit={confirm} className="space-y-3">
+            <p className="text-sm">
+              This is your recovery key. It unlocks your data if you forget the passphrase. It is
+              shown only now: print it, or keep it in a password manager.
+            </p>
+            <RecoveryKey account={account} recovery={created.recovery} />
+            <Saved checked={saved} onChange={setSaved} />
+            <Problem text={problem} />
+            <div className="sheet-actions pt-1">
+              <button type="button" className="secondary-button" onClick={reset}>
+                Cancel
+              </button>
+              <button type="submit" className="primary-button" disabled={!saved || busy}>
+                {busy ? <Working label="Encrypting..." /> : "Turn on encryption"}
+              </button>
+            </div>
+          </form>
+        )}
+      </Frame>
+      {dialog}
+    </>
   );
 }
 
@@ -1017,6 +1030,7 @@ function ReplaceDialog({
   const sync = useSync();
   const [value, setValue] = useState("");
   const [again, setAgain] = useState("");
+  const { step, dialog } = useStepped(account);
   const [made, setMade] = useState<PreparedKey | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1031,10 +1045,10 @@ function ReplaceDialog({
     onClose();
   };
 
-  const attempt = async (step: () => Promise<void>) => {
+  const attempt = async (action: () => Promise<void>) => {
     setBusy(true);
     try {
-      await step();
+      await action();
       setProblem(null);
     } catch (error) {
       setProblem(message(error));
@@ -1049,7 +1063,7 @@ function ReplaceDialog({
     if (made) {
       if (!saved) return;
       return attempt(async () => {
-        await sync.replaceKey(account.id, made);
+        await step(() => sync.replaceKey(account.id, made));
         reset();
       });
     }
@@ -1059,67 +1073,78 @@ function ReplaceDialog({
   };
 
   return (
-    <Frame
-      open={open}
-      label={`Replace the encryption key of ${account.name}`}
-      onClose={busy ? () => undefined : reset}
-    >
-      <form onSubmit={submit} className="space-y-3">
-        {!made ? (
-          <>
-            <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
-              <li>
-                Every record and file is encrypted again with a new key. You can close the app: it
-                goes on later, here or on another device.
-              </li>
-              <li>Your other devices lock until you enter the new passphrase there.</li>
-              <li>
-                The old passphrase, recovery keys, security keys and password unlock stop working.
-                Add security keys and your password again after.
-              </li>
-              <li>Someone who already had the old key can still read copies made before.</li>
-            </ul>
-            <NewPassphrase
-              label="New Passphrase"
-              value={value}
-              again={again}
-              onChange={(one, two) => {
-                setValue(one);
-                setAgain(two);
-              }}
-            />
-          </>
-        ) : (
-          <>
-            <p className="text-sm">
-              This is your new recovery key. It is shown only now: print it, or keep it in a
-              password manager.
-            </p>
-            <RecoveryKey account={account} recovery={made.recovery} />
-            <Saved checked={saved} onChange={setSaved} />
-          </>
-        )}
-        <Problem text={problem} />
-        <div className="sheet-actions pt-1">
-          <button type="button" className="secondary-button" onClick={reset} disabled={busy}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="primary-button"
-            disabled={busy || (made !== null && !saved)}
-          >
-            {busy ? (
-              <Working label={made ? "Encrypting..." : "Making keys..."} />
-            ) : made ? (
-              "Replace key"
-            ) : (
-              "Continue"
-            )}
-          </button>
-        </div>
-      </form>
-    </Frame>
+    <>
+      <Frame
+        open={open}
+        label={`Replace the encryption key of ${account.name}`}
+        onClose={busy ? () => undefined : reset}
+      >
+        <form onSubmit={submit} className="space-y-3">
+          {!made ? (
+            <>
+              <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
+                <li>
+                  Every record and file is encrypted again with a new key. You can close the app: it
+                  goes on later, here or on another device.
+                </li>
+                <li>Your other devices lock until you enter the new passphrase there.</li>
+                <li>
+                  The old passphrase, recovery keys, security keys and password unlock stop working.
+                  Add security keys and your password again after.
+                </li>
+                <li>
+                  Your sharing code changes too. People in lists you joined have to let you in
+                  again.
+                </li>
+                <li>Someone who already had the old key can still read copies made before.</li>
+                <li>
+                  If a device was stolen, compare the codes of the people you share with again
+                  after.
+                </li>
+              </ul>
+              <NewPassphrase
+                label="New Passphrase"
+                value={value}
+                again={again}
+                onChange={(one, two) => {
+                  setValue(one);
+                  setAgain(two);
+                }}
+              />
+            </>
+          ) : (
+            <>
+              <p className="text-sm">
+                This is your new recovery key. It is shown only now: print it, or keep it in a
+                password manager.
+              </p>
+              <RecoveryKey account={account} recovery={made.recovery} />
+              <Saved checked={saved} onChange={setSaved} />
+            </>
+          )}
+          <Problem text={problem} />
+          <div className="sheet-actions pt-1">
+            <button type="button" className="secondary-button" onClick={reset} disabled={busy}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="primary-button"
+              disabled={busy || (made !== null && !saved)}
+            >
+              {busy ? (
+                <Working label={made ? "Encrypting..." : "Making keys..."} />
+              ) : made ? (
+                "Replace key"
+              ) : (
+                "Continue"
+              )}
+            </button>
+          </div>
+        </form>
+      </Frame>
+      {dialog}
+    </>
   );
 }
 

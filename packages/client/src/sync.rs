@@ -48,7 +48,8 @@ pub async fn retired(server: &impl Api, token: &str) -> BridgeResult<Vec<Retired
 
 /// What the account's vault means to a device that holds `held` and saw epoch `seen` (rsauth's
 /// `standing`). Only a device that held the key can prove its end: `VaultError::Unproven`
-/// comes back as [`BridgeError::KeyChanged`].
+/// comes back as [`BridgeError::KeyChanged`]. No client of this crate turns encryption off, so a
+/// signed end is [`Standing::Ended`].
 pub async fn standing(
     server: &impl Api,
     token: &str,
@@ -61,7 +62,9 @@ pub async fn standing(
         Some(keys) if !current(keys) => retired(server, token).await?,
         _ => Vec::new(),
     };
-    Ok(rsauth::vault::standing(held, seen, header, &retired)?)
+    Ok(rsauth::vault::standing(
+        held, seen, header, &retired, false,
+    )?)
 }
 
 /// A cache under the account's current key, which also opens what earlier keys sealed.

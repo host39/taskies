@@ -149,25 +149,15 @@ impl SharingService {
         found(self.shares.remove(access.owner, list, user).await?, user)
     }
 
-    /// The caller's open invitations. One to an encrypted list shows once the owner's device gave
-    /// the caller its key, since nothing about it is readable before.
+    /// The caller's open invitations. The name of an encrypted list is readable once the owner's
+    /// device gave the caller its key.
     pub async fn invitations(&self, caller: Uuid) -> DomainResult<Vec<Invitation>> {
-        let mut open = Vec::new();
-        for invitation in self.shares.invitations(caller).await? {
-            if invitation.list == INBOX_ID {
-                continue;
-            }
-            let ready = match group_of(&invitation.project) {
-                Some(group) => self.vaults.group(caller, group).await?.is_some(),
-                None => true,
-            };
-            if ready {
-                open.push(invitation);
-            }
-        }
+        let mut open = self.shares.invitations(caller).await?;
+        open.retain(|invitation| invitation.list != INBOX_ID);
         Ok(open)
     }
 
+    /// Joins the list. An encrypted one takes the caller's acceptance of its group first.
     pub async fn accept(&self, caller: Uuid, invitation: Uuid) -> DomainResult<()> {
         let open = self.invitations(caller).await?;
         let project = open
@@ -175,12 +165,20 @@ impl SharingService {
             .find(|open| open.id == invitation)
             .map(|open| open.project)
             .ok_or_else(|| no_invitation(invitation))?;
-        // Being in the group takes a vault, so only a readable list needs a check.
-        if group_of(&project).is_none() && self.encrypted(caller).await? {
-            return Err(refused(
-                "End-to-end encryption is on for this account, so it can only join encrypted lists.",
-                "ENCRYPTION_ON",
-            ));
+        match group_of(&project) {
+            Some(group) if self.vaults.group(caller, group).await?.is_none() => {
+                return Err(refused(
+                    "Accept the key of this list first.",
+                    "KEY_NOT_ACCEPTED",
+                ));
+            }
+            None if self.encrypted(caller).await? => {
+                return Err(refused(
+                    "End-to-end encryption is on for this account, so it can only join encrypted lists.",
+                    "ENCRYPTION_ON",
+                ));
+            }
+            _ => {}
         }
         match self.shares.accept(caller, invitation).await? {
             Joined::Done => Ok(()),

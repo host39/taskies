@@ -17,7 +17,7 @@ use taskies_domain::sync::{INBOX_ID, Kind, Parts, join, list_of, member_view, sp
 use taskies_tools::{Put, Record};
 
 use crate::error::{BridgeError, BridgeResult};
-use crate::lists::Lists;
+use crate::lists::{Lists, Seen};
 
 /// The sync API's limit of changes per request.
 pub const BATCH: usize = 500;
@@ -187,6 +187,8 @@ pub struct Cache {
     skipped: usize,
     /// Pulled records of shared lists whose group is not open, and that group.
     waiting: BTreeMap<(String, String), (String, Value)>,
+    /// The sharing key this device opened last.
+    pub sharing: Option<Seen>,
 }
 
 /// How a push went.
@@ -221,6 +223,7 @@ impl Cache {
             records: BTreeMap::new(),
             skipped: 0,
             waiting: BTreeMap::new(),
+            sharing: None,
         }
     }
 
@@ -591,7 +594,7 @@ mod tests {
         };
         let id = rsauth::vault::new_id(&mut random);
         let (group, _) = owner
-            .create_group(&mut random, &mut Trust::new(), &id, &[seat])
+            .create_group(&mut random, &keys(9), &mut Trust::new(), &id, &[seat])
             .expect("group");
         let shared = |kind: &str, record: &str, shared: Value, own: Option<Value>| {
             let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
@@ -692,7 +695,7 @@ mod tests {
             };
             let id = rsauth::vault::new_id(&mut random);
             let (group, _) = member
-                .create_group(&mut random, &mut Trust::new(), &id, &[seat])
+                .create_group(&mut random, &keys(9), &mut Trust::new(), &id, &[seat])
                 .expect("group");
             group
         };

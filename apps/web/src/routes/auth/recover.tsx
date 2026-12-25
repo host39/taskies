@@ -2,7 +2,7 @@ import { NewPassword, RESET_NOTE } from "@web/components/Accounts/PasswordRecove
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { AuthPanel } from "@web/routes/auth/callback";
 import { settingsPath } from "@web/routes/path";
-import { AuthError } from "@web/sync/auth";
+import { AuthError, endedNote } from "@web/sync/auth";
 import { linkToken, masked } from "@web/sync/email";
 import { recover, type Waiting, waiting } from "@web/sync/recovery";
 import { browserStore, host } from "@web/sync/signin";
@@ -13,7 +13,7 @@ export type RecoverState =
   | { step: "loading" }
   | { step: "ready"; waiting: Waiting }
   | { step: "busy"; waiting: Waiting }
-  | { step: "done"; username: string }
+  | { step: "done"; username: string; note: string }
   | { step: "failed"; message: string };
 
 /**
@@ -41,9 +41,9 @@ export default function RecoverPage() {
     setState({ step: "busy", waiting: found });
     setError(null);
     try {
-      const username = await recover(found.server, token.current, password, held.current);
+      const set = await recover(found.server, token.current, password, held.current);
       token.current = null;
-      setState({ step: "done", username });
+      setState({ step: "done", username: set.username, note: endedNote(set) });
     } catch (caught) {
       if (caught instanceof AuthError && caught.code === "INVALID_CODE") {
         setState({ step: "failed", message: failure(caught) });
@@ -107,7 +107,7 @@ export function RecoverView({
       {state.step === "done" && (
         <>
           <p role="status" className="text-sm">
-            Password changed. Sign in with it as {state.username}.
+            Password changed. Sign in with it as {state.username}. {state.note}
           </p>
           <p className="text-sm text-muted">{RESET_NOTE}</p>
           <Link to={settingsPath("accounts")} className="primary-button inline-block">

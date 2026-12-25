@@ -188,9 +188,9 @@ export function acceptKey(trust: Trust, account: string, key: PublicKey, verifie
   return wasm.acceptKey(trust, account, key, verified);
 }
 
-/** A new group with this account alone in it. */
-export function createGroup(identity: string, trust: Trust): ChangedGroup {
-  return wasm.createGroup(identity, trust);
+/** A new group with this account alone in it, proven with the account's `keys`. */
+export function createGroup(identity: string, keys: VaultKeys, trust: Trust): ChangedGroup {
+  return wasm.createGroup(identity, keys, trust);
 }
 
 /** Checks and opens a group; `Untrusted` and `KeyChanged` name the manager's `account`. */
@@ -203,15 +203,24 @@ export function openGroup(
   return wasm.openGroup(identity, trust, id, state);
 }
 
-/** The group with exactly `seats` in it; `renew` replaces its key even when nobody left. */
+/** The proof of the account's key that deletes a group. Keep it out of logs. */
+export function vaultProof(keys: VaultKeys): string {
+  return wasm.vaultProof(keys);
+}
+
+/**
+ * The group with exactly `seats` in it, proven with the account's `keys`; `renew` replaces its key
+ * even when nobody left.
+ */
 export function changeGroup(
   group: Group,
   identity: string,
+  keys: VaultKeys,
   trust: Trust,
   seats: Seat[],
   renew = false
 ): ChangedGroup {
-  return wasm.changeGroup(group, identity, trust, seats, renew);
+  return wasm.changeGroup(group, identity, keys, trust, seats, renew);
 }
 
 /** The group's key, or the earlier one with the id `kid`. */
@@ -374,6 +383,7 @@ export type VaultRotation = {
   slots: VaultSlot[];
   retiredSeal: string;
   retiredWrap: string;
+  sharing?: SharingUpdate;
 };
 
 /**
@@ -388,8 +398,11 @@ export type RetiredKey = {
   wrap?: string;
 };
 
-/** What the account's vault means for this device (`standing`). */
-export type Standing = "off" | "locked" | "unlocked";
+/**
+ * What the account's vault means for this device (`standing`). `ended`: a signed end of the held key
+ * exists, but the person did not just ask for it here, so send nothing and ask them.
+ */
+export type Standing = "off" | "ended" | "locked" | "unlocked";
 
 /** What `changeVault` changes. */
 export type VaultEdit = {
@@ -528,7 +541,8 @@ export function disableVault(
 /**
  * What the vault this device just read means for it. `held` is the key it keeps, `seen` the
  * highest epoch it stored for the account (0 for none), and `retired` the account's retired keys,
- * needed only when `held` is not the vault's key. Throws when the device must send nothing:
+ * needed only when `held` is not the vault's key. `turningOff` is true only while the person turns
+ * encryption off on this device. Throws when the device must send nothing:
  * `Rollback` or `Forged` when the server changed the vault, `Unproven` when nothing proves that
  * the held key ended.
  */
@@ -536,9 +550,10 @@ export function standing(
   held: VaultKeys | undefined,
   seen: number,
   header: VaultHeader | undefined,
-  retired: RetiredKey[]
+  retired: RetiredKey[],
+  turningOff: boolean
 ): Standing {
-  return wasm.standing(held, seen, header, retired) as Standing;
+  return wasm.standing(held, seen, header, retired, turningOff) as Standing;
 }
 
 /** A key made to replace the account's, with the slots that open it. */
@@ -552,14 +567,18 @@ export function newKeys(passphrase: string): { replacement: Replacement; recover
   return wasm.newKeys(normal(passphrase));
 }
 
-/** The request that replaces the vault's key, and the header the server will store. */
+/**
+ * The request that replaces the vault's key, and the header the server will store. `sharing` is the
+ * account's sharing key saved under the replacement, when it has one.
+ */
 export function rotateVault(
   header: VaultHeader,
   keys: VaultKeys,
   replacement: Replacement,
-  seen: number | null
+  seen: number | null,
+  sharing?: SharingUpdate
 ): { rotation: VaultRotation; header: VaultHeader } {
-  return wasm.rotateVault(header, keys, replacement, seen ?? undefined);
+  return wasm.rotateVault(header, keys, replacement, seen ?? undefined, sharing);
 }
 
 // Security keys and passkeys as vault slots, through the WebAuthn PRF extension (rsauth ADR-012,
@@ -748,24 +767,30 @@ export function isOpaqueError(error: unknown, name: OpaqueErrorName): boolean {
  */
 export type OpaqueFinished = { message: string; exportKey: Uint8Array };
 
+/** A sign-in also gives the proof that it is for one server (rsauth ADR-027). */
+export type OpaqueSignedIn = OpaqueFinished & { serverProof: string };
+
 /**
  * One OPAQUE operation of password sign-in (rsauth ADR-011): send `request` with the start, then
  * `finish` with the server's answer and send its `message` with the finish. The password stays
  * on the device. `finish` works once and releases the client state; call `free` instead when the
  * start fails.
  */
-export type OpaqueClient = {
+export type OpaqueClient<Finished = OpaqueFinished> = {
   readonly request: string;
-  finish(response: string): OpaqueFinished;
+  finish(response: string): Finished;
   free(): void;
 };
 
-function client(state: wasm.OpaqueLogin | wasm.OpaqueRegistration, password: string): OpaqueClient {
+function client<Finished>(
+  state: wasm.OpaqueLogin | wasm.OpaqueRegistration,
+  finish: (response: string) => Finished
+): OpaqueClient<Finished> {
   return {
     request: state.request,
     finish(response) {
       try {
-        return state.finish(password, response);
+        return finish(response);
       } finally {
         state.free();
       }
@@ -775,12 +800,14 @@ function client(state: wasm.OpaqueLogin | wasm.OpaqueRegistration, password: str
 }
 
 /**
- * A sign-in: `request` is the `credentialRequest`, and `finish(credentialResponse)` gives the
- * `credentialFinalization` and the export key (about half a second of key stretching). `finish` throws
+ * A sign-in to the server at the origin `server`: `request` is the `credentialRequest`, and
+ * `finish(credentialResponse)` gives the `credentialFinalization`, the `serverProof` and the export
+ * key (about half a second of key stretching). `finish` throws
  * `WrongPassword` when the password does not open the account's record, or there is no account.
  */
-export function opaqueLogin(password: string): OpaqueClient {
-  return client(new wasm.OpaqueLogin(password), password);
+export function opaqueLogin(password: string, server: string): OpaqueClient<OpaqueSignedIn> {
+  const state = new wasm.OpaqueLogin(password);
+  return client(state, (response) => state.finish(password, response, server));
 }
 
 /**
@@ -789,7 +816,8 @@ export function opaqueLogin(password: string): OpaqueClient {
  * cannot check it).
  */
 export function opaqueRegistration(password: string): OpaqueClient {
-  return client(new wasm.OpaqueRegistration(password), password);
+  const state = new wasm.OpaqueRegistration(password);
+  return client(state, (response) => state.finish(password, response));
 }
 
 /**

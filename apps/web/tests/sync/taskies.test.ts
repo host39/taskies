@@ -449,11 +449,11 @@ describe("Taskies adapter with a key vault", () => {
     expect(output.warnings).toEqual([]);
   });
 
-  test("a hidden vault stops sync without proof from the key", async () => {
+  test("a hidden vault stops sync, unless the person is turning encryption off here", async () => {
     const seen = { vault: old.keys.kid, vaultEpoch: 1 };
     const push = [change("tasks", "t1", { title: "Plain now" })];
     const run = { ...input(push), account: plain(seen), key: old.keys };
-    for (const retired of [[], [{ ...old.end, epoch: 2 }]]) {
+    for (const retired of [[], [{ ...old.end, epoch: 2 }], [old.end]]) {
       const { calls, adapter } = withVault({ retired });
       await expect(adapter.run(run)).rejects.toBeInstanceOf(UnprovenError);
       expect(calls).toHaveLength(0);
@@ -463,7 +463,7 @@ describe("Taskies adapter with a key vault", () => {
       { retired: [old.end] },
       sync({ cursor: 42, accepted: [{ kind: "tasks", id: "t1", seq: 42 }] })
     );
-    const output = await adapter.run(run);
+    const output = await adapter.run({ ...run, turningOff: true });
     // The next vault starts above the one that ended.
     expect(output.state).toEqual({ cursor: 42, vaultEpoch: 2 });
     expect(output.vault).toBeNull();
@@ -472,7 +472,8 @@ describe("Taskies adapter with a key vault", () => {
 
   test("a vault of another key stops a device that holds a key, unless that key ended", async () => {
     const push = [change("tasks", "t1", { title: "Secret" })];
-    const run = { ...input(push), account: plain(), key: old.keys };
+    const seen = { vault: old.keys.kid, vaultEpoch: 1 };
+    const run = { ...input(push), account: plain(seen), key: old.keys };
     const swapped = withVault({ header: { ...vault.header, epoch: 2 } });
     await expect(swapped.adapter.run(run)).rejects.toBeInstanceOf(UnprovenError);
     expect(swapped.calls).toHaveLength(0);

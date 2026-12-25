@@ -8,16 +8,16 @@ use std::path::PathBuf;
 
 use axum::Router;
 use axum::http::StatusCode;
-use rsauth::NewAccounts;
 use rsauth::opaque::generate_setup;
 use rsauth::testing::{FakeVerifier, Fakes};
 use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
+use rsauth::{NewAccounts, bind_to_server};
 use serde_json::{Value, json};
-use taskies_mcp::client::Server;
 use taskies_mcp::{Bridge, Profile, Store};
 
 use crate::helpers::testing::{
-    PASSWORD, app, call, opaque_app, opaque_app_on, opaque_sign_up, sign_up, signin_app_at,
+    PASSWORD, PUBLIC_URL, app, call, lock_out, opaque_app, opaque_app_on, opaque_sign_up, reach,
+    sign_up, signin_app_at,
 };
 
 fn rpc(id: i64, method: &str, params: Value) -> Value {
@@ -95,6 +95,7 @@ async fn the_bridge_serves_encrypted_and_plain_accounts() {
         token: token.clone(),
         keys: Some(keys.export().to_string()),
         epoch: 1,
+        sharing: None,
     };
     Store::File(path.clone()).save(&profile).expect("profile");
 
@@ -190,6 +191,42 @@ async fn the_bridge_serves_encrypted_and_plain_accounts() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// A signed end of encryption can be one the server refused earlier and kept: the bridge sends
+/// nothing in the clear until the person confirms it.
+#[tokio::test]
+async fn the_bridge_does_not_follow_a_signed_end() {
+    let app = opaque_app().await;
+    let token = opaque_sign_up(&app, "alice", PASSWORD).await;
+    let keys = encrypt(&app, &token).await;
+    let folder = folder("ended");
+    let path = folder.join("mcp.json");
+    let mut profile = Profile::default();
+    profile.server = format!("http://{}", listen(&app).await);
+    profile.token = token.clone();
+    profile.keys = Some(keys.export().to_string());
+    profile.epoch = 1;
+    Store::File(path.clone()).save(&profile).expect("profile");
+
+    let vault = call(&app, "GET", "/api/auth/vault", Some(&token), None).await;
+    let header = serde_json::from_value(vault.body["data"].clone()).expect("header");
+    let end = keys.disable(&header, Some(1)).expect("an end");
+    let end = serde_json::to_value(end).expect("json");
+    let uri = "/api/auth/vault/disable";
+    let ended = call(&app, "POST", uri, Some(&token), Some(end)).await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{}", ended.body);
+
+    let add = tool(1, "add_task", json!({ "text": "Buy oat milk" }));
+    let answer = Bridge::new(Store::File(path.clone()))
+        .line(&add.to_string())
+        .await
+        .expect("answer");
+    assert_eq!(answer["result"]["isError"], true);
+    assert!(text(&answer).contains("turned off"), "{answer}");
+    let pulled = call(&app, "POST", "/api/v1/sync", Some(&token), Some(json!({}))).await;
+    assert_eq!(pulled.body["pull"], json!([]));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// Drops the fields that differ between two runs of one script (ids and times), so the answers
 /// of a plain and an encrypted account can be compared.
 fn comparable(value: &Value) -> Value {
@@ -230,6 +267,7 @@ async fn every_tool_answers_alike_with_and_without_encryption() {
             token: token.clone(),
             keys: keys.map(|keys| keys.export().to_string()),
             epoch: i64::from(keys.is_some()),
+            sharing: None,
         };
         Store::File(path.clone()).save(&profile).expect("profile");
         bridges.push(Bridge::new(Store::File(path)));
@@ -316,9 +354,9 @@ async fn login_signs_in_over_opaque() {
     let app = opaque_app().await;
     opaque_sign_up(&app, "alice", PASSWORD).await;
     let address = listen(&app).await;
-    let server = Server::new(&format!("http://{address}/")).expect("server");
+    let server = reach(address);
 
-    let token = taskies_client::signin::moving(&server, "alice", PASSWORD, "test")
+    let token = taskies_client::signin::moving(&server, "alice", PASSWORD, None, "test")
         .await
         .expect("signed in")
         .session
@@ -334,12 +372,46 @@ async fn login_signs_in_over_opaque() {
     assert_eq!(status.status, StatusCode::OK, "{}", status.body);
 
     for (username, password) in [("alice", "not the password at all"), ("nobody", PASSWORD)] {
-        let refused = taskies_client::signin::moving(&server, username, password, "test").await;
+        let refused =
+            taskies_client::signin::moving(&server, username, password, None, "test").await;
         assert!(
             matches!(&refused, Err(taskies_client::BridgeError::Usage(message)) if message.contains("Wrong username or password")),
             "{username}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_known_device_stays_in_while_strangers_guess() {
+    let app = opaque_app().await;
+    opaque_sign_up(&app, "alice", PASSWORD).await;
+    let server = reach(listen(&app).await);
+    let signin = async |device: Option<&str>| {
+        taskies_client::signin::password(&server, "alice", PASSWORD, device, "test").await
+    };
+    let device = signin(None).await.expect("signs in").device;
+    assert!(device.is_some());
+
+    lock_out(&app, "alice").await;
+    assert!(signin(None).await.is_err());
+    let signed = signin(device.as_deref()).await;
+    signed.expect("the known device signs in");
+}
+
+/// A server that passes a sign-in on cannot use it: it was made for another address.
+#[tokio::test]
+async fn a_sign_in_for_another_address_is_refused() {
+    let app = opaque_app().await;
+    opaque_sign_up(&app, "alice", PASSWORD).await;
+    let server = reach(listen(&app).await).opened_at("https://elsewhere.example.com");
+    let server = server.expect("an address");
+    let refused = taskies_client::signin::password(&server, "alice", PASSWORD, None, "test").await;
+    let refused = refused.err().expect("refused").to_string();
+    assert!(
+        refused.contains("https://elsewhere.example.com"),
+        "{refused}"
+    );
+    assert!(refused.contains("AUTH_PUBLIC_URL"), "{refused}");
 }
 
 /// After a rotation of the server's OPAQUE setup (rsauth ADR-017), `taskies-mcp login` signs in
@@ -354,15 +426,15 @@ async fn login_moves_the_record_after_a_setup_rotation() {
 
     let rotated = opaque_app_on(&fakes, &new, Some(&old)).await;
     let address = listen(&rotated).await;
-    let server = Server::new(&format!("http://{address}/")).expect("server");
-    taskies_client::signin::moving(&server, "alice", PASSWORD, "test")
+    let server = reach(address);
+    taskies_client::signin::moving(&server, "alice", PASSWORD, None, "test")
         .await
         .expect("signed in under the previous setup");
 
     let after = opaque_app_on(&fakes, &new, None).await;
     let address = listen(&after).await;
-    let server = Server::new(&format!("http://{address}/")).expect("server");
-    let token = taskies_client::signin::moving(&server, "alice", PASSWORD, "test")
+    let server = reach(address);
+    let token = taskies_client::signin::moving(&server, "alice", PASSWORD, None, "test")
         .await
         .expect("signed in under the current setup")
         .session
@@ -394,9 +466,9 @@ async fn a_failed_rekey_keeps_the_mcp_sign_in() {
         )
         .fallback_service(rotated.clone());
     let address = listen(&failing).await;
-    let server = Server::new(&format!("http://{address}/")).expect("server");
+    let server = reach(address);
 
-    let token = taskies_client::signin::moving(&server, "alice", PASSWORD, "test")
+    let token = taskies_client::signin::moving(&server, "alice", PASSWORD, None, "test")
         .await
         .expect("signed in")
         .session
@@ -413,14 +485,14 @@ async fn a_failed_rekey_keeps_the_mcp_sign_in() {
 
     // The record did not move: the previous setup still answers it, and the next sign-in moves it.
     let address = listen(&rotated).await;
-    let server = Server::new(&format!("http://{address}/")).expect("server");
-    taskies_client::signin::moving(&server, "alice", PASSWORD, "test")
+    let server = reach(address);
+    taskies_client::signin::moving(&server, "alice", PASSWORD, None, "test")
         .await
         .expect("signed in");
     let after = opaque_app_on(&fakes, &new, None).await;
     let address = listen(&after).await;
-    let server = Server::new(&format!("http://{address}/")).expect("server");
-    taskies_client::signin::moving(&server, "alice", PASSWORD, "test")
+    let server = reach(address);
+    taskies_client::signin::moving(&server, "alice", PASSWORD, None, "test")
         .await
         .expect("moved at the second sign-in");
 }
@@ -547,7 +619,7 @@ async fn the_http_transport_signs_people_in_with_oauth() {
     let alice = opaque_sign_up(&app, "alice", PASSWORD).await;
     let bob = opaque_sign_up(&app, "bob", PASSWORD).await;
     let address = listen(&app).await;
-    let server = Server::new(&format!("http://{address}/")).expect("server");
+    let server = reach(address);
     let mcp = taskies_mcp::http::router(server, URL, vec!["https://allowed.example".to_owned()])
         .expect("router");
 
@@ -848,18 +920,13 @@ async fn the_http_transport_serves_encrypted_accounts() {
     let carol = opaque_sign_up(&app, "carol", PASSWORD).await;
     let dave = opaque_sign_up(&app, "dave", PASSWORD).await;
     let address = listen(&app).await;
-    let server = Server::new(&format!("http://{address}/")).expect("server");
-    let export = taskies_client::signin::password(&server, "carol", PASSWORD, "test")
+    let server = reach(address);
+    let export = taskies_client::signin::password(&server, "carol", PASSWORD, None, "test")
         .await
         .expect("signed in");
     vault_with(&app, &carol, Some(&export.export_key)).await;
     let (_, recovery) = vault_with(&app, &dave, None).await;
-    let mcp = taskies_mcp::http::router(
-        Server::new(&format!("http://{address}/")).expect("server"),
-        URL,
-        Vec::new(),
-    )
-    .expect("router");
+    let mcp = taskies_mcp::http::router(reach(address), URL, Vec::new()).expect("router");
     let client = register(&mcp).await;
 
     // The password slot unlocks at sign-in.
@@ -1159,7 +1226,7 @@ async fn the_http_transport_signs_people_in_at_the_provider() {
     let (app, fakes) = signin_app_at(&issuer, NewAccounts::Active).await;
     sign_up(&app, "admin").await;
     let address = listen(&app).await;
-    let server = Server::new(&format!("http://{address}/")).expect("server");
+    let server = reach(address);
     let mcp = taskies_mcp::http::router(server, URL, Vec::new()).expect("router");
     let client = register(&mcp).await;
     let shown = authorize(&mcp, &client, &[]).await;
@@ -1236,8 +1303,9 @@ async fn the_http_transport_signs_people_in_at_the_provider() {
     assert_eq!(found.body["result"]["isError"], false, "{}", found.body);
 
     // Jane turns encryption on: the next sign-in asks for the recovery key.
-    accept(&fakes, &issuer, "nonce-app");
-    let body = json!({ "idToken": "jwt.nonce-app", "nonce": "nonce-app" });
+    let bound = bind_to_server(PUBLIC_URL, "nonce-app");
+    accept(&fakes, &issuer, &bound);
+    let body = json!({ "idToken": format!("jwt.{bound}"), "nonce": "nonce-app" });
     let jane = call(&app, "POST", "/api/auth/oidc/session", None, Some(body)).await;
     let jane = jane.body["data"]["token"].as_str().expect("token");
     let (_, recovery) = vault_with(&app, jane, None).await;
@@ -1293,7 +1361,7 @@ async fn an_account_that_waits_for_approval_does_not_connect() {
     let (app, fakes) = signin_app_at(&issuer, NewAccounts::Pending).await;
     sign_up(&app, "admin").await;
     let address = listen(&app).await;
-    let server = Server::new(&format!("http://{address}/")).expect("server");
+    let server = reach(address);
     let mcp = taskies_mcp::http::router(server, URL, Vec::new()).expect("router");
     let client = register(&mcp).await;
     let (jar, sent) = leave(&mcp, &client).await;

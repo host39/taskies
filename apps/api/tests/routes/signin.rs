@@ -5,10 +5,13 @@
 
 use axum::http::StatusCode;
 use rsauth::base64url::{decode, encode};
+use rsauth::bind_to_server;
 use rsauth::opaque::{ClientError, Login};
 use serde_json::json;
 
-use crate::helpers::testing::{PASSWORD, app, call, opaque_app, opaque_sign_up, sign_in, sign_up};
+use crate::helpers::testing::{
+    PASSWORD, PUBLIC_URL, app, call, opaque_app, opaque_sign_up, sign_in, sign_up,
+};
 
 #[tokio::test]
 async fn classic_password_routes_are_gone() {
@@ -69,7 +72,11 @@ async fn the_real_client_registers_and_signs_in() {
 
     let (login, token, response) = start(&app, "alice", PASSWORD).await;
     let logged = login.finish(PASSWORD, &response).expect("proves");
-    let body = json!({ "login": token, "credentialFinalization": encode(&logged.finalization) });
+    let body = json!({
+        "login": token,
+        "credentialFinalization": encode(&logged.finalization),
+        "serverProof": bind_to_server(PUBLIC_URL, &encode(&logged.session_key)),
+    });
     let finished = call(
         &app,
         "POST",

@@ -5,11 +5,14 @@
 // can register the password again under the server's current setup (rsauth ADR-017).
 
 import type { OpaqueFinished } from "@taskies/wasm/crypto";
-import { type Command, type OpaqueKind, type Reply, serve } from "@web/sync/opaque/protocol";
+import { type Command, type OpaqueWork, type Reply, serve } from "@web/sync/opaque/protocol";
+
+/** What a finish gives; a sign-in also its `serverProof` for the server it was started for. */
+export type OpaqueResult = OpaqueFinished & { serverProof?: string };
 
 /**
  * One OPAQUE operation: send `request` with the start, then `finish` with the server's answer and
- * send its `message` with the finish. The `exportKey` it also returns stays in memory: zero it
+ * send its `message` (and the `serverProof`) with the finish. The `exportKey` it also returns stays in memory: zero it
  * (`fill(0)`) once used, never log or store it. A registration's `finish` ends the flow. A
  * sign-in's `finish` leaves the worker holding the password, for one `again` if the server asks
  * for it: call `again` or `close` right after the server's answer to the finish. Call `close`
@@ -18,7 +21,7 @@ import { type Command, type OpaqueKind, type Reply, serve } from "@web/sync/opaq
  */
 export type OpaqueFlow = {
   readonly request: string;
-  finish(response: string): Promise<OpaqueFinished>;
+  finish(response: string): Promise<OpaqueResult>;
   /**
    * After a sign-in's `finish`: a registration of the same password in the same worker (the
    * rekey of rsauth ADR-017), without asking for it again. Its `finish` ends the flow.
@@ -59,7 +62,7 @@ function failure(reply: Reply): Error {
 }
 
 /** Starts an OPAQUE operation in a new worker: the password goes there, the request comes back. */
-export async function opaqueFlow(kind: OpaqueKind, password: string): Promise<OpaqueFlow> {
+export async function opaqueFlow(work: OpaqueWork, password: string): Promise<OpaqueFlow> {
   let waiting: ((reply: Reply) => void) | undefined;
   let closed = false;
   const link = channel((reply) => {
@@ -85,7 +88,7 @@ export async function opaqueFlow(kind: OpaqueKind, password: string): Promise<Op
       waiting = resolve;
       link.send(command);
     });
-  const operation = (current: OpaqueKind, request: string): OpaqueFlow => ({
+  const operation = (current: OpaqueWork["kind"], request: string): OpaqueFlow => ({
     request,
     async finish(response) {
       let kept = false;
@@ -93,7 +96,8 @@ export async function opaqueFlow(kind: OpaqueKind, password: string): Promise<Op
         const reply = await ask({ type: "finish", response });
         if (reply.type !== "message") throw failure(reply);
         kept = current === "login";
-        return { message: reply.message, exportKey: reply.exportKey };
+        const { message, exportKey, serverProof } = reply;
+        return { message, exportKey, serverProof };
       } finally {
         if (!kept) close();
       }
@@ -108,10 +112,10 @@ export async function opaqueFlow(kind: OpaqueKind, password: string): Promise<Op
     },
     close,
   });
-  const started = await ask({ type: "start", kind, password });
+  const started = await ask({ type: "start", work, password });
   if (started.type !== "request") {
     close();
     throw failure(started);
   }
-  return operation(kind, started.request);
+  return operation(work.kind, started.request);
 }

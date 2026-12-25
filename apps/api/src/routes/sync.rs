@@ -2,7 +2,7 @@
 //! call works on the caller's own records only.
 
 use axum::Json;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use taskies_contracts::{
     AcceptedChange, ClearRecordsRequest, DetailsResponse, ErrorResponse, PairedLabelRequest,
@@ -30,13 +30,17 @@ pub const BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .routes(routes!(status))
+        .routes(routes!(clear))
+}
+
+/// The routes with bodies of up to [`BODY_LIMIT`].
+pub fn large() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
         .routes(routes!(sync))
         .routes(routes!(plaintext))
         .routes(routes!(paired_time))
         .routes(routes!(paired_label))
-        .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .routes(routes!(status))
-        .routes(routes!(clear))
 }
 
 /// Pushes the device's changes and pulls everyone else's, in one transaction.

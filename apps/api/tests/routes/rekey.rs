@@ -7,12 +7,13 @@
 use axum::Router;
 use axum::http::StatusCode;
 use rsauth::base64url::{decode, encode};
+use rsauth::bind_to_server;
 use rsauth::opaque::{Login, Registration, generate_setup};
 use rsauth::testing::Fakes;
 use rsauth::vault::{Header, Keys, RecoveryKey, Secret, new_id, unlock};
 use serde_json::{Value, json};
 
-use crate::helpers::testing::{PASSWORD, call, opaque_app_on, opaque_sign_up};
+use crate::helpers::testing::{PASSWORD, PUBLIC_URL, call, opaque_app_on, opaque_sign_up};
 
 /// Deterministic bytes; the slots only need distinct ones.
 fn source() -> impl FnMut(&mut [u8]) {
@@ -58,6 +59,7 @@ async fn login(app: &Router) -> Signed {
     let body = json!({
         "login": started.body["data"]["login"],
         "credentialFinalization": encode(&logged.finalization),
+        "serverProof": bind_to_server(PUBLIC_URL, &encode(&logged.session_key)),
     });
     let finished = call(
         app,

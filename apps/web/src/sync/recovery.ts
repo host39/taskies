@@ -3,7 +3,7 @@
 // so the server and the address the recovery is for wait in localStorage: never the code or the
 // link's token. The page posts the token only to a server this browser asked for a mail.
 
-import { enroll, resetPassword } from "@web/sync/auth";
+import { enroll, type PasswordSet, resetPassword } from "@web/sync/auth";
 import { type KeyStore, recall } from "@web/sync/signin";
 import type { Fetch } from "@web/sync/types";
 import { z } from "zod";
@@ -48,7 +48,7 @@ export function forget(storage: KeyStore): void {
  * Redeems the link's token and sets the new password in one go: every session of the account
  * ends. The token works once, so the enrollment it returns is kept in `held`: when setting the
  * password fails (a lost connection), the next call sets it without the token. Returns the
- * username to sign in with.
+ * username to sign in with and what the new password ended.
  */
 export async function recover(
   server: string,
@@ -56,7 +56,7 @@ export async function recover(
   password: string,
   held: { enrollment?: string },
   fetcher?: Fetch
-): Promise<string> {
+): Promise<PasswordSet & { username: string }> {
   if (!held.enrollment) {
     held.enrollment = (await resetPassword(server, { token }, fetcher)).enrollment;
   }

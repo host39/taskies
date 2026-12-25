@@ -174,9 +174,10 @@ struct Changed {
     trust: Trust,
 }
 
-/// A new group with the caller's account alone in it, and the request that creates it.
+/// A new group with the caller's account alone in it, and the request that creates it. That holds
+/// the proof of the account's data key `held`, so keep it out of logs.
 #[wasm_bindgen(js_name = createGroup)]
-pub fn create_group(own: &str, trust: JsValue) -> Result<JsValue, JsValue> {
+pub fn create_group(own: &str, held: JsValue, trust: JsValue) -> Result<JsValue, JsValue> {
     let mut trust: Trust = read(trust)?;
     let identity = identity(own)?;
     let seat = Seat {
@@ -186,7 +187,7 @@ pub fn create_group(own: &str, trust: JsValue) -> Result<JsValue, JsValue> {
     };
     let id = rsauth::vault::new_id(&mut system);
     let (group, change) = identity
-        .create_group(&mut system, &mut trust, &id, &[seat])
+        .create_group(&mut system, &keys(held)?, &mut trust, &id, &[seat])
         .map_err(thrown)?;
     write(&Changed {
         group: group.export(),
@@ -219,12 +220,19 @@ fn group(value: JsValue) -> Result<Group, JsValue> {
     Group::import(read(value)?).map_err(thrown)
 }
 
-/// The group with `seats` as its members, and the request that changes it. It gets a new key when
-/// somebody is gone, or with `renew`.
+/// The proof of the account's data key that deletes a group. Keep it out of logs.
+#[wasm_bindgen(js_name = vaultProof)]
+pub fn vault_proof(held: JsValue) -> Result<String, JsValue> {
+    Ok(keys(held)?.proof())
+}
+
+/// The group with `seats` as its members, and the request that changes it, which holds the proof
+/// of the account's data key `held`. It gets a new key when somebody is gone, or with `renew`.
 #[wasm_bindgen(js_name = changeGroup)]
 pub fn change_group(
     current: JsValue,
     own: &str,
+    held: JsValue,
     trust: JsValue,
     seats: JsValue,
     renew: bool,
@@ -232,7 +240,14 @@ pub fn change_group(
     let mut trust: Trust = read(trust)?;
     let seats: Vec<Seat> = read(seats)?;
     let (group, change) = group(current)?
-        .change(&mut system, &identity(own)?, &mut trust, &seats, renew)
+        .change(
+            &mut system,
+            &identity(own)?,
+            &keys(held)?,
+            &mut trust,
+            &seats,
+            renew,
+        )
         .map_err(thrown)?;
     write(&Changed {
         group: group.export(),

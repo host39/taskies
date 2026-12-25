@@ -150,6 +150,8 @@ describe("password recovery", () => {
     expect(calls[1]?.body).toEqual({ token: LINK });
   });
 
+  const ENDED = { passkeysEnded: 1, signInEmail: "jane@example.com" };
+
   function enrolling() {
     const answer = Buffer.concat([POINT, POINT]).toString("base64url");
     return json({
@@ -158,8 +160,11 @@ describe("password recovery", () => {
   }
 
   test("enroll sets the password over OPAQUE, never sending it", async () => {
-    const { calls, fetcher } = server(enrolling(), json({ data: {} }));
-    expect(await enroll(SERVER, "enroll-1", PASSWORD, fetcher)).toBe("jane");
+    const { calls, fetcher } = server(enrolling(), json({ data: ENDED }));
+    expect(await enroll(SERVER, "enroll-1", PASSWORD, fetcher)).toEqual({
+      ...ENDED,
+      username: "jane",
+    });
     expect(calls.map((call) => call.url)).toEqual([
       `${SERVER}/api/auth/opaque/enroll/start`,
       `${SERVER}/api/auth/opaque/enroll/finish`,
@@ -181,8 +186,11 @@ describe("password recovery", () => {
     const failed = await recover(SERVER, LINK, PASSWORD, held, first.fetcher).catch((c) => c);
     expect(failed).toBeInstanceOf(AuthError);
     expect(held.enrollment).toBe("enroll-1");
-    const second = server(enrolling(), json({ data: {} }));
-    expect(await recover(SERVER, LINK, PASSWORD, held, second.fetcher)).toBe("jane");
+    const second = server(enrolling(), json({ data: ENDED }));
+    expect(await recover(SERVER, LINK, PASSWORD, held, second.fetcher)).toEqual({
+      ...ENDED,
+      username: "jane",
+    });
     expect(second.calls.map((call) => call.url)).toEqual([
       `${SERVER}/api/auth/opaque/enroll/start`,
       `${SERVER}/api/auth/opaque/enroll/finish`,

@@ -1,6 +1,7 @@
 // OpenID Connect sign-in in the browser, against a mocked provider and Taskies server.
 
 import { describe, expect, test } from "@rstest/core";
+import { bindToServer } from "@web/sync/bind";
 import { FLOW_KEY, finishOidc, OidcError, startOidc, webRedirect } from "@web/sync/oidc";
 
 const ISSUER = "https://auth.example.com";
@@ -94,7 +95,8 @@ describe("startOidc", () => {
     expect(query.get("scope")).toBe("openid profile email");
     expect(query.get("code_challenge_method")).toBe("S256");
     expect(query.get("state")).toBe(flow.state);
-    expect(query.get("nonce")).toBe(flow.nonce);
+    // The provider signs the nonce for this server only; the raw one stays here until the end.
+    expect(query.get("nonce")).toBe(await bindToServer(SERVER, flow.nonce));
     // The challenge is the SHA-256 of the verifier, which never leaves the tab.
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(flow.verifier));
     expect(query.get("code_challenge")).toBe(Buffer.from(digest).toString("base64url"));
@@ -131,7 +133,7 @@ describe("finishOidc", () => {
       access_token: "access",
       token_type: "Bearer",
       expires_in: 300,
-      id_token: idToken(flow.nonce),
+      id_token: idToken(await bindToServer(SERVER, flow.nonce)),
     };
     const { calls, fetcher } = network(json(tokens), json(SESSION));
     const result = await finishOidc(callback, { storage, fetcher });
@@ -160,7 +162,11 @@ describe("finishOidc", () => {
     const { storage, flow, url } = await started(new MapStore(), loopback);
     expect(url.searchParams.get("redirect_uri")).toBe(loopback);
     const callback = new URL(`${loopback}?code=abc&state=${flow.state}`);
-    const tokens = { access_token: "a", token_type: "Bearer", id_token: idToken(flow.nonce) };
+    const tokens = {
+      access_token: "a",
+      token_type: "Bearer",
+      id_token: idToken(await bindToServer(SERVER, flow.nonce)),
+    };
     const { calls, fetcher } = network(json(tokens), json(SESSION));
     await finishOidc(callback, { storage, fetcher });
     const form = new URLSearchParams(String(calls[0]?.init.body));
@@ -191,18 +197,25 @@ describe("finishOidc", () => {
   });
 
   test("refuses an ID token with another nonce before the server sees it", async () => {
-    const { storage, flow } = await started();
-    const callback = new URL(`${ORIGIN}/auth/callback?code=abc&state=${flow.state}`);
-    const tokens = { access_token: "a", token_type: "Bearer", id_token: idToken("other") };
-    const { calls, fetcher } = network(json(tokens));
-    await expect(finishOidc(callback, { storage, fetcher })).rejects.toThrow(OidcError);
-    expect(calls).toHaveLength(1);
+    const other = await bindToServer("https://other.example.com", "nonce");
+    for (const nonce of ["other", other]) {
+      const { storage, flow } = await started();
+      const callback = new URL(`${ORIGIN}/auth/callback?code=abc&state=${flow.state}`);
+      const tokens = { access_token: "a", token_type: "Bearer", id_token: idToken(nonce) };
+      const { calls, fetcher } = network(json(tokens));
+      await expect(finishOidc(callback, { storage, fetcher })).rejects.toThrow(OidcError);
+      expect(calls).toHaveLength(1);
+    }
   });
 
   test("passes the server's refusal on", async () => {
     const { storage, flow } = await started();
     const callback = new URL(`${ORIGIN}/auth/callback?code=abc&state=${flow.state}`);
-    const tokens = { access_token: "a", token_type: "Bearer", id_token: idToken(flow.nonce) };
+    const tokens = {
+      access_token: "a",
+      token_type: "Bearer",
+      id_token: idToken(await bindToServer(SERVER, flow.nonce)),
+    };
     const refused = json({ error: "Your account is disabled.", code: "FORBIDDEN" }, 403);
     const { fetcher } = network(json(tokens), refused);
     await expect(finishOidc(callback, { storage, fetcher })).rejects.toThrow(

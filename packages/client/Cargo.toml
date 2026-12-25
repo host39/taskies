@@ -12,6 +12,7 @@ http = { workspace = true }
 rsauth = { workspace = true, features = ["opaque", "vault"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 taskies-crypto = { workspace = true }
 taskies-domain = { workspace = true }
 taskies-tools = { workspace = true }
@@ -21,6 +22,7 @@ uuid = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+futures-util = { workspace = true }
 getrandom = { workspace = true }
 
 [lints]

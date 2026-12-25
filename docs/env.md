@@ -110,11 +110,12 @@ The manual commands and `seed` use the database connection settings above. Only 
 
 ## Authentication
 
-Sign-in is [rsauth](https://github.com/atb00ker/rsauth) with passwords, OpenID Connect (for example Authelia), email codes and links, passkeys, and forward auth behind a reverse proxy, as `AUTH_METHODS` picks. Its routes are mounted at `/api/auth` (and `/api/admin` for administrators); every `/api/v1` route needs `Authorization: Bearer <token>`, the session token any of the methods returns. rsauth reads these variables (blank counts as unset):
+Sign-in is [rsauth](https://github.com/atb00ker/rsauth) with passwords, OpenID Connect (for example Authelia), email codes and links, passkeys, and forward auth behind a reverse proxy, as `AUTH_METHODS` picks. Its routes are mounted at `/api/auth` (and `/api/admin` for administrators); every `/api/v1` route needs `Authorization: Bearer <token>`, the session token any of the methods returns. rsauth reads these variables (blank counts as unset). A setting that would do nothing, such as one of a method that is not in `AUTH_METHODS`, stops the start and is named in the log:
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `oidc`, `email`, `passkey`, `forward` (for example `password,oidc,email`). `passkey` needs `AUTH_MFA=true` and `AUTH_MFA_WEBAUTHN=true` ([Passkey Sign-In](#passkey-sign-in)), `forward` a reverse proxy ([Forward Auth](#forward-auth)). The web app shows the ones `GET /api/auth/setup` reports |
+| `AUTH_PUBLIC_URL` | required | The address the web app, the desktop and phone apps and the other clients reach the API at, without a path: `https://tasks.example.com` with the web app and the API on one host, the API's own (`https://api.example.com`, the web app's `PUBLIC_API_URL`) when it has another one. Every sign-in is made for this address ([sync.md](./sync.md#authentication)), so with another value, or at another address, nobody signs in. `http://localhost:3000` and `http://127.0.0.1:3000` are two addresses. Behind a reverse proxy it is the proxy's `https` address. Plain `http` works for loopback addresses only |
 | `AUTH_ENCRYPTION_KEY` | required | 32 random bytes as base64url (`openssl rand -base64 32 \| tr '+/' '-_'`), the key that seals display names in the database (rsauth ADR-020). Without it the API does not start; staging and production refuse the sample's value. The same on every instance, from the secret store. Keep a copy apart from the database for as long as any database backup made under it: a restored backup needs the same key |
 | `AUTH_OPAQUE_SETUP` | required while `password` is in `AUTH_METHODS` | The OPAQUE server setup of password sign-in (`opaque-v1:` and 128 bytes as base64url; see [Passwords](#passwords)). Without it the API does not start. A long-lived secret: the same on every instance, from the secret store, and backed up |
 | `AUTH_OPAQUE_SETUP_PREVIOUS` | unset | The setup `AUTH_OPAQUE_SETUP` replaced, while a rotation moves records off it ([Rotate the Setup](#rotate-the-setup)). The API does not start when it is unreadable, equals the current setup, or is set without `password` in `AUTH_METHODS`; staging and production refuse the sample's value. A secret like the current setup |
@@ -124,9 +125,9 @@ Sign-in is [rsauth](https://github.com/atb00ker/rsauth) with passwords, OpenID C
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime |
 | `AUTH_TRUSTED_PROXIES` | empty | IPs or CIDRs whose `X-Forwarded-For` is trusted; list the reverse proxy, or every client shares its address in the per-IP limits |
-| `AUTH_LOCKOUT_THRESHOLD` | `5` | Wrong passwords in a row before the account locks |
+| `AUTH_LOCKOUT_THRESHOLD` | `5` | Wrong passwords in a row before the account locks. A device that signed in to the account before counts for itself, so strangers cannot lock it out |
 | `AUTH_LOCKOUT_MINUTES` | `15` | First lockout length (doubles each time) |
-| `AUTH_LOCKOUT_MAX_MINUTES` | `1440` | Longest lockout |
+| `AUTH_LOCKOUT_MAX_MINUTES` | `60` | Longest lockout |
 | `AUTH_IP_FAILURE_LIMIT` | `30` | Failed sign-ins (passwords and email codes) per client IP per 15 minutes |
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP per minute to the public auth routes |
 | `AUTH_VAULT` | `true` (Taskies turns it on when unset) | rsauth's key vault at `/api/auth/vault`, where end-to-end encryption keeps each account's wrapped keys ([e2ee.md](./e2ee.md)). The API refuses to start with `false` |
@@ -222,7 +223,7 @@ The apps' redirect URIs: list `http://127.0.0.1/callback` without a port, since 
 
 Every release also carries `taskies-server-authelia-<version>-x86_64-linux-gnu.tar.gz`: the same `server` and `migrate`, built with OpenID Connect as the only sign-in method. Password, email, and passkey sign-in and security keys are compiled out (no code, routes, or crates of theirs), which suits a server where Authelia decides who signs in and runs the second factor. The SMTP mailer stays, for signup approval mail.
 
-- Set `AUTH_METHODS=oidc` and the `AUTH_OIDC_*` settings above; the bundled `env.sample` already says `oidc`. Any other method in `AUTH_METHODS` stops the API at startup (`rsauth.config.invalid AUTH_METHODS`), and so does `AUTH_MFA_WEBAUTHN=true`. `AUTH_OPAQUE_SETUP` and the `AUTH_EMAIL_*` settings are not read.
+- Set `AUTH_METHODS=oidc` and the `AUTH_OIDC_*` settings above; the bundled `env.sample` already says `oidc`. Any other method in `AUTH_METHODS` stops the API at startup (`rsauth.config.invalid AUTH_METHODS`), and so do `AUTH_MFA_WEBAUTHN=true` and the settings of the other methods (`AUTH_OPAQUE_*`, `AUTH_REGISTRATION`, `AUTH_LOCKOUT_*`, `AUTH_EMAIL_*`).
 - The first administrator signs in with Authelia on the first run and gives the setup token (`AUTH_SETUP_TOKEN`, or the one logged as `rsauth.setup.token-issued`), as with the regular build.
 - Build it yourself with `cargo build --release -p taskies-api --no-default-features --features oidc,smtp --bin server`. `scripts/check-authelia.sh` lints that build without warnings and fails when its dependency graph holds a crate of another method (OPAQUE, WebAuthn, Microsoft); CI and the release job run it.
 
@@ -299,11 +300,11 @@ Add `email` to `AUTH_METHODS` and configure a mailer ([Mail](#mail)); without on
 | `AUTH_EMAIL_TTL_MINUTES` | `15` | How long a code and its link work (1 to 60) |
 | `AUTH_EMAIL_PER_HOUR` | `5` | Mails per address per hour |
 | `AUTH_EMAIL_IP_PER_HOUR` | `30` | Requests for a mail per client IP per hour |
-| `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be to change the account's email address or to set up its key vault (turning end-to-end encryption on) (1 to 1440); older sessions get `REAUTH_REQUIRED` and must sign in again |
+| `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be to change the account's email address or to set up its key vault (turning end-to-end encryption on) (1 to 1440); older sessions get `REAUTH_REQUIRED` and must sign in again. The first second factor and every sign-in passkey need a fresh confirmation too, but there the password or a mailed code is enough |
 
 ### Password Recovery
 
-With `password` and `email` on and `AUTH_PASSWORD_RECOVERY_URL` set, the sign-in form offers "Forgot password?". The server mails a code and a link to the account's confirmed address (addresses are confirmed by email sign-in or an address change; others get no mail, and the answer is the same for every address). The code is typed in the tab that asked; the link opens the web app's `/auth/recover` page in the browser that asked, which redeems it only when the new password is submitted. Redeeming signs the account out everywhere and returns a one-time enrollment, with which the device registers the new password over OPAQUE (`/api/auth/opaque/enroll/start` and `/finish`): the server never sees it, and the old password works until then. A reset does not unlock end-to-end encryption: that needs the passphrase, a security key, or the recovery key ([e2ee.md](./e2ee.md)).
+With `password` and `email` on and `AUTH_PASSWORD_RECOVERY_URL` set, the sign-in form offers "Forgot password?". The server mails a code and a link to the account's confirmed address (addresses are confirmed by email sign-in or an address change; others get no mail, and the answer is the same for every address). The code is typed in the tab that asked; the link opens the web app's `/auth/recover` page in the browser that asked, which redeems it only when the new password is submitted. The new password ends the account's sign-in passkeys, and the page names the address whose mailed codes can still sign in. Redeeming signs the account out everywhere and returns a one-time enrollment, with which the device registers the new password over OPAQUE (`/api/auth/opaque/enroll/start` and `/finish`): the server never sees it, and the old password works until then. A reset does not unlock end-to-end encryption: that needs the passphrase, a security key, or the recovery key ([e2ee.md](./e2ee.md)).
 
 ### Signup Approval
 

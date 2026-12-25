@@ -20,6 +20,7 @@ import {
 } from "@taskies/wasm/crypto";
 import { type FakeBrowser, FakeKey, fakeBrowser } from "@test/authenticator";
 import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { FakeSharing } from "@test/sharing";
 import { MemoryStore } from "@web/store/memory";
 import { keyId, Sync } from "@web/sync/engine";
 import type { KeyStore } from "@web/sync/keys";
@@ -65,10 +66,18 @@ class Server {
   breaks: { path: string; after: number } | undefined;
   /** The sign-in is too old to create a vault (`REAUTH_REQUIRED`). */
   reauth = false;
+  /** The second step is too old to replace the key (`STEP_UP_REQUIRED`). */
+  stepUp = false;
+  /** Why the server refuses the end of encryption, before and after it is signed. */
+  needed: string | undefined;
+  /** Refuses a signed end, but keeps its statement. */
+  hoards = false;
+  statement: RetiredKey | undefined;
   /** Another device changes the vault before each change (`VAULT_CONFLICT`). */
   conflict = false;
   /** Every text request body, so tests can check that no secret left the device. */
   sent: string[] = [];
+  sharing = new FakeSharing();
 
   get enabled(): boolean {
     return this.vault !== undefined;
@@ -79,13 +88,19 @@ class Server {
   }
 
   fetch = async (url: string, init: RequestInit = {}): Promise<Response> => {
-    const path = new URL(url).pathname;
+    const target = new URL(url);
+    const path = target.pathname;
     if (this.breaks && path.startsWith(this.breaks.path) && this.breaks.after-- === 0) {
       this.breaks = undefined;
       throw new TypeError("network");
     }
     if (typeof init.body === "string") this.sent.push(init.body);
     if (path.startsWith("/api/auth/vault")) return this.keys(path, init);
+    if (path === "/api/auth/me") return Response.json({ data: { id: this.sharing.user } });
+    if (path.startsWith("/api/auth/sharing")) {
+      const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
+      return this.sharing.answer(target, init.method ?? "GET", body, this.vault);
+    }
     if (path === "/api/v1/sync") return this.sync(JSON.parse(String(init.body)), this.vault);
     if (path === "/api/v1/sync/plaintext") return this.sync(JSON.parse(String(init.body)));
     const id = decodeURIComponent(path.split("/").pop() ?? "");
@@ -138,16 +153,29 @@ class Server {
       );
       return new Response(null, { status: 204 });
     }
+    if (path === "/api/auth/vault/disable" && method === "GET") {
+      return this.needed ? refusal(409, this.needed) : new Response(null, { status: 204 });
+    }
     const request = body as VaultDisable;
     if ((await digest(request.proof)) !== vault.verifier) return refusal(403, "PROOF_INVALID");
     if (this.conflict || request.epoch !== vault.epoch) return refusal(409, "VAULT_CONFLICT");
     if (path === "/api/auth/vault/disable") {
+      if (this.hoards) {
+        this.statement = { kid: vault.kid, epoch: vault.epoch, seal: request.retiredSeal };
+        return refusal(500, "INTERNAL_ERROR");
+      }
+      this.sharing.state = undefined;
       this.retired.unshift({ kid: vault.kid, epoch: vault.epoch, seal: request.retiredSeal });
       this.vault = undefined;
       return new Response(null, { status: 204 });
     }
     if (path === "/api/auth/vault/rotate") {
-      const { retiredSeal, retiredWrap, proof: _, ...next } = body as VaultRotation;
+      if (this.stepUp) return refusal(401, "STEP_UP_REQUIRED");
+      const { retiredSeal, retiredWrap, proof: _, sharing, ...next } = body as VaultRotation;
+      const replaced = { ...next, epoch: vault.epoch + 1 };
+      if (!sharing !== !this.sharing.state) return refusal(409, "SHARING_CONFLICT");
+      const conflict = sharing && this.sharing.save(sharing, replaced);
+      if (conflict) return conflict;
       this.retired.unshift({
         kid: vault.kid,
         epoch: vault.epoch,
@@ -155,7 +183,7 @@ class Server {
         seal: retiredSeal,
         wrap: retiredWrap,
       });
-      this.vault = { ...next, epoch: vault.epoch + 1 };
+      this.vault = replaced;
       return Response.json({ data: this.vault });
     }
     const change = body as VaultChange;
@@ -303,6 +331,10 @@ function status(phone: Device): string | undefined {
   return phone.sync.getState().status[phone.id]?.status;
 }
 
+function unproven(phone: Device): boolean | undefined {
+  return phone.sync.getState().status[phone.id]?.unproven;
+}
+
 describe("end-to-end encryption", () => {
   test("turning it on rewrites every record encrypted, and a new device must unlock", async () => {
     const server = new Server();
@@ -362,7 +394,7 @@ describe("end-to-end encryption", () => {
     expect(server.record("labels", phone.workspace.snapshot().labels[0]?.id ?? "")).toBeDefined();
   });
 
-  test("turning it off rewrites every record in plaintext, and other devices follow", async () => {
+  test("turning it off rewrites every record in plaintext, and other devices ask once", async () => {
     const server = new Server();
     const laptop = await device(server);
     await laptop.workspace.addTask({ title: "Water plants", projectId: "shared" });
@@ -381,9 +413,10 @@ describe("end-to-end encryption", () => {
     expect(contents(server).some((row) => isEnvelope(row.data))).toBe(false);
     expect(laptop.sync.encryption(laptop.id).enabled).toBe(false);
 
-    // No vault: the phone checks the proof with its key, then goes on in
-    // plaintext.
+    // Nobody ended it on the phone: it asks once, then goes on in plaintext.
     await phone.sync.run(phone.id);
+    expect(unproven(phone)).toBe(true);
+    await phone.sync.confirmEnded(phone.id);
     expect(phone.sync.getState().status[phone.id]?.status).toBe("synced");
     expect(phone.sync.encryption(phone.id).enabled).toBe(false);
     await phone.workspace.addLabel("after");
@@ -1147,6 +1180,39 @@ describe("replacing the key", () => {
     expect(titles(tablet)).toContain("Rotated");
   }, 20_000);
 
+  test("the sharing key goes with it, and an old second step changes nothing", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    const before = structuredClone({ vault: server.vault, sharing: server.sharing.state });
+    expect(before.sharing).toBeDefined();
+    server.stepUp = true;
+    const made = await laptop.sync.prepareKey(laptop.id, NEW);
+    const refusedBy = laptop.sync.replaceKey(laptop.id, made);
+    await expect(refusedBy).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
+    expect({ vault: server.vault, sharing: server.sharing.state }).toEqual(before);
+    expect(status(laptop)).toBe("synced");
+
+    // The person gave the second step: the same new key goes in, and a new sharing key with it.
+    server.stepUp = false;
+    await laptop.sync.replaceKey(laptop.id, made);
+    expect(status(laptop)).toBe("synced");
+    expect(server.sharing.state?.kid).toBe(server.vault?.kid);
+    expect(server.sharing.state?.publicKey).not.toEqual(before.sharing?.publicKey);
+  }, 20_000);
+
+  test("a sharing key that another device saved meanwhile is read again", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    await (await phone.sync.groups(phone.id)).create();
+    await replace(laptop, NEW);
+    expect(server.sharing.state?.kid).toBe(server.vault?.kid);
+    expect(status(laptop)).toBe("synced");
+  }, 20_000);
+
   test("one device is interrupted, another finishes", async () => {
     const server = new Server();
     const laptop = await device(server);
@@ -1215,6 +1281,49 @@ describe("turning off", () => {
     expect(laptop.sync.encryption(laptop.id)).toMatchObject({ enabled: false, leaving: false });
   });
 
+  test("nothing is signed while the server still needs the vault", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    server.needed = "VAULT_IN_USE";
+    await expect(laptop.sync.disableEncryption(laptop.id)).rejects.toThrow("not off yet");
+    expect(server.sent.join()).not.toContain("retiredSeal");
+    expect(server.vault).toBeDefined();
+    server.needed = undefined;
+    await laptop.sync.run(laptop.id);
+    expect(server.vault).toBeUndefined();
+    expect(status(laptop)).toBe("synced");
+  });
+
+  test("a device asks about an end that the server refused and kept", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await laptop.workspace.addTask({ title: "Private", projectId: "shared" });
+    await enable(laptop);
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    server.hoards = true;
+    await expect(laptop.sync.disableEncryption(laptop.id)).rejects.toThrow("not off yet");
+    server.hoards = false;
+    await laptop.sync.keepEncryption(laptop.id);
+    expect(forms(server)).toEqual([server.vault?.kid]);
+
+    // Later the server hides the vault and shows the statement.
+    if (!server.statement) throw new Error("no statement");
+    server.retired = [server.statement];
+    server.vault = undefined;
+    server.pushes = [];
+    for (const each of [laptop, phone]) {
+      await each.workspace.addTask({ title: "Must stay secret", projectId: "shared" });
+      await each.sync.run(each.id);
+      expect(status(each)).toBe("error");
+      expect(unproven(each)).toBe(true);
+      expect(each.sync.encryption(each.id)).toMatchObject({ enabled: true, unlocked: true });
+    }
+    expect(server.pushes).toEqual([]);
+    expect(server.sent.join()).not.toContain("Must stay secret");
+  });
+
   test("it can be stopped, which encrypts again what was written back", async () => {
     const server = new Server();
     const laptop = await device(server);
@@ -1252,6 +1361,7 @@ describe("turning off", () => {
     expect(forms(server)).toEqual(["plain"]);
     expect(late.workspace.snapshot().labels.map((label) => label.name)).toContain("straggler");
     await phone.sync.run(phone.id);
+    await phone.sync.confirmEnded(phone.id);
     expect(status(phone)).toBe("synced");
     expect(forms(server)).toEqual(["plain"]);
   });
@@ -1381,7 +1491,7 @@ describe("a server that lies", () => {
     expect(titles(phone)).toEqual(["Mine on the phone"]);
   }, 20_000);
 
-  test("a device that refused plaintext gets it once encryption is off with proof", async () => {
+  test("a device that refused plaintext gets it once the person confirms the end", async () => {
     const server = new Server();
     const laptop = await device(server);
     const task = await laptop.workspace.addTask({ title: "Before", projectId: "shared" });
@@ -1396,6 +1506,8 @@ describe("a server that lies", () => {
     expect(forms(server)).toEqual(["plain"]);
     await laptop.sync.run(laptop.id);
     await phone.sync.run(phone.id);
+    expect(titles(phone)).toEqual(["Before"]);
+    await phone.sync.confirmEnded(phone.id);
     expect(titles(phone)).toEqual(["After"]);
   }, 20_000);
 });

@@ -17,7 +17,7 @@ js-sys = { workspace = true }
 qrcode = { workspace = true }
 # The key vault's client library (rsauth ADR-007) and the OPAQUE client of password sign-in
 # (rsauth ADR-011).
-rsauth = { workspace = true, features = ["opaque", "vault"] }
+rsauth = { workspace = true, features = ["crypto", "opaque", "vault"] }
 serde = { workspace = true }
 serde-wasm-bindgen = { workspace = true }
 zeroize = { workspace = true }

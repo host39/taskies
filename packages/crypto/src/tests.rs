@@ -125,7 +125,14 @@ fn a_new_key_leads_to_every_key_it_replaced() {
     for pair in keys.windows(2) {
         let [old, new] = pair else { unreachable!() };
         let (rotation, next) = new
-            .rotate(&mut random, old, &header, slots(new), Some(header.epoch))
+            .rotate(
+                &mut random,
+                old,
+                &header,
+                slots(new),
+                Some(header.epoch),
+                None,
+            )
             .expect("rotated");
         retired.push(RetiredKey {
             kid: header.kid,

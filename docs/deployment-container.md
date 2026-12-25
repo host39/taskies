@@ -14,7 +14,7 @@ Create the PostgreSQL database first. Store the [API environment](./env.md) outs
 
 ### Sign-In
 
-For sign-in set `AUTH_METHODS` (`password`, `oidc`, `email`, `passkey`, `forward`, comma-separated), with `password` also `AUTH_OPAQUE_SETUP` from your secret store (generate it once, [env.md](./env.md#passwords)), set `AUTH_ENCRYPTION_KEY` (`openssl rand -base64 32 | tr '+/' '-_'`, from your secret store, with a copy kept apart from the database backups), set `AUTH_SETUP_TOKEN` (or copy the generated one from the log, `rsauth.setup.token-issued`) to create the first administrator, decide on `AUTH_REGISTRATION` (`off`, `pending` or `open`), and list the reverse proxy in `AUTH_TRUSTED_PROXIES`.
+For sign-in set `AUTH_PUBLIC_URL` to the address the apps reach the API at (`https://tasks.example.com`, or `https://api.example.com` when the API has a host of its own; [env.md](./env.md#authentication)), set `AUTH_METHODS` (`password`, `oidc`, `email`, `passkey`, `forward`, comma-separated) and only the settings of those methods, with `password` also `AUTH_OPAQUE_SETUP` from your secret store (generate it once, [env.md](./env.md#passwords)), set `AUTH_ENCRYPTION_KEY` (`openssl rand -base64 32 | tr '+/' '-_'`, from your secret store, with a copy kept apart from the database backups), set `AUTH_SETUP_TOKEN` (or copy the generated one from the log, `rsauth.setup.token-issued`) to create the first administrator, decide on `AUTH_REGISTRATION` (`off`, `pending` or `open`), and list the reverse proxy in `AUTH_TRUSTED_PROXIES`.
 
 - **OpenID Connect (Authelia):** register a public client with PKCE `S256` whose redirect URI is the web app's `https://<web app>/auth/callback`, allow the web app's origin to call the token endpoint (CORS), and set `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_ID` and `AUTH_OIDC_NAME`. The API needs outbound HTTPS to the provider. Example in [env.md](./env.md#openid-connect).
 - **Forward auth:** a portal such as Authelia at the reverse proxy can sign people in to the web app without a second login. The API must then be reachable only through that proxy. Caddy example and rules in [env.md](./env.md#forward-auth).
@@ -34,7 +34,7 @@ curl --fail http://127.0.0.1:3000/health/ready
 
 Run the probe once the server logs `api.server.listening`. Terminate TLS at the proxy and forward requests to `http://127.0.0.1:3000`. For a proxy in Docker, use a shared private network and forward to `http://taskies-api:3000` without publishing the port. Keep the API off the public network.
 
-The server closes a connection that has not sent its request headers within 10 seconds and holds at most 1,024 connections at once (more wait to be accepted). A request, including reading its body, that takes longer than 30 seconds, or 10 minutes for the signed-in routes under `/api/v1` (uploads, first syncs, restores), gets `408 REQUEST_TIMEOUT`. The proxy's own timeouts should not be shorter. The limits are `Limits` in `apps/api/src/helpers/serve.rs` and the timeouts in `packages/middleware/src/deadline.rs`.
+The server closes a connection that has not sent its request headers within 10 seconds and holds at most 1,024 connections at once (more wait to be accepted). A request, including reading its body, that takes longer than 30 seconds, or 10 minutes for the signed-in routes under `/api/v1` (uploads, first syncs, restores), gets `408 REQUEST_TIMEOUT`. Bodies other than files have 60 seconds to arrive. The proxy's own timeouts should not be shorter. The limits are `Limits` in `apps/api/src/helpers/serve.rs` and the timeouts in `packages/middleware/src/deadline.rs`.
 
 ## Migrations
 
@@ -78,12 +78,12 @@ docker run -d --name taskies-mcp --read-only -p 3100:3100 \
 ```
 
 - Publish the whole host through the reverse proxy over HTTPS (`https://mcp.example.com`): `/mcp`, the sign-in routes `/authorize`, `/callback`, `/unlock`, `/token`, `/register`, and `/.well-known/oauth-*`. `TASKIES_MCP_URL` is that address; AI clients add `https://mcp.example.com/mcp`.
-- `TASKIES_MCP_SERVER` is the API's base URL. To reach it over a private network without TLS (`http://api:3000` on a Docker network), also set `TASKIES_MCP_ALLOW_HTTP=true`; never across the internet, as session tokens would travel in the clear.
+- `TASKIES_MCP_SERVER` is the API's base URL. When that is not the API's `AUTH_PUBLIC_URL`, set `TASKIES_MCP_APP_URL` to it: sign-ins are made for that address. To reach the API over a private network without TLS (`http://api:3000` on a Docker network), also set `TASKIES_MCP_ALLOW_HTTP=true`; never across the internet, as session tokens would travel in the clear.
 - With OpenID Connect on the API, register `https://mcp.example.com/callback` as another redirect URI of the same client ([mcp.md](./mcp.md#openid-connect)); the container then needs outbound HTTPS to the provider. Do not put a portal in front of this host: AI clients cannot pass it.
 - `TASKIES_MCP_ORIGINS` lists browser origins that may call `/mcp` (comma-separated); requests with any other `Origin` header are refused.
 - It keeps sign-ins, data keys and records in memory and nothing on disk, so it needs no volume; after a restart people sign in again. Logs go to stderr; `TASKIES_MCP_LOG=info` logs sign-ins and each tool call by name, never a secret.
 - Whoever runs it can read the tasks of everyone who signs in there, encrypted accounts included ([mcp.md](./mcp.md#trust)).
-- Every sign-in through it reaches the API from its address, so the API's per-address limit (`AUTH_IP_FAILURE_LIMIT`, [env.md](./env.md#authentication)) counts the failed sign-ins of everyone using it together; the per-account lockout still applies to each account.
+- Every sign-in through it reaches the API from its address, so the API's per-address limit (`AUTH_IP_FAILURE_LIMIT`, [env.md](./env.md#authentication)) counts the failed sign-ins of everyone using it together; the per-account lockout still applies to each account. It keeps no device token, as one would stand for everybody who signs in there.
 
 ## Web App
 
@@ -92,5 +92,7 @@ pnpm install --frozen-lockfile
 make wasm
 PUBLIC_API_URL=https://api.example.com pnpm --filter @taskies/web build
 ```
+
+`PUBLIC_API_URL` is the API's `AUTH_PUBLIC_URL`.
 
 Serve `apps/web/dist` from a static host with a fallback to `index.html` for client-side routes. [pwa.md](pwa.md#serving-it) has the headers that the installed web app needs. Add the web origin (`https://app.example.com`) to the API's `CORS_ALLOWED_ORIGINS`.

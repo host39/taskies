@@ -40,6 +40,7 @@ beforeAll(async () => {
 });
 
 const PASSPHRASE = "correct horse battery";
+const SERVER = "https://tasks.example.com";
 /** A new vault of epoch 1, as the server would store it, and its key. */
 const vault = () => {
   const made = createVault(PASSPHRASE, 1);
@@ -60,15 +61,18 @@ describe("standing", () => {
 
   test("an ended key needs proof from a holder of it", () => {
     const { header, keys } = vault();
-    expect(standing(undefined, 0, undefined, [])).toBe("off");
-    expect(standing(undefined, 0, header, [])).toBe("locked");
-    expect(standing(keys, 1, header, [])).toBe("unlocked");
-    expect(name(() => standing(keys, 2, header, []))).toBe("Rollback");
-    expect(name(() => standing(keys, 1, undefined, []))).toBe("Unproven");
+    expect(standing(undefined, 0, undefined, [], false)).toBe("off");
+    expect(standing(undefined, 0, header, [], false)).toBe("locked");
+    expect(standing(keys, 1, header, [], false)).toBe("unlocked");
+    expect(name(() => standing(keys, 2, header, [], false))).toBe("Rollback");
+    expect(name(() => standing(keys, 1, undefined, [], false))).toBe("Unproven");
     const { epoch, retiredSeal } = disableVault(header, keys, 1);
     const off: RetiredKey = { kid: keys.kid, epoch, seal: retiredSeal };
-    expect(standing(keys, 1, undefined, [off])).toBe("off");
-    expect(name(() => standing(keys, 1, undefined, [{ ...off, epoch: 2 }]))).toBe("Unproven");
+    expect(standing(keys, 1, undefined, [off], false)).toBe("ended");
+    expect(standing(keys, 1, undefined, [off], true)).toBe("off");
+    expect(name(() => standing(keys, 1, undefined, [{ ...off, epoch: 2 }], false))).toBe(
+      "Unproven"
+    );
   });
 
   test("a replaced key still opens through the new one", () => {
@@ -84,8 +88,8 @@ describe("standing", () => {
       seal: rotation.retiredSeal,
       wrap: rotation.retiredWrap,
     };
-    expect(standing(keys, 1, next, [retired])).toBe("locked");
-    expect(standing(replacement.keys, 2, next, [])).toBe("unlocked");
+    expect(standing(keys, 1, next, [retired], false)).toBe("locked");
+    expect(standing(replacement.keys, 2, next, [], false)).toBe("unlocked");
     expect(olderKeys(replacement.keys, [retired])).toEqual([keys]);
     expect(olderKeys(keys, [retired])).toEqual([]);
   });
@@ -139,7 +143,7 @@ const POINT = "4vKuCmq8TnGohKlhxQBRX1jjC2qlgt2NtqZZReCNLXY";
 
 describe("opaque", () => {
   test("makes base64url messages without sending the password", () => {
-    const login = opaqueLogin(PASSPHRASE);
+    const login = opaqueLogin(PASSPHRASE, SERVER);
     expect(login.request).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(login.request).not.toContain(btoa(PASSPHRASE).replace(/=+$/, ""));
     login.free();
@@ -161,7 +165,7 @@ describe("opaque", () => {
         "WeakPassword"
       )
     ).toBe(true);
-    const login = opaqueLogin(PASSPHRASE);
+    const login = opaqueLogin(PASSPHRASE, SERVER);
     expect(
       isOpaqueError(
         thrown(() => login.finish("not base64url!")),
@@ -171,7 +175,7 @@ describe("opaque", () => {
   });
 
   test("a response that is not the account's record does not open", () => {
-    const login = opaqueLogin(PASSPHRASE);
+    const login = opaqueLogin(PASSPHRASE, SERVER);
     // Evaluated element, masking nonce, masked response, server nonce, server key share, MAC.
     const response = Buffer.alloc(320, 7);
     for (const offset of [0, 224]) Buffer.from(POINT, "base64url").copy(response, offset);

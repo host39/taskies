@@ -1,22 +1,23 @@
 import type { Account } from "@taskies/wasm";
 import { describe, Failure, Field } from "@web/components/Accounts/Field";
-import { ProofDialog } from "@web/components/Accounts/TwoStep";
+import { useProof } from "@web/components/Accounts/useProof";
+import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefButton, PrefGroup } from "@web/components/Settings/Pref";
 import {
-  type Ask,
   changePassword,
-  mfaStatus,
-  type Proof,
+  emailAddress,
+  endedNote,
+  failed,
+  type PasswordSet,
+  removeEmail,
   setupStatus,
   stepped,
-  stepUpOptions,
 } from "@web/sync/auth";
 import type { PasswordRewrap } from "@web/sync/engine";
 import { useSync } from "@web/sync/hooks";
-import { signInKey, signInKeys } from "@web/sync/webauthn";
 import { type FormEvent, useEffect, useId, useState } from "react";
-import { LuKeyRound } from "react-icons/lu";
+import { LuKeyRound, LuMailX } from "react-icons/lu";
 
 /** What a password change says once done, by what happened to the vault's password slot. */
 const CHANGED: Record<PasswordRewrap, string> = {
@@ -27,37 +28,27 @@ const CHANGED: Record<PasswordRewrap, string> = {
   none: "Password changed. Other devices have to sign in again.",
 };
 
-/** A factor prompt waiting for the person (the step-up a password change may need). */
-type Asking = {
-  again: boolean;
-  code: boolean;
-  recovery: boolean;
-  key: boolean;
-  resolve: (proof: Proof) => void;
-  reject: (error: Error) => void;
-};
-
-function cancelled(): Error {
-  const error = new Error("Cancelled.");
-  error.name = "Cancelled";
-  return error;
-}
-
 /**
  * Settings, Accounts: the sign-in password of a Taskies account, where the server offers
  * password sign-in. "Change password" runs OPAQUE on this device (the passwords never leave it),
  * steps the session up first where two-step sign-in asks for it, and then wraps the vault's
  * password slot again with the new password's export key (`docs/e2ee.md`, "Password Slot").
  */
-export function Password({ account }: { account: Account }) {
+export function Password({ account, onChanged }: { account: Account; onChanged: () => void }) {
   const sync = useSync();
   const token = sync?.secret(account.id);
   const [offered, setOffered] = useState(false);
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const [mail, setMail] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!token) return;
     let live = true;
+    emailAddress(account.url, token).then(
+      (address) => live && setMail(address ?? null),
+      () => undefined
+    );
     setupStatus(account.url).then(
       (setup) => live && setOffered(setup.methods.includes("password")),
       () => undefined
@@ -65,7 +56,7 @@ export function Password({ account }: { account: Account }) {
     return () => {
       live = false;
     };
-  }, [account.url]);
+  }, [account.url, token]);
 
   if (!token || !offered) return null;
   return (
@@ -79,13 +70,26 @@ export function Password({ account }: { account: Account }) {
           setOpen(true);
         }}
       />
+      {mail && (
+        <RemoveMail
+          account={account}
+          token={token}
+          mail={mail}
+          onDone={(result) => {
+            setMail(null);
+            setDone(result);
+          }}
+        />
+      )}
       <ChangeDialog
         open={open}
         account={account}
         token={token}
         onClose={(result) => {
           setOpen(false);
-          if (result) setDone(result);
+          if (!result) return;
+          setDone(result);
+          onChanged();
         }}
       />
     </PrefGroup>
@@ -111,32 +115,16 @@ function ChangeDialog({
   const [again, setAgain] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ message: string } | null>(null);
-  const [asking, setAsking] = useState<Asking | null>(null);
   const url = account.url;
+  const { ask, dialog } = useProof(url, token);
 
-  const close = (result?: string) => {
+  const close = (result?: string, ended?: PasswordSet) => {
     setCurrent("");
     setNext("");
     setAgain("");
     setProblem(null);
-    onClose(result);
-  };
-
-  // A step-up asks for whichever factor the account has and this device can give.
-  const ask: Ask = async (repeat) => {
-    const status = await mfaStatus(url, token);
-    const factors = status?.factors ?? [];
-    const codes = status?.recoveryCodes ?? 0;
-    return new Promise<Proof>((resolve, reject) =>
-      setAsking({
-        again: repeat,
-        code: factors.includes("totp") || codes > 0,
-        recovery: codes > 0,
-        key: factors.includes("webauthn") && signInKeys(),
-        resolve,
-        reject,
-      })
-    );
+    const note = ended && endedNote(ended);
+    onClose(note ? `${result} ${note}` : result);
   };
 
   const submit = async (event: FormEvent) => {
@@ -145,7 +133,7 @@ function ChangeDialog({
     setBusy(true);
     setProblem(null);
     try {
-      const exportKey = await stepped(url, token, ask, () =>
+      const { exportKey, ...ended } = await stepped(url, token, ask, () =>
         changePassword(url, token, { current, next })
       );
       // The new password's export key wraps the password slot again at once, then is zeroed.
@@ -154,13 +142,14 @@ function ChangeDialog({
         if (sync) result = await sync.rewrapPassword(account.id, exportKey);
       } catch (caught) {
         close(
-          `Password changed, but your password unlock could not be updated (${describe(caught)}). Unlock another way, then replace it under End-to-end encryption.`
+          `Password changed, but your password unlock could not be updated (${describe(caught)}). Unlock another way, then replace it under End-to-end encryption.`,
+          ended
         );
         return;
       } finally {
         exportKey.fill(0);
       }
-      close(CHANGED[result]);
+      close(CHANGED[result], ended);
     } catch (caught) {
       if (!(caught instanceof Error && caught.name === "Cancelled")) {
         setProblem({ message: describe(caught) });
@@ -219,27 +208,61 @@ function ChangeDialog({
           </div>
         </form>
       </Dialog>
-      {asking && (
-        <ProofDialog
-          open
-          again={asking.again}
-          code={asking.code}
-          recovery={asking.recovery}
-          onKey={
-            asking.key
-              ? async () => ({ credential: await signInKey(await stepUpOptions(url, token)) })
-              : undefined
-          }
-          onProof={(proof) => {
-            setAsking(null);
-            asking.resolve(proof);
-          }}
-          onCancel={() => {
-            setAsking(null);
-            asking.reject(cancelled());
-          }}
-        />
-      )}
+      {dialog}
+    </>
+  );
+}
+
+/** Removes the address whose mailed codes can sign in. */
+function RemoveMail({
+  account,
+  token,
+  mail,
+  onDone,
+}: {
+  account: Account;
+  token: string;
+  mail: string;
+  /** What to say once it is removed. */
+  onDone: (result: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const { ask, dialog } = useProof(account.url, token);
+  const remove = async () => {
+    setOpen(false);
+    setProblem(null);
+    try {
+      await stepped(account.url, token, ask, () => removeEmail(account.url, token));
+      onDone(`${mail} can no longer sign in.`);
+    } catch (caught) {
+      if (caught instanceof Error && caught.name === "Cancelled") return;
+      setProblem(
+        failed(caught, "REAUTH_REQUIRED")
+          ? "Sign out of this account and in again, then remove it."
+          : describe(caught)
+      );
+    }
+  };
+  return (
+    <>
+      <PrefButton
+        icon={<LuMailX aria-hidden size={24} />}
+        title="Remove Email Address"
+        summary={problem ?? `Codes mailed to ${mail} sign in to this account.`}
+        onClick={() => setOpen(true)}
+      />
+      <ConfirmDialog
+        open={open}
+        title={`Remove ${mail}?`}
+        confirm="Remove"
+        onCancel={() => setOpen(false)}
+        onConfirm={() => void remove()}
+      >
+        Codes mailed to it no longer sign in or recover the password. Other devices signed in to
+        this account have to sign in again.
+      </ConfirmDialog>
+      {dialog}
     </>
   );
 }

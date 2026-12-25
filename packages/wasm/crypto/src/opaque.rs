@@ -14,6 +14,7 @@
 
 use js_sys::{Error, Object, Reflect, Uint8Array};
 use rsauth::base64url::{decode, encode};
+use rsauth::bind_to_server;
 use rsauth::opaque::{ClientError, Login, Registration};
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 use zeroize::Zeroizing;
@@ -40,7 +41,7 @@ fn message(response: &str) -> Result<Vec<u8>, JsValue> {
 
 /// What a finish returns: `{ message, exportKey }`, the message for the server (base64url) and
 /// the export key as fresh bytes outside WebAssembly's memory.
-fn finished(message: &[u8], export_key: &[u8]) -> Result<JsValue, JsValue> {
+fn finished(message: &[u8], export_key: &[u8]) -> Result<Object, JsValue> {
     let result = Object::new();
     Reflect::set(&result, &"message".into(), &encode(message).into())?;
     Reflect::set(
@@ -48,7 +49,7 @@ fn finished(message: &[u8], export_key: &[u8]) -> Result<JsValue, JsValue> {
         &"exportKey".into(),
         &Uint8Array::from(export_key).into(),
     )?;
-    Ok(result.into())
+    Ok(result)
 }
 
 /// A sign-in in progress: `request` goes to `POST /auth/opaque/login/start`, and `finish` turns
@@ -77,16 +78,25 @@ impl OpaqueLogin {
         self.request.clone()
     }
 
-    /// `{ message, exportKey }`: the credential finalization for the server's credential
-    /// response, and the export key of this sign-in. Throws `WrongPassword` when the password
+    /// `{ message, exportKey, serverProof }`: the credential finalization for the server's
+    /// credential response, the export key of this sign-in, and the proof that it is for the
+    /// server at the origin `server` (rsauth ADR-027). Throws `WrongPassword` when the password
     /// does not open the record.
-    pub fn finish(&mut self, password: String, response: &str) -> Result<JsValue, JsValue> {
+    pub fn finish(
+        &mut self,
+        password: String,
+        response: &str,
+        server: &str,
+    ) -> Result<JsValue, JsValue> {
         let password = Zeroizing::new(password);
         let state = self.state.take().ok_or_else(spent)?;
         let logged = state
             .finish(&password, &message(response)?)
             .map_err(thrown)?;
-        finished(&logged.finalization, &logged.export_key)
+        let result = finished(&logged.finalization, &logged.export_key)?;
+        let proof = bind_to_server(server, &encode(&logged.session_key));
+        Reflect::set(&result, &"serverProof".into(), &proof.into())?;
+        Ok(result.into())
     }
 }
 
@@ -125,6 +135,6 @@ impl OpaqueRegistration {
         let registered = state
             .finish(&password, &message(response)?)
             .map_err(thrown)?;
-        finished(&registered.upload, &registered.export_key)
+        Ok(finished(&registered.upload, &registered.export_key)?.into())
     }
 }
