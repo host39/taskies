@@ -117,22 +117,24 @@ async function run(browser, callback) {
     })
   );
   assert(access_token);
-  const tool = async (id, name, text) => {
+  const tool = async (id, name, args) => {
     const answer = await post(
       "/mcp",
       {
         jsonrpc: "2.0",
         id,
         method: "tools/call",
-        params: { name, arguments: { text } },
+        params: { name, arguments: args },
       },
       access_token
     );
     assert.equal(answer.result?.isError, false, name);
     return answer.result.structuredContent;
   };
-  await tool(1, "add_task", "Check the browser");
-  const { tasks } = await tool(2, "search_tasks", "browser");
+  const { project } = await tool(1, "add_project", { name: "Browser checks" });
+  await tool(2, "add_task", { text: "Check the browser", projectId: project.id });
+  const { tasks } = await tool(3, "search_tasks", { text: "browser" });
+  assert.equal(tasks[0]?.projectId, project.id);
   assert.equal(tasks[0]?.title, "Check the browser");
 }
 

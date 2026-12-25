@@ -94,7 +94,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "add_task",
-            "Adds a task. `text` understands quick-add syntax: `Pay rent every month on the 1st #Home @bills p1 tomorrow 9am`. Project, due date, priority and the rest start from the user's task defaults unless the text or the other fields say otherwise. If projectChoices is returned, the task was not added. Ask the user to choose one and retry with its projectId.",
+            "Adds a task. `text` understands quick-add syntax: `Pay rent every month on the 1st #Home @bills p1 tomorrow 9am`. Project, due date, priority and the rest start from the user's task defaults unless the text or the other fields say otherwise. On a server account, use list_projects to choose a synced project if the user has no synced default. If projectChoices is returned, the task was not added. Ask the user to choose one and retry with its projectId.",
             object(
                 json!({
                     "text": { "type": "string", "description": "The task, with optional quick-add syntax." },
