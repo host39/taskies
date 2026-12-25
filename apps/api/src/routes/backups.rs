@@ -21,6 +21,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(overview, back_up))
         .routes(routes!(configure))
+        .routes(routes!(delete_readable))
         .routes(routes!(preview))
         .routes(routes!(restore))
 }
@@ -44,6 +45,31 @@ pub async fn overview(
     Ok(Json(DetailsResponse {
         data: to_overview(state.backups.enabled(), overview),
     }))
+}
+
+/// Permanently deletes the caller's pre-encryption backups after encryption finishes.
+#[utoipa::path(
+    delete,
+    path = "/v1/backups/readable",
+    tag = "backups",
+    security(("bearerAuth" = [])),
+    responses(
+        (status = OK, description = "Remaining backups", body = DetailsResponse<BackupOverview>),
+        (status = UNAUTHORIZED, description = "Missing, expired, or revoked token", body = ErrorResponse),
+        (status = UNPROCESSABLE_ENTITY, description = "Encryption is incomplete", body = ErrorResponse),
+        (status = TOO_MANY_REQUESTS, description = "A backup or restore is running", body = ErrorResponse),
+        (status = SERVICE_UNAVAILABLE, description = "Server backups are off", body = ErrorResponse),
+    )
+)]
+pub async fn delete_readable(
+    State(state): State<AppState>,
+    caller: Caller,
+) -> Result<Json<DetailsResponse<BackupOverview>>, HttpError> {
+    state
+        .backups
+        .delete_readable(caller.user_id, SystemClock.now())
+        .await?;
+    overview(State(state), caller).await
 }
 
 /// Saves the schedule and retention count, and plans the next scheduled backup.

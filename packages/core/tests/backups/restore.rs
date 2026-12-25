@@ -293,3 +293,51 @@ async fn restore_reserves_all_missing_files_before_writing_any() {
         .expect("retry");
     assert_eq!(setup.blobs.count(), 2);
 }
+
+#[tokio::test]
+async fn cleanup_keeps_the_readable_copy_until_attachment_bytes_are_sealed() {
+    let setup = setup();
+    let data = file_record("a1", b"hello");
+    push(&setup, "attachments", "a1", Some(data.clone()), 1).await;
+    setup
+        .attachments
+        .upload(user(), "a1", Bytes::from_static(b"hello"), None)
+        .await
+        .expect("upload");
+    let old = setup.service.run(user(), NOON).await.expect("readable");
+    setup.vault.set(Some(kid()));
+    push(
+        &setup,
+        "attachments",
+        "a1",
+        Some(envelope("attachments", "a1", &data)),
+        2,
+    )
+    .await;
+    for remove in [false, true] {
+        if remove {
+            setup
+                .blobs
+                .delete(&BlobKey::new(user(), "a1"))
+                .await
+                .expect("remove file");
+        }
+        let error = setup
+            .service
+            .delete_readable(user(), NOON + HOUR)
+            .await
+            .expect_err("file pending");
+        assert_eq!(error.code(), "BACKUP_ENCRYPTION_PENDING");
+        assert_eq!(
+            setup
+                .service
+                .overview(user())
+                .await
+                .expect("overview")
+                .snapshots[0]
+                .id,
+            old.id
+        );
+        assert_eq!(setup.files.list(user()).await.expect("files").len(), 1);
+    }
+}

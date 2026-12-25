@@ -481,6 +481,14 @@ impl RecordTransaction for MemoryTransaction {
             .collect())
     }
 
+    async fn clear_paired_deletions(&mut self) -> DomainResult<()> {
+        let user = self.user;
+        self.state
+            .paired_deletions
+            .retain(|(owner, _), _| *owner != user);
+        Ok(())
+    }
+
     async fn end_sharing(&mut self, encrypted: bool) -> DomainResult<()> {
         let user = self.user;
         let kept: BTreeSet<(Uuid, String)> = self

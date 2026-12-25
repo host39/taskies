@@ -33,6 +33,10 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+# Inspect disposable operator archives during encrypted account conversion.
+age = { workspace = true }
+taskies-backup = { workspace = true }
+taskies-storage = { workspace = true }
 # A local TLS server for the post-quantum key exchange test of the Postgres connection.
 rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }

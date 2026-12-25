@@ -1,5 +1,9 @@
+use std::sync::Arc;
+
 use serde_json::json;
 use sqlx::PgPool;
+use taskies_core::SyncService;
+use taskies_core::testing::e2ee::{FixedVault, kid};
 use taskies_core::{Kind, RecordRepository, Write};
 use taskies_database::SqlxRecordRepository;
 use uuid::Uuid;
@@ -136,5 +140,18 @@ async fn paired_task_tombstone_keeps_only_leaf_proof(
             .await?
             .is_none()
     );
+    let vault = Arc::new(FixedVault::default());
+    vault.set(Some(kid()));
+    let service = SyncService::new(Arc::new(records)).vaults(vault);
+    service.sync(owner, 0, Vec::new()).await?;
+    let (deleted, proofs): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE data IS NULL), count(paired_deletion)
+         FROM records WHERE user_id = $1",
+    )
+    .bind(owner)
+    .fetch_one(&pool)
+    .await?;
+    assert!(deleted > 0);
+    assert_eq!(proofs, 0);
     Ok(())
 }

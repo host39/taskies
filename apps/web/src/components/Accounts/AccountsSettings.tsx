@@ -248,6 +248,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
   const { run } = useUi();
   const [mode, setMode] = useState<"signIn" | "rename" | "remove" | null>(null);
   const [passwords, setPasswords] = useState(0);
+  const [backupRevision, setBackupRevision] = useState(0);
   const [reconnectProblem, setReconnectProblem] = useState<string>();
   const current = status?.status ?? "syncing";
   // After a 401 the token is still stored but no longer works: offer to sign in again.
@@ -372,7 +373,10 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
             </ErrorBoundary>
           )}
           <ErrorBoundary part="settings">
-            <Encryption account={account} />
+            <Encryption
+              account={account}
+              onBackupsChanged={() => setBackupRevision((value) => value + 1)}
+            />
           </ErrorBoundary>
           <PrefGroup title="Connected Apps">
             <PrefRoute
@@ -384,7 +388,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
           {signedIn && (
             <ErrorBoundary part="settings">
               <ServerAccountsLink account={account} />
-              <ServerBackups account={account} />
+              <ServerBackups key={`${account.id}:${backupRevision}`} account={account} />
             </ErrorBoundary>
           )}
         </>

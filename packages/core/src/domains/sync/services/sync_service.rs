@@ -379,6 +379,11 @@ impl SyncService {
         ));
         known.extend(&seqs);
 
+        // A deletion in the conversion batch may itself have created a retry proof.
+        if vault.is_some() && !leaving {
+            transaction.clear_paired_deletions().await?;
+        }
+
         let rows = transaction
             .pull_shared(cursor, &known, PULL_LIMIT + 1)
             .await?;

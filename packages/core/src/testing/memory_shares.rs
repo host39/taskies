@@ -143,6 +143,7 @@ impl ShareRepository for MemoryRecords {
         }
         if let Some(member) = state.member(owner, &list, user) {
             member.joined = true;
+            member.invited_as.clear();
         }
         for (kind, id) in state.keys_in(owner, &list) {
             let seq = state.next_seq();

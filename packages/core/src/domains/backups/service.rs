@@ -106,6 +106,45 @@ impl BackupService {
         })
     }
 
+    /// Explicit opt-in only. Refuse until the caller's live records and files are sealed.
+    pub async fn delete_readable(&self, user: Uuid, now: i64) -> DomainResult<()> {
+        self.key()?;
+        let _job = self.jobs.start(user, now)?;
+        let Some(kid) = self.kid(user).await? else {
+            return Err(encryption_pending());
+        };
+        let snapshots = self.repository.list(user).await?;
+        if !snapshots.iter().any(|snapshot| snapshot.kid.is_none()) {
+            return Ok(());
+        }
+        for record in self.records.snapshot(user).await? {
+            let Some(data) = record.data else { continue };
+            if !sealed_for(&data, &kid) {
+                return Err(encryption_pending());
+            }
+            if record.kind == Kind::Attachments {
+                let Some(file) = self.file(user, &record.id, &data).await? else {
+                    return Err(encryption_pending());
+                };
+                if !taskies_crypto::is_sealed_file(&file.bytes, file.bytes.len() as u64) {
+                    return Err(encryption_pending());
+                }
+            }
+        }
+        if self.kid(user).await?.as_deref() != Some(&kid) {
+            return Err(encryption_pending());
+        }
+        for snapshot in snapshots
+            .into_iter()
+            .filter(|snapshot| snapshot.kid.is_none())
+        {
+            // Keep the index entry on storage failure. A retry tolerates a missing file.
+            self.files.delete(&file_key(user, snapshot.id)).await?;
+            self.repository.remove(user, snapshot.id).await?;
+        }
+        Ok(())
+    }
+
     /// Saves the settings and plans the next scheduled run after `now`.
     pub async fn configure(&self, user: Uuid, settings: Settings, now: i64) -> DomainResult<State> {
         self.key()?;
@@ -188,7 +227,7 @@ impl BackupService {
         let public = taskies_backup::recipient(key).ok_or_else(|| {
             DomainError::internal("core.backups.key.invalid", "BACKUP_KEY is not an age key")
         })?;
-        let kid = self.kid(user).await?;
+        let mut kid = self.kid(user).await?;
 
         let mut counts: BTreeMap<String, u64> = BTreeMap::new();
         let mut collections: Map<String, Value> = Map::new();
@@ -198,10 +237,26 @@ impl BackupService {
             let Some(data) = record.data else {
                 continue;
             };
+            // A restore must still be undoable during a conversion. Its safety copy
+            // counts as operator-readable if even one item has yet to be sealed.
+            if kid.is_some() && !encrypted(&data) {
+                if trigger != Trigger::Restore {
+                    return Err(encryption_pending());
+                }
+                kid = None;
+            }
             *counts.entry(record.kind.as_str().to_owned()).or_default() += 1;
             if record.kind == Kind::Attachments
                 && let Some(file) = self.file(user, &record.id, &data).await?
             {
+                if kid.is_some()
+                    && !taskies_crypto::is_sealed_file(&file.bytes, file.bytes.len() as u64)
+                {
+                    if trigger != Trigger::Restore {
+                        return Err(encryption_pending());
+                    }
+                    kid = None;
+                }
                 files.push(file);
             }
             if encrypted(&data) {
@@ -525,6 +580,22 @@ impl BackupService {
             }
         }
         Ok(deleted)
+    }
+}
+
+fn encryption_pending() -> DomainError {
+    DomainError::business_rule(
+        "Finish syncing encrypted records and attachments, then retry in Server Backups.",
+        "BACKUP_ENCRYPTION_PENDING",
+    )
+}
+
+fn sealed_for(data: &Value, kid: &str) -> bool {
+    if taskies_crypto::claims_shared(data) {
+        taskies_crypto::parse_shared(data)
+            .is_ok_and(|shared| shared.own.is_none_or(|envelope| envelope.kid == kid))
+    } else {
+        taskies_crypto::parse(data).is_ok_and(|envelope| envelope.kid == kid)
     }
 }
 

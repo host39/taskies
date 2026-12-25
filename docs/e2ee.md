@@ -9,7 +9,7 @@ Optional end-to-end encryption (E2EE) for Taskies API accounts (issue #5, roadma
 - E2EE is per **Taskies account** and only for Taskies accounts. The app prevents connecting plaintext CalDAV, WebDAV and DAVx⁵ accounts while Taskies E2EE is enabled (see [Switching Rules](#switching-rules)). EteSync accounts encrypt on their own and are not affected.
 - Data on the device stays plaintext: search, filters, the calendar, boards and reminders work as before. Protecting the device (disk encryption, screen lock) is the operating system's job.
 - Encrypted accounts [share lists](#shared-lists) with other encrypted accounts. Everybody in a list has encryption on, or nobody has: turning it on or off stops sharing the account's lists and leaves the lists of others. The app says so before.
-- Backups are local exports and stay plaintext unless the user sets a backup password, which encrypts the whole archive with age ([backup.md](./backup.md)). E2EE does not change backups.
+- Local backups are exports and stay plaintext unless the user sets a backup password, which encrypts the whole archive with age ([backup.md](./backup.md)). For older backups kept by the server, see [Server Backups](#server-backups).
 - The server never needs to read a record to answer a request: the client holds all of an account's data and runs search, filters and paging on it ([sync.md](./sync.md#the-client-holds-the-data)), so an encrypted account uses the same endpoints and the same client code path as a plaintext one.
 - The API serves no MCP tools. `taskies-mcp` serves AI clients for E2EE accounts on both transports: over stdio on the user's device, and over HTTP on a separate MCP server whose sign-in page unlocks the vault with the sign-in password's [password slot](#password-slot) (or the passphrase or a recovery key) and keeps the DEK in memory while connected ([mcp.md](./mcp.md#sign-in)). Either way the API server sees ciphertext only, but the HTTP MCP server's operator can read the tasks of everyone connected there ([mcp.md](./mcp.md#trust)). The [plugin for Copilot](./copilot.md#who-can-read-what) opens the records on the user's device.
 
@@ -17,7 +17,7 @@ Optional end-to-end encryption (E2EE) for Taskies API accounts (issue #5, roadma
 
 | Attacker | Protected | Not protected |
 | --- | --- | --- |
-| Someone who reads the server's database, files or backups (an operator, a breach, a subpoena) | The content of every record: titles, notes, project and label names, dates, recurrence, settings, time entries, attachment names, types and bytes | The [metadata](#what-the-server-sees) below. An offline guessing attack on the encryption passphrase, slowed down by Argon2id |
+| Someone who reads the server's encrypted records, files or [server backups](#server-backups) (an operator, a breach, a subpoena) | The content of every record: titles, notes, project and label names, dates, recurrence, settings, time entries, attachment names, types and bytes | The [metadata](#what-the-server-sees) below. An offline guessing attack on the encryption passphrase, slowed down by Argon2id |
 | A server that changes what it stores or sends (a compromised or malicious server) | Records cannot be read, changed, or swapped between records or accounts without the device noticing (authenticated encryption bound to kind, id and key id). The vault cannot be rolled back or changed without the key (its seal, its epoch and the sealed record of each key that ended). A device that holds the key never starts pushing plaintext on the server's word: it asks the person first | Serving a vault of another key: devices that hold the key stop, others lock (a denial of service, not a leak). Deleting records, hiding records, serving an older version of a record (rollback), or adding an unencrypted one ([Limits](#limits)). A brand-new device trusts the first vault it sees ([Limits](#limits)) |
 | Someone on the network | Everything, through HTTPS; E2EE adds nothing here | |
 | Someone with the unlocked device, or malware on it | Nothing while it is unlocked. A switched-off device keeps the key only in the system's secret store ([Where a Device Keeps the Key](#where-a-device-keeps-the-key)) | |
@@ -27,6 +27,8 @@ The sign-in password and the encryption passphrase are separate. Password sign-i
 ## What the Server Sees
 
 For every record: `kind`, `id`, `seq`, `updatedAt`, whether it is deleted, and the size of its ciphertext (padded, see [Records](#records)). For attachment files: the size of the encrypted file, which gives away the exact size of the file. Ids are random on the devices that make them, but a few are fixed (`inbox`, `settings`, the `today` view), and a CalDAV-made label id contains its name (`caldav-<name>`), which then stays visible. The server also sees when the user syncs, from where, and how many records of each kind exist. For a [shared list](#shared-lists) it also sees the list each record belongs to, who is in it and with which role.
+
+For a pending invitation, the server also keeps the username or email address the owner entered. Acceptance clears that text and keeps the membership. On the first successful encrypted sync, Taskies discards the readable Milestones deletion proofs (`paired_deletion`) for that account. The deletion itself still syncs to other devices. Complete pending Milestones deletion retries before switching on encryption.
 
 ## Key Hierarchy
 
@@ -303,6 +305,10 @@ A rewrite takes about one sync request per 500 records, plus, for each attachmen
 - **A key that leaked before it was replaced** still opens what was copied before. Replacing it protects what the server stores from then on.
 
 ## Server Backups
+
+**Older server backups can still be read by the operator.** Turning on encryption protects newly sealed records and files. It does not rewrite earlier backups. Select **Delete Older Server Backups (Recommended)** when saving your recovery key to permanently remove backups made without end-to-end encryption, including any readable copies saved to undo a restore. Leaving it unchecked keeps them until normal retention or a later deletion.
+
+Cleanup runs after sync. If the device goes offline or a record or attachment still needs to sync, finish syncing and choose **Delete Older Server Backups** under **Server Backups** for that account. Restoring an older readable backup puts its contents back on the server until devices seal them again. Cleanup cannot erase separate operator copies, database dumps, storage versions or write-ahead logs.
 
 Server backups ([backup.md](./backup.md#server-backups)) copy an encrypted account's records and files as the server has them: envelopes and encrypted files, which the server cannot read, in a `sealed` collection of the backup file. The operator's backup key encrypts the file around them, so the operator can open the file but still sees only ciphertext. A restore needs no key of the user's: the server writes the envelopes back as they were. Each backup records the account's key id (`kid`) when it was taken; when the passphrase or key changed since, the restore preview warns that the records may not open with the current key. The preview shows only counts per record kind and sizes, which the server sees anyway ([What the Server Sees](#what-the-server-sees)).
 
