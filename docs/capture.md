@@ -15,7 +15,7 @@ Both platforms read the text with `addCaptured` (`apps/web/src/capture/capture.t
 
 ## Desktop
 
-The desktop app (`apps/dap/src/capture.rs`) registers the global shortcut at start. It opens the capture window: borderless, always on top, centered, 600 by 80 pixels, with the field focused. The window is made on first use and hidden, not closed, afterwards.
+The desktop app (`apps/dca/src/capture.rs`) registers the global shortcut at start. It opens the capture window: borderless, always on top, centered, 600 by 80 pixels, with the field focused. The window is made on first use and hidden, not closed, afterwards.
 
 1. Enter sends the text from the capture window to the main window (`capture` event). The capture window runs no workspace and opens no store; its capability (`capabilities/capture.json`) allows only events and hiding itself.
 2. The main window, which runs while the app sits in the tray, adds the task (`apps/web/src/capture/desktop.ts`) and answers (`captured` event).

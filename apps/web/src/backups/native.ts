@@ -1,6 +1,6 @@
 // App backups in the Tauri apps (`packages/native/src/backups`): a folder on disk, `backups` in
 // the app's data folder until the person picks another one in the desktop app's system dialog
-// (`apps/dap/src/backups.rs`). The web app names files only; the app keeps the folder. On
+// (`apps/dca/src/backups.rs`). The web app names files only; the app keeps the folder. On
 // Android, the schedule is also saved for the background run while the app is closed.
 
 import type { AppBackupState, ScheduleLink } from "@web/backups/app";

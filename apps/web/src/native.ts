@@ -1,4 +1,4 @@
-// The Tauri apps (`apps/dap`, `apps/apk`): the same UI, with SQLite instead of IndexedDB and outbound HTTP
+// The Tauri apps (`apps/dca`, `apps/apk`): the same UI, with SQLite instead of IndexedDB and outbound HTTP
 // through the app, so sync servers that send no CORS headers (most CalDAV servers) still work.
 
 import type { Store } from "@web/store/types";

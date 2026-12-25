@@ -153,7 +153,7 @@ export function sources() {
     "docs/brand/social/banner-1280x640.svg": banner(),
     "docs/brand/colors/taskies-tokens.css": TOKENS,
     "docs/brand/colors/tokens.json": `${JSON.stringify(TOKENS_JSON, null, 2)}\n`,
-    "apps/dap/icon.svg": icon,
+    "apps/dca/icon.svg": icon,
     "apps/web/src/assets/icons/favicon.svg": tab,
   };
 }
@@ -170,7 +170,7 @@ function rasters() {
   const foreground = mark(white, 0.8, 512, 512, rose);
   const round = `<circle cx="512" cy="512" r="510" fill="${rose}"/>${mark(white, 1, 512, 512, rose)}`;
   const legacy = tile(rose, white, 48, 1.05);
-  const icons = "apps/dap/icons";
+  const icons = "apps/dca/icons";
   const list = [
     [`${icons}/32x32.png`, 32, desktop],
     [`${icons}/64x64.png`, 64, desktop],
@@ -266,7 +266,7 @@ async function render() {
   const sizes = [16, 24, 32, 48, 64, 256];
   const icoImages = [];
   for (const size of sizes) icoImages.push([size, await png(size, desktop)]);
-  write("apps/dap/icons/icon.ico", ico(icoImages));
+  write("apps/dca/icons/icon.ico", ico(icoImages));
   const types = [
     ["icp4", 16],
     ["icp5", 32],
@@ -278,7 +278,7 @@ async function render() {
   ];
   const icnsImages = [];
   for (const [type, size] of types) icnsImages.push([type, await png(size, desktop)]);
-  write("apps/dap/icons/icon.icns", icns(icnsImages));
+  write("apps/dca/icons/icon.icns", icns(icnsImages));
   await close();
 }
 

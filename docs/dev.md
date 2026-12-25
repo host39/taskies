@@ -71,7 +71,7 @@ After `make update` or `make update-latest`, run `make check` to catch breaking 
 | `apps/api` | axum HTTP adapter: composition root (`helpers/bootstrap.rs`), OpenAPI routes, `server` binary |
 | `apps/mcp` | `taskies-mcp`: the MCP server, an app of its own and a sync client of the API (`docs/mcp.md`); stdio on the device (unlocks the rsauth vault, runs `taskies-tools` on decrypted records) and HTTP hosted beside the API |
 | `apps/copilot` | The plugin for Copilot (`docs/copilot.md`): the MCP tools as WebAssembly on the user's device, built by `scripts/copilot-plugin.sh` |
-| `apps/dap` | Tauri 2 shell for Linux, Windows, macOS (`apps/dap/README.md`): the web build in a web view, tray, autostart, notifications, quick capture window |
+| `apps/dca` | Tauri 2 shell for Linux, Windows, macOS (`apps/dca/README.md`): the web build in a web view, tray, autostart, notifications, quick capture window |
 | `apps/apk` | Tauri 2 shell for Android (`apps/apk/README.md`): widgets, alarms, the Android project in `gen/android` |
 | `apps/web` | Rsbuild + React Router SPA: the Taskies UI for the browser and every Tauri app |
 | `packages/native` | Shared Rust for the Tauri shells (`packages/native/README.md`): SQLite store, store commands, app setup; root of the shells' own Cargo workspace, checked with `make native-check` |

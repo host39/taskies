@@ -1,4 +1,4 @@
-# The Tauri apps (`apps/dap`, `apps/apk`) and `packages/native` are their own Cargo
+# The Tauri apps (`apps/dca`, `apps/apk`) and `packages/native` are their own Cargo
 # workspace (`packages/native/README.md`): the root targets never build them, since they need
 # WebKitGTK or the Android NDK.
 
@@ -8,7 +8,7 @@ NATIVE := packages/native
 
 desktop: wasm
 	TASKIES_NATIVE=1 pnpm --filter @taskies/web build
-	pnpm --filter @taskies/dap tauri build
+	pnpm --filter @taskies/dca tauri build
 
 apk: wasm
 	TASKIES_NATIVE=1 pnpm --filter @taskies/web build
@@ -24,4 +24,4 @@ dev-desktop: wasm
 	$(MAKE) --no-print-directory -j 2 dev-web desktop-window
 
 desktop-window:
-	pnpm --filter @taskies/dap tauri dev
+	pnpm --filter @taskies/dca tauri dev

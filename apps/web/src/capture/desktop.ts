@@ -6,7 +6,7 @@ import { addCaptured, type Captured } from "@web/capture/capture";
 import { log } from "@web/logging";
 import type { Workspace } from "@web/workspace/workspace";
 
-/** The capture window's label (`apps/dap/src/capture.rs`). */
+/** The capture window's label (`apps/dca/src/capture.rs`). */
 export const CAPTURE_WINDOW = "capture";
 /** The main window's label. */
 export const MAIN_WINDOW = "main";
