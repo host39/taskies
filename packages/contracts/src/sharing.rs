@@ -16,6 +16,9 @@ pub struct SharedList {
     pub role: String,
     /// The account id of its owner.
     pub owner: String,
+    /// The display name, supplied to the members who have joined this list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
     /// The rsauth group whose key encrypts the list. Missing for one the server can read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,

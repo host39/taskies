@@ -15,6 +15,7 @@ fn record(kind: &str, id: &str, data: Value) -> Record {
         kind: kind.to_owned(),
         id: id.to_owned(),
         data: Some(data),
+        joined: false,
     }
 }
 
@@ -62,6 +63,7 @@ impl Store {
                     kind: put.kind.clone(),
                     id: put.id.clone(),
                     data: put.data.clone(),
+                    joined: false,
                 });
             }
         }

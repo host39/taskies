@@ -10,6 +10,9 @@ pub struct Record {
     pub kind: String,
     pub id: String,
     pub data: Option<Value>,
+    /// Trusted sync metadata: this project is owned by someone else.
+    #[serde(default)]
+    pub joined: bool,
 }
 
 /// A write a tool asks the caller to store: the new document, or `None` to delete the record.

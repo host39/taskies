@@ -1,6 +1,6 @@
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { useSyncState } from "@web/sync/hooks";
-import { roleOf } from "@web/sync/shares";
+import { isJoined, projectShare, roleOf } from "@web/sync/shares";
 import { colorHex } from "@web/views/colors";
 import { projectRows } from "@web/views/projects";
 import { useWorkspaceState } from "@web/workspace/hooks";
@@ -49,6 +49,8 @@ function Choices({ projectId, sectionId, onPick }: Omit<ProjectDialogProps, "ope
             .sort((a, b) => a.order - b.order);
           const chosen = project.id === projectId && !sectionId;
           const Icon = project.inbox ? LuInbox : LuHash;
+          const share = projectShare(accounts, project);
+          const owner = isJoined(share?.role) ? share?.ownerName : undefined;
           return (
             <li key={project.id}>
               <button
@@ -60,7 +62,10 @@ function Choices({ projectId, sectionId, onPick }: Omit<ProjectDialogProps, "ope
                 onClick={() => onPick(project.id)}
               >
                 <Icon aria-hidden size={18} style={{ color: colorHex(project.color) }} />
-                <span className="flex-1 truncate">{project.name}</span>
+                <span className="flex-1 truncate">
+                  {project.name}
+                  {owner && <span className="ml-1.5 text-xs text-muted">· {owner}</span>}
+                </span>
                 {chosen && <LuCheck aria-hidden size={18} />}
               </button>
               {own.length > 0 && (

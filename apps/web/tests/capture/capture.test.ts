@@ -35,6 +35,80 @@ describe("addCaptured", () => {
     expect(milk?.projectId).toBe(call?.projectId);
   });
 
+  test("uses shared membership to keep a typed name or section in the right list", async () => {
+    await workspace.applyRemote(
+      {
+        projects: {
+          put: [
+            {
+              id: "shared",
+              name: "Work",
+              account: "account",
+              parentId: null,
+              color: "",
+              inbox: false,
+              order: 0,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+            {
+              id: "own",
+              name: "Work",
+              parentId: null,
+              color: "",
+              inbox: false,
+              order: 10,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+        },
+        sections: {
+          put: [
+            {
+              id: "login",
+              name: "login",
+              projectId: "shared",
+              order: 0,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+        },
+      },
+      {
+        accounts: {
+          put: [
+            {
+              id: "account",
+              name: "Work Account",
+              kind: "taskies",
+              url: "https://taskies.example",
+              username: "",
+              state: {
+                cursor: 1,
+                shares: { shared: { role: "editor", owner: "owner", ownerName: "Alex" } },
+              },
+              order: 0,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+        },
+      }
+    );
+    await addCaptured(workspace, [
+      { text: "Ask for a raise #Work", at: 0 },
+      { text: "Fix the /login page before the audit", at: 0 },
+    ]);
+    const [named, literal] = workspace.getState().tasks;
+    expect(named).toMatchObject({ title: "Ask for a raise", projectId: "own" });
+    expect(literal).toMatchObject({
+      title: "Fix the /login page before the audit",
+      projectId: workspace.inbox().id,
+    });
+  });
+
   test("skips text with no title left", async () => {
     const count = await addCaptured(workspace, [{ text: "   ", at: 0 }]);
     expect(count).toBe(0);

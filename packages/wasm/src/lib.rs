@@ -718,6 +718,8 @@ struct QuickAddOptions {
     project_id: Option<String>,
     #[serde(default)]
     ignore: Vec<Span>,
+    #[serde(default)]
+    joined_projects: Vec<String>,
 }
 
 /// UTF-16 offset to character offset.
@@ -757,6 +759,7 @@ pub fn parse_quick_add(text: &str, options: JsValue) -> Result<JsValue, JsError>
             now,
             project_id: options.project_id.as_deref(),
             ignore: &ignore,
+            joined_projects: &options.joined_projects,
         },
     );
     for token in &mut found.tokens {

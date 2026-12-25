@@ -2,13 +2,12 @@
 // A call first runs on a copy of the records; changes that delete, or that touch many records,
 // wait for the person to confirm, and every applied change is one undo step.
 
+import type { ToolRecord } from "@taskies/wasm/tools";
 import type { ToolCall, ToolResult, ToolSpec } from "@web/assistant/types";
 import { newId } from "@web/ids";
 import { KINDS, type Snapshot } from "@web/store/types";
+import { joinedProjects } from "@web/sync/shares";
 import type { Workspace } from "@web/workspace/workspace";
-
-/** One record the tools read; the same shape as `ToolRecord` in `@taskies/wasm/tools`. */
-export type ToolRecord = { kind: string; id: string; data: unknown };
 
 /** What the tools answer: the JSON-RPC reply (`null` for a notification) and the writes. */
 export type ToolAnswer = {
@@ -25,9 +24,14 @@ export type Answer = (
 ) => ToolAnswer;
 
 /** Every row of the workspace as the tools read them. */
-export function toRecords(snapshot: Snapshot): ToolRecord[] {
+export function toRecords(snapshot: Snapshot, joined?: ReadonlySet<string>): ToolRecord[] {
   return KINDS.flatMap((kind) =>
-    (snapshot[kind] as { id: string }[]).map((row) => ({ kind, id: row.id, data: row }))
+    (snapshot[kind] as { id: string }[]).map((row) => ({
+      kind,
+      id: row.id,
+      data: row,
+      ...(kind === "projects" && joined?.has(row.id) ? { joined: true } : {}),
+    }))
   );
 }
 
@@ -79,8 +83,8 @@ export class Toolbox {
   }
 
   /** The records the helper may read: everything outside hidden projects. */
-  records(): ToolRecord[] {
-    const records = toRecords(this.workspace.snapshot());
+  records(joined?: ReadonlySet<string>): ToolRecord[] {
+    const records = toRecords(this.workspace.snapshot(), joined);
     const hidden = typeof this.hidden === "function" ? this.hidden() : this.hidden;
     if (hidden.size === 0) return records;
     const tasks = new Set<string>();
@@ -119,7 +123,11 @@ export class Toolbox {
       params: { name: call.name, arguments: call.input ?? {} },
     });
     const ids = Array.from({ length: IDS }, newId);
-    const { reply, puts } = this.answer(body, this.records(), this.now(), ids);
+    const joined =
+      call.name === "add_task"
+        ? new Set(joinedProjects(await this.workspace.deviceAccounts()))
+        : undefined;
+    const { reply, puts } = this.answer(body, this.records(joined), this.now(), ids);
     const rpc = reply as Rpc & { error?: { message?: string } };
     const text =
       rpc.result?.content?.map((item) => item.text ?? "").join("\n") ??

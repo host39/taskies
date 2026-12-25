@@ -24,11 +24,27 @@ export type { ListRole };
 const READ_ONLY = "You can only view this list.";
 const OWNER_ONLY = "Only the owner can change a shared list.";
 
-/** What the project's account may do in it; `undefined` while it is not shared. */
-export function roleOf(accounts: Account[], project: Project | undefined): ListRole | undefined {
+/** The shared project's membership, as the account most recently synced it. */
+export function projectShare(accounts: Account[], project: Project | undefined) {
   const account = accounts.find((item) => item.id === project?.account);
   if (!project || account?.kind !== "taskies") return undefined;
-  return readState(account.state).shares?.[project.id]?.role;
+  return readState(account.state).shares?.[project.id];
+}
+
+/** What the project's account may do in it; `undefined` while it is not shared. */
+export function roleOf(accounts: Account[], project: Project | undefined): ListRole | undefined {
+  return projectShare(accounts, project)?.role;
+}
+
+/** Project IDs for lists somebody else shares with these accounts. */
+export function joinedProjects(accounts: Account[]): string[] {
+  return accounts.flatMap((account) =>
+    account.kind === "taskies"
+      ? Object.entries(readState(account.state).shares ?? {})
+          .filter(([, share]) => isJoined(share.role))
+          .map(([id]) => id)
+      : []
+  );
 }
 
 /** The group that encrypts a list of the account, once it has one. */

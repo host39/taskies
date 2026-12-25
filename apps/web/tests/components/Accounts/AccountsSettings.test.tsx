@@ -159,6 +159,49 @@ describe("accounts", () => {
     expect(html).toContain(">Offline</span>");
   });
 
+  test("shows the owner beside a joined project's name", async () => {
+    const store = new MemoryStore();
+    const space = await Workspace.open(store);
+    const joined: Account = {
+      id: "shared-account",
+      kind: "taskies",
+      name: "Work Server",
+      url: "https://tasks.example.com",
+      username: "",
+      state: {
+        cursor: 1,
+        shares: { reports: { owner: "owner-id", role: "editor", ownerName: "Alex Example" } },
+      },
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    await space.addProject("Reports");
+    await space.applyRemote(
+      {
+        projects: {
+          put: [
+            {
+              id: "reports",
+              name: "Reports",
+              account: joined.id,
+              parentId: null,
+              color: "",
+              inbox: false,
+              order: 0,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+        },
+      },
+      { accounts: { put: [joined] } }
+    );
+    const engine = await Sync.open(space, store, {});
+    const html = render("/inbox", true, engine, space).replaceAll("<!-- -->", "");
+    expect(html).toContain(">· Alex Example</span>");
+  });
+
   test("Habits shows its own status and only the paired account’s projects", async () => {
     const store = new MemoryStore();
     const space = await Workspace.open(store);

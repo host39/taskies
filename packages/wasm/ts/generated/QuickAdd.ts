@@ -6,4 +6,8 @@ import type { Typed } from "./Typed";
  * The parse: the fields read from the text (the cleaned title included), the names of labels
  * that do not exist yet (the caller creates them), and the tokens in text order.
  */
-export type QuickAdd = { fields: Typed, newLabels: Array<string>, tokens: Array<Token>, };
+export type QuickAdd = { fields: Typed, newLabels: Array<string>, tokens: Array<Token>, 
+/**
+ * Lists that still match after preferring owned ones. An unresolved token stays in the title.
+ */
+projectChoices: Array<string>, };

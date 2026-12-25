@@ -373,6 +373,7 @@ export const sharedListSchema = z.object({
   id: z.string(),
   role: listRoleSchema,
   owner: z.string(),
+  ownerName: z.string().optional(),
   group: z.string().optional(),
   people: z.array(z.string()).optional(),
 }) satisfies z.ZodType<SharedList>;

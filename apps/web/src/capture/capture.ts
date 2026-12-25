@@ -3,6 +3,7 @@
 // with the normal defaults.
 
 import { parseQuickAdd } from "@taskies/wasm";
+import { joinedProjects } from "@web/sync/shares";
 import { localDate, localTime } from "@web/views/dates";
 import type { Workspace } from "@web/workspace/workspace";
 
@@ -14,6 +15,8 @@ export type Captured = { text: string; at: number };
  * count from when it was typed, not from now.
  */
 export async function addCaptured(workspace: Workspace, items: Captured[]): Promise<number> {
+  if (items.length === 0) return 0;
+  const joined = joinedProjects(await workspace.deviceAccounts());
   let added = 0;
   for (const { text, at } of items) {
     const typed = new Date(at);
@@ -22,6 +25,7 @@ export async function addCaptured(workspace: Workspace, items: Captured[]): Prom
       projects,
       sections,
       labels,
+      joinedProjects: joined,
       today: localDate(typed),
       now: localTime(typed),
     });

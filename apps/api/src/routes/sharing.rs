@@ -292,7 +292,7 @@ fn response<T>(items: Vec<T>) -> ListResponse<T> {
 }
 
 /// The display names of these accounts.
-async fn names(
+pub(super) async fn names(
     state: &AppState,
     users: impl Iterator<Item = Uuid>,
 ) -> Result<HashMap<Uuid, String>, HttpError> {
