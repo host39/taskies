@@ -65,9 +65,9 @@ export default {
       name: "native-no-apps",
       severity: "error",
       comment:
-        "packages/native is shared by the Tauri apps: it must not depend on an app (apps/dap, apps/apk)",
+        "packages/native is shared by the Tauri apps: it must not depend on an app (apps/dca, apps/apk)",
       from: "taskies-native",
-      to: ["taskies-dap", "taskies-apk", "taskies-api", "taskies-mcp"],
+      to: ["taskies-dca", "taskies-apk", "taskies-api", "taskies-mcp"],
     },
     {
       name: "api-no-mcp",

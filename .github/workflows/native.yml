@@ -1,6 +1,6 @@
 name: Desktop and mobile apps
 
-# The Tauri apps (`apps/dap`, `apps/apk`, sharing `packages/native`) need WebKitGTK and a longer build, so they run only when the app,
+# The Tauri apps (`apps/dca`, `apps/apk`, sharing `packages/native`) need WebKitGTK and a longer build, so they run only when the app,
 # the web UI it wraps, or the domain changes. Packages are built on the default branch and on
 # demand, and kept as workflow artifacts. A published release gets the .deb, the AppImage and the
 # APK attached.
@@ -8,7 +8,7 @@ on:
   pull_request:
     paths:
       - "apps/apk/**"
-      - "apps/dap/**"
+      - "apps/dca/**"
       - "packages/native/**"
       - "apps/web/**"
       - "packages/domain/**"
@@ -19,7 +19,7 @@ on:
     branches: ["main"]
     paths:
       - "apps/apk/**"
-      - "apps/dap/**"
+      - "apps/dca/**"
       - "packages/native/**"
       - "apps/web/**"
       - "packages/domain/**"

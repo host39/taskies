@@ -5114,7 +5114,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "taskies-dap"
+name = "taskies-dca"
 version = "0.1.0-alpha.1"
 dependencies = [
  "notify-rust",

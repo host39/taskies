@@ -1,5 +1,5 @@
 //! The backup file commands every Tauri app registers (`NativeShelf` in the web app). Picking a
-//! folder is the desktop app's own (`apps/dap/src/backups.rs`).
+//! folder is the desktop app's own (`apps/dca/src/backups.rs`).
 
 use std::path::PathBuf;
 
