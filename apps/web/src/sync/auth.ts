@@ -724,17 +724,31 @@ export function offersForward(setup: Setup, url: string, page: string | undefine
   return setup.methods.includes("forward") && page !== undefined && new URL(url).origin === page;
 }
 
-/** Trades the portal's sign-in for a session; a first run gives the setup token along. */
+/** Trades the portal's sign-in for a session, then uses it to claim first-run setup when needed. */
 export async function forwardSession(
   url: string,
   setupToken?: string,
   fetcher?: Fetch
 ): Promise<SignIn> {
-  const path = setupToken === undefined ? "session" : "setup";
-  const body = setupToken === undefined ? undefined : { setupToken };
   try {
-    const options = { method: "POST", body, fetcher };
-    return (await call(signInSchema, url, `/api/auth/forward/${path}`, options)).data;
+    const { data: session } = await call(signInSchema, url, apiRoutes.forwardSession, {
+      method: "POST",
+      fetcher,
+    });
+    if (setupToken === undefined) return session;
+    try {
+      const { data: user } = await call(meSchema, url, apiRoutes.forwardSetup, {
+        method: "POST",
+        body: { setupToken: setupToken.trim() },
+        token: session.token,
+        fetcher,
+      });
+      return { ...session, user };
+    } catch (error) {
+      // The setup did not give the app a usable account. Revoke the provisional session.
+      await signOut(url, session.token, fetcher);
+      throw error;
+    }
   } catch (error) {
     // The portal answers an ended session with its own page, on another address.
     if (!(error instanceof AuthError) || error.status !== 0) throw error;

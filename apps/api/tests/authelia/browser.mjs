@@ -4,8 +4,9 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-const web = "http://127.0.0.1:5487";
-const api = "http://127.0.0.1:5486";
+const forward = process.env.AUTHELIA_TEST_MODE === "forward";
+const web = forward ? "https://127.0.0.1:5488" : "http://127.0.0.1:5487";
+const api = forward ? web : "http://127.0.0.1:5486";
 const provider = "https://127.0.0.1:5485";
 const [directory, fingerprint] = process.argv.slice(2);
 const { OIDC_SETUP: setup, OIDC_PASSWORD: password } = process.env;
@@ -124,9 +125,37 @@ async function verify() {
     return true;
   };
 
+  const portalLogin = () =>
+    page(
+      "Authelia sign-in",
+      provider,
+      (secret) => {
+        const username = document.querySelector("#username-textfield");
+        const password = document.querySelector("#password-textfield");
+        const button = document.querySelector("#sign-in-button");
+        if (!username || !password || !button || button.disabled) return false;
+        const set = (field, value) => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(
+            field,
+            value
+          );
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        if (username.value !== "smoke" || password.value !== secret) {
+          set(username, "smoke");
+          set(password, secret);
+          return false;
+        }
+        button.click();
+        return true;
+      },
+      password
+    );
+
   await send("Page.bringToFront");
   await send("Network.enable");
   await send("Page.navigate", { url: `${web}/settings/accounts` });
+  if (forward) await portalLogin();
   await page("Taskies account type", web, () => {
     const button = Array.from(document.querySelectorAll("main button")).find((item) =>
       item.textContent.startsWith("Taskies Server")
@@ -139,31 +168,15 @@ async function verify() {
   await enter("Taskies sidebar name", web, focusLabel, "Name in the Sidebar", "Authelia Workspace");
   await page("Taskies server form", web, click, "Next");
   await enter("Taskies setup token", web, focusLabel, "Setup Token", setup);
-  await page("Taskies first account setup", web, click, "Sign in with Authelia");
   await page(
-    "Authelia sign-in",
-    provider,
-    (secret) => {
-      const username = document.querySelector("#username-textfield");
-      const password = document.querySelector("#password-textfield");
-      const button = document.querySelector("#sign-in-button");
-      if (!username || !password || !button || button.disabled) return false;
-      const set = (field, value) => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, value);
-        field.dispatchEvent(new Event("input", { bubbles: true }));
-      };
-      if (username.value !== "smoke" || password.value !== secret) {
-        set(username, "smoke");
-        set(password, secret);
-        return false;
-      }
-      button.click();
-      return true;
-    },
-    password
+    "Taskies first account setup",
+    web,
+    click,
+    forward ? "Sign in with Single Sign-On" : "Sign in with Authelia"
   );
+  if (!forward) await portalLogin();
 
-  await page("Taskies account after provider callback", web, () => {
+  await page("Taskies account after sign-in", web, () => {
     const account = Array.from(document.querySelectorAll("main button")).find((button) =>
       button.textContent.includes("Authelia Workspace")
     );
@@ -174,19 +187,35 @@ async function verify() {
   await page("Administrator account in Settings", web, (_input, { exact }) =>
     Boolean(exact("main a", "Manage Server Accounts"))
   );
-  for (const path of ["/api/auth/oidc/session", "/api/auth/oidc/setup"]) {
+  if (forward) {
+    await page("Forwarded account name", web, () =>
+      document.querySelector("main")?.textContent.includes("OIDC Smoke User")
+    );
+  }
+  const paths = forward
+    ? ["/api/auth/forward/setup"]
+    : ["/api/auth/oidc/session", "/api/auth/oidc/setup"];
+  for (const path of paths) {
     assert(successes.get(path), `Expected a successful ${path} request`);
   }
-  const previous = successes.get("/api/v1/sync") ?? 0;
-  await page("Sync Now", web, (_input, { exact }) => {
-    const button = exact("main button", "Sync Now");
-    if (!button || button.disabled) return false;
-    button.click();
-    return true;
-  });
-  await check("authenticated sync", () => (successes.get("/api/v1/sync") ?? 0) > previous);
+  const syncNow = async () => {
+    const previous = successes.get("/api/v1/sync") ?? 0;
+    await page("Sync Now", web, click, "Sync Now");
+    await check("authenticated sync", () => (successes.get("/api/v1/sync") ?? 0) > previous);
+  };
+  await syncNow();
+
+  if (forward) {
+    await page("Taskies sign-out", web, click, "Sign Out");
+    await page("Taskies re-sign-in", web, click, "Sign In");
+    await page("Repeat forward-auth sign-in", web, click, "Sign in with Single Sign-On");
+    await check("forward-auth session", () => successes.get("/api/auth/forward/session"));
+    await syncNow();
+  }
   process.stdout.write(
-    "Real Authelia sign-in created the first Taskies administrator and synced successfully.\n"
+    forward
+      ? "Real Authelia forward auth created the administrator, re-signed in and synced.\n"
+      : "Real Authelia sign-in created the first Taskies administrator and synced successfully.\n"
   );
 }
 

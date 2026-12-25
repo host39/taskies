@@ -17,6 +17,7 @@ import {
   endedNote,
   expired,
   finishTotp,
+  forwardSession,
   isStep,
   keyCreation,
   keyOptions,
@@ -94,6 +95,41 @@ describe("sign-out", () => {
     const { calls, fetcher } = server(json({ error: "a" }, 500), json({ error: "b" }, 500));
     await signOut(SERVER, "session-token", fetcher);
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe("forward auth", () => {
+  const pending = { data: { ...SESSION.data, user: { ...SESSION.data.user, pending: true } } };
+  const path = (action: string) => `${SERVER}/api/auth/forward/${action}`;
+
+  test("exchanges the portal sign-in without sending an existing Taskies token", async () => {
+    const { calls, fetcher } = server(json(SESSION));
+    expect(await forwardSession(SERVER, undefined, fetcher)).toEqual(SESSION.data);
+    expect(calls).toEqual([{ url: path("session"), body: {}, authorization: undefined }]);
+  });
+
+  test("uses the resulting session to claim setup and returns the approved account", async () => {
+    const { calls, fetcher } = server(json(pending), json({ data: SESSION.data.user }));
+    expect(await forwardSession(SERVER, " setup ", fetcher)).toEqual(SESSION.data);
+    expect(calls).toEqual([
+      { url: path("session"), body: {}, authorization: undefined },
+      { url: path("setup"), body: { setupToken: "setup" }, authorization: "Bearer session-token" },
+    ]);
+  });
+
+  test("signs out an unused pending session when the server refuses setup", async () => {
+    const rejected = json({ error: "Setup is required.", code: "SETUP_REQUIRED" }, 403);
+    const { calls, fetcher } = server(json(pending), rejected, new Response(null, { status: 204 }));
+    await expect(forwardSession(SERVER, "wrong", fetcher)).rejects.toMatchObject({
+      status: 403,
+      code: "SETUP_REQUIRED",
+    });
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toEqual({
+      url: `${SERVER}/api/auth/logout`,
+      body: {},
+      authorization: "Bearer session-token",
+    });
   });
 });
 

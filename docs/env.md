@@ -287,7 +287,7 @@ AUTH_FORWARD_PROVIDER=authelia
 AUTH_FORWARD_PROXIES=172.18.0.2   # Caddy's address on the API's network
 ```
 
-The first administrator gives the setup token in the web app and picks "Sign in with Single Sign-On" (`POST /api/auth/forward/setup` with `{ "setupToken": "..." }`). Groups are not read: roles stay in Taskies. Signing out of the portal does not end Taskies sessions; disable the account in Taskies too.
+The first administrator gives the setup token in the web app and picks "Sign in with Single Sign-On". Taskies exchanges the portal sign-in at `POST /api/auth/forward/session`, then authenticates `POST /api/auth/forward/setup` with that session and sends the setup token. Groups are not read: roles stay in Taskies. Signing out of the portal does not end Taskies sessions; disable the account in Taskies too.
 
 ### Email
 

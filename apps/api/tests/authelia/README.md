@@ -15,3 +15,5 @@ AUTHELIA_TEST_POSTGRES_CONTAINER=my-test-postgres CHROME_BIN=chromium \
 ```
 
 Use `AUTHELIA_TEST_API` for another local API binary. `AUTHELIA_TEST_ARCHIVE` can supply a downloaded copy of the exact Authelia release archive. The runner always verifies the pinned SHA-256 before extraction.
+
+Set `AUTHELIA_TEST_MODE=forward` to check the normal reverse-proxy sign-in separately. The test-only HTTPS proxy on port 5488 lets Authelia authenticate the browser, then verifies first-run setup, signing out of Taskies, and signing back in with the portal session. The Taskies bearer session is used for sync. This mode exercises the documented route split through a test proxy. Production Caddy configurations and installed native applications have their own acceptance checks.

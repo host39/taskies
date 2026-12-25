@@ -310,6 +310,7 @@ jobs:
         run: |
           PUBLIC_API_URL=http://127.0.0.1:5486 pnpm --filter @taskies/web build
           bash apps/api/tests/authelia/run.sh
+          AUTHELIA_TEST_MODE=forward bash apps/api/tests/authelia/run.sh
 
       - name: Verify the static container and manual migration command
         if: needs.scope.outputs.image == 'true' && github.event_name != 'push'

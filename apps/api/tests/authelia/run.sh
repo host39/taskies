@@ -12,6 +12,18 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/taskies-authelia.XXXXXXXX")"
 provider_port=5485
 api_port=5486
 web_port=5487
+mode="${AUTHELIA_TEST_MODE:-oidc}"
+public_api="http://127.0.0.1:$api_port"
+forward_env=()
+case "$mode" in
+  oidc) methods=oidc ;;
+  forward)
+    methods=oidc,forward
+    public_api="https://127.0.0.1:5488"
+    forward_env=(AUTH_FORWARD_PROVIDER=authelia AUTH_FORWARD_PROXIES=127.0.0.2)
+    ;;
+  *) printf 'Unsupported test mode: %s\n' "$mode" >&2; exit 1 ;;
+esac
 db="taskies_oidc_$(openssl rand -hex 8)"
 db_created=0
 pids=()
@@ -118,7 +130,7 @@ ready "https://127.0.0.1:$provider_port/.well-known/openid-configuration" "${pid
 # Start with a clean environment and no existing app or provider credentials.
 env -i PATH="$PATH" HOME="$work" SSL_CERT_FILE="$work/ca.pem" ENVIRONMENT=local \
   HOST=127.0.0.1 PORT="$api_port" LOG_LEVEL=error \
-  AUTH_METHODS=oidc AUTH_PUBLIC_URL="http://127.0.0.1:$api_port" \
+  AUTH_METHODS="$methods" AUTH_PUBLIC_URL="$public_api" "${forward_env[@]}" \
   AUTH_SETUP_TOKEN="$setup" AUTH_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr "+/" "-_")" \
   AUTH_OIDC_ISSUER="https://127.0.0.1:$provider_port" AUTH_OIDC_CLIENT_ID=taskies-smoke \
   AUTH_OIDC_NAME=Authelia AUTH_OIDC_NEW_ACCOUNTS=active \
@@ -136,5 +148,16 @@ pids+=("$!")
 ready "http://127.0.0.1:$api_port/health/ready" "${pids[1]}"
 ready "http://127.0.0.1:$web_port/settings/accounts" "${pids[2]}"
 
-CHROME_BIN="$chrome" OIDC_SETUP="$setup" OIDC_PASSWORD="$password" \
+if [[ "$mode" == forward ]]; then
+  env -i PATH="$PATH" NODE_EXTRA_CA_CERTS="$work/ca.pem" \
+    node "$here/proxy.mjs" "$work" > "$work/proxy.log" 2>&1 &
+  pids+=("$!")
+  ready "$public_api/health/ready" "${pids[3]}" --cacert "$work/ca.pem"
+  # The API still owns bearer authentication for client routes outside the protected exchange.
+  status="$(curl --silent --cacert "$work/ca.pem" -o /dev/null -w '%{http_code}' \
+    "$public_api/api/v1/sync/status")"
+  test "$status" = 401
+fi
+
+AUTHELIA_TEST_MODE="$mode" CHROME_BIN="$chrome" OIDC_SETUP="$setup" OIDC_PASSWORD="$password" \
   node "$here/browser.mjs" "$work" "$fingerprint"
