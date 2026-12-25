@@ -256,6 +256,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
     setMode(null);
   };
   const identity = sync?.identityName(account.id);
+  const leave = async () => sync?.signOutAccount(account.id);
 
   return (
     <div className="flex flex-col gap-3">
@@ -274,7 +275,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
           <PrefButton
             icon={<LuLogOut aria-hidden size={24} />}
             title={account.kind === "taskies" ? "Sign Out" : "Forget Password"}
-            onClick={() => run(async () => sync?.signOutAccount(account.id))}
+            onClick={() => run(leave)}
           />
         ) : (
           <PrefButton
