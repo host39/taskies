@@ -31,5 +31,5 @@ pub(crate) fn external_image(name: &str, mime: &str, data: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/attachment_policy.rs"]
+#[path = "../tests/attachments/policy.rs"]
 mod tests;
