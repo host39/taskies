@@ -60,6 +60,10 @@ pub fn backup_service(config: &AppConfig, ports: Ports) -> BackupService {
 }
 
 pub fn create_app(dependencies: AppDependencies) -> Router {
+    configured_app(dependencies, None)
+}
+
+fn configured_app(dependencies: AppDependencies, web: Option<helpers::web::Web>) -> Router {
     let AppDependencies {
         config,
         db,
@@ -105,9 +109,14 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
 
     // `layer` wraps everything added before it, so the last layer is the outermost. The request id
     // runs outside the auth router and the guard, which read it from the request header.
-    router
+    let router = router
         .method_not_allowed_fallback(method_not_allowed)
-        .fallback(not_found)
+        .fallback(not_found);
+    let router = match web {
+        Some(web) => web.mount(router),
+        None => router,
+    };
+    router
         .layer(from_fn(deadline))
         .layer(catch_panics())
         .layer(from_fn(request_logger))

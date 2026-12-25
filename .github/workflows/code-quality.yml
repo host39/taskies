@@ -330,5 +330,7 @@ jobs:
       - name: Verify the static container and manual migration command
         if: needs.scope.outputs.image == 'true' && github.event_name != 'push'
         run: |
+          pnpm --filter @taskies/web build
           docker build -f apps/api/Dockerfile -t taskies-api:ci .
           docker run --rm --read-only --network host --env-file apps/api/.env.local taskies-api:ci migrate
+          bash scripts/test-container.sh taskies-api:ci

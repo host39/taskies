@@ -25,6 +25,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && ! grep -Eq 'INTERP|NEEDED' /out.elf
 
 FROM scratch
+# Use the same production bundle as the web release archive. Copy only its runtime files.
+COPY --chmod=0444 apps/web/dist/index.html apps/web/dist/manifest.webmanifest apps/web/dist/service-worker.js apps/web/dist/favicon.svg /web/
+COPY --chmod=u=rX,go=rX apps/web/dist/icons/ /web/icons/
+COPY --chmod=u=rX,go=rX apps/web/dist/static/ /web/static/
 COPY --from=build --chmod=0555 /out/server /server
 COPY --from=build --chmod=0555 /out/taskies-mcp /taskies-mcp
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
@@ -32,6 +36,7 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifica
 COPY --from=build --chown=10001:10001 --chmod=0700 /out/data /data
 
 USER 10001:10001
-ENV HOST=0.0.0.0 PORT=3000
+ENV HOST=0.0.0.0 PORT=3000 TASKIES_WEB_DIR=/web
 EXPOSE 3000
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 CMD ["/server", "health"]
 ENTRYPOINT ["/server"]

@@ -19,7 +19,8 @@ use taskies_storage::{LocalBlobs, S3Blobs};
 use crate::config::{AppConfig, StorageConfig};
 use crate::helpers::system::SystemClock;
 use crate::helpers::vaults::AuthVaults;
-use crate::{AppDependencies, backup_service, create_app};
+use crate::helpers::web::Web;
+use crate::{AppDependencies, backup_service, configured_app};
 
 /// How often expired sessions and stale sign-in failures are purged.
 const PURGE_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -111,15 +112,19 @@ impl ApiContext {
                 vaults: Arc::new(AuthVaults::new(auth.clone())),
             },
         ));
-        let app = create_app(AppDependencies {
-            config: config.clone(),
-            db: db.clone(),
-            auth: auth.clone(),
-            records,
-            shares: Arc::new(SqlxShareRepository::new(db.clone())),
-            blobs,
-            backups: backups.clone(),
-        });
+        let web = env.get("TASKIES_WEB_DIR").map(Web::load).transpose()?;
+        let app = configured_app(
+            AppDependencies {
+                config: config.clone(),
+                db: db.clone(),
+                auth: auth.clone(),
+                records,
+                shares: Arc::new(SqlxShareRepository::new(db.clone())),
+                blobs,
+                backups: backups.clone(),
+            },
+            web,
+        );
 
         Ok(Self {
             config,
