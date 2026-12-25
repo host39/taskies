@@ -1,10 +1,18 @@
+import { approve, approved, visible } from "@web/assistant/access";
 import type { Assistant, Chat as Conversation } from "@web/assistant/assistant";
-import { openAssistant, useAssistant, useProvider } from "@web/assistant/hooks";
+import {
+  openAssistant,
+  type Session,
+  useAssistant,
+  useProvider,
+  useSession,
+} from "@web/assistant/hooks";
 import type { Proposal } from "@web/assistant/tools";
 import { ProviderError } from "@web/assistant/types";
-import { toItems } from "@web/components/Assistant/items";
+import { askText, taskMessage, toItems } from "@web/components/Assistant/items";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { log } from "@web/logging";
+import type { Snapshot } from "@web/store/types";
 import { useWorkspace } from "@web/workspace/hooks";
 import {
   type FormEvent,
@@ -31,24 +39,34 @@ const EMPTY: Conversation = { turns: [], actions: [] };
 
 /**
  * The AI helper's chat: the conversation, the reply as it streams in, the tool calls as short
- * lines, a confirm dialog for deletes and bulk changes, and the input pinned at the bottom.
+ * lines, a preview before every change, and the input pinned at the bottom.
  */
-export function Chat({
+type ChatProps = {
+  draft?: ChatState;
+  view?: (snapshot: Snapshot) => object | undefined;
+  /** In the search dialog, which names it already: a smaller head and no page heading. */
+  embedded?: boolean;
+};
+
+export function Chat(props: ChatProps = {}) {
+  const session = useSession();
+  return session ? <AccountChat key={session.key} {...props} session={session} /> : null;
+}
+
+function AccountChat({
   draft: requested,
   view,
   embedded = false,
-}: {
-  draft?: ChatState;
-  view?: () => object | undefined;
-  /** In the search dialog, which names it already: a smaller head and no page heading. */
-  embedded?: boolean;
-} = {}) {
+  session,
+}: ChatProps & { session: Session }) {
+  const [consent, setConsent] = useState(false);
   const value = useAssistant();
   const workspace = useWorkspace();
   const location = useLocation();
   const [assistant, setAssistant] = useState<Assistant | null>(null);
   const [chat, setChat] = useState<Conversation>(EMPTY);
   const [input, setInput] = useState("");
+  const [subject, setSubject] = useState<{ id: string; title: string }>();
   const [streaming, setStreaming] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -63,7 +81,7 @@ export function Chat({
 
   useEffect(() => {
     let live = true;
-    openAssistant(workspace)
+    openAssistant(workspace, session)
       .then((opened) => {
         if (!live) return;
         setAssistant(opened);
@@ -77,15 +95,26 @@ export function Chat({
       live = false;
       abort.current?.abort();
     };
-  }, [workspace]);
+  }, [workspace, session]);
 
   // "Ask AI" on a task opens the chat with the task in the input.
   useEffect(() => {
     const draft = (requested ?? (location.state as ChatState | null))?.draft;
     if (!draft) return;
-    setInput(draft);
+    const task = visible(workspace.snapshot(), session.read()).tasks.find(
+      (item) => item.id === draft
+    );
+    if (!task) {
+      setNotice({
+        text: "To discuss this task, grant access to its list in AI Helper settings.",
+        failed: true,
+      });
+      return;
+    }
+    setSubject({ id: task.id, title: task.title });
+    setInput(askText(task));
     field.current?.focus();
-  }, [location.state, requested]);
+  }, [location.state, requested, workspace, session]);
 
   // Keep the newest message in view while it streams.
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolls whenever the content grows
@@ -108,6 +137,10 @@ export function Chat({
     event?.preventDefault();
     const text = input.trim();
     if (!text || busy || !assistant) return;
+    if (!approved(session.key)) {
+      setConsent(true);
+      return;
+    }
     const controller = new AbortController();
     abort.current = controller;
     setInput("");
@@ -115,10 +148,15 @@ export function Chat({
     setStreaming("");
     setBusy(true);
     try {
+      const scope = session.read();
+      const snapshot = visible(workspace.snapshot(), scope);
+      const { message, selected } = taskMessage(text, subject, snapshot.tasks);
+      const page = view?.(snapshot);
       const client = providers.open();
-      await assistant.send(client, text, {
+      setSubject(undefined);
+      await assistant.send(client, message, {
         confirm,
-        view: view?.(),
+        view: selected ? { ...page, selectedTask: selected } : page,
         signal: controller.signal,
         onText: (delta) => setStreaming((shown) => shown + delta),
         onChange: (next) => {
@@ -273,6 +311,25 @@ export function Chat({
       </form>
 
       <ConfirmDialog
+        open={consent}
+        title={`Use ${provider.name}?`}
+        confirm="Send Message"
+        onCancel={() => setConsent(false)}
+        onConfirm={() => {
+          approve(session.key);
+          setConsent(false);
+          void send();
+        }}
+      >
+        <p>
+          Send this conversation through {session.read().source.name} at{" "}
+          <bdi>{session.read().source.url}</bdi>?
+        </p>
+        <p className="mt-2">
+          Review allowed lists in AI Helper settings. Each change needs your approval.
+        </p>
+      </ConfirmDialog>
+      <ConfirmDialog
         open={pending !== null}
         title="Apply this change?"
         confirm="Apply"
@@ -298,7 +355,22 @@ function failure(error: unknown, aborted: boolean): Notice {
 export function ProposalText({ proposal }: { proposal: Proposal }) {
   return (
     <div className="space-y-2">
+      {proposal.destinations?.map((target) => (
+        <p key={target} className="font-semibold">
+          <bdi>{target}</bdi>
+        </p>
+      ))}
       <p className="text-fg">{proposal.summary}</p>
+      {!!proposal.notes?.length && (
+        <div className="max-h-44 overflow-y-auto rounded-lg bg-canvas p-3">
+          <p className="font-semibold">New Notes</p>
+          {proposal.notes.map((note) => (
+            <p key={note} className="break-words whitespace-pre-wrap">
+              <bdi>{note}</bdi>
+            </p>
+          ))}
+        </div>
+      )}
       <p>
         {proposal.count === 1 ? "1 record changes" : `${proposal.count} records change`} (
         <span className="font-mono">{proposal.tool}</span>).

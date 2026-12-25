@@ -1,10 +1,18 @@
 // The AI helper's React side: the server-managed provider and how a page opens the helper.
 
+import {
+  conversationKey,
+  grants,
+  providerKey,
+  type Scope,
+  scopeVersion,
+} from "@web/assistant/access";
 import { Assistant, hiddenProjects } from "@web/assistant/assistant";
 import type { Providers } from "@web/assistant/providers";
 import { Toolbox } from "@web/assistant/tools";
+import { useSync, useSyncState } from "@web/sync/hooks";
 import type { Workspace } from "@web/workspace/workspace";
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 
 export type AssistantValue = { providers: Providers };
 
@@ -37,12 +45,38 @@ export function useHelperReady(): boolean {
   return useProvider() !== undefined;
 }
 
-/**
- * Loads the tools module on demand and opens the helper with the saved conversation.
- * Its tools read the current project privacy preferences before each call.
- */
-export async function openAssistant(workspace: Workspace): Promise<Assistant> {
+export type Session = { key: string; read: () => Scope };
+
+/** Pin an open chat to the account, server and provider displayed to the person. */
+export function useSession(): Session | undefined {
+  const sync = useSync();
+  const providers = useAssistant()?.providers;
+  const provider = useProvider();
+  const { accounts } = useSyncState();
+  const source = accounts.find((account) => account.id === provider?.id);
+  const key = provider && source ? providerKey(source, provider) : undefined;
+  return useMemo(() => {
+    if (!sync || !providers || !provider || !key) return;
+    return {
+      key,
+      read: () => {
+        const current = sync.getState().accounts;
+        const owner = current.find((account) => account.id === provider.id);
+        if (!owner || providers.selected() !== provider || key !== providerKey(owner, provider)) {
+          throw new Error("The helper account changed. Reopen the helper.");
+        }
+        return { source: owner, accounts: current, allowed: grants(key), hidden: hiddenProjects() };
+      },
+    };
+  }, [key, providers, provider, sync]);
+}
+
+export async function openAssistant(workspace: Workspace, session: Session): Promise<Assistant> {
   const tools = await import("@taskies/wasm/tools");
   await tools.loadTools();
-  return new Assistant(new Toolbox(workspace, tools.answerMcp, hiddenProjects));
+  return new Assistant(
+    new Toolbox(workspace, tools.answerMcp, session.read),
+    conversationKey(session.key),
+    () => scopeVersion(session.read())
+  );
 }

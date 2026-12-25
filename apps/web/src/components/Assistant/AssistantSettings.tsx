@@ -1,9 +1,18 @@
+import {
+  accountGrant,
+  allowedByDefault,
+  DEVICE_INBOX,
+  LOCAL,
+  setGrants,
+} from "@web/assistant/access";
 import type { Assistant } from "@web/assistant/assistant";
 import { hiddenProjects, setHiddenProjects } from "@web/assistant/assistant";
-import { openAssistant } from "@web/assistant/hooks";
+import { openAssistant, useSession } from "@web/assistant/hooks";
 import type { Action } from "@web/assistant/tools";
 import { PrefButton, PrefGroup, PrefItem, PrefSwitch, Prefs } from "@web/components/Settings/Pref";
 import { log } from "@web/logging";
+import { useSyncState } from "@web/sync/hooks";
+import { encrypted } from "@web/sync/taskies";
 import { projectOptions } from "@web/views/projects";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useEffect, useState } from "react";
@@ -18,6 +27,9 @@ const SHOWN = 20;
  */
 export function AssistantSettings() {
   const workspace = useWorkspace();
+  const session = useSession();
+  const { accounts } = useSyncState();
+  const [allowed, setAllowed] = useState(new Set<string>());
   const { projects } = useWorkspaceState();
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [assistant, setAssistant] = useState<Assistant | null>(null);
@@ -27,7 +39,12 @@ export function AssistantSettings() {
 
   useEffect(() => {
     let live = true;
-    openAssistant(workspace)
+    setAssistant(null);
+    setTurns(0);
+    setActions([]);
+    if (!session) return;
+    setAllowed(session.read().allowed);
+    openAssistant(workspace, session)
       .then((opened) => {
         if (!live) return;
         setAssistant(opened);
@@ -40,7 +57,16 @@ export function AssistantSettings() {
     return () => {
       live = false;
     };
-  }, [workspace]);
+  }, [workspace, session]);
+
+  const save = (next: Set<string>) => {
+    if (!session) return;
+    setGrants(session.key, next);
+    setAllowed(next);
+    setTurns(0);
+    setActions([]);
+    setAssistant(null);
+  };
 
   const toggleHidden = (id: string, hide: boolean) => {
     const next = new Set(hidden);
@@ -48,10 +74,49 @@ export function AssistantSettings() {
     else next.delete(id);
     setHiddenProjects(next);
     setHidden(next);
+    save(allowed);
   };
+
+  const source = session?.read().source;
+  const choices = [
+    { key: DEVICE_INBOX, name: "Inbox" },
+    { key: LOCAL, name: "Local Projects and Labels" },
+    ...accounts
+      .filter((account) => source && !allowedByDefault(source, account))
+      .map((account) => ({
+        key: accountGrant(account),
+        name:
+          account.name +
+          (account.kind === "etesync" || (account.kind === "taskies" && encrypted(account.state))
+            ? " · Encrypted"
+            : ""),
+      })),
+  ];
 
   return (
     <Prefs>
+      {source && (
+        <PrefGroup title={`Additional Access for ${source.name}`}>
+          <PrefItem
+            icon={<LuEyeOff aria-hidden size={24} />}
+            title={source.url}
+            summary="The helper can use this account’s unencrypted lists. Changing access starts a new conversation and clears this helper’s log."
+          />
+          {choices.map(({ key, name }) => (
+            <PrefSwitch
+              key={key}
+              title={name}
+              checked={allowed.has(key)}
+              onChange={(on) => {
+                const next = new Set(allowed);
+                if (on) next.add(key);
+                else next.delete(key);
+                save(next);
+              }}
+            />
+          ))}
+        </PrefGroup>
+      )}
       <PrefGroup title="Hide These Projects from the Helper">
         {projectOptions(projects).map((option) => (
           <PrefSwitch

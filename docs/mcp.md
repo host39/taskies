@@ -58,6 +58,8 @@ Text arguments can contain up to 2,000 characters, with separate limits of 100,0
 | `get_upcoming` | Open tasks due in the next `days` days (default 7) |
 | `get_overdue` | Open tasks due before today |
 
+Record text can come from shared-list members. Individual authors are unknown. Tool definitions set `openWorldHint`, and the instructions and results label record text as data. External clients control confirmation of actions.
+
 Every `delete_*` tool carries `destructiveHint`, so clients ask the person before running it, and its description tells the model to confirm first. The read-only tools (`list_*`, `search_tasks`, `get_*`) carry `readOnlyHint`.
 
 Resources, for clients that show them: `taskies://today`, `taskies://upcoming` (7 days) and `taskies://overdue`, read through `get_today`, `get_upcoming` and `get_overdue` in UTC, each as readable text and as JSON.
@@ -192,7 +194,7 @@ From there the connection is the same as after a password. The provider must be 
 
 ### Read Only
 
-With **Read only** on the page, `tools/list` lists only the tools that never change data (`readOnlyHint`), and calling another one answers "This connection is read-only" as a tool error. The choice holds for the grant; connect again to change it. The stdio transport and the in-app AI helper always have full access.
+With **Read only** on the page, `tools/list` lists only the tools that never change data (`readOnlyHint`), and calling another one answers "This connection is read-only" as a tool error. The choice holds for the grant; connect again to change it. The stdio transport offers all tools. The in-app [AI Helper](./assistant.md) checks its list permissions and asks for approval before every change.
 
 ### Trust
 

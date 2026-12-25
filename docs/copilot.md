@@ -37,6 +37,8 @@ A browser also needs the Taskies API to accept Copilot's origin. Add it to `CORS
 
 Copilot asks before each call unless you set the tool to run by itself. Its server runs that question, so a hostile Copilot server could call the tools without it, on a device where the plugin is allowed and open.
 
+Tool descriptions and results flag record text as data. A shared-list member may have written it. Taskies does not track individual authors. Copilot controls approval of tool calls.
+
 **Read only is a limit of the module**, not of the session: the module does not contain the tools that change data, but its session could. It protects from what a model decides, and not from a harmful plugin, which is what the digest is for.
 
 ## Limits

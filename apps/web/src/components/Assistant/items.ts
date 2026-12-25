@@ -33,5 +33,22 @@ export function toItems(turns: Turn[]): Item[] {
 
 /** The text a task's "Ask AI" starts the chat with. */
 export function askText(task: { id: string; title: string }): string {
-  return `About the task "${task.title}" (id ${task.id}): `;
+  return `About the task ${JSON.stringify(task.title)} (id ${task.id}): `;
+}
+
+type Subject = { id: string; title: string };
+
+/** Keep the selected task's title in the data context rather than the person's instructions. */
+export function taskMessage(
+  text: string,
+  subject: Subject | undefined,
+  tasks: Subject[]
+): { message: string; selected?: Subject } {
+  if (!subject) return { message: text };
+  const prefix = askText(subject).trimEnd();
+  if (!text.startsWith(prefix)) return { message: text };
+  if (!tasks.some((task) => task.id === subject.id && task.title === subject.title)) {
+    throw new Error("The selected task changed. Open it again.");
+  }
+  return { message: `About the selected task:${text.slice(prefix.length)}`, selected: subject };
 }

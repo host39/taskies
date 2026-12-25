@@ -5,19 +5,44 @@ import { loadTestDomain } from "@test/domain";
 import { AssistantContext } from "@web/assistant/hooks";
 import { Providers } from "@web/assistant/providers";
 import { Chat, ProposalText } from "@web/components/Assistant/Chat";
-import { askText, toItems } from "@web/components/Assistant/items";
+import { askText, taskMessage, toItems } from "@web/components/Assistant/items";
 import { AppRouter } from "@web/routes";
 import { MemoryStore } from "@web/store/memory";
+import { Sync } from "@web/sync/engine";
+import { SyncContext } from "@web/sync/hooks";
 import { WorkspaceContext } from "@web/workspace/hooks";
 import { Workspace } from "@web/workspace/workspace";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
 let workspace: Workspace;
+let sync: Sync;
 
 beforeAll(async () => {
   await loadTestDomain();
-  workspace = await Workspace.open(new MemoryStore());
+  const store = new MemoryStore();
+  workspace = await Workspace.open(store);
+  await workspace.applyRemote(
+    {},
+    {
+      accounts: {
+        put: [
+          {
+            id: "studio",
+            kind: "taskies",
+            name: "Studio",
+            url: "https://tasks.example",
+            username: "",
+            state: {},
+            order: 0,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+      },
+    }
+  );
+  sync = await Sync.open(workspace, store, {});
   await workspace.addProject("Private");
 });
 
@@ -25,9 +50,11 @@ function render(path: string, providers: Providers | null, chat = false): string
   return renderToString(
     <MemoryRouter initialEntries={[path]}>
       <WorkspaceContext.Provider value={workspace}>
-        <AssistantContext.Provider value={providers && { providers }}>
-          {chat ? <Chat /> : <AppRouter notices={{ memory: false, persistence: "persisted" }} />}
-        </AssistantContext.Provider>
+        <SyncContext.Provider value={sync}>
+          <AssistantContext.Provider value={providers && { providers }}>
+            {chat ? <Chat /> : <AppRouter notices={{ memory: false, persistence: "persisted" }} />}
+          </AssistantContext.Provider>
+        </SyncContext.Provider>
       </WorkspaceContext.Provider>
     </MemoryRouter>
   );
@@ -50,6 +77,16 @@ describe("chat items", () => {
 
   test("asking about a task names it and its id", () => {
     expect(askText({ id: "t1", title: "Pay rent" })).toBe('About the task "Pay rent" (id t1): ');
+  });
+
+  test("sends a selected title as data only while its task stays visible", () => {
+    const task = { id: "t1", title: "Pay rent" };
+    const draft = `${askText(task)}When is this due?`;
+    expect(taskMessage(draft, task, [task])).toEqual({
+      message: "About the selected task: When is this due?",
+      selected: task,
+    });
+    expect(() => taskMessage(draft, task, [])).toThrow("selected task changed");
   });
 
   test("the confirm dialog says what changes and warns about deletes", () => {
@@ -77,6 +114,7 @@ describe("screens", () => {
   test("AI settings keep privacy and history controls without provider setup", async () => {
     const html = render("/settings/assistant", await configured());
     expect(html).toContain("AI Helper");
+    expect(html).toContain("Additional Access for Studio");
     expect(html).toContain("Hide These Projects from the Helper");
     expect(html).toContain("Private");
     expect(html).toContain("Clear Action Log");

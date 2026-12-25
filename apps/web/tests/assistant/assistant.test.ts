@@ -1,6 +1,20 @@
 import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
+import type { Account } from "@taskies/wasm";
 import { answerMcp } from "@taskies/wasm/tools";
 import { loadTestDomain, loadTestTools } from "@test/domain";
+import {
+  accountGrant,
+  conversationKey,
+  DEVICE_INBOX,
+  forgetAssistant,
+  grants,
+  LOCAL,
+  providerKey,
+  type Scope,
+  scopeVersion,
+  setGrants,
+  visible,
+} from "@web/assistant/access";
 import { Assistant, hiddenProjects, MAX_ROUNDS } from "@web/assistant/assistant";
 import { HELPER_LABEL, type Proposal, Toolbox } from "@web/assistant/tools";
 import type { Provider, Reply, Request } from "@web/assistant/types";
@@ -20,7 +34,7 @@ function memory(): Storage {
     setItem: (key, value) => void items.set(key, value),
     removeItem: (key) => void items.delete(key),
     clear: () => items.clear(),
-    key: () => null,
+    key: (index) => [...items.keys()][index] ?? null,
     get length() {
       return items.size;
     },
@@ -53,6 +67,35 @@ beforeEach(async () => {
 });
 
 const yes = async () => true;
+const account = (id: string, state: unknown = {}): Account => ({
+  id,
+  kind: "taskies",
+  name: id,
+  username: "",
+  url: `https://${id}.example`,
+  state,
+  createdAt: 1,
+  updatedAt: 1,
+  order: 0,
+});
+const work = account("work");
+const other = account("other");
+const helper = (source = work) =>
+  providerKey(source, { id: source.id, kind: "compatible", name: "Team", model: "model" });
+const local = (): Scope => ({
+  source: work,
+  accounts: [work],
+  allowed: new Set([LOCAL, DEVICE_INBOX]),
+  hidden: hiddenProjects(storage),
+});
+function open(read: () => Scope = local) {
+  return new Assistant(
+    new Toolbox(workspace, answerMcp, read),
+    conversationKey(helper(read().source)),
+    () => scopeVersion(read()),
+    storage
+  );
+}
 
 describe("AI helper", () => {
   test("runs a tool, sends the result back, and keeps the answer", async () => {
@@ -64,7 +107,7 @@ describe("AI helper", () => {
       },
       { text: "Added it.", calls: [], stop: "done" },
     ]);
-    const assistant = new Assistant(new Toolbox(workspace, answerMcp), storage);
+    const assistant = open();
     let streamed = "";
     await assistant.send(script, "Add water plants", {
       confirm: yes,
@@ -81,9 +124,7 @@ describe("AI helper", () => {
     expect(streamed).toBe("Added it.");
     expect(assistant.current().actions).toHaveLength(1);
     // The conversation survives a restart.
-    expect(new Assistant(new Toolbox(workspace, answerMcp), storage).current().turns).toHaveLength(
-      4
-    );
+    expect(open().current().turns).toHaveLength(4);
   });
 
   test("a delete waits for the person; declining changes nothing", async () => {
@@ -96,7 +137,7 @@ describe("AI helper", () => {
         stop: "tools",
       },
     ]);
-    const assistant = new Assistant(new Toolbox(workspace, answerMcp), storage);
+    const assistant = open();
     await assistant.send(script, "Delete it", {
       confirm: async (proposal) => {
         proposals.push(proposal);
@@ -115,7 +156,7 @@ describe("AI helper", () => {
     await workspace.addTask({ title: "Secret", projectId: project.id });
     await workspace.addTask({ title: "Open" });
     storage.setItem("taskies.assistant.hidden", JSON.stringify([project.id]));
-    const toolbox = new Toolbox(workspace, answerMcp, hiddenProjects(storage));
+    const toolbox = new Toolbox(workspace, answerMcp, local);
     const titles = toolbox
       .records()
       .filter((record) => record.kind === "tasks")
@@ -130,7 +171,7 @@ describe("AI helper", () => {
       stop: "tools",
     };
     const script = new Script(Array.from({ length: MAX_ROUNDS + 2 }, () => loop));
-    const assistant = new Assistant(new Toolbox(workspace, answerMcp), storage);
+    const assistant = open();
     await assistant.send(script, "Loop", { confirm: yes });
     expect(script.sent).toHaveLength(MAX_ROUNDS);
     const last = assistant.current().turns.at(-1);
@@ -139,15 +180,170 @@ describe("AI helper", () => {
 
   test("clears the action log and keeps the conversation", () => {
     storage.setItem(
-      "taskies.assistant.chat",
+      conversationKey(helper()),
       JSON.stringify({
+        version: scopeVersion(local()),
         turns: [{ role: "user", text: "Hi" }],
         actions: [{ at: 1, tool: "add_task", summary: "Added", applied: true }],
       })
     );
-    const assistant = new Assistant(new Toolbox(workspace, answerMcp), storage);
+    const assistant = open();
     assistant.clearActions();
     expect(assistant.current()).toEqual({ turns: [{ role: "user", text: "Hi" }], actions: [] });
-    expect(new Assistant(new Toolbox(workspace, answerMcp), storage).current().actions).toEqual([]);
+    expect(open().current().actions).toEqual([]);
   });
+});
+
+describe("provider access", () => {
+  test("includes only the selected account until each other source is granted", async () => {
+    const home = await workspace.addProject({ name: "Team", account: work.id });
+    const extra = await workspace.addProject({ name: "Personal", account: other.id });
+    await workspace.addTask({ title: "Work shift", projectId: home.id });
+    await workspace.addTask({ title: "Groceries", projectId: extra.id });
+    await workspace.addTask({ title: "Inbox item" });
+    const scope = {
+      source: work,
+      accounts: [work, other],
+      allowed: new Set<string>(),
+      hidden: new Set<string>(),
+    };
+    const titles = () =>
+      visible(workspace.snapshot(), scope)
+        .tasks.map((task) => task.title)
+        .sort();
+    expect(titles()).toEqual(["Work shift"]);
+    scope.allowed.add(accountGrant(other));
+    expect(titles()).toEqual(["Groceries", "Work shift"]);
+    scope.accounts[1] = account(other.id, { vault: "active" });
+    expect(titles()).toEqual(["Work shift"]);
+    scope.allowed.add(accountGrant(scope.accounts[1]));
+    scope.allowed.add(DEVICE_INBOX);
+    expect(titles()).toEqual(["Groceries", "Inbox item", "Work shift"]);
+    scope.hidden.add(home.id);
+    expect(titles()).toEqual(["Groceries", "Inbox item"]);
+  });
+
+  test("refuses a change outside scope before showing a preview", async () => {
+    const personal = await workspace.addProject({ name: "Personal", account: other.id });
+    const task = await workspace.addTask({ title: "Shopping", projectId: personal.id });
+    const scope: Scope = {
+      source: work,
+      accounts: [work, other],
+      allowed: new Set(),
+      hidden: new Set(),
+    };
+    const toolbox = new Toolbox(
+      workspace,
+      () => ({
+        reply: {},
+        puts: [
+          { kind: "tasks", id: task.id, data: { ...task, title: "Shopping list" }, updatedAt: 2 },
+        ],
+      }),
+      () => scope
+    );
+    let shown = false;
+    const { result } = await toolbox.run(
+      { id: "one", name: "update_task", input: {} },
+      undefined,
+      async () => {
+        shown = true;
+        return true;
+      }
+    );
+    expect(result.isError).toBe(true);
+    expect(shown).toBe(false);
+    expect(workspace.task(task.id)?.title).toBe("Shopping");
+  });
+
+  test("a single change needs consent and a concurrent edit cancels it", async () => {
+    const task = await workspace.addTask({ title: "Weekly planning" });
+    const script = new Script([
+      {
+        text: "",
+        calls: [{ id: "one", name: "complete_task", input: { id: task.id } }],
+        stop: "tools",
+      },
+    ]);
+    let shown = false;
+    await open().send(script, "Complete weekly planning", {
+      confirm: async () => {
+        shown = true;
+        await workspace.updateTask(task.id, { title: "Updated planning" });
+        return true;
+      },
+    });
+    expect(shown).toBe(true);
+    expect(workspace.task(task.id)?.title).toBe("Updated planning");
+    expect(workspace.task(task.id)?.completedAt).toBeNull();
+  });
+
+  test("keeps conversations apart and removes associated grants on disconnect", async () => {
+    const choice = (source: Account): Scope => ({
+      source,
+      accounts: [work, other],
+      allowed: grants(helper(source), storage),
+      hidden: new Set(),
+    });
+    setGrants(helper(work), new Set([accountGrant(other)]), storage);
+    await open(() => choice(work)).send(new Script([]), "Schedule meeting", { confirm: yes });
+    const second = open(() => choice(other));
+    expect(second.current().turns).toEqual([]);
+    await second.send(new Script([]), "Check reminders", { confirm: yes });
+    expect(open(() => choice(work)).current().turns[0]).toMatchObject({ text: "Schedule meeting" });
+    forgetAssistant(other.id, storage);
+    expect(grants(helper(work), storage).size).toBe(0);
+    expect(storage.getItem(conversationKey(helper(work)))).toBeNull();
+    expect(storage.getItem(conversationKey(helper(other)))).toBeNull();
+  });
+});
+
+test("shows the destination before a single shared-list edit and rechecks access", async () => {
+  const project = await workspace.addProject({ name: "Engineering", account: work.id });
+  const task = await workspace.addTask({ title: "Review release", projectId: project.id });
+  const shared = account("work", {
+    shares: { [project.id]: { role: "owner", owner: "u1", people: [] } },
+  });
+  const scope: Scope = {
+    source: shared,
+    accounts: [shared],
+    hidden: new Set(),
+    allowed: new Set(),
+  };
+  const toolbox = new Toolbox(workspace, answerMcp, () => scope);
+  const call = { id: "one", name: "update_task", input: { id: task.id, title: "Review notes" } };
+  const proposal = await toolbox.run(call, undefined, async (preview) => {
+    expect(preview.destinations).toEqual(["work · Engineering · Shared (owner)"]);
+    expect(workspace.task(task.id)?.title).toBe("Review release");
+    scope.hidden.add(project.id);
+    return true;
+  });
+  expect(proposal.result.isError).toBe(true);
+  expect(workspace.task(task.id)?.title).toBe("Review release");
+  scope.hidden.clear();
+  const accepted = await toolbox.run(call, undefined, yes);
+  expect(accepted.action?.applied).toBe(true);
+  expect(workspace.task(task.id)?.title).toBe("Review notes");
+});
+
+test("a provider change leaves previous history out of the next conversation", async () => {
+  await open().send(new Script([]), "First conversation", { confirm: yes });
+  const replacement = { ...work, url: "https://another.example" };
+  const fresh = open(() => ({ ...local(), source: replacement, accounts: [replacement] }));
+  expect(fresh.current()).toEqual({ turns: [], actions: [] });
+});
+
+test("changing permission while the model responds stops the next round", async () => {
+  const scope = local();
+  const assistant = open(() => scope);
+  const provider: Provider = {
+    async reply() {
+      scope.allowed.clear();
+      return { text: "Done", calls: [], stop: "done" };
+    },
+  };
+  await expect(assistant.send(provider, "Plan my day", { confirm: yes })).rejects.toThrow(
+    "access changed"
+  );
+  expect(open(() => scope).current().turns).toEqual([]);
 });
