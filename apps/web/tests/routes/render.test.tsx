@@ -107,12 +107,13 @@ describe("pages", () => {
     expect(html).toContain("Buy milk");
   });
 
-  test("Upcoming shows the week as cards, recurring tasks on every date", () => {
+  test("Upcoming shows the week as cards with recurring task controls", () => {
     const html = render("/upcoming");
     expect(html).toContain("Taskies | Upcoming");
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain("Buy milk");
-    expect(html).toContain("Water plants, repeats");
+    expect(html).toContain('aria-label="Complete Water plants"');
+    expect(html).toContain('data-repeating="true"');
     expect(html).toContain('aria-label="Move Buy milk to another day"');
     expect(html).toContain("Add Task on");
   });
