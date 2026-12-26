@@ -60,6 +60,14 @@ on:
         description: Verify PNG handoff and staging cleanup on an Android emulator
         type: boolean
         default: false
+      installed_android_encrypted_attachment:
+        description: Run the installed Android encrypted attachment preview
+        type: boolean
+        default: false
+      installed_linux_encrypted_attachment:
+        description: Verify encrypted remote attachments in the installed Linux app
+        type: boolean
+        default: false
       installed_reminder_timezone:
         description: Check offline clock and time-zone changes on a disposable Android emulator
         type: boolean
@@ -137,6 +145,10 @@ jobs:
       - name: Build the .deb and the AppImage
         if: github.event_name != 'pull_request'
         run: make desktop
+
+      - name: Verify encrypted attachments in the installed .deb
+        if: github.event_name == 'workflow_dispatch' && inputs.installed_linux_encrypted_attachment
+        run: bash apps/dca/tests/installed/run-encrypted.sh
 
       - name: Keep the packages
         if: github.event_name != 'pull_request'
@@ -339,6 +351,7 @@ jobs:
         timeout-minutes: 30
         env:
           REMINDER_TIMEZONE: ${{ inputs.installed_reminder_timezone }}
+          TEST_ENCRYPTED_ATTACHMENT: ${{ inputs.installed_android_encrypted_attachment }}
           TEST_ATTACHMENT_HANDOFF: ${{ inputs.installed_android_attachment_handoff }}
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
@@ -456,6 +469,16 @@ jobs:
             done
             bash "$GITHUB_WORKSPACE/apps/apk/tests/attachment-handoff.sh" "${app_apks[0]}" "${test_apks[0]}"
           fi
+          if [[ "$TEST_ENCRYPTED_ATTACHMENT" == true ]]; then
+            for package in app.taskies.test app.taskies; do
+              if [[ "$(adb shell pm path "$package" | tr -d '\r')" == package:* ]]; then
+                adb uninstall "$package"
+              fi
+            done
+            run_device_suite EncryptedAttachmentPreview \
+              '-Pandroid.testInstrumentationRunnerArguments.class=app.taskies.SyncWorkerTest#opensRemoteEncryptedAttachmentInTaskDetails' \
+              -Pandroid.testInstrumentationRunnerArguments.taskiesEncryptedPreview=true
+          fi
           exit "$status"
 
       - name: Summarize Android instrumentation failures
@@ -541,7 +564,20 @@ jobs:
                           continue
                       if not re.fullmatch(r"[\w.]+", kind):
                           kind = "failure"
-                      site = re.search(r"\b\w+Test\.kt:\d+", error.text or "")
+                      trace = error.text or ""
+                      site = re.search(r"\b\w+Test\.kt:\d+", trace)
+                      if name == "app.taskies.SyncWorkerTest.opensRemoteEncryptedAttachmentInTaskDetails":
+                          summary = re.compile(
+                              r"Encrypted attachment preview failed at "
+                              r"(?:background sync|open synced task|open encrypted preview|close encrypted preview) "
+                              r"\(after sync (?:-1|[0-9]{1,6}), before preview (?:-1|[0-9]{1,6}), "
+                              r"authenticated GETs [0-9]{1,6}\)"
+                          )
+                          for detail in (error.get("message", ""), trace):
+                              match = summary.search(detail)
+                              if match:
+                                  kind = match.group()
+                                  break
                       print(name, kind, site.group() if site else "")
           PYTHON
 
