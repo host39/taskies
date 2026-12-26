@@ -81,6 +81,16 @@ impl Headless {
         Ok(Self { store })
     }
 
+    /// Opens a snapshot reader for background reminder scheduling on an existing workspace.
+    pub fn read_only(data: &Path) -> Result<Option<Self>, StoreError> {
+        let path = crate::store_path(data);
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let store = Store::read_only(&path)?;
+        Ok(Some(Self { store }))
+    }
+
     /// Whether there is any account to sync.
     pub fn has_accounts(&self) -> Result<bool, StoreError> {
         let records = self.store.load(&["accounts"])?;

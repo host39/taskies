@@ -158,7 +158,9 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
     widgets
       .start()
       .catch((error: unknown) => log("warn", "web.widgets.start.failed", { error: String(error) }));
-    answerWorker(() => backgroundSync({ sync, widgets, schedule }));
+    answerWorker((remindersOnly) =>
+      remindersOnly ? schedule.schedule() : backgroundSync({ sync, widgets, schedule })
+    );
   }
 
   // Signed-in Taskies servers can offer their administrator-configured assistant.

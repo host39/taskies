@@ -7,6 +7,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use jni::EnvUnowned;
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JClass, JString};
+use jni::sys::jboolean;
 use taskies_native::headless::Headless;
 use taskies_native::{keys, tls};
 use tauri::utils::assets::AssetKey;
@@ -34,28 +35,31 @@ pub extern "system" fn Java_app_taskies_SyncNative_keys<'local>(
     }
 }
 
-/// `SyncNative.open(dataDir)`: opens the store. Answers `ready`, `no-accounts` when there is
-/// nothing to sync, or `failed <reason>`.
+/// Opens the store for signed-in sync or reads an existing workspace for offline reminders.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_taskies_SyncNative_open<'local>(
+pub extern "system" fn Java_app_taskies_SyncNative_openStore<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     data: JString<'local>,
+    reminders_only: jboolean,
 ) -> JString<'local> {
     env.with_env(|env| -> Result<_> {
-        tls::install();
         let data = PathBuf::from(data.try_to_string(env)?);
-        let opened = Headless::open(&data).and_then(|headless| {
-            let ready = headless.has_accounts()?;
-            if ready {
-                set(Some(Arc::new(headless)));
-            }
-            Ok(ready)
-        });
+        let opened = if reminders_only {
+            Headless::read_only(&data)
+        } else {
+            tls::install();
+            Headless::open(&data)
+                .and_then(|headless| Ok(headless.has_accounts()?.then_some(headless)))
+        };
         let answer = match opened {
-            Ok(true) => "ready".to_owned(),
-            Ok(false) => "no-accounts".to_owned(),
+            Ok(Some(headless)) => {
+                set(Some(Arc::new(headless)));
+                "ready".to_owned()
+            }
+            Ok(None) if reminders_only => "no-store".to_owned(),
+            Ok(None) => "no-accounts".to_owned(),
             Err(error) => format!("failed {error}"),
         };
         env.new_string(answer)

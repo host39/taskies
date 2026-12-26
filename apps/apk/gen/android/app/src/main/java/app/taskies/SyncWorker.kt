@@ -9,11 +9,14 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.Operation
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -33,36 +36,49 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
   override suspend fun doWork(): Result {
+    val remindersOnly = inputData.getBoolean(REMINDERS_ONLY, false)
     try {
-      val outcome = withContext(Dispatchers.Main) { alone.withLock { sync() } }
+      val outcome = withContext(Dispatchers.Main) { alone.withLock { sync(remindersOnly) } }
       Log.i(TAG, "native.sync.background.$outcome")
+      if (remindersOnly && (outcome == "closed" || outcome == "failed" || outcome == "timed-out")) {
+        return Result.retry()
+      }
+    } catch (error: CancellationException) {
+      throw error
     } catch (error: Exception) {
       Log.w(TAG, "native.sync.background.failed", error)
+      if (remindersOnly) return Result.retry()
     }
     // A failed account waits for the next run, as in the app.
     return Result.success()
   }
 
-  private suspend fun sync(): String {
+  private suspend fun sync(remindersOnly: Boolean): String {
     // On screen the app syncs on its own schedule.
-    if (BackupWorker.foreground) return "skipped"
-    MainActivity.page?.let { return finish(it) }
-    if (MainActivity.created || !SyncPage.supported()) return "skipped"
-    val opened = withContext(Dispatchers.IO) {
-      System.loadLibrary("taskies_apk")
-      SyncNative.keys(applicationContext)
-      SyncNative.open(applicationContext.dataDir.absolutePath)
-    }
-    if (opened != "ready") return opened
-    // The app may have started meanwhile; then the store is its own.
-    if (MainActivity.created) {
-      SyncNative.close()
-      return "skipped"
-    }
-    val page = SyncPage(applicationContext)
+    if (!remindersOnly && BackupWorker.foreground) return "skipped"
+    MainActivity.page?.let { return finish(it, remindersOnly) }
+    if ((!remindersOnly && MainActivity.created) || !SyncPage.supported()) return "skipped"
+    var ownsStore = false
+    var activePage: SyncPage? = null
     try {
+      val opened = withContext(Dispatchers.IO) {
+        System.loadLibrary("taskies_apk")
+        if (!remindersOnly) SyncNative.keys(applicationContext)
+        SyncNative.open(applicationContext.dataDir.absolutePath, remindersOnly).also {
+          ownsStore = it == "ready"
+        }
+      }
+      if (opened != "ready") {
+        return if (remindersOnly && opened.startsWith("failed")) "failed" else opened
+      }
+      // The app may have started while the worker was opening the store.
+      if (MainActivity.page != null || (!remindersOnly && MainActivity.created)) {
+        return if (remindersOnly) "closed" else "skipped"
+      }
+      val page = SyncPage(applicationContext, remindersOnly)
+      activePage = page
       return coroutineScope {
-        val outcome = async { finish(page.view) }
+        val outcome = async { finish(page.view, remindersOnly) }
         // A closed web view never answers.
         select {
           outcome.onAwait { it }
@@ -70,24 +86,30 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }.also { outcome.cancel() }
       }
     } finally {
-      page.close()
-      WidgetData.refresh(applicationContext)
+      if (activePage == null) {
+        if (ownsStore) SyncNative.close()
+      } else {
+        activePage.close()
+        if (!remindersOnly) WidgetData.refresh(applicationContext)
+      }
     }
   }
 
   /** Asks the page to sync until it answers how that ended. */
-  private suspend fun finish(view: WebView): String = withTimeoutOrNull(LIMIT) {
-    var state = ask(view)
+  private suspend fun finish(view: WebView, remindersOnly: Boolean): String = withTimeoutOrNull(
+    if (remindersOnly) REMINDER_LIMIT else LIMIT,
+  ) {
+    var state = ask(view, remindersOnly)
     while (state == "loading" || state == "running") {
       delay(POLL)
-      state = ask(view)
+      state = ask(view, remindersOnly)
     }
     state
   } ?: "timed-out"
 
   /** The page's `taskiesSync` (apps/web/src/background/sync.ts). */
-  private suspend fun ask(view: WebView): String = suspendCancellableCoroutine { waiting ->
-    view.evaluateJavascript("globalThis.taskiesSync?.() ?? 'loading'") { state ->
+  private suspend fun ask(view: WebView, remindersOnly: Boolean): String = suspendCancellableCoroutine { waiting ->
+    view.evaluateJavascript("globalThis.taskiesSync?.($remindersOnly) ?? 'loading'") { state ->
       if (waiting.isActive) waiting.resume(state.trim('"'))
     }
   }
@@ -96,6 +118,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private const val TAG = "Taskies"
     private const val NAME = "taskies-sync"
     private const val AFTER_LEAVING = "taskies-sync-after-leaving"
+    private const val CLOCK_REFRESH = "taskies-reminder-timezone"
+    private const val REMINDERS_ONLY = "reminders-only"
     private const val POLL = 500L
 
     /**
@@ -106,8 +130,18 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     /** Android stops a worker after ten minutes. */
     private const val LIMIT = 5 * 60_000L
+    private const val REMINDER_LIMIT = 30_000L
 
     private fun online() = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED)
+
+    /** Refreshes the coming week after a clock or time-zone change, also offline. */
+    fun clockChanged(context: Context): Operation {
+      val request = OneTimeWorkRequestBuilder<SyncWorker>()
+        .setInputData(workDataOf(REMINDERS_ONLY to true))
+        .build()
+      return WorkManager.getInstance(context)
+        .enqueueUniqueWork(CLOCK_REFRESH, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
 
     /** Keeps the regular sync queued; a second call keeps the one already there. */
     fun schedule(context: Context) {

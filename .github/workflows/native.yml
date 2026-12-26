@@ -60,6 +60,10 @@ on:
         description: Verify PNG handoff and staging cleanup on an Android emulator
         type: boolean
         default: false
+      installed_reminder_timezone:
+        description: Check offline clock and time-zone changes on a disposable Android emulator
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -330,8 +334,9 @@ jobs:
 
       - name: Test task providers, background sync, and task details on Android
         if: steps.device.outputs.run == 'true'
-        timeout-minutes: 25
+        timeout-minutes: 30
         env:
+          REMINDER_TIMEZONE: ${{ inputs.installed_reminder_timezone }}
           TEST_ATTACHMENT_HANDOFF: ${{ inputs.installed_android_attachment_handoff }}
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
@@ -367,8 +372,28 @@ jobs:
             cat "$RUNNER_TEMP/taskies-emulator.log"
             exit 1
           fi
+          timezone_status=0
+          if [[ "$REMINDER_TIMEZONE" == 'true' ]]; then
+            serial=$(adb get-serialno)
+            (
+              cd apps/apk/gen/android
+              ./gradlew :app:assembleX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug
+            )
+            outputs=apps/apk/gen/android/app/build/outputs/apk
+            mapfile -t app_apks < <(find "$outputs/x86_64/debug" -maxdepth 1 -name '*.apk')
+            mapfile -t test_apks < <(find "$outputs/androidTest/x86_64/debug" -maxdepth 1 -name '*.apk')
+            test "${#app_apks[@]}" -eq 1
+            test "${#test_apks[@]}" -eq 1
+            adb -s "$serial" install "${app_apks[0]}"
+            adb -s "$serial" install "${test_apks[0]}"
+            adb -s "$serial" shell pm grant app.taskies android.permission.POST_NOTIFICATIONS
+            adb -s "$serial" shell cmd appops set app.taskies SCHEDULE_EXACT_ALARM allow
+            bash apps/apk/tests/manual/offline-reminder-timezone.sh "$serial" || timezone_status=$?
+            adb -s "$serial" uninstall app.taskies.test
+            adb -s "$serial" uninstall app.taskies
+          fi
           cd apps/apk/gen/android
-          status=0
+          status=$timezone_status
           run_device_suite() {
             local suite=$1
             shift
