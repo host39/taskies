@@ -49,8 +49,8 @@ import {
 import { newId } from "@web/ids";
 import { log } from "@web/logging";
 import { type Change, syncKey } from "@web/store/types";
-import { sameCalendarCopy } from "@web/sync/calendar-copy";
 import { basic, DavClient, DavHttpError } from "@web/sync/dav";
+import { sameCalendarCopy } from "@web/sync/icalendar-equivalence";
 import {
   type Adapter,
   type CurrentChange,
