@@ -94,13 +94,23 @@ fn show<R: Runtime>(
     _app: AppHandle<R>,
     reminder: Reminder,
 ) -> Result<(), notify_rust::error::Error> {
-    notify_rust::Notification::new()
-        .appname("Taskies")
-        .summary(&reminder.title)
-        .body(&reminder.body)
-        .show()?;
+    text_notification(&reminder).show()?;
     Ok(())
 }
+
+#[cfg(any(test, not(target_os = "linux")))]
+fn text_notification(reminder: &Reminder) -> notify_rust::Notification {
+    let mut notification = notify_rust::Notification::new();
+    notification
+        .appname("Taskies")
+        .summary(&reminder.title)
+        .body(&reminder.body);
+    notification
+}
+
+#[cfg(test)]
+#[path = "../tests/notifications/text.rs"]
+mod text_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
