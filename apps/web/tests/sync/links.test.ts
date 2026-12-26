@@ -7,7 +7,9 @@ import {
 } from "@taskies/contracts";
 import { loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
+import { identityKey } from "@web/sync/account-identity";
 import { Sync } from "@web/sync/engine";
+import { habitsPrefix } from "@web/sync/habits-links";
 import { complete, intentSchema, returnSection } from "@web/sync/signin";
 import type { Adapter } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
@@ -141,10 +143,7 @@ async function linked() {
     throw new Error("Unexpected request");
   });
   const { workspace, sync } = await open();
-  const { id } = await sync.addAccount(
-    { kind: "taskies", name: "Tasks", url: TASKIES, order: 0 },
-    "token"
-  );
+  const { id } = await sync.connectTaskies({ name: "Tasks", url: TASKIES, order: 0 }, "token");
   const project = await workspace.addProject({ account: id, name: "Exercise" });
   await sync.links.connect(id, "habits", HABITS, "peer");
   await sync.links.select(id, "walk", project.id);
@@ -261,20 +260,61 @@ test("a locked account pauses its links", async () => {
   expect(calls).toEqual([]);
 });
 
-test("a verified linked owner can reconnect a legacy account without its old token", async () => {
-  const { sync, id } = await linked();
+test("a linked account can reconnect only with a matching stored identity", async () => {
+  const { sync, id, store, calls } = await linked();
   await sync.setSecret(id, undefined);
-  expect(sync.identityName(id)).toBeUndefined();
   await sync.setSecret(id, "replacement");
   expect(sync.secret(id)).toBe("replacement");
-  expect(sync.identityName(id)).toBe("Owner");
+  await sync.setSecret(id, undefined);
+  await store.write({}, { secrets: { delete: [identityKey(id)] } });
+  const before = await store.loadDevice();
+  calls.length = 0;
+  await expect(sync.setSecret(id, "replacement")).rejects.toThrow("original sign-in");
+  expect(await store.loadDevice()).toEqual(before);
+  expect(calls).toEqual([]);
+});
+
+test("a link belonging to another person prevents reconnecting before token lookup", async () => {
+  const { sync, id, store, calls } = await linked();
+  const secret = JSON.stringify({ server: TASKIES, subject: "another", name: "Other" });
+  await store.write({}, { secrets: { put: [{ id: identityKey(id), secret }] } });
+  const before = await store.loadDevice();
+  await expect(sync.setSecret(id, "replacement")).rejects.toThrow("original server and account");
+  expect(await store.loadDevice()).toEqual(before);
+  expect(calls).toEqual([]);
+});
+
+test("a damaged link blocks reconnecting before token lookup", async () => {
+  const { sync, id, store, calls } = await linked();
+  await store.write({}, { secrets: { put: [{ id: habitsPrefix + id, secret: "broken" }] } });
+  const before = await store.loadDevice();
+  await expect(sync.setSecret(id, "replacement")).rejects.toThrow("original server and account");
+  expect(await store.loadDevice()).toEqual(before);
+  expect(calls).toEqual([]);
+});
+
+test("a link owner changed during token verification blocks the new session", async () => {
+  const { sync, id, store } = await linked();
+  const key = habitsPrefix + id;
+  const before = await store.loadDevice();
+  const link = before.secrets.find((row) => row.id === key);
+  if (!link) throw new Error("Missing Habits link");
+  link.secret = JSON.stringify({ ...JSON.parse(link.secret), owner: "another" });
+  const request = globalThis.fetch;
+  rstest.spyOn(globalThis, "fetch").mockImplementationOnce(async (...args) => {
+    await store.write({}, { secrets: { put: [link] } });
+    return request(...args);
+  });
+  await expect(sync.setSecret(id, "replacement")).rejects.toThrow("original server and account");
+  expect(sync.secret(id)).toBe("token");
+  expect(await store.loadDevice()).toEqual(before);
 });
 
 test("a replacement Taskies identity cannot send queued marks to Habits", async () => {
   const { sync, id, workspace, task, server, calls } = await linked();
   await workspace.toggleTask(task.id);
   server.owner = "someone-else";
-  await expect(sync.setSecret(id, "replacement")).rejects.toThrow("original");
+  await expect(sync.setSecret(id, "replacement")).rejects.toThrow("Owner");
   expect(sync.secret(id)).toBe("token");
   await sync.runAll(true);
   expect(sync.links.view(id)?.status).toBe("paused");
@@ -354,7 +394,7 @@ test("local disconnect works without a peer and removes the private session", as
   await sync.runAll(true);
   expect(sync.links.view(id)).toBeUndefined();
   expect(sync.links.url(task)).toBeUndefined();
-  expect((await store.loadDevice()).secrets.map((row) => row.id)).toEqual([id]);
+  expect((await store.loadDevice()).secrets.map((row) => row.id)).toEqual([id, identityKey(id)]);
   expect(workspace.task(task.id)?.title).toBe("walk");
   expect(calls).toEqual([]);
 });

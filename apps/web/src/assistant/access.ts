@@ -60,7 +60,6 @@ export function forgetAssistant(
   storage: Storage | undefined = globalThis.localStorage
 ): void {
   if (!storage) return;
-  storage.removeItem(`${PREFIX}chat`); // Older versions kept one unscoped conversation.
   const keys: string[] = [];
   for (let i = 0; i < storage.length; i++) keys.push(storage.key(i) ?? "");
   for (const item of keys) {

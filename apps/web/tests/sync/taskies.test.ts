@@ -177,9 +177,19 @@ describe("Taskies adapter", () => {
     ]);
   });
 
-  test("retires the whole project with exact bases and never falls back to a normal sync", async () => {
+  test.each([404, 405, 501])(
+    "reports retirement HTTP %i without sending a normal sync",
+    async (status) => {
+      const { calls, adapter } = server(json({}, status));
+      const batch = input([change("projects", "p", null)]);
+      await expect(adapter.retire(batch)).rejects.toThrow(`The server answered ${status}.`);
+      expect(calls.map(({ url }) => new URL(url).pathname)).toEqual(["/api/v1/sync/retire"]);
+    }
+  );
+
+  test("retires with exact bases and keeps the original when the batch is too large", async () => {
     const { calls, adapter } = server(
-      json({}, 404),
+      json({}, 413),
       sync({
         accepted: [
           { kind: "projects", id: "p", seq: 41 },

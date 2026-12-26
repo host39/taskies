@@ -1175,8 +1175,8 @@ export class TaskiesAdapter implements Adapter {
     } catch {
       throw new SyncError("The server cannot be reached.", "offline");
     }
-    if (retire && [404, 405, 413, 501].includes(response.status)) {
-      // Older servers have no atomic retirement endpoint. Never fall back to ordinary sync.
+    if (retire && response.status === 413) {
+      // The batch is too large to retire atomically. Keep the original in place.
       return { cursor, accepted: [], rejected: [], pull: [], more: false };
     }
     if (!response.ok) throw await failure(response);
