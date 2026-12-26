@@ -265,6 +265,8 @@ async function verify() {
     await providerButton(account);
     if (!forward) await portalLogin(account, finished);
     await check("Taskies reconnected to the selected server", finished);
+    // The OIDC callback returns to Accounts. Forward auth stays on the selected account.
+    if (!forward) await open(account);
     await accountDetails(account);
     await syncNow(account);
   };

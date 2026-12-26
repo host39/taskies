@@ -29,10 +29,15 @@ identity_providers:
     cors:
       endpoints: ["token"]
       allowed_origins_from_client_redirect_uris: true
+    # Taskies reads the display name from the ID token when the user first signs in.
+    claims_policies:
+      taskies:
+        id_token: ["name"]
     clients:
       - client_id: "taskies-smoke"
         client_name: "Taskies Smoke"
         public: true
+        claims_policy: "taskies"
         token_endpoint_auth_method: "none"
         authorization_policy: "one_factor"
         consent_mode: "implicit"
