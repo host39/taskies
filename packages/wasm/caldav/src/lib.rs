@@ -194,9 +194,9 @@ pub fn merge_pull(
     let fetched: Vec<DavResponse> = read(fetched)?;
     let local: Vec<Task> = read(local)?;
     let mapping: Mapping = read(mapping)?;
-    write(&taskies_caldav::merge(
-        state, &pull, &fetched, &local, &pending, &mapping,
-    ))
+    let pulled = taskies_caldav::merge(state, &pull, &fetched, &local, &pending, &mapping)
+        .map_err(|error| JsError::new(&error.to_string()))?;
+    write(&pulled)
 }
 
 #[wasm_bindgen(js_name = planPush)]

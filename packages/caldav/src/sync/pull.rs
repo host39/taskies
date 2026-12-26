@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use taskies_domain::{Label, Task};
 
 use crate::dav::{DavResponse, Multistatus, canonical};
+use crate::error::CaldavError;
 use crate::mapping::{Mapping, read};
 use crate::sync::state::{SyncItem, SyncState};
 
@@ -120,6 +121,7 @@ pub fn plan_sync(state: &SyncState, report: &Multistatus) -> Pull {
 /// Merges fetched resources (the `calendar-multiget` answer for `pull.fetch`) into the
 /// device. `local` holds the device's tasks (at least those of this calendar's project) and
 /// `pending` the task ids with outbox entries for this account.
+/// An incomplete answer returns an error without a merge result or a new sync marker.
 ///
 /// A task changed on both sides keeps the copy with the later `LAST-MODIFIED` / `updatedAt`;
 /// when the local copy wins, its stored base moves to the server's copy, so the next `push`
@@ -133,7 +135,9 @@ pub fn merge(
     local: &[Task],
     pending: &[String],
     mapping: &Mapping,
-) -> Pulled {
+) -> Result<Pulled, CaldavError> {
+    let requested: BTreeSet<_> = pull.fetch.iter().map(|href| canonical(href)).collect();
+    let mut answered = BTreeSet::new();
     let mut merging = Merging {
         mapping: mapping.clone(),
         pulled: Pulled {
@@ -146,12 +150,23 @@ pub fn merge(
     };
     let mut gone: Vec<String> = pull.removed.clone();
     for response in fetched {
-        match &response.data {
-            Some(data) if response.status.is_none_or(|status| status < 300) => {
-                merging.take(response, data);
-            }
-            _ => gone.push(canonical(&response.href)),
+        let href = canonical(&response.href);
+        if !requested.contains(&href) {
+            continue;
         }
+        if response.collection || !answered.insert(href.clone()) {
+            return Err(CaldavError::IncompleteMultiget);
+        }
+        match (response.status, response.data.as_deref()) {
+            (Some(404), None) => gone.push(href),
+            (None | Some(200..=299), Some(data)) => {
+                merging.take(href, response, data);
+            }
+            _ => return Err(CaldavError::IncompleteMultiget),
+        }
+    }
+    if answered != requested {
+        return Err(CaldavError::IncompleteMultiget);
     }
     for href in gone {
         merging.remove(&href);
@@ -163,7 +178,7 @@ pub fn merge(
     if pull.ctag.is_some() {
         pulled.state.ctag.clone_from(&pull.ctag);
     }
-    pulled
+    Ok(pulled)
 }
 
 struct Merging<'a> {
@@ -176,8 +191,7 @@ struct Merging<'a> {
 }
 
 impl Merging<'_> {
-    fn take(&mut self, response: &DavResponse, data: &str) {
-        let href = canonical(&response.href);
+    fn take(&mut self, href: String, response: &DavResponse, data: &str) {
         let etag = response.etag.clone().unwrap_or_default();
         let remote = match read(data, &self.mapping, None) {
             Ok(remote) => remote,

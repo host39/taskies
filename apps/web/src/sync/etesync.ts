@@ -642,7 +642,12 @@ export class EtesyncAdapter implements Adapter {
       const { fetched, removed } = sort(page.items, context);
       const pulled = mergePull(
         state,
-        { fetch: [], removed, syncToken: page.stoken, more: !page.done },
+        {
+          fetch: fetched.map((item) => item.href),
+          removed,
+          syncToken: page.stoken,
+          more: !page.done,
+        },
         fetched,
         input.local,
         input.pending,
