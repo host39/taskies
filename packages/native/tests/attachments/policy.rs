@@ -1,4 +1,4 @@
-use super::{external_image, safe_name};
+use crate::attachment_policy::{external_image, safe_name};
 
 #[test]
 fn rejects_names_that_hide_the_file_type() {
