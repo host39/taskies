@@ -136,6 +136,47 @@ def png_bytes():
             + chunk(b"IDAT", zlib.compress(b"\x00\x30\x90\xc0")) + chunk(b"IEND", b""))
 
 
+def pdf_bytes():
+    """Two pages with distinguishable painted pixels and no fonts or external resources."""
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 360] /Resources <<>> /Contents 5 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 360] /Resources <<>> /Contents 6 0 R >>",
+    ]
+    for paint in (b"1 0 0 rg", b"0 0 1 rg"):
+        content = paint + b"\n0 0 240 360 re f\n"
+        objects.append(f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"endstream")
+
+    document = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, obj in enumerate(objects, start=1):
+        offsets.append(len(document))
+        document.extend(f"{number} 0 obj\n".encode() + obj + b"\nendobj\n")
+    xref = len(document)
+    count = len(objects) + 1
+    document.extend(f"xref\n0 {count}\n0000000000 65535 f \n".encode())
+    for position in offsets:
+        document.extend(f"{position:010} 00000 n \n".encode())
+    document.extend(f"trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+    return bytes(document)
+
+
+def painted_page(driver, current, page, color):
+    selector = f'{current} figure[aria-label="Page {page}"] canvas'
+    return driver.run(
+        """
+        const canvas = document.querySelector(arguments[0]);
+        if (!canvas?.width || !canvas.height) return 0;
+        const context = canvas.getContext('2d');
+        const pixel = context.getImageData(Math.floor(canvas.width / 2),
+                                           Math.floor(canvas.height / 2), 1, 1).data;
+        return pixel.every((value, channel) => Math.abs(value - arguments[1][channel]) < 32)
+            ? canvas.width : 0;
+        """, selector, color,
+    )
+
+
 def mime_handler(profile, environment):
     applications = Path(environment["XDG_DATA_HOME"]) / "applications"
     applications.mkdir()
@@ -165,13 +206,15 @@ def exercise(driver, profile, receipt):
     text.write_text("Taskies installed attachment smoke test\n")
     image = profile / "fixture.png"
     image.write_bytes(png_bytes())
+    pdf = profile / "fixture.pdf"
+    pdf.write_bytes(pdf_bytes())
     driver.click("main button.add-row")
     driver.type(QUICK_ADD + ' input[aria-label="Task name"]', "Attachment smoke")
     driver.click(QUICK_ADD + ' button[type="submit"]')
     wait_for("the saved task dialog to close", lambda: not driver.locate(QUICK_ADD))
     driver.click("main button[data-open-task]")
     file_input = 'section[aria-label="Attachments"] input[type="file"]'
-    for fixture in (text, image):
+    for fixture in (text, image, pdf):
         driver.type(file_input, str(fixture))
         driver.element(f'button[aria-label="Preview {fixture.name}"]')
 
@@ -189,6 +232,23 @@ def exercise(driver, profile, receipt):
         current + ' textarea[aria-label="Attachment Text"]', text.read_text(),
     ))
     dismiss(current)
+
+    current = preview(pdf)
+    red, blue = [255, 0, 0, 255], [0, 0, 255, 255]
+    wait_for("the first PDF page to paint red", lambda: painted_page(driver, current, 1, red))
+    second_page = current + ' figure[aria-label="Page 2"]'
+    driver.element(second_page)
+    driver.run("document.querySelector(arguments[0]).scrollIntoView({block: 'center'});", second_page)
+    width = wait_for("the second PDF page to paint blue", lambda: painted_page(driver, current, 2, blue))
+    driver.click(current + ' button[aria-label="Zoom In"]')
+    wait_for("125% PDF zoom", lambda: driver.run(
+        "return document.querySelector(arguments[0])?.textContent.includes('125%');", current,
+    ))
+    driver.run("document.querySelector(arguments[0]).scrollIntoView({block: 'center'});", second_page)
+    wait_for("the second PDF page to repaint at the higher zoom",
+             lambda: painted_page(driver, current, 2, blue) > width)
+    dismiss(current)
+    print("Both PDF pages painted, the second page zoomed, and the preview closed.")
 
     def show_choice():
         current = preview(image)
