@@ -6,6 +6,7 @@
 //! check its upload checksum, while its name and type stay inside the record.
 
 use std::collections::HashSet;
+use std::fmt;
 use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
@@ -31,6 +32,15 @@ pub struct AttachmentService {
     blobs: Arc<dyn BlobStore>,
     /// Bytes each user may store.
     quota: u64,
+}
+
+impl fmt::Debug for AttachmentService {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AttachmentService")
+            .field("quota", &self.quota)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the server knows of an attachment's file: next to nothing for an encrypted record
@@ -76,6 +86,15 @@ pub struct Upload<'a> {
     header: Vec<u8>,
     staged: Option<Box<dyn StagedBlob>>,
     buffer: BytesMut,
+}
+
+impl fmt::Debug for Upload<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Upload")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Upload<'_> {
@@ -213,7 +232,7 @@ impl AttachmentService {
         // record under that lock and hold it through the store's atomic publication.
         let mut reservation = self.records.begin(user).await?;
         let data = reservation
-            .lock(&[(Kind::Attachments, id.to_owned())])
+            .lock(&[(Kind::Attachments, id.clone())])
             .await?
             .into_iter()
             .next()

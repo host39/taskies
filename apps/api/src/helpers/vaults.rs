@@ -2,11 +2,18 @@
 
 use async_trait::async_trait;
 use rsauth::{GroupId, RsAuth, UserId, VaultStatus};
+use std::fmt;
 use taskies_core::{DomainError, DomainResult, Vaults};
 use uuid::Uuid;
 
 pub struct AuthVaults {
     auth: RsAuth,
+}
+
+impl fmt::Debug for AuthVaults {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("AuthVaults").finish_non_exhaustive()
+    }
 }
 
 impl AuthVaults {

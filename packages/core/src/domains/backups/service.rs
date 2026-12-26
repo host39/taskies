@@ -2,6 +2,7 @@
 //! retention, and the cleanup of files whose backup is gone.
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::future::poll_fn;
 use std::io;
 use std::sync::Arc;
@@ -73,6 +74,15 @@ pub struct BackupService {
     limits: Limits,
 }
 
+impl fmt::Debug for BackupService {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BackupService")
+            .field("enabled", &self.key.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// The ports a [`BackupService`] works on.
 pub struct Ports {
     pub records: Arc<dyn RecordRepository>,
@@ -80,6 +90,12 @@ pub struct Ports {
     pub files: Arc<dyn BlobStore>,
     pub repository: Arc<dyn BackupRepository>,
     pub vaults: Arc<dyn Vaults>,
+}
+
+impl fmt::Debug for Ports {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Ports").finish_non_exhaustive()
+    }
 }
 
 impl BackupService {

@@ -9,6 +9,7 @@
 //! another person the provider's address, and get that person's tasks.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -85,6 +86,15 @@ pub struct Trip {
     /// The provider gets it bound to the server, and only the API gets it as it is.
     nonce: String,
     verifier: Zeroizing<String>,
+}
+
+impl fmt::Debug for Trip {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Trip")
+            .field("issuer_promised", &self.issuer_promised)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Starts a sign-in at `provider` that comes back to `redirect`: reads the discovery document and
@@ -211,10 +221,25 @@ pub struct Flow {
     pub trip: Trip,
 }
 
+impl fmt::Debug for Flow {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Flow")
+            .field("trip", &self.trip)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The sign-ins under way, by the hash of the browser's cookie.
 #[derive(Default)]
 pub struct Flows {
     flows: Mutex<HashMap<[u8; 32], (Flow, Instant)>>,
+}
+
+impl fmt::Debug for Flows {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Flows").finish_non_exhaustive()
+    }
 }
 
 impl Flows {

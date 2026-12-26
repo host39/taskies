@@ -1,6 +1,7 @@
 //! The sign-in page of the HTTP transport's authorization server (`docs/mcp.md`, "Sign-In"):
 //! one self-contained HTML page with its style inline, no scripts, and nothing from another host.
 
+use std::fmt;
 use std::sync::LazyLock;
 
 use rsauth::base64url::encode;
@@ -50,6 +51,15 @@ pub struct Request<'a> {
     pub password: bool,
     /// The name of the server's OpenID Connect provider, when it has one.
     pub provider: Option<&'a str>,
+}
+
+impl fmt::Debug for Request<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Request")
+            .field("has_provider", &self.provider.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 /// The sign-in form, with an error from the last try and the username typed then.

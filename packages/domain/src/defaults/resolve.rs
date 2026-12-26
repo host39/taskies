@@ -282,17 +282,16 @@ pub fn resolve(layers: &Layers, catalog: Catalog<'_>, today: Date) -> NewTask {
         }
     };
 
-    let labels = match &typed.labels {
-        Some(labels) => labels.clone(),
-        None => {
-            let mut all: Vec<String> = Vec::new();
-            for level in levels.iter().rev() {
-                all.extend(level.labels.iter().flatten().cloned());
-            }
-            all.extend(context.labels.iter().cloned());
-            all.extend(parsed.labels.iter().flatten().cloned());
-            all
+    let labels = if let Some(labels) = &typed.labels {
+        labels.clone()
+    } else {
+        let mut all: Vec<String> = Vec::new();
+        for level in levels.iter().rev() {
+            all.extend(level.labels.iter().flatten().cloned());
         }
+        all.extend(context.labels.iter().cloned());
+        all.extend(parsed.labels.iter().flatten().cloned());
+        all
     };
     let mut seen = HashSet::new();
     let labels = labels

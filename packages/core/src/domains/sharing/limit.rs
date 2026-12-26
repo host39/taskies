@@ -20,11 +20,11 @@ struct Window {
 
 /// Counts in memory, per process: a restart starts over.
 #[derive(Default)]
-pub struct InviteLimit(Mutex<HashMap<Uuid, Window>>);
+pub(super) struct InviteLimit(Mutex<HashMap<Uuid, Window>>);
 
 impl InviteLimit {
     /// Counts one lookup of `caller` at `now`, or refuses it.
-    pub fn count(&self, caller: Uuid, now: Instant) -> DomainResult<()> {
+    pub(super) fn count(&self, caller: Uuid, now: Instant) -> DomainResult<()> {
         let mut windows = self
             .0
             .lock()

@@ -7,6 +7,7 @@
 //! goes to the server as it is.
 
 use serde_json::Value;
+use std::fmt;
 use taskies_client::account::{self, Account};
 use taskies_client::{BridgeError, BridgeResult};
 use taskies_tools::rpc::{self, Access, Call, Outcome, Step};
@@ -19,6 +20,15 @@ use crate::profile::Store;
 pub struct Bridge {
     store: Store,
     account: Account,
+}
+
+impl fmt::Debug for Bridge {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Bridge")
+            .field("account", &self.account)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Bridge {

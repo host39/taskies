@@ -2,6 +2,7 @@
 //! can age files.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -19,6 +20,14 @@ type Files = BTreeMap<(Uuid, String), (Bytes, i64)>;
 pub struct MemoryBlobs {
     files: Arc<Mutex<Files>>,
     now: Arc<AtomicI64>,
+}
+
+impl fmt::Debug for MemoryBlobs {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MemoryBlobs")
+            .finish_non_exhaustive()
+    }
 }
 
 impl MemoryBlobs {

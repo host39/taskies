@@ -47,7 +47,7 @@ pub fn run(
     sorts: &[Sort],
     by: GroupBy,
 ) -> Vec<Vec<Group>> {
-    crate::filter::eval::pick(filters, tasks, context)
+    eval::pick(filters, tasks, context)
         .into_iter()
         .map(|mut picked| {
             sort(&mut picked, sorts, context);

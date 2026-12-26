@@ -11,6 +11,10 @@ use crate::invalid;
 /// The modules of `text`'s QR code, row by row: `1` dark, `0` light. The side is the square root
 /// of the length; the quiet zone around it is the caller's. Throws `Invalid` for text too long
 /// for a QR code.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = qrModules)]
 pub fn qr_modules(text: &str) -> Result<Vec<u8>, JsValue> {
     modules(text).map_err(invalid)

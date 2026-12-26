@@ -2,6 +2,7 @@
 //! the in-memory fakes here and `PostgreSQL` in `taskies-database`.
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -49,6 +50,12 @@ pub struct World {
     pub editor: Uuid,
     pub viewer: Uuid,
     pub stranger: Uuid,
+}
+
+impl fmt::Debug for World {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("World").finish_non_exhaustive()
+    }
 }
 
 /// A device that keeps what the server tells it, as the apps do.

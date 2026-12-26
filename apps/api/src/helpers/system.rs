@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use taskies_core::Clock;
 
+#[derive(Debug)]
 pub struct SystemClock;
 
 impl Clock for SystemClock {

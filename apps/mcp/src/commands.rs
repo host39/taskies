@@ -1,6 +1,7 @@
 //! The terminal commands: sign in and unlock, lock, sign out, status. They ask for secrets on
 //! the terminal without echo and never print them.
 
+use std::fmt;
 use std::io::{BufRead, Write};
 
 use serde_json::json;
@@ -19,6 +20,16 @@ pub struct Login {
     /// or email).
     pub token: bool,
     pub recovery: bool,
+}
+
+impl fmt::Debug for Login {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Login")
+            .field("token_mode", &self.token)
+            .field("recovery", &self.recovery)
+            .finish_non_exhaustive()
+    }
 }
 
 /// An error with what to do about it in a terminal.
@@ -139,7 +150,7 @@ async fn unlock_vault(
         }
         Err(BridgeError::Locked) => {}
         Err(BridgeError::KeyChanged) => {
-            say("Note: this account's vault has a different key than the one this device knew.")
+            say("Note: this account's vault has a different key than the one this device knew.");
         }
         Err(BridgeError::Tampered) => {
             return Err(BridgeError::Usage(
@@ -221,8 +232,7 @@ pub async fn status(store: &Store) -> BridgeResult<()> {
 /// The client configuration for this binary.
 pub fn config(name: &str) -> String {
     let command = std::env::current_exe()
-        .map(|path| path.display().to_string())
-        .unwrap_or_else(|_| "taskies-mcp".into());
+        .map_or_else(|_| "taskies-mcp".into(), |path| path.display().to_string());
     let args = if name == "default" {
         json!(["serve"])
     } else {

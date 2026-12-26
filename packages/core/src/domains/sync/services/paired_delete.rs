@@ -1,4 +1,5 @@
 use jiff::Timestamp;
+use std::fmt;
 use taskies_domain::model::{Link, LinkApp, Task};
 use uuid::Uuid;
 
@@ -11,6 +12,14 @@ pub struct PairedDeletionTarget {
     pub id: String,
     pub server: String,
     pub remote_id: String,
+}
+
+impl fmt::Debug for PairedDeletionTarget {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairedDeletionTarget")
+            .finish_non_exhaustive()
+    }
 }
 
 impl PairedDeletionTarget {

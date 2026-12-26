@@ -1,5 +1,6 @@
 //! Who is in a list, and who may change that.
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -19,6 +20,14 @@ pub struct SharingService {
     shares: Arc<dyn ShareRepository>,
     vaults: Arc<dyn Vaults>,
     lookups: InviteLimit,
+}
+
+impl fmt::Debug for SharingService {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SharingService")
+            .finish_non_exhaustive()
+    }
 }
 
 impl SharingService {

@@ -1,3 +1,4 @@
+use std::fmt;
 use taskies_domain::model::{Link, LinkApp, Task, TimeEntry};
 use uuid::Uuid;
 
@@ -12,11 +13,29 @@ pub struct PairedTimeTarget {
     pub remote_id: String,
 }
 
+impl fmt::Debug for PairedTimeTarget {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairedTimeTarget")
+            .finish_non_exhaustive()
+    }
+}
+
 pub struct PairedTimeSnapshot {
     pub owner: Uuid,
     pub task_created_at: i64,
     pub generation: i64,
     pub entries: Vec<TimeEntry>,
+}
+
+impl fmt::Debug for PairedTimeSnapshot {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairedTimeSnapshot")
+            .field("generation", &self.generation)
+            .field("entries", &self.entries.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl SyncService {

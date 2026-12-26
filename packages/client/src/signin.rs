@@ -1,6 +1,8 @@
 //! Password sign-in over OPAQUE (rsauth ADR-011), emailed codes and two-factor sign-in.
 //! The password stays in this process. The server gets a blinded request and then a proof.
 
+use std::fmt;
+
 use http::Method;
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::{ClientError, Login, Registration};
@@ -25,6 +27,15 @@ pub struct Session {
     pub account: String,
     /// The account waits for an administrator's approval, so it cannot sync yet.
     pub pending: bool,
+}
+
+impl fmt::Debug for Session {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Session")
+            .field("pending", &self.pending)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Session {
@@ -57,6 +68,16 @@ pub struct SignedIn {
     /// This device's token: kept for the server and the username, also after signing out, and sent
     /// with the next sign-in, which strangers who guess passwords then cannot lock out.
     pub device: Option<String>,
+}
+
+impl fmt::Debug for SignedIn {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SignedIn")
+            .field("session", &self.session)
+            .field("has_rekey", &self.rekey.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Signs in with `username` and `password`, sending `agent` as the user agent the account's

@@ -22,14 +22,14 @@ use url::Url;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longest wait for the answer to a request without a large body, and for a whole listing or
 /// error body.
-pub const TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const TIMEOUT: Duration = Duration::from_secs(30);
 
-pub struct Transport {
+pub(super) struct Transport {
     client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
 }
 
 impl Transport {
-    pub fn new() -> Result<Self, BoxError> {
+    pub(super) fn new() -> Result<Self, BoxError> {
         let mut roots = RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         Ok(Self::with_tls(config(roots)?))
@@ -51,7 +51,7 @@ impl Transport {
 
     /// Sends the request and waits at most `timeout` for the response head (the body, if any,
     /// is sent within that time too).
-    pub async fn send(
+    pub(super) async fn send(
         &self,
         method: Method,
         url: &Url,
@@ -86,7 +86,7 @@ fn config(roots: RootCertStore) -> Result<ClientConfig, BoxError> {
 }
 
 /// The whole body of a response, at most `limit` bytes, within [`TIMEOUT`].
-pub async fn read(response: Response<Incoming>, limit: usize) -> Result<Bytes, BoxError> {
+pub(super) async fn read(response: Response<Incoming>, limit: usize) -> Result<Bytes, BoxError> {
     let body = Limited::new(response.into_body(), limit).collect();
     match tokio::time::timeout(TIMEOUT, body).await {
         Ok(collected) => Ok(collected?.to_bytes()),
@@ -141,7 +141,7 @@ mod tests {
                 .get_ref()
                 .1
                 .negotiated_key_exchange_group()
-                .map(|group| group.name());
+                .map(SupportedKxGroup::name);
             let mut request = Vec::new();
             let mut buffer = [0; 1024];
             while !request.windows(4).any(|window| window == b"\r\n\r\n") {

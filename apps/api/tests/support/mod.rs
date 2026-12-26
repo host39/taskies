@@ -30,21 +30,21 @@ use crate::helpers::vaults::AuthVaults;
 use crate::{AppDependencies, backup_service, create_app};
 
 /// The setup token of the first account in tests.
-pub const SETUP: &str = "a-long-enough-setup-token";
+pub(crate) const SETUP: &str = "a-long-enough-setup-token";
 
 /// The address people open the test server at, which sign-ins are made for.
-pub const PUBLIC_URL: &str = "https://tasks.example.com";
+pub(crate) const PUBLIC_URL: &str = "https://tasks.example.com";
 
 /// Where [`signin_app`] mails signup requests.
-pub const ADMIN_MAIL: &str = "admin@example.com";
+pub(crate) const ADMIN_MAIL: &str = "admin@example.com";
 
 /// The password of the accounts tests register.
-pub const PASSWORD: &str = "correct horse battery";
+pub(crate) const PASSWORD: &str = "correct horse battery";
 
 const MFA_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
 /// Local config whose database is unreachable (port 1), so readiness reports `down`.
-pub fn config() -> AppConfig {
+pub(crate) fn config() -> AppConfig {
     AppConfig {
         environment: Environment::Local,
         host: "127.0.0.1".to_owned(),
@@ -77,7 +77,7 @@ pub fn config() -> AppConfig {
 }
 
 /// A fresh age post-quantum secret key for server backups.
-pub fn test_key() -> String {
+pub(crate) fn test_key() -> String {
     use age::secrecy::ExposeSecret;
     age::pq::Identity::generate()
         .to_string()
@@ -86,11 +86,11 @@ pub fn test_key() -> String {
 }
 
 /// rsauth on in-memory fakes, with open registration after the first (setup) account.
-pub async fn auth() -> RsAuth {
+pub(crate) async fn auth() -> RsAuth {
     auth_with_registration(Signups::Open).await
 }
 
-pub async fn closed_registration_app() -> Router {
+pub(crate) async fn closed_registration_app() -> Router {
     app_on(config(), auth_with_registration(Signups::Off).await)
 }
 
@@ -118,18 +118,18 @@ async fn auth_with_registration(registration: Signups) -> RsAuth {
 /// with password recovery and signup requests mailed to [`ADMIN_MAIL`]. The links open the web
 /// app's pages (`/auth/email`, `/auth/recover`, `/auth/signup`). The fakes keep the mail and
 /// accept the ID tokens a test registers.
-pub async fn signin_app() -> (Router, Fakes) {
+pub(crate) async fn signin_app() -> (Router, Fakes) {
     signin_app_at(FAKE_ISSUER, NewAccounts::Pending).await
 }
 
 /// [`signin_app`] whose OpenID Connect provider is at `issuer`, with `new_accounts` for first
 /// sign-ins there.
-pub async fn signin_app_at(issuer: &str, new_accounts: NewAccounts) -> (Router, Fakes) {
+pub(crate) async fn signin_app_at(issuer: &str, new_accounts: NewAccounts) -> (Router, Fakes) {
     signin_app_with(issuer, new_accounts, None, None).await
 }
 
 /// The same mail capture as [`signin_app`], with real OPAQUE for password confirmation.
-pub async fn recovery_app() -> (Router, Fakes) {
+pub(crate) async fn recovery_app() -> (Router, Fakes) {
     signin_app_with(
         FAKE_ISSUER,
         NewAccounts::Pending,
@@ -140,7 +140,7 @@ pub async fn recovery_app() -> (Router, Fakes) {
 }
 
 /// Like [`recovery_app`], with optional second factors and a test authenticator.
-pub async fn mfa_app(crypto: impl MfaCrypto + 'static) -> (Router, Fakes) {
+pub(crate) async fn mfa_app(crypto: impl MfaCrypto + 'static) -> (Router, Fakes) {
     signin_app_with(
         FAKE_ISSUER,
         NewAccounts::Pending,
@@ -223,7 +223,7 @@ async fn signin_app_with(
 
 /// The app with passwords, and forward auth (rsauth ADR-021) from the reverse proxy at `proxy`.
 /// `forward` off leaves its routes unmounted.
-pub async fn forward_app(proxy: &str, forward: bool) -> Router {
+pub(crate) async fn forward_app(proxy: &str, forward: bool) -> Router {
     let mut methods = vec![AuthMethod::Password];
     if forward {
         methods.push(AuthMethod::Forward);
@@ -253,7 +253,7 @@ pub async fn forward_app(proxy: &str, forward: bool) -> Router {
 /// The app with passwords and passkey sign-in (rsauth ADR-015), which needs two-factor
 /// authentication with security keys for the relying party `example.com`; `passkey` off leaves
 /// the passkey routes unmounted.
-pub async fn passkey_app(passkey: bool) -> Router {
+pub(crate) async fn passkey_app(passkey: bool) -> Router {
     let relying_party = WebAuthnConfig::builder("example.com", vec![PUBLIC_URL.to_owned()])
         .build()
         .expect("valid relying party");
@@ -286,14 +286,14 @@ pub async fn passkey_app(passkey: bool) -> Router {
 
 /// The app on rsauth's in-memory storage with the real OPAQUE server, a fresh setup, and the
 /// key vault, for tests that run rsauth's Rust clients (OPAQUE and the vault) the web app binds.
-pub async fn opaque_app() -> Router {
+pub(crate) async fn opaque_app() -> Router {
     opaque_app_on(&Fakes::new(), &generate_setup(), None).await
 }
 
 /// The app of [`opaque_app`] on the storage of `fakes`, with `setup` as `AUTH_OPAQUE_SETUP` and
 /// `previous` as `AUTH_OPAQUE_SETUP_PREVIOUS`: two apps on the same fakes are one server before
 /// and after a setup rotation (rsauth ADR-017).
-pub async fn opaque_app_on(fakes: &Fakes, setup: &str, previous: Option<&str>) -> Router {
+pub(crate) async fn opaque_app_on(fakes: &Fakes, setup: &str, previous: Option<&str>) -> Router {
     let mut settings = AuthConfig::builder()
         .public_url(PUBLIC_URL)
         .encryption(rsauth::EncryptionConfig::new(Fakes::ENCRYPTION_KEY).expect("test key"))
@@ -321,7 +321,7 @@ pub async fn opaque_app_on(fakes: &Fakes, setup: &str, previous: Option<&str>) -
     app_on(config(), auth)
 }
 
-pub async fn app_with(config: AppConfig) -> Router {
+pub(crate) async fn app_with(config: AppConfig) -> Router {
     app_on(config, auth().await)
 }
 
@@ -350,17 +350,17 @@ fn app_on(config: AppConfig, auth: RsAuth) -> Router {
     })
 }
 
-pub async fn app() -> Router {
+pub(crate) async fn app() -> Router {
     app_with(config()).await
 }
 
-pub struct TestResponse {
+pub(crate) struct TestResponse {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Value,
 }
 
-pub async fn send(app: Router, request: Request<Body>) -> TestResponse {
+pub(crate) async fn send(app: Router, request: Request<Body>) -> TestResponse {
     let response = app.oneshot(request).await.expect("infallible router");
     let status = response.status();
     let headers = response.headers().clone();
@@ -377,7 +377,7 @@ pub async fn send(app: Router, request: Request<Body>) -> TestResponse {
     }
 }
 
-pub async fn get(app: Router, uri: &str) -> TestResponse {
+pub(crate) async fn get(app: Router, uri: &str) -> TestResponse {
     let request = Request::builder()
         .uri(uri)
         .body(Body::empty())
@@ -386,7 +386,7 @@ pub async fn get(app: Router, uri: &str) -> TestResponse {
 }
 
 /// Sends `body` as JSON, with `token` as the bearer token when given.
-pub async fn call(
+pub(crate) async fn call(
     app: &Router,
     method: &str,
     uri: &str,
@@ -408,7 +408,7 @@ pub async fn call(
 }
 
 /// Make the vault's initial sharing identity for the signed-in test account.
-pub async fn vault_identity(app: &Router, token: &str, random: &mut dyn Random) -> Identity {
+pub(crate) async fn vault_identity(app: &Router, token: &str, random: &mut dyn Random) -> Identity {
     let response = call(app, "GET", "/api/auth/me", Some(token), None).await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.body);
     let account = response.body["data"]["id"].as_str().expect("account id");
@@ -416,7 +416,7 @@ pub async fn vault_identity(app: &Router, token: &str, random: &mut dyn Random) 
 }
 
 /// Register a vault and its sharing identity through the same routes as the client.
-pub async fn create_vault(app: &Router, token: &str, keys: &Keys) -> Identity {
+pub(crate) async fn create_vault(app: &Router, token: &str, keys: &Keys) -> Identity {
     let identity = vault_identity(app, token, &mut OsRandom).await;
     let id = new_id(&mut OsRandom);
     let recovery = RecoveryKey::generate(&mut OsRandom);
@@ -440,7 +440,7 @@ pub async fn create_vault(app: &Router, token: &str, keys: &Keys) -> Identity {
 }
 
 /// Sign up with the fixed vault key used by taskies_core::testing::e2ee.
-pub async fn sign_up_with_vault(app: &Router, username: &str) -> String {
+pub(crate) async fn sign_up_with_vault(app: &Router, username: &str) -> String {
     let token = sign_up(app, username).await;
     let keys = Keys::new(DataKey::new([9; 32]), Kid::new([7; 16]));
     create_vault(app, &token, &keys).await;
@@ -448,7 +448,7 @@ pub async fn sign_up_with_vault(app: &Router, username: &str) -> String {
 }
 
 /// A client of the API that listens at `address` and that people open at [`PUBLIC_URL`].
-pub fn reach(address: SocketAddr) -> taskies_mcp::client::Server {
+pub(crate) fn reach(address: SocketAddr) -> taskies_mcp::client::Server {
     let server = taskies_mcp::client::Server::new(&format!("http://{address}"));
     let server = server.expect("server").opened_at(PUBLIC_URL);
     server.expect("public address")
@@ -457,7 +457,7 @@ pub fn reach(address: SocketAddr) -> taskies_mcp::client::Server {
 /// Registers an account over OPAQUE (the first one with the setup token) and returns its session
 /// token. The fakes stand in for the OPAQUE client: their messages carry the password in the
 /// clear, which only a test may do.
-pub async fn sign_up(app: &Router, username: &str) -> String {
+pub(crate) async fn sign_up(app: &Router, username: &str) -> String {
     let start = json!({
         "username": username,
         "registrationRequest": encode(&FakeOpaque::request()),
@@ -493,7 +493,7 @@ pub async fn sign_up(app: &Router, username: &str) -> String {
 }
 
 /// Signs in over OPAQUE with the fakes' messages and returns the answer of the finish.
-pub async fn sign_in(app: &Router, username: &str, password: &str) -> TestResponse {
+pub(crate) async fn sign_in(app: &Router, username: &str, password: &str) -> TestResponse {
     let start = json!({
         "username": username,
         "credentialRequest": encode(&FakeOpaque::request()),
@@ -523,7 +523,7 @@ pub async fn sign_in(app: &Router, username: &str, password: &str) -> TestRespon
 }
 
 /// Tries wrong passwords for `username` until the server locks the account.
-pub async fn lock_out(app: &Router, username: &str) {
+pub(crate) async fn lock_out(app: &Router, username: &str) {
     for _ in 0..50 {
         let (_, request) = Login::start("not the password at all").expect("starts");
         let start = json!({ "username": username, "credentialRequest": encode(&request) });
@@ -545,7 +545,7 @@ pub async fn lock_out(app: &Router, username: &str) {
 }
 
 /// Starts a real OPAQUE sign-in and returns the client state with the start's answer.
-pub async fn opaque_login_start(
+pub(crate) async fn opaque_login_start(
     app: &Router,
     username: &str,
     password: &str,
@@ -571,7 +571,7 @@ pub async fn opaque_login_start(
 }
 
 /// Prove the password for login or for confirming an existing session.
-pub async fn opaque_proof(app: &Router, username: &str, password: &str) -> Value {
+pub(crate) async fn opaque_proof(app: &Router, username: &str, password: &str) -> Value {
     let (login, token, response) = opaque_login_start(app, username, password).await;
     let logged = login.finish(password, &response).expect("proves");
     json!({
@@ -583,7 +583,7 @@ pub async fn opaque_proof(app: &Router, username: &str, password: &str) -> Value
 
 /// Registers an account on [`opaque_app`] with rsauth's OPAQUE client (the first one with the
 /// setup token) and returns its session token.
-pub async fn opaque_sign_up(app: &Router, username: &str, password: &str) -> String {
+pub(crate) async fn opaque_sign_up(app: &Router, username: &str, password: &str) -> String {
     let (registration, request) = Registration::start(password).expect("starts");
     let start = json!({ "username": username, "registrationRequest": encode(&request) });
     let started = call(

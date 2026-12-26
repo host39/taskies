@@ -1,4 +1,5 @@
 use serde_json::{Map, Value, json};
+use std::fmt;
 use taskies_domain::{commands::TaskPatch, model::Task};
 
 use crate::{DomainError, DomainResult};
@@ -11,12 +12,30 @@ pub struct PairedTitleEdit {
     pub remote_id: String,
 }
 
+impl fmt::Debug for PairedTitleEdit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairedTitleEdit")
+            .field("base", &self.base)
+            .finish_non_exhaustive()
+    }
+}
+
 pub struct PairedNotesEdit {
     pub id: String,
     pub base: i64,
     pub notes: String,
     pub server: String,
     pub remote_id: String,
+}
+
+impl fmt::Debug for PairedNotesEdit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairedNotesEdit")
+            .field("base", &self.base)
+            .finish_non_exhaustive()
+    }
 }
 
 pub(super) enum TextEdit {

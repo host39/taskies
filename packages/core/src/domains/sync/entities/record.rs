@@ -22,7 +22,7 @@ pub const MAX_DATA: usize = 256 * 1024;
 pub const MAX_ID: usize = 200;
 /// Latest `updatedAt` a change may carry, in Unix milliseconds (the end of the year 9999). A
 /// change from further ahead would win every conflict for good.
-pub const MAX_TIME: i64 = 253_402_300_799_999;
+pub(super) const MAX_TIME: i64 = 253_402_300_799_999;
 
 /// Checks the data of a record of `kind` with the domain's rules (`Kind::check`). An envelope
 /// (`docs/e2ee.md`) only gets structural checks: the server cannot read it.

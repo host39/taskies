@@ -140,7 +140,7 @@ pub struct Summary {
 }
 
 /// Most days a report covers.
-pub const MAX_DAYS: i64 = 400;
+pub(super) const MAX_DAYS: i64 = 400;
 
 fn check(range: Range) -> Result<usize, DomainError> {
     let length = epoch_days(range.to) - epoch_days(range.from) + 1;

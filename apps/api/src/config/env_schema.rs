@@ -197,7 +197,7 @@ impl AppConfig {
             .unwrap_or_else(|| "127.0.0.1".to_owned());
         if environment.is_local() {
             if host.eq_ignore_ascii_case("localhost") {
-                host = "127.0.0.1".to_owned();
+                "127.0.0.1".clone_into(&mut host);
             }
             if !host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
                 parser.reject("HOST");
@@ -315,21 +315,21 @@ fn backups(parser: &mut EnvParser<'_>) -> BackupConfig {
         parser.optional("BACKUP_KEY_FILE"),
     ) {
         (Some(key), None) => Some(key),
-        (None, Some(path)) => match std::fs::read_to_string(&path) {
-            Ok(text) => text
-                .lines()
-                .map(str::trim)
-                .find(|line| line.starts_with("AGE-SECRET-KEY-"))
-                .map(str::to_owned)
-                .or_else(|| {
-                    parser.reject("BACKUP_KEY_FILE");
-                    None
-                }),
-            Err(_) => {
+        (None, Some(path)) => {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                text.lines()
+                    .map(str::trim)
+                    .find(|line| line.starts_with("AGE-SECRET-KEY-"))
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        parser.reject("BACKUP_KEY_FILE");
+                        None
+                    })
+            } else {
                 parser.reject("BACKUP_KEY_FILE");
                 None
             }
-        },
+        }
         (Some(_), Some(_)) => {
             parser.reject("BACKUP_KEY_FILE");
             None

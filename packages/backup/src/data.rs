@@ -66,11 +66,11 @@ impl Record for ViewSetting {
 /// Rows of a collection this version does not know: any JSON object with a string `id`.
 impl Record for Value {
     fn id(&self) -> &str {
-        self.get("id").and_then(Value::as_str).unwrap_or_default()
+        self.get("id").and_then(Self::as_str).unwrap_or_default()
     }
 
     fn updated(&self) -> Option<Timestamp> {
-        self.get("updatedAt").and_then(Value::as_i64)
+        self.get("updatedAt").and_then(Self::as_i64)
     }
 }
 

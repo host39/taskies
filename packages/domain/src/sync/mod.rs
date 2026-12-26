@@ -179,6 +179,16 @@ pub struct Index<'a> {
     home: Option<&'a str>,
 }
 
+impl fmt::Debug for Index<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Index")
+            .field("projects", &self.projects.len())
+            .field("tasks", &self.tasks.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a> Index<'a> {
     pub fn new(members: &'a Members) -> Self {
         Self {

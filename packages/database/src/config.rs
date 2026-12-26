@@ -87,7 +87,7 @@ mod tests {
                 .get_ref()
                 .1
                 .negotiated_key_exchange_group()
-                .map(|group| group.name())
+                .map(SupportedKxGroup::name)
         });
         (cert.pem(), port, server)
     }

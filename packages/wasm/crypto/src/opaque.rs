@@ -60,10 +60,18 @@ pub struct OpaqueLogin {
     request: String,
 }
 
+impl std::fmt::Debug for OpaqueLogin {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OpaqueLogin")
+            .finish_non_exhaustive()
+    }
+}
+
 #[wasm_bindgen(js_class = OpaqueLogin)]
 impl OpaqueLogin {
     #[wasm_bindgen(constructor)]
-    pub fn start(password: String) -> Result<OpaqueLogin, JsValue> {
+    pub fn start(password: String) -> Result<Self, JsValue> {
         let password = Zeroizing::new(password);
         let (state, request) = Login::start(&password).map_err(thrown)?;
         Ok(Self {
@@ -108,11 +116,19 @@ pub struct OpaqueRegistration {
     request: String,
 }
 
+impl std::fmt::Debug for OpaqueRegistration {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OpaqueRegistration")
+            .finish_non_exhaustive()
+    }
+}
+
 #[wasm_bindgen(js_class = OpaqueRegistration)]
 impl OpaqueRegistration {
     /// Throws `WeakPassword` for a password outside 12 to 256 bytes.
     #[wasm_bindgen(constructor)]
-    pub fn start(password: String) -> Result<OpaqueRegistration, JsValue> {
+    pub fn start(password: String) -> Result<Self, JsValue> {
         let password = Zeroizing::new(password);
         let (state, request) = Registration::start(&password).map_err(thrown)?;
         Ok(Self {

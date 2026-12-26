@@ -7,6 +7,7 @@ pub mod config;
 pub mod helpers;
 pub mod routes;
 
+use std::fmt;
 use std::sync::Arc;
 
 use axum::Router;
@@ -40,6 +41,15 @@ pub struct AppDependencies {
     pub blobs: Arc<dyn BlobStore>,
     /// Server backups, built by [`backup_service`] on the same records and files.
     pub backups: Arc<BackupService>,
+}
+
+impl fmt::Debug for AppDependencies {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AppDependencies")
+            .field("environment", &self.config.environment)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The server backup service: backups of `records` and their attachment files (`blobs`),

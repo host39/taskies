@@ -1,6 +1,7 @@
 //! What a filter run needs besides the tasks: the clock and lookups by name and id, built once.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 
 use jiff::civil::{Date, Time};
 
@@ -53,6 +54,17 @@ pub struct Context<'a> {
     parents: HashSet<&'a str>,
     /// Milliseconds spent per task id, subtasks included (`with_time`).
     spent: HashMap<String, i64>,
+}
+
+impl fmt::Debug for Context<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Context")
+            .field("projects", &self.projects.len())
+            .field("sections", &self.sections.len())
+            .field("labels", &self.labels.len())
+            .finish_non_exhaustive()
+    }
 }
 
 fn key(name: &str) -> String {
@@ -295,7 +307,7 @@ mod tests {
     fn midnight_moves_with_the_offset() {
         let clock = Clock {
             today: date(1970, 1, 2),
-            now: jiff::civil::Time::midnight(),
+            now: Time::midnight(),
             offset_minutes: 60,
         };
         assert_eq!(clock.midnight(date(1970, 1, 2)), DAY_MILLIS - 3_600_000);

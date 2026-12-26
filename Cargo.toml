@@ -120,6 +120,9 @@ serde-wasm-bindgen = "0.6.5"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
@@ -129,6 +132,35 @@ dbg_macro = "deny"
 print_stderr = "deny"
 print_stdout = "deny"
 todo = "warn"
+# Additional checks shared with RSAuth, plus UTF-8-safe string access.
+allow_attributes_without_reason = "warn"
+assigning_clones = "warn"
+bool_assert_comparison = "warn"
+cloned_instead_of_copied = "warn"
+default_trait_access = "warn"
+explicit_iter_loop = "warn"
+if_not_else = "warn"
+implicit_clone = "warn"
+inefficient_to_string = "warn"
+items_after_statements = "warn"
+manual_assert = "warn"
+manual_let_else = "warn"
+map_unwrap_or = "warn"
+needless_collect = "warn"
+needless_pass_by_ref_mut = "warn"
+needless_raw_string_hashes = "warn"
+redundant_closure_for_method_calls = "warn"
+redundant_else = "warn"
+ref_option = "warn"
+semicolon_if_nothing_returned = "warn"
+single_match_else = "warn"
+str_to_string = "warn"
+string_lit_as_bytes = "warn"
+string_slice = "warn"
+uninlined_format_args = "warn"
+unnested_or_patterns = "warn"
+unreadable_literal = "warn"
+use_self = "warn"
 
 # Development builds (`cargo build`, `cargo test`, `make dev`): line tables keep file and line
 # numbers in backtraces, and dependencies carry no debug info, since nobody steps through them.
