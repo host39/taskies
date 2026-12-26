@@ -49,6 +49,7 @@ import {
 import { newId } from "@web/ids";
 import { log } from "@web/logging";
 import { type Change, syncKey } from "@web/store/types";
+import { sameCalendarCopy } from "@web/sync/calendar-copy";
 import { basic, DavClient, DavHttpError } from "@web/sync/dav";
 import {
   type Adapter,
@@ -345,6 +346,8 @@ function held(kind: string, data: unknown, waiting: Set<string>): boolean {
   return kind === "tasks" && project !== undefined && waiting.has(project);
 }
 
+type MoveCopy = { body: string; etag: string };
+
 // The outbox version ties a persisted move to one local intent. The random
 // destination href is reserved before the first PUT and reused after a crash.
 type CalendarMove = {
@@ -357,6 +360,8 @@ type CalendarMove = {
   destination: string;
   body: string;
   confirmed?: string;
+  /** The previous copy may still occupy the reservation after a lost replacement PUT. */
+  replacing?: MoveCopy;
 };
 
 function filePrefix(calendar: Calendar): string {
@@ -373,6 +378,88 @@ function moveHref(calendar: Calendar, href: string): boolean {
   );
 }
 
+function verifiedCalendar(to: Calendar, move: CalendarMove, copy: MoveCopy): Calendar {
+  return observed(to, {
+    ...to.state,
+    items: {
+      ...to.state.items,
+      [move.destination]: { taskId: move.id, ics: copy.body, etag: copy.etag },
+    },
+  });
+}
+
+function withoutResource(calendar: Calendar, href: string): Calendar {
+  const items = { ...calendar.state.items };
+  delete items[href];
+  return observed(calendar, { ...calendar.state, items });
+}
+
+function validRevision(move: CalendarMove) {
+  if (
+    !Number.isSafeInteger(move.version) ||
+    move.version <= 0 ||
+    typeof move.body !== "string" ||
+    typeof move.etag !== "string" ||
+    !STRONG_ETAG.test(move.etag)
+  )
+    return false;
+  if (move.confirmed !== undefined)
+    return (
+      move.replacing === undefined &&
+      typeof move.confirmed === "string" &&
+      STRONG_ETAG.test(move.confirmed)
+    );
+  const old = move.replacing;
+  return (
+    old === undefined ||
+    (typeof old?.body === "string" && typeof old.etag === "string" && STRONG_ETAG.test(old.etag))
+  );
+}
+
+function checkMove(
+  move: CalendarMove,
+  entry: Outgoing["entry"],
+  from: Calendar,
+  to: Calendar,
+  mapping: Mapping
+) {
+  const original = from.state.items[move.source];
+  if (
+    !validRevision(move) ||
+    move.version > entry.version ||
+    typeof move.source !== "string" ||
+    typeof move.destination !== "string" ||
+    !move.source.startsWith(filePrefix(from)) ||
+    !/^[^/]+$/.test(move.source.slice(filePrefix(from).length)) ||
+    !moveHref(to, move.destination) ||
+    (move.replacing && readTask(move.replacing.body, mapping).task.id !== entry.record) ||
+    readTask(move.body, mapping).task.id !== entry.record ||
+    (original && (original.taskId !== entry.record || original.etag !== move.etag))
+  )
+    throw new Error("Move changed");
+  if (!original && Object.values(from.state.items).some((item) => item.taskId === entry.record))
+    throw new Error("Original moved");
+  return original;
+}
+
+function matchesCopy(move: CalendarMove, copy: MoveCopy) {
+  if (
+    typeof copy.body !== "string" ||
+    typeof copy.etag !== "string" ||
+    !STRONG_ETAG.test(copy.etag)
+  )
+    return false;
+  if (sameCalendarCopy(move.body, copy.body))
+    return move.confirmed === undefined || move.confirmed === copy.etag;
+  const old = move.replacing;
+  return (
+    !move.confirmed &&
+    old?.etag === copy.etag &&
+    typeof old.body === "string" &&
+    sameCalendarCopy(old.body, copy.body)
+  );
+}
+
 function reservedCopy(calendar: Calendar, href: string, move: CalendarMove): boolean {
   const item = calendar.state.items[href];
   return (
@@ -380,9 +467,7 @@ function reservedCopy(calendar: Calendar, href: string, move: CalendarMove): boo
     move.destination === href &&
     moveHref(calendar, href) &&
     item.taskId === move.id &&
-    typeof move.body === "string" &&
-    // XML normalizes CRLF in calendar-data. GET verification still uses exact bytes.
-    item.ics.replaceAll("\r\n", "\n") === move.body.replaceAll("\r\n", "\n")
+    matchesCopy(move, { body: item.ics, etag: item.etag })
   );
 }
 
@@ -398,10 +483,11 @@ function validIntent(move: CalendarMove, calendars: Calendar[], pending: Outgoin
     !!item &&
     item.taskId === move.id &&
     item.etag === move.etag &&
-    STRONG_ETAG.test(move.etag) &&
-    (move.confirmed === undefined || STRONG_ETAG.test(move.confirmed)) &&
-    change?.entry.version === move.version &&
-    (change?.data as Task | null)?.projectId === move.to
+    validRevision(move) &&
+    !!change &&
+    (change.entry.version > move.version ||
+      (change.entry.version === move.version &&
+        (change.data as Task | null)?.projectId === move.to))
   );
 }
 
@@ -754,10 +840,12 @@ export class CaldavAdapter implements Adapter {
       done.delete(key);
       try {
         const move = await this.move(client, change, previous, calendars, ready, current);
-        if (move) {
-          moves.push(move);
-          followUp = true;
-        } else done.add(key);
+        if (!move) {
+          done.add(key);
+          return;
+        }
+        if (move !== "replay") moves.push(move);
+        followUp = true;
       } catch (error) {
         if (error instanceof SyncError && error.status !== "error") throw error;
         if (previous) moves.push(previous);
@@ -785,7 +873,7 @@ export class CaldavAdapter implements Adapter {
     calendars: Map<Calendar, Calendar>,
     ready: Map<Calendar, ReadCalendar>,
     current: CurrentChange | undefined
-  ): Promise<CalendarMove | undefined> {
+  ): Promise<CalendarMove | "replay" | undefined> {
     const task = data as Task | null;
     const source = [...calendars.keys()].find((row) =>
       previous
@@ -793,10 +881,11 @@ export class CaldavAdapter implements Adapter {
         : row.projectId !== task?.projectId &&
           Object.values(row.state.items).some((item) => item.taskId === entry.record)
     );
-    const target = [...calendars.keys()].find((row) => row.projectId === task?.projectId);
+    const target = [...calendars.keys()].find(
+      (row) => row.projectId === (previous?.to ?? task?.projectId)
+    );
     const destination = target && ready.get(target);
     if (
-      !task ||
       !source ||
       !target ||
       target === source ||
@@ -810,41 +899,36 @@ export class CaldavAdapter implements Adapter {
     if (!from || !to || from.state.href === to.state.href) throw new Error("Missing calendar");
     const mapping = destination.context.mapping();
     if (!previous) {
+      if (!task) throw new Error("Task unavailable");
       return this.reserveMove(client, source, target, task, entry.version, mapping);
     }
     const move = previous;
-    const original = from.state.items[move.source];
-
-    if (
-      move.version !== entry.version ||
-      move.to !== task.projectId ||
-      !move.source.startsWith(filePrefix(from)) ||
-      !/^[^/]+$/.test(move.source.slice(filePrefix(from).length)) ||
-      !moveHref(to, move.destination) ||
-      (move.confirmed !== undefined && !STRONG_ETAG.test(move.confirmed)) ||
-      !STRONG_ETAG.test(move.etag) ||
-      readTask(move.body, mapping).task.id !== task.id ||
-      writeTask(move.body, task, mapping) !== move.body ||
-      (original && (original.taskId !== task.id || original.etag !== move.etag))
-    )
-      throw new Error("Move changed");
+    const original = checkMove(move, entry, from, to, mapping);
+    const fresh = () => current(entry);
+    if (move.version < entry.version) {
+      const next = await this.replan(client, move, { entry, data }, mapping, fresh);
+      if (next === "replay") calendars.set(target, withoutResource(to, move.destination));
+      else if ("replacement" in next) return next.replacement;
+      else {
+        calendars.set(source, withoutResource(from, move.source));
+        calendars.set(target, verifiedCalendar(to, move, next.completed));
+      }
+      return "replay";
+    }
+    if (!task || move.to !== task.projectId || writeTask(move.body, task, mapping) !== move.body)
+      throw new Error("Task changed");
     // A move owns only its exact reserved destination. Revalidate the server
     // copy after the confirmation commits, then check the current local version
     // immediately before the conditional DELETE.
-    const copy = await this.copyMove(client, move);
-    if (!move.confirmed) return { ...move, confirmed: copy };
-    // A verified copy can precede the destination's next sync token. Stage
-    // both alarm caches now and commit them only after retiring the source.
-    const items = { ...from.state.items };
-    delete items[move.source];
-    const remaining = observed(from, { ...from.state, items });
-    const updated = observed(to, {
-      ...to.state,
-      items: {
-        ...to.state.items,
-        [move.destination]: { taskId: move.id, ics: move.body, etag: copy },
-      },
-    });
+    const copy = await this.copyMove(client, move, fresh);
+    const updated = verifiedCalendar(to, move, copy);
+    if (!move.confirmed) {
+      // A new sync token may lag the replacement. Do not mistake a cached
+      // previous revision for an unrelated duplicate on the next pass.
+      if (move.replacing) calendars.set(target, updated);
+      return { ...move, replacing: undefined, confirmed: copy.etag };
+    }
+    const remaining = withoutResource(from, move.source);
     if (!current(entry)) throw new Error("Newer edit");
     await this.retireMove(client, move, !!original);
     calendars.set(source, remaining);
@@ -892,27 +976,80 @@ export class CaldavAdapter implements Adapter {
     };
   }
 
-  private async copyMove(client: Client, move: CalendarMove): Promise<string> {
-    let copy = await client.send("GET", move.destination);
-    if (copy.status === 404 && !move.confirmed) {
-      const written = await client.send("PUT", move.destination, {
-        headers: { "if-none-match": "*" },
-        body: move.body,
-        type: "text/calendar; charset=utf-8",
-      });
-      if (!written.ok) throw new Error("Destination not created");
-      copy = await client.send("GET", move.destination);
-    }
-    const etag = copy.headers.get("etag");
-    if (
-      copy.status !== 200 ||
-      !etag ||
-      !STRONG_ETAG.test(etag) ||
-      (move.confirmed && etag !== move.confirmed) ||
-      (await copy.text()) !== move.body
-    )
+  private async readCopy(
+    client: Client,
+    move: CalendarMove,
+    replanning = false
+  ): Promise<MoveCopy | undefined> {
+    const response = await client.send("GET", move.destination);
+    if (response.status === 404 && (replanning || !move.confirmed)) return;
+    const copy = { etag: response.headers.get("etag") ?? "", body: await response.text() };
+    if (response.status !== 200 || !matchesCopy(move, copy))
       throw new Error("Unverified destination");
-    return etag;
+    return copy;
+  }
+
+  private async copyMove(
+    client: Client,
+    move: CalendarMove,
+    current: () => boolean
+  ): Promise<MoveCopy> {
+    const copy = await this.readCopy(client, move);
+    if (copy && sameCalendarCopy(move.body, copy.body)) return copy;
+    if (!current()) throw new Error("Newer edit");
+    const written = await client.send("PUT", move.destination, {
+      headers: copy ? { "if-match": copy.etag } : { "if-none-match": "*" },
+      body: move.body,
+      type: "text/calendar; charset=utf-8",
+    });
+    if (!written.ok) throw new Error("Destination not written");
+    const verified = await this.readCopy(client, move);
+    if (!verified || !sameCalendarCopy(move.body, verified.body))
+      throw new Error("Unverified write");
+    return verified;
+  }
+
+  // A later change supersedes the saved move. Re-read both endpoints before
+  // touching either. Persist a replacement intent before overwriting our copy.
+  private async replan(
+    client: Client,
+    move: CalendarMove,
+    { entry, data }: Outgoing,
+    mapping: Mapping,
+    current: () => boolean
+  ): Promise<{ replacement: CalendarMove } | "replay" | { completed: MoveCopy }> {
+    const copy = await this.readCopy(client, move, true);
+    const response = await client.send("GET", move.source);
+    // A lost DELETE response can leave a completed move in the journal.
+    // Adopt only the already confirmed revision, then replay the newer edit.
+    if (response.status === 404 && copy && move.confirmed === copy.etag && current())
+      return { completed: copy };
+    if (response.status !== 200 || response.headers.get("etag") !== move.etag)
+      throw new Error("Source changed");
+    const source = await response.text();
+    if (readTask(source, mapping).task.id !== move.id || !current())
+      throw new Error("Move changed");
+    const task = data as Task | null;
+    if (task?.projectId === move.to) {
+      return {
+        replacement: {
+          ...move,
+          version: entry.version,
+          body: writeTask(source, task, mapping),
+          confirmed: undefined,
+          replacing: copy,
+        },
+      };
+    }
+    // Moved back, retargeted or deleted. Keep the original and let normal
+    // sync replay the latest queued change once the reservation is gone.
+    if (copy) {
+      const removed = await client.send("DELETE", move.destination, {
+        headers: { "if-match": copy.etag },
+      });
+      if (![200, 204, 404].includes(removed.status)) throw new Error("Destination changed");
+    }
+    return "replay";
   }
 
   /**
