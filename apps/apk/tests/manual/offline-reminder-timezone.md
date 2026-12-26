@@ -25,3 +25,9 @@ The test observes the normal receiver and WorkManager path. The production draft
 5. In `finally`, cancel fixture alarms and clear the fixture notifications. The runner restores the original time zone, automatic-zone setting, airplane mode, Wi-Fi and mobile data on success, assertion failure, or shell interrupt. Use one disposable AVD for this case and discard it after a runner force-kill or disconnection because an exit trap cannot then restore the device.
 
 This scope checks time-zone rebasing and existing snooze preservation. A separate clock-change test should check elapsed snooze duration when the system clock jumps, and physical-device notification delivery remains separate.
+
+## Foreground takeover
+
+Use a separate fresh installation on the same kind of disposable emulator with the two permissions above. Run `bash apps/apk/tests/manual/offline-reminder-timezone.sh emulator-5554 foreground` or select `installed_reminder_foreground` in the native workflow. Discard the installation afterwards. The test leaves the foreground database open for the activity, so it does not delete the database files.
+
+This case keeps the device offline and uses the installed notification's Snooze action. It opens a read-only background page and launches MainActivity before the first worker poll. It checks that the page closes, the foreground consumes Snooze, both previously unscheduled task reminders appear alongside the unchanged snooze deadline, and all three task records survive. The test controls the handoff directly. It does not exercise a WorkManager retry during an in-flight request.

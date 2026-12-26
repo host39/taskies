@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 1 || ! $1 =~ ^emulator-[0-9]+$ ]]; then
-  echo "Usage: bash $0 emulator-PORT (disposable API 35 AVD)" >&2
+mode=${2-clock}
+if [[ $# -lt 1 || $# -gt 2 || ! $1 =~ ^emulator-[0-9]+$ || ! $mode =~ ^(clock|foreground)$ ]]; then
+  echo "Usage: bash $0 emulator-PORT [clock|foreground] (disposable API 35 AVD)" >&2
   exit 2
 fi
 
@@ -18,9 +19,14 @@ fi
 
 runner=app.taskies.test/androidx.test.runner.AndroidJUnitRunner
 method=localReminderRebasesWithoutReplacingSnooze
+argument=offlineReminderTimezone
+if [[ $mode == foreground ]]; then
+  method=foregroundTakesOverPendingReminderPage
+  argument=foregroundReminder
+fi
 target="app.taskies.OfflineReminderTimezoneTest#$method"
 discover=$(timeout 30 adb -s "$serial" shell am instrument -w -r -e log true \
-  -e offlineReminderTimezone true -e class "$target" "$runner")
+  -e "$argument" true -e class "$target" "$runner")
 if [[ $discover != *"INSTRUMENTATION_STATUS: test=$method"* || $discover != *"OK (1 test)"* ]]; then
   echo "The installed instrumentation APK does not contain the offline reminder acceptance case" >&2
   exit 2
@@ -55,18 +61,20 @@ restore() {
   local status=$?
   local failed=0
   trap - EXIT INT TERM
-  # Restore the original emulator clock plus elapsed test time, even on a timeout.
-  device cmd alarm set-time "$(( (clock + SECONDS - started) * 1000 ))" || failed=1
-  if [[ $automatic_time == null ]]; then
-    device settings delete global auto_time || failed=1
-  else
-    device settings put global auto_time "$automatic_time" || failed=1
-  fi
-  device cmd alarm set-timezone "$zone" || failed=1
-  if [[ $automatic_zone == null ]]; then
-    device settings delete global auto_time_zone || failed=1
-  else
-    device settings put global auto_time_zone "$automatic_zone" || failed=1
+  if [[ $mode == clock ]]; then
+    # Restore the original emulator clock plus elapsed test time, even on a timeout.
+    device cmd alarm set-time "$(( (clock + SECONDS - started) * 1000 ))" || failed=1
+    if [[ $automatic_time == null ]]; then
+      device settings delete global auto_time || failed=1
+    else
+      device settings put global auto_time "$automatic_time" || failed=1
+    fi
+    device cmd alarm set-timezone "$zone" || failed=1
+    if [[ $automatic_zone == null ]]; then
+      device settings delete global auto_time_zone || failed=1
+    else
+      device settings put global auto_time_zone "$automatic_zone" || failed=1
+    fi
   fi
   if [[ $airplane == 1 ]]; then
     device cmd connectivity airplane-mode enable || failed=1
@@ -90,7 +98,7 @@ trap 'exit 143' TERM
 
 status=0
 result=$(timeout 240 adb -s "$serial" shell am instrument -w -r \
-  -e offlineReminderTimezone true -e class "$target" "$runner") || status=$?
+  -e "$argument" true -e class "$target" "$runner") || status=$?
 printf '%s\n' "$result"
 if (( status )); then
   exit "$status"
