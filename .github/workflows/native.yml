@@ -40,6 +40,10 @@ on:
         description: Verify a same-key Android upgrade on a disposable emulator
         type: boolean
         default: false
+      installed_linux_reminders:
+        description: Verify a scheduled Taskies reminder in the installed Linux app
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -141,6 +145,40 @@ jobs:
           dpkg-query -L "$package" | grep -Fx /usr/bin/taskies
           test -x /usr/bin/taskies
           xvfb-run -a -s '-screen 0 1280x900x24' python3 apps/dca/tests/installed/attachments.py /usr/bin/taskies
+
+  installed-linux-reminders:
+    name: Installed Linux reminder delivery
+    if: github.event_name == 'workflow_dispatch' && inputs.installed_linux_reminders
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: linux
+          path: ${{ runner.temp }}/taskies-linux
+
+      - name: Install Taskies and its notification test tools
+        shell: bash
+        run: |
+          mapfile -t packages < <(find "$RUNNER_TEMP/taskies-linux" -type f -name '*.deb' -print)
+          if [[ "${#packages[@]}" -ne 1 ]]; then
+            echo "Expected exactly one Taskies .deb from the Linux build"
+            exit 1
+          fi
+          sudo apt-get update
+          dpkg-deb --field "${packages[0]}" Depends | grep -Eq '(^|, *)libayatana-appindicator3-1([[:space:],(]|$)'
+          sudo apt-get install -y --no-install-recommends "${packages[0]}" webkit2gtk-driver xvfb xauth dbus dunst
+          package=$(dpkg-deb --field "${packages[0]}" Package)
+          dpkg-query -L "$package" | grep -Fx /usr/bin/taskies
+
+      - name: Deliver and complete a scheduled reminder
+        run: |
+          xvfb-run -a -s '-screen 0 1280x900x24' python3 apps/dca/tests/installed/reminders.py /usr/bin/taskies
 
   # Development runs produce debug APKs. Release runs hand off an unsigned release APK.
   android:

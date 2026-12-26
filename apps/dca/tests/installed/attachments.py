@@ -91,12 +91,14 @@ class WebDriver:
 
 
 @contextmanager
-def launch(binary, environment):
+def launch(binary, environment, *, private_bus=True):
     with socket.socket() as address:
         address.bind(("127.0.0.1", 0))
         port = address.getsockname()[1]
     driver = WebDriver(port)
-    command = ["dbus-run-session", "--", "WebKitWebDriver", "--host=127.0.0.1", f"--port={port}"]
+    command = ["WebKitWebDriver", "--host=127.0.0.1", f"--port={port}"]
+    if private_bus:
+        command = ["dbus-run-session", "--", *command]
     with subprocess.Popen(command, env=environment, start_new_session=True) as process:
         try:
             def ready():
