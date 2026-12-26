@@ -4,7 +4,7 @@ use taskies_domain::{Label, Task};
 use crate::dav::{DavResponse, canonical, resource};
 use crate::error::CaldavError;
 use crate::mapping::{Mapping, read, write};
-use crate::sync::state::{SyncItem, SyncState};
+use crate::sync::state::{SyncItem, SyncState, alarms_only};
 
 /// A local change to upload: the task as it is now, or none when it was deleted.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -196,6 +196,13 @@ pub fn resolve(
         .filter(|etag| !etag.trim().is_empty())
         .ok_or_else(|| CaldavError::xml("the conflict response did not contain an ETag"))?;
     let remote = read(data, mapping, local)?;
+    let winner = local.filter(|local| {
+        local.updated_at > remote.task.updated_at
+            || (request.method == Method::Put
+                && request.task_id == local.id
+                && local.id == remote.task.id
+                && alarms_only(state.items.get(&href), &local.id, data))
+    });
     state.items.insert(
         href.clone(),
         SyncItem {
@@ -205,7 +212,7 @@ pub fn resolve(
             rule: remote.rule.clone(),
         },
     );
-    if let Some(local) = local.filter(|local| local.updated_at > remote.task.updated_at) {
+    if let Some(local) = winner {
         let body = write(Some(data), local, mapping)?;
         let retry = (body != data).then(|| DavRequest {
             method: Method::Put,
