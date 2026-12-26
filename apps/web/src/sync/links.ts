@@ -2,6 +2,7 @@ import type { SyncRecord } from "@taskies/contracts";
 import type { Task } from "@taskies/wasm";
 import { newId } from "@web/ids";
 import type { Secret } from "@web/store/types";
+import type { Identity } from "@web/sync/account-identity";
 import type { Sync } from "@web/sync/engine";
 import { HabitsLinks, habitsPrefix } from "@web/sync/habits-links";
 import { different, inactive, sameAccount, signOut } from "@web/sync/link-account";
@@ -115,24 +116,21 @@ export class Links {
     }
   }
 
-  /** A legacy identity already verified by a link, without changing the links or their state. */
-  linkedOwner(id: string, server: string, secrets: Secret[]): string | undefined {
+  /** Reject any saved link that does not match the account's stored identity. */
+  hasVerifiedLink(id: string, identity: Identity, secrets: Secret[]): boolean {
     const habit = secrets.find((entry) => entry.id === habitsPrefix + id);
     const milestones = secrets.find((entry) => entry.id === milestonesPairPrefix + id);
     const connection = habit && restore(habit.secret);
     const pairing = milestones && restoreMilestonesLink(milestones.secret, peerBase)?.binding;
     if ((habit && !connection) || (milestones && !pairing)) throw different();
 
-    const url = peerBase(server);
-    let owner: string | undefined;
+    const url = peerBase(identity.server);
     for (const binding of [connection, pairing]) {
-      if (!binding) continue;
-      if (binding.taskies !== url || (owner !== undefined && owner !== binding.owner)) {
+      if (binding && (binding.taskies !== url || binding.owner !== identity.subject)) {
         throw different();
       }
-      owner = binding.owner;
     }
-    return owner;
+    return Boolean(connection || pairing);
   }
 
   private async latest(id: string) {

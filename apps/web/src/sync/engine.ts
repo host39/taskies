@@ -68,7 +68,6 @@ import {
   type Identity,
   identityKey,
   OriginalAccountRequired,
-  priorIdentity,
   readIdentity,
 } from "@web/sync/account-identity";
 import { baseUrl, signOut } from "@web/sync/auth";
@@ -1203,28 +1202,14 @@ export class Sync {
     return readIdentity(this.secrets.get(identityKey(id)))?.name;
   }
 
-  /** Signs out while keeping the identity, including when a legacy session still proves it. */
+  /** Signs out while keeping the stored identity. */
   async signOutAccount(id: string): Promise<void> {
     const account = this.account(id);
     const token = this.secret(id);
     if (account?.kind === "taskies" && token) {
-      await this.rememberIdentity(account, token).catch(() => undefined);
       await signOut(account.url, token);
     }
     await this.setSecret(id, undefined);
-  }
-
-  private async rememberIdentity(account: Account, token: string): Promise<void> {
-    const { id, url } = account;
-    if (this.secrets.has(identityKey(id))) return;
-    const identity = await priorIdentity(url, token);
-    if (!identity) return;
-    const { binding, linked } = await this.savedSignIn(account, token);
-    if (binding || (linked && linked !== identity.subject)) return;
-
-    const row = { id: identityKey(id), secret: JSON.stringify(identity) };
-    await this.store.write({}, { secrets: { put: [row] } });
-    this.secrets.set(row.id, row.secret);
   }
 
   /** Stores a new token or password (`undefined` signs out) and syncs. */
@@ -1263,31 +1248,25 @@ export class Sync {
     server?: string
   ): Promise<Identity> {
     const { id, url, name } = account;
-    if (server !== undefined && baseUrl(server) !== baseUrl(url)) {
-      throw new OriginalAccountRequired(name, this.identityName(id));
-    }
     const previous = this.secret(id);
     const before = await this.savedSignIn(account, previous);
     const known = readIdentity(before.binding);
-    const linked = before.linked;
-    if (before.binding !== undefined && known?.server !== baseUrl(url)) {
-      throw new OriginalAccountRequired(name);
-    }
-    if (known && linked && known.subject !== linked) {
+    if (known?.server !== baseUrl(url)) throw new OriginalAccountRequired(name);
+    if (server !== undefined && baseUrl(server) !== known.server) {
       throw new OriginalAccountRequired(name, known.name);
     }
-    const original = known ?? (linked ? undefined : await priorIdentity(url, previous));
-    const subject = original?.subject ?? linked;
-    if (!subject) throw new OriginalAccountRequired(name);
-
+    const linked = this.links.hasVerifiedLink(id, known, before.secrets);
     const proposed = await accountIdentity(url, token);
-    if (proposed.subject !== subject) {
-      throw new OriginalAccountRequired(name, original?.name ?? (account.username || undefined));
-    }
+    if (proposed.subject !== known.subject) throw new OriginalAccountRequired(name, known.name);
 
     await this.idle(id);
     const after = await this.savedSignIn(account, previous);
-    if (after.binding !== before.binding || after.linked !== linked) throw signInChanged();
+    if (
+      after.binding !== before.binding ||
+      this.links.hasVerifiedLink(id, known, after.secrets) !== linked
+    ) {
+      throw signInChanged();
+    }
     return proposed;
   }
 
@@ -1306,7 +1285,7 @@ export class Sync {
 
     return {
       binding: secrets.find((entry) => entry.id === identityKey(id))?.secret,
-      linked: this.links.linkedOwner(id, url, secrets),
+      secrets,
     };
   }
 

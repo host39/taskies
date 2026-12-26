@@ -41,6 +41,7 @@ async function fixture() {
   const store = new MemoryStore();
   const pulls: Array<{ token?: string; ids: string[] }> = [];
   const lookups: string[] = [];
+  const logouts: string[] = [];
   const adapter: Adapter = {
     run: async ({ changes, secret }) => {
       pulls.push({ token: secret, ids: changes.map(({ entry }) => entry.record) });
@@ -61,7 +62,10 @@ async function fixture() {
       const user = lookup.get(token);
       return user ? Response.json({ data: user }) : new Response(null, { status: 401 });
     }
-    if (url === URL + apiRoutes.logout) return new Response(null, { status: 204 });
+    if (url === URL + apiRoutes.logout) {
+      logouts.push(token);
+      return new Response(null, { status: 204 });
+    }
     throw new Error(`Unexpected request to ${url}`);
   });
   const open = async () => {
@@ -79,7 +83,7 @@ async function fixture() {
     };
     return { started: started.wait, resume: resumed.open };
   };
-  return { ...(await open()), store, pulls, lookups, lookup, open, pauseLookup };
+  return { ...(await open()), store, pulls, lookups, logouts, open, pauseLookup };
 }
 
 test("remembers the signed-in person and lets the same person reconnect after reload", async () => {
@@ -133,37 +137,28 @@ test("rejects a different person in direct, OpenID Connect, and email sign-in wi
   expect((await store.loadDevice()).outbox).toEqual(before.outbox);
 });
 
-test("uses a still-valid previous session to verify a legacy account", async () => {
-  const { sync, lookups } = await fixture();
-  const { id } = await sync.addAccount({ ...input, kind: "taskies" }, "original");
-  expect(sync.identityName(id)).toBeUndefined();
-  await sync.setSecret(id, "renewed");
-  expect(lookups).toEqual(["original", "renewed"]);
-  expect(sync.identityName(id)).toBe("Alice Updated");
-});
-
-test("records a legacy owner's identity before revoking a still-valid session", async () => {
-  const { sync } = await fixture();
-  const { id } = await sync.addAccount({ ...input, kind: "taskies" }, "original");
-  await sync.signOutAccount(id);
-  expect(sync.secret(id)).toBeUndefined();
-  expect(sync.identityName(id)).toBe("Alice Owner");
-  await sync.setSecret(id, "renewed");
-  expect(sync.identityName(id)).toBe("Alice Updated");
-});
-
-test("preserves a legacy account when its original session can no longer identify it", async () => {
-  const { sync, workspace, store, lookups, pulls, lookup } = await fixture();
-  const { id } = await sync.addAccount({ ...input, kind: "taskies" }, "original");
+test("a missing identity cannot be inferred from a valid session, even at sign-out", async () => {
+  const { sync, workspace, store, lookups, logouts, pulls, open } = await fixture();
+  const { id } = await sync.connectTaskies(input, "original");
   const project = await workspace.addProject({ name: "Private", account: id });
   await workspace.addTask({ title: "Unsent task", projectId: project.id });
-  lookup.delete("original");
+  await store.write({}, { secrets: { delete: [identityKey(id)] } });
   const before = await store.loadDevice();
+  lookups.length = 0;
   pulls.length = 0;
+  await expect(sync.setSecret(id, "renewed")).rejects.toThrow("original sign-in");
   await expect(sync.setSecret(id, "other")).rejects.toThrow("original sign-in");
-  expect(lookups).toEqual(["original"]);
-  expect(pulls).toEqual([]);
   expect(await store.loadDevice()).toEqual(before);
+  expect(sync.secret(id)).toBe("original");
+
+  sync.stop();
+  const restarted = (await open()).sync;
+  await restarted.signOutAccount(id);
+  expect(restarted.secret(id)).toBeUndefined();
+  expect(logouts).toEqual(["original"]);
+  expect((await store.loadDevice()).secrets.some((row) => row.id === identityKey(id))).toBe(false);
+  expect(lookups).toEqual([]);
+  expect(pulls).toEqual([]);
 });
 
 test("rejects a redirected sign-in from another configured server without looking up its token", async () => {

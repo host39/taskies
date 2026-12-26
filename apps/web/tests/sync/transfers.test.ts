@@ -12,6 +12,7 @@ import {
   type RunInput,
   type RunOutput,
   remoteRow,
+  SyncError,
 } from "@web/sync/types";
 import { defaultOptions } from "@web/views/options";
 import { Workspace } from "@web/workspace/workspace";
@@ -211,6 +212,26 @@ test("an edit on the other device retains both copies for review", async () => {
   expect(one.workspace.task(task.id)?.notes).toBe("New source note");
   expect(one.workspace.project(moved)?.account).toBe(one.destination);
   expect(one.sync.getState().status[one.source]?.message).toContain("Both copies");
+});
+
+test("a rejected retirement preserves both copies and can retry after restart", async () => {
+  const { server, one, root, moved } = await setup();
+  server.beforeRetire = async () => {
+    throw new SyncError("The server answered 404.", "error");
+  };
+  await one.sync.runAll();
+  expect(one.sync.getState().status[one.source]?.message).toBe("The server answered 404.");
+  expect(one.workspace.project(root.id)?.account).toBe(one.source);
+  expect(one.workspace.project(moved)?.account).toBe(one.destination);
+  expect(server.rows.get("first")?.get(`projects:${root.id}`)?.data).toBeTruthy();
+  expect((await one.store.loadDevice()).meta.some((row) => row.move)).toBe(true);
+
+  server.beforeRetire = undefined;
+  const resumed = await device(server, "again", one.store);
+  await resumed.sync.runAll();
+  expect(resumed.workspace.project(root.id)).toBeUndefined();
+  expect(resumed.workspace.project(moved)?.account).toBe(one.destination);
+  expect(resumed.workspace.snapshot().tasks).toHaveLength(2);
 });
 
 test("a lost retirement response reconciles after restart without duplicating tasks", async () => {

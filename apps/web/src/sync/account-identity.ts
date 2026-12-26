@@ -1,6 +1,6 @@
 // Device-only account identity stays beside the session, independent of the sync cursor.
 
-import { AuthError, baseUrl, signedInUser } from "@web/sync/auth";
+import { baseUrl, signedInUser } from "@web/sync/auth";
 import { z } from "zod";
 
 export const identityKey = (account: string) => `identity:taskies:${account}`;
@@ -26,20 +26,6 @@ export function readIdentity(stored: string | undefined): Identity | undefined {
 export async function accountIdentity(server: string, token: string): Promise<Identity> {
   const { id, username, displayName } = await signedInUser(server, token);
   return { server: baseUrl(server), subject: id, name: displayName || username || id };
-}
-
-/** A legacy session can confirm the saved identity only while it is still accepted. */
-export async function priorIdentity(
-  server: string,
-  token: string | undefined
-): Promise<Identity | undefined> {
-  if (!token) return undefined;
-  try {
-    return await accountIdentity(server, token);
-  } catch (error) {
-    if (error instanceof AuthError && error.status === 401) return undefined;
-    throw error;
-  }
 }
 
 export class OriginalAccountRequired extends Error {
