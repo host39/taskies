@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rsauth::base64url::{decode, encode};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use taskies_client::records::Cache;
 use taskies_tools::rpc::Access;
+use tokio::time::Instant;
 use url::{Host, Url};
 use zeroize::Zeroizing;
 
@@ -244,6 +245,12 @@ struct Entry {
     spent: Vec<Hash>,
 }
 
+impl Entry {
+    fn idle(&self, now: Instant) -> bool {
+        now.duration_since(self.used) >= IDLE
+    }
+}
+
 struct Pending {
     approval: Approval,
     expires: Instant,
@@ -262,6 +269,22 @@ struct State {
 }
 
 impl State {
+    fn room(&self) -> bool {
+        self.grants.len() + self.codes.len() < GRANTS && self.codes.len() < CODES
+    }
+
+    /// Check only the presented grant on the request path, even between sweeps.
+    fn live(&mut self, id: &Hash, now: Instant) -> Result<&mut Entry, Vec<Zeroizing<String>>> {
+        if self.grants.get(id).is_some_and(|entry| entry.idle(now)) {
+            return Err(self
+                .end(id)
+                .map(|grant| grant.session.clone())
+                .into_iter()
+                .collect());
+        }
+        self.grants.get_mut(id).ok_or_else(Vec::new)
+    }
+
     /// Removes a grant and every token of it.
     fn end(&mut self, id: &Hash) -> Option<Arc<Grant>> {
         self.access.retain(|_, (grant, _)| grant != id);
@@ -301,7 +324,7 @@ impl State {
         let idle: Vec<Hash> = self
             .grants
             .iter()
-            .filter(|(_, entry)| now.duration_since(entry.used) > IDLE)
+            .filter(|(_, entry)| entry.idle(now))
             .map(|(id, _)| *id)
             .collect();
         sessions.extend(
@@ -343,31 +366,44 @@ impl Authority {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// True while another grant fits. Returns the grants that ended for being idle, whose
-    /// sessions the caller signs out.
+    /// Return sessions to sign out even when no requests arrive.
+    pub fn sweep(&self) -> Vec<Zeroizing<String>> {
+        self.lock().sweep(Instant::now())
+    }
+
+    /// Check capacity before starting a password sign-in.
     pub fn room(&self) -> (bool, Vec<Zeroizing<String>>) {
         let mut state = self.lock();
         let ended = state.sweep(Instant::now());
-        let room = state.grants.len() + state.codes.len() < GRANTS && state.codes.len() < CODES;
-        (room, ended)
+        (state.room(), ended)
     }
 
-    /// Keeps an approval for its code exchange and returns the code, or gives its session back
-    /// when the server is full, for the caller to sign out.
-    pub fn approve(&self, approval: Approval) -> Result<String, Zeroizing<String>> {
+    /// Check capacity again for every sign-in method. Return expired sessions separately
+    /// so the caller can sign them out even if this approval is refused.
+    pub fn approve(
+        &self,
+        approval: Approval,
+    ) -> (Result<String, Zeroizing<String>>, Vec<Zeroizing<String>>) {
         let mut state = self.lock();
-        if state.grants.len() + state.codes.len() >= GRANTS || state.codes.len() >= CODES {
-            return Err(approval.grant.session);
+        let now = Instant::now();
+        let ended = state.sweep(now);
+        let waiting = state
+            .codes
+            .values()
+            .filter(|pending| pending.approval.grant.account == approval.grant.account)
+            .count();
+        if !state.room() || waiting >= PER_ACCOUNT {
+            return (Err(approval.grant.session), ended);
         }
         let code = token();
         state.codes.insert(
             hash(&code),
             Pending {
                 approval,
-                expires: Instant::now() + CODE_LIFETIME,
+                expires: now + CODE_LIFETIME,
             },
         );
-        Ok(code)
+        (Ok(code), ended)
     }
 
     /// Exchanges an authorization code (single use) with the PKCE `verifier`. A code that fails
@@ -424,7 +460,7 @@ impl Authority {
         let Some(id) = state.refresh.get(&digest).copied() else {
             return Err(state.reject_spent(&digest));
         };
-        let entry = state.grants.get(&id).ok_or_else(Vec::new)?;
+        let entry = state.live(&id, Instant::now())?;
         Ok((id, Arc::clone(&entry.grant)))
     }
 
@@ -441,8 +477,10 @@ impl Authority {
         let Some(id) = state.refresh.get(&digest).copied() else {
             return (unknown(), state.reject_spent(&digest));
         };
-        let Some(entry) = state.grants.get_mut(&id) else {
-            return (unknown(), Vec::new());
+        let now = Instant::now();
+        let entry = match state.live(&id, now) {
+            Ok(entry) => entry,
+            Err(ended) => return (unknown(), ended),
         };
         if entry.grant.client != client {
             return (
@@ -460,7 +498,7 @@ impl Authority {
                 .collect();
             return (Err(invalid_grant("Sign in again to continue.")), ended);
         }
-        entry.used = Instant::now();
+        entry.used = now;
         entry.spent.push(digest);
         state.spent.insert(digest, id);
         state.refresh.remove(&digest);
@@ -468,16 +506,16 @@ impl Authority {
     }
 
     /// The grant of an access token, with its id.
-    pub fn grant(&self, access: &str) -> Option<(Hash, Arc<Grant>)> {
+    pub fn grant(&self, access: &str) -> Result<(Hash, Arc<Grant>), Vec<Zeroizing<String>>> {
         let mut state = self.lock();
         let now = Instant::now();
-        let (id, expires) = *state.access.get(&hash(access))?;
+        let (id, expires) = *state.access.get(&hash(access)).ok_or_else(Vec::new)?;
+        let entry = state.live(&id, now)?;
         if expires <= now {
-            return None;
+            return Err(Vec::new());
         }
-        let entry = state.grants.get_mut(&id)?;
         entry.used = now;
-        Some((id, Arc::clone(&entry.grant)))
+        Ok((id, Arc::clone(&entry.grant)))
     }
 
     /// Ends a grant: its tokens stop working at once.
@@ -555,7 +593,7 @@ mod tests {
             challenge: CHALLENGE.into(),
             grant: grant(client),
         };
-        authority.approve(approval).expect("room")
+        authority.approve(approval).0.expect("room")
     }
 
     #[test]
@@ -623,7 +661,7 @@ mod tests {
             .0
             .expect("tokens");
         let (id, _) = authority.grant(&tokens.access).expect("grant");
-        assert!(authority.grant(&tokens.refresh).is_none());
+        assert!(authority.grant(&tokens.refresh).is_err());
 
         // Refresh rotates: the old refresh and access tokens are spent, the grant stays.
         assert!(authority.refresh(&tokens.refresh, "b").0.is_err());
@@ -633,15 +671,15 @@ mod tests {
             .0
             .expect("refreshed");
 
-        assert!(authority.grant(&tokens.access).is_none());
-        assert!(authority.grant(&fresh.access).is_some());
+        assert!(authority.grant(&tokens.access).is_err());
+        assert!(authority.grant(&fresh.access).is_ok());
 
         // The existing one-use check also retires the grant and returns its session.
         let (refusal, ended) = authority.refresh(&tokens.refresh, "a");
         assert!(refusal.is_err());
         assert_eq!(ended.len(), 1);
         assert!(authority.end(&id).is_none());
-        assert!(authority.grant(&fresh.access).is_none());
+        assert!(authority.grant(&fresh.access).is_err());
         assert!(authority.refresh(&fresh.refresh, "a").0.is_err());
         assert_eq!(authority.grants(), 0);
     }
@@ -663,10 +701,10 @@ mod tests {
             ended, 3,
             "the oldest grants end and their sessions sign out"
         );
-        assert!(authority.grant(&first.expect("first")).is_none());
+        assert!(authority.grant(&first.expect("first")).is_err());
     }
 }
 
 #[cfg(test)]
 #[path = "../tests/hosted/grants.rs"]
-mod grant_tests;
+pub(crate) mod grant_tests;
