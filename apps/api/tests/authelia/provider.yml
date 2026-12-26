@@ -1,45 +1,45 @@
 # Loopback-only provider for the browser smoke test. Never use as deployment configuration.
 server:
-  address: 'tcp://127.0.0.1:5485'
+  address: "tcp://127.0.0.1:5485"
   tls:
-    certificate: 'server.pem'
-    key: 'server.key'
+    certificate: "server.pem"
+    key: "server.key"
 ntp:
   disable_startup_check: true
 authentication_backend:
   file:
-    path: 'users.yml'
+    path: "users.yml"
 access_control:
-  default_policy: 'one_factor'
+  default_policy: "one_factor"
 session:
   cookies:
-    - domain: '127.0.0.1'
-      authelia_url: 'https://127.0.0.1:5485'
+    - domain: "127.0.0.1"
+      authelia_url: "https://127.0.0.1:5485"
 storage:
   local:
-    path: 'authelia.sqlite3'
+    path: "authelia.sqlite3"
 notifier:
   filesystem:
-    filename: 'notification.txt'
+    filename: "notification.txt"
 identity_providers:
   oidc:
     jwks:
       - key: |
           %%OIDC_SIGNING_KEY%%
     cors:
-      endpoints: ['token']
+      endpoints: ["token"]
       allowed_origins_from_client_redirect_uris: true
     clients:
-      - client_id: 'taskies-smoke'
-        client_name: 'Taskies Smoke'
+      - client_id: "taskies-smoke"
+        client_name: "Taskies Smoke"
         public: true
-        token_endpoint_auth_method: 'none'
-        authorization_policy: 'one_factor'
-        consent_mode: 'implicit'
+        token_endpoint_auth_method: "none"
+        authorization_policy: "one_factor"
+        consent_mode: "implicit"
         require_pkce: true
-        pkce_challenge_method: 'S256'
-        redirect_uris: ['http://127.0.0.1:5487/auth/callback']
-        scopes: ['openid', 'profile', 'email']
-        grant_types: ['authorization_code']
-        response_types: ['code']
-        id_token_signed_response_alg: 'RS256'
+        pkce_challenge_method: "S256"
+        redirect_uris: ["http://127.0.0.1:5487/auth/callback"]
+        scopes: ["openid", "profile", "email"]
+        grant_types: ["authorization_code"]
+        response_types: ["code"]
+        id_token_signed_response_alg: "RS256"

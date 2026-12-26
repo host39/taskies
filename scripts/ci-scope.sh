@@ -20,7 +20,7 @@ classify() (
   while IFS= read -r -d '' path; do
     case "$path" in
       *.md) markdown=true ;;
-      apps/api/Dockerfile|.dockerignore|apps/api/src/bin/*|packages/database/migrations/*|packages/database/build.rs|\
+      apps/api/Dockerfile|.dockerignore|apps/api/src/helpers/web.rs|apps/api/src/bin/*|packages/database/migrations/*|packages/database/build.rs|\
       Cargo.lock|Cargo.toml|rust-toolchain.toml|.cargo/*|apps/api/Cargo.toml|apps/copilot/Cargo.toml|\
       apps/mcp/Cargo.toml|packages/*/Cargo.toml)
         rust=true image=true
@@ -30,6 +30,7 @@ classify() (
           rust-toolchain.toml|.cargo/*) web=true ;;
         esac ;;
       # The sync tests in the Rust job run the web app against the API.
+      apps/web/rsbuild.config.ts|apps/web/pwa/plugin.ts) rust=true web=true image=true ;;
       apps/web/*) rust=true web=true ;;
       apps/api/*|apps/copilot/*|apps/mcp/*|packages/client/*|packages/core/*|packages/database/*|\
       packages/logger/*|packages/http/*|packages/middleware/*)

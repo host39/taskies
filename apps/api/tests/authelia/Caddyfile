@@ -1,0 +1,42 @@
+{
+	admin off
+	auto_https disable_redirects
+	persist_config off
+}
+
+# Keep the deployment order and route split from docs/env.md, with loopback-only fixtures.
+https://127.0.0.1:5488 {
+	bind 127.0.0.1
+	tls /fixture/server.pem /fixture/server.key
+
+	route {
+		request_header -Remote-User
+		request_header -Remote-Name
+
+		@web not path /api/* /health /health/*
+		forward_auth @web https://127.0.0.1:5485 {
+			uri /api/authz/forward-auth
+			transport http {
+				tls_trust_pool file /fixture/ca.pem
+			}
+		}
+		@exchange path /api/auth/forward/*
+		forward_auth @exchange https://127.0.0.1:5485 {
+			uri /api/authz/forward-auth
+			copy_headers Remote-User Remote-Name
+			transport http {
+				tls_trust_pool file /fixture/ca.pem
+			}
+		}
+
+		@api path /api/* /health /health/*
+		reverse_proxy @api 127.0.0.1:5486 {
+			transport http {
+				local_address 127.0.0.2
+			}
+		}
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
+	}
+}

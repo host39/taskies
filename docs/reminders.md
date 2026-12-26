@@ -36,7 +36,7 @@ The desktop app and the browser beep with Web Audio (no sound file), and on Linu
 
 ## Snooze
 
-Snooze waits 15 minutes. While a snooze is ahead, the task's other alarms are quiet, and when it ends the task rings once. Snoozes and the time of the last check stay on the device (`localStorage`): a snooze on the laptop does not quiet the phone, and every device with Taskies open rings.
+Snooze waits 15 minutes. Android saves the retry time on the phone so a restart or app update before the retry can restore it while Taskies is closed. While a snooze is ahead, the task's other alarms are quiet, and when it ends the task rings once. Snoozes and the time of the last check stay on the device (`localStorage`): a snooze on the laptop does not quiet the phone, and every device with Taskies open rings.
 
 ## Where Notifications Appear
 
