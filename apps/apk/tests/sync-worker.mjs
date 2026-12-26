@@ -1,11 +1,15 @@
 // Build a disposable device-only account for the instrumentation APK. Use the same
 // bindings as the installed web app, without putting test keys in the app's assets.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import init, {
   createVault,
   DeviceKey,
+  FileOpener,
+  FileSealer,
+  fileHeaderBytes,
   newKeys,
   olderKeys,
   onlyMyDevices,
@@ -85,8 +89,47 @@ const water = sealed("tasks", {
   completedAt: null,
 });
 
+const attachmentId = "encrypted-preview-file";
+const text = `Fresh remote attachment fixture ${account}`;
+const bytes = Buffer.from(text);
+const attachment = sealed("attachments", {
+  id: attachmentId,
+  taskId: "water",
+  name: "Encrypted Fixture.txt",
+  mimeType: "text/plain",
+  size: bytes.length,
+  sha256: createHash("sha256").update(bytes).digest("hex"),
+  createdAt: 1000,
+  updatedAt: 1000,
+});
+const sealer = new FileSealer(keys, attachmentId);
+let file;
+try {
+  file = Buffer.concat([sealer.header(), sealer.seal(bytes, true)]);
+} finally {
+  sealer.free();
+}
+const headerBytes = fileHeaderBytes();
+const opener = new FileOpener(keys, attachmentId, file.subarray(0, headerBytes), file.length);
+try {
+  assert.equal(opener.chunks(), 1);
+  assert.deepEqual(Buffer.from(opener.open(0, file.subarray(headerBytes))), bytes);
+  assert.equal(file.includes(bytes), false);
+} finally {
+  opener.free();
+}
+
 await mkdir(directory, { recursive: true });
 await writeFile(
   join(directory, "sync-worker.json"),
-  JSON.stringify({ account, keys, header, retired, sharing: state, garden, water })
+  JSON.stringify({
+    account,
+    keys,
+    header,
+    retired,
+    sharing: state,
+    garden,
+    water,
+    preview: { attachment, file: file.toString("base64"), text },
+  })
 );
