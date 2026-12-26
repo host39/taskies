@@ -162,7 +162,7 @@ def pdf_bytes():
     return bytes(document)
 
 
-def painted_page(driver, current, page, color):
+def painted_page_width(driver, current, page, color):
     selector = f'{current} figure[aria-label="Page {page}"] canvas'
     return driver.run(
         """
@@ -171,8 +171,9 @@ def painted_page(driver, current, page, color):
         const context = canvas.getContext('2d');
         const pixel = context.getImageData(Math.floor(canvas.width / 2),
                                            Math.floor(canvas.height / 2), 1, 1).data;
+        // Zoom changes the displayed size without requiring a larger backing bitmap.
         return pixel.every((value, channel) => Math.abs(value - arguments[1][channel]) < 32)
-            ? canvas.width : 0;
+            ? canvas.getBoundingClientRect().width : 0;
         """, selector, color,
     )
 
@@ -235,18 +236,19 @@ def exercise(driver, profile, receipt):
 
     current = preview(pdf)
     red, blue = [255, 0, 0, 255], [0, 0, 255, 255]
-    wait_for("the first PDF page to paint red", lambda: painted_page(driver, current, 1, red))
+    wait_for("the first PDF page to paint red", lambda: painted_page_width(driver, current, 1, red))
     second_page = current + ' figure[aria-label="Page 2"]'
     driver.element(second_page)
     driver.run("document.querySelector(arguments[0]).scrollIntoView({block: 'center'});", second_page)
-    width = wait_for("the second PDF page to paint blue", lambda: painted_page(driver, current, 2, blue))
+    width = wait_for("the second PDF page to paint blue",
+                     lambda: painted_page_width(driver, current, 2, blue))
     driver.click(current + ' button[aria-label="Zoom In"]')
     wait_for("125% PDF zoom", lambda: driver.run(
         "return document.querySelector(arguments[0])?.textContent.includes('125%');", current,
     ))
     driver.run("document.querySelector(arguments[0]).scrollIntoView({block: 'center'});", second_page)
-    wait_for("the second PDF page to repaint at the higher zoom",
-             lambda: painted_page(driver, current, 2, blue) > width)
+    wait_for("the painted second PDF page to appear larger at the higher zoom",
+             lambda: painted_page_width(driver, current, 2, blue) > width)
     dismiss(current)
     print("Both PDF pages painted, the second page zoomed, and the preview closed.")
 
