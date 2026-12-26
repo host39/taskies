@@ -186,6 +186,10 @@ jobs:
             pnpm --filter @taskies/web exec rstest run tests/sync/caldav.live.test.ts
 
       - name: Run live WebDAV tests
+        env:
+          CALDAV_TEST_URL: http://127.0.0.1:5232/tester/
+          CALDAV_TEST_USER: tester
+          CALDAV_TEST_PASSWORD: tester-pass
         run: |
           PATH="/tmp/taskies-dav/bin:$PATH" bash apps/web/tests/support/webdav-server.sh
 
