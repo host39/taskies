@@ -87,6 +87,8 @@ export type Picked = { calendar: Collection; project: Project };
 
 /** Multiget batch size (`docs/sync.md`). */
 const BATCH = 100;
+// If-Match needs one strong entity tag for this version of the resource.
+const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
 
 export function readState(state: unknown): CaldavState {
   const read = state as Partial<CaldavState> | null;
@@ -210,6 +212,20 @@ function resource(href: string, response: Response, data?: string): DavResponse 
     calendar: false,
     components: [],
     readOnly: false,
+  };
+}
+
+/** Keeps the write queued and makes the next pull request a fresh version of this resource. */
+function awaitVersion(state: SyncState, href: string, warnings: string[]): SyncState {
+  warnings.push(
+    "The CalDAV server did not send a usable version for a task. Its change stays queued."
+  );
+  const item = state.items[href];
+  return {
+    ...state,
+    syncToken: undefined,
+    ctag: undefined,
+    items: item ? { ...state.items, [href]: { ...item, etag: "" } } : state.items,
   };
 }
 
@@ -531,7 +547,9 @@ export class CaldavAdapter implements Adapter {
     for (const id of plan.unchanged) context.done(id);
     for (const request of plan.requests) {
       const response = await this.upload(client, request);
-      if (response.ok || (request.method === "DELETE" && response.status === 404)) {
+      if (!response) {
+        state = awaitVersion(state, request.href, context.warnings);
+      } else if (response.ok || (request.method === "DELETE" && response.status === 404)) {
         state = confirmPush(state, request, response.headers.get("etag"));
         context.done(request.taskId);
       } else if (response.status === 412 || (response.status === 404 && request.ifMatch)) {
@@ -563,6 +581,7 @@ export class CaldavAdapter implements Adapter {
     let state = resolved.state;
     if (resolved.retry) {
       const again = await this.upload(client, resolved.retry);
+      if (!again) return awaitVersion(state, resolved.retry.href, context.warnings);
       if (!again.ok) {
         context.warnings.push(`A task could not be uploaded (${again.status}).`);
         return state;
@@ -579,7 +598,8 @@ export class CaldavAdapter implements Adapter {
     return state;
   }
 
-  private upload(client: Client, request: DavRequest): Promise<Response> {
+  private async upload(client: Client, request: DavRequest): Promise<Response | undefined> {
+    if (!request.ifNoneMatch && !STRONG_ETAG.test(request.ifMatch ?? "")) return undefined;
     const headers: Record<string, string> = {};
     if (request.ifMatch) headers["if-match"] = request.ifMatch;
     if (request.ifNoneMatch) headers["if-none-match"] = "*";

@@ -337,6 +337,138 @@ describe("CalDAV adapter", () => {
     expect(output.done).toEqual([syncKey("c1", "tasks", "remote-1")]);
   });
 
+  test.each([true, false])(
+    "protects a concurrent edit after a PUT without an ETag (multiget ETag: %s)",
+    async (refills) => {
+      const href = "/cal/tasks/remote-1.ics";
+      const concurrent = VTODO.replace("Call the plumber", "Concurrent server edit").replace(
+        "20261201T100000Z",
+        "20300101T000000Z"
+      );
+      let stored: string | undefined;
+      let revision = 0;
+      let putCount = 0;
+      let rehydrating = false;
+      const etag = () => `"rev-${revision}"`;
+      const marker = (xml: string) => xml.replace("<d:sync-token>t2", `<d:sync-token>t${revision}`);
+      const { calls, fetcher } = davServer([
+        on("PROPFIND", "/cal/tasks/", () => multistatus(marker(PROPS))),
+        on(
+          "REPORT",
+          "/cal/tasks/",
+          () =>
+            multistatus(
+              marker(
+                stored
+                  ? REPORT.replace('"e1"', etag())
+                  : REPORT.replace(/<d:response>[\s\S]*?<\/d:response>/, "")
+              )
+            ),
+          "sync-collection"
+        ),
+        on(
+          "REPORT",
+          "/cal/tasks/",
+          () => {
+            const result = MULTIGET.replace(VTODO, stored ?? "").replace(
+              '<d:getetag>"e1"</d:getetag>',
+              putCount === 2 && !refills && !rehydrating ? "" : `<d:getetag>${etag()}</d:getetag>`
+            );
+            if (putCount === 2 && revision === 2) {
+              // The pull captured rev-2, but another client edits before this device may upload.
+              stored = concurrent;
+              revision++;
+            }
+            return multistatus(result);
+          },
+          "calendar-multiget"
+        ),
+        on("PUT", href, ({ body, headers }) => {
+          putCount++;
+          const ifMatch = headers.get("if-match");
+          if ((ifMatch && ifMatch !== etag()) || (headers.get("if-none-match") === "*" && stored)) {
+            return new Response(null, { status: 412 });
+          }
+          stored = body;
+          revision++;
+          // Even a successful response can omit an ETag, for example if the server transforms the body.
+          return new Response(null, { status: putCount === 1 ? 201 : 204 });
+        }),
+        on("GET", href, () => new Response(stored, { status: 200, headers: { etag: etag() } })),
+      ]);
+      const adapter = new CaldavAdapter(fetcher);
+      const first = { ...local(), id: "remote-1", title: "Create locally" };
+      const created = await adapter.run(input([outgoing(first)], [first]));
+      expect(calls.find(({ method }) => method === "PUT")?.headers.get("if-none-match")).toBe("*");
+
+      const second = { ...first, updatedAt: NOW + 60_000, title: "Edit existing locally" };
+      const updated = await adapter.run({
+        ...input([outgoing(second)], [second]),
+        account: { ...account(), state: created.state },
+      });
+      expect(calls.filter(({ method }) => method === "PUT")[1]?.headers.get("if-match")).toBe(
+        '"rev-1"'
+      );
+      expect(readState(updated.state).calendars[0]?.state.items[href]?.etag).toBe("");
+
+      const third = { ...second, updatedAt: NOW + 120_000, title: "Edit from stale local base" };
+      const outcome = await adapter.run({
+        ...input([outgoing(third)], [third]),
+        account: { ...account(), state: updated.state },
+      });
+      const stalePut = calls.filter(({ method }) => method === "PUT")[2];
+      expect(stored, `third PUT If-Match: ${stalePut?.headers.get("if-match")}`).toContain(
+        "SUMMARY:Concurrent server edit"
+      );
+      if (refills) {
+        expect(stalePut?.headers.get("if-match")).toBe('"rev-2"');
+      } else {
+        expect(stalePut).toBeUndefined();
+        expect(outcome.done).toEqual([]);
+        const held = readState(outcome.state).calendars[0]?.state;
+        expect(held?.syncToken).toBeUndefined();
+        expect(held?.ctag).toBeUndefined();
+
+        rehydrating = true;
+        const newer = { ...third, updatedAt: Date.UTC(2031, 0, 1) };
+        const retry = await adapter.run({
+          ...input([outgoing(newer)], [newer]),
+          account: { ...account(), state: outcome.state },
+        });
+        expect(calls.filter(({ method }) => method === "PUT")[2]?.headers.get("if-match")).toBe(
+          '"rev-3"'
+        );
+        expect(retry.done).toEqual([outgoing(newer).entry.id]);
+      }
+    }
+  );
+
+  test.each(["", 'W/"weak"', "*"])(
+    "queues deletion when the cached version is unusable (%s)",
+    async (etag) => {
+      const stored = account();
+      const [calendar] = readState(stored.state).calendars;
+      if (!calendar) throw new Error("missing fixture calendar");
+      calendar.state.syncToken = "t2";
+      calendar.state.ctag = "c2";
+      calendar.state.items["/cal/tasks/remote-1.ics"] = { etag, taskId: "remote-1", ics: VTODO };
+      const { fetcher, calls } = davServer([
+        on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run({
+        ...input([outgoing(null, "remote-1")]),
+        account: stored,
+      });
+      expect(calls.map(({ method }) => method)).toEqual(["PROPFIND"]);
+      expect(output.done).toEqual([]);
+      expect(output.remote.tasks?.delete).toBeUndefined();
+      const retry = readState(output.state).calendars[0]?.state;
+      expect(retry?.syncToken).toBeUndefined();
+      expect(retry?.ctag).toBeUndefined();
+      expect(retry?.items["/cal/tasks/remote-1.ics"]?.etag).toBe("");
+    }
+  );
+
   test("a project moved out of the account deletes its tasks and drops the calendar", async () => {
     const stored = {
       ...account(),
