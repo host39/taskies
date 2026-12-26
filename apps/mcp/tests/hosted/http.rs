@@ -74,3 +74,44 @@ fn dropping_a_tool_releases_records_and_restarts_the_cursor() {
     assert!(cache.records().is_empty());
     assert_eq!(cache.cursor, 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn quiet_server_signs_out_expired_codes_and_idle_grants() {
+    use crate::oauth::grant_tests::{connected, waiting};
+
+    let (sent, mut logouts) = tokio::sync::mpsc::unbounded_channel();
+    let api = Router::new().route(
+        "/api/auth/logout",
+        post(move |headers: HeaderMap| async move {
+            sent.send(headers[AUTHORIZATION].clone()).expect("receiver");
+            Json(json!({}))
+        }),
+    );
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener");
+    let url = format!("http://{}", socket.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(socket, api).await });
+    let hosted =
+        Hosted::new(Server::new(&url).expect("loopback"), &url, vec![], vec![]).expect("hosted");
+    let tokens = connected(&hosted.authority);
+    hosted.authority.approve(waiting("bob")).0.expect("room");
+    tokio::task::yield_now().await;
+
+    // Move the monotonic clock forward, then let loopback I/O run in real time.
+    for (seconds, session) in [
+        (60, "Bearer session-bob"),
+        (30 * 24 * 60 * 60, "Bearer session-alice"),
+    ] {
+        tokio::time::advance(Duration::from_secs(seconds)).await;
+        tokio::time::resume();
+        let logout = tokio::time::timeout(Duration::from_secs(5), logouts.recv())
+            .await
+            .expect("timely logout")
+            .expect("session");
+        assert_eq!(logout, session);
+        tokio::time::pause();
+    }
+    assert_eq!(hosted.authority.grants(), 0);
+    assert!(hosted.authority.refresh(&tokens.refresh, "test").0.is_err());
+}

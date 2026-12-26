@@ -46,7 +46,7 @@ zeroize = { workspace = true }
 [dev-dependencies]
 # A local TLS server for the post-quantum key exchange test of the server client.
 rcgen = { workspace = true, features = ["aws_lc_rs"] }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
 tokio-rustls = { workspace = true }
 
 [lints]

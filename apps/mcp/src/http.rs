@@ -112,6 +112,36 @@ struct Hosted {
 }
 
 impl Hosted {
+    fn new(
+        server: Server,
+        url: &str,
+        origins: Vec<String>,
+        proxies: Vec<IpRange>,
+    ) -> BridgeResult<Arc<Self>> {
+        let hosted = Arc::new(Hosted {
+            server,
+            url: public(url)?,
+            origins,
+            authority: Authority::default(),
+            signing: Semaphore::new(SIGN_INS),
+            tools: Semaphore::new(4),
+            proxies,
+            attempts: attempts(),
+            flows: Flows::default(),
+            offer: tokio::sync::Mutex::default(),
+        });
+        // A quiet server still releases expired sessions. Do not keep a dropped router alive.
+        let weak = Arc::downgrade(&hosted);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let Some(hosted) = weak.upgrade() else { break };
+                hosted.sign_out(hosted.authority.sweep());
+            }
+        });
+        Ok(hosted)
+    }
+
     fn resource(&self) -> String {
         format!("{}/mcp", self.url)
     }
@@ -238,18 +268,7 @@ fn hosted_router(
     origins: Vec<String>,
     proxies: Vec<IpRange>,
 ) -> BridgeResult<Router> {
-    let hosted = Arc::new(Hosted {
-        server,
-        url: public(url)?,
-        origins,
-        authority: Authority::default(),
-        signing: Semaphore::new(SIGN_INS),
-        tools: Semaphore::new(4),
-        proxies,
-        attempts: attempts(),
-        flows: Flows::default(),
-        offer: tokio::sync::Mutex::default(),
-    });
+    let hosted = Hosted::new(server, url, origins, proxies)?;
     Ok(Router::new()
         .route("/mcp", post(mcp))
         .route("/.well-known/oauth-protected-resource", get(resource))
@@ -620,7 +639,7 @@ async fn sign_in(
 /// Hands the signed-in session over for a code and redirects to the AI client with it. `None`
 /// when the server is full, after signing the session out.
 async fn approve(
-    hosted: &Hosted,
+    hosted: &Arc<Hosted>,
     checked: &Checked,
     read_only: bool,
     session: Session,
@@ -644,7 +663,9 @@ async fn approve(
             cache: tokio::sync::Mutex::new(cache),
         },
     };
-    match hosted.authority.approve(approval) {
+    let (result, ended) = hosted.authority.approve(approval);
+    hosted.sign_out(ended);
+    match result {
         Ok(code) => {
             tracing::info!(client = %checked.client.name, read_only, "mcp.oauth.signed-in");
             Some(see(&with_query(
@@ -991,9 +1012,15 @@ async fn mcp(State(hosted): State<Arc<Hosted>>, headers: HeaderMap, body: Bytes)
             rpc::failure(Value::Null, rpc::INVALID_REQUEST, "Origin not allowed."),
         );
     }
-    let Some((id, grant)) = bearer(&headers).and_then(|token| hosted.authority.grant(&token))
-    else {
+    let Some(token) = bearer(&headers) else {
         return unauthorized(&hosted);
+    };
+    let (id, grant) = match hosted.authority.grant(&token) {
+        Ok(grant) => grant,
+        Err(ended) => {
+            hosted.sign_out(ended);
+            return unauthorized(&hosted);
+        }
     };
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return reply(StatusCode::BAD_REQUEST, rpc::unparsable());

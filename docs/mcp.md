@@ -175,7 +175,7 @@ A grant ends, and its tokens stop working at once, when:
 - **A redeemed authorization code or rotated refresh token is presented again.** The server ends the grant, including its current tokens. A grant also needs a fresh sign-in after 1,024 refreshes to bound the credential history.
 - **The vault changes**: the account turned encryption on, off, or to another key. The grant ends and its session is signed out, so a server can never switch a connection to plaintext or another key; the person confirms by signing in again.
 - **`taskies-mcp` restarts**: grants, data keys and records live in memory only, so people sign in again.
-- It is unused for 30 days, or the same account signs in an eleventh time (each account keeps its 10 most recently used grants). One server holds at most 1,024 grants across everyone; past that, the page says it is full. A code that is never exchanged expires after 60 seconds and its session is signed out.
+- It is unused for 30 days, or the same account signs in an eleventh time (each account keeps its 10 most recently used grants). One server holds at most 1,024 grants across everyone; past that, the page says it is full. Up to 10 codes per account and 256 across the server can wait for exchange. An unused code expires after 60 seconds. The server checks every second for expired codes and idle grants and signs their sessions out.
 
 An account that still waits for an administrator's approval is told so and not connected. Accounts whose password sign-in needs a second step (two-factor authentication), and accounts that sign in with email or a passkey only, cannot use the page yet. They use the [stdio](#stdio) transport with `--token` on their own device.
 
