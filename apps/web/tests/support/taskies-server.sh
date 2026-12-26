@@ -39,9 +39,13 @@ if curl --silent --max-time 2 "$url/health" >/dev/null; then
   echo "Port $PORT is in use; set TASKIES_TEST_PORT to a free one." >&2
   exit 1
 fi
-cargo build --quiet --locked -p taskies-api --bin server
-cargo build --quiet --locked -p taskies-database --bin migrate
-bin="${CARGO_TARGET_DIR:-target}/debug"
+# CI already built both binaries for this checkout before running the live suites.
+bin="${TASKIES_TEST_BIN_DIR:-}"
+if [[ -z "$bin" ]]; then
+  cargo build --quiet --locked -p taskies-api --bin server
+  cargo build --quiet --locked -p taskies-database --bin migrate
+  bin="${CARGO_TARGET_DIR:-target}/debug"
+fi
 
 trap cleanup EXIT
 mkdir "$ATTACHMENTS_DIR"
