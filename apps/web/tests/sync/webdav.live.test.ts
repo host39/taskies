@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
-import { loadTestDomain } from "@test/domain";
+import { loadTestCaldav, loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
+import { CaldavAdapter, calendarProjects, discover, readState, startState } from "@web/sync/caldav";
 import { Sync } from "@web/sync/engine";
 import type { Fetch } from "@web/sync/types";
 import { connectWebdav, WebdavAdapter } from "@web/sync/webdav";
@@ -9,6 +10,11 @@ import { Workspace } from "@web/workspace/workspace";
 const base = process.env.WEBDAV_TEST_URL;
 const username = process.env.WEBDAV_TEST_USER ?? "tester";
 const password = process.env.WEBDAV_TEST_PASSWORD ?? "tester-pass";
+const caldav = [
+  process.env.CALDAV_TEST_URL ?? "",
+  process.env.CALDAV_TEST_USER ?? "",
+  process.env.CALDAV_TEST_PASSWORD ?? "",
+] as const;
 
 async function folder(run: (url: string, request: Fetch) => Promise<void>) {
   const url = new URL(`taskies-${crypto.randomUUID()}/`, base).href;
@@ -28,7 +34,10 @@ async function folder(run: (url: string, request: Fetch) => Promise<void>) {
 async function device(url: string, adapter = new WebdavAdapter()) {
   const store = new MemoryStore();
   const workspace = await Workspace.open(store);
-  const sync = await Sync.open(workspace, store, { webdav: adapter });
+  const sync = await Sync.open(workspace, store, {
+    webdav: adapter,
+    caldav: new CaldavAdapter(),
+  });
   const state = await connectWebdav(url, username, password);
   const account = await sync.addAccount(
     { kind: "webdav", name: "Files", url, username, order: 0 },
@@ -41,6 +50,88 @@ async function device(url: string, adapter = new WebdavAdapter()) {
 
 describe.skipIf(!base)("WebDAV with a real server", () => {
   beforeAll(loadTestDomain);
+
+  test.skipIf(!caldav.every(Boolean))("syncs CalDAV and WebDAV in one workspace", async () => {
+    await loadTestCaldav();
+    await folder(async (url) => {
+      const writer = await device(url);
+      const [caldavUrl, caldavUser, caldavPassword] = caldav;
+      const input = {
+        kind: "caldav",
+        name: "Calendar",
+        url: caldavUrl,
+        username: caldavUser,
+        order: 1,
+      } as const;
+      const { home } = await discover(...caldav);
+      const calendarAccount = await writer.engine.addAccount(
+        input,
+        caldavPassword,
+        startState([], home)
+      );
+      const calendar = await writer.workspace.addProject({
+        name: `Mixed DAV ${crypto.randomUUID()}`,
+        account: calendarAccount.id,
+      });
+      try {
+        const files = await writer.workspace.addProject({
+          name: `Files for ${calendar.name}`,
+          account: writer.account.id,
+        });
+        const calendarFields = { title: "Book a room", notes: "Use the upstairs room" };
+        const fileFields = { title: "Send the agenda", notes: "Include the room number" };
+        await writer.workspace.addTask({ projectId: calendar.id, ...calendarFields });
+        await writer.workspace.addTask({ projectId: files.id, ...fileFields });
+        await writer.engine.runAll(true);
+        expect(writer.engine.getState().status[calendarAccount.id]?.status).toBe("synced");
+        expect(writer.engine.getState().status[writer.account.id]?.status).toBe("synced");
+
+        const webdavReader = await device(url);
+        expect(webdavReader.workspace.project(calendar.id)).toBeUndefined();
+        expect(webdavReader.workspace.project(files.id)?.account).toBe(webdavReader.account.id);
+        expect(webdavReader.workspace.snapshot().tasks).toMatchObject([
+          { projectId: files.id, ...fileFields },
+        ]);
+
+        const href = readState(writer.engine.account(calendarAccount.id)?.state).calendars.find(
+          (item) => item.projectId === calendar.id
+        )?.state.href;
+        const { calendars } = await discover(...caldav);
+        expect(calendars.some((item) => item.name === files.name)).toBe(false);
+        const [picked] = calendarProjects(
+          calendars.filter((item) => item.href === href),
+          [],
+          Date.now(),
+          () => crypto.randomUUID()
+        );
+        if (!picked) throw new Error("The new CalDAV calendar was not found.");
+        const store = new MemoryStore();
+        const workspace = await Workspace.open(store);
+        const reader = await Sync.open(workspace, store, { caldav: new CaldavAdapter() });
+        const calendarReader = await reader.addAccount(
+          input,
+          caldavPassword,
+          startState([{ calendar: picked.calendar, projectId: picked.project.id }], home),
+          { projects: { put: [picked.project] } }
+        );
+        expect(reader.getState().status[calendarReader.id]?.status).toBe("synced");
+        expect(workspace.snapshot().tasks).toMatchObject([
+          { projectId: picked.project.id, ...calendarFields },
+        ]);
+        expect(workspace.project(picked.project.id)?.account).toBe(calendarReader.id);
+      } finally {
+        const saved = readState(writer.engine.account(calendarAccount.id)?.state).calendars.find(
+          (item) => item.projectId === calendar.id
+        );
+        if (saved) {
+          await fetch(new URL(saved.state.href, caldavUrl), {
+            method: "DELETE",
+            headers: { authorization: `Basic ${btoa(`${caldavUser}:${caldavPassword}`)}` },
+          });
+        }
+      }
+    });
+  });
 
   for (const conflict of [false, true]) {
     test(`cross-folder retirement checks the locked revision (conflict: ${conflict})`, async () => {

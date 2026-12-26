@@ -382,6 +382,9 @@ python3 -m venv /tmp/taskies-webdav
 PATH="/tmp/taskies-webdav/bin:$PATH" bash apps/web/tests/support/webdav-server.sh
 ```
 
+The WebDAV suite also checks both backends in one workspace when `CALDAV_TEST_URL`,
+`CALDAV_TEST_USER` and `CALDAV_TEST_PASSWORD` point at the disposable Radicale server.
+
 ## DAVx⁵ on Android
 
 Install DAVx⁵ and OpenTasks or jtx Board. Turn on task sync for the list in DAVx⁵. In **Settings → Accounts → Add Account → DAVx⁵**, grant provider access and choose a list. For jtx Board, choose the DAVx⁵ Android account first. Each connection creates a Taskies project for that existing list. DAVx⁵ manages the connection to the CalDAV server.
