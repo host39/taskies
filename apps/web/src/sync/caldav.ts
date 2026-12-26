@@ -45,7 +45,7 @@ import {
 } from "@taskies/wasm/caldav";
 import { log } from "@web/logging";
 import { type Change, syncKey } from "@web/store/types";
-import { basic, DavClient } from "@web/sync/dav";
+import { basic, DavClient, DavHttpError } from "@web/sync/dav";
 import {
   type Adapter,
   chunks,
@@ -405,6 +405,28 @@ function updatedCalendar(calendar: Calendar, state: SyncState, retry: Set<string
   return next;
 }
 
+function noteListFailure(name: string, error: unknown, warnings: string[]): unknown {
+  const status = error instanceof DavHttpError ? error.httpStatus : undefined;
+  const connection = error instanceof SyncError && error.help === CORS_HELP;
+  const kind = status !== undefined ? "http" : connection ? "connection" : "unexpected";
+  log("warn", "web.sync.caldav.list.failed", { kind, status });
+
+  if (status === 404 || status === 410) {
+    const reason = `The task list is no longer available on the server (HTTP ${status}).`;
+    const action =
+      "Use Stop Syncing under Task Lists to keep the project on this device, or restore the list on the server.";
+    warnings.push(`Could not sync ${name}. ${reason} ${action}`);
+    return new SyncError(`${reason} ${action}`, "error");
+  }
+
+  const reason =
+    error instanceof DavHttpError || connection
+      ? error.message
+      : "An unexpected error interrupted the list.";
+  warnings.push(`Could not sync ${name}. ${reason} Sync will retry.`);
+  return error;
+}
+
 type PushContext = {
   mapping: () => Mapping;
   remote: Change;
@@ -445,11 +467,10 @@ export class CaldavAdapter implements Adapter {
 
     const failed = (error: unknown, mapped: Calendar, member?: Project) => {
       if (error instanceof SyncError && error.status !== "error") throw error;
-      failures.push(error);
+      failures.push(noteListFailure(mapped.name, error, warnings));
       calendars.set(mapped, mapped);
       for (const { entry } of uploads(pending, mapped.state, member?.id ?? null))
         deferred.add(entry.id);
-      warnings.push(`Could not sync ${mapped.name}. Sync will retry.`);
     };
 
     // Finish every pull before allowing even the first DELETE. A later list may
@@ -727,7 +748,7 @@ export class CaldavAdapter implements Adapter {
       return { state: fresh, multistatus };
     }
     if (response.status !== 207) {
-      throw new SyncError(`The CalDAV server answered ${response.status} to REPORT.`, "error");
+      throw new DavHttpError("CalDAV", "REPORT", response.status);
     }
     return { state, multistatus: client.parse(state.href, text) };
   }

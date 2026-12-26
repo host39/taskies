@@ -29,6 +29,17 @@ export type DavProtocol<Multistatus> = {
   timeout?: number;
 };
 
+/** An HTTP failure with a status the adapter can inspect without reading server text. */
+export class DavHttpError extends SyncError {
+  constructor(
+    protocol: string,
+    method: string,
+    readonly httpStatus: number
+  ) {
+    super(`The ${protocol} server answered ${httpStatus} to ${method}.`, "error");
+  }
+}
+
 /** HTTP for one account. */
 export class DavClient<Multistatus> {
   constructor(
@@ -85,10 +96,7 @@ export class DavClient<Multistatus> {
     const response = await this.send(method, href, options);
     const text = await response.text();
     if (response.status !== 207) {
-      throw new SyncError(
-        `The ${this.protocol.name} server answered ${response.status} to ${method}.`,
-        "error"
-      );
+      throw new DavHttpError(this.protocol.name, method, response.status);
     }
     return this.parse(href, text);
   }

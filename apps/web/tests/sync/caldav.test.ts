@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "@rstest/core";
+import { beforeAll, describe, expect, rs, test } from "@rstest/core";
 import { type Account, createInbox, createProject, createTask, type Task } from "@taskies/wasm";
 import { newSyncState } from "@taskies/wasm/caldav";
 import { loadTestCaldav, loadTestDomain } from "@test/domain";
@@ -467,6 +467,72 @@ describe("CalDAV adapter", () => {
     expect(output.remote.tasks?.put?.[0]?.projectId).toBe("home");
     expect(output.done).toEqual([]);
     expect(calls.some(({ method }) => method === "PUT")).toBe(false);
+  });
+
+  test.each([404, 410, 503])("reports HTTP %i without blocking another list", async (status) => {
+    const pending = local();
+    const run = input([outgoing(pending)], [pending]);
+    run.snapshot.projects.push({
+      ...createProject({ name: "Home", order: 2 }, "home", 1),
+      account: run.account.id,
+    });
+    const calendars = readState(run.account.state).calendars;
+    calendars.push({ name: "Home", projectId: "home", state: newSyncState("/cal/home/") });
+    const { fetcher, calls } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => new Response("private DAV reply", { status })),
+      on("PROPFIND", "/cal/home/", () => multistatus(PROPS.replaceAll("/tasks/", "/home/"))),
+      on(
+        "REPORT",
+        "/cal/home/",
+        () => multistatus(REPORT.replaceAll("/tasks/", "/home/")),
+        "sync-collection"
+      ),
+      on(
+        "REPORT",
+        "/cal/home/",
+        () => multistatus(MULTIGET.replaceAll("/tasks/", "/home/")),
+        "calendar-multiget"
+      ),
+    ]);
+    const warn = rs.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const output = await new CaldavAdapter(fetcher).run(run);
+      const warning = output.warnings.join(" ");
+      expect(warning).toContain("Could not sync Chores");
+      expect(warning).toContain(String(status));
+      expect(warning).not.toContain("private DAV reply");
+      if (status === 503) {
+        expect(warning).toContain("Sync will retry");
+      } else {
+        expect(warning).toContain("Stop Syncing under Task Lists");
+        expect(warning).not.toContain("Sync will retry");
+      }
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(warn.mock.calls[0]?.[0])).toEqual({
+        timestamp: expect.any(String),
+        level: "warn",
+        service: "web",
+        message: "web.sync.caldav.list.failed",
+        kind: "http",
+        status,
+      });
+      expect(readState(output.state).calendars[0]).toEqual(calendars[0]);
+      expect(output.remote.tasks?.put?.[0]?.projectId).toBe("home");
+      expect(output.remote.tasks?.delete).toBeUndefined();
+      expect(output.done).toEqual([]);
+      expect(calls.every(({ method }) => method === "PROPFIND" || method === "REPORT")).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("a single removed list gives recovery guidance when the account cannot sync", async () => {
+    const { fetcher } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => new Response("private DAV reply", { status: 410 })),
+    ]);
+    await expect(new CaldavAdapter(fetcher).run(input([]))).rejects.toThrow(
+      "The task list is no longer available on the server (HTTP 410). Use Stop Syncing"
+    );
   });
 
   test("a partial pull preserves stored tasks and queued edits until another run can retry", async () => {
