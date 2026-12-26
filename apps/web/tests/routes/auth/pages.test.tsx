@@ -1,6 +1,6 @@
 // The recovery and approval pages: what they make of the link and the failures, and what they show.
 
-import { describe, expect, test } from "@rstest/core";
+import { afterEach, describe, expect, rstest, test } from "@rstest/core";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
 import { CallbackView } from "@web/routes/auth/callback";
 import { EmailLinkView } from "@web/routes/auth/email";
@@ -49,13 +49,96 @@ test("refused re-sign-ins offer to add a separate Taskies account", () => {
 const WAITING = { server: SERVER, email: "jane@example.com", expiresAt: 1 };
 
 describe("recover page", () => {
-  test("reads the link against the recovery this browser waits for", () => {
-    expect(read(null, WAITING, null)).toMatchObject({ step: "failed" });
-    expect(read("tok", null, WAITING.server)).toMatchObject({ step: "failed" });
-    expect(read("tok", WAITING, WAITING.server)).toEqual({ step: "ready", waiting: WAITING });
-    expect(read("tok", WAITING, "https://different.example")).toMatchObject({ step: "failed" });
-    const lost = read("tok", null, WAITING.server);
+  afterEach(() => {
+    rstest.unstubAllGlobals();
+  });
+
+  test("reads the link against the recovery this browser waits for", async () => {
+    expect(await read(null, WAITING, null)).toMatchObject({ step: "failed" });
+    expect(await read("tok", null, WAITING.server)).toMatchObject({ step: "failed" });
+    expect(await read("tok", WAITING, WAITING.server)).toEqual({ step: "ready", waiting: WAITING });
+    expect(await read("tok", WAITING, "https://different.example")).toMatchObject({
+      step: "failed",
+    });
+    const lost = await read("tok", null, WAITING.server);
     expect(lost.step === "failed" && lost.message).toContain("browser where you asked");
+  });
+
+  test("a clean browser checks only its own public setup without sending the proof", async () => {
+    const requests: { url: string; init: RequestInit }[] = [];
+    rstest.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      requests.push({ url, init });
+      return Response.json({
+        data: {
+          needsSetup: false,
+          registration: "off",
+          methods: ["password", "email"],
+          passwordRecovery: true,
+        },
+      });
+    });
+    const state = await read("test-proof", null, SERVER, SERVER);
+    expect(state).toEqual({ step: "ready", waiting: { server: SERVER } });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe(`${SERVER}/api/auth/setup`);
+    expect(requests[0]?.init).toMatchObject({ method: "GET", redirect: "error" });
+    expect(requests[0]?.init.body).toBeUndefined();
+    const html = render(<RecoverView state={state} onSubmit={() => undefined} />);
+    expect(html).toContain("your account on tasks.example.com");
+    expect(html).not.toContain("test-proof");
+    expect(html).not.toContain("@");
+  });
+
+  test("a pending recovery wins and an unknown sender never selects a server", async () => {
+    const request = rstest.fn();
+    rstest.stubGlobal("fetch", request);
+    const remote = "https://sync.example.com";
+    const pending = { ...WAITING, server: remote };
+    expect(await read("proof", pending, remote, SERVER)).toEqual({
+      step: "ready",
+      waiting: pending,
+    });
+    expect(await read("proof", pending, SERVER, SERVER)).toMatchObject({ step: "failed" });
+    for (const sender of [
+      null,
+      remote,
+      `${SERVER}:8443`,
+      `${SERVER}/api`,
+      "http://tasks.example.com",
+    ]) {
+      expect(await read("proof", null, sender, SERVER)).toMatchObject({ step: "failed" });
+    }
+    expect(await read(null, null, SERVER, SERVER)).toMatchObject({ step: "failed" });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  test("disabled recovery, initial setup, and offline checks never offer enrollment", async () => {
+    for (const [needsSetup, passwordRecovery] of [
+      [false, false],
+      [true, true],
+    ]) {
+      rstest.stubGlobal("fetch", async () =>
+        Response.json({
+          data: {
+            needsSetup,
+            registration: "off",
+            methods: ["password"],
+            passwordRecovery,
+          },
+        })
+      );
+      expect(await read("proof", null, SERVER, SERVER)).toMatchObject({ step: "failed" });
+    }
+    rstest.stubGlobal("fetch", async () => {
+      throw new Error("Offline");
+    });
+    const state = await read("proof", null, SERVER, SERVER);
+    expect(state).toMatchObject({ step: "failed", retry: true });
+    const html = render(
+      <RecoverView state={state} onRetry={() => undefined} onSubmit={() => undefined} />
+    );
+    expect(html).toContain("Try Again");
+    expect(html).not.toContain("New Password");
   });
 
   test("a spent link says so", () => {
@@ -77,12 +160,19 @@ describe("recover page", () => {
   test("shows the success and a link to settings", () => {
     const html = render(
       <RecoverView
-        state={{ step: "done", username: "jane", note: "Codes can still sign in." }}
+        state={{
+          step: "done",
+          username: "jane",
+          note: "Codes can still sign in.",
+          contentNeedsKey: true,
+        }}
         onSubmit={() => undefined}
       />
     );
     expect(html).toContain("Password changed");
     expect(html).toContain("Codes can still sign in.");
+    expect(html).toContain("Encrypted data requires an existing unlock method");
+    expect(html).not.toContain("Your encrypted data stays in place.");
     expect(html).toContain("Go to settings");
   });
 });

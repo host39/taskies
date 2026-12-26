@@ -1,7 +1,7 @@
 // Password recovery by email (rsauth ADR-013): the server mails a code (typed in the tab that
 // asked) and a link to the web app's `/auth/recover` page. The link page may open in another tab,
 // so the server and the address the recovery is for wait in localStorage: never the code or the
-// link's token. The page posts the token only to a server this browser asked for a mail.
+// link's token. Without a stored request, only an explicit same-origin web link is eligible.
 
 import { enroll, type PasswordSet, resetPassword } from "@web/sync/auth";
 import { type KeyStore, recall } from "@web/sync/signin";
