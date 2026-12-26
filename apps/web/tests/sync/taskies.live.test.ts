@@ -4,13 +4,21 @@
 // its own. Every test registers its own user.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
+import type { SyncRequest } from "@taskies/contracts";
 import type { Account, Task } from "@taskies/wasm";
 import { exportBackup, openBackup, planImport } from "@taskies/wasm/backup";
-import { sealPart } from "@taskies/wasm/crypto";
-import { loadTestBackup, loadTestCrypto, loadTestDomain } from "@test/domain";
+import { isEnvelope, sealPart } from "@taskies/wasm/crypto";
+import { loadTestBackup, loadTestCaldav, loadTestCrypto, loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import { KINDS } from "@web/store/types";
 import { register, wipe } from "@web/sync/auth";
+import {
+  CaldavAdapter,
+  calendarProjects,
+  discover,
+  readState as readCaldavState,
+  startState,
+} from "@web/sync/caldav";
 import { Sync } from "@web/sync/engine";
 import type { KeyStore } from "@web/sync/keys";
 import { groupOf, Sharing } from "@web/sync/shares";
@@ -19,6 +27,11 @@ import type { Fetch } from "@web/sync/types";
 import { INBOX, Workspace } from "@web/workspace/workspace";
 
 const SERVER = process.env.TASKIES_TEST_URL ?? "";
+const caldav = [
+  process.env.CALDAV_TEST_URL ?? "",
+  process.env.CALDAV_TEST_USER ?? "",
+  process.env.CALDAV_TEST_PASSWORD ?? "",
+] as const;
 const PASSPHRASE = "seven quiet otters cross the river";
 const NO_SETUP = "";
 
@@ -109,7 +122,10 @@ class Device {
     network: Network,
     keys: KeyStore
   ) {
-    const adapters = { taskies: new TaskiesAdapter(network.fetch) };
+    const adapters = {
+      taskies: new TaskiesAdapter(network.fetch),
+      caldav: new CaldavAdapter(),
+    };
     return Sync.open(workspace, store, adapters, { now, keys });
   }
 
@@ -660,6 +676,124 @@ async function sealed(names: string[]) {
     expect(two.task(task.id)?.title).toBe("Prune all roses");
     expect(await two.bytes(attachment.id)).toEqual(new Uint8Array(file(5_000)));
   });
+
+  test.skipIf(!caldav.every(Boolean))(
+    "keeps a managed Taskies edit queued through reopening while CalDAV syncs independently",
+    async () => {
+      await loadTestCaldav();
+      const [url, username, password] = caldav;
+      const token = await user();
+      const one = await Device.open(token);
+      const taskiesList = await one.workspace.addProject({
+        name: "Managed Tasks",
+        account: one.account,
+      });
+      const original = {
+        title: "Prepare the spring itinerary",
+        notes: "Meet at the first entrance.",
+        due: { date: "2026-12-22", time: "10:15:00" },
+        recurrence: { rule: "FREQ=WEEKLY", fromCompletion: false },
+        priority: 1,
+      };
+      const task = await one.workspace.addTask({ ...original, projectId: taskiesList.id });
+      await one.synced();
+      expect(one.sync.encryption(one.account)).toEqual({
+        access: "server",
+        unlocked: true,
+        pending: false,
+      });
+
+      const input = { kind: "caldav", name: "Calendar", url, username, order: 1 } as const;
+      const { home } = await discover(...caldav);
+      const calendarAccount = await one.sync.addAccount(input, password, startState([], home));
+      const calendar = await one.workspace.addProject({
+        name: `Managed Mix ${crypto.randomUUID()}`,
+        account: calendarAccount.id,
+      });
+      await one.sync.runAccount(calendarAccount.id, true);
+      const href = readCaldavState(one.sync.account(calendarAccount.id)?.state).calendars.find(
+        (item) => item.projectId === calendar.id
+      )?.state.href;
+      if (!href) throw new Error("The CalDAV account did not create its calendar.");
+
+      try {
+        one.network.offline = true;
+        const notes = "Use the east entrance.\nBring the café vouchers.";
+        await one.workspace.updateTask(task.id, { notes });
+        const queued = await one.workspace.addTask({
+          title: "Confirm the return ticket",
+          projectId: taskiesList.id,
+        });
+        const healthy = { title: "Call the organizer", notes: "CalDAV can still write." };
+        await one.workspace.addTask({ ...healthy, projectId: calendar.id });
+        await one.fails("offline");
+        expect(one.sync.pending(one.account)).toBe(2);
+        expect(one.sync.getState().status[calendarAccount.id]?.status).toBe("synced");
+        expect(one.sync.pending(calendarAccount.id)).toBe(0);
+
+        const { calendars } = await discover(...caldav);
+        const [picked] = calendarProjects(
+          calendars.filter((item) => item.href === href),
+          [],
+          now(),
+          () => crypto.randomUUID()
+        );
+        if (!picked) throw new Error("The CalDAV reader did not find the calendar.");
+        const calendarStore = new MemoryStore();
+        const calendarReader = await Workspace.open(calendarStore, now);
+        const reader = await Sync.open(calendarReader, calendarStore, {
+          caldav: new CaldavAdapter(),
+        });
+        const remoteAccount = await reader.addAccount(
+          input,
+          password,
+          startState([{ calendar: picked.calendar, projectId: picked.project.id }], home),
+          { projects: { put: [picked.project] } }
+        );
+        expect(reader.getState().status[remoteAccount.id]?.status).toBe("synced");
+        expect(calendarReader.snapshot().tasks).toMatchObject([
+          { ...healthy, projectId: picked.project.id },
+        ]);
+
+        await one.restart();
+        await one.fails("offline");
+        expect(one.sync.pending(one.account)).toBe(2);
+        expect(one.task(task.id)).toMatchObject({ ...original, notes });
+        expect(one.task(queued.id)?.title).toBe(queued.title);
+        expect(one.sync.getState().status[calendarAccount.id]?.status).toBe("synced");
+
+        const writes: NonNullable<SyncRequest["push"]> = [];
+        one.network.lie = async (target, request, send) => {
+          const response = await send(target, request);
+          if (response.ok && target.endsWith("/sync") && typeof request?.body === "string") {
+            const { push } = JSON.parse(request.body) as SyncRequest;
+            writes.push(...(push ?? []).filter(({ kind }) => kind === "tasks"));
+          }
+          return response;
+        };
+        one.network.offline = false;
+        await one.synced();
+        expect(writes.map(({ id }) => id).sort()).toEqual([task.id, queued.id].sort());
+        expect(writes.every(({ data }) => isEnvelope(data))).toBe(true);
+        expect(JSON.stringify(writes)).not.toContain(JSON.stringify(notes));
+        expect(JSON.stringify(writes)).not.toContain(queued.title);
+
+        const fresh = await Device.open(token);
+        await fresh.synced();
+        expect(fresh.sync.encryption(fresh.account).access).toBe("server");
+        expect(fresh.task(task.id)).toMatchObject({ ...original, notes });
+        expect(fresh.task(queued.id)?.title).toBe(queued.title);
+        expect(fresh.workspace.snapshot().tasks).toHaveLength(2);
+        expect(fresh.workspace.project(calendar.id)).toBeUndefined();
+      } finally {
+        await fetch(new URL(href, url), {
+          method: "DELETE",
+          headers: { authorization: `Basic ${btoa(`${username}:${password}`)}` },
+        });
+      }
+    },
+    60_000
+  );
 
   test("a push whose answer was lost is retried without a duplicate or a lost edit", async () => {
     const { one, two, project, task } = await pair();
