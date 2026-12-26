@@ -5,7 +5,7 @@
 // MKCALENDAR in the next run, which then pushes its tasks. Renaming or recolouring a project
 // changes its calendar with PROPPATCH.
 
-import { createProject, type Label, type Project, type Task } from "@taskies/wasm";
+import { createProject, type Label, type Project, type Reminder, type Task } from "@taskies/wasm";
 import {
   type Collection,
   calendarHref,
@@ -15,6 +15,7 @@ import {
   type Outgoing as DavOutgoing,
   type DavRequest,
   type DavResponse,
+  displayReminders,
   errorCondition,
   etagsBody,
   homeBody,
@@ -81,7 +82,69 @@ export type Calendar = {
   color?: string;
   state: SyncState;
   retry?: string[];
+  /** Keep valid alarms available while the next successful sync repairs a partial cache. */
+  rebuildAlarms?: boolean;
+  /** A device-only projection of DISPLAY triggers. No cache on older accounts. */
+  alarms?: { href: string; taskId: string; etag: string; reminders: Reminder[] }[];
 };
+
+// Only the relative forms emitted by the DISPLAY decoder. Match domain MAX_BEFORE.
+function supported(reminder: Reminder): boolean {
+  if (reminder?.kind === "atDue" || reminder?.kind === "atStart") return true;
+  return (
+    reminder?.kind === "beforeDue" &&
+    Number.isInteger(reminder.minutes) &&
+    reminder.minutes >= 1 &&
+    reminder.minutes <= 30 * 24 * 60
+  );
+}
+
+/** Older device metadata is untyped. Discard invalid entries before a bad value
+ * can interrupt either a sync run or delivery of unrelated private alarms. */
+function checked(calendar: Calendar): Calendar {
+  if (calendar.alarms === undefined) return calendar;
+  if (!Array.isArray(calendar.alarms)) return { ...calendar, alarms: undefined };
+  const valid = calendar.alarms.filter((entry) => {
+    if (typeof entry?.href !== "string" || !entry.href) return false;
+    const item = calendar.state?.items?.[entry.href];
+    return (
+      typeof item?.ics === "string" &&
+      item.ics &&
+      typeof entry.taskId === "string" &&
+      entry.taskId &&
+      entry.taskId === item.taskId &&
+      typeof entry.etag === "string" &&
+      entry.etag === item.etag &&
+      Array.isArray(entry.reminders) &&
+      entry.reminders.length &&
+      // Unlike every(), findIndex also visits holes in arrays read from IndexedDB.
+      entry.reminders.findIndex((reminder) => !supported(reminder)) === -1
+    );
+  });
+  if (valid.length === calendar.alarms.length) return calendar;
+  return { ...calendar, alarms: valid, rebuildAlarms: true };
+}
+
+/** Build from the committed resource, including conditional retries, even when no task
+ * row changed. Never reuse an entry after removing its source or losing its UID. */
+function observed(calendar: Calendar, state: SyncState): Calendar {
+  const cached = calendar.rebuildAlarms ? undefined : calendar.alarms;
+  if (cached && calendar.state === state) return calendar;
+  const previous = new Map(cached?.map((entry) => [entry.href, entry]));
+  const alarms: NonNullable<Calendar["alarms"]> = [];
+  for (const [href, item] of Object.entries(state.items)) {
+    if (!item.taskId || !item.ics) continue;
+    const before = calendar.state.items[href];
+    const same = cached && before?.taskId === item.taskId && before.ics === item.ics;
+    const reminders = same
+      ? (previous.get(href)?.reminders ?? [])
+      : displayReminders(item.ics, item.taskId);
+    if (reminders.length) alarms.push({ href, taskId: item.taskId, etag: item.etag, reminders });
+  }
+  const next = { ...calendar, state, alarms };
+  delete next.rebuildAlarms;
+  return next;
+}
 
 /**
  * What a CalDAV account keeps in `state`: the synced calendars and the calendar home set (a
@@ -108,8 +171,15 @@ const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
 
 export function readState(state: unknown): CaldavState {
   const read = state as Partial<CaldavState> | null;
-  const calendars = Array.isArray(read?.calendars) ? read.calendars : [];
-  const result: CaldavState = { calendars };
+  const calendars = Array.isArray(read?.calendars)
+    ? read.calendars.filter((calendar) => typeof calendar?.projectId === "string").map(checked)
+    : [];
+  const original = read?.calendars;
+  const unchanged =
+    Array.isArray(original) &&
+    original.length === calendars.length &&
+    calendars.every((calendar, index) => calendar === original[index]);
+  const result: CaldavState = { calendars: unchanged ? original : calendars };
   if (typeof read?.home === "string") result.home = read.home;
   if (Array.isArray(read?.moves)) result.moves = read.moves;
   if (Array.isArray(read?.ambiguous)) result.ambiguous = read.ambiguous;
@@ -499,7 +569,7 @@ function deferRefusals(pull: Pull, fetched: DavResponse[], retry: Set<string>): 
 }
 
 function updatedCalendar(calendar: Calendar, state: SyncState, retry: Set<string>): Calendar {
-  const next = { ...calendar, state };
+  const next = { ...observed(calendar, state) };
   if (retry.size) next.retry = [...retry];
   else delete next.retry;
   return next;
@@ -648,7 +718,13 @@ export class CaldavAdapter implements Adapter {
           outgoing.map(({ change }) => change),
           context
         );
-        if (member) calendars.set(mapped, updatedCalendar(calendar, state, context.retry));
+        // The staged calendar already holds the pulled state. Compare alarm
+        // sources with the previous committed resources, even without a push.
+        if (member)
+          calendars.set(
+            mapped,
+            updatedCalendar({ ...calendar, state: mapped.state }, state, context.retry)
+          );
         else calendars.delete(mapped);
         applyList(remote, context.remote, blocked);
         for (const id of settled) done.add(id);
