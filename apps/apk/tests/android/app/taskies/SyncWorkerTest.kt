@@ -1,6 +1,7 @@
 package app.taskies
 
 import android.database.sqlite.SQLiteDatabase
+import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.OneTimeWorkRequestBuilder
@@ -12,6 +13,7 @@ import java.net.ServerSocket
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,6 +21,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,7 +29,8 @@ import org.junit.runner.RunWith
 /** The background sync with the app's own web build, against a small Taskies server. */
 @RunWith(AndroidJUnit4::class)
 class SyncWorkerTest {
-  private val context = InstrumentationRegistry.getInstrumentation().targetContext
+  private val instrumentation = InstrumentationRegistry.getInstrumentation()
+  private val context = instrumentation.targetContext
   private val data = context.dataDir.absolutePath
   private val fixture = InstrumentationRegistry.getInstrumentation().context.assets
     .open("sync-worker.json").bufferedReader().use { JSONObject(it.readText()) }
@@ -100,6 +104,89 @@ class SyncWorkerTest {
   }
 
   @Test
+  fun opensRemoteEncryptedAttachmentInTaskDetails() {
+    // Launching MainActivity changes process-wide worker state. Run this method in its own process.
+    assumeTrue(InstrumentationRegistry.getArguments().getString("taskiesEncryptedPreview") == "true")
+    var stage = "background sync"
+    var afterSync = -1
+    var beforePreview = -1
+    try {
+      withAccountKey {
+        server.enableAttachment()
+        sync()
+        assertSyncedPreviewMetadata()
+        val plaintext = fixture.getJSONObject("preview").getString("text")
+        assertPreviewNotStored(plaintext)
+        // Sync may probe the sealed file in its completed key-repair pass. Only the
+        // additional authenticated request for the explicit preview is asserted here.
+        afterSync = server.attachmentGets.get()
+
+        stage = "open synced task"
+        val app = ForegroundTask("water")
+        val task = "document.querySelector('dialog.task-sheet[open]')"
+        val previewButton = "($task)?.querySelector('button[aria-label=\"Preview $PREVIEW_NAME\"]')"
+        val preview = "document.querySelector('dialog[open][aria-label=\"Preview $PREVIEW_NAME\"]')"
+        val text = "($preview)?.querySelector('textarea[aria-label=\"Attachment Text\"]')"
+        val expected = JSONObject.quote(plaintext)
+        val activity = instrumentation.startActivitySync(WidgetData.open(context, app.route))
+        try {
+          app.until("synced Task Details and attachment settled", """
+            Boolean($previewButton) && ($preview) === null &&
+              ($task).getAnimations().every(animation => !animation.pending && animation.playState !== 'running')
+          """)
+          assertPreviewNotStored(plaintext)
+          beforePreview = server.attachmentGets.get()
+
+          stage = "open encrypted preview"
+          app.tap(previewButton, "open encrypted attachment")
+          app.until("remote attachment plaintext displayed read only", "($text)?.readOnly === true && ($text).value === $expected")
+          assertTrue("Opening the remote preview must request the sealed attachment again",
+            server.attachmentGets.get() > beforePreview)
+          assertPreviewNotStored(plaintext)
+
+          stage = "close encrypted preview"
+          app.tap("($preview)?.querySelector('[aria-label=\"Close Preview\"]')", "close encrypted attachment")
+          app.until("encrypted attachment preview closed", "($preview) === null && Boolean($task)")
+          assertPreviewNotStored(plaintext)
+        } finally {
+          instrumentation.runOnMainSync { activity.finish() }
+        }
+      }
+    } catch (failure: Throwable) {
+      if (failure !is AssertionError && failure !is Exception) throw failure
+      throw AssertionError(
+        "Encrypted attachment preview failed at $stage " +
+          "(after sync $afterSync, before preview $beforePreview, authenticated GETs ${server.attachmentGets.get()})",
+        failure,
+      )
+    }
+  }
+
+  private fun assertSyncedPreviewMetadata() {
+    SQLiteDatabase.openDatabase(File(data, STORE).path, null, SQLiteDatabase.OPEN_READONLY).use { store ->
+      store.rawQuery("SELECT value FROM records WHERE kind = 'attachments' AND id = ?", arrayOf(PREVIEW_ID)).use { rows ->
+        assertTrue("The background sync should persist the decrypted attachment metadata", rows.moveToFirst())
+        val attachment = JSONObject(rows.getString(0))
+        assertEquals("water", attachment.getString("taskId"))
+        assertEquals(PREVIEW_NAME, attachment.getString("name"))
+      }
+    }
+  }
+
+  private fun assertPreviewNotStored(plaintext: String) {
+    SQLiteDatabase.openDatabase(File(data, STORE).path, null, SQLiteDatabase.OPEN_READONLY).use { store ->
+      store.rawQuery("SELECT 1 FROM blobs WHERE id = ?", arrayOf(PREVIEW_ID)).use { rows ->
+        assertFalse("An in-app preview should not persist the attachment bytes", rows.moveToFirst())
+      }
+      store.rawQuery("SELECT 1 FROM records WHERE instr(value, ?) > 0 LIMIT 1", arrayOf(plaintext)).use { rows ->
+        assertFalse("An in-app preview should not persist the plaintext in a record", rows.moveToFirst())
+      }
+    }
+    val staged = File(context.cacheDir, "opened-attachments")
+    assertFalse("An in-app preview should not stage a file for system handoff", staged.walkTopDown().any { it.isFile })
+  }
+
+  @Test
   fun keepsEncryptionKeysWithoutAnActivity() {
     SyncNative.keys(context)
     assertEquals("ready", SyncNative.open(data))
@@ -160,7 +247,14 @@ class SyncWorkerTest {
     private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val url = "http://127.0.0.1:${socket.localPort}"
     val pushed = CopyOnWriteArrayList<JSONObject>()
-    private var seq = 2
+    val attachmentGets = AtomicInteger(0)
+    @Volatile private var seq = 2
+    @Volatile private var includeAttachment = false
+
+    fun enableAttachment() {
+      seq = 3
+      includeAttachment = true
+    }
 
     init {
       thread(isDaemon = true) {
@@ -185,16 +279,32 @@ class SyncWorkerTest {
           if (next != '\r'.code) append(next.toChar())
         }
       }
-      val route = line().split(' ')[1]
+      val request = line().split(' ')
+      if (request.size < 2) return@use
+      val route = request[1]
       var length = 0
+      var authorized = false
       while (true) {
         val header = line().ifEmpty { break }
         if (header.startsWith("content-length:", ignoreCase = true)) {
           length = header.substringAfter(':').trim().toInt()
         }
+        if (header.startsWith("authorization:", ignoreCase = true)) {
+          authorized = header.substringAfter(':').trim() == "Bearer token"
+        }
       }
       val body = ByteArray(length)
       java.io.DataInputStream(input).readFully(body)
+      if (includeAttachment && request[0] == "GET" && route == "/api/v1/attachments/$PREVIEW_ID" && authorized) {
+        val sealed = Base64.decode(fixture.getJSONObject("preview").getString("file"), Base64.NO_WRAP)
+        attachmentGets.incrementAndGet()
+        connection.getOutputStream().apply {
+          write(("HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncache-control: private, no-store\r\n" +
+            "content-length: ${sealed.size}\r\nconnection: close\r\n\r\n").toByteArray())
+          write(sealed)
+        }
+        return@use
+      }
       fun data(value: JSONObject) = JSONObject().put("data", value).toString()
       val response = when (route) {
         "/api/auth/me" -> data(JSONObject().put("id", fixture.getString("account")))
@@ -228,8 +338,12 @@ class SyncWorkerTest {
       if (request.getInt("cursor") == 0) {
         val latest = pushed.lastOrNull { it.getString("kind") == "tasks" && it.getString("id") == "water" }
         pull.put(record("projects", "garden", 1, fixture.getJSONObject("garden")))
-        pull.put(record("tasks", "water", seq, latest?.getJSONObject("data") ?: fixture.getJSONObject("water"),
+        pull.put(record("tasks", "water", if (includeAttachment && latest == null) 2 else seq,
+          latest?.getJSONObject("data") ?: fixture.getJSONObject("water"),
           latest?.getLong("updatedAt") ?: 1000L))
+        if (includeAttachment) {
+          pull.put(record("attachments", PREVIEW_ID, 3, fixture.getJSONObject("preview").getJSONObject("attachment")))
+        }
       }
       return JSONObject().put("cursor", seq).put("accepted", accepted).put("rejected", JSONArray())
         .put("pull", pull).put("more", false).put("shares", JSONArray()).toString()
@@ -241,5 +355,7 @@ class SyncWorkerTest {
 
   private companion object {
     const val STORE = "taskies.sqlite3"
+    const val PREVIEW_ID = "encrypted-preview-file"
+    const val PREVIEW_NAME = "Encrypted Fixture.txt"
   }
 }
