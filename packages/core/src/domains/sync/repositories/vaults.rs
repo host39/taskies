@@ -1,15 +1,26 @@
-//! Port to the account's key vault (rsauth, `docs/e2ee.md`). Sync only needs to know whether an
-//! account has one and its key id, and the same of the groups that share a key (rsauth ADR-024):
-//! they hold wrapped keys the server cannot read.
+//! Current vault identities for opaque sync, plus one scoped, audited account operation.
 
 use async_trait::async_trait;
+use std::{future::Future, pin::Pin};
 use taskies_crypto::VaultStatus;
 use uuid::Uuid;
 
 use crate::shared::errors::DomainResult;
 
+/// The keys are dropped before the RSAuth operation returns. Never store or return them.
+pub type VaultJob<'a> = Box<
+    dyn FnOnce(taskies_crypto::Keys) -> Pin<Box<dyn Future<Output = DomainResult<()>> + Send + 'a>>
+        + Send
+        + 'a,
+>;
+
 #[async_trait]
 pub trait Vaults: Send + Sync {
+    /// Run only when the server holds a usable slot. Device-only vaults leave the job uncalled.
+    async fn with_milestones(&self, _user: Uuid, _job: VaultJob<'_>) -> DomainResult<()> {
+        Ok(())
+    }
+
     /// The current key of the user's vault, `None` when the user has none.
     async fn status(&self, user: Uuid) -> DomainResult<Option<VaultStatus>>;
 

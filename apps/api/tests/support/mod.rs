@@ -13,7 +13,7 @@ use rsauth::base64url::encode;
 use rsauth::opaque::{Login, Registration, Server, generate_setup};
 use rsauth::ports::MfaCrypto;
 use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes};
-use rsauth::vault::{DataKey, Identity, Keys, Kid, OsRandom, Random, RecoveryKey, new_id};
+use rsauth::vault::{Identity, Keys, OsRandom, Random, RecoveryKey, new_id};
 use rsauth::{
     AuthConfig, AuthMethod, Email, EmailConfig, ForwardConfig, MfaConfig, NewAccounts, OidcConfig,
     RsAuth, SignupConfig, Signups, WebAuthnConfig,
@@ -439,11 +439,42 @@ pub(crate) async fn create_vault(app: &Router, token: &str, keys: &Keys) -> Iden
     identity
 }
 
+/// Create a server slot through the real RSAuth routes, keeping a device copy of the key.
+pub(crate) async fn create_managed_vault(app: &Router, token: &str) -> Keys {
+    let server = call(app, "GET", "/api/auth/vault/server", Some(token), None).await;
+    let public = server.body["data"]["publicKey"]
+        .as_str()
+        .expect("server key");
+    let keys = Keys::generate(&mut OsRandom);
+    let identity = vault_identity(app, token, &mut OsRandom).await;
+    let vault = keys
+        .create(&mut OsRandom, &identity, vec![], Some(public), 1)
+        .expect("vault");
+    let created = call(
+        app,
+        "POST",
+        "/api/auth/vault",
+        Some(token),
+        Some(json!(vault)),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    keys
+}
+
+/// A device-only owner and an unrelated person who has not yet created a vault.
+pub(crate) async fn paired_accounts() -> (Router, String, String) {
+    let app = opaque_app().await;
+    let owner = opaque_sign_up(&app, "owner", PASSWORD).await;
+    create_vault(&app, &owner, &taskies_crypto::testing::keys()).await;
+    let other = opaque_sign_up(&app, "other", PASSWORD).await;
+    (app, owner, other)
+}
+
 /// Sign up with the fixed vault key used by taskies_core::testing::e2ee.
 pub(crate) async fn sign_up_with_vault(app: &Router, username: &str) -> String {
     let token = sign_up(app, username).await;
-    let keys = Keys::new(DataKey::new([9; 32]), Kid::new([7; 16]));
-    create_vault(app, &token, &keys).await;
+    create_vault(app, &token, &taskies_crypto::testing::keys()).await;
     token
 }
 

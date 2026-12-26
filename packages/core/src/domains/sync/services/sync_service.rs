@@ -95,7 +95,7 @@ impl<T> Synced<T> {
 
 pub struct SyncService {
     pub(super) records: Arc<dyn RecordRepository>,
-    vaults: Option<Arc<dyn Vaults>>,
+    pub(super) vaults: Option<Arc<dyn Vaults>>,
 }
 
 impl fmt::Debug for SyncService {
@@ -126,18 +126,6 @@ impl SyncService {
         match &self.vaults {
             Some(vaults) => vaults.status(user).await,
             None => Ok(None),
-        }
-    }
-
-    /// Refuses with rule code `code` what needs readable records while the user has a vault.
-    pub(super) async fn require_plaintext(
-        &self,
-        user: Uuid,
-        code: &'static str,
-    ) -> DomainResult<()> {
-        match self.vault(user).await? {
-            Some(_) => Err(encrypted_account(code)),
-            None => Ok(()),
         }
     }
 
@@ -254,7 +242,29 @@ impl SyncService {
             );
         }
 
-        let (valid, mut rejected) = sort(push);
+        let (valid, rejected) = sort(push);
+        if valid.iter().any(|(kind, change)| {
+            *kind == Kind::Tasks && change.data.is_none() && change.source_list.is_none()
+        }) {
+            // RSAuth uses the same connection pool. Open once before taking the sync lock.
+            return self
+                .with_keys(user, |keys| {
+                    self.exchange_records(user, cursor, valid, rejected, keys)
+                })
+                .await;
+        }
+        self.exchange_records(user, cursor, valid, rejected, None)
+            .await
+    }
+
+    async fn exchange_records(
+        &self,
+        user: Uuid,
+        cursor: i64,
+        valid: Vec<(Kind, Change)>,
+        mut rejected: Vec<Rejected>,
+        account: Option<taskies_crypto::Keys>,
+    ) -> DomainResult<Synced<RawData>> {
         // Read before the transaction: the vault lives in rsauth's tables, and one that changes
         // during this request is seen by the next one. A record that slips in under the form of
         // a moment ago is sent again by the first device that pulls it.
@@ -272,6 +282,20 @@ impl SyncService {
             .into_iter()
             .map(|record| ((record.kind, record.id.clone()), record))
             .collect();
+
+        // A clock ahead of the server must not rewind a completed occurrence.
+        // Query opaque metadata only for stale owner tasks, never on a normal pull.
+        let stale_tasks: Vec<_> = valid
+            .iter()
+            .filter(|(kind, change)| {
+                *kind == Kind::Tasks
+                    && stored
+                        .get(&(*kind, change.id.clone()))
+                        .is_some_and(|row| row.data.is_some() && change.base != Some(row.seq))
+            })
+            .map(|(_, change)| change.id.clone())
+            .collect();
+        let protected = transaction.paired_receipts(&stale_tasks).await?;
 
         let lists = SharedLists::load(transaction.as_mut(), &shares, &valid, &stored).await?;
 
@@ -303,7 +327,12 @@ impl SyncService {
                 });
                 continue;
             }
-            if let Some(route) = route {
+            // An owner task can also move into a joined list. Protect the
+            // source before that route has a chance to write its tombstone.
+            let stale_receipt = kind == Kind::Tasks && protected.contains_key(&change.id);
+            if let Some(route) = route
+                && (!stale_receipt || route.refused())
+            {
                 match route.apply(transaction.as_mut(), change).await? {
                     Outcome::Accepted { change, seqs } => {
                         accepted.push(change);
@@ -313,7 +342,12 @@ impl SyncService {
                 }
                 continue;
             }
-            match judge_own_record(kind, &mut change, current) {
+            let verdict = if stale_receipt {
+                Verdict::Conflict
+            } else {
+                judge_own_record(kind, &mut change, current)
+            };
+            match verdict {
                 Verdict::Accept => {
                     revived.push(
                         change.data.is_some()
@@ -342,7 +376,10 @@ impl SyncService {
         let seqs = if writes.is_empty() {
             Vec::new()
         } else {
-            transaction.write(&writes).await?
+            let proofs = self
+                .deletion_proofs(transaction.as_mut(), account.as_ref(), &stored, &writes)
+                .await?;
+            transaction.write_paired(&writes, &proofs).await?
         };
         accepted.extend(writes.into_iter().zip(&seqs).zip(revived).map(
             |((write, seq), revived)| Accepted {
@@ -353,11 +390,6 @@ impl SyncService {
             },
         ));
         known.extend(&seqs);
-
-        // A retry proof is readable, and no record of an encrypted account is.
-        if vault.is_some() {
-            transaction.clear_paired_deletions().await?;
-        }
 
         let rows = transaction
             .pull_shared(cursor, &known, PULL_LIMIT + 1)
@@ -486,7 +518,7 @@ fn pull_page(rows: Vec<(bool, Record<RawData>)>) -> DomainResult<(Vec<Record<Raw
 /// An account whose records the server does not read, refused with rule code `code`.
 pub(super) fn encrypted_account(code: &'static str) -> DomainError {
     DomainError::business_rule(
-        "This account is encrypted, so the server cannot do this yet.",
+        "This action needs a record the server can open. Check your account encryption settings.",
         code,
     )
 }

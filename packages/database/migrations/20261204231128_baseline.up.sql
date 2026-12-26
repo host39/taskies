@@ -23,7 +23,15 @@ CREATE TABLE records (
   data       jsonb,
   paired_deletion jsonb  CHECK (paired_deletion IS NULL OR (
     kind = 'tasks' AND data IS NULL
-    AND jsonb_typeof(paired_deletion -> 'links') IS NOT DISTINCT FROM 'array'
+    AND jsonb_typeof(paired_deletion -> 'kid') IS NOT DISTINCT FROM 'string'
+    AND jsonb_typeof(paired_deletion -> 'sealed') IS NOT DISTINCT FROM 'string'
+    AND paired_deletion - 'kid' - 'sealed' = '{}'::jsonb
+  )),
+  paired_receipt jsonb  CHECK (paired_receipt IS NULL OR (
+    kind = 'tasks' AND data IS NOT NULL
+    AND jsonb_typeof(paired_receipt -> 'kid') IS NOT DISTINCT FROM 'string'
+    AND jsonb_typeof(paired_receipt -> 'sealed') IS NOT DISTINCT FROM 'string'
+    AND paired_receipt - 'kid' - 'sealed' = '{}'::jsonb
   )),
   list_id    text GENERATED ALWAYS AS (CASE
     WHEN kind NOT IN ('projects', 'sections', 'tasks') THEN NULL
@@ -39,16 +47,14 @@ CREATE TABLE records (
 
 CREATE INDEX records_user_id_seq_idx ON records (user_id, seq);
 CREATE INDEX records_list_idx ON records (user_id, list_id, seq) WHERE list_id IS NOT NULL;
-CREATE INDEX records_task_parent_idx ON records (user_id, (data ->> 'parentId'))
-  WHERE kind = 'tasks' AND data ->> 'parentId' IS NOT NULL;
-CREATE INDEX records_time_entry_task_idx ON records (user_id, (data ->> 'taskId'), id COLLATE "C")
-  WHERE kind = 'timeEntries' AND data IS NOT NULL;
+CREATE INDEX records_live_kind_seq_idx ON records (user_id, kind, seq) WHERE data IS NOT NULL;
 
 COMMENT ON COLUMN records.updated_at IS 'Client time of the change, in milliseconds since the epoch';
 COMMENT ON COLUMN records.data IS 'The record as the device stores it; null for a deletion';
 COMMENT ON COLUMN records.list_id IS 'The list (project id) of a live project, section or task; null for one that is encrypted for its account alone';
 COMMENT ON COLUMN records.group_id IS 'The rsauth group whose key encrypts the list, on its project; null for a list the server can read';
-COMMENT ON COLUMN records.paired_deletion IS 'Private Milestones references and parent ID from the previous live leaf task; read-only grants omit it';
+COMMENT ON COLUMN records.paired_receipt IS 'Sealed Milestones occurrence receipt, retained across ordinary edits of a live task';
+COMMENT ON COLUMN records.paired_deletion IS 'Sealed Milestones references and parent ID from the previous live leaf task; read-only grants omit it';
 
 -- Charge the stored JSON size, the key and a fixed row cost. Tombstones
 -- keep their key and may still carry paired deletion metadata.
@@ -66,7 +72,8 @@ BEGIN
     UPDATE record_usage usage SET bytes = usage.bytes - removed.bytes
     FROM (
       SELECT user_id, sum(128 + octet_length(id) + coalesce(pg_column_size(data), 0)
-                          + coalesce(pg_column_size(paired_deletion), 0)) AS bytes
+                          + coalesce(pg_column_size(paired_deletion), 0)
+                          + coalesce(pg_column_size(paired_receipt), 0)) AS bytes
       FROM old_records GROUP BY user_id
     ) removed WHERE usage.user_id = removed.user_id;
   END IF;
@@ -75,7 +82,8 @@ BEGIN
     -- Read the final sizes from the stored rows using their primary keys.
     INSERT INTO record_usage (user_id, bytes)
     SELECT user_id, sum(128 + octet_length(id) + coalesce(pg_column_size(records.data), 0)
-                        + coalesce(pg_column_size(records.paired_deletion), 0))
+                        + coalesce(pg_column_size(records.paired_deletion), 0)
+                        + coalesce(pg_column_size(records.paired_receipt), 0))
     FROM new_records JOIN records USING (user_id, kind, id)
     GROUP BY user_id
     ON CONFLICT (user_id) DO UPDATE SET bytes = record_usage.bytes + EXCLUDED.bytes;

@@ -1,4 +1,4 @@
-//! Encrypted records for tests (`docs/e2ee.md`). The server never decrypts, so a fixed key does.
+//! Encrypted records for tests (`docs/e2ee.md`). A fixed key for both ends.
 
 use rsauth::ports::Kid;
 use rsauth::vault::{self, DataKey, Keys};
@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::{Part, Shared, VaultStatus};
 
 /// The key of [`envelope`] and [`status`].
-fn keys() -> Keys {
+pub fn keys() -> Keys {
     Keys::new(DataKey::new([9; 32]), vault::Kid::new([7; 16]))
 }
 

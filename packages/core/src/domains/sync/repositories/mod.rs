@@ -2,6 +2,6 @@ mod record_repository;
 mod vaults;
 
 pub use crate::domains::sync::repositories::record_repository::{
-    RecordRepository, RecordTransaction, Status,
+    RecordRepository, RecordTransaction, RetiredKey, Status,
 };
-pub use crate::domains::sync::repositories::vaults::Vaults;
+pub use crate::domains::sync::repositories::vaults::{VaultJob, Vaults};

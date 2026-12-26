@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
+use serde_json::Value;
+pub use taskies_crypto::RetiredKey;
 use uuid::Uuid;
 
 use crate::domains::sharing::Share;
@@ -36,15 +38,6 @@ pub trait RecordRepository: Send + Sync {
     /// One record of the user, tombstone or not, read without a lock.
     async fn find(&self, user: Uuid, kind: Kind, id: &str) -> DomainResult<Option<Record>>;
 
-    /// One authoritative leaf tombstone, available only for its former reciprocal link.
-    async fn paired_tombstone(
-        &self,
-        user: Uuid,
-        id: &str,
-        server: &str,
-        remote_id: &str,
-    ) -> DomainResult<Option<Record>>;
-
     /// Every live record of the user (no deletions), read as one consistent snapshot without
     /// waiting for sync requests (server backups).
     async fn snapshot(&self, user: Uuid) -> DomainResult<Vec<Record>>;
@@ -63,10 +56,36 @@ pub trait RecordTransaction: Send {
     /// The stored records among `keys`, locked until the transaction ends.
     async fn lock(&mut self, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>>;
 
-    async fn has_task_children(&mut self, task: &str) -> DomainResult<bool>;
+    /// Confirm the opened key still has a server slot and hold both through commit.
+    async fn lock_managed_vault(&mut self, kid: &str) -> DomainResult<bool>;
 
-    /// One task's live time entries on the same committed account generation.
-    async fn paired_time(&mut self, task: &str, limit: usize) -> DomainResult<(i64, Vec<Record>)>;
+    /// The owner's wrapped key history, read after locking the managed vault.
+    async fn retired_keys(&mut self) -> DomainResult<Vec<RetiredKey>>;
+
+    /// Last sequence of the owner's records, tombstones included.
+    async fn generation(&mut self) -> DomainResult<i64>;
+
+    /// Live owner records of one kind in ascending sequence order, after the given sequence.
+    async fn owned_page(
+        &mut self,
+        kind: Kind,
+        after: i64,
+        limit: usize,
+    ) -> DomainResult<Vec<Record>>;
+
+    /// Read private retry metadata from a locked task tombstone, never from a sync pull.
+    async fn paired_proof(&mut self, id: &str) -> DomainResult<Option<Value>>;
+
+    /// Sealed authoritative occurrence receipts of the owner's locked tasks.
+    async fn paired_receipts(&mut self, ids: &[String]) -> DomainResult<BTreeMap<String, Value>>;
+
+    /// Atomically store the owner's writes and opaque task metadata. A live task
+    /// carries a receipt and a tombstone carries a deletion proof, never both.
+    async fn write_paired(
+        &mut self,
+        writes: &[Write],
+        metadata: &BTreeMap<String, Value>,
+    ) -> DomainResult<Vec<i64>>;
 
     /// Stores each write (a tombstone when `data` is `None`) with a new `seq` from the global
     /// sequence, and returns the new seqs in the order of `writes`.
@@ -94,9 +113,6 @@ pub trait RecordTransaction: Send {
 
     /// Those of `lists` the user was in once and can no longer reach.
     async fn departed(&mut self, lists: &[String]) -> DomainResult<Vec<String>>;
-
-    /// Discards the account's plaintext Milestones retry metadata, keeping tombstones intact.
-    async fn clear_paired_deletions(&mut self) -> DomainResult<()>;
 
     /// Like [`RecordTransaction::pull`], with the records of the lists the user joined (`true`
     /// next to each) and a deletion for every record that left them. The same shared record wins

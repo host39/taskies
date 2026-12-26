@@ -1,8 +1,8 @@
 import { afterEach, beforeAll, expect, rstest, test } from "@rstest/core";
 import { apiRoutes, type PairedTaskTitle } from "@taskies/contracts";
 import type { Task } from "@taskies/wasm";
-import { loadTestDomain } from "@test/domain";
-import { savedPair } from "@test/milestones";
+import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { milestonesVault, savedPair } from "@test/milestones";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
@@ -12,7 +12,9 @@ import type { PeerPush } from "@web/sync/peer";
 import type { Adapter } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
 
-beforeAll(loadTestDomain);
+beforeAll(async () => {
+  await Promise.all([loadTestDomain(), loadTestCrypto()]);
+});
 afterEach(() => {
   rstest.unstubAllGlobals();
 });
@@ -36,6 +38,7 @@ function fixture({ loseResponse = false } = {}) {
     async run({ account, changes }) {
       const task = local.task;
       return {
+        memory: milestonesVault(),
         state: {},
         warnings: [],
         done: changes.map(({ entry }) => entry.id),

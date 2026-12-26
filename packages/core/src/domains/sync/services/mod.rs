@@ -2,6 +2,7 @@ mod occurrences;
 mod paired_create;
 mod paired_delete;
 mod paired_label;
+mod paired_records;
 mod paired_task;
 mod paired_time;
 mod shared_lists;

@@ -1,8 +1,9 @@
 //! The sync service's view of rsauth's current account and group keys.
 
 use async_trait::async_trait;
-use rsauth::{GroupId, RsAuth, UserId, VaultStatus};
+use rsauth::{AuthError, GroupId, RsAuth, UserId, VaultStatus};
 use std::fmt;
+use taskies_core::domains::sync::repositories::VaultJob;
 use taskies_core::{DomainError, DomainResult, Vaults};
 use uuid::Uuid;
 
@@ -24,6 +25,29 @@ impl AuthVaults {
 
 #[async_trait]
 impl Vaults for AuthVaults {
+    async fn with_milestones(&self, user: Uuid, job: VaultJob<'_>) -> DomainResult<()> {
+        let opened = self
+            .auth
+            .vault()
+            .open_for(
+                UserId::from(user),
+                "Milestones paired records",
+                |key| async move {
+                    let keys =
+                        rsauth::vault::keys_of(&key).map_err(|_| AuthError::ServerKeyLost)?;
+                    Ok::<_, AuthError>(job(keys).await)
+                },
+            )
+            .await;
+        match opened {
+            Ok(result) => result,
+            Err(AuthError::VaultClosed | AuthError::VaultMissing | AuthError::ServerKeyLost) => {
+                Ok(())
+            }
+            Err(error) => Err(DomainError::internal("api.vault.milestones.failed", error)),
+        }
+    }
+
     async fn status(&self, user: Uuid) -> DomainResult<Option<VaultStatus>> {
         self.auth
             .vault()

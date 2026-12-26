@@ -57,6 +57,7 @@ export function LinkedApps({
     : state?.status[id]?.status === "locked"
       ? "Open Your Taskies Account to Use Linked Apps."
       : null;
+  const milestonesBlocked = blocked ?? links.milestonesUnavailable(id);
   const again = link?.status === "signedOut";
   return (
     <PrefGroup title={title}>
@@ -84,10 +85,18 @@ export function LinkedApps({
             <Connect key={link?.server} account={account} app="habits" server={link?.server} />
           )}
           {link && !again && <Habits id={id} links={links} link={link} />}
-          <Milestones key={id} account={account} links={links} />
         </>
       )}
-      {blocked && milestones?.linked && (
+      {milestonesBlocked ? (
+        <PrefItem
+          title="Milestones"
+          icon={<LuLock aria-hidden size={24} />}
+          summary={milestonesBlocked}
+        />
+      ) : (
+        <Milestones key={id} account={account} links={links} />
+      )}
+      {milestonesBlocked && milestones?.linked && (
         <PrefButton
           title="Forget Milestones on This Device"
           onClick={() => void run(() => links.forgetMilestones(id))}
@@ -1204,7 +1213,7 @@ function Connect({
     setBusy(true);
     setError(null);
     try {
-      setFound(await sync?.links.reach(app, address));
+      setFound(await sync?.links.reach(account.id, app, address));
     } catch (reason) {
       setError({ message: describe(reason) });
     } finally {

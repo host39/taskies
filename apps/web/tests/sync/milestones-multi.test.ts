@@ -1,8 +1,8 @@
 import { afterEach, beforeAll, expect, rstest, test } from "@rstest/core";
 import { apiRoutes } from "@taskies/contracts";
 import type { Link } from "@taskies/wasm";
-import { loadTestDomain } from "@test/domain";
-import { savedPair } from "@test/milestones";
+import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { milestonesVault, savedPair } from "@test/milestones";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
@@ -16,7 +16,9 @@ const milestones = "https://plan.example.org";
 const firstId = "01934567-89ab-7cde-8fab-123456789abc";
 const secondId = "01934567-89ab-7cde-8fab-fedcba987654";
 
-beforeAll(loadTestDomain);
+beforeAll(async () => {
+  await Promise.all([loadTestDomain(), loadTestCrypto()]);
+});
 afterEach(() => {
   rstest.unstubAllGlobals();
   rstest.restoreAllMocks();
@@ -28,6 +30,7 @@ test("keeps a link, syncs another pair independently, and unlinks only that pair
   const adapter: Adapter = {
     async run({ account, changes }) {
       return {
+        memory: milestonesVault(),
         state: {},
         warnings: [],
         done: changes.map(({ entry }) => entry.id),
@@ -162,6 +165,8 @@ test("keeps a link, syncs another pair independently, and unlinks only that pair
       first.id,
     ]);
     expect(await secret(firstOpen.workspace)).toBe(original);
+    await firstOpen.sync.run(id, true);
+    expect(firstOpen.sync.encryption(id).access).toBe("server");
     // Signing in again replaces the session of every link and ends the old one.
     await firstOpen.sync.links.connect(id, "milestones", milestones, "renewed");
     expect(logouts).toBe(1);

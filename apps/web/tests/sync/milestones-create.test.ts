@@ -1,7 +1,8 @@
 import { afterEach, beforeAll, expect, rstest, test } from "@rstest/core";
 import { apiRoutes, type PairedTaskCreate, type PushChange } from "@taskies/contracts";
 import type { Task } from "@taskies/wasm";
-import { loadTestDomain } from "@test/domain";
+import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { milestonesVault } from "@test/milestones";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
@@ -15,7 +16,9 @@ const planner = "5dd911bc-59fa-450f-8b10-d472dd0316ec";
 const remoteId = "01934567-89ab-7cde-8fab-123456789abc";
 const localId = "milestones-8fb14e37746471ca32c7581a268d83148778b10ebccda7da0b1739771b515d23";
 
-beforeAll(loadTestDomain);
+beforeAll(async () => {
+  await Promise.all([loadTestDomain(), loadTestCrypto()]);
+});
 afterEach(() => {
   rstest.unstubAllGlobals();
   rstest.restoreAllMocks();
@@ -36,6 +39,7 @@ async function fixture({ loseAccount = false, loseMilestones = false } = {}) {
   const adapter: Adapter = {
     async run({ account, changes }) {
       return {
+        memory: milestonesVault(),
         state: {},
         warnings: [],
         done: changes.map(({ entry }) => entry.id),

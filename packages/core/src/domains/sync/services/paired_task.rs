@@ -9,10 +9,11 @@ use std::fmt;
 use taskies_domain::model::{Link, LinkApp, Task};
 use uuid::{Uuid, Variant, Version};
 
+use crate::domains::sync::services::paired_records::PairedTransaction;
 use crate::domains::sync::services::paired_task::text::TextEdit;
 use crate::{
-    Accepted, Change, DomainError, DomainResult, Kind, MAX_ID, Reason, RecordTransaction, Rejected,
-    SyncService, Synced, Write,
+    Accepted, Change, DomainError, DomainResult, Kind, MAX_ID, Reason, Rejected, SyncService,
+    Synced, Write,
 };
 
 pub use planning::{PairedPlanningEdit, PlanningFields};
@@ -82,7 +83,7 @@ pub(super) fn accepted(kind: Kind, id: String, seq: i64) -> Synced {
 }
 
 pub(super) async fn write_task(
-    transaction: &mut dyn RecordTransaction,
+    transaction: &mut PairedTransaction,
     id: &str,
     data: Option<Value>,
     updated_at: i64,
@@ -234,113 +235,116 @@ impl SyncService {
         field: Field,
     ) -> DomainResult<Synced> {
         field.validate(&id, base, &remote_id)?;
-        self.require_plaintext(user, field.unavailable()).await?;
-        let mut transaction = self.records.begin(user).await?;
-        let current = transaction
-            .lock(&[(Kind::Tasks, id.clone())])
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(|| DomainError::not_found("Task", &id))?;
-        let stale = current.seq != base;
-        // Text sync returns the authoritative record (including a tombstone) on conflict.
-        if matches!(field, Field::Text(_)) && (stale || current.data.is_none()) {
-            transaction.commit().await?;
-            return Ok(Synced {
-                cursor: current.seq,
-                rejected: vec![Rejected {
-                    kind: "tasks".to_owned(),
-                    id,
-                    reason: Reason::Conflict,
-                    message: None,
-                    code: None,
-                    current: Some(current),
-                }],
-                ..Synced::default()
-            });
-        }
-        let Some(Value::Object(mut data)) = current.data else {
-            return Err(DomainError::not_found("Task", &id));
-        };
-        let operation = field.operation();
-        let mut task: Task =
-            serde_json::from_value(Value::Object(data.clone())).map_err(|error| {
-                DomainError::internal(format!("task.{operation}.record.invalid"), error)
-            })?;
-        let reference = Link {
-            app: LinkApp::Milestones,
-            server,
-            id: remote_id,
-        };
-        let reciprocal = linked(&task, &reference);
-        let check_record = matches!(field, Field::Planning(_) | Field::Link { .. });
-        let at = Timestamp::now().as_millisecond().max(current.updated_at);
-        let changed = match field {
-            Field::Text(text) => text.apply(&mut task, &mut data, reciprocal, at)?,
-            Field::Planning(fields) => {
-                if !reciprocal {
-                    return Err(DomainError::business_rule(
-                        "Planning sync needs the reciprocal Milestones link.",
-                        "PLANNING_SYNC_UNAVAILABLE",
-                    ));
-                }
-                if stale {
-                    return Err(DomainError::business_rule(
-                        "The Taskies task changed during planning sync.",
-                        "PLANNING_SYNC_CONFLICT",
-                    ));
-                }
-                planning::apply_planning(&task, fields, &mut data)?
+        self.paired(user, field.unavailable(), |mut transaction| async move {
+            let mut current = transaction
+                .stored(&[(Kind::Tasks, id.clone())])
+                .await?
+                .into_iter()
+                .next()
+                .ok_or_else(|| DomainError::not_found("Task", &id))?;
+            let stale = current.seq != base;
+            let stored = current.clone();
+            transaction.open(&mut current)?;
+            // Text sync returns the authoritative record (including a tombstone) on conflict.
+            if matches!(field, Field::Text(_)) && (stale || current.data.is_none()) {
+                transaction.commit().await?;
+                return Ok(Synced {
+                    cursor: current.seq,
+                    rejected: vec![Rejected {
+                        kind: "tasks".to_owned(),
+                        id,
+                        reason: Reason::Conflict,
+                        message: None,
+                        code: None,
+                        current: Some(stored),
+                    }],
+                    ..Synced::default()
+                });
             }
-            Field::Completion(done) => {
-                if !reciprocal
-                    || task.recurrence.is_some()
-                    || transaction.has_task_children(&id).await?
-                {
-                    return Err(DomainError::business_rule(
-                        "Completion sync requires a linked nonrecurring leaf task.",
-                        "COMPLETION_SYNC_UNAVAILABLE",
-                    ));
-                }
-                if stale {
-                    return Err(DomainError::business_rule(
-                        "The Taskies task changed during completion sync.",
-                        "COMPLETION_SYNC_CONFLICT",
-                    ));
-                }
-                set_completion(&mut task, &mut data, done, at)
-            }
-            Field::Link { created_at } => {
-                add_link(&mut task, &mut data, reference, created_at, stale)?
-            }
-        };
-        let seq = if changed {
-            // Patch the original object so unknown fields survive the round trip.
-            data.insert("updatedAt".into(), json!(at));
-            let change = Change {
-                source_list: None,
-                kind: "tasks".to_owned(),
-                id: id.clone(),
-                base: Some(base),
-                data: Some(Value::Object(data)),
-                updated_at: at,
+            let Some(Value::Object(mut data)) = current.data else {
+                return Err(DomainError::not_found("Task", &id));
             };
-            if check_record {
-                change.check().map_err(DomainError::validation)?;
-            }
-            write_task(
-                transaction.as_mut(),
-                &id,
-                change.data,
-                at,
-                format!("task.{operation}.write.failed"),
-            )
-            .await?
-        } else {
-            current.seq
-        };
-        transaction.commit().await?;
-        Ok(accepted(Kind::Tasks, id, seq))
+            let operation = field.operation();
+            let mut task: Task =
+                serde_json::from_value(Value::Object(data.clone())).map_err(|error| {
+                    DomainError::internal(format!("task.{operation}.record.invalid"), error)
+                })?;
+            let reference = Link {
+                app: LinkApp::Milestones,
+                server,
+                id: remote_id,
+            };
+            let reciprocal = linked(&task, &reference);
+            let check_record = matches!(field, Field::Planning(_) | Field::Link { .. });
+            let at = Timestamp::now().as_millisecond().max(current.updated_at);
+            let changed = match field {
+                Field::Text(text) => text.apply(&mut task, &mut data, reciprocal, at)?,
+                Field::Planning(fields) => {
+                    if !reciprocal {
+                        return Err(DomainError::business_rule(
+                            "Planning sync needs the reciprocal Milestones link.",
+                            "PLANNING_SYNC_UNAVAILABLE",
+                        ));
+                    }
+                    if stale {
+                        return Err(DomainError::business_rule(
+                            "The Taskies task changed during planning sync.",
+                            "PLANNING_SYNC_CONFLICT",
+                        ));
+                    }
+                    planning::apply_planning(&task, fields, &mut data)?
+                }
+                Field::Completion(done) => {
+                    if !reciprocal
+                        || task.recurrence.is_some()
+                        || transaction.has_task_children(&id).await?
+                    {
+                        return Err(DomainError::business_rule(
+                            "Completion sync requires a linked nonrecurring leaf task.",
+                            "COMPLETION_SYNC_UNAVAILABLE",
+                        ));
+                    }
+                    if stale {
+                        return Err(DomainError::business_rule(
+                            "The Taskies task changed during completion sync.",
+                            "COMPLETION_SYNC_CONFLICT",
+                        ));
+                    }
+                    set_completion(&mut task, &mut data, done, at)
+                }
+                Field::Link { created_at } => {
+                    add_link(&mut task, &mut data, reference, created_at, stale)?
+                }
+            };
+            let seq = if changed {
+                // Patch the original object so unknown fields survive the round trip.
+                data.insert("updatedAt".into(), json!(at));
+                let change = Change {
+                    source_list: None,
+                    kind: "tasks".to_owned(),
+                    id: id.clone(),
+                    base: Some(base),
+                    data: Some(Value::Object(data)),
+                    updated_at: at,
+                };
+                if check_record {
+                    change.check().map_err(DomainError::validation)?;
+                }
+                write_task(
+                    &mut transaction,
+                    &id,
+                    change.data,
+                    at,
+                    format!("task.{operation}.write.failed"),
+                )
+                .await?
+            } else {
+                current.seq
+            };
+            transaction.commit().await?;
+            Ok(accepted(Kind::Tasks, id, seq))
+        })
+        .await
     }
 }
 
