@@ -68,6 +68,21 @@ script=$(grep -oE 'src="/static/[^"]+\.js"' <<< "$page" | sed -n '1s/^src="//p' 
 test -n "$script"
 curl -fsS "$base$script" >/dev/null
 curl -fsS "$base/service-worker.js" >/dev/null
+stage="Verify precompressed WebAssembly and ETag revalidation in the image"
+wasm=$(find apps/web/dist/static -name '*.wasm.gz' -print -quit)
+test -n "$wasm"
+wasm=/${wasm#apps/web/dist/}
+wasm=${wasm%.gz}
+encoded_headers=$(curl -fsSI -H 'Accept-Encoding: gzip' "$base$wasm" | tr -d '\r')
+grep -qi '^content-type: application/wasm$' <<< "$encoded_headers"
+grep -qi '^content-encoding: gzip$' <<< "$encoded_headers"
+grep -qi '^vary: Accept-Encoding$' <<< "$encoded_headers"
+identity_sum=$(curl -fsS "$base$wasm" | sha256sum)
+gzip_sum=$(curl -fsS --compressed -H 'Accept-Encoding: gzip' "$base$wasm" | sha256sum)
+test "$identity_sum" = "$gzip_sum"
+etag=$(curl -fsSI "$base/" | tr -d '\r' | sed -n 's/^[Ee][Tt][Aa][Gg]: //p')
+test -n "$etag"
+test "$(curl -fsS -o /dev/null -w '%{http_code}' -H "If-None-Match: $etag" "$base/")" = 304
 # Register the first administrator, then sign in through the normal OPAQUE client.
 stage="Register the first administrator and sign in over OPAQUE"
 "$client" "$base" "$AUTH_SETUP_TOKEN" "$public" >/dev/null

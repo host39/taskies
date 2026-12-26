@@ -121,6 +121,8 @@ docker run -d --name taskies-mcp --no-healthcheck --read-only -p 3100:3100 \
 
 The image sets `TASKIES_WEB_DIR=/web`. At startup, the server loads the built assets and the content security policy from `index.html`. Browser pages such as `/today` and `/auth/callback` get that page and policy. API, health, app association and MCP paths keep their own responses. A standalone server binary with `TASKIES_WEB_DIR` unset continues to serve API information at `/`. To use a standalone binary with the web app, set the variable to a trusted production build directory and restart after changing the bundle.
 
+The web build prepares Brotli and gzip copies of compressible assets. The server chooses a copy using `Accept-Encoding` and sends `Vary: Accept-Encoding`. The page, icons and service worker use ETags so browsers can revalidate them without downloading the bytes again. API responses use their existing encoding.
+
 To deploy the web app on a separate host, build with the API address.
 
 ```bash

@@ -16,9 +16,17 @@ apps/web/*
 !apps/web/dist/
 apps/web/dist/*
 !apps/web/dist/index.html
+!apps/web/dist/index.html.br
+!apps/web/dist/index.html.gz
 !apps/web/dist/favicon.svg
+!apps/web/dist/favicon.svg.br
+!apps/web/dist/favicon.svg.gz
 !apps/web/dist/manifest.webmanifest
+!apps/web/dist/manifest.webmanifest.br
+!apps/web/dist/manifest.webmanifest.gz
 !apps/web/dist/service-worker.js
+!apps/web/dist/service-worker.js.br
+!apps/web/dist/service-worker.js.gz
 !apps/web/dist/icons/
 !apps/web/dist/static/
 packages/wasm/pkg
