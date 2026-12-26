@@ -779,3 +779,183 @@ describe("CalDAV adapter", () => {
     });
   });
 });
+
+// Older clients stored only private Taskies reminders. A matching trigger on the server
+// does not grant permission to upload, replace or delete a device reminder.
+describe("CalDAV reminder ownership before any sharing choice", () => {
+  const href = "/cal/tasks/remote-1.ics";
+  const display = (minutes: number, description: string) =>
+    [
+      "BEGIN:VALARM",
+      "ACTION:DISPLAY",
+      `TRIGGER;RELATED=END:-PT${minutes}M`,
+      `DESCRIPTION:${description}`,
+      "END:VALARM",
+      "",
+    ].join("\r\n");
+  const opaque =
+    "BEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER;RELATED=END:-PT3M\r\nX-KEEP:original\r\nEND:VALARM\r\n";
+  const alarms = display(15, "Desk") + display(15, "Other client") + opaque;
+  const calendar = (children: string) =>
+    VTODO.replace("END:VTODO", `DUE:20261215T120000Z\r\n${children}END:VTODO`);
+  const original = calendar(alarms);
+  // Calendar data is XML text. Escape CR so the parser preserves the original CRLF lines.
+  const xml = (ics: string) => ics.replaceAll("\r", "&#13;");
+  const localReminders: Task["reminders"] = [
+    { kind: "beforeDue", minutes: 15 },
+    { kind: "beforeDue", minutes: 47 },
+    { kind: "overdue" },
+  ];
+
+  async function copy() {
+    const { fetcher } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      on("REPORT", "/cal/tasks/", () => multistatus(REPORT), "sync-collection"),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () => multistatus(MULTIGET.replace(VTODO, xml(original))),
+        "calendar-multiget"
+      ),
+    ]);
+    const result = await new CaldavAdapter(fetcher).run(input([]));
+    const pulled = result.remote.tasks?.put?.[0];
+    if (!pulled) throw new Error("Missing calendar task");
+    const task: Task = {
+      ...pulled,
+      updatedAt: NOW,
+      reminders: localReminders,
+      reminderMode: "nonstop",
+    };
+    // Reopen the persisted account between the first and second run.
+    return {
+      ...input([outgoing(task)], [task]),
+      account: { ...account(), state: JSON.parse(JSON.stringify(result.state)) },
+    };
+  }
+
+  test("server alarm removal preserves an equal private trigger and the local sound mode", async () => {
+    const initial = await copy();
+    const newer = calendar(opaque).replace("20261201T100000Z", "20261210T100000Z");
+    const { calls, fetcher } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS.replace("t2", "t3"))),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () => multistatus(REPORT.replace("t2", "t3").replace("e1", "e2")),
+        "sync-collection"
+      ),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () => multistatus(MULTIGET.replace("e1", "e2").replace(VTODO, xml(newer))),
+        "calendar-multiget"
+      ),
+    ]);
+    const output = await new CaldavAdapter(fetcher).run(initial);
+    expect(output.remote.tasks?.put?.[0]).toMatchObject({
+      reminders: localReminders,
+      reminderMode: "nonstop",
+    });
+    expect(calls.some(({ method }) => method === "PUT")).toBe(false);
+    expect(readState(output.state).calendars[0].state.items[href].ics).toBe(newer);
+  });
+
+  test("a private reminder change alone never writes a VALARM", async () => {
+    const initial = await copy();
+    const { calls, fetcher } = davServer([on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS))]);
+    const output = await new CaldavAdapter(fetcher).run(initial);
+    expect(calls.map(({ method }) => method)).toEqual(["PROPFIND"]);
+    expect(output.done).toEqual([initial.changes[0].entry.id]);
+    expect(readState(output.state).calendars[0].state.items[href].ics).toBe(original);
+  });
+
+  for (const duringPush of [false, true]) {
+    test(`server alarm-only update keeps unrelated title edit (duringPush=${duringPush})`, async () => {
+      const initial = await copy();
+      const task = { ...initial.snapshot.tasks[0], title: "Reschedule plumber" };
+      const expected = display(30, "Changed on server") + opaque;
+      const changed = calendar(expected).replace("20261201T100000Z", "20261210T100000Z");
+      const { calls, fetcher } = davServer([
+        on("PROPFIND", "/cal/tasks/", () =>
+          multistatus(duringPush ? PROPS : PROPS.replace("t2", "t3"))
+        ),
+        on(
+          "REPORT",
+          "/cal/tasks/",
+          () => multistatus(REPORT.replace("t2", "t3").replace("e1", "e2")),
+          "sync-collection"
+        ),
+        on(
+          "REPORT",
+          "/cal/tasks/",
+          () => multistatus(MULTIGET.replace("e1", "e2").replace(VTODO, xml(changed))),
+          "calendar-multiget"
+        ),
+        on("PUT", href, ({ headers }) =>
+          headers.get("if-match") === '"e1"'
+            ? new Response(null, { status: 412 })
+            : new Response(null, { status: 204, headers: { etag: '"e3"' } })
+        ),
+        on("GET", href, () => new Response(changed, { headers: { etag: '"e2"' } })),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run({
+        ...initial,
+        changes: [outgoing(task)],
+        snapshot: snapshot([task]),
+      });
+      const latest = readState(output.state).calendars[0].state.items[href];
+      const accepted = calls.find(
+        (call) => call.method === "PUT" && call.headers.get("if-match") === '"e2"'
+      );
+      expect({
+        title: output.remote.tasks?.put?.[0]?.title ?? task.title,
+        done: output.done.length,
+        keptServerAlarms: latest.ics.includes(expected),
+        conditionalWrite: !!accepted,
+      }).toEqual({ title: task.title, done: 1, keptServerAlarms: true, conditionalWrite: true });
+      expect(accepted?.body).toContain("SUMMARY:Reschedule plumber");
+      expect(accepted?.body).toContain(expected);
+    });
+  }
+
+  for (const conflict of [false, true]) {
+    test(
+      conflict
+        ? "a title edit keeps a concurrent server alarm change on a conditional retry"
+        : "a title edit preserves duplicate and opaque alarms byte for byte",
+      async () => {
+        const initial = await copy();
+        const task = { ...initial.snapshot.tasks[0], title: "New title" };
+        const expected = conflict ? display(30, "Changed on server") + opaque : alarms;
+        const { calls, fetcher } = davServer([
+          on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+          on("PUT", href, ({ headers }) =>
+            conflict && headers.get("if-match") === '"e1"'
+              ? new Response(null, { status: 412 })
+              : new Response(null, { status: 204, headers: { etag: '"e3"' } })
+          ),
+          on("GET", href, () => new Response(calendar(expected), { headers: { etag: '"e2"' } })),
+        ]);
+        const output = await new CaldavAdapter(fetcher).run({
+          ...initial,
+          changes: [outgoing(task)],
+          snapshot: snapshot([task]),
+        });
+        const puts = calls.filter(({ method }) => method === "PUT");
+        expect(puts.map((call) => call.headers.get("if-match"))).toEqual(
+          conflict ? ['"e1"', '"e2"'] : ['"e1"']
+        );
+        const body = puts.at(-1)?.body ?? "";
+        expect(body).toContain("SUMMARY:New title");
+        expect(body.slice(body.indexOf("BEGIN:VALARM"), body.indexOf("END:VTODO"))).toBe(expected);
+        expect(body).not.toContain("47M");
+        expect(readState(output.state).calendars[0].state.items[href]).toMatchObject({
+          ics: body,
+          etag: '"e3"',
+        });
+        expect(output.done).toEqual([initial.changes[0].entry.id]);
+      }
+    );
+  }
+});

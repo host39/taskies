@@ -5,8 +5,8 @@ use taskies_domain::{Label, Task};
 
 use crate::dav::{DavResponse, Multistatus, canonical};
 use crate::error::CaldavError;
-use crate::mapping::{Mapping, read};
-use crate::sync::state::{SyncItem, SyncState};
+use crate::mapping::{Mapping, read, write};
+use crate::sync::state::{SyncItem, SyncState, alarms_only};
 
 /// What to fetch and what disappeared, from a listing or a `sync-collection` report.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -123,8 +123,9 @@ pub fn plan_sync(state: &SyncState, report: &Multistatus) -> Pull {
 /// `pending` the task ids with outbox entries for this account.
 /// An incomplete answer returns an error without a merge result or a new sync marker.
 ///
-/// A task changed on both sides keeps the copy with the later `LAST-MODIFIED` / `updatedAt`;
-/// when the local copy wins, its stored base moves to the server's copy, so the next `push`
+/// A task changed on both sides keeps the copy with the later `LAST-MODIFIED` / `updatedAt`,
+/// except when only alarms changed on the server. Then the pending task edit survives.
+/// When the local copy wins, its stored base moves to the server's copy, so the next `push`
 /// uploads against the new ETag and keeps the server's other properties. A task deleted on
 /// the server and changed locally is uploaded again; one changed on the server and deleted
 /// locally comes back.
@@ -160,7 +161,7 @@ pub fn merge(
         match (response.status, response.data.as_deref()) {
             (Some(404), None) => gone.push(href),
             (None | Some(200..=299), Some(data)) => {
-                merging.take(href, response, data);
+                merging.take(href, response, data)?;
             }
             _ => return Err(CaldavError::IncompleteMultiget),
         }
@@ -191,7 +192,12 @@ struct Merging<'a> {
 }
 
 impl Merging<'_> {
-    fn take(&mut self, href: String, response: &DavResponse, data: &str) {
+    fn take(
+        &mut self,
+        href: String,
+        response: &DavResponse,
+        data: &str,
+    ) -> Result<(), CaldavError> {
         let etag = response.etag.clone().unwrap_or_default();
         let remote = match read(data, &self.mapping, None) {
             Ok(remote) => remote,
@@ -201,7 +207,7 @@ impl Merging<'_> {
                     message: error.to_string(),
                 });
                 self.store(href, etag, String::new(), data, None);
-                return;
+                return Ok(());
             }
         };
         let id = remote.task.id.clone();
@@ -210,6 +216,20 @@ impl Merging<'_> {
             Some(local) => read(data, &self.mapping, Some(local)).unwrap_or(remote),
             None => remote,
         };
+        let is_pending = self.pending.contains(&id);
+        let mut local_wins =
+            is_pending && local.is_some_and(|task| task.updated_at > remote.task.updated_at);
+        if let Some(task) = local.filter(|_| is_pending)
+            && alarms_only(self.pulled.state.items.get(&href), &id, data)
+            && write(Some(data), task, &self.mapping)? != data
+        {
+            // Keep a wire edit queued only against an observed revision. A device-only
+            // reminder edit needs no write and can accept the newer server copy as usual.
+            if etag.trim().is_empty() {
+                return Err(CaldavError::IncompleteMultiget);
+            }
+            local_wins = true;
+        }
         // The same task under another href (moved on the server): forget the old one.
         self.pulled
             .state
@@ -217,11 +237,8 @@ impl Merging<'_> {
             .retain(|known, item| *known == href || item.task_id != id);
         self.seen.insert(id.clone());
         self.store(href, etag, id.clone(), data, remote.rule.clone());
-        let is_pending = self.pending.contains(&id);
-        let local_wins =
-            is_pending && local.is_some_and(|local| local.updated_at > remote.task.updated_at);
         if local_wins {
-            return;
+            return Ok(());
         }
         if is_pending {
             self.pulled.dropped.push(id);
@@ -231,6 +248,7 @@ impl Merging<'_> {
             self.pulled.labels.push(label);
         }
         self.pulled.tasks.push(remote.task);
+        Ok(())
     }
 
     fn remove(&mut self, href: &str) {
