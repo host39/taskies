@@ -36,6 +36,10 @@ on:
         description: Test attachment preview and handoff in the installed Linux package
         type: boolean
         default: false
+      installed_linux_webdav_attachment:
+        description: Test a server-sourced attachment in the installed Linux package
+        type: boolean
+        default: false
       installed_android_upgrade:
         description: Verify a same-key Android upgrade on a disposable emulator
         type: boolean
@@ -129,10 +133,19 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Set up Python for the pinned WebDAV fixture
+        if: github.event_name == 'workflow_dispatch' && inputs.installed_linux_webdav_attachment
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
       - name: Test attachments in the installed .deb
-        if: github.event_name == 'workflow_dispatch' && inputs.installed_linux_attachments
+        if: github.event_name == 'workflow_dispatch' && (inputs.installed_linux_attachments || inputs.installed_linux_webdav_attachment)
         timeout-minutes: 8
         shell: bash
+        env:
+          TEST_INSTALLED_ATTACHMENTS: ${{ inputs.installed_linux_attachments }}
+          TEST_WEBDAV_ATTACHMENT: ${{ inputs.installed_linux_webdav_attachment }}
         run: |
           mapfile -t packages < <(find "$PWD/packages/native/target/release/bundle/deb" -maxdepth 1 -type f -name '*.deb' -print)
           if [[ "${#packages[@]}" -ne 1 ]]; then
@@ -144,7 +157,16 @@ jobs:
           package=$(dpkg-deb --field "$deb" Package)
           dpkg-query -L "$package" | grep -Fx /usr/bin/taskies
           test -x /usr/bin/taskies
-          xvfb-run -a -s '-screen 0 1280x900x24' python3 apps/dca/tests/installed/attachments.py /usr/bin/taskies
+          if [[ "$TEST_INSTALLED_ATTACHMENTS" == "true" ]]; then
+            xvfb-run -a -s '-screen 0 1280x900x24' python3 apps/dca/tests/installed/attachments.py /usr/bin/taskies
+          fi
+          if [[ "$TEST_WEBDAV_ATTACHMENT" == "true" ]]; then
+            python3 -m venv "$RUNNER_TEMP/taskies-webdav"
+            "$RUNNER_TEMP/taskies-webdav/bin/pip" install --require-hashes --only-binary=:all: \
+              -r apps/web/tests/support/requirements-dav.txt
+            PATH="$RUNNER_TEMP/taskies-webdav/bin:$PATH" bash apps/web/tests/support/webdav-server.sh \
+              xvfb-run -a -s '-screen 0 1280x900x24' python3 apps/dca/tests/installed/attachments.py /usr/bin/taskies --webdav
+          fi
 
   installed-linux-reminders:
     name: Installed Linux reminder delivery
