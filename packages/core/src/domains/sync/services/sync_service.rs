@@ -387,23 +387,7 @@ impl SyncService {
         let rows = transaction
             .pull_shared(cursor, &known, PULL_LIMIT + 1)
             .await?;
-        let mut bytes = 0;
-        let mut more = false;
-        let mut pull = Vec::new();
-        for (shared, record) in rows {
-            bytes += record.data.as_ref().map_or(0, |data| data.get().len());
-            // Always advance past a single oversized historical record.
-            if pull.len() == PULL_LIMIT || (bytes > PULL_BYTES && !pull.is_empty()) {
-                more = true;
-                break;
-            }
-            // Members must still see only their allowed fields.
-            pull.push(if shared {
-                seen(record.decoded()?).encoded()?
-            } else {
-                record
-            });
-        }
+        let (pull, more) = pull_page(rows)?;
         transaction.commit().await?;
 
         let pulled = pull.last().map(|record| record.seq);
@@ -503,6 +487,25 @@ impl SyncService {
         }
         self.records.clear(user).await
     }
+}
+
+fn pull_page(rows: Vec<(bool, Record<RawData>)>) -> DomainResult<(Vec<Record<RawData>>, bool)> {
+    let mut bytes = 0;
+    let mut pull = Vec::new();
+    for (shared, record) in rows {
+        bytes += record.data.as_ref().map_or(0, |data| data.get().len());
+        // Always advance past a single oversized historical record.
+        if pull.len() == PULL_LIMIT || (bytes > PULL_BYTES && !pull.is_empty()) {
+            return Ok((pull, true));
+        }
+        // Members must still see only their allowed fields.
+        pull.push(if shared {
+            seen(record.decoded()?).encoded()?
+        } else {
+            record
+        });
+    }
+    Ok((pull, false))
 }
 
 /// An account whose records the server cannot read, refused with rule code `code`.

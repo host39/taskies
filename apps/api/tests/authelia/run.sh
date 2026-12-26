@@ -8,11 +8,11 @@ repo="$(cd "$here/../../../.." && pwd)"
 api="${AUTHELIA_TEST_API:-$repo/target/release/server}"
 chrome="${CHROME_BIN:-chromium}"
 postgres="${AUTHELIA_TEST_POSTGRES_CONTAINER:?set this to the disposable Postgres test container}"
-work="$(mktemp -d "${TMPDIR:-/tmp}/taskies-authelia.XXXXXXXX")"
 provider_port=5485
 api_port=5486
 web_port=5487
 mode="${AUTHELIA_TEST_MODE:-oidc}"
+proxy="${AUTHELIA_TEST_PROXY:-node}"
 public_api="http://127.0.0.1:$api_port"
 forward_env=()
 case "$mode" in
@@ -24,12 +24,28 @@ case "$mode" in
     ;;
   *) printf 'Unsupported test mode: %s\n' "$mode" >&2; exit 1 ;;
 esac
+case "$mode:$proxy" in
+  oidc:node|forward:node|forward:caddy) ;;
+  *) printf 'Use AUTHELIA_TEST_PROXY=caddy only in forward mode.\n' >&2; exit 1 ;;
+esac
+if [[ "$proxy" == caddy ]]; then
+  # Docker Official Image, 2.11.9-alpine. Resolve it before creating the test database.
+  caddy_image="caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+  if ! docker image inspect "$caddy_image" >/dev/null 2>&1; then
+    docker pull --quiet "$caddy_image"
+  fi
+fi
+work="$(mktemp -d "${TMPDIR:-/tmp}/taskies-authelia.XXXXXXXX")"
 db="taskies_oidc_$(openssl rand -hex 8)"
 db_created=0
+proxy_container=""
 pids=()
 
 cleanup() {
   local pid
+  if [[ -n "$proxy_container" ]]; then
+    docker rm --force "$proxy_container" >/dev/null 2>&1 || true
+  fi
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
   for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
   if [[ "$db_created" == 1 ]]; then
@@ -149,8 +165,23 @@ ready "http://127.0.0.1:$api_port/health/ready" "${pids[1]}"
 ready "http://127.0.0.1:$web_port/settings/accounts" "${pids[2]}"
 
 if [[ "$mode" == forward ]]; then
-  env -i PATH="$PATH" NODE_EXTRA_CA_CERTS="$work/ca.pem" \
-    node "$here/proxy.mjs" "$work" > "$work/proxy.log" 2>&1 &
+  if [[ "$proxy" == caddy ]]; then
+    # The host network reaches loopback fixtures without opening them to other hosts.
+    proxy_container="$db-caddy"
+    docker run --rm --pull never --name "$proxy_container" --network host --read-only \
+      --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+      --tmpfs /config:mode=1777,noexec,nosuid,nodev --tmpfs /data:mode=1777,noexec,nosuid,nodev \
+      --mount "type=bind,source=$here/Caddyfile,target=/fixture/Caddyfile,readonly" \
+      --mount "type=bind,source=$work/ca.pem,target=/fixture/ca.pem,readonly" \
+      --mount "type=bind,source=$work/server.pem,target=/fixture/server.pem,readonly" \
+      --mount "type=bind,source=$work/server.key,target=/fixture/server.key,readonly" \
+      --mount "type=bind,source=$repo/apps/web/dist,target=/srv/web,readonly" \
+      "$caddy_image" caddy run --config /fixture/Caddyfile --adapter caddyfile \
+      > "$work/proxy.log" 2>&1 &
+  else
+    env -i PATH="$PATH" NODE_EXTRA_CA_CERTS="$work/ca.pem" \
+      node "$here/proxy.mjs" "$work" > "$work/proxy.log" 2>&1 &
+  fi
   pids+=("$!")
   ready "$public_api/health/ready" "${pids[3]}" --cacert "$work/ca.pem"
   # The API still owns bearer authentication for client routes outside the protected exchange.

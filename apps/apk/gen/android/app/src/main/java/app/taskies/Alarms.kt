@@ -109,16 +109,22 @@ object Alarms {
   fun replace(context: Context, alarms: List<Alarm>) {
     synchronized(lock) {
       for (old in scheduled(context)) cancel(context, old)
-      write(context, SCHEDULED, JSONArray(alarms.map { it.json() }).toString())
+      save(context, alarms)
+      val now = System.currentTimeMillis()
+      for (alarm in alarms) if (alarm.at > now) schedule(context, alarm)
     }
-    val now = System.currentTimeMillis()
-    for (alarm in alarms) if (alarm.at > now) schedule(context, alarm)
   }
 
   /** Schedules the saved alarms again (after a restart or an update of the app). */
   fun restore(context: Context) {
-    val now = System.currentTimeMillis()
-    for (alarm in synchronized(lock) { scheduled(context) }) if (alarm.at > now) schedule(context, alarm)
+    synchronized(lock) {
+      val now = System.currentTimeMillis()
+      for (alarm in scheduled(context)) if (alarm.at > now) schedule(context, alarm)
+    }
+  }
+
+  private fun save(context: Context, alarms: List<Alarm>) {
+    write(context, SCHEDULED, JSONArray(alarms.map { it.json() }).toString())
   }
 
   private fun scheduled(context: Context): List<Alarm> {
@@ -238,11 +244,16 @@ object Alarms {
     context.getSystemService(NotificationManager::class.java).cancel(alarm.id)
     context.getSystemService(AlarmManager::class.java).cancel(broadcast(context, QUIET, alarm))
     AlarmActivity.close(alarm.id)
-    if (action == "snooze") schedule(context, alarm.at(now + SNOOZE_MINUTES * 60_000L))
     synchronized(lock) {
       val queue = queued(context)
       queue.put(JSONObject().put("taskId", alarm.taskId).put("action", action).put("at", now))
       write(context, QUEUE, queue.toString())
+      if (action == "snooze") {
+        // A restart forgets the system timer before the app can process the queued action.
+        val retry = alarm.at(now + SNOOZE_MINUTES * 60_000L)
+        save(context, scheduled(context).filterNot { it.id == alarm.id } + retry)
+        schedule(context, retry)
+      }
     }
     listener?.invoke()
   }
