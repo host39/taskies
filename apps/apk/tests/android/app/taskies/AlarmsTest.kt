@@ -1,12 +1,18 @@
 package app.taskies
 
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ContextWrapper
 import android.content.Intent
+import android.provider.Settings
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.time.Instant
+import java.util.TimeZone
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -28,6 +34,15 @@ class AlarmsTest {
     Intent(context, AlarmReceiver::class.java).setAction(Alarms.FIRE),
     PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
   )
+
+  private val saved get() = File(directory, "alarms.json")
+
+  private fun fromEarlierBoot() {
+    val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT)
+    File(directory, "alarm-restored-boot").writeText((boot - 1).toString())
+  }
+
+  private fun notifications() = context.getSystemService(NotificationManager::class.java)
 
   @Test
   fun snoozeSurvivesBootBeforeTheAppTakesItsActions() {
@@ -61,6 +76,121 @@ class AlarmsTest {
       fire(old.id)?.cancel()
       fire(other.id)?.cancel()
       directory.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun bootClaimsMissedReminderAndSnoozeOnlyOnceWithoutConsumingActions() {
+    check(directory.mkdir())
+    val now = System.currentTimeMillis()
+    val older = Alarm(-107, "walk", "Walk", "Start", now - 120_000L, "once")
+    val missed = Alarm(-108, "walk", "Walk", "Due", now - 60_000L, "once")
+    val snooze = Alarm(-109, "water", "Water", "Snoozed reminder", now - 30_000L, "once", snoozed = true)
+    val handled = Alarm(-110, "finish", "Finish", "Due", now - 30_000L, "once", fired = true)
+    val completed = Alarm(-111, "call", "Call", "Due", now - 30_000L, "once")
+    val next = Alarm(-112, "read", "Read", "Due", now + 3_600_000L, "once")
+    val behindHandled = Alarm(-113, "finish", "Finish", "Old", now - 120_000L, "once")
+    val behindSnooze = Alarm(-114, "later", "Later", "Due", now - 60_000L, "once")
+    val futureLegacySnooze = Alarm(-115, "later", "Later", "Old snooze", now + 840_000L, "once")
+    val dueBeforeSnooze = Alarm(-116, "later", "Later", "Before retry", now + 120_000L, "once")
+    val queued = File(directory, "alarm-actions.json")
+    val notifications = context.getSystemService(NotificationManager::class.java)
+    val alarms = listOf(older, missed, snooze, handled, completed, next, behindHandled,
+      behindSnooze, futureLegacySnooze, dueBeforeSnooze)
+    try {
+      Alarms.replace(context, alarms)
+      fromEarlierBoot()
+      Alarms.act(context, completed, "complete")
+      val actions = JSONArray(queued.readText()).put(
+        JSONObject().put("taskId", "later").put("action", "snooze").put("at", now - 60_000L),
+      ).toString()
+      queued.writeText(actions)
+      fire(next.id)?.cancel()
+      fire(futureLegacySnooze.id)?.cancel()
+
+      AlarmRestoreReceiver().onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+      assertEquals(setOf(handled.id), Alarm.list(saved.readText()).filter { it.fired }.map { it.id }.toSet())
+      val boot = Intent(Intent.ACTION_BOOT_COMPLETED)
+      AlarmRestoreReceiver().onReceive(context, boot)
+      assertEquals(
+        setOf(older.id, missed.id, snooze.id, handled.id, behindHandled.id),
+        Alarm.list(saved.readText()).filter { it.fired }.map { it.id }.toSet(),
+      )
+      assertNotNull(fire(next.id))
+      assertNotNull(fire(futureLegacySnooze.id))
+      assertEquals(actions, queued.readText())
+      val restored = saved.readText()
+      AlarmRestoreReceiver().onReceive(context, boot)
+      assertEquals(restored, saved.readText())
+      assertEquals(actions, queued.readText())
+    } finally {
+      Alarms.replace(context, emptyList())
+      for (alarm in alarms) {
+        notifications.cancel(alarm.id)
+        fire(alarm.id)?.cancel()
+      }
+      directory.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun startupRefreshClaimsMissedAlarmsBeforeTheBootReceiver() {
+    check(directory.mkdir())
+    val now = System.currentTimeMillis()
+    val missed = Alarm(-117, "keep", "Keep", "Due", now - 60_000L, "once")
+    val removed = Alarm(-118, "remove", "Remove", "Due", now - 60_000L, "once")
+    val snooze = Alarm(-119, "snooze", "Retry", "Snooze", now - 60_000L, "nonstop", snoozed = true)
+    val alarms = listOf(missed, removed, snooze)
+    try {
+      Alarms.replace(context, alarms)
+      fromEarlierBoot()
+      Alarms.update(context, emptyList(), setOf(missed.taskId, snooze.taskId))
+      val claimed = saved.readText()
+      assertEquals(setOf(missed.id, snooze.id), Alarm.list(claimed).filter { it.fired }.map { it.id }.toSet())
+      AlarmRestoreReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+      assertEquals(claimed, saved.readText())
+    } finally {
+      Alarms.replace(context, emptyList())
+      alarms.forEach { notifications().cancel(it.id) }
+      directory.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun staleFireCannotRingBeforeItsWallClockTimeInTheNewZone() {
+    check(directory.mkdir())
+    val original = TimeZone.getDefault()
+    val now = System.currentTimeMillis()
+    val alarm = Alarm(-120, "change-zone", "Zone", "Due", now - 60_000L, "once")
+    try {
+      TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+      Alarms.replace(context, listOf(alarm.inZone(TimeZone.getDefault())))
+      TimeZone.setDefault(TimeZone.getTimeZone("GMT-02:00"))
+      Alarms.ring(context, alarm)
+      val shifted = Alarm.list(saved.readText()).single()
+      assertEquals(alarm.at + 7_200_000L, shifted.at)
+      assertEquals(false, shifted.fired)
+      assertNotNull(fire(alarm.id))
+    } finally {
+      TimeZone.setDefault(original)
+      Alarms.replace(context, emptyList())
+      notifications().cancel(alarm.id)
+      fire(alarm.id)?.cancel()
+      directory.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun rebasingMatchesLocalDateOnDstOverlapAndGap() {
+    val utc = TimeZone.getTimeZone("UTC")
+    val losAngeles = TimeZone.getTimeZone("America/Los_Angeles")
+    for ((wall, expected) in listOf(
+      "2027-11-07T01:30:00Z" to "2027-11-07T08:30:00Z",
+      "2027-03-14T02:30:00Z" to "2027-03-14T10:30:00Z",
+    )) {
+      val ordinary = Alarm(-121, "dst", "DST", "Due", Instant.parse(wall).toEpochMilli(), "once")
+      assertEquals(Instant.parse(expected).toEpochMilli(), ordinary.inZone(utc).inZone(losAngeles).at)
+      assertEquals(ordinary.at, ordinary.snoozeAt(ordinary.at).inZone(losAngeles).at)
     }
   }
 
