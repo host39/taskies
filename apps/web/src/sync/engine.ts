@@ -693,22 +693,25 @@ export class Sync {
       const secret = this.secrets.get(account.id);
       const home = this.homeRead(account, entries);
       const changes = home.changes;
-      const output = await adapter.run({
-        account: home.account,
-        secret,
-        key: this.key(account.id),
-        turningOff: this.turningOff.has(account.id),
-        changes,
-        meta: home.meta,
-        snapshot: this.workspace.snapshot(),
-        now: this.now(),
-        progress: (progress) =>
-          this.setStatus(account.id, {
-            ...this.state.status[account.id],
-            status: "syncing",
-            progress,
-          }),
-      });
+      const output = await adapter.run(
+        {
+          account: home.account,
+          secret,
+          key: this.key(account.id),
+          turningOff: this.turningOff.has(account.id),
+          changes,
+          meta: home.meta,
+          snapshot: this.workspace.snapshot(),
+          now: this.now(),
+          progress: (progress) =>
+            this.setStatus(account.id, {
+              ...this.state.status[account.id],
+              status: "syncing",
+              progress,
+            }),
+        },
+        (entry) => this.outbox.get(entry.id)?.version === entry.version
+      );
       if (account.kind === "taskies") {
         if (secret !== this.secret(account.id)) return;
         this.links.confirm(
@@ -776,6 +779,7 @@ export class Sync {
       for (const id of gone) this.meta.delete(id);
       if (output.vault !== undefined) this.remember(account.id, output.vault);
       this.replaceAccount(next);
+      if (output.followUp) this.again.add(account.id);
       const warnings = [...output.warnings];
       if (skipped)
         warnings.push(
