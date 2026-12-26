@@ -161,14 +161,21 @@ export function saveSharing(
   return wasm.saveSharing(identity, keys, trust, revision);
 }
 
-/** Opens the saved sharing key; `Rollback` below the revision `seen`. */
+/** Who can open an account: the server too, or only the person's devices. */
+export type Access = "server" | "only_my_devices";
+
+/**
+ * Opens the saved sharing key; `Rollback` below the revision `seen`, which counts only while only
+ * the person's devices can open the account.
+ */
 export function openSharing(
   state: SharingState,
   keys: VaultKeys,
   account: string,
-  seen: number
+  seen: number,
+  access: Access
 ): { identity: string; trust: Trust } {
-  return wasm.openSharing(state, keys, account, seen);
+  return wasm.openSharing(state, keys, account, seen, access);
 }
 
 /** A new sharing key in place of `identity`, which `trust` keeps for its groups. */
@@ -189,8 +196,13 @@ export function acceptKey(trust: Trust, account: string, key: PublicKey, verifie
 }
 
 /** A new group with this account alone in it, proven with the account's `keys`. */
-export function createGroup(identity: string, keys: VaultKeys, trust: Trust): ChangedGroup {
-  return wasm.createGroup(identity, keys, trust);
+export function createGroup(
+  identity: string,
+  keys: VaultKeys,
+  trust: Trust,
+  access: Access
+): ChangedGroup {
+  return wasm.createGroup(identity, keys, trust, access);
 }
 
 /** Checks and opens a group; `Untrusted` and `KeyChanged` name the manager's `account`. */
@@ -198,9 +210,10 @@ export function openGroup(
   identity: string,
   trust: Trust,
   id: string,
-  state: GroupState
+  state: GroupState,
+  access: Access
 ): { group: Group; trust: Trust } {
-  return wasm.openGroup(identity, trust, id, state);
+  return wasm.openGroup(identity, trust, id, state, access);
 }
 
 /** The proof of the account's key that deletes a group. Keep it out of logs. */
@@ -218,9 +231,15 @@ export function changeGroup(
   keys: VaultKeys,
   trust: Trust,
   seats: Seat[],
+  access: Access,
   renew = false
 ): ChangedGroup {
-  return wasm.changeGroup(group, identity, keys, trust, seats, renew);
+  return wasm.changeGroup(group, identity, keys, trust, seats, renew, access);
+}
+
+/** Whether the group still lists an earlier key of this account: renew it before writing. */
+export function needsRenewal(group: Group, identity: string): boolean {
+  return wasm.needsRenewal(group, identity);
 }
 
 /** The group's key, or the earlier one with the id `kid`. */
@@ -309,7 +328,8 @@ export function passphraseMin(): number {
 /** The data key as the app caches it. */
 export type VaultKeys = { kid: string; key: string };
 
-export type VaultSlotKind = "passphrase" | "recovery_key" | "security_key" | "password";
+/** `server`: the server holds a copy of the key too, sealed under its own. */
+export type VaultSlotKind = "passphrase" | "recovery_key" | "security_key" | "password" | "server";
 
 /** Argon2id parameters and salt of a passphrase slot. */
 export type VaultKdf = { alg: string; m: number; t: number; p: number; salt: string };
@@ -319,7 +339,8 @@ export type VaultSlot = {
   kind: VaultSlotKind;
   scheme: string;
   label: string;
-  wrap: string;
+  /** Not on the server's slot, whose copy of the key is kept apart. */
+  wrap?: string;
   kdf?: VaultKdf;
   prfSalt?: string;
   credentialId?: string;
@@ -349,6 +370,10 @@ export type VaultHeader = {
 
 /** The `POST /auth/vault` body. */
 export type NewVault = {
+  /** The account's first sharing key, sealed under the data key. */
+  sharing: SharingUpdate;
+  /** The data key sealed to the server's public key, while the server can open the account. */
+  serverKey?: string;
   /** The vault's scheme (`rsauth/v1`), sealed. */
   scheme: string;
   kid: string;
@@ -367,10 +392,9 @@ export type VaultChange = {
   add: VaultSlot[];
   replace: VaultSlot[];
   remove: string[];
+  /** The data key sealed to the server, when the change lets it open the account again. */
+  serverKey?: string;
 };
-
-/** The `POST /auth/vault/disable` body. Holds the proof: keep it out of logs. */
-export type VaultDisable = { epoch: number; proof: string; retiredSeal: string };
 
 /** The `POST /auth/vault/rotate` body. Holds the proof: keep it out of logs. */
 export type VaultRotation = {
@@ -384,6 +408,8 @@ export type VaultRotation = {
   retiredSeal: string;
   retiredWrap: string;
   sharing?: SharingUpdate;
+  /** The new data key sealed to the server, while the server can open the account. */
+  serverKey?: string;
 };
 
 /**
@@ -394,15 +420,30 @@ export type RetiredKey = {
   kid: string;
   epoch: number;
   nextKid?: string;
-  seal: string;
+  /** Neither is there for a key that ended because the person started over. */
+  seal?: string;
   wrap?: string;
 };
 
 /**
- * What the account's vault means for this device (`standing`). `ended`: a signed end of the held key
- * exists, but the person did not just ask for it here, so send nothing and ask them.
+ * What a device remembers of an account's vault (rsauth ADR-029): no secret, kept across
+ * sign-outs under `memoryPlace`, and `null` before the first check.
  */
-export type Standing = "off" | "ended" | "locked" | "unlocked";
+export type Memory = {
+  kid: string;
+  epoch: number;
+  verifier: string;
+  access: Access;
+} | null;
+
+/**
+ * What to do with the account's records (`standing`). `create`: make a vault without asking.
+ * `ask_server`: ask the server for the key, without asking the person. `locked`: send nothing
+ * until the person unlocks. `ready`: store `memory`, then send records under the held key.
+ */
+export type Standing =
+  | { standing: "create" | "ask_server" | "locked" }
+  | { standing: "ready"; memory: NonNullable<Memory> };
 
 /** What `changeVault` changes. */
 export type VaultEdit = {
@@ -414,6 +455,8 @@ export type VaultEdit = {
   securityKey?: NewSecurityKey;
   /** Slot ids to remove. */
   remove?: string[];
+  /** Lets the server open the account again, with its public key. */
+  openToServer?: { server: string; account: string };
 };
 
 /** Extra `name`s of vault failures, next to `CryptoErrorName`. */
@@ -423,6 +466,8 @@ export type VaultErrorName =
   | "RecoveryTypo"
   | "Rollback"
   | "Unproven"
+  | "StartedOver"
+  | "OnlyMyDevices"
   | "UnknownScheme"
   | "UnknownVaultScheme"
   | "UnknownAlgorithm"
@@ -439,18 +484,45 @@ export function isVaultError(error: unknown, name: VaultErrorName | CryptoErrorN
 }
 
 /**
- * Turns encryption on: a new key, the vault to create sealed for `start` (the server's
- * `GET /auth/vault/next`), and the recovery key to show once.
+ * The vault of an account's first sign-in, made without asking anything: a new data key and
+ * sharing key, sealed to the server's public key, for the start epoch `start`
+ * (`GET /auth/vault/next`).
  */
 export function createVault(
-  passphrase: string,
+  account: string,
+  serverKey: string,
   start: number
-): {
-  vault: NewVault;
-  keys: VaultKeys;
-  recovery: string;
+): { vault: NewVault; keys: VaultKeys } {
+  return wasm.createVault(account, serverKey, start);
+}
+
+/** Where to keep what this device remembers of an account (`Memory`). */
+export function memoryPlace(server: string, username: string): string {
+  return wasm.memoryPlace(server, username);
+}
+
+/** A key pair made for one `POST /auth/vault/open`. Call `free` after `open`. */
+export function deviceKey(): {
+  readonly publicKey: string;
+  open(memory: Memory, header: VaultHeader, account: string, sealed: string): VaultKeys;
+  free(): void;
 } {
-  return wasm.createVault(normal(passphrase), start);
+  const pair = new wasm.DeviceKey();
+  return {
+    publicKey: pair.publicKey(),
+    open: (memory, header, account, sealed) => pair.open(memory, header, account, sealed),
+    free: () => pair.free(),
+  };
+}
+
+/** The `PUT /auth/vault/server` body that gives the server its copy of the key again. */
+export function repairServerKey(
+  header: VaultHeader,
+  keys: VaultKeys,
+  server: string,
+  account: string
+): { epoch: number; proof: string; serverKey: string } {
+  return wasm.repairServerKey(header, keys, server, account);
 }
 
 /** What unlocked: the key, and the slot that opened. */
@@ -513,9 +585,12 @@ export function wrapPassword(
   return wasm.passwordSlot(header, keys, exportKey, seen ?? undefined);
 }
 
-/** Throws `Forged` or `Rollback` unless the header is sealed with the key and not older than `seen`. */
-export function checkVault(header: VaultHeader, keys: VaultKeys, seen: number): void {
-  wasm.checkVault(header, keys, seen);
+/**
+ * Throws `Forged` or `Rollback` unless the header is sealed with the key and, with `seen`, not
+ * older than that epoch.
+ */
+export function checkVault(header: VaultHeader, keys: VaultKeys, seen: number | null): void {
+  wasm.checkVault(header, keys, seen ?? undefined);
 }
 
 /** A sealed change of the vault's slots, and the header the server will store. */
@@ -529,31 +604,19 @@ export function changeVault(
   return wasm.changeVault(header, keys, normalized, seen ?? undefined);
 }
 
-/** The request that removes the vault; `seen` as for `unlockPassphrase`. */
-export function disableVault(
-  header: VaultHeader,
-  keys: VaultKeys,
-  seen: number | null
-): VaultDisable {
-  return wasm.disableVault(header, keys, seen ?? undefined);
-}
-
 /**
- * What the vault this device just read means for it. `held` is the key it keeps, `seen` the
- * highest epoch it stored for the account (0 for none), and `retired` the account's retired keys,
- * needed only when `held` is not the vault's key. `turningOff` is true only while the person turns
- * encryption off on this device. Throws when the device must send nothing:
- * `Rollback` or `Forged` when the server changed the vault, `Unproven` when nothing proves that
- * the held key ended.
+ * What the vault this device just read means for it: `held` is the key it keeps, `retired` the
+ * account's retired keys, needed only when `held` is not the vault's key. Throws when the device
+ * must send nothing: `Rollback` or `Forged` when the server changed the vault, `Unproven` when
+ * nothing proves that the held key ended, `StartedOver` when the account was started over.
  */
 export function standing(
   held: VaultKeys | undefined,
-  seen: number,
+  memory: Memory,
   header: VaultHeader | undefined,
-  retired: RetiredKey[],
-  turningOff: boolean
+  retired: RetiredKey[]
 ): Standing {
-  return wasm.standing(held, seen, header, retired, turningOff) as Standing;
+  return wasm.standing(held, memory, header, retired);
 }
 
 /** A key made to replace the account's, with the slots that open it. */
@@ -567,18 +630,42 @@ export function newKeys(passphrase: string): { replacement: Replacement; recover
   return wasm.newKeys(normal(passphrase));
 }
 
+/** The account's sharing state, which a new data key carries over. */
+export type CarriedSharing = { identity: string; trust: Trust; revision: number };
+
 /**
- * The request that replaces the vault's key, and the header the server will store. `sharing` is the
- * account's sharing key saved under the replacement, when it has one.
+ * The request that replaces the vault's key, and the header the server will store. Who can open
+ * the account stays: give the server's public key exactly while the server can.
  */
 export function rotateVault(
   header: VaultHeader,
   keys: VaultKeys,
   replacement: Replacement,
   seen: number | null,
-  sharing?: SharingUpdate
+  sharing: CarriedSharing,
+  server?: string
 ): { rotation: VaultRotation; header: VaultHeader } {
-  return wasm.rotateVault(header, keys, replacement, seen ?? undefined, sharing);
+  return wasm.rotateVault(header, keys, replacement, seen ?? undefined, sharing, server);
+}
+
+/**
+ * The switch to "Only my devices can open it": a rotation that also replaces the sharing key and
+ * removes the server's copy. `groups` are those this account manages, all opened before. Use the
+ * returned sharing key and trust once the server took the rotation, then renew each group.
+ */
+export function onlyMyDevices(
+  header: VaultHeader,
+  keys: VaultKeys,
+  replacement: Replacement,
+  seen: number | null,
+  sharing: CarriedSharing,
+  groups: string[]
+): {
+  rotation: VaultRotation;
+  header: VaultHeader;
+  sharing: { identity: string; trust: Trust };
+} {
+  return wasm.onlyMyDevices(header, keys, replacement, seen ?? undefined, sharing, groups);
 }
 
 // Security keys and passkeys as vault slots, through the WebAuthn PRF extension (rsauth ADR-012,

@@ -1,4 +1,6 @@
 //! Only a disposable database and a private, per-test backup tree are used here.
+mod support;
+
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -8,7 +10,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use taskies_core::testing::MemoryBlobs;
 use taskies_core::testing::e2ee::{FixedVault, envelope, kid};
-use taskies_core::{BackupService, Change, Limits, Ports, SyncService};
+use taskies_core::{
+    BackupService, Change, Kind, Limits, Ports, RecordRepository, SyncService, Write,
+};
 use taskies_database::{SqlxBackupRepository, SqlxRecordRepository};
 use taskies_storage::LocalBlobs;
 use uuid::Uuid;
@@ -42,20 +46,10 @@ fn archives(root: &Path, user: Uuid, key: &str) -> Result<Vec<String>> {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
-async fn only_explicit_cleanup_after_conversion_removes_readable_copies(
+async fn server_backups_refuse_readable_records_and_restore_only_envelopes(
     pool: PgPool,
 ) -> Result<()> {
-    sqlx::raw_sql("CREATE SCHEMA auth; CREATE TABLE auth.users (id uuid PRIMARY KEY)")
-        .execute(&pool)
-        .await?;
-    sqlx::migrate!("./migrations").run(&pool).await?;
-    let owner = Uuid::new_v4();
-    let other = Uuid::new_v4();
-    sqlx::query("INSERT INTO auth.users VALUES ($1), ($2)")
-        .bind(owner)
-        .bind(other)
-        .execute(&pool)
-        .await?;
+    let [owner, other] = support::accounts(&pool).await;
     let root = std::env::temp_dir().join(format!("taskies-encryption-{}", Uuid::new_v4()));
     fs::create_dir(&root)?;
     let records = Arc::new(SqlxRecordRepository::new(pool.clone()));
@@ -67,7 +61,7 @@ async fn only_explicit_cleanup_after_conversion_removes_readable_copies(
         .to_owned();
     let service = BackupService::new(
         Ports {
-            records,
+            records: records.clone(),
             blobs: Arc::new(MemoryBlobs::default()),
             files: Arc::new(LocalBlobs::new(&root)),
             repository: Arc::new(SqlxBackupRepository::new(pool.clone())),
@@ -81,25 +75,64 @@ async fn only_explicit_cleanup_after_conversion_removes_readable_copies(
         "notes": "", "priority": 4, "labels": [], "due": null, "start": null,
         "recurrence": null, "order": 0.0, "completedAt": null, "createdAt": 1, "updatedAt": 2
     });
-    sync.write(owner, vec![task(plain.clone(), 2)]).await?;
-    service.run(owner, NOW).await?;
-    service.run(other, NOW).await?;
-    assert!(service.delete_readable(owner, NOW).await.is_err());
-    vault.set(Some(kid()));
-    assert!(service.delete_readable(owner, LATER).await.is_err());
     assert_eq!(
-        service.run(owner, LATER).await.expect_err("mixed").code(),
+        service
+            .run(owner, NOW)
+            .await
+            .expect_err("vault required")
+            .code(),
         "BACKUP_ENCRYPTION_PENDING"
     );
-
+    vault.set(Some(kid()));
+    service.run(other, NOW).await?;
+    let source = service.run(owner, NOW).await?;
+    assert_eq!(source.kid, Some(kid()));
+    assert!(
+        sync.write(owner, vec![task(plain.clone(), 2)])
+            .await
+            .is_err()
+    );
+    // Simulate an invalid storage row below the normal sync boundary.
+    let mut tx = records.begin(owner).await?;
+    tx.write(&[Write {
+        kind: Kind::Tasks,
+        id: "t1".into(),
+        data: Some(plain.clone()),
+        updated_at: 2,
+    }])
+    .await?;
+    tx.commit().await?;
+    assert_eq!(
+        service
+            .run(owner, LATER)
+            .await
+            .expect_err("readable row")
+            .code(),
+        "BACKUP_ENCRYPTION_PENDING"
+    );
+    assert_eq!(
+        service
+            .restore(owner, source.id, LATER)
+            .await
+            .expect_err("readable undo")
+            .code(),
+        "BACKUP_ENCRYPTION_PENDING"
+    );
+    assert_eq!(
+        service.overview(owner).await?.snapshots,
+        vec![source.clone()]
+    );
+    assert_eq!(archives(&root, owner, &key)?.len(), 1);
     let sealed = envelope("tasks", "t1", &plain);
     sync.write(owner, vec![task(sealed.clone(), 3)]).await?;
-    service.run(owner, LATER).await?;
-    let before = archives(&root, owner, &key)?;
-    assert_eq!(before.len(), 2);
-    assert!(before.iter().any(|entry| entry.contains(WORD)));
-    service.delete_readable(owner, LATER).await?;
-    service.delete_readable(owner, LATER).await?;
+    let saved = service.run(owner, LATER).await?;
+    let mut foreign = records.begin(other).await?;
+    assert!(!foreign.lock_backup(saved.id).await?);
+    drop(foreign);
+    records.clear(owner).await?;
+    let restored = service.restore(owner, saved.id, LATER + 1).await?;
+    assert_eq!(restored.undo.kid, Some(kid()));
+    assert_eq!(restored.written, 1);
     let live: Vec<String> =
         sqlx::query_scalar("SELECT row_to_json(r)::text FROM records r WHERE user_id = $1")
             .bind(owner)
@@ -109,10 +142,19 @@ async fn only_explicit_cleanup_after_conversion_removes_readable_copies(
     assert!(!live[0].contains(WORD));
     assert_eq!(serde_json::from_str::<Value>(&live[0])?["data"], sealed);
     let remaining = archives(&root, owner, &key)?;
-    assert_eq!(remaining.len(), 1);
-    assert!(!remaining[0].contains(WORD));
-    assert!(remaining[0].contains("sealed"));
-    assert_eq!(service.overview(owner).await?.snapshots.len(), 1);
+    assert_eq!(remaining.len(), 3);
+    for contents in &remaining {
+        assert!(!contents.contains(WORD));
+        let data = serde_json::from_str::<Value>(contents)?;
+        assert_eq!(data.as_object().expect("collections").len(), 1);
+        assert!(data["sealed"].is_array());
+    }
+    assert!(
+        remaining
+            .iter()
+            .any(|entry| entry.contains(sealed["sealed"].as_str().expect("ciphertext")))
+    );
+    assert_eq!(service.overview(owner).await?.snapshots.len(), 3);
     assert_eq!(archives(&root, other, &key)?.len(), 1);
     fs::remove_dir_all(root)?;
     Ok(())

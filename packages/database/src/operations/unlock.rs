@@ -20,7 +20,7 @@ pub async fn execute(username: &str) -> Result<(), BoxError> {
         .connect_with(connect_options(&config))
         .await?;
     let result = sqlx::query_scalar::<_, bool>(
-        "SELECT auth.unlock_account(id) FROM auth.users WHERE lower(username) = lower($1)",
+        "SELECT auth.unlock_account(id) FROM auth.accounts_named(ARRAY[$1]::text[])",
     )
     .bind(username)
     .fetch_optional(&pool)

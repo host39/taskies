@@ -8,12 +8,19 @@ use axum::Router;
 use axum::http::StatusCode;
 use rsauth::base64url::encode;
 use rsauth::testing::{FakeMailer, FakeOpaque, FakeVerifier, Fakes};
-use rsauth::{Mail, Purpose, bind_to_server};
+use rsauth::{Mail, Purpose, bind_to_server, code_for_server};
 use serde_json::{Value, json};
 
-use crate::helpers::testing::{ADMIN_MAIL, PASSWORD, PUBLIC_URL, call, get, sign_up, signin_app};
+use crate::helpers::testing::{
+    ADMIN_MAIL, PASSWORD, PUBLIC_URL, call, get, opaque_proof, opaque_sign_up, recovery_app,
+    sign_up, signin_app,
+};
 
 const ADDRESS: &str = "jane@example.com";
+
+fn code(mail: &Mail) -> String {
+    code_for_server(PUBLIC_URL, mail.code()).expect("server-bound code")
+}
 
 /// The newest mail of `purpose` to `address`; the routes send after answering.
 async fn mail(fakes: &Fakes, address: &str, purpose: Purpose) -> Mail {
@@ -62,7 +69,7 @@ async fn email_code_signs_in() {
     assert!(sent.subject().contains("Taskies"));
     let link = sent.link().expect("link");
     assert!(link.starts_with("http://localhost:4000/auth/email#token="));
-    let body = json!({ "email": ADDRESS, "code": sent.code() });
+    let body = json!({ "email": ADDRESS, "code": code(&sent) });
     let response = call(&app, "POST", "/api/auth/email/verify", None, Some(body)).await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.body);
     let token = response.body["data"]["token"].as_str().expect("token");
@@ -179,21 +186,36 @@ async fn approves_a_signup_request_from_the_mailed_link() {
 
 #[tokio::test]
 async fn mails_a_recovery_link_to_the_web_page() {
-    let (app, fakes) = signin_app().await;
-    let session = sign_up(&app, "root").await;
-    // Recovery mails only an address the account confirmed.
+    let (app, fakes) = recovery_app().await;
+    let session = opaque_sign_up(&app, "root", PASSWORD).await;
+    let path = "/api/auth/email/change";
     let body = json!({ "email": ADDRESS });
-    let response = call(
+    let refused = call(&app, "POST", path, Some(&session), Some(body.clone())).await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{}", refused.body);
+    assert_eq!(refused.body["code"], "REAUTH_REQUIRED");
+
+    // Confirm the password on the session that will change the recovery address.
+    let proof = opaque_proof(&app, "root", PASSWORD).await;
+    let confirmed = call(
         &app,
         "POST",
-        "/api/auth/email/change",
+        "/api/auth/opaque/confirm",
         Some(&session),
-        Some(body),
+        Some(proof),
     )
     .await;
+    assert_eq!(
+        confirmed.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        confirmed.body
+    );
+
+    // Recovery mails only an address the account confirmed.
+    let response = call(&app, "POST", path, Some(&session), Some(body)).await;
     assert_eq!(response.status, StatusCode::ACCEPTED, "{}", response.body);
     let sent = mail(&fakes, ADDRESS, Purpose::Change).await;
-    let body = json!({ "code": sent.code() });
+    let body = json!({ "code": code(&sent) });
     let path = "/api/auth/email/confirm";
     let response = call(&app, "POST", path, Some(&session), Some(body)).await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.body);
@@ -209,6 +231,7 @@ async fn mails_a_recovery_link_to_the_web_page() {
     assert_eq!(response.status, StatusCode::OK, "{}", response.body);
     assert_eq!(response.body["data"]["user"]["username"], "root");
     assert!(response.body["data"]["enrollment"].is_string());
+    assert!(response.body["data"]["expiresAt"].is_string());
     // Every session ends.
     let me = call(&app, "GET", "/api/auth/me", Some(&session), None).await;
     assert_eq!(me.status, StatusCode::UNAUTHORIZED);

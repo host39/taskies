@@ -21,7 +21,11 @@ body:json {
       {
         "kind": "projects",
         "id": "home",
-        "data": { "id": "home", "name": "Home", "createdAt": 1796376600000, "updatedAt": 1796376600000 },
+        "data": {
+          "list": "home",
+          "group": "{{group}}",
+          "shared": { "kid": "{{groupKid}}", "sealed": "{{project}}" }
+        },
         "updatedAt": 1796376600000,
         "base": null
       }

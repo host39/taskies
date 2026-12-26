@@ -4,12 +4,12 @@ Issues #13 and #64. An AI client such as Claude can read and manage a person's t
 
 | Transport | Runs | Accounts |
 | --- | --- | --- |
-| [stdio](#stdio) | On the person's device, started by the AI client | One account per profile, with or without end-to-end encryption |
-| [HTTP](#http) | On any machine (beside the API, or apart from it, such as a Raspberry Pi), for AI clients that need a URL (Claude.ai and ChatGPT custom connectors, Claude Code) | Many people at once, each signed in with their own Taskies account, with or without end-to-end encryption |
+| [stdio](#stdio) | On the person's device, started by the AI client | One account per profile |
+| [HTTP](#http) | On any machine (beside the API, or apart from it, such as a Raspberry Pi), for AI clients that need a URL (Claude.ai and ChatGPT custom connectors, Claude Code) | Accounts the API can open, each with its own Taskies sign-in |
 
 Copilot, host39's chat app, needs no MCP server: it runs the tools as a plugin on the person's device ([copilot.md](./copilot.md)).
 
-End-to-end encryption ([e2ee.md](./e2ee.md)): both transports open the records with the account's data key and seal every write before it leaves, so the API server keeps seeing ciphertext only. The machine that runs `taskies-mcp` holds the data key while someone is connected: on stdio that is the person's own device; over HTTP it is the MCP server, whose operator can therefore read the tasks of everyone who signs in there (see [Trust](#trust)).
+Both transports open [encrypted records](./e2ee.md) in memory and seal each write before sending it to the API. With stdio, this happens on your device. With HTTP, it happens on the MCP host. Its operator can read the tasks of people who connect there. See [Trust](#trust) before choosing a host.
 
 ## Shared Code
 
@@ -75,14 +75,14 @@ Rules the tools follow:
 
 ## Stdio
 
-`taskies-mcp serve` is a small program an AI client starts on the person's device, like any local MCP server. It serves every Taskies account, with or without end-to-end encryption.
+`taskies-mcp serve` is a small program an AI client starts on the person's device, like any local MCP server. It serves every Taskies account.
 
 ```sh
 cargo build --release -p taskies-mcp          # target/release/taskies-mcp
 taskies-mcp login --server https://tasks.example.com
 ```
 
-`login` asks for the username and password and signs in over OPAQUE with rsauth's Rust client, so the password never leaves the device (after a rotation of the server's OPAQUE setup it also registers the password again under the current setup, rsauth ADR-017; a failure is logged as `client.opaque.rekey-failed` and leaves the sign-in as it is; the device token of the sign-in stays in the secret store after `logout`, so wrong passwords from elsewhere do not lock this device out) (or takes a pasted session token with `--token`, for accounts that sign in with OpenID Connect or email, or that need a second sign-in step), then, when the account has a key vault, for the encryption passphrase (or a recovery key with `--recovery`). It prints the client configuration:
+`login` signs in with your username and password using OPAQUE. The password stays on your device. Use `--token` to paste a session token if you sign in with OpenID Connect or email, or if you need a second sign-in step. The first sign-in creates a vault and a sharing identity. If the server can open your account, there is no further prompt. With **Only My Devices**, you may need your passphrase or a recovery key (`--recovery`). The command prints the client configuration.
 
 ```json
 { "mcpServers": { "taskies": { "command": "/usr/local/bin/taskies-mcp", "args": ["serve"] } } }
@@ -96,7 +96,7 @@ With Claude Code: `claude mcp add taskies -- /usr/local/bin/taskies-mcp serve`.
 | `unlock [--recovery]` | Unlocks again with the saved session |
 | `lock` | Forgets the data key on this device and keeps the session |
 | `logout` | Ends the session on the server and forgets everything |
-| `status` | Shows the server and whether the account is encrypted, unlocked or locked |
+| `status` | Shows the server and whether the account is unlocked |
 | `config` | Prints the client configuration |
 | `serve` | The MCP server on stdin and stdout (the default); what the AI client runs |
 | `http` | The [HTTP](#http) transport, for a server operator |
@@ -106,10 +106,10 @@ With Claude Code: `claude mcp add taskies -- /usr/local/bin/taskies-mcp serve`.
 How it works:
 
 - **Everything runs here.** The bridge answers `initialize`, `ping` and `tools/list` itself and runs every tool call on the device; nothing the client sends goes to the server as it is. Before each tool call it reads the account's vault (`GET /api/auth/vault`).
-- **An account without encryption:** the records are pulled and pushed in the clear. A server that reports a vault for it is refused with "this device is locked" until `taskies-mcp login` unlocks it.
-- **An encrypted account** (one this device unlocked once; it stays marked after `lock`): pulled envelopes are opened with the data key, and every write is sealed under the vault's key id before it leaves, so the server keeps seeing ciphertext only. Records that are not envelopes of the vault's key are left out (the answer says how many). While locked, a tool call is refused on the device.
-- **Keys.** The vault is unlocked with rsauth's client (`rsauth::vault::unlock`), which checks the vault's seal. The session token, the data key and the highest vault epoch seen for the account are kept in the system's secret store: Keychain on macOS, Credential Manager on Windows, Secret Service on Linux. Machines without one (a headless server) set `TASKIES_MCP_STORE=file`, which keeps them in `taskies-mcp/<profile>.json` in the user's configuration folder, readable by the owner only (written through a new temporary file, in a folder only the owner can open); that file holds the key in the clear, like the desktop app's local store. Secrets are read from the terminal without echo and never printed or logged.
-- **Key checks.** When the vault's key id differs from the device's key, or the server says there is no vault, the bridge stops with a message and sends nothing, so a server cannot switch the device to plaintext or another key. That holds even when the server shows the signed end of the key, since a server can keep one that it refused ([e2ee.md](./e2ee.md#turning-off)). So `login` and `unlock` refuse a server that reports no vault for an account this device knew as encrypted, until the person runs them with `--encryption-off` and types `OFF` (after turning encryption off in the Taskies app). At sign-in, `rsauth::vault::unlock` checks the vault's seal, and a vault older than the highest epoch seen for the account is refused, whatever its key: epochs rise for the life of the account, across vaults of new keys. The sync API itself accepts only envelopes of the vault's key id for an encrypted account.
+- **When the server can open your account**, the bridge asks it for the key at `POST /api/auth/vault/open` if needed. The API wraps the key for that request. RSAuth checks the returned key against the vault before opening records.
+- **Only My Devices** requires a key on the device. While locked, the bridge refuses tool calls until you unlock. It skips records that fail authentication or validation and reports how many it skipped.
+- **Keys.** The bridge keeps the session, data key and RSAuth vault memory in Keychain on macOS, Credential Manager on Windows or Secret Service on Linux. For a machine without a system secret store, `TASKIES_MCP_STORE=file` saves them in `taskies-mcp/<profile>.json` in your configuration folder. The file is readable only by its owner and contains an unencrypted key. Protect the device and its backups.
+- **Key checks.** The bridge uses RSAuth’s `standing` before using a key. A profile that has seen **Only My Devices** needs proof of a later change. After a reset, a tool call cannot create a replacement vault.
 - **Network.** It talks only to the server in the profile, over HTTPS (plain HTTP only for `localhost`), with rustls on aws-lc-rs (hybrid post-quantum key exchange X25519MLKEM768 first) and Mozilla's root certificates.
 
 The bridge has the same powers as the person's session: an AI client that runs it can read and change every task. Lock it when it is not in use, and sign out on devices you no longer trust.
@@ -141,7 +141,19 @@ Notifications (`notifications/initialized`) get `202`.
 
 The HTTP listener accepts up to 1,024 connections and waits 10 seconds for headers. The request deadline is 60 seconds for sign-in and 180 seconds for MCP. Each visitor address has a budget of ten sign-in attempts, refilled over 15 minutes. A proxy setup needs [trusted addresses on both services](./deployment-container.md#mcp) so that other visitors keep their own budgets.
 
-The hosted server runs up to four tool calls at a time. Each call reads up to 32 MiB of API responses in total. It releases record bodies when the call finishes or is cancelled and pulls again for the next call. The grant retains its vault keys, sharing revision and list ownership bindings. For larger accounts, use the [stdio transport](#stdio).
+The hosted server runs one tool at a time. Each call reads up to 32 MiB of API response bodies in total, including vault, sharing and sync responses. This limits the input. Parsed records and the tool’s working copy use additional memory. A call releases the records and group keys on completion, cancellation or timeout. The next tool pulls again. The grant keeps the sharing revision and checked list ownership. For larger accounts, use the [stdio transport](#stdio).
+
+For accounts the API can open, the connector requests a fresh key for each tool through `POST /api/auth/vault/open`. It checks the key against the vault and the connection’s original key ID, then drops the current and retired keys with the call. A reset, a different key ID or a switch to **Only My Devices** ends the connection at the next tool call or token refresh.
+
+To measure a search over 10,000 encrypted tasks, run this test in isolation on Linux.
+
+```sh
+TASKIES_MCP_MEASURE=1 cargo test --locked -p taskies-api --lib routes::mcp::hosted_account_opening_cost -- --exact --nocapture
+```
+
+The test times the search request after sign-in and fixture setup. It reports resident memory before the request and peak process memory, both in KiB. These include the test API and its in-memory record store. The regular test uses 1,000 tasks.
+
+A separate local measurement used ten in-memory API pages of 1,000 tasks with short titles, 5,070,142 response bytes in total. The median of three runs was 2.81 seconds for key handover, opening records, searching for the last title and releasing records. Median peak process memory was 36,964 KiB. This measured the Rust client and tool engine with simulated responses, excluding HTTP, database access and sign-in. Actual use depends on record size and hardware.
 
 ### Sign-In
 
@@ -154,32 +166,32 @@ MCP's authorization flow ([MCP authorization](https://modelcontextprotocol.io/sp
 | `POST /register` | Dynamic client registration (RFC 7591), open to every client. Redirect URIs must be `https`, or `http` on a loopback address (any port, RFC 8252); at most 5. The client id is the registration itself, encoded, so clients stay registered across restarts with nothing stored |
 | `GET /authorize` | The sign-in page, after checking the client, the redirect URI, PKCE and `resource` (RFC 8707). Every refused request gets an error page, never a redirect, since anyone can register a client with any redirect URI |
 | `POST /authorize` | The page's form: signs in and redirects (`303`) to the client with `code`, `state` and `iss`, or sends the browser to the [OpenID Connect](#openid-connect) provider |
-| `GET /callback`, `POST /unlock` | The way back from the provider, and the passphrase page of an encrypted account after it |
+| `GET /callback` | Checks the response from the OpenID Connect provider and the account’s access mode |
 | `POST /token` | `authorization_code` with `code_verifier`, and `refresh_token`, which first checks the session with the API. Access tokens last an hour, and a grant holds one at a time; refresh tokens rotate on every use |
 
-The sign-in page offers the methods the API accepts (`GET /api/auth/setup`, asked at most once a minute): **Sign in with** the OpenID Connect provider, and the Taskies username and password, and, for an account with end-to-end encryption that the password does not unlock, its encryption passphrase or a recovery key. It names the client and the host the code goes to, offers **Read only**, and says who can read the data ([Trust](#trust)). It is one HTML page with its style inline, no scripts and nothing from another host, under a Content Security Policy of that style's hash, `frame-ancestors 'none'` and `X-Frame-Options: DENY`; the form only accepts posts from its own origin.
+The sign-in page offers the configured OpenID Connect provider and username and password when available. It reads `GET /api/auth/setup` at most once a minute. It names the client and the redirect host, offers **Read Only** and explains who can read the data. The page has a hash-protected inline stylesheet, no scripts and no external content. Its content security policy blocks framing, and `X-Frame-Options: DENY` provides a second check.
 
-Both the sign-in and unlock pages set the referrer policy to `same-origin` in HTML. This keeps the browser's `Origin` on form submissions even when a reverse proxy sets `Referrer-Policy: no-referrer`. The server refuses foreign and `null` origins.
+The sign-in page sets the referrer policy to `same-origin` in HTML. This keeps the browser's `Origin` on form submissions even when a reverse proxy sets `Referrer-Policy: no-referrer`. The server refuses foreign and `null` origins.
 
-To run the hosted sign-in check with Node 22 or newer and Chromium, use `cargo test --locked -p taskies-api --lib routes::mcp::hosted_mcp_chromium -- --ignored --exact`. Set `CHROME_BIN` if the executable is named differently. The check starts local servers and a temporary browser profile, unlocks an encrypted test account, and adds and finds a task.
+To run the hosted sign-in check with Node 22 or newer and Chromium, use `cargo test --locked -p taskies-api --lib routes::mcp::hosted_mcp_chromium -- --ignored --exact`. Set `CHROME_BIN` if the executable is named differently. The check starts local servers and a temporary browser profile, checks that a device-only account gets local connector guidance, then signs in with a server-openable account and adds and finds a task.
 
 On submit with a password `taskies-mcp`:
 
 1. Signs in to the API over OPAQUE with rsauth's client (the key stretching runs on this machine, at most two sign-ins at a time; others wait up to 20 seconds, then get "busy, try again"). It keeps no device token, which would stand for everybody who signs in here, so an account that strangers locked waits here too. The result is a normal rsauth session, which the account's session list (`GET /api/auth/sessions`, Settings, Accounts) shows as `taskies-mcp (<client name>)`.
-2. Reads the vault. Without one, a connection can proceed only when the encryption field is empty. Supplying a passphrase or recovery key requires a vault. The unlock page always requires a vault. If the server cannot confirm encryption, MCP signs the new session out. With one, the sign-in's OPAQUE export key opens the vault's [password slot](./e2ee.md#password-slot), with no other prompt; without a password slot (or a stale one), the passphrase or recovery key typed on the page opens it. A wrong or missing key signs the new session out again and shows the page with the error.
-3. Keeps a grant in memory: the session, the vault's key id, the data key inside the records cache, and the access (full or read only). The code it sends back is good for one exchange within 60 seconds.
+2. Reads the vault and sets up a missing one at first sign-in. If the account uses **Only My Devices**, it signs out the new session, shows how to use the local connector, and issues no code. The connector never uses an account’s password slot.
+3. Keeps the session, key ID, access level and verified sharing metadata in memory. The authorization code is good for one exchange within 60 seconds. A grant holds no data keys.
 
 A grant ends, and its tokens stop working at once, when:
 
 - **The session is revoked or expires** in Taskies (signing it out, "Sign out other devices", a password change). Every tool call and every refresh first reads the account's vault with the session (`GET /api/auth/vault`), so the next one answers `401` (or `invalid_grant`) and the client starts the sign-in again.
 - **A redeemed authorization code or rotated refresh token is presented again.** The server ends the grant, including its current tokens. A grant also needs a fresh sign-in after 1,024 refreshes to bound the credential history.
-- **The vault changes**: the account turned encryption on, off, or to another key. The grant ends and its session is signed out, so a server can never switch a connection to plaintext or another key; the person confirms by signing in again.
-- **`taskies-mcp` restarts**: grants, data keys and records live in memory only, so people sign in again.
+- **The vault changes.** If the key ID or access mode changes, the next tool call or token refresh ends the grant and signs the session out.
+- **`taskies-mcp` restarts.** Grants live in memory only, so people sign in again.
 - It is unused for 30 days, or the same account signs in an eleventh time (each account keeps its 10 most recently used grants). One server holds at most 1,024 grants across everyone; past that, the page says it is full. Up to 10 codes per account and 256 across the server can wait for exchange. An unused code expires after 60 seconds. The server checks every second for expired codes and idle grants and signs their sessions out.
 
 An account that still waits for an administrator's approval is told so and not connected. Accounts whose password sign-in needs a second step (two-factor authentication), and accounts that sign in with email or a passkey only, cannot use the page yet. They use the [stdio](#stdio) transport with `--token` on their own device.
 
-For encrypted accounts, writes follow the same rules as stdio. Each is sealed under the vault's key id before it leaves, a pulled record that is not an envelope of that key is left out (until an app has encrypted it again), and tools never write attachments. The sign-in does not move a password record after a rotation of the server's OPAQUE setup (rsauth ADR-017); the person's next sign-in in the Taskies app does that and wraps the password slot again.
+Writes follow the same rules as stdio. The connector seals every write under the account or group key. It skips unreadable records and never writes attachments. The hosted sign-in leaves OPAQUE setup rotation to the next sign-in in the Taskies app.
 
 ### OpenID Connect
 
@@ -188,7 +200,7 @@ When the API has `oidc` on ([env.md](./env.md#openid-connect)), the page offers 
 1. The button starts the authorization code flow with PKCE (`S256`), a `state` and a `nonce`, as that public client. The AI client's request waits in memory for at most 15 minutes under a random cookie of this browser (`HttpOnly`, `SameSite=Lax`, and `Secure` with the `__Host-` prefix over `https`).
 2. `GET /callback` takes an answer only from the browser that holds the cookie, once, with the right `state` and issuer (`iss`, RFC 9207, required when the provider promises it). Without the cookie, someone could start a connection for their own AI client, send another person the provider's address, and receive that person's tasks.
 3. `taskies-mcp` redeems the code at the provider and trades the ID token at `POST /api/auth/oidc/session`, where the API checks its signature, issuer, audience, expiry and nonce. Nothing of the provider's tokens is kept.
-4. An account with end-to-end encryption gets a second page for its encryption passphrase or a recovery key, since a provider sign-in opens no vault. Five wrong tries, or 15 minutes, end the sign-in and its session.
+4. The connector checks the same vault policy as password sign-in. It immediately signs out a device-only account and directs the person to the local connector.
 
 From there the connection is the same as after a password. The provider must be `https` (`http` only on this machine).
 
@@ -198,7 +210,9 @@ With **Read only** on the page, `tools/list` lists only the tools that never cha
 
 ### Trust
 
-Whoever runs an HTTP `taskies-mcp` can read the data of everyone who signs in there: it sees a password typed on its page (OPAQUE keeps it from the API, not from the page that runs the client), holds the data keys of encrypted accounts in memory, and reads every record its tools touch. The API server still sees neither the password nor the data key. The AI provider sees what the tools return. People should connect only to an MCP server whose operator they trust, or run their own; the sign-in page says so.
+The operator of a hosted connector can read the sign-in credentials you enter on its page and the records that it opens. The AI provider sees tool results. The Taskies API can open an account only while it has a server slot.
+
+**Only My Devices requires the [local stdio connector](#stdio).** Run `taskies-mcp login` on your own device. The hosted connector refuses these accounts, including those with a password slot. Never enter a vault passphrase or recovery key on a hosted page.
 
 Anyone can register a client, so the page shows where the code goes (the redirect host): a person who did not start the connection from their AI app should not sign in.
 

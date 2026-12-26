@@ -11,9 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { connect } from "./mcp-client.mjs";
 
 const base = process.argv[2];
-const secret = process.env.TEST_RECOVERY;
-delete process.env.TEST_RECOVERY;
-assert(secret && new URL(base).hostname === "127.0.0.1");
+assert.equal(new URL(base).hostname, "127.0.0.1");
 
 function protocol(browser) {
   const input = browser.stdio[3];
@@ -44,26 +42,38 @@ async function signIn(browser, address) {
   const send = protocol(browser);
   const { targetId } = await send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-  await send("Page.navigate", { url: address }, sessionId);
-  for (const [action, submit] of [
-    ["/authorize", 'form.querySelector("button[value=provider]").click()'],
-    ["/unlock", `form.elements.secret.value = ${JSON.stringify(secret)}; form.requestSubmit()`],
-  ]) {
-    // Navigation through the provider replaces the execution context. Wait for the intended
-    // form on the hosted origin before entering anything, without relying on fixed load times.
+  // The provider returns a device-only user first, then a server-openable account.
+  for (const deviceOnly of [true, false]) {
+    await send("Page.navigate", { url: address }, sessionId);
     for (;;) {
       const expression = `(() => {
-        if (location.origin !== ${JSON.stringify(base)}) return false;
-        const form = document.querySelector('form[action="${action}"]');
-        if (document.querySelector('[role=alert]')) return "error";
+        if (location.origin !== ${JSON.stringify(base)} || location.pathname !== "/authorize") return false;
+        const form = document.querySelector('form[action="/authorize"]');
         if (!form || document.readyState === "loading") return false;
-        ${submit};
+        if (form.elements.secret || document.querySelector('[role=alert]')) return "error";
+        form.querySelector("button[value=provider]").click();
         return true;
       })()`;
       const { result } = await send("Runtime.evaluate", { expression }, sessionId);
-      assert(result.value !== "error", `Hosted MCP rejected the ${action} step`);
+      assert.notEqual(result.value, "error", "Unexpected hosted sign-in form");
       if (result.value === true) break;
       await delay(100);
+    }
+    if (deviceOnly) {
+      for (;;) {
+        const expression = `(() => {
+          if (location.origin !== ${JSON.stringify(base)} || location.pathname !== "/callback") return false;
+          if (document.readyState === "loading") return false;
+          if (document.querySelector("form")) return "error";
+          return document.querySelector("[role=alert]")?.textContent || "error";
+        })()`;
+        const { result } = await send("Runtime.evaluate", { expression }, sessionId);
+        if (result.value) {
+          assert.match(result.value, /Only My Devices.*taskies-mcp.*stdio/);
+          break;
+        }
+        await delay(100);
+      }
     }
   }
 }

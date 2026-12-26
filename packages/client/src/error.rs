@@ -11,17 +11,23 @@ pub enum BridgeError {
     #[error("The Taskies session expired or was ended.")]
     Expired,
     /// The account has a vault, and this device holds no key for it.
-    #[error("This account is end-to-end encrypted, and it is locked on this device.")]
+    #[error("Only your devices can open this account, and it is locked on this device.")]
     Locked,
     /// The server's vault does not belong to the key this device holds, or the server says
     /// there is no vault any more. A person must confirm by signing in again.
-    #[error("The account's encryption key changed, or encryption was turned off on the server.")]
+    #[error("The account's encryption key changed.")]
     KeyChanged,
+    /// An account reset ended the vault this device remembers.
+    #[error("This account started over. Sign in again to set up the device.")]
+    StartedOver,
     /// The vault failed its seal or went back to an older epoch.
     #[error(
         "The server sent encryption keys that do not verify, so nothing was read or written. Check the account in the Taskies app."
     )]
     Tampered,
+    /// No app has made the account's key vault yet.
+    #[error("This account is not set up yet. Sign in once in the Taskies app, then try again.")]
+    NotSetUp,
     /// The account needs a second sign-in step (two-factor authentication), which this
     /// client does not offer.
     #[error("This account needs a second sign-in step, which is not offered here.")]
@@ -63,7 +69,8 @@ impl From<rsauth::vault::VaultError> for BridgeError {
         match error {
             VaultError::WrongSecret => Self::WrongSecret,
             VaultError::RecoveryTypo => Self::RecoveryTypo,
-            VaultError::Unproven => Self::KeyChanged,
+            VaultError::StartedOver => Self::StartedOver,
+            VaultError::Unproven | VaultError::OnlyMyDevices => Self::KeyChanged,
             VaultError::Seal | VaultError::Rollback | VaultError::Damaged => Self::Tampered,
             other => Self::Internal(other.to_string()),
         }

@@ -1,16 +1,12 @@
 //! The account's records, in memory only: what the sync API pulled and what the tools wrote.
 //!
-//! For an account with end-to-end encryption (`docs/e2ee.md`) the cache holds the data key:
-//! pulled envelopes are opened with it, and every write is sealed before it goes out, so
-//! plaintext never touches the disk and is never pushed; a pulled record that is not an envelope
-//! of the vault's key or one it replaced (or does not open) is left out. A record of a shared
-//! list is opened and sealed with the key of the list's group ([`crate::lists`]), and waits until
-//! that is open. For an account without a vault, records are kept as pulled, and an envelope is
-//! left out, so a tool never writes plaintext next to it.
+//! Every cache starts with an account key. Each pulled record must open under the current
+//! key, a retired key or the corresponding list's group key. Only validated records reach
+//! the tools. Every write is sealed before it leaves the client.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rsauth::vault::{Envelope, Group, Keys, Random, VaultError};
+use rsauth::vault::{Access, Envelope, Group, Keys, Random, VaultError};
 use serde_json::{Value, json};
 use taskies_crypto::{Part, Shared};
 use taskies_domain::sync::{INBOX_ID, Kind, Parts, join_incoming, list_of, member_view, split};
@@ -30,6 +26,7 @@ struct Entry {
 /// The account's current key first, which seals every write, then the keys it replaced, which
 /// still open records that no device encrypted again yet, and the keys of shared lists.
 struct Sealer {
+    access: Access,
     keys: Vec<Keys>,
     lists: Lists,
 }
@@ -166,16 +163,22 @@ fn internal(error: impl std::fmt::Display) -> BridgeError {
     BridgeError::Internal(error.to_string())
 }
 
+/// The sharing checks retained between hosted tool calls. No account keys, group keys,
+/// or record bodies survive in this state.
+#[derive(Default)]
+pub struct Bindings {
+    lists: Lists,
+    pinned: BTreeSet<String>,
+    sharing: Option<Seen>,
+}
+
 pub struct Cache {
-    /// `None` for an account without end-to-end encryption.
-    sealer: Option<Sealer>,
+    sealer: Sealer,
     /// The highest `seq` seen.
     pub cursor: i64,
     records: BTreeMap<(String, String), Entry>,
     /// Previously verified joined list IDs when the application evicts the underlying rows.
     pinned: BTreeSet<String>,
-    /// Lists of other owners. Encrypted accounts use the pinned groups in the sealer instead.
-    joined: BTreeSet<String>,
     /// Records left out because they did not open, since the last [`Cache::take_skipped`].
     skipped: usize,
     /// Pulled records of shared lists whose group is not open, and that group.
@@ -196,26 +199,17 @@ pub struct Pushed {
 impl Cache {
     /// A cache for an account with end-to-end encryption, under the vault's key and the ones
     /// it replaced.
-    pub fn sealed(keys: Keys, older: Vec<Keys>) -> Self {
+    pub fn sealed(keys: Keys, older: Vec<Keys>, access: Access) -> Self {
         let keys = std::iter::once(keys).chain(older).collect();
-        Self::with(Some(Sealer {
-            keys,
-            lists: Lists::default(),
-        }))
-    }
-
-    /// A cache for an account without end-to-end encryption.
-    pub fn plain() -> Self {
-        Self::with(None)
-    }
-
-    fn with(sealer: Option<Sealer>) -> Self {
         Self {
-            sealer,
+            sealer: Sealer {
+                keys,
+                access,
+                lists: Lists::default(),
+            },
             cursor: 0,
             records: BTreeMap::new(),
             pinned: BTreeSet::new(),
-            joined: BTreeSet::new(),
             skipped: 0,
             waiting: BTreeMap::new(),
             sharing: None,
@@ -225,25 +219,38 @@ impl Cache {
     /// Release record bodies without forgetting the account keys, sharing revision or
     /// previously checked list ownership. The next tool must pull from the beginning.
     pub fn discard_records(&mut self) {
-        if let Some(sealer) = &mut self.sealer {
-            self.pinned.extend(
-                self.records
-                    .keys()
-                    .filter(|(kind, id)| kind == Kind::Projects.as_str() && sealer.lists.joined(id))
-                    .map(|(_, id)| id.clone()),
-            );
-            sealer.lists.release_groups();
-        }
+        self.pinned.extend(
+            self.records
+                .keys()
+                .filter(|(kind, id)| {
+                    kind == Kind::Projects.as_str() && self.sealer.lists.joined(id)
+                })
+                .map(|(_, id)| id.clone()),
+        );
+        self.sealer.lists.release_groups();
         self.records.clear();
         self.waiting.clear();
-        self.joined.clear();
         self.skipped = 0;
         self.cursor = 0;
     }
 
-    /// The account's keys, the current one first; `None` without end-to-end encryption.
-    pub fn keys(&self) -> Option<&[Keys]> {
-        self.sealer.as_ref().map(|sealer| sealer.keys.as_slice())
+    /// Move ownership checks into a fresh cache, or back out after a hosted tool finishes.
+    /// Always drop open groups before their list bindings can leave the call.
+    pub fn swap_bindings(&mut self, bindings: &mut Bindings) {
+        self.sealer.lists.release_groups();
+        std::mem::swap(&mut self.sealer.lists, &mut bindings.lists);
+        std::mem::swap(&mut self.pinned, &mut bindings.pinned);
+        std::mem::swap(&mut self.sharing, &mut bindings.sharing);
+    }
+
+    /// The account's current key. Retired keys can only open earlier records.
+    pub(crate) fn key(&self) -> &Keys {
+        &self.sealer.keys[0]
+    }
+
+    /// Who can open the account, which decides how strictly shared lists are checked.
+    pub fn access(&self) -> Access {
+        self.sealer.access
     }
 
     /// The groups that records wait for.
@@ -261,21 +268,16 @@ impl Cache {
 
     /// The groups whose keys the tools' writes need.
     pub fn written(&self, puts: &[Put]) -> BTreeSet<String> {
-        let Some(sealer) = &self.sealer else {
-            return BTreeSet::new();
-        };
         puts.iter()
             .filter_map(|put| list_of(Kind::parse(&put.kind)?, put.data.as_ref()?))
-            .filter_map(|list| Some(sealer.lists.seals(list)?.0.to_owned()))
+            .filter_map(|list| Some(self.sealer.lists.seals(list)?.0.to_owned()))
             .collect()
     }
 
     /// Keeps an open group, and stores the records that waited for it.
     pub fn hold(&mut self, group: Group) {
         let id = group.header().group.clone();
-        if let Some(sealer) = &mut self.sealer {
-            sealer.lists.hold(group);
-        }
+        self.sealer.lists.hold(group);
         let mut waited: Vec<Value> = self
             .waiting
             .values()
@@ -289,30 +291,15 @@ impl Cache {
         }
     }
 
-    /// The vault's key id, `None` for an account without end-to-end encryption.
-    pub fn kid(&self) -> Option<String> {
-        self.sealer
-            .as_ref()
-            .map(|sealer| sealer.keys[0].kid().to_string())
-    }
-
     /// Stores one page of a pull (`pull` of `POST /api/v1/sync`) and the response's cursor.
     /// Returns `more`.
     pub fn pull(&mut self, response: &Value) -> BridgeResult<bool> {
         if let Some(shares) = response["shares"].as_array() {
-            if let Some(sealer) = &mut self.sealer {
-                let records = &self.records;
-                let project = |list: &str| (Kind::Projects.as_str().to_owned(), list.to_owned());
-                sealer.lists.set_joined(shares, |list| {
-                    self.pinned.contains(list) || records.contains_key(&project(list))
-                });
-            } else {
-                self.joined = shares
-                    .iter()
-                    .filter(|share| matches!(share["role"].as_str(), Some("editor" | "viewer")))
-                    .filter_map(|share| share["id"].as_str().map(str::to_owned))
-                    .collect();
-            }
+            let records = &self.records;
+            let project = |list: &str| (Kind::Projects.as_str().to_owned(), list.to_owned());
+            self.sealer.lists.set_joined(shares, |list| {
+                self.pinned.contains(list) || records.contains_key(&project(list))
+            });
         }
         for item in response["pull"]
             .as_array()
@@ -335,17 +322,13 @@ impl Cache {
                 kind: kind.clone(),
                 id: id.clone(),
                 data: Some(entry.data.clone()),
-                joined: kind == Kind::Projects.as_str()
-                    && self.sealer.as_ref().map_or_else(
-                        || self.joined.contains(id),
-                        |sealer| sealer.lists.joined(id),
-                    ),
+                joined: kind == Kind::Projects.as_str() && self.sealer.lists.joined(id),
             })
             .collect()
     }
 
     /// The push items for the tools' writes, with the `seq` the record had when read as `base`;
-    /// with a vault, each sealed under its key.
+    /// each record is sealed under the account or group key.
     pub fn changes(&self, puts: &[Put], random: &mut dyn Random) -> BridgeResult<Vec<Value>> {
         puts.iter()
             .map(|put| {
@@ -357,10 +340,7 @@ impl Cache {
                             put.kind
                         )));
                     }
-                    Some(data) => match &self.sealer {
-                        None => data.clone(),
-                        Some(sealer) => sealer.seal(random, &put.kind, &put.id, data)?,
-                    },
+                    Some(data) => self.sealer.seal(random, &put.kind, &put.id, data)?,
                 };
                 let previous = self.records.get(&(put.kind.clone(), put.id.clone()));
                 let base = previous.map(|entry| entry.seq);
@@ -374,10 +354,7 @@ impl Cache {
                 if let Some(entry) = previous
                     && let Some(kind) = Kind::parse(&put.kind)
                     && let Some(list) = list_of(kind, &entry.data)
-                    && self.sealer.as_ref().map_or_else(
-                        || self.joined.contains(list),
-                        |sealer| sealer.lists.joined(list),
-                    )
+                    && self.sealer.lists.joined(list)
                 {
                     change["sourceList"] = json!(list);
                 }
@@ -453,12 +430,7 @@ impl Cache {
     /// What is left of a write: the owner's private fields never reach a list of somebody else.
     fn kept(&self, kind: &str, data: Value) -> Value {
         let theirs = Kind::parse(kind).filter(|kind| {
-            list_of(*kind, &data).is_some_and(|list| {
-                self.sealer.as_ref().map_or_else(
-                    || self.joined.contains(list),
-                    |sealer| sealer.lists.joined(list),
-                )
-            })
+            list_of(*kind, &data).is_some_and(|list| self.sealer.lists.joined(list))
         });
         theirs
             .and_then(|kind| member_view(kind, &data))
@@ -486,17 +458,7 @@ impl Cache {
             self.records.remove(&key);
             return;
         }
-        let opened = match &mut self.sealer {
-            Some(sealer) => sealer.open(kind, id, data),
-            None if taskies_crypto::claims(data) => {
-                Err(Closed::Refused("an envelope without a key"))
-            }
-            None => parsed
-                .check_incoming(id, data)
-                .map(|()| data.clone())
-                .map_err(|_| Closed::Invalid),
-        };
-        match opened {
+        match self.sealer.open(kind, id, data) {
             Ok(data) => {
                 let data = self.kept(kind, data);
                 self.records.insert(key, Entry { seq, data });
@@ -510,9 +472,6 @@ impl Cache {
                 self.skipped += 1;
             }
             Err(Closed::Refused(why)) => {
-                // A plaintext leftover, a record of an unknown key, a damaged record, or an
-                // envelope in a plain account: the tools never see it, so they never write
-                // plaintext next to it.
                 tracing::warn!(kind, why, "client.records.skipped");
                 self.skipped += 1;
                 self.records.remove(&key);
@@ -534,7 +493,7 @@ pub fn brief(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rsauth::vault::{DataKey, Identity, Kid, Seat, Trust};
+    use rsauth::vault::{Caller, DataKey, Identity, Kid, Seat, Trust};
 
     use super::*;
 
@@ -543,7 +502,7 @@ mod tests {
     }
 
     fn cache() -> Cache {
-        Cache::sealed(keys(9), vec![keys(8)])
+        Cache::sealed(keys(9), vec![keys(8)], Access::Server)
     }
 
     fn sealed_with(byte: u8, kind: &str, id: &str, data: &Value) -> Value {
@@ -646,9 +605,18 @@ mod tests {
             manager: true,
         };
         let id = rsauth::vault::new_id(&mut random);
-        let (group, _) = owner
-            .create_group(&mut random, &keys(9), &mut Trust::new(), &id, &[seat])
-            .expect("group");
+        let (group, _) = Group::create(
+            &mut random,
+            Caller {
+                identity: &owner,
+                keys: &keys(9),
+                access: Access::Server,
+            },
+            &mut Trust::new(),
+            &id,
+            &[seat],
+        )
+        .expect("group");
         let shared = |kind: &str, record: &str, shared: Value, own: Option<Value>| {
             let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
             let mut part = |keys: &Keys, part, data: &Value| {
@@ -748,9 +716,18 @@ mod tests {
                 manager: true,
             };
             let id = rsauth::vault::new_id(&mut random);
-            let (group, _) = member
-                .create_group(&mut random, &keys(9), &mut Trust::new(), &id, &[seat])
-                .expect("group");
+            let (group, _) = Group::create(
+                &mut random,
+                Caller {
+                    identity: &member,
+                    keys: &keys(9),
+                    access: Access::Server,
+                },
+                &mut Trust::new(),
+                &id,
+                &[seat],
+            )
+            .expect("group");
             group
         };
         let (right, other) = (create(), create());
@@ -856,38 +833,10 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_account_keeps_records_as_pulled_and_skips_envelopes() {
-        let mut cache = Cache::plain();
-        let label = json!({ "id": "l1", "name": "Home", "createdAt": 1, "updatedAt": 1 });
-        cache
-            .pull(&json!({ "cursor": 4, "pull": [
-                { "kind": "labels", "id": "l1", "data": label, "seq": 2 },
-                { "kind": "labels", "id": "l2", "data": sealed("labels", "l2", &label), "seq": 3 },
-            ] }))
-            .expect("pull");
-        assert_eq!(cache.kid(), None);
-        assert_eq!(cache.take_skipped(), 1);
-        let records = cache.records();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].data, Some(label));
-
-        let renamed = json!({ "id": "l1", "name": "House" });
-        let puts = vec![Put {
-            kind: "labels".into(),
-            id: "l1".into(),
-            data: Some(renamed.clone()),
-            updated_at: 10,
-        }];
-        let mut random = |bytes: &mut [u8]| bytes.fill(2);
-        let changes = cache.changes(&puts, &mut random).expect("changes");
-        assert_eq!(changes[0]["data"], renamed);
-        assert_eq!(changes[0]["base"], 2);
-    }
-
-    #[test]
     fn tools_never_write_attachments() {
         let mut random = |bytes: &mut [u8]| bytes.fill(2);
-        for cache in [cache(), Cache::plain()] {
+        for access in [Access::Server, Access::OnlyMyDevices] {
+            let cache = Cache::sealed(keys(9), vec![], access);
             let put = Put {
                 kind: "attachments".into(),
                 id: "x".into(),

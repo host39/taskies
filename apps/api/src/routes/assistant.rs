@@ -15,7 +15,7 @@ use hyper_util::rt::TokioExecutor;
 use rustls::{ClientConfig, RootCertStore};
 use serde_json::{Value, json};
 use taskies_contracts::ErrorResponse;
-use taskies_middleware::{Caller, HttpError, JsonBody};
+use taskies_middleware::{Caller, HttpError, JsonBody, Session};
 use tokio::sync::Semaphore;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
@@ -72,6 +72,7 @@ async fn provider(State(state): State<AppState>, _caller: Caller) -> Response {
 async fn relay(
     State(state): State<AppState>,
     _caller: Caller,
+    session: Session,
     JsonBody(body): JsonBody<Value>,
 ) -> Result<Response, HttpError> {
     let config = state.config.assistant.as_ref().ok_or_else(|| {
@@ -116,6 +117,7 @@ async fn relay(
         .get_or_init(transport)
         .as_ref()
         .ok_or_else(provider_unavailable)?;
+    session.check(&state.auth).await?;
     let response = tokio::time::timeout(Duration::from_secs(30), client.request(request))
         .await
         .map_err(|_| {
@@ -138,14 +140,18 @@ async fn relay(
     }
 
     let body = Limited::new(response.into_body(), 8 * 1024 * 1024);
-    let stream = futures_util::stream::unfold(Some((body, permit)), |state| async move {
-        let (mut body, permit) = state?;
+    let pending = Some((body, permit, session, state.auth));
+    let stream = futures_util::stream::unfold(pending, |state| async move {
+        let (mut body, permit, session, auth) = state?;
         loop {
             let frame = tokio::time::timeout(Duration::from_secs(60), body.frame()).await;
             match frame {
                 Ok(Some(Ok(frame))) => {
                     if let Ok(bytes) = frame.into_data() {
-                        return Some((Ok(bytes), Some((body, permit))));
+                        // The session may have ended while waiting for the provider.
+                        // Headers are already sent, so a failed check closes the stream.
+                        session.check(&auth).await.ok()?;
+                        return Some((Ok(bytes), Some((body, permit, session, auth))));
                     }
                 }
                 Ok(None) => return None,

@@ -21,7 +21,7 @@ body:json {
       {
         "kind": "labels",
         "id": "l1",
-        "data": { "id": "l1", "name": "Older", "createdAt": 1796376600000, "updatedAt": 1796376500000 },
+        "data": { "kid": "{{kid}}", "sealed": "{{older}}" },
         "updatedAt": 1796376500000,
         "base": null
       }
@@ -34,7 +34,8 @@ assert {
   res.body.accepted.length: eq 0
   res.body.rejected[0].reason: eq conflict
   res.body.rejected[0].current.seq: eq {{labelSeq}}
-  res.body.rejected[0].current.data.name: eq Home
+  res.body.rejected[0].current.data.kid: eq {{kid}}
+  res.body.rejected[0].current.data.sealed: eq {{label}}
   res.body.pull[0].id: eq l1
 }
 

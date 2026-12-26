@@ -10,9 +10,10 @@ use axum::Router;
 use axum::http::StatusCode;
 use rsauth::opaque::generate_setup;
 use rsauth::testing::{FakeVerifier, Fakes};
-use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
+use rsauth::vault::{DataKey, Keys, Kid, Memory, RecoveryKey, Standing, new_id, standing};
 use rsauth::{NewAccounts, bind_to_server};
 use serde_json::{Value, json};
+use taskies_client::{Api, records::Cache, sync};
 use taskies_mcp::{Bridge, Profile, Store};
 
 use crate::helpers::testing::{
@@ -72,7 +73,11 @@ async fn encrypt(app: &Router, token: &str) -> Keys {
     let slot = keys
         .recovery(&mut source, &id, "Recovery key", &recovery)
         .expect("slot");
-    let vault = serde_json::to_value(keys.create(vec![slot], 1).expect("vault")).expect("json");
+    let identity = crate::helpers::testing::vault_identity(app, token, &mut source).await;
+    let vault = keys
+        .create(&mut source, &identity, vec![slot], None, 1)
+        .expect("vault");
+    let vault = serde_json::to_value(vault).expect("json");
     let response = call(app, "POST", "/api/auth/vault", Some(token), Some(vault)).await;
     assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
     keys
@@ -91,11 +96,13 @@ async fn a_task_added_by_mcp_can_be_completed_by_the_app() {
     let app = app().await;
     let token = sign_up(&app, "alice").await;
     let address = listen(&app).await;
+    let keys = encrypt(&app, &token).await;
     let folder = folder("synced-project");
     let store = Store::File(folder.join("default.json"));
     let mut profile = Profile::default();
     profile.server = format!("http://{address}/");
     profile.token = token.clone();
+    profile.keys = Some(keys.export().to_string());
     store.save(&profile).expect("profile");
     let mut bridge = Bridge::new(store);
 
@@ -132,7 +139,16 @@ async fn a_task_added_by_mcp_can_be_completed_by_the_app() {
         .iter()
         .find(|row| row["kind"] == "tasks")
         .expect("task");
-    let task: taskies_domain::Task = serde_json::from_value(row["data"].clone()).expect("task");
+    assert!(row["data"]["sealed"].is_string());
+    let mut device = Cache::sealed(keys, vec![], rsauth::vault::Access::OnlyMyDevices);
+    device.pull(&pulled.body).expect("pull");
+    let opened = device
+        .records()
+        .into_iter()
+        .find(|item| item.kind == "tasks")
+        .expect("opened task");
+    let task: taskies_domain::Task =
+        serde_json::from_value(opened.data.expect("data")).expect("task");
     assert_ne!(task.project_id, "inbox");
 
     // Apply the same domain completion the app uses, then push it with the app's sync route.
@@ -140,15 +156,23 @@ async fn a_task_added_by_mcp_can_be_completed_by_the_app() {
     let now = task.updated_at + 1_000;
     let local = "2026-12-25T10:00:00".parse().expect("clock");
     let completion = taskies_domain::tree::complete(&[task], &id, now, local).expect("completed");
+    let change = taskies_tools::Put {
+        kind: "tasks".into(),
+        id: id.clone(),
+        data: Some(json!(completion.changed[0])),
+        updated_at: now,
+    };
+    let server = reach(address);
+    let push = device
+        .changes(&[change], &mut |bytes: &mut [u8]| server.fill(bytes))
+        .expect("seal");
+    assert_eq!(push[0]["base"], row["seq"]);
     let pushed = call(
         &app,
         "POST",
         "/api/v1/sync",
         Some(&token),
-        Some(json!({
-            "push": [{ "kind": "tasks", "id": id, "base": row["seq"], "updatedAt": now,
-                       "data": completion.changed[0] }],
-        })),
+        Some(json!({ "push": push })),
     )
     .await;
     assert_eq!(
@@ -166,37 +190,117 @@ async fn a_task_added_by_mcp_can_be_completed_by_the_app() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// A first sign-in and the sharing identity that came with it.
+async fn sharing_account(
+    app: &Router,
+    server: &taskies_mcp::client::Server,
+    token: &str,
+) -> (Keys, rsauth::vault::Identity) {
+    use rsauth::vault::{Access, Sharing};
+
+    let memory = Memory::default();
+    sync::setup(server, token, &memory)
+        .await
+        .expect("first sign-in");
+    let (keys, checked) = sync::follow(server, token, None, &memory)
+        .await
+        .expect("open");
+    assert_eq!(checked.access(), Some(Access::Server));
+    let me = call(app, "GET", "/api/auth/me", Some(token), None).await;
+    let id = me.body["data"]["id"].as_str().expect("id");
+    let sharing = call(app, "GET", "/api/auth/sharing", Some(token), None).await;
+    let sharing: Sharing = serde_json::from_value(sharing.body["data"].clone()).expect("sharing");
+    let (identity, _) = sharing
+        .open(&keys, id, 0, Access::Server)
+        .expect("identity");
+    (keys, identity)
+}
+
 #[tokio::test]
 async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
-    let app = app().await;
-    let owner = sign_up(&app, "owner").await;
-    let member = sign_up(&app, "member").await;
-    let sync = "/api/v1/sync";
-    let project = |id: &str, name: &str, order: i32| {
-        json!({
-            "kind": "projects", "id": id, "updatedAt": 1,
-            "data": { "id": id, "name": name, "order": order, "createdAt": 1, "updatedAt": 1 },
-        })
+    use rsauth::vault::{Access, Caller, Group, Seat, Trust};
+
+    let app = opaque_app().await;
+    let owner = opaque_sign_up(&app, "owner", PASSWORD).await;
+    let member = opaque_sign_up(&app, "member", PASSWORD).await;
+    let address = listen(&app).await;
+    let server = reach(address);
+    let mut random = |bytes: &mut [u8]| server.fill(bytes);
+    let (keys, identity) = sharing_account(&app, &server, &owner).await;
+    let (member_keys, other) = sharing_account(&app, &server, &member).await;
+    let seats = [&identity, &other].map(|person| Seat {
+        account: person.account().to_owned(),
+        key: person.public(),
+        manager: person.account() == identity.account(),
+    });
+    let group_id = new_id(&mut random);
+    let caller = Caller {
+        identity: &identity,
+        keys: &keys,
+        access: Access::Server,
     };
-    let section = json!({
-        "kind": "sections", "id": "shared-login", "updatedAt": 1,
-        "data": {
+    let (group, change) =
+        Group::create(&mut random, caller, &mut Trust::new(), &group_id, &seats).expect("group");
+    let created = call(
+        &app,
+        "POST",
+        "/api/auth/sharing/groups",
+        Some(&owner),
+        Some(json!(change)),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let accepted = call(
+        &app,
+        "POST",
+        &format!("/api/auth/sharing/groups/{group_id}/accept"),
+        Some(&member),
+        None,
+    )
+    .await;
+    assert_eq!(accepted.status, StatusCode::NO_CONTENT, "{}", accepted.body);
+
+    let sync = "/api/v1/sync";
+    let project = |id: &str, name: &str, order: i32| taskies_tools::Put {
+        kind: "projects".into(),
+        id: id.into(),
+        updated_at: 1,
+        data: Some(
+            json!({ "id": id, "name": name, "order": order, "createdAt": 1, "updatedAt": 1 }),
+        ),
+    };
+    let section = taskies_tools::Put {
+        kind: "sections".into(),
+        id: "shared-login".into(),
+        updated_at: 1,
+        data: Some(json!({
             "id": "shared-login", "projectId": "a-shared", "name": "login",
             "createdAt": 1, "updatedAt": 1,
-        },
-    });
+        })),
+    };
+    // These records have only the shared fields. Use the same group binding a member receives.
+    let mut shared_cache = Cache::sealed(keys, vec![], Access::Server);
+    shared_cache
+        .pull(&json!({"shares": [{"id":"a-shared", "group":group_id, "role":"editor"}]}))
+        .expect("group binding");
+    shared_cache.hold(group);
+    let push = shared_cache
+        .changes(&[project("a-shared", "Work", 0), section], &mut random)
+        .expect("seal shared records");
     let shared = call(
         &app,
         "POST",
         sync,
         Some(&owner),
-        Some(json!({ "push": [project("a-shared", "Work", 0), section] })),
+        Some(json!({ "push": push })),
     )
     .await;
     assert_eq!(shared.status, StatusCode::OK, "{}", shared.body);
     assert_eq!(
         shared.body["accepted"].as_array().expect("accepted").len(),
-        2
+        2,
+        "{}",
+        shared.body
     );
 
     let invite = call(
@@ -222,22 +326,28 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
     .await;
     assert_eq!(accept.status, StatusCode::NO_CONTENT, "{}", accept.body);
 
+    let private = Cache::sealed(member_keys, vec![], Access::Server);
+    let push = private
+        .changes(
+            &[
+                project("z-mine", "Work", 9),
+                project("option-one", "Ideas", 10),
+                project("option-two", "Ideas", 11),
+            ],
+            &mut random,
+        )
+        .expect("seal own records");
     let own = call(
         &app,
         "POST",
         sync,
         Some(&member),
-        Some(json!({ "push": [
-            project("z-mine", "Work", 9),
-            project("option-one", "Ideas", 10),
-            project("option-two", "Ideas", 11),
-        ] })),
+        Some(json!({ "push": push })),
     )
     .await;
     assert_eq!(own.status, StatusCode::OK, "{}", own.body);
     let before = own.body["cursor"].as_i64().expect("cursor");
 
-    let address = listen(&app).await;
     let folder = folder("quick-add-lists");
     let path = folder.join("default.json");
     Store::File(path.clone())
@@ -245,7 +355,7 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
             server: format!("http://{address}/"),
             token: member.clone(),
             keys: None,
-            epoch: 0,
+            memory: Memory::default(),
             sharing: None,
         })
         .expect("profile");
@@ -322,32 +432,41 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
         Some(json!({ "cursor": 0 })),
     )
     .await;
-    let tasks: Vec<_> = theirs.body["pull"]
-        .as_array()
-        .expect("pull")
-        .iter()
-        .filter(|record| record["kind"] == "tasks")
-        .map(|record| &record["data"]["title"])
+    assert!(!theirs.body.to_string().contains("Update"));
+    shared_cache
+        .pull(&json!({"pull":theirs.body["pull"]}))
+        .expect("pull shared writes");
+    let tasks: Vec<_> = shared_cache
+        .records()
+        .into_iter()
+        .filter(|record| record.kind == "tasks")
+        .map(|record| record.data.expect("data")["title"].clone())
         .collect();
-    assert_eq!(tasks, [&json!("Update")]);
+    assert_eq!(tasks, [json!("Update")]);
     let _ = std::fs::remove_dir_all(folder);
 }
 
-/// The stdio bridge runs the tools on the device for an account with a vault, and the server
-/// only ever holds ciphertext; a plain account is served the same way, in the clear.
+/// The stdio bridge runs the same tools with a local key or with a server-openable vault.
 #[tokio::test]
-async fn the_bridge_serves_encrypted_and_plain_accounts() {
-    let app = app().await;
-    let token = sign_up(&app, "alice").await;
+async fn the_bridge_serves_both_vault_access_modes() {
+    let app = opaque_app().await;
+    let token = opaque_sign_up(&app, "alice", PASSWORD).await;
     let keys = encrypt(&app, &token).await;
     let address = listen(&app).await;
     let folder = folder("bridge");
     let path = folder.join("default.json");
+    let vault = call(&app, "GET", "/api/auth/vault", Some(&token), None).await;
+    let header = serde_json::from_value(vault.body["data"].clone()).expect("header");
+    let Standing::Ready(memory) =
+        standing(Some(&keys), &Memory::default(), Some(&header), &[]).expect("vault standing")
+    else {
+        panic!("the held key must open the vault");
+    };
     let profile = Profile {
         server: format!("http://{address}/"),
         token: token.clone(),
         keys: Some(keys.export().to_string()),
-        epoch: 1,
+        memory,
         sharing: None,
     };
     Store::File(path.clone()).save(&profile).expect("profile");
@@ -408,7 +527,7 @@ async fn the_bridge_serves_encrypted_and_plain_accounts() {
     assert!(text(&answer).contains("locked"));
 
     // A device that never unlocked finds the vault and refuses: also "locked".
-    locked.epoch = 0;
+    locked.memory = Memory::default();
     Store::File(path.clone()).save(&locked).expect("profile");
     let answer = Bridge::new(Store::File(path.clone()))
         .line(&add.to_string())
@@ -417,13 +536,19 @@ async fn the_bridge_serves_encrypted_and_plain_accounts() {
     assert_eq!(answer["result"]["isError"], true);
     assert!(text(&answer).contains("locked"));
 
-    // An account without a vault runs on the device too, on its records in the clear...
-    let bob = sign_up(&app, "bob").await;
-    let mut plain = profile.clone();
-    plain.token = bob.clone();
-    plain.keys = None;
-    plain.epoch = 0;
-    Store::File(path.clone()).save(&plain).expect("profile");
+    // A brand-new account starts with a server-openable vault, still using envelopes.
+    let bob = opaque_sign_up(&app, "bob", PASSWORD).await;
+    sync::setup(&reach(address), &bob, &Memory::default())
+        .await
+        .expect("first sign-in");
+    let managed = Profile {
+        server: format!("http://{address}/"),
+        token: bob.clone(),
+        keys: None,
+        memory: Memory::default(),
+        sharing: None,
+    };
+    Store::File(path.clone()).save(&managed).expect("profile");
     let mut bridge = Bridge::new(Store::File(path.clone()));
     bridge_project(&mut bridge, "Groceries").await;
     let answer = bridge.line(&add.to_string()).await.expect("answer");
@@ -431,25 +556,29 @@ async fn the_bridge_serves_encrypted_and_plain_accounts() {
     let answer = bridge.line(&search.to_string()).await.expect("answer");
     assert!(text(&answer).contains("Buy oat milk"), "{answer}");
     let pulled = call(&app, "POST", "/api/v1/sync", Some(&bob), Some(json!({}))).await;
-    assert!(pulled.body.to_string().contains("oat milk"));
+    assert!(!pulled.body.to_string().contains("oat milk"));
+    assert!(
+        pulled.body["pull"]
+            .as_array()
+            .expect("pull")
+            .iter()
+            .any(|row| row["data"]["sealed"].is_string())
+    );
 
-    // ...but a device that holds a key refuses a server that says there is no vault.
-    plain.keys = profile.keys.clone();
-    plain.epoch = profile.epoch;
-    Store::File(path.clone()).save(&plain).expect("profile");
+    // A fresh device with only a session opens the same data through the server.
+    Store::File(path.clone()).save(&managed).expect("profile");
     let answer = Bridge::new(Store::File(path.clone()))
-        .line(&add.to_string())
+        .line(&search.to_string())
         .await
         .expect("answer");
-    assert_eq!(answer["result"]["isError"], true);
-    assert!(text(&answer).contains("turned off"), "{answer}");
+    assert_eq!(answer["result"]["isError"], false, "{answer}");
+    assert!(text(&answer).contains("Buy oat milk"), "{answer}");
     let _ = std::fs::remove_dir_all(folder);
 }
 
-/// A signed end of encryption can be one the server refused earlier and kept: the bridge sends
-/// nothing in the clear until the person confirms it.
+/// A device holding the old key cannot write after the account starts over.
 #[tokio::test]
-async fn the_bridge_does_not_follow_a_signed_end() {
+async fn the_bridge_stops_when_the_account_starts_over() {
     let app = opaque_app().await;
     let token = opaque_sign_up(&app, "alice", PASSWORD).await;
     let keys = encrypt(&app, &token).await;
@@ -459,16 +588,26 @@ async fn the_bridge_does_not_follow_a_signed_end() {
     profile.server = format!("http://{}", listen(&app).await);
     profile.token = token.clone();
     profile.keys = Some(keys.export().to_string());
-    profile.epoch = 1;
-    Store::File(path.clone()).save(&profile).expect("profile");
-
     let vault = call(&app, "GET", "/api/auth/vault", Some(&token), None).await;
     let header = serde_json::from_value(vault.body["data"].clone()).expect("header");
-    let end = keys.disable(&header, Some(1)).expect("an end");
-    let end = serde_json::to_value(end).expect("json");
-    let uri = "/api/auth/vault/disable";
-    let ended = call(&app, "POST", uri, Some(&token), Some(end)).await;
-    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{}", ended.body);
+    let Standing::Ready(memory) =
+        standing(Some(&keys), &Memory::default(), Some(&header), &[]).expect("vault standing")
+    else {
+        panic!("the held key must open the vault");
+    };
+    profile.memory = memory;
+    Store::File(path.clone()).save(&profile).expect("profile");
+
+    let uri = "/api/auth/vault/start-over";
+    let ended = call(
+        &app,
+        "POST",
+        uri,
+        Some(&token),
+        Some(json!({ "kid": header.kid })),
+    )
+    .await;
+    assert!(ended.status.is_success(), "{}", ended.body);
 
     let add = tool(1, "add_task", json!({ "text": "Buy oat milk" }));
     let answer = Bridge::new(Store::File(path.clone()))
@@ -476,14 +615,13 @@ async fn the_bridge_does_not_follow_a_signed_end() {
         .await
         .expect("answer");
     assert_eq!(answer["result"]["isError"], true);
-    assert!(text(&answer).contains("turned off"), "{answer}");
+    assert!(text(&answer).contains("started over"), "{answer}");
     let pulled = call(&app, "POST", "/api/v1/sync", Some(&token), Some(json!({}))).await;
     assert_eq!(pulled.body["pull"], json!([]));
     let _ = std::fs::remove_dir_all(folder);
 }
 
-/// Drops the fields that differ between two runs of one script (ids and times), so the answers
-/// of a plain and an encrypted account can be compared.
+/// Drops the fields that differ between two runs of one script (ids and times).
 fn comparable(value: &Value) -> Value {
     match value {
         Value::Object(map) => map
@@ -504,24 +642,29 @@ fn comparable(value: &Value) -> Value {
     }
 }
 
-/// One script of every tool, run through the bridge on a plain and on an encrypted account:
-/// the answers match, and the encrypted account's records on the server stay envelopes.
+/// The same tools and record format work in both vault access modes.
 #[tokio::test]
-async fn every_tool_answers_alike_with_and_without_encryption() {
-    let app = app().await;
-    let plain = sign_up(&app, "plain").await;
-    let sealed = sign_up(&app, "sealed").await;
+async fn every_tool_answers_alike_in_both_vault_access_modes() {
+    let app = opaque_app().await;
+    let managed = opaque_sign_up(&app, "managed", PASSWORD).await;
+    let sealed = opaque_sign_up(&app, "sealed", PASSWORD).await;
     let keys = encrypt(&app, &sealed).await;
     let address = listen(&app).await;
+    sync::setup(&reach(address), &managed, &Memory::default())
+        .await
+        .expect("first sign-in");
     let folder = folder("alike");
     let mut bridges = Vec::new();
-    for (name, token, keys) in [("plain", &plain, None), ("sealed", &sealed, Some(&keys))] {
+    for (name, token, keys) in [
+        ("managed", &managed, None),
+        ("sealed", &sealed, Some(&keys)),
+    ] {
         let path = folder.join(format!("{name}.json"));
         let profile = Profile {
             server: format!("http://{address}/"),
             token: token.clone(),
             keys: keys.map(|keys| keys.export().to_string()),
-            epoch: i64::from(keys.is_some()),
+            memory: Memory::default(),
             sharing: None,
         };
         Store::File(path.clone()).save(&profile).expect("profile");
@@ -602,8 +745,22 @@ async fn every_tool_answers_alike_with_and_without_encryption() {
             .all(|record| record["data"].is_null() || record["data"]["sealed"].is_string())
     );
     assert!(!pulled.body.to_string().contains("plumber"));
-    let pulled = call(&app, "POST", "/api/v1/sync", Some(&plain), Some(json!({}))).await;
-    assert!(pulled.body.to_string().contains("plumber"));
+    let pulled = call(
+        &app,
+        "POST",
+        "/api/v1/sync",
+        Some(&managed),
+        Some(json!({})),
+    )
+    .await;
+    assert!(!pulled.body.to_string().contains("plumber"));
+    assert!(
+        pulled.body["pull"]
+            .as_array()
+            .expect("pull")
+            .iter()
+            .all(|row| { row["data"].is_null() || row["data"]["sealed"].is_string() })
+    );
     let _ = std::fs::remove_dir_all(folder);
 }
 
@@ -870,9 +1027,9 @@ async fn connect(mcp: &Router, client: &str, extra: &[(&str, &str)]) -> (String,
     )
 }
 
-/// A person who asks for encryption must never be connected to a plain account.
+/// Submitting a stale sign-in form cannot open a session or enroll a vault.
 #[tokio::test]
-async fn explicit_encryption_requires_an_available_vault() {
+async fn the_hosted_connector_rejects_the_retired_form() {
     let app = opaque_app().await;
     let token = opaque_sign_up(&app, "alice", PASSWORD).await;
     let mcp =
@@ -894,13 +1051,13 @@ async fn explicit_encryption_requires_an_available_vault() {
         ],
     )
     .await;
-    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
-    assert!(refused.text.contains("could not confirm encryption"));
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(refused.text.contains("local connector"));
+    assert!(!refused.text.contains("expect encryption"));
     assert!(!refused.headers.contains_key("location"));
     assert_eq!(count().await, before);
-    let response = call(&app, "POST", "/api/v1/sync", Some(&token), Some(json!({}))).await;
-    assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(response.body["pull"], json!([]));
+    let response = call(&app, "GET", "/api/auth/vault", Some(&token), None).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
 }
 
 /// The HTTP transport is its own OAuth server: a client registers, a person signs in on its page
@@ -908,7 +1065,21 @@ async fn explicit_encryption_requires_an_available_vault() {
 /// session that sign-in opened, which revoking in Taskies ends.
 #[tokio::test]
 async fn the_http_transport_signs_people_in_with_oauth() {
-    let app = opaque_app().await;
+    use axum::extract::Request;
+    use axum::middleware::map_request;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let opens = Arc::new(AtomicUsize::new(0));
+    let observed = opens.clone();
+    let app = opaque_app()
+        .await
+        .layer(map_request(move |request: Request| {
+            if request.uri().path() == "/api/auth/vault/open" {
+                observed.fetch_add(1, Ordering::Relaxed);
+            }
+            async move { request }
+        }));
     let alice = opaque_sign_up(&app, "alice", PASSWORD).await;
     let bob = opaque_sign_up(&app, "bob", PASSWORD).await;
     let address = listen(&app).await;
@@ -971,6 +1142,9 @@ async fn the_http_transport_signs_people_in_with_oauth() {
     )
     .await;
     assert_eq!(shown.status, StatusCode::OK);
+    assert!(!shown.text.contains("passphrase"));
+    assert!(!shown.text.contains("recovery key"));
+    assert!(!shown.text.contains(r#"name="secret""#));
     assert!(shown.text.contains("Test Client") && shown.text.contains("127.0.0.1"));
     assert!(
         shown
@@ -1062,7 +1236,8 @@ async fn the_http_transport_signs_people_in_with_oauth() {
     let response = call(&mcp, "POST", "/mcp", Some(&access), Some(list.clone())).await;
     assert!(response.body.to_string().contains("add_task"));
 
-    // Tools run on the caller's records and write through the sync API.
+    // Only tool calls open the account. Each one needs a fresh handover.
+    assert_eq!(opens.load(Ordering::Relaxed), 0);
     let project = tool(97, "add_project", json!({ "name": "Garden" }));
     let response = call(&mcp, "POST", "/mcp", Some(&access), Some(project)).await;
     assert_eq!(
@@ -1078,7 +1253,14 @@ async fn the_http_transport_signs_people_in_with_oauth() {
         response.body
     );
     let pulled = call(&app, "POST", "/api/v1/sync", Some(&alice), Some(json!({}))).await;
-    assert!(pulled.body.to_string().contains("Water the plants"));
+    assert_eq!(opens.load(Ordering::Relaxed), 2);
+    assert!(!pulled.body.to_string().contains("Water the plants"));
+    assert_eq!(pulled.body["pull"].as_array().expect("pull").len(), 2);
+    assert!(pulled.body["pull"][0]["data"]["sealed"].is_string());
+    let search = tool(4, "search_tasks", json!({ "text": "plants" }));
+    let found = call(&mcp, "POST", "/mcp", Some(&access), Some(search.clone())).await;
+    assert!(found.body.to_string().contains("Water the plants"));
+    assert_eq!(opens.load(Ordering::Relaxed), 3);
 
     // Each connection sees its own account only; a read-only one cannot write.
     let (bobs, _) = connect(
@@ -1091,7 +1273,6 @@ async fn the_http_transport_signs_people_in_with_oauth() {
         ],
     )
     .await;
-    let search = tool(4, "search_tasks", json!({ "text": "plants" }));
     let theirs = call(&mcp, "POST", "/mcp", Some(&bobs), Some(search.clone())).await;
     assert_eq!(theirs.body["result"]["isError"], false, "{}", theirs.body);
     assert!(!theirs.body.to_string().contains("Water the plants"));
@@ -1195,8 +1376,8 @@ async fn the_http_transport_signs_people_in_with_oauth() {
 }
 
 /// Gives `token`'s account a vault with a recovery key slot, and a password slot when an export
-/// key is given. Returns the keys and the recovery key.
-async fn vault_with(app: &Router, token: &str, export_key: Option<&[u8]>) -> (Keys, RecoveryKey) {
+/// key is given. The account has no server slot.
+async fn vault_with(app: &Router, token: &str, export_key: Option<&[u8]>) {
     // Fresh bytes per vault (two accounts never share a key), counted from a random seed.
     let seed = *uuid::Uuid::new_v4().as_bytes();
     let mut counter = 0u8;
@@ -1220,31 +1401,74 @@ async fn vault_with(app: &Router, token: &str, export_key: Option<&[u8]>) -> (Ke
                 .expect("slot"),
         );
     }
-    let vault = serde_json::to_value(keys.create(slots, 1).expect("vault")).expect("json");
+    let identity = crate::helpers::testing::vault_identity(app, token, &mut source).await;
+    let next = call(app, "GET", "/api/auth/vault/next", Some(token), None).await;
+    let epoch = next.body["data"]["epoch"].as_i64().expect("epoch");
+    let vault = keys
+        .create(&mut source, &identity, slots, None, epoch)
+        .expect("vault");
+    let vault = serde_json::to_value(vault).expect("json");
     let response = call(app, "POST", "/api/auth/vault", Some(token), Some(vault)).await;
     assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
-    (keys, recovery)
 }
 
-/// Encrypted accounts over HTTP: the sign-in password opens the vault's password slot with no
-/// other prompt; without one, the page needs the passphrase or a recovery key. The tools read the
-/// records decrypted in memory, and every write reaches the server sealed.
+fn local_only(page: &Page) {
+    assert_eq!(page.status, StatusCode::FORBIDDEN, "{}", page.text);
+    assert!(page.text.contains("Only My Devices"));
+    assert!(page.text.contains("taskies-mcp") && page.text.contains("stdio"));
+    assert!(!page.text.contains("<form"));
+    assert!(!page.headers.contains_key("location"));
+    assert!(!page.headers.contains_key("set-cookie"));
+}
+
+/// Even a matching OPAQUE password slot cannot grant the hosted connector access.
+#[tokio::test]
+async fn hosted_sign_in_refuses_device_only_accounts_with_or_without_a_password_slot() {
+    let app = opaque_app().await;
+    let server = reach(listen(&app).await);
+    let mcp = taskies_mcp::http::router(server.clone(), URL, Vec::new()).expect("router");
+    let client = register(&mcp).await;
+    for username in ["withslot", "noslot"] {
+        let token = opaque_sign_up(&app, username, PASSWORD).await;
+        let signed = taskies_client::signin::password(&server, username, PASSWORD, None, "test")
+            .await
+            .expect("signed in");
+        let slot = (username == "withslot").then_some(signed.export_key.as_slice());
+        vault_with(&app, &token, slot).await;
+        let sessions = async || {
+            let list = call(&app, "GET", "/api/auth/sessions", Some(&token), None).await;
+            assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+            list.body.to_string().matches("userAgent").count()
+        };
+        let before = sessions().await;
+        let refused = authorize(
+            &mcp,
+            &client,
+            &[("username", username), ("password", PASSWORD)],
+        )
+        .await;
+        local_only(&refused);
+        assert_eq!(sessions().await, before);
+        let header = sync::vault(&server, &token)
+            .await
+            .expect("read vault")
+            .expect("header");
+        assert_eq!(header.access(), rsauth::vault::Access::OnlyMyDevices);
+        assert_eq!(header.password().is_some(), slot.is_some());
+    }
+}
+
+/// A server-openable account can use the tools. Every write reaches the API sealed.
 #[tokio::test]
 async fn the_http_transport_serves_encrypted_accounts() {
     let app = opaque_app().await;
     let carol = opaque_sign_up(&app, "carol", PASSWORD).await;
-    let dave = opaque_sign_up(&app, "dave", PASSWORD).await;
     let address = listen(&app).await;
     let server = reach(address);
-    let export = taskies_client::signin::password(&server, "carol", PASSWORD, None, "test")
-        .await
-        .expect("signed in");
-    vault_with(&app, &carol, Some(&export.export_key)).await;
-    let (_, recovery) = vault_with(&app, &dave, None).await;
     let mcp = taskies_mcp::http::router(reach(address), URL, Vec::new()).expect("router");
     let client = register(&mcp).await;
 
-    // The password slot unlocks at sign-in.
+    // A first sign-in enrolls the account with a server slot.
     let (access, _) = connect(
         &mcp,
         &client,
@@ -1263,7 +1487,7 @@ async fn the_http_transport_serves_encrypted_accounts() {
         "add_task",
         json!({ "text": "Renew the passport #Documents" }),
     );
-    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(add.clone())).await;
+    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(add)).await;
     assert_eq!(
         response.body["result"]["isError"], false,
         "{}",
@@ -1365,59 +1589,7 @@ async fn the_http_transport_serves_encrypted_accounts() {
     assert!(!pulled.body.to_string().contains("passport"));
     assert!(!pulled.body.to_string().contains("Travel"));
 
-    // Without a password slot the page asks; a wrong key is refused, a recovery key opens it.
-    let asked = authorize(
-        &mcp,
-        &client,
-        &[("username", "dave"), ("password", PASSWORD)],
-    )
-    .await;
-    assert_eq!(asked.status, StatusCode::UNAUTHORIZED);
-    assert!(
-        asked.text.contains("passphrase or a recovery key"),
-        "{}",
-        asked.text
-    );
-    let wrong = authorize(
-        &mcp,
-        &client,
-        &[
-            ("username", "dave"),
-            ("password", PASSWORD),
-            ("secret", "a wrong passphrase here"),
-        ],
-    )
-    .await;
-    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
-    let key = recovery.format();
-    let (access, _) = connect(
-        &mcp,
-        &client,
-        &[
-            ("username", "dave"),
-            ("password", PASSWORD),
-            ("secret", key.as_str()),
-        ],
-    )
-    .await;
-    let project = tool(97, "add_project", json!({ "name": "Documents" }));
-    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(project)).await;
-    assert_eq!(
-        response.body["result"]["isError"], false,
-        "{}",
-        response.body
-    );
-    let response = call(&mcp, "POST", "/mcp", Some(&access), Some(add)).await;
-    assert_eq!(
-        response.body["result"]["isError"], false,
-        "{}",
-        response.body
-    );
-    let pulled = call(&app, "POST", "/api/v1/sync", Some(&dave), Some(json!({}))).await;
-    assert!(!pulled.body.to_string().contains("passport"));
-
-    // A vault that appears after the sign-in (encryption turned on) ends the connection: the
-    // person signs in again, so the server can never write in the clear next to envelopes.
+    // Starting over ends the connection. A tool cannot create a new vault.
     let erin = opaque_sign_up(&app, "erin", PASSWORD).await;
     let (access, _) = connect(
         &mcp,
@@ -1427,9 +1599,46 @@ async fn the_http_transport_serves_encrypted_accounts() {
     .await;
     let response = call(&mcp, "POST", "/mcp", Some(&access), Some(search.clone())).await;
     assert_eq!(response.status, StatusCode::OK);
-    vault_with(&app, &erin, None).await;
+    let (_, refresh) = connect(
+        &mcp,
+        &client,
+        &[("username", "erin"), ("password", PASSWORD)],
+    )
+    .await;
+    let header = sync::vault(&server, &erin)
+        .await
+        .expect("vault")
+        .expect("header");
+    let ended = call(
+        &app,
+        "POST",
+        "/api/auth/vault/start-over",
+        Some(&erin),
+        Some(json!({"kid": header.kid})),
+    )
+    .await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{}", ended.body);
+    let refreshed = form(
+        &mcp,
+        "/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", &refresh),
+            ("client_id", &client),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(refreshed.status, StatusCode::BAD_REQUEST);
+    assert!(refreshed.text.contains("invalid_grant"));
     let response = call(&mcp, "POST", "/mcp", Some(&access), Some(search)).await;
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    assert!(
+        sync::vault(&server, &erin)
+            .await
+            .expect("read vault")
+            .is_none()
+    );
 }
 
 /// An OpenID Connect provider on a local socket: its discovery document, and a token endpoint that
@@ -1524,20 +1733,6 @@ async fn back(mcp: &Router, cookie: Option<&str>, query: &[(&str, &str)]) -> Pag
     .await
 }
 
-/// Posts the passphrase page.
-async fn unlock(mcp: &Router, cookie: &str, secret: &str, origin: &str) -> Page {
-    let body = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("secret", secret)
-        .finish();
-    let request = axum::http::Request::post("/unlock")
-        .header("content-type", "application/x-www-form-urlencoded")
-        .header("origin", origin)
-        .header("cookie", cookie)
-        .body(body.into())
-        .expect("request");
-    page(mcp, request).await
-}
-
 /// Exchanges the code of a finished sign-in and returns the access token.
 async fn exchange(mcp: &Router, client: &str, signed: &Page) -> String {
     assert_eq!(signed.status, StatusCode::SEE_OTHER, "{}", signed.text);
@@ -1559,7 +1754,7 @@ async fn exchange(mcp: &Router, client: &str, signed: &Page) -> String {
 }
 
 /// Signing in at the API's OpenID Connect provider: the answer counts only in the browser that
-/// started it and only with its `state` and issuer, and an encrypted account is unlocked after.
+/// started it and only with its `state` and issuer. Only server-openable accounts connect.
 #[tokio::test]
 async fn the_http_transport_signs_people_in_at_the_provider() {
     let issuer = provider().await;
@@ -1642,58 +1837,49 @@ async fn the_http_transport_signs_people_in_at_the_provider() {
     let found = call(&mcp, "POST", "/mcp", Some(&access), Some(search.clone())).await;
     assert_eq!(found.body["result"]["isError"], false, "{}", found.body);
 
-    // Jane turns encryption on: the next sign-in asks for the recovery key.
+    // After a reset Jane uses a device-only vault. The hosted connector must refuse it.
     let bound = bind_to_server(PUBLIC_URL, "nonce-app");
     accept(&fakes, &issuer, &bound);
     let body = json!({ "idToken": format!("jwt.{bound}"), "nonce": "nonce-app" });
     let jane = call(&app, "POST", "/api/auth/oidc/session", None, Some(body)).await;
     let jane = jane.body["data"]["token"].as_str().expect("token");
-    let (_, recovery) = vault_with(&app, jane, None).await;
-    let recovery = recovery.format();
-    let locked = async || {
-        let (jar, sent) = leave(&mcp, &client).await;
-        accept(&fakes, &issuer, &sent["nonce"]);
-        let answer = [
-            ("code", sent["nonce"].as_str()),
-            ("state", &sent["state"]),
-            ("iss", &issuer),
-        ];
-        let asked = back(&mcp, Some(&jar), &answer).await;
-        assert_eq!(asked.status, StatusCode::OK, "{}", asked.text);
-        assert!(asked.text.contains("Unlock your tasks"), "{}", asked.text);
-        cookie(&asked)
-    };
-    let jar = locked().await;
-    for origin in ["https://evil.example", "null"] {
-        let cross = unlock(&mcp, &jar, &recovery, origin).await;
-        assert_eq!(cross.status, StatusCode::FORBIDDEN);
-    }
-    let wrong = unlock(&mcp, &jar, "", URL).await;
-    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
-    let signed = unlock(&mcp, &cookie(&wrong), &recovery, URL).await;
-    let access = exchange(&mcp, &client, &signed).await;
-    let found = call(&mcp, "POST", "/mcp", Some(&access), Some(search)).await;
-    assert_eq!(found.body["result"]["isError"], false, "{}", found.body);
-
-    // Too many wrong tries end the sign-in and its session.
+    let vault = call(&app, "GET", "/api/auth/vault", Some(jane), None).await;
+    let ended = call(
+        &app,
+        "POST",
+        "/api/auth/vault/start-over",
+        Some(jane),
+        Some(json!({"kid": vault.body["data"]["kid"]})),
+    )
+    .await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{}", ended.body);
+    vault_with(&app, jane, None).await;
     let sessions = async || {
         let list = call(&app, "GET", "/api/auth/sessions", Some(jane), None).await;
         assert_eq!(list.status, StatusCode::OK, "{}", list.body);
         list.body.to_string().matches("userAgent").count()
     };
     let before = sessions().await;
-    let mut jar = locked().await;
-    assert_eq!(sessions().await, before + 1);
-    for _ in 1..taskies_mcp::oidc::TRIES {
-        jar = cookie(&unlock(&mcp, &jar, "", URL).await);
-    }
-    let ended = unlock(&mcp, &jar, "", URL).await;
-    assert!(!ended.headers.contains_key("set-cookie"));
+    let (jar, sent) = leave(&mcp, &client).await;
+    accept(&fakes, &issuer, &sent["nonce"]);
+    let answer = [
+        ("code", sent["nonce"].as_str()),
+        ("state", &sent["state"]),
+        ("iss", &issuer),
+    ];
+    let refused = back(&mcp, Some(&jar), &answer).await;
+    local_only(&refused);
     assert_eq!(
-        unlock(&mcp, &jar, &recovery, URL).await.status,
+        back(&mcp, Some(&jar), &answer).await.status,
         StatusCode::BAD_REQUEST
     );
+    for origin in [URL, "https://evil.example", "null"] {
+        let removed = form(&mcp, "/unlock", &[], Some(origin)).await;
+        assert_eq!(removed.status, StatusCode::NOT_FOUND);
+    }
     assert_eq!(sessions().await, before);
+    let ended = call(&mcp, "POST", "/mcp", Some(&access), Some(search)).await;
+    assert_eq!(ended.status, StatusCode::UNAUTHORIZED);
 }
 
 /// A first sign-in at the provider that waits for approval does not connect anything.
@@ -1718,8 +1904,8 @@ async fn an_account_that_waits_for_approval_does_not_connect() {
     assert!(refused.text.contains("approval"), "{}", refused.text);
 }
 
-/// Chrome supplies the forms' Origin itself. An identity provider signs Jane in, then the
-/// browser unlocks her encrypted vault and returns the authorization code to a loopback client.
+/// Chromium supplies the form's Origin itself. Jane gets local connector guidance.
+/// A second account can sign in and return an authorization code to the loopback client.
 #[tokio::test]
 #[ignore = "requires Node 22+ and Chrome, run separately in CI"]
 async fn hosted_mcp_chromium() {
@@ -1743,13 +1929,21 @@ async fn hosted_mcp_chromium() {
     let body = json!({ "idToken": format!("jwt.{bound}"), "nonce": "nonce-app" });
     let jane = call(&app, "POST", "/api/auth/oidc/session", None, Some(body)).await;
     let jane = jane.body["data"]["token"].as_str().expect("token");
-    let (_, recovery) = vault_with(&app, jane, None).await;
+    vault_with(&app, jane, None).await;
 
     let callback = format!("{base}/callback");
     let idp = provider_router(&issuer, callback.clone());
     let fakes = Arc::new(fakes);
+    let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let login = move |Query(query): Query<HashMap<String, String>>| {
-        accept(&fakes, &issuer, &query["nonce"]);
+        let nonce = &query["nonce"];
+        if first.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            accept(&fakes, &issuer, nonce);
+        } else {
+            let mut identity = FakeVerifier::openid("sub-sam", Some("sam"), Some("Sam"), nonce);
+            issuer.clone_into(&mut identity.key.tenant);
+            fakes.oidc.accept(format!("jwt.{nonce}"), identity);
+        }
         let mut back = url::Url::parse(&callback).expect("callback");
         back.query_pairs_mut()
             .append_pair("state", &query["state"])
@@ -1777,7 +1971,6 @@ async fn hosted_mcp_chromium() {
                 "/tests/support/mcp-browser.mjs"
             ))
             .arg(base)
-            .env("TEST_RECOVERY", recovery.format())
             .status()
     })
     .await
@@ -1813,5 +2006,88 @@ async fn hosted_search_checks_a_query_before_answering_and_keeps_the_session() {
         if expected_error {
             assert!(text(&response.body).contains("nested groups"));
         }
+    }
+}
+
+/// Run a smaller fixture in CI. See docs/mcp.md for a larger individual measurement.
+/// RSS includes the in-process API, its encrypted fixture and the HTTP connector.
+#[tokio::test]
+async fn hosted_account_opening_cost() {
+    use std::io::Write;
+    use std::time::Instant;
+
+    fn memory(field: &str) -> Option<usize> {
+        std::fs::read_to_string("/proc/self/status")
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix(field))?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    }
+
+    let app = opaque_app().await;
+    let token = opaque_sign_up(&app, "alice", PASSWORD).await;
+    let server = reach(listen(&app).await);
+    let mcp = taskies_mcp::http::router(server.clone(), URL, vec![]).expect("router");
+    let client = register(&mcp).await;
+    let (access, _) = connect(
+        &mcp,
+        &client,
+        &[("username", "alice"), ("password", PASSWORD)],
+    )
+    .await;
+    let (keys, memory_state) = sync::follow(&server, &token, None, &Memory::default())
+        .await
+        .expect("open");
+    let cache = sync::sealed(&server, &token, keys, &memory_state)
+        .await
+        .expect("cache");
+    const BATCH: usize = taskies_client::records::BATCH;
+    let measure = std::env::var_os("TASKIES_MCP_MEASURE").is_some();
+    let records = if measure { 10_000 } else { 1_000 };
+    for offset in (0..records).step_by(BATCH) {
+        let changes: Vec<_> = (offset..offset + BATCH).map(|index| {
+            let id = format!("task-{index}");
+            let title = format!("Appointment {index}");
+            taskies_tools::Put {
+                kind: "tasks".into(),
+                data: Some(json!({"id":id,"projectId":"inbox","title":title,"createdAt":1,"updatedAt":1})),
+                id,
+                updated_at: 1,
+            }
+        }).collect();
+        let push = cache
+            .changes(&changes, &mut |bytes: &mut [u8]| server.fill(bytes))
+            .expect("seal");
+        let synced = call(
+            &app,
+            "POST",
+            "/api/v1/sync",
+            Some(&token),
+            Some(json!({"push":push})),
+        )
+        .await;
+        assert_eq!(
+            synced.body["accepted"].as_array().map(Vec::len),
+            Some(BATCH)
+        );
+    }
+    drop(cache);
+    let last = format!("Appointment {}", records - 1);
+    let search = tool(1, "search_tasks", json!({"text":last}));
+    let before = memory("VmRSS:");
+    let start = Instant::now();
+    let result = call(&mcp, "POST", "/mcp", Some(&access), Some(search)).await;
+    let elapsed = start.elapsed();
+    let peak = memory("VmHWM:");
+    assert!(text(&result.body).contains(&last), "{}", result.body);
+    if measure {
+        writeln!(
+            std::io::stdout(),
+            "{records} tasks, elapsed {elapsed:?}, RSS before {before:?} KiB, process peak {peak:?} KiB"
+        )
+        .expect("report");
     }
 }

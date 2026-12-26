@@ -14,7 +14,7 @@ import {
 } from "@web/sync/auth";
 import { forget, RECOVERY_KEY, recover, remember, waiting } from "@web/sync/recovery";
 
-const SERVER = "https://tasks.example.com";
+const SERVER = "https://auth.example";
 const PASSWORD = "correct horse battery";
 const LINK = "abcdefghijklmnopqrstuvwxyz";
 
@@ -143,10 +143,10 @@ describe("password recovery", () => {
 
   test("reset sends the code with its address, or the token alone", async () => {
     const { calls, fetcher } = server(json(RESET), json(RESET));
-    await resetPassword(SERVER, { email: " jane@example.com ", code: " ABCD-EFGH " }, fetcher);
+    await resetPassword(SERVER, { email: " jane@example.com ", code: " ABCD-EFGH-E35D " }, fetcher);
     await resetPassword(SERVER, { token: LINK }, fetcher);
     expect(calls[0]?.url).toBe(`${SERVER}/api/auth/password/reset`);
-    expect(calls[0]?.body).toEqual({ email: "jane@example.com", code: "ABCD-EFGH" });
+    expect(calls[0]?.body).toEqual({ email: "jane@example.com", code: "ABCDEFGH" });
     expect(calls[1]?.body).toEqual({ token: LINK });
   });
 

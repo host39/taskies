@@ -4,16 +4,25 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use axum::Router;
+use rsauth::ports::{MfaCipher, MfaCrypto};
+use rsauth::testing::Fakes;
 use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
+use rsauth::{Mail, Purpose, code_for_server};
 use serde_json::{Value, json};
-use taskies_client::{Api, BridgeError, BridgeResult, signin};
+use taskies_client::{Api, BridgeError, BridgeResult, Profile, signin};
 use taskies_copilot::{Device, Session, session::origin};
 use taskies_mcp::client::Server;
 use taskies_tools::rpc::{Call, Outcome};
 
-use crate::helpers::testing::{PASSWORD, call, lock_out, opaque_app, opaque_sign_up, reach};
+use crate::helpers::testing::{
+    PASSWORD, PUBLIC_URL, call, lock_out, mfa_app, opaque_app, opaque_proof, opaque_sign_up, reach,
+};
+
+const EMAIL: &str = "alice@example.com";
 
 type Entries = Mutex<HashMap<String, String>>;
 
@@ -69,6 +78,10 @@ impl Plugin {
     async fn new() -> Self {
         let app = opaque_app().await;
         opaque_sign_up(&app, "alice", PASSWORD).await;
+        Self::on(app).await
+    }
+
+    async fn on(app: Router) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("listener");
@@ -128,6 +141,205 @@ impl Plugin {
     async fn get(&self, path: &str, token: &str) -> Value {
         call(&self.app, "GET", path, Some(token), None).await.body
     }
+
+    fn profile(&self) -> Profile {
+        let saved = get(&self.device.secrets, "session").expect("saved session");
+        serde_json::from_str(&saved).expect("profile")
+    }
+
+    async fn assert_second_step(&self, first: &str, second: &str) {
+        let sessions = self.get("/api/auth/sessions", &self.profile().token).await;
+        let current = sessions["items"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .find(|session| session["current"] == true)
+            .expect("current session");
+        assert_eq!(current["methods"], json!([first, second]));
+        assert_eq!(current["assurance"], "aal2");
+        assert!(!self.entered("password"));
+        assert!(!self.entered("email-code"));
+        assert!(!self.entered("second-factor"));
+    }
+
+    /// Ask through the plugin, then enter only the newly delivered sign-in code in settings.
+    async fn request_code(&mut self, fakes: &Fakes) {
+        let sent = fakes.mailer.sent().len();
+        self.enter("username", EMAIL);
+        self.enter("email-code", "SEND");
+        assert!(matches!(self.today().await, Err(BridgeError::Usage(_))));
+        assert!(!self.entered("email-code"));
+        assert!(!self.entered("session"));
+        let mail = new_mail(fakes, sent, Purpose::SignIn).await;
+        self.enter("email-code", mail.code());
+    }
+}
+
+async fn new_mail(fakes: &Fakes, sent: usize, purpose: Purpose) -> Mail {
+    for _ in 0..200 {
+        let mail = fakes
+            .mailer
+            .sent()
+            .into_iter()
+            .skip(sent)
+            .find(|mail| mail.to() == EMAIL && mail.purpose() == purpose);
+        if let Some(mail) = mail {
+            return mail;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no new {purpose:?} mail");
+}
+
+/// Confirm the current address in this session before adding its first authenticator.
+async fn confirm_email(app: &Router, fakes: &Fakes, token: &str) {
+    let sent = fakes.mailer.sent().len();
+    let path = "/api/auth/email/change";
+    let body = json!({ "email": EMAIL });
+    let start = call(app, "POST", path, Some(token), Some(body)).await;
+    assert_eq!(start.status, 202);
+    let mail = new_mail(fakes, sent, Purpose::Change).await;
+    let code = code_for_server(PUBLIC_URL, mail.code()).expect("server-bound code");
+    let path = "/api/auth/email/confirm";
+    let body = json!({ "code": code });
+    let confirmed = call(app, "POST", path, Some(token), Some(body)).await;
+    assert_eq!(confirmed.status, 200);
+}
+
+/// RFC 6238 Appendix B gives two consecutive time steps. Supply its public SHA-1 test seed
+/// for the first enrollment. RSAuth handles every operation and draws all recovery codes.
+#[derive(Default)]
+struct TestAuthenticator {
+    enrolled: AtomicBool,
+}
+
+impl MfaCrypto for TestAuthenticator {
+    fn random(&self) -> [u8; 32] {
+        if self.enrolled.swap(true, Ordering::Relaxed) {
+            MfaCipher.random()
+        } else {
+            *b"12345678901234567890123456789012"
+        }
+    }
+
+    fn seal(&self, key: &[u8; 32], plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
+        MfaCipher.seal(key, plaintext, aad)
+    }
+
+    fn open(&self, key: &[u8; 32], sealed: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
+        MfaCipher.open(key, sealed, aad)
+    }
+
+    fn hmac_sha1(&self, key: &[u8], message: &[u8]) -> [u8; 20] {
+        MfaCipher.hmac_sha1(key, message)
+    }
+
+    fn hmac_sha256(&self, key: &[u8], message: &[u8]) -> [u8; 32] {
+        MfaCipher.hmac_sha256(key, message)
+    }
+}
+
+async fn with_authenticator() -> (Plugin, Fakes) {
+    let (app, fakes) = mfa_app(TestAuthenticator::default()).await;
+    // RFC 6238, T = 1111111109, six digits as used by RSAuth.
+    fakes
+        .clock
+        .set("2005-03-18T01:58:29Z".parse().expect("time"));
+    (Plugin::on(app).await, fakes)
+}
+
+const NEXT_CODE: &str = "050471";
+
+async fn enroll(plugin: &Plugin, fakes: &Fakes, token: &str) {
+    let begin = "/api/auth/mfa/totp/begin";
+    let started = call(&plugin.app, "POST", begin, Some(token), Some(json!({}))).await;
+    assert_eq!(started.status, 200);
+    let confirm = "/api/auth/mfa/totp/confirm";
+    let code = json!({ "code": "081804" });
+    let confirmed = call(&plugin.app, "POST", confirm, Some(token), Some(code)).await;
+    assert_eq!(confirmed.status, 204);
+    // T = 1111111111, the next time step.
+    fakes
+        .clock
+        .set("2005-03-18T01:58:31Z".parse().expect("time"));
+}
+
+/// Each case uses the default three mails per hour for sign-in, confirmation and a new sign-in.
+async fn enrolled_email() -> (Plugin, Fakes, Profile) {
+    let (mut plugin, fakes) = with_authenticator().await;
+    plugin.request_code(&fakes).await;
+    plugin
+        .tool("add_project", json!({ "name": "Groceries" }))
+        .await
+        .expect("project");
+    plugin
+        .tool("add_task", json!({ "text": "Buy oat milk #Groceries" }))
+        .await
+        .expect("added");
+    assert!(!plugin.entered("email-code"));
+    let profile = plugin.profile();
+    confirm_email(&plugin.app, &fakes, &profile.token).await;
+    enroll(&plugin, &fakes, &profile.token).await;
+
+    // A new installation knows neither the session nor the vault key.
+    plugin.device = Memory::default();
+    plugin.session = Session::default();
+    (plugin, fakes, profile)
+}
+
+#[tokio::test]
+async fn email_alone_cannot_open_an_enrolled_account() {
+    let (mut plugin, fakes, _) = enrolled_email().await;
+    plugin.request_code(&fakes).await;
+    assert!(matches!(plugin.today().await, Err(BridgeError::SecondStep)));
+    assert!(!plugin.entered("session"));
+    assert!(!plugin.entered("email-code"));
+}
+
+#[tokio::test]
+async fn email_and_an_authenticator_or_recovery_code_open_an_enrolled_account() {
+    for factor in ["totp", "recovery_code"] {
+        let (mut plugin, fakes, profile) = enrolled_email().await;
+        let second = if factor == "totp" {
+            NEXT_CODE.to_owned()
+        } else {
+            let path = "/api/auth/mfa/recovery-codes";
+            let body = json!({ "code": NEXT_CODE });
+            let reply = call(&plugin.app, "POST", path, Some(&profile.token), Some(body)).await;
+            assert_eq!(reply.status, 200);
+            reply.body["data"]["codes"][0]
+                .as_str()
+                .expect("recovery code")
+                .to_owned()
+        };
+
+        plugin.request_code(&fakes).await;
+        plugin.enter("second-factor", &second);
+        assert!(
+            plugin
+                .today()
+                .await
+                .expect("found")
+                .contains("Buy oat milk")
+        );
+        plugin.assert_second_step("email", factor).await;
+    }
+}
+
+#[tokio::test]
+async fn password_and_authenticator_open_a_copilot_session() {
+    let (mut plugin, fakes) = with_authenticator().await;
+    let token = opaque_sign_up(&plugin.app, "alice", PASSWORD).await;
+    let path = "/api/auth/opaque/confirm";
+    let proof = opaque_proof(&plugin.app, "alice", PASSWORD).await;
+    let confirmed = call(&plugin.app, "POST", path, Some(&token), Some(proof)).await;
+    assert_eq!(confirmed.status, 204);
+    enroll(&plugin, &fakes, &token).await;
+    plugin.enter("username", "alice");
+    plugin.enter("password", PASSWORD);
+    plugin.enter("second-factor", NEXT_CODE);
+    plugin.today().await.expect("signed in");
+    plugin.assert_second_step("password", "totp").await;
 }
 
 /// Gives the account a vault with a recovery key.
@@ -139,7 +351,11 @@ async fn encrypt(plugin: &Plugin, token: &str) -> String {
     let slot = keys
         .recovery(&mut random, &id, "Recovery key", &recovery)
         .expect("slot");
-    let vault = json!(keys.create(vec![slot], 1).expect("vault"));
+    let identity = crate::helpers::testing::vault_identity(&plugin.app, token, &mut random).await;
+    let vault = json!(
+        keys.create(&mut random, &identity, vec![slot], None, 1)
+            .expect("vault")
+    );
     let answer = call(
         &plugin.app,
         "POST",
@@ -259,7 +475,12 @@ async fn hiding_the_vault(app: &Router) -> Server {
     let app = Router::new()
         .route(
             "/api/auth/vault",
-            axum::routing::get(|| async { axum::http::StatusCode::NOT_FOUND }),
+            axum::routing::get(|| async {
+                (
+                    axum::http::StatusCode::NOT_FOUND,
+                    axum::Json(json!({"error":{"code":"VAULT_MISSING"}})),
+                )
+            }),
         )
         .fallback_service(app.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

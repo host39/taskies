@@ -11,9 +11,9 @@ use axum::http::StatusCode;
 use taskies_contracts::sync::StoredJson;
 use taskies_contracts::{
     AcceptedChange, ClearRecordsRequest, DetailsResponse, ErrorResponse, PairedLabelRequest,
-    PairedPlanningFields, PairedTimeEntry, PairedTimeRequest, PairedTimeSnapshot,
-    PlaintextSyncRequest, PushChange, RecordVersion, RejectedChange, SharedList, SyncRecord,
-    SyncRequest, SyncResponse, SyncStatus,
+    PairedPlanningFields, PairedTimeEntry, PairedTimeRequest, PairedTimeSnapshot, PushChange,
+    RecordVersion, RejectedChange, RetireProjectRequest, SharedList, SyncRecord, SyncRequest,
+    SyncResponse, SyncStatus,
 };
 use taskies_core::{
     Accepted, Change, DomainError, MAX_PUSH, RawData, Record, Rejected, Role, Status, Synced,
@@ -45,7 +45,6 @@ pub fn router() -> OpenApiRouter<AppState> {
 pub fn large() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(sync))
-        .routes(routes!(plaintext))
         .routes(routes!(retire_project))
         .routes(routes!(paired_time))
         .routes(routes!(paired_label))
@@ -76,7 +75,7 @@ pub async fn sync(
     let result = match Action::try_from(body)? {
         Action::Exchange { cursor, push } => {
             let push = push.into_iter().map(to_change).collect();
-            let synced = service.exchange(user, cursor, push, false).await?;
+            let synced = service.exchange(user, cursor, push).await?;
             return Ok(Json(with_share_names(&state, synced).await));
         }
         Action::Completion(completion) => {
@@ -159,43 +158,12 @@ pub async fn sync(
     Ok(Json(to_response(result)?))
 }
 
-/// The sync of a device that is turning end-to-end encryption off: it takes only plaintext, also
-/// while the account still has its key vault. Every record goes back through here before the
-/// vault is disabled, so nothing is left that needs the key (`docs/e2ee.md`, "Turning Off").
-#[utoipa::path(
-    post,
-    path = "/v1/sync/plaintext",
-    tag = "sync",
-    security(("bearerAuth" = [])),
-    request_body = PlaintextSyncRequest,
-    responses(
-        (status = OK, description = "Accepted, rejected, and pulled records", body = SyncResponse),
-        (status = BAD_REQUEST, description = "Malformed body (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = UNAUTHORIZED, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
-        (status = PAYLOAD_TOO_LARGE, description = "More than 500 changes (`TOO_MANY_CHANGES`) or a body over 16 MiB (`PAYLOAD_TOO_LARGE`)", body = ErrorResponse),
-    )
-)]
-async fn plaintext(
-    State(state): State<AppState>,
-    caller: Caller,
-    JsonBody(body): JsonBody<PlaintextSyncRequest>,
-) -> Result<Json<SyncResponse>, HttpError> {
-    limit(&body.push)?;
-    let push = body.push.into_iter().map(to_change).collect();
-    let synced = state
-        .sync
-        .exchange(caller.user_id, body.cursor.unwrap_or(0), push, true)
-        .await?;
-    Ok(Json(with_share_names(&state, synced).await))
-}
-
-/// Retire the verified source of a project transfer. No accepted rows means nothing changed.
 #[utoipa::path(
     post,
     path = "/v1/sync/retire",
     tag = "sync",
     security(("bearerAuth" = [])),
-    request_body = PlaintextSyncRequest,
+    request_body = RetireProjectRequest,
     responses(
         (status = OK, description = "All source deletions accepted, or none", body = SyncResponse),
         (status = BAD_REQUEST, description = "Malformed retirement", body = ErrorResponse),
@@ -206,7 +174,7 @@ async fn plaintext(
 async fn retire_project(
     State(state): State<AppState>,
     caller: Caller,
-    JsonBody(body): JsonBody<PlaintextSyncRequest>,
+    JsonBody(body): JsonBody<RetireProjectRequest>,
 ) -> Result<Json<SyncResponse>, HttpError> {
     limit(&body.push)?;
     let push = body.push.into_iter().map(to_change).collect();

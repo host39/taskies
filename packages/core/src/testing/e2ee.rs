@@ -3,7 +3,7 @@
 
 use taskies_crypto::VaultStatus;
 
-pub use taskies_crypto::testing::{envelope, group_kid, kid, shared, status};
+pub use taskies_crypto::testing::{envelope, file, group_kid, kid, shared, status};
 
 /// A vault port with one answer for every user, which a test can change.
 #[derive(Default)]

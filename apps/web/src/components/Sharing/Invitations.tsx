@@ -23,7 +23,7 @@ function AccountInvitations({ account }: { account: Account }) {
   const client = useSharing(account);
   const [open, setOpen] = useState<ListInvitation[]>([]);
   const syncedAt = status[account.id]?.syncedAt;
-  const encrypted = sync?.encryption(account.id).enabled ?? false;
+  const encrypted = sync?.encryption(account.id).access !== undefined;
 
   // Asked again after every sync, which is when this device hears from the server anyway.
   useEffect(() => {
@@ -222,7 +222,7 @@ function Sealed({
         <p className="text-muted">
           {missing.allowed
             ? `${invitation.ownerName} can give you its key now.`
-            : `${invitation.ownerName} has not given you its key yet. If you left the list before or turned encryption off since, choose Allow.`}
+            : `${invitation.ownerName} has not given you its key yet. If you left the list before, choose Allow.`}
         </p>
       )}
       {!unlocked && <p className="text-muted">Unlock encryption in Settings to read it.</p>}

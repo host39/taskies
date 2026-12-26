@@ -10,11 +10,13 @@ use serde_json::Value;
 use taskies_domain::model::{Link, LinkApp};
 use uuid::Uuid;
 
+use crate::domains::backups::BackupRepository;
 use crate::domains::sharing::{Role, Share, group_of, list_of};
 use crate::domains::sync::{
     Kind, RawData, Record, RecordRepository, RecordTransaction, Status, Write,
 };
 use crate::shared::errors::DomainResult;
+use crate::testing::MemoryBackups;
 
 type Key = (Uuid, Kind, String);
 
@@ -141,6 +143,7 @@ impl State {
 
 #[derive(Clone, Debug, Default)]
 pub struct MemoryRecords {
+    pub backups: MemoryBackups,
     state: Arc<Mutex<State>>,
 }
 
@@ -159,6 +162,7 @@ impl MemoryRecords {
 impl RecordRepository for MemoryRecords {
     async fn begin(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
         Ok(Box::new(MemoryTransaction {
+            backups: self.backups.clone(),
             shared: Arc::clone(&self.state),
             state: self.lock().clone(),
             user,
@@ -259,6 +263,7 @@ impl RecordRepository for MemoryRecords {
 }
 
 struct MemoryTransaction {
+    backups: MemoryBackups,
     shared: Arc<Mutex<State>>,
     state: State,
     user: Uuid,
@@ -316,6 +321,15 @@ impl MemoryTransaction {
 
 #[async_trait]
 impl RecordTransaction for MemoryTransaction {
+    async fn lock_backup(&mut self, id: Uuid) -> DomainResult<bool> {
+        Ok(self
+            .backups
+            .list(self.user)
+            .await?
+            .iter()
+            .any(|snapshot| snapshot.id == id))
+    }
+
     async fn lock(&mut self, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>> {
         self.lock_in(self.user, keys).await
     }
@@ -486,22 +500,6 @@ impl RecordTransaction for MemoryTransaction {
         self.state
             .paired_deletions
             .retain(|(owner, _), _| *owner != user);
-        Ok(())
-    }
-
-    async fn end_sharing(&mut self, encrypted: bool) -> DomainResult<()> {
-        let user = self.user;
-        let kept: BTreeSet<(Uuid, String)> = self
-            .state
-            .members
-            .iter()
-            .filter(|member| !encrypted && self.state.group(member.owner, &member.list).is_some())
-            .map(|member| (member.owner, member.list.clone()))
-            .collect();
-        self.state.leave(|member| {
-            (member.owner == user || (member.joined && member.user == user))
-                && !kept.contains(&(member.owner, member.list.clone()))
-        });
         Ok(())
     }
 

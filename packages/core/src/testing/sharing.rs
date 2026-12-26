@@ -230,7 +230,7 @@ impl World {
         let vaults = Arc::new(SomeVaults::default());
         let world = Self {
             records: Arc::clone(&records),
-            sync: SyncService::new(records).vaults(Arc::clone(&vaults) as Arc<dyn Vaults>),
+            sync: SyncService::new(records),
             sharing: SharingService::new(shares, Arc::clone(&vaults) as Arc<dyn Vaults>),
             vaults,
             owner,
@@ -805,53 +805,10 @@ impl World {
         }
     }
 
-    /// Encryption and sharing exclude each other.
-    pub async fn checks_encryption(&self) {
-        let [_, mut editor, mut viewer] = self.shared().await;
-        self.invite(self.stranger, Role::Editor)
-            .await
-            .expect("invited");
-        let encrypt = |user: Uuid| self.vaults.0.lock().expect("vault lock").insert(user);
-
-        // A member who turns it on leaves, and cannot join.
-        encrypt(self.editor);
-        encrypt(self.stranger);
-        assert_eq!(
-            code(self.invite(self.editor, Role::Editor).await),
-            "MEMBER_ENCRYPTED"
-        );
-        let synced = editor.sync(self, Vec::new()).await;
-        assert_eq!(synced.shares, Some(Vec::new()));
-        assert!(editor.records.is_empty());
-        let open = self.sharing.invitations(self.stranger).await.expect("open");
-        assert_eq!(
-            code(self.sharing.accept(self.stranger, open[0].id).await),
-            "ENCRYPTION_ON"
-        );
-
-        // An owner who turns it on stops sharing with their next sync, before any record is
-        // encrypted, so no member adds readable records to the account.
-        encrypt(self.owner);
-        assert_eq!(
-            code(self.sharing.check_invite(self.owner, "home").await),
-            "LIST_NOT_ENCRYPTED"
-        );
-        let mut owner = Device::new(self.owner);
-        let synced = owner.sync(self, Vec::new()).await;
-        assert_eq!(synced.shares, Some(Vec::new()));
-        assert!(owner.has("milk"));
-        let late = viewer
-            .sync(self, vec![task("late", "home", &json!({}), 80)])
-            .await;
-        assert_eq!(refusal(&late), "This list is no longer shared with you.");
-        assert_eq!(late.shares, Some(Vec::new()));
-        assert!(viewer.records.is_empty());
-        let open = self.sharing.invitations(self.stranger).await.expect("open");
-        assert!(open.is_empty(), "open invitations end too");
-    }
-
     /// Lists between encrypted accounts: the server only reads the list, the group and the key id.
-    pub async fn checks_encrypted_lists(&self) {
+    pub async fn checks_encrypted_lists(mut self) {
+        let vaults = Arc::clone(&self.vaults) as Arc<dyn Vaults>;
+        self.sync = SyncService::new(Arc::clone(&self.records)).vaults(vaults);
         for user in [self.owner, self.editor, self.viewer] {
             self.vaults.0.lock().expect("vault lock").insert(user);
         }
@@ -859,12 +816,10 @@ impl World {
         self.list_gets_a_group(&mut owner).await;
         self.group_comes_before_the_list().await;
         let mut editor = Device::new(self.editor);
-        editor.sync(self, Vec::new()).await;
+        editor.sync(&self, Vec::new()).await;
         self.members_see_only_their_part(&mut owner, &mut editor)
             .await;
         self.list_keeps_its_group(&mut owner, &mut editor).await;
-        self.turning_off_ends_encrypted_lists(&mut owner, &mut editor)
-            .await;
     }
 
     fn enter(&self, user: Uuid, group: &str) {
@@ -950,22 +905,6 @@ impl World {
         let plain = task("new", "home", &json!({}), 30);
         let synced = editor.sync(self, vec![plain]).await;
         assert_eq!(rule(&synced), "ENCRYPTION_REQUIRED");
-    }
-
-    async fn turning_off_ends_encrypted_lists(&self, owner: &mut Device, editor: &mut Device) {
-        let plain = task("milk", "home", &json!({ "title": "Milk" }), 40);
-        let synced = self.sync.sync_plaintext(self.owner, 0, vec![plain]).await;
-        let synced = synced.expect("synced");
-        assert_eq!(synced.accepted.len(), 1, "{:?}", synced.rejected);
-        assert_eq!(synced.shares, Some(Vec::new()));
-        let gone = editor.sync(self, Vec::new()).await;
-        assert_eq!(gone.shares, Some(Vec::new()));
-        assert!(editor.records.is_empty());
-        owner.sync(self, Vec::new()).await;
-        assert_eq!(
-            owner.get(Kind::Tasks, "milk").expect("milk")["title"],
-            "Milk"
-        );
     }
 }
 

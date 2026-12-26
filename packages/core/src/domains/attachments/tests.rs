@@ -8,9 +8,11 @@ use uuid::Uuid;
 use super::*;
 use crate::domains::sync::{Change, SyncService};
 use crate::shared::errors::DomainError;
+use crate::testing::e2ee::{FixedVault, envelope, kid};
 use crate::testing::{MemoryBlobs, MemoryRecords};
 
-const QUOTA: u64 = 10;
+const FILE_BYTES: u64 = 60;
+const QUOTA: u64 = 2 * FILE_BYTES - 1;
 
 struct Setup {
     sync: SyncService,
@@ -19,11 +21,17 @@ struct Setup {
 }
 
 fn setup() -> Setup {
+    setup_with_quota(QUOTA)
+}
+
+fn setup_with_quota(quota: u64) -> Setup {
     let records = Arc::new(MemoryRecords::default());
     let blobs = MemoryBlobs::default();
+    let vault = Arc::new(FixedVault::default());
+    vault.set(Some(kid()));
     Setup {
-        sync: SyncService::new(records.clone()),
-        service: AttachmentService::new(records, Arc::new(blobs.clone()), QUOTA),
+        sync: SyncService::new(records.clone()).vaults(vault),
+        service: AttachmentService::new(records, Arc::new(blobs.clone()), quota),
         blobs,
     }
 }
@@ -32,12 +40,15 @@ fn user(n: u128) -> Uuid {
     Uuid::from_u128(n)
 }
 
-fn record(id: &str, bytes: &[u8]) -> Value {
-    json!({
-        "id": id, "taskId": "t1", "name": "note.txt", "mimeType": "text/plain",
-        "size": bytes.len(), "sha256": hex(&Sha256::digest(bytes)),
-        "createdAt": 1, "updatedAt": 1
-    })
+fn record(id: &str) -> Value {
+    envelope("attachments", id, &json!({ "id": id }))
+}
+
+/// A file with the sealed header shape the attachment service checks.
+fn sealed(size: u64) -> Bytes {
+    let mut bytes = b"RSF1".to_vec();
+    bytes.resize(usize::try_from(size).expect("fits"), 7);
+    Bytes::from(bytes)
 }
 
 async fn push(setup: &Setup, owner: Uuid, id: &str, data: Option<Value>) {
@@ -70,32 +81,33 @@ async fn body(blob: Blob) -> Vec<u8> {
 #[tokio::test]
 async fn uploads_and_downloads_a_file_of_a_synced_record() {
     let setup = setup();
-    push(&setup, user(1), "a1", Some(record("a1", b"hello"))).await;
+    push(&setup, user(1), "a1", Some(record("a1"))).await;
+    let bytes = sealed(FILE_BYTES);
     let uploaded = setup
         .service
-        .upload(user(1), "a1", Bytes::from_static(b"hello"), None)
+        .upload(user(1), "a1", bytes.clone(), None)
         .await
         .expect("stored");
-    assert_eq!(uploaded.size, 5);
+    assert_eq!(uploaded.size, FILE_BYTES);
     let (attachment, blob) = setup.service.download(user(1), "a1").await.expect("found");
-    assert_eq!(attachment.mime_type, "text/plain");
-    assert_eq!(blob.size, 5);
-    assert_eq!(body(blob).await, b"hello");
+    assert_eq!(attachment.mime_type, "application/octet-stream");
+    assert_eq!(blob.size, FILE_BYTES);
+    assert_eq!(body(blob).await, bytes);
 }
 
 #[tokio::test]
 async fn needs_a_live_record_of_the_same_user() {
     let setup = setup();
-    push(&setup, user(1), "a1", Some(record("a1", b"hello"))).await;
+    push(&setup, user(1), "a1", Some(record("a1"))).await;
     let other = setup
         .service
-        .upload(user(2), "a1", Bytes::from_static(b"hello"), None)
+        .upload(user(2), "a1", sealed(FILE_BYTES), None)
         .await
         .expect_err("not theirs");
     assert!(matches!(other, DomainError::EntityNotFound { .. }));
     setup
         .service
-        .upload(user(1), "a1", Bytes::from_static(b"hello"), None)
+        .upload(user(1), "a1", sealed(FILE_BYTES), None)
         .await
         .expect("stored");
     assert!(matches!(
@@ -112,29 +124,40 @@ async fn needs_a_live_record_of_the_same_user() {
 #[tokio::test]
 async fn verifies_size_and_checksum() {
     let setup = setup();
-    push(&setup, user(1), "a1", Some(record("a1", b"hello"))).await;
-    for (bytes, header) in [
-        (&b"hell"[..], None),
-        (&b"jello"[..], None),
-        (&b"hello"[..], Some("0".repeat(64))),
-    ] {
-        let error = setup
-            .service
-            .upload(
-                user(1),
-                "a1",
-                Bytes::copy_from_slice(bytes),
-                header.as_deref(),
-            )
+    push(&setup, user(1), "a1", Some(record("a1"))).await;
+    let bytes = sealed(FILE_BYTES);
+    let mut short = setup
+        .service
+        .begin_upload(user(1), "a1", Some(FILE_BYTES))
+        .await
+        .expect("start");
+    short
+        .write(&bytes[..bytes.len() - 1])
+        .await
+        .expect("partial write");
+    assert_eq!(
+        short
+            .finish(None)
             .await
-            .expect_err("mismatch");
-        assert_eq!(error.code(), CHECKSUM_MISMATCH);
-    }
-    let header = hex(&Sha256::digest(b"hello")).to_uppercase();
+            .expect_err("declared size mismatch")
+            .code(),
+        CHECKSUM_MISMATCH
+    );
+    let wrong = "0".repeat(64);
+    assert_eq!(
+        setup
+            .service
+            .upload(user(1), "a1", bytes.clone(), Some(&wrong))
+            .await
+            .expect_err("checksum mismatch")
+            .code(),
+        CHECKSUM_MISMATCH
+    );
+    let header = hex(&Sha256::digest(&bytes)).to_uppercase();
     assert!(
         setup
             .service
-            .upload(user(1), "a1", Bytes::from_static(b"hello"), Some(&header))
+            .upload(user(1), "a1", bytes, Some(&header))
             .await
             .is_ok()
     );
@@ -144,13 +167,8 @@ async fn verifies_size_and_checksum() {
 #[tokio::test]
 async fn refuses_files_over_the_size_limit() {
     let setup = setup();
-    push(&setup, user(1), "a1", Some(record("a1", b"123"))).await;
-    let bytes = Bytes::from(vec![
-        0;
-        usize::try_from(taskies_domain::attachment::MAX_SIZE)
-            .expect("fits")
-            + 1
-    ]);
+    push(&setup, user(1), "a1", Some(record("a1"))).await;
+    let bytes = Bytes::from(vec![0; usize::try_from(max_upload()).expect("fits") + 1]);
     let error = setup
         .service
         .upload(user(1), "a1", bytes, None)
@@ -162,25 +180,21 @@ async fn refuses_files_over_the_size_limit() {
 #[tokio::test]
 async fn keeps_each_user_within_the_quota() {
     let setup = setup();
-    push(&setup, user(1), "a1", Some(record("a1", b"123456"))).await;
-    push(&setup, user(1), "a2", Some(record("a2", b"abcdef"))).await;
-    let upload = |id: &'static str, bytes: &'static [u8]| {
-        setup
-            .service
-            .upload(user(1), id, Bytes::from_static(bytes), None)
-    };
-    upload("a1", b"123456").await.expect("fits");
+    push(&setup, user(1), "a1", Some(record("a1"))).await;
+    push(&setup, user(1), "a2", Some(record("a2"))).await;
+    let upload = |id: &'static str| setup.service.upload(user(1), id, sealed(FILE_BYTES), None);
+    upload("a1").await.expect("fits");
     // Uploading the same file again replaces it and still fits.
-    upload("a1", b"123456").await.expect("replaces");
-    let error = upload("a2", b"abcdef").await.expect_err("full");
+    upload("a1").await.expect("replaces");
+    let error = upload("a2").await.expect_err("full");
     assert_eq!(error.code(), QUOTA_EXCEEDED);
-    assert_eq!(error.context()["used"], json!(6));
+    assert_eq!(error.context()["used"], json!(FILE_BYTES));
     // Another user has a quota of their own.
-    push(&setup, user(2), "a2", Some(record("a2", b"abcdef"))).await;
+    push(&setup, user(2), "a2", Some(record("a2"))).await;
     assert!(
         setup
             .service
-            .upload(user(2), "a2", Bytes::from_static(b"abcdef"), None)
+            .upload(user(2), "a2", sealed(FILE_BYTES), None)
             .await
             .is_ok()
     );
@@ -189,10 +203,10 @@ async fn keeps_each_user_within_the_quota() {
 #[tokio::test]
 async fn deletes_only_existing_files() {
     let setup = setup();
-    push(&setup, user(1), "a1", Some(record("a1", b"hello"))).await;
+    push(&setup, user(1), "a1", Some(record("a1"))).await;
     setup
         .service
-        .upload(user(1), "a1", Bytes::from_static(b"hello"), None)
+        .upload(user(1), "a1", sealed(FILE_BYTES), None)
         .await
         .expect("stored");
     assert!(matches!(
@@ -205,12 +219,12 @@ async fn deletes_only_existing_files() {
 
 #[tokio::test]
 async fn cleans_files_of_deleted_or_missing_records_after_the_grace_period() {
-    let setup = setup();
+    let setup = setup_with_quota(3 * FILE_BYTES);
     for id in ["live", "deleted", "young"] {
-        push(&setup, user(1), id, Some(record(id, b"x"))).await;
+        push(&setup, user(1), id, Some(record(id))).await;
         setup
             .service
-            .upload(user(1), id, Bytes::from_static(b"x"), None)
+            .upload(user(1), id, sealed(FILE_BYTES), None)
             .await
             .expect("stored");
     }
@@ -218,13 +232,13 @@ async fn cleans_files_of_deleted_or_missing_records_after_the_grace_period() {
     push(&setup, user(1), "young", None).await;
     setup
         .blobs
-        .put(&BlobKey::new(user(1), "young"), Bytes::from_static(b"x"))
+        .put(&BlobKey::new(user(1), "young"), sealed(FILE_BYTES))
         .await
         .expect("rewritten later");
     push(&setup, user(1), "deleted", None).await;
     setup
         .blobs
-        .put(&BlobKey::new(user(2), "missing"), Bytes::from_static(b"x"))
+        .put(&BlobKey::new(user(2), "missing"), sealed(FILE_BYTES))
         .await
         .expect("no record");
 
@@ -241,36 +255,12 @@ async fn cleans_files_of_deleted_or_missing_records_after_the_grace_period() {
 
 mod e2ee {
     use super::*;
-    use crate::testing::e2ee::{FixedVault, envelope, kid};
 
     /// A setup with an encrypted attachment record `a1`, and room for `quota` bytes.
     async fn encrypted(quota: u64) -> Setup {
-        let records = Arc::new(MemoryRecords::default());
-        let blobs = MemoryBlobs::default();
-        let vault = Arc::new(FixedVault::default());
-        vault.set(Some(kid()));
-        let setup = Setup {
-            sync: SyncService::new(records.clone()).vaults(vault),
-            service: AttachmentService::new(records, Arc::new(blobs.clone()), quota),
-            blobs,
-        };
-        let changes = vec![Change {
-            source_list: None,
-            kind: "attachments".to_owned(),
-            id: "a1".to_owned(),
-            data: Some(envelope("attachments", "a1", &json!({ "id": "a1" }))),
-            updated_at: 1,
-            base: None,
-        }];
-        setup.sync.write(user(1), changes).await.expect("stored");
+        let setup = setup_with_quota(quota);
+        push(&setup, user(1), "a1", Some(record("a1"))).await;
         setup
-    }
-
-    /// `size` bytes that start like an encrypted file.
-    fn sealed(size: u64) -> Bytes {
-        let mut bytes = b"RSF1".to_vec();
-        bytes.resize(usize::try_from(size).expect("fits"), 7);
-        Bytes::from(bytes)
     }
 
     #[tokio::test]
@@ -324,7 +314,6 @@ mod e2ee {
         let (info, blob) = setup.service.download(user(1), "a1").await.expect("file");
         assert_eq!(info.name, "a1.bin");
         assert_eq!(info.mime_type, "application/octet-stream");
-        assert_eq!(info.content, None);
         assert_eq!(body(blob).await, sealed(60).to_vec());
     }
 
@@ -344,3 +333,6 @@ mod e2ee {
         assert_eq!(error.code(), TOO_LARGE);
     }
 }
+
+#[path = "../../../tests/attachments/vault_reset.rs"]
+mod vault_reset;

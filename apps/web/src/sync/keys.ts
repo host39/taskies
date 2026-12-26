@@ -1,7 +1,6 @@
 // Where a device keeps the encryption key of an account after unlock (`docs/e2ee.md`, "Where a
 // Device Keeps the Key"). The Tauri apps use the system's secret store, through commands of
-// `packages/native`. A browser has none: it keeps the key in memory, and in its own storage only
-// when the person chooses that for the device (`Sync.rememberKey`).
+// `packages/native`. Browsers use RSAuth's wrapped, session-bound storage in `browser-keys.ts`.
 
 import type { Account } from "@taskies/wasm";
 import type { Invoke } from "@web/store/native";

@@ -1,5 +1,5 @@
-//! Password sign-in over OPAQUE (rsauth ADR-011). The password never leaves this process: the
-//! server gets a blinded request and then a proof.
+//! Password sign-in over OPAQUE (rsauth ADR-011), emailed codes and two-factor sign-in.
+//! The password stays in this process. The server gets a blinded request and then a proof.
 
 use http::Method;
 use rsauth::base64url::{decode, encode};
@@ -68,6 +68,18 @@ pub async fn password(
     device: Option<&str>,
     agent: &str,
 ) -> BridgeResult<SignedIn> {
+    password_with_code(server, username, password, device, agent, None).await
+}
+
+/// Like [`password`], with an authenticator or recovery code for the second step, if required.
+pub async fn password_with_code(
+    server: &impl Api,
+    username: &str,
+    password: &str,
+    device: Option<&str>,
+    agent: &str,
+    second: Option<&str>,
+) -> BridgeResult<SignedIn> {
     let secret = Zeroizing::new(password.to_owned());
     let (login, request) = stretch(server, move || Login::start(&secret)).await?;
     let body = json!({
@@ -84,6 +96,9 @@ pub async fn password(
             agent,
         )
         .await?;
+    if started.code() == Some("INVALID_CREDENTIALS") {
+        return Err(wrong());
+    }
     if !started.ok() {
         return Err(started.error());
     }
@@ -112,9 +127,6 @@ pub async fn password(
             agent,
         )
         .await?;
-    if answer.status == 202 {
-        return Err(BridgeError::SecondStep);
-    }
     if !answer.ok() {
         return Err(match answer.error() {
             // The password opened the server's record, so it is not that.
@@ -126,11 +138,117 @@ pub async fn password(
         });
     }
     Ok(SignedIn {
-        session: Session::read(&answer)?,
+        session: complete(server, &answer, agent, second).await?,
         export_key: finished.export_key,
         rekey: answer.body["data"]["rekey"].as_str().map(str::to_owned),
         device: answer.body["data"]["device"].as_str().map(str::to_owned),
     })
+}
+
+/// Requests a sign-in code. The same answer covers an address without an account.
+#[cfg(feature = "email")]
+pub async fn request_email(server: &impl Api, email: &str, agent: &str) -> BridgeResult<()> {
+    let body = json!({ "email": email.trim() });
+    let answer = server
+        .send_as(
+            Method::POST,
+            "api/auth/email/start",
+            None,
+            Some(&body),
+            agent,
+        )
+        .await?;
+    if answer.status != 202 {
+        return Err(code_error(answer.status));
+    }
+    Ok(())
+}
+
+/// Checks the whole mailed code against the configured origin before sending its code part.
+#[cfg(feature = "email")]
+pub async fn email(
+    server: &impl Api,
+    email: &str,
+    typed: &str,
+    agent: &str,
+    second: Option<&str>,
+) -> BridgeResult<Session> {
+    let code = rsauth::code_for_server(server.origin(), typed.trim()).ok_or_else(|| {
+        BridgeError::Usage("Enter the complete code from the email for this server.".into())
+    })?;
+    let body = json!({ "email": email.trim(), "code": code });
+    let answer = server
+        .send_as(
+            Method::POST,
+            "api/auth/email/verify",
+            None,
+            Some(&body),
+            agent,
+        )
+        .await?;
+    complete(server, &answer, agent, second).await
+}
+
+/// A 202 is only a challenge. Keep the first answer for its device token and rekey grant.
+async fn complete(
+    server: &impl Api,
+    answer: &Answer,
+    agent: &str,
+    second: Option<&str>,
+) -> BridgeResult<Session> {
+    match answer.status {
+        200 => return Session::read(answer),
+        202 => {}
+        status => return Err(code_error(status)),
+    }
+    let data = &answer.body["data"];
+    if data["status"] == "mfa_enrollment_required" {
+        return Err(BridgeError::Usage(
+            "Set up an authenticator in Taskies before signing in here.".into(),
+        ));
+    }
+    let accepts_code = data["factors"].as_array().is_some_and(|factors| {
+        factors
+            .iter()
+            .any(|factor| factor == "totp" || factor == "recovery_code")
+    });
+    if data["status"] != "mfa_required" || !accepts_code {
+        return Err(BridgeError::Usage(
+            "This sign-in needs a second factor this client cannot use.".into(),
+        ));
+    }
+    let challenge = data["challenge"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| BridgeError::Refused("Missing two-factor challenge.".into()))?;
+    let code = second
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+        .ok_or(BridgeError::SecondStep)?;
+    let body = json!({ "challenge": challenge, "code": code });
+    let verified = server
+        .send_as(
+            Method::POST,
+            "api/auth/mfa/verify",
+            None,
+            Some(&body),
+            agent,
+        )
+        .await?;
+    if verified.status != 200 {
+        return Err(code_error(verified.status));
+    }
+    Session::read(&verified)
+}
+
+/// A refused code is not an expired session. Don't echo a server's response in a tool result.
+fn code_error(status: u16) -> BridgeError {
+    let message = match status {
+        401 => "The sign-in code was refused or expired. Sign in again with a fresh code.",
+        429 => "Too many sign-in attempts. Wait before trying again.",
+        _ => "This server did not accept code sign-in. Check the address and sign-in method.",
+    };
+    BridgeError::Usage(message.into())
 }
 
 /// [`password`], then, when the finish carried a rekey grant, registers the same password again
@@ -220,7 +338,7 @@ async fn stretch<T: Send + 'static>(
 }
 
 fn wrong() -> BridgeError {
-    BridgeError::Usage("Wrong username or password.".into())
+    BridgeError::Usage("Wrong username or password. If you still can’t sign in, use a known device, reset your password or ask an administrator.".into())
 }
 
 /// A failed OPAQUE client step: a wrong password, or a server answer that cannot be used.

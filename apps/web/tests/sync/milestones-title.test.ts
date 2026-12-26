@@ -37,7 +37,6 @@ function fixture({ loseResponse = false } = {}) {
       const task = local.task;
       return {
         state: {},
-        vault: null,
         warnings: [],
         done: changes.map(({ entry }) => entry.id),
         remote: task ? { tasks: { put: [task] } } : {},

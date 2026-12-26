@@ -15,6 +15,20 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// Only the instrumentation APK needs the disposable encrypted account.
+val syncWorkerAssets = layout.buildDirectory.dir("generated/syncWorker/androidTest")
+val generateSyncWorkerFixture = tasks.register<Exec>("generateSyncWorkerFixture") {
+    val generator = rootProject.file("../../tests/sync-worker.mjs")
+    val bindings = rootProject.file("../../../../packages/wasm/pkg")
+    inputs.files(generator, bindings.resolve("taskies_crypto_wasm.js"), bindings.resolve("taskies_crypto_wasm_bg.wasm"))
+    outputs.file(syncWorkerAssets.map { it.file("sync-worker.json") })
+    commandLine("node", generator.absolutePath, syncWorkerAssets.get().asFile.absolutePath)
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("AndroidTestAssets") }.configureEach {
+    dependsOn(generateSyncWorkerFixture)
+}
+
 android {
     compileSdk = 37
     namespace = "app.taskies"
@@ -63,6 +77,7 @@ android {
     sourceSets.getByName("androidTest") {
         java.srcDir(rootProject.file("../../tests/android"))
         manifest.srcFile(rootProject.file("../../tests/android/AndroidManifest.xml"))
+        assets.srcDir(syncWorkerAssets.get().asFile)
     }
 }
 

@@ -80,6 +80,12 @@ importers:
       '@dnd-kit/utilities':
         specifier: ^3.2.2
         version: 3.2.2(react@19.3.1)
+      '@rsauth/contracts':
+        specifier: github:atb00ker/rsauth#b7aa224aa0af5b4dc905516bb3381390abc0a08e&path:packages/contracts
+        version: https://codeload.github.com/atb00ker/rsauth/tar.gz/b7aa224aa0af5b4dc905516bb3381390abc0a08e#path:packages/contracts(zod@4.6.7)
+      '@rsauth/vault':
+        specifier: github:atb00ker/rsauth#b7aa224aa0af5b4dc905516bb3381390abc0a08e&path:packages/vault
+        version: https://codeload.github.com/atb00ker/rsauth/tar.gz/b7aa224aa0af5b4dc905516bb3381390abc0a08e#path:packages/vault
       '@tailwindcss/postcss':
         specifier: ^4.3.5
         version: 4.3.5
@@ -881,6 +887,16 @@ packages:
 
   '@protobufjs/utf8@1.1.2':
     resolution: {integrity: sha512-b1UQwcEZ4yCnMCD8DAL1VlbvBJE9/IX4FTIp7BG1xYpf29SLazLSrqUkj4w7Y5y7cCVP6E5tcqqcI0xemPkHug==}
+
+  '@rsauth/contracts@https://codeload.github.com/atb00ker/rsauth/tar.gz/b7aa224aa0af5b4dc905516bb3381390abc0a08e#path:packages/contracts':
+    resolution: {path: packages/contracts, tarball: https://codeload.github.com/atb00ker/rsauth/tar.gz/b7aa224aa0af5b4dc905516bb3381390abc0a08e}
+    version: 0.1.0
+    peerDependencies:
+      zod: ^4.0.0
+
+  '@rsauth/vault@https://codeload.github.com/atb00ker/rsauth/tar.gz/b7aa224aa0af5b4dc905516bb3381390abc0a08e#path:packages/vault':
+    resolution: {path: packages/vault, tarball: https://codeload.github.com/atb00ker/rsauth/tar.gz/b7aa224aa0af5b4dc905516bb3381390abc0a08e}
+    version: 0.1.0
 
   '@rsbuild/core@2.3.10':
     resolution: {integrity: sha512-XNxlOagAU9yMszSZLmOOO1CSNbSEErg7Y4S8PxjE8OreJCjWb5PFfEc/xtpzULtM2ZqFShMLzQ5XsAD7BwIE2A==}
@@ -4242,6 +4258,12 @@ snapshots:
 
   '@protobufjs/utf8@1.1.2': {}
 
+  '@rsauth/contracts@https://codeload.github.com/atb00ker/rsauth/tar.gz/b7aa224aa0af5b4dc905516bb3381390abc0a08e#path:packages/contracts(zod@4.6.7)':
+    dependencies:
+      zod: 4.6.7
+
+  '@rsauth/vault@https://codeload.github.com/atb00ker/rsauth/tar.gz/b7aa224aa0af5b4dc905516bb3381390abc0a08e#path:packages/vault': {}
+
   '@rsbuild/core@2.3.10':
     dependencies:
       '@rspack/core': 2.3.7(@swc/helpers@0.5.24)
@@ -4784,7 +4806,7 @@ snapshots:
       '@usebruno/js': 0.56.0(debug@4.4.3)
       '@usebruno/lang': 0.42.0
       '@usebruno/requests': 0.23.0
-      aws4-axios: 3.4.0(axios@1.21.0)
+      aws4-axios: 3.4.0(axios@1.21.0(debug@4.4.3))
       axios: 1.21.0(debug@4.4.3)
       axios-ntlm: 1.4.6(debug@4.4.3)
       chai: 4.5.0
@@ -4982,7 +5004,7 @@ snapshots:
 
   atob@2.1.2: {}
 
-  aws4-axios@3.4.0(axios@1.21.0):
+  aws4-axios@3.4.0(axios@1.21.0(debug@4.4.3)):
     dependencies:
       '@aws-sdk/client-sts': 3.1178.0
       aws4: 1.13.2

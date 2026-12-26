@@ -55,14 +55,6 @@ export function unlockPassphrase(
   return ask({ type: "unlock", header, passphrase, seen });
 }
 
-/**
- * Turns encryption on, in a worker: a new key, the vault to create sealed for `start`, and the
- * recovery key to show once.
- */
-export function createVault(passphrase: string, start: number): Promise<Results["create"]> {
-  return ask({ type: "create", passphrase, start });
-}
-
 /** A key to replace the account's, made in a worker, and the recovery key to show once. */
 export function newKeys(passphrase: string): Promise<Results["replace"]> {
   return ask({ type: "replace", passphrase });

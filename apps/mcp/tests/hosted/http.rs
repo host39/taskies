@@ -65,14 +65,32 @@ async fn only_the_taskies_client_receives_the_visitor_address_and_pages_share_a_
 
 #[test]
 fn dropping_a_tool_releases_records_and_restarts_the_cursor() {
-    let mut cache = Cache::plain();
-    cache.pull(&json!({"cursor": 2, "pull": [
-        {"kind":"labels","id":"l1","seq":2,"data":{"id":"l1","name":"Travel","createdAt":1,"updatedAt":1}}
-    ]})).expect("pull");
+    use rsauth::vault::{Access, Keys};
+    use taskies_client::lists::Seen;
+
+    let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
+    let keys = Keys::generate(&mut random);
+    let kid = keys.kid().to_string();
+    let mut cache = Cache::sealed(keys, vec![], Access::Server);
+    let label = taskies_tools::Put {
+        kind: "labels".into(),
+        id: "l1".into(),
+        updated_at: 1,
+        data: Some(json!({"id":"l1","name":"Travel","createdAt":1,"updatedAt":1})),
+    };
+    let changes = cache.changes(&[label], &mut random).expect("seal");
+    cache
+        .pull(&json!({"cursor":2,"pull":changes}))
+        .expect("pull");
     assert_eq!(cache.records().len(), 1);
-    drop(ActiveRecords(&mut cache));
+    let mut bindings = Bindings::default();
+    cache.sharing = Some(Seen { kid, revision: 3 });
+    drop(ActiveRecords(&mut cache, &mut bindings));
     assert!(cache.records().is_empty());
     assert_eq!(cache.cursor, 0);
+    assert!(cache.sharing.is_none());
+    cache.swap_bindings(&mut bindings);
+    assert_eq!(cache.sharing.expect("remembered revision").revision, 3);
 }
 
 #[tokio::test(start_paused = true)]

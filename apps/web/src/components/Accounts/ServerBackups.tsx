@@ -26,7 +26,6 @@ import {
   LuArchiveRestore,
   LuCalendarClock,
   LuHistory,
-  LuTrash2,
   LuTriangleAlert,
 } from "react-icons/lu";
 
@@ -69,8 +68,6 @@ export function ServerBackups({ account }: { account: Account }) {
     [account.url, token]
   );
   const [overview, setOverview] = useState<BackupOverview>();
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const encrypted = sync?.encryption(account.id).enabled;
   const [picked, setPicked] = useState<BackupPreview>();
   const [error, setError] = useState<string>();
 
@@ -171,34 +168,6 @@ export function ServerBackups({ account }: { account: Account }) {
           })
         }
       />
-      {encrypted && overview.backups.some((backup) => !backup.encrypted) && (
-        <PrefButton
-          icon={<LuTrash2 aria-hidden size={24} />}
-          title="Delete Older Server Backups"
-          summary="Backups made without end-to-end encryption remain readable to the server operator."
-          onClick={() => setConfirmDelete(true)}
-        />
-      )}
-      <ConfirmDialog
-        open={confirmDelete}
-        title="Delete Older Server Backups?"
-        confirm="Delete Permanently"
-        onCancel={() => setConfirmDelete(false)}
-        onConfirm={() => {
-          setConfirmDelete(false);
-          run(async () => {
-            try {
-              setOverview(await client.deleteReadable());
-            } catch (failure) {
-              await load();
-              throw failure;
-            }
-          });
-        }}
-      >
-        This permanently deletes this account’s server backups made without end-to-end encryption,
-        including any restore undo copies made that way. You cannot undo this.
-      </ConfirmDialog>
       {overview.backups.map((backup) => (
         <BackupRow
           key={backup.id}
@@ -253,8 +222,7 @@ function RestoreText({ preview }: { preview: BackupPreview }) {
       {preview.keyChanged && (
         <p className="mt-2 text-overdue">
           The encryption key changed since this backup. Its records open if the key was replaced,
-          and are then encrypted with the current one. If encryption was turned off or on since,
-          they may not open.
+          and are then encrypted with the current one. After starting over, they do not open.
         </p>
       )}
     </>

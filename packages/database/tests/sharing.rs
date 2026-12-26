@@ -12,23 +12,10 @@ use taskies_core::{
 use taskies_database::{SqlxRecordRepository, SqlxShareRepository};
 use uuid::Uuid;
 
-/// Four accounts in a throwaway database.
+mod support;
+
 async fn accounts(pool: &PgPool) -> [Uuid; 4] {
-    sqlx::raw_sql("CREATE SCHEMA auth; CREATE TABLE auth.users (id uuid PRIMARY KEY)")
-        .execute(pool)
-        .await
-        .expect("auth");
-    sqlx::migrate!("./migrations")
-        .run(pool)
-        .await
-        .expect("migrated");
-    let users = std::array::from_fn(|_| Uuid::new_v4());
-    sqlx::query("INSERT INTO auth.users SELECT * FROM UNNEST($1::uuid[])")
-        .bind(users.as_slice())
-        .execute(pool)
-        .await
-        .expect("users");
-    users
+    support::accounts(pool).await
 }
 
 async fn world(pool: PgPool) -> World {
@@ -122,12 +109,6 @@ async fn a_restored_list_stays_private(pool: PgPool) {
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn people_who_leave_lose_the_list(pool: PgPool) {
     world(pool).await.checks_leaving().await;
-}
-
-#[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
-async fn encryption_ends_sharing(pool: PgPool) {
-    world(pool).await.checks_encryption().await;
 }
 
 #[sqlx::test(migrations = false)]

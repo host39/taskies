@@ -1,14 +1,12 @@
 // The account's key vault on a Taskies server (rsauth, mounted at `/api/auth/vault`;
-// `docs/e2ee.md`, "Key Vault"). It reads the header and sends what `@taskies/wasm/crypto` makes;
-// the server never sees the key. Change, rotate and disable bodies hold the proof of key possession, so
-// nothing here logs a body.
+// `docs/e2ee.md`, "Key Vault"). It reads the header and sends what `@taskies/wasm/crypto` makes.
+// Change and rotate bodies hold the proof of key possession, so nothing here logs a body.
 
 import { errorResponseSchema } from "@taskies/contracts";
 import type {
   NewVault,
   RetiredKey,
   VaultChange,
-  VaultDisable,
   VaultHeader,
   VaultRotation,
 } from "@taskies/wasm/crypto";
@@ -27,7 +25,8 @@ const slotSchema = z.looseObject({
   kind: z.string(),
   scheme: z.string(),
   label: z.string(),
-  wrap: z.string(),
+  // The server's slot has no wrap of its own: its copy of the key is kept apart.
+  wrap: z.string().optional(),
 });
 
 const headerSchema = z.object({
@@ -47,13 +46,16 @@ const retiredSchema = z.object({
       kid: z.string(),
       epoch: z.number().int(),
       nextKid: z.string().optional(),
-      seal: z.string(),
+      // Neither is there for a key that ended because the person started over.
+      seal: z.string().optional(),
       wrap: z.string().optional(),
     })
   ),
 });
 
 const nextSchema = z.object({ data: z.object({ epoch: z.number().int().min(1) }) });
+const serverSchema = z.object({ data: z.object({ publicKey: z.string() }) });
+const openedSchema = z.object({ data: z.object({ kid: z.string(), sealed: z.string() }) });
 
 /** A refused vault request, with the server's error `code` (`REAUTH_REQUIRED`, ...). */
 export class VaultFailure extends SyncError {
@@ -178,12 +180,32 @@ export class TaskiesVault extends AuthRoutes implements Vault {
     return header(response);
   }
 
-  async mayDisable(input: VaultInput): Promise<void> {
-    await this.tell(input, `${VAULT}/disable`, "GET");
+  /** The server's public key, for the copy of the data key it keeps. */
+  async serverKey(input: VaultInput): Promise<string> {
+    const response = await this.send(input, `${VAULT}/server`, "GET");
+    return (await parsed(response, serverSchema)).data.publicKey;
   }
 
-  async disable(input: VaultInput, request: VaultDisable): Promise<void> {
-    await this.tell(input, `${VAULT}/disable`, "POST", request);
+  /** Gives the server its copy of the key again, after it lost it. */
+  async restoreServerKey(
+    input: VaultInput,
+    body: { epoch: number; proof: string; serverKey: string }
+  ): Promise<void> {
+    await this.tell(input, `${VAULT}/server`, "PUT", body);
+  }
+
+  /**
+   * The server's copy of the data key, sealed to `deviceKey`. Refused (`VAULT_CLOSED`,
+   * `SERVER_KEY_LOST`) when the server cannot open the account.
+   */
+  async open(input: VaultInput, deviceKey: string): Promise<string> {
+    const response = await this.send(input, `${VAULT}/open`, "POST", { deviceKey });
+    return (await parsed(response, openedSchema)).data.sealed;
+  }
+
+  /** Deletes everything stored under the key `kid`, for somebody who cannot unlock it. */
+  async startOver(input: VaultInput, kid: string): Promise<void> {
+    await this.tell(input, `${VAULT}/start-over`, "POST", { kid });
   }
 
   async used(input: VaultInput, slot: string): Promise<void> {

@@ -22,7 +22,8 @@ assert {
   res.status: eq 200
   res.body.pull.length: eq 1
   res.body.pull[0].kind: eq labels
-  res.body.pull[0].data.name: eq Home
+  res.body.pull[0].data.kid: eq {{kid}}
+  res.body.pull[0].data.sealed: eq {{label}}
   res.body.cursor: eq {{labelSeq}}
   res.body.more: eq false
 }

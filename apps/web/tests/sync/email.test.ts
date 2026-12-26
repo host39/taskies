@@ -5,7 +5,8 @@ import { read } from "@web/routes/auth/email";
 import { emailStart, emailVerify } from "@web/sync/auth";
 import { EMAIL_KEY, forget, linkToken, mailLink, masked, remember, waiting } from "@web/sync/email";
 
-const SERVER = "https://tasks.example.com";
+const SERVER = "https://auth.example";
+const MAIL_CODE = "ABCD-EFGH-E35D";
 
 class MapStore {
   readonly items = new Map<string, string>();
@@ -57,13 +58,13 @@ describe("email API", () => {
     const code = recorder(json(SESSION));
     const session = await emailVerify(
       SERVER,
-      { email: "jane@example.com", code: " ABCD-EFGH " },
+      { email: "jane@example.com", code: ` ${MAIL_CODE} ` },
       code.fetcher
     );
     expect("user" in session && session.user.pending).toBe(true);
     expect(JSON.parse(String(code.calls[0]?.init.body))).toEqual({
       email: "jane@example.com",
-      code: "ABCD-EFGH",
+      code: "ABCDEFGH",
     });
     const link = recorder(json(SESSION));
     await emailVerify(SERVER, { token: "t".repeat(43) }, link.fetcher);
@@ -80,8 +81,16 @@ describe("email API", () => {
     );
     const { fetcher } = recorder(refused);
     await expect(
-      emailVerify(SERVER, { email: "jane@example.com", code: "XXXX-XXXX" }, fetcher)
+      emailVerify(SERVER, { email: "jane@example.com", code: MAIL_CODE }, fetcher)
     ).rejects.toThrow("invalid or has expired");
+  });
+
+  test("an incomplete mailed code shows guidance before a request is made", async () => {
+    const { calls, fetcher } = recorder(json(SESSION));
+    await expect(
+      emailVerify(SERVER, { email: "jane@example.com", code: "ABCD-EFGH" }, fetcher)
+    ).rejects.toThrow("Enter the complete code from the email");
+    expect(calls).toHaveLength(0);
   });
 });
 

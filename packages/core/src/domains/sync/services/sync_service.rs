@@ -105,8 +105,7 @@ impl SyncService {
         }
     }
 
-    /// Reads the account's key vault: while the user has one, content must be encrypted with its
-    /// key, and without one it must be plaintext.
+    /// Reads the account's key vault: content must be encrypted with its key.
     pub fn vaults(mut self, vaults: Arc<dyn Vaults>) -> Self {
         self.vaults = Some(vaults);
         self
@@ -138,21 +137,7 @@ impl SyncService {
     /// more records wait, it stops at the last pulled one, and the accepted changes come back in
     /// a later pull (their seqs are higher than every waiting record).
     pub async fn sync(&self, user: Uuid, cursor: i64, push: Vec<Change>) -> DomainResult<Synced> {
-        self.exchange(user, cursor, push, false)
-            .await?
-            .map_pull(Record::decoded)
-    }
-
-    /// [`SyncService::sync`] for a device that is turning encryption off: it takes only
-    /// plaintext, also while the vault still exists, so every record is readable again before
-    /// the vault goes (`docs/e2ee.md`, "Turning Off").
-    pub async fn sync_plaintext(
-        &self,
-        user: Uuid,
-        cursor: i64,
-        push: Vec<Change>,
-    ) -> DomainResult<Synced> {
-        self.exchange(user, cursor, push, true)
+        self.exchange(user, cursor, push)
             .await?
             .map_pull(Record::decoded)
     }
@@ -240,13 +225,11 @@ impl SyncService {
     }
 
     /// Sync with the caller's own data left as stored JSON for the HTTP response.
-    /// `leaving` applies the plaintext-only rules while disabling a vault.
     pub async fn exchange(
         &self,
         user: Uuid,
         cursor: i64,
         push: Vec<Change>,
-        leaving: bool,
     ) -> DomainResult<Synced<RawData>> {
         if push.len() > MAX_PUSH {
             return Err(DomainError::business_rule(
@@ -268,15 +251,7 @@ impl SyncService {
         let vault = self.vault(user).await?;
         let groups = self.groups(user, &valid).await?;
         let mut transaction = self.records.begin_shared(user).await?;
-        let mut shares = transaction.shares().await?;
-        // Everybody in a list is encrypted, or nobody is: an encrypted account must neither send
-        // plaintext to one nor get any from it. One that turns encryption off shares nothing
-        // until it is done.
-        let stays = |share: &Share| !leaving && (vault.is_none() || share.group.is_some());
-        if !shares.iter().all(stays) {
-            transaction.end_sharing(leaving).await?;
-            shares.retain(stays);
-        }
+        let shares = transaction.shares().await?;
         let keys: Vec<(Kind, String)> = valid
             .iter()
             .map(|(kind, change)| (*kind, change.id.clone()))
@@ -298,10 +273,12 @@ impl SyncService {
         for (kind, mut change) in valid {
             let current = stored.get(&(kind, change.id.clone()));
             let route = lists.route(kind, &change, current);
+            // Without a vault port (tests of the other rules) nothing is encrypted.
             let admitted = match &change.data {
-                Some(data) if !route.as_ref().is_some_and(Route::refused) => {
-                    let required = vault.as_ref().filter(|_| !leaving);
-                    admit_record(&lists, required, &groups, (kind, data), current)
+                Some(data)
+                    if self.vaults.is_some() && !route.as_ref().is_some_and(Route::refused) =>
+                {
+                    admit_record(&lists, vault.as_ref(), &groups, (kind, data), current)
                 }
                 _ => Ok(()),
             };
@@ -326,19 +303,7 @@ impl SyncService {
                 }
                 continue;
             }
-            crate::domains::sync::services::paired_label::preserve_links(
-                kind,
-                &mut change.data,
-                current,
-            );
-            let exact = super::occurrences::preserve_receipt(kind, &mut change.data, current);
-            let verdict = if exact && current.is_some_and(|record| change.base != Some(record.seq))
-            {
-                Verdict::Conflict
-            } else {
-                judge(&change, current)
-            };
-            match verdict {
+            match judge_own_record(kind, &mut change, current) {
                 Verdict::Accept => {
                     revived.push(
                         change.data.is_some()
@@ -379,8 +344,8 @@ impl SyncService {
         ));
         known.extend(&seqs);
 
-        // A deletion in the conversion batch may itself have created a retry proof.
-        if vault.is_some() && !leaving {
+        // A retry proof is readable, and no record of an encrypted account is.
+        if vault.is_some() {
             transaction.clear_paired_deletions().await?;
         }
 
@@ -508,27 +473,37 @@ fn pull_page(rows: Vec<(bool, Record<RawData>)>) -> DomainResult<(Vec<Record<Raw
     Ok((pull, false))
 }
 
-/// An account whose records the server cannot read, refused with rule code `code`.
+/// An account whose records the server does not read, refused with rule code `code`.
 pub(super) fn encrypted_account(code: &'static str) -> DomainError {
     DomainError::business_rule(
-        "End-to-end encryption is on for this account, so the server cannot read its records.",
+        "This account is encrypted, so the server cannot do this yet.",
         code,
     )
 }
 
-/// Whether a record may be stored. The account's key, `required`, decides whether data must be
-/// encrypted and with which key; for a record of a shared list, its group does.
+/// Retains side effects recorded by the server before comparing an owned record's revision.
+fn judge_own_record(kind: Kind, change: &mut Change, current: Option<&Record>) -> Verdict {
+    crate::domains::sync::services::paired_label::preserve_links(kind, &mut change.data, current);
+    let exact = super::occurrences::preserve_receipt(kind, &mut change.data, current);
+    if exact && current.is_some_and(|record| change.base != Some(record.seq)) {
+        return Verdict::Conflict;
+    }
+    judge(change, current)
+}
+
+/// Whether a record may be stored: every account is encrypted, so data is an envelope under the
+/// account's key, `current`, or for a record of a shared list under its group's.
 fn admit_record(
     lists: &SharedLists,
-    required: Option<&VaultStatus>,
+    current: Option<&VaultStatus>,
     groups: &HashMap<String, VaultStatus>,
     (kind, data): (Kind, &Value),
     stored: Option<&Record>,
 ) -> Result<(), Refusal> {
     match group_of(data) {
-        None if required.is_some() && keeps_group(kind, stored) => Err(Refusal::OtherKey),
-        None => admit(required, key_id(data)),
-        Some(_) if required.is_none() => Err(Refusal::Off),
+        None if current.is_some() && keeps_group(kind, stored) => Err(Refusal::OtherKey),
+        None => admit(current, key_id(data)),
+        Some(_) if current.is_none() => Err(Refusal::NoVault),
         Some(_) if !lists.fits(kind, data) => Err(Refusal::OtherKey),
         Some(group) => match groups.get(group) {
             Some(key) => admit(Some(key), key_id(data)),
@@ -817,7 +792,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn without_a_vault_plaintext_goes_and_envelopes_do_not() {
+        async fn without_a_vault_nothing_is_stored() {
             let (service, _) = vaulted();
             let synced = service
                 .sync(
@@ -830,13 +805,19 @@ mod tests {
                 )
                 .await
                 .expect("synced");
-            assert_eq!(synced.accepted.len(), 1);
-            assert_eq!(refused(&synced), vec![("l2", Some("ENCRYPTION_OFF"))]);
+            assert!(synced.accepted.is_empty());
+            assert_eq!(
+                refused(&synced),
+                vec![
+                    ("l1", Some("ENCRYPTION_REQUIRED")),
+                    ("l2", Some("ENCRYPTION_NOT_SET_UP"))
+                ]
+            );
             assert_eq!(synced.rejected[0].reason, Reason::Invalid);
         }
 
         #[tokio::test]
-        async fn a_vault_turns_encryption_on_with_its_key_id() {
+        async fn content_is_stored_under_the_current_key_only() {
             let (service, vault) = vaulted();
             vault.set(Some(kid()));
             let synced = service
@@ -864,28 +845,6 @@ mod tests {
                 refused(&synced),
                 vec![("l4", Some("ENCRYPTION_KEY_REPLACED"))]
             );
-        }
-
-        #[tokio::test]
-        async fn a_device_that_turns_encryption_off_writes_plaintext_before_the_vault_goes() {
-            let (service, vault) = vaulted();
-            vault.set(Some(kid()));
-            let first = service
-                .sync(user(), 0, vec![sealed("l1")])
-                .await
-                .expect("synced");
-            let plain = Change {
-                base: Some(first.cursor),
-                ..change("labels", "l1", Some(label("l1", "Home")), 5)
-            };
-            let synced = service
-                .sync_plaintext(user(), first.cursor, vec![plain, sealed("l2")])
-                .await
-                .expect("synced");
-            assert_eq!(synced.accepted.len(), 1);
-            assert_eq!(refused(&synced), vec![("l2", Some("ENCRYPTION_OFF"))]);
-            let records = service.load(user()).await.expect("records");
-            assert_eq!(records[0].data, Some(label("l1", "Home")));
         }
     }
 

@@ -31,7 +31,6 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
     async run({ account, changes }) {
       return {
         state: {},
-        vault: null,
         warnings: [],
         done: changes.map(({ entry }) => entry.id),
         remote: {},

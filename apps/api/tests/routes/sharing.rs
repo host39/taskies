@@ -2,10 +2,13 @@
 
 use axum::Router;
 use axum::http::StatusCode;
+use rsauth::vault::{Access, Caller, Group, Identity, Keys, OsRandom, Seat, Trust, new_id};
 use serde_json::{Value, json};
+use taskies_crypto::{Part, Shared, open_part, parse_shared, seal_part};
 
-use crate::helpers::testing::{TestResponse, app, call, sign_up};
+use crate::helpers::testing::{TestResponse, app, call, create_vault, sign_up};
 
+const GROUPS: &str = "/api/auth/sharing/groups";
 const MEMBERS: &str = "/api/v1/lists/home/members";
 const INVITATIONS: &str = "/api/v1/invitations";
 
@@ -25,24 +28,98 @@ async fn sync(app: &Router, token: &str, push: Value) -> Value {
     answer.body
 }
 
-/// An owner with the list `home`, and two more accounts.
-async fn accounts() -> (Router, [String; 3]) {
+struct List {
+    group: Group,
+    owner: Identity,
+    member: Identity,
+    project: Value,
+}
+
+fn sealed(group: &Group, kind: &str, id: &str, data: &Value) -> Value {
+    let shared =
+        seal_part(group.keys(), &mut OsRandom, Part::Shared, kind, id, data).expect("sealed");
+    json!(Shared {
+        list: "home".to_owned(),
+        group: group.header().group.clone(),
+        shared,
+        own: None,
+    })
+}
+
+fn opened(group: &Group, kind: &str, id: &str, data: &Value) -> Value {
+    let record = parse_shared(data).expect("shared record");
+    assert_eq!(record.list, "home");
+    assert_eq!(record.group, group.header().group);
+    open_part(group.keys(), Part::Shared, kind, id, &record.shared).expect("opened")
+}
+
+/// An owner with an encrypted list, one group invitation and an unrelated account.
+async fn accounts() -> (Router, [String; 3], List) {
     let app = app().await;
-    let mut tokens = Vec::new();
-    for name in ["olive", "Mara", "zoe"] {
-        tokens.push(sign_up(&app, name).await);
-    }
+    let owner = sign_up(&app, "olive").await;
+    let member = sign_up(&app, "Mara").await;
+    let stranger = sign_up(&app, "zoe").await;
+    let keys = Keys::generate(&mut OsRandom);
+    let olive = create_vault(&app, &owner, &keys).await;
+    let mara = create_vault(&app, &member, &Keys::generate(&mut OsRandom)).await;
+    let mut trust = Trust::new();
+    trust
+        .accept(mara.account(), &mara.public(), true)
+        .expect("trusted member");
+    let seat = |identity: &Identity, manager| Seat {
+        account: identity.account().to_owned(),
+        key: identity.public(),
+        manager,
+    };
+    let caller = Caller {
+        identity: &olive,
+        keys: &keys,
+        access: Access::OnlyMyDevices,
+    };
+    let id = new_id(&mut OsRandom);
+    let seats = [seat(&olive, true), seat(&mara, false)];
+    let (group, change) =
+        Group::create(&mut OsRandom, caller, &mut trust, &id, &seats).expect("group");
+    let created = call(&app, "POST", GROUPS, Some(&owner), Some(json!(change))).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+
+    let data = json!({ "id": "home", "name": "Home", "createdAt": 1, "updatedAt": 1 });
+    let project = sealed(&group, "projects", "home", &data);
     let home = json!([{
-        "kind": "projects", "id": "home", "updatedAt": 1,
-        "data": { "id": "home", "name": "Home", "createdAt": 1, "updatedAt": 1 },
+        "kind": "projects", "id": "home", "updatedAt": 1, "data": project,
     }]);
-    sync(&app, &tokens[0], home).await;
-    (app, tokens.try_into().expect("three"))
+    let saved = sync(&app, &owner, home).await;
+    assert_eq!(saved["accepted"][0]["id"], "home", "{saved}");
+    let list = List {
+        group,
+        owner: olive,
+        member: mara,
+        project,
+    };
+    (app, [owner, member, stranger], list)
+}
+
+async fn accept_group(app: &Router, member: &str, list: &List) -> Group {
+    let id = &list.group.header().group;
+    let path = format!("{GROUPS}/{id}");
+    let accepted = call(app, "POST", &format!("{path}/accept"), Some(member), None).await;
+    assert_eq!(accepted.status, StatusCode::NO_CONTENT, "{}", accepted.body);
+    let fetched = get(app, member, &path).await;
+    assert_eq!(fetched.status, StatusCode::OK, "{}", fetched.body);
+    let state = serde_json::from_value(fetched.body["data"].clone()).expect("group state");
+    let mut trust = Trust::new();
+    trust
+        .accept(list.owner.account(), &list.owner.public(), true)
+        .expect("trusted owner");
+    list.member
+        .open_group(&mut trust, id, &state, Access::OnlyMyDevices)
+        .expect("opened group")
 }
 
 #[tokio::test]
 async fn a_list_is_shared_from_invitation_to_leaving() {
-    let (app, [owner, member, _]) = accounts().await;
+    let (app, [owner, member, _], list) = accounts().await;
+    let group = &list.group.header().group;
     let invited = invite(&app, &owner, " mara ", "editor").await;
     assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
     let mara = invited.body["id"].clone();
@@ -63,30 +140,44 @@ async fn a_list_is_shared_from_invitation_to_leaving() {
     assert_eq!(
         *invitation,
         json!({
-            "id": id, "list": "home", "name": "Home", "owner": olive, "ownerName": "olive",
+            "id": id, "list": "home", "project": list.project, "owner": olive, "ownerName": "olive",
             "role": "editor",
         })
     );
     let accept = format!("{INVITATIONS}/{id}/accept");
+    let pending = call(&app, "POST", &accept, Some(&member), None).await;
+    assert_eq!(pending.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(pending.body["code"], "KEY_NOT_ACCEPTED");
+    let joined = accept_group(&app, &member, &list).await;
+    let project = opened(&joined, "projects", "home", &invitation["project"]);
+    assert_eq!(project["name"], "Home");
     let accepted = call(&app, "POST", &accept, Some(&member), None).await;
     assert_eq!(accepted.status, StatusCode::NO_CONTENT);
 
     // A task the member adds reaches the owner.
+    let task = json!({ "id": "milk", "projectId": "home", "title": "Milk", "createdAt": 2, "updatedAt": 2 });
     let milk = json!([{
         "kind": "tasks", "id": "milk", "updatedAt": 2,
-        "data": { "id": "milk", "projectId": "home", "title": "Milk", "createdAt": 2, "updatedAt": 2 },
+        "data": sealed(&joined, "tasks", "milk", &task),
     }]);
     let synced = sync(&app, &member, milk).await;
+    assert_eq!(synced["accepted"][0]["id"], "milk", "{synced}");
     assert_eq!(
         synced["shares"],
-        json!([{ "id": "home", "owner": olive, "ownerName": "olive", "role": "editor" }])
+        json!([{ "id": "home", "group": group, "owner": olive, "ownerName": "olive", "role": "editor" }])
     );
     let synced = sync(&app, &owner, json!([])).await;
     assert_eq!(
         synced["shares"],
-        json!([{ "id": "home", "owner": olive, "people": [mara], "role": "owner" }])
+        json!([{ "id": "home", "group": group, "owner": olive, "people": [mara], "role": "owner" }])
     );
-    assert!(synced["pull"].to_string().contains("Milk"));
+    let milk = synced["pull"]
+        .as_array()
+        .expect("pull")
+        .iter()
+        .find(|row| row["id"] == "milk")
+        .expect("member task");
+    assert_eq!(opened(&list.group, "tasks", "milk", &milk["data"]), task);
 
     // The member sees who is in the list, and leaves it.
     let members = get(&app, &member, MEMBERS).await.body;
@@ -111,7 +202,7 @@ async fn a_list_is_shared_from_invitation_to_leaving() {
 
 #[tokio::test]
 async fn an_owner_cannot_try_out_many_accounts() {
-    let (app, [owner, ..]) = accounts().await;
+    let (app, [owner, ..], _) = accounts().await;
     for _ in 0..20 {
         let missing = invite(&app, &owner, "nobody", "editor").await;
         assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -123,7 +214,7 @@ async fn an_owner_cannot_try_out_many_accounts() {
 
 #[tokio::test]
 async fn invitations_are_refused_with_a_reason() {
-    let (app, [owner, member, stranger]) = accounts().await;
+    let (app, [owner, member, stranger], _) = accounts().await;
     let missing = invite(&app, &owner, "nobody", "editor").await;
     assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(missing.body["code"], "ACCOUNT_NOT_FOUND");

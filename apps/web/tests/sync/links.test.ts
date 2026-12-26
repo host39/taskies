@@ -108,7 +108,6 @@ async function linked() {
         state: server.encrypted ? { vault: "key" } : {},
         locked: server.encrypted,
         formChanged: server.formChanged,
-        vault: null,
         remote: {},
         meta: [],
         warnings: [],
@@ -254,9 +253,8 @@ test("an outage leaves Taskies syncing independently and retries the same mark",
   expect(sync.links.view(id)?.status).toBe("synced");
 });
 
-test("encryption and linking exclude each other", async () => {
+test("a locked account pauses its links", async () => {
   const { sync, id, server, calls } = await linked();
-  await expect(sync.prepareEncryption(id, "passphrase")).rejects.toThrow("Disconnect");
   server.encrypted = true;
   await sync.runAll(true);
   await expect(sync.links.refresh(id)).rejects.toThrow();
@@ -385,7 +383,7 @@ test("Milestones preview drains marked pages and leaves workspace and credential
   calls.length = 0;
   server.encrypted = true;
   await expect(sync.links.previewMilestones(id)).rejects.toThrow("Canceled.");
-  // Encryption ends the sign-in, and nothing else reaches Milestones.
+  // Locking ends the sign-in, and nothing else reaches Milestones.
   expect(calls.filter((url) => url.startsWith(MILESTONES))).toEqual([
     MILESTONES + apiRoutes.logout,
   ]);
@@ -406,7 +404,7 @@ test("a sign-in the link cannot use is signed out", async () => {
   expect(sync.getState().status[id]?.status).toBe("locked");
   calls.length = 0;
   await expect(sync.links.connect(id, "milestones", MILESTONES, "session")).rejects.toThrow(
-    "unencrypted Taskies account"
+    "Open and sync your Taskies account"
   );
   expect(calls.filter((url) => url.startsWith(MILESTONES))).toEqual([
     MILESTONES + apiRoutes.logout,

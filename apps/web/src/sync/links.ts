@@ -52,7 +52,7 @@ import { chooseLinkedText, chooseTitle, type TitleSource } from "@web/sync/miles
 import { projectAccounts } from "@web/sync/outbox";
 import { Peer, type PeerApp, PeerError, peerBase } from "@web/sync/peer";
 import { isJoined } from "@web/sync/shares";
-import { encrypted, readState } from "@web/sync/taskies";
+import { readState } from "@web/sync/taskies";
 import { localDateTime } from "@web/views/dates";
 import type { Workspace } from "@web/workspace/workspace";
 import { z } from "zod";
@@ -97,18 +97,17 @@ export class Links {
   private readonly deletionWarnings = new Map<string, string>();
   private readonly queue = new Map<string, Promise<unknown>>();
   private readonly controllers = new Map<string, AbortController>();
-  private readonly encrypting = new Set<string>();
   private stopped = false;
-  private readonly plain = new Set<string>();
+  private readonly open = new Set<string>();
   private readonly access = new LinkLock((id) => this.cancel(id));
   private readonly blocked = new Set<string>();
 
-  confirm(id: string, plain: boolean) {
-    if (plain) {
-      this.plain.add(id);
+  confirm(id: string, opened: boolean) {
+    if (opened) {
+      this.open.add(id);
       this.blocked.delete(id);
     } else {
-      this.plain.delete(id);
+      this.open.delete(id);
       this.milestoneDetails.delete(id);
       this.blocked.add(id);
       this.cancel(id);
@@ -165,11 +164,11 @@ export class Links {
     );
     this.habits = new HabitsLinks(workspace, now, notify, {
       serialize: (id, job) => this.serialize(id, job),
-      requirePlain: (id, signal, scheduled) => this.requirePlain(id, signal, scheduled),
+      requireOpen: (id, signal, scheduled) => this.requireOpen(id, signal, scheduled),
       identify: (id, signal) => this.identify(id, signal),
       ownership: (id) => this.ownership(id),
       eligible: (id) => this.eligible(id),
-      plain: (id) => this.plain.has(id),
+      open: (id) => this.open.has(id),
       blocked: (id) => this.blocked.has(id),
     });
     for (const entry of secrets) {
@@ -204,23 +203,9 @@ export class Links {
 
   private eligible(id: string) {
     const account = this.sync.account(id);
-    if (account?.kind !== "taskies" || this.encrypting.has(id) || !this.sync.secret(id))
-      return false;
-    return !encrypted(account.state);
+    return account?.kind === "taskies" && !!this.sync.secret(id);
   }
 
-  requireDisconnected(id: string) {
-    if (this.habits.get(id) || this.milestones.has(id) || this.queue.has(id))
-      throw new Error("Disconnect linked apps before enabling encryption.");
-  }
-  lock(id: string) {
-    this.requireDisconnected(id);
-    this.encrypting.add(id);
-    void this.leaveMilestones(id);
-  }
-  unlock(id: string) {
-    this.encrypting.delete(id);
-  }
   check(id: string) {
     if (!this.eligible(id)) this.cancel(id);
   }
@@ -312,7 +297,7 @@ export class Links {
   private updateOccurrence(id: string, task: Task, action: { local: string } | { undo: string }) {
     return this.serialize(id, async (signal) => {
       await waitForAccount(this.sync.idle(id), signal);
-      await this.requirePlain(id, signal, false);
+      await this.requireOpen(id, signal, false);
       const { taskies, owner } = await this.identify(id, signal);
       const token = this.sync.secret(id);
       if (!token) throw inactive();
@@ -429,7 +414,7 @@ export class Links {
 
   private signInMilestones(id: string, server: string, token: string) {
     return this.serialize(id, async (signal) => {
-      await this.requirePlain(id, signal, false);
+      await this.requireOpen(id, signal, false);
       const identity = await this.identify(id, signal);
       const current = this.milestones.get(id);
       const peer = new Peer(server, signal, undefined, "milestones");
@@ -475,7 +460,7 @@ export class Links {
     job: (binding: MilestonesBinding, peer: Peer, signal: AbortSignal) => Promise<T>
   ) {
     return this.serialize(id, async (signal) => {
-      await this.requirePlain(id, signal, false);
+      await this.requireOpen(id, signal, false);
       const binding = this.milestones.get(id)?.binding ?? this.sessions.get(id);
       if (!binding) throw new PeerError("Sign in to Milestones first.", 401);
       try {
@@ -560,7 +545,7 @@ export class Links {
 
   previewMilestonesProject(id: string) {
     return this.serialize(id, async (signal) => {
-      await this.requirePlain(id, signal, false);
+      await this.requireOpen(id, signal, false);
       const link = this.milestones.get(id);
       if (!link?.project || !this.ownership(id)(link.project.localProjectId))
         throw new PeerError("The paired Taskies project is unavailable.");
@@ -631,7 +616,7 @@ export class Links {
       if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
       if (!admitted && !pair.admitted) return;
       if (admitted) {
-        await this.requirePlain(id, signal, false);
+        await this.requireOpen(id, signal, false);
         const peer = new Peer(pair.server, signal, undefined, "milestones");
         await this.verifyMilestones(id, pair, peer, signal);
         const row = await this.readMilestonesPairTask(id, peer, { ...pair, admitted: true });
@@ -860,7 +845,7 @@ export class Links {
 
   refreshMilestones(id: string, remove = false, localId?: string) {
     return this.serialize(id, async (signal) => {
-      await this.requirePlain(id, signal, false);
+      await this.requireOpen(id, signal, false);
       const pair = this.milestonesPair(id, localId);
       if (!pair) return;
       if (this.milestoneDetails.get(id)?.delete(pair.localId)) this.notify();
@@ -886,7 +871,7 @@ export class Links {
 
   reviewMilestonesDeletion(id: string, localId: string) {
     return this.serialize(id, async (signal) => {
-      await this.requirePlain(id, signal, false);
+      await this.requireOpen(id, signal, false);
       const pair = this.milestonesPair(id, localId);
       if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
       const { states } = await this.readDeletionStates(id, pair, signal);
@@ -1048,7 +1033,7 @@ export class Links {
       throw new PeerError("This Milestones server does not allow task links.", 403);
     if ((await peer.subject(pair.token)) !== pair.userId) throw different();
     signal.throwIfAborted();
-    if (!this.plain.has(id) || !this.eligible(id)) throw inactive();
+    if (!this.open.has(id) || !this.eligible(id)) throw inactive();
     return capability;
   }
 
@@ -1354,7 +1339,7 @@ export class Links {
     field: "title" | "notes" | "planning"
   ) {
     if (!scheduled) await waitForAccount(this.sync.idle(id), signal);
-    await this.requirePlain(id, signal, scheduled);
+    await this.requireOpen(id, signal, scheduled);
     const pair = this.milestonesPair(id, localId);
     if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
     const peer = new Peer(pair.server, signal, undefined, "milestones");
@@ -1390,7 +1375,7 @@ export class Links {
   }
 
   private async openMilestonesLabels(id: string, localId: string, signal: AbortSignal) {
-    await this.requirePlain(id, signal, false);
+    await this.requireOpen(id, signal, false);
     const pair = this.milestonesPair(id, localId);
     const project = this.milestones.get(id)?.project;
     if (!pair?.admitted || pair.pending || !project || this.workspace.settings().homeAccount !== id)
@@ -1435,7 +1420,7 @@ export class Links {
   syncMilestonesTime(id: string, localId: string, scheduled = false) {
     return this.serialize(id, async (signal) => {
       if (!scheduled) await waitForAccount(this.sync.run(id, true), signal);
-      await this.requirePlain(id, signal, scheduled);
+      await this.requireOpen(id, signal, scheduled);
       const pair = this.milestonesPair(id, localId);
       if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
       if (scheduled && !pair.time) return;
@@ -1653,7 +1638,7 @@ export class Links {
     signal: AbortSignal
   ) {
     if (!scheduled) await waitForAccount(this.sync.idle(id), signal);
-    await this.requirePlain(id, signal, scheduled);
+    await this.requireOpen(id, signal, scheduled);
     const pair = this.milestonesPair(id, localId);
     if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
     if (scheduled && pair.completion?.agreed === undefined) return;
@@ -1840,7 +1825,7 @@ export class Links {
   }
 
   async scheduled(id: string) {
-    if (this.queue.has(id) || !this.eligible(id) || this.stopped || !this.plain.has(id)) return;
+    if (this.queue.has(id) || !this.eligible(id) || this.stopped || !this.open.has(id)) return;
     const pairs = await this.serialize(id, async () => this.milestonesPairs(id)).catch(() => []);
     for (const pair of pairs) await this.scheduleMilestonesPair(id, pair);
     const link = this.habits.get(id);
@@ -1875,12 +1860,13 @@ export class Links {
     }
   }
 
-  private async requirePlain(id: string, signal: AbortSignal, scheduled: boolean) {
-    if (this.stopped || !this.eligible(id)) throw inactive();
+  private async requireOpen(id: string, signal: AbortSignal, scheduled: boolean) {
+    if (this.stopped || !this.eligible(id) || this.sync.getState().status[id]?.status === "locked")
+      throw inactive();
     if (!scheduled) await waitForAccount(this.sync.run(id, true), signal);
     signal.throwIfAborted();
     if (
-      !this.plain.has(id) ||
+      !this.open.has(id) ||
       !this.eligible(id) ||
       this.sync.getState().status[id]?.status !== "synced"
     )

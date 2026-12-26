@@ -1,4 +1,7 @@
-use rsauth::vault::{FILE_HEADER_BYTES, Header, Keys, RecoveryKey, SEALED_CHUNK_BYTES, Slot};
+use rsauth::vault::{
+    Current, FILE_HEADER_BYTES, Header, Identity, Keys, RecoveryKey, SEALED_CHUNK_BYTES, Slot,
+    State, Trust,
+};
 use serde_json::json;
 
 use super::*;
@@ -120,17 +123,30 @@ fn a_new_key_leads_to_every_key_it_replaced() {
     };
     let mut random = source();
     let keys: Vec<Keys> = (0..3).map(|_| Keys::generate(&mut random)).collect();
-    let mut header: Header = keys[0].create(slots(&keys[0]), 1).expect("vault").header();
+    let identity =
+        Identity::generate(&mut random, "01890a5d-ac96-774b-bcce-b302099a8057").expect("identity");
+    let trust = Trust::default();
+    let mut header: Header = keys[0]
+        .create(&mut random, &identity, slots(&keys[0]), None, 1)
+        .expect("vault")
+        .header();
     let mut retired = Vec::new();
     for pair in keys.windows(2) {
         let [old, new] = pair else { unreachable!() };
         let (rotation, next) = new
             .rotate(
                 &mut random,
-                old,
-                &header,
+                Current {
+                    keys: old,
+                    header: &header,
+                    seen: Some(header.epoch),
+                },
                 slots(new),
-                Some(header.epoch),
+                State {
+                    identity: &identity,
+                    trust: &trust,
+                    revision: header.epoch,
+                },
                 None,
             )
             .expect("rotated");
@@ -138,7 +154,7 @@ fn a_new_key_leads_to_every_key_it_replaced() {
             kid: header.kid,
             epoch: header.epoch,
             next_kid: Some(next.kid.clone()),
-            seal: rotation.retired_seal,
+            seal: Some(rotation.retired_seal),
             wrap: Some(rotation.retired_wrap),
         });
         header = next;

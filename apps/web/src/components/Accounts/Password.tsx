@@ -1,14 +1,18 @@
 import type { Account } from "@taskies/wasm";
-import { describe, Failure, Field } from "@web/components/Accounts/Field";
+import { CodeServer, describe, Failure, Field } from "@web/components/Accounts/Field";
 import { useProof } from "@web/components/Accounts/useProof";
+import { useReauth } from "@web/components/Accounts/useReauth";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefButton, PrefGroup } from "@web/components/Settings/Pref";
 import {
   changePassword,
+  confirmed,
+  confirmMailed,
   emailAddress,
   endedNote,
   failed,
+  mailConfirmation,
   type PasswordSet,
   removeEmail,
   setupStatus,
@@ -17,7 +21,7 @@ import {
 import type { PasswordRewrap } from "@web/sync/engine";
 import { useSync } from "@web/sync/hooks";
 import { type FormEvent, useEffect, useId, useState } from "react";
-import { LuKeyRound, LuMailX } from "react-icons/lu";
+import { LuKeyRound, LuMail, LuMailX } from "react-icons/lu";
 
 /** What a password change says once done, by what happened to the vault's password slot. */
 const CHANGED: Record<PasswordRewrap, string> = {
@@ -37,10 +41,10 @@ const CHANGED: Record<PasswordRewrap, string> = {
 export function Password({ account, onChanged }: { account: Account; onChanged: () => void }) {
   const sync = useSync();
   const token = sync?.secret(account.id);
-  const [offered, setOffered] = useState(false);
+  const [methods, setMethods] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState<string | null>(null);
-  const [mail, setMail] = useState<string | null>(null);
+  const [mail, setMail] = useState<string | null>();
 
   useEffect(() => {
     if (!token) return;
@@ -50,7 +54,7 @@ export function Password({ account, onChanged }: { account: Account; onChanged: 
       () => undefined
     );
     setupStatus(account.url).then(
-      (setup) => live && setOffered(setup.methods.includes("password")),
+      (setup) => live && setMethods(setup.methods),
       () => undefined
     );
     return () => {
@@ -58,29 +62,23 @@ export function Password({ account, onChanged }: { account: Account; onChanged: 
     };
   }, [account.url, token]);
 
-  if (!token || !offered) return null;
+  const password = methods.includes("password");
+  const email = methods.includes("email") && mail !== undefined;
+  if (!token || (!password && !email)) return null;
   return (
-    <PrefGroup title="Sign-In Password">
-      <PrefButton
-        icon={<LuKeyRound aria-hidden size={24} />}
-        title="Change Password"
-        summary={done ?? "The password stays on this device; the server never sees it."}
-        onClick={() => {
-          setDone(null);
-          setOpen(true);
-        }}
-      />
-      {mail && (
-        <RemoveMail
-          account={account}
-          token={token}
-          mail={mail}
-          onDone={(result) => {
-            setMail(null);
-            setDone(result);
+    <PrefGroup title={email ? "Sign-In Details" : "Sign-In Password"}>
+      {password && (
+        <PrefButton
+          icon={<LuKeyRound aria-hidden size={24} />}
+          title="Change Password"
+          summary={done ?? "The password stays on this device; the server never sees it."}
+          onClick={() => {
+            setDone(null);
+            setOpen(true);
           }}
         />
       )}
+      {email && <EmailSettings url={account.url} token={token} mail={mail} onChanged={setMail} />}
       <ChangeDialog
         open={open}
         account={account}
@@ -213,56 +211,150 @@ function ChangeDialog({
   );
 }
 
-/** Removes the address whose mailed codes can sign in. */
-function RemoveMail({
-  account,
+/** Changes or removes the address whose mailed codes can sign in. */
+function EmailSettings({
+  url,
   token,
   mail,
-  onDone,
+  onChanged,
 }: {
-  account: Account;
+  url: string;
   token: string;
-  mail: string;
-  /** What to say once it is removed. */
-  onDone: (result: string) => void;
+  mail: string | null;
+  onChanged: (mail: string | null) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const id = useId();
+  const [removing, setRemoving] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [address, setAddress] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const { ask, dialog } = useProof(account.url, token);
-  const remove = async () => {
-    setOpen(false);
+  const proof = useProof(url, token);
+  const reauth = useReauth(url, token, true);
+  const authorized = (action: () => Promise<void>) =>
+    confirmed(reauth.confirm, () => stepped(url, token, proof.ask, action));
+  const describeEmailError = (caught: unknown) =>
+    failed(caught, "REAUTH_REQUIRED")
+      ? "Sign in again before changing your email address."
+      : describe(caught);
+  const close = () => {
+    setChanging(false);
+    setSent(false);
+    setAddress("");
+    setCode("");
+    setProblem(null);
+  };
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
     setProblem(null);
     try {
-      await stepped(account.url, token, ask, () => removeEmail(account.url, token));
-      onDone(`${mail} can no longer sign in.`);
+      if (sent) {
+        await confirmMailed(url, token, code);
+        onChanged(address.trim());
+        close();
+      } else {
+        await authorized(() => mailConfirmation(url, token, address));
+        setSent(true);
+      }
     } catch (caught) {
       if (caught instanceof Error && caught.name === "Cancelled") return;
-      setProblem(
-        failed(caught, "REAUTH_REQUIRED")
-          ? "Sign out of this account and in again, then remove it."
-          : describe(caught)
-      );
+      setProblem(describeEmailError(caught));
+    } finally {
+      setBusy(false);
     }
   };
+  const remove = async () => {
+    setRemoving(false);
+    setProblem(null);
+    setBusy(true);
+    try {
+      await authorized(() => removeEmail(url, token));
+      onChanged(null);
+    } catch (caught) {
+      if (caught instanceof Error && caught.name === "Cancelled") return;
+      setProblem(describeEmailError(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const title = mail ? "Change Email Address" : "Add Email Address";
   return (
     <>
       <PrefButton
-        icon={<LuMailX aria-hidden size={24} />}
-        title="Remove Email Address"
-        summary={problem ?? `Codes mailed to ${mail} sign in to this account.`}
-        onClick={() => setOpen(true)}
+        icon={<LuMail aria-hidden size={24} />}
+        title={title}
+        summary={mail ?? "Add an address to receive sign-in codes."}
+        disabled={busy}
+        onClick={() => {
+          setProblem(null);
+          setChanging(true);
+        }}
       />
-      <ConfirmDialog
-        open={open}
-        title={`Remove ${mail}?`}
-        confirm="Remove"
-        onCancel={() => setOpen(false)}
-        onConfirm={() => void remove()}
+      <Dialog
+        open={changing}
+        label={title}
+        onClose={busy ? () => undefined : close}
+        className="md:w-[min(28rem,calc(100vw-2rem))]"
       >
-        Codes mailed to it no longer sign in or recover the password. Other devices signed in to
-        this account have to sign in again.
-      </ConfirmDialog>
-      {dialog}
+        <form className="space-y-3 p-5" onSubmit={(event) => void submit(event)}>
+          <h2 className="text-base font-bold">{title}</h2>
+          {sent && <p className="text-sm text-muted">We sent a code to {address.trim()}.</p>}
+          <Field id={id} label={sent ? "Email Code" : "New Email Address"}>
+            <input
+              key={sent ? "code" : "address"}
+              id={id}
+              type={sent ? "text" : "email"}
+              autoComplete={sent ? "one-time-code" : "email"}
+              className="text-field"
+              data-autofocus
+              required
+              disabled={busy}
+              value={sent ? code : address}
+              onChange={(event) => (sent ? setCode : setAddress)(event.target.value)}
+            />
+          </Field>
+          {sent && <CodeServer url={url} />}
+          <Failure error={problem ? { message: problem } : null} />
+          <div className="sheet-actions pt-1">
+            <button type="button" className="secondary-button" disabled={busy} onClick={close}>
+              Cancel
+            </button>
+            <button type="submit" className="primary-button" disabled={busy}>
+              {sent ? "Verify Email Address" : "Send Verification Code"}
+            </button>
+          </div>
+        </form>
+      </Dialog>
+      {mail && (
+        <>
+          <PrefButton
+            icon={<LuMailX aria-hidden size={24} />}
+            title="Remove Email Address"
+            summary={`Codes mailed to ${mail} sign in to this account.`}
+            disabled={busy}
+            onClick={() => {
+              setProblem(null);
+              setRemoving(true);
+            }}
+          />
+          <ConfirmDialog
+            open={removing}
+            title={`Remove ${mail}?`}
+            confirm="Remove"
+            onCancel={() => setRemoving(false)}
+            onConfirm={() => void remove()}
+          >
+            Codes mailed to it no longer sign in or recover the password. Other devices signed in to
+            this account have to sign in again.
+          </ConfirmDialog>
+        </>
+      )}
+      {!changing && <Failure error={problem ? { message: problem } : null} />}
+      {proof.dialog}
+      {reauth.dialog}
     </>
   );
 }

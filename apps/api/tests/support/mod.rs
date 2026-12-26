@@ -11,14 +11,16 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use rsauth::base64url::encode;
 use rsauth::opaque::{Login, Registration, Server, generate_setup};
+use rsauth::ports::MfaCrypto;
 use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes};
+use rsauth::vault::{DataKey, Identity, Keys, Kid, OsRandom, Random, RecoveryKey, new_id};
 use rsauth::{
     AuthConfig, AuthMethod, Email, EmailConfig, ForwardConfig, MfaConfig, NewAccounts, OidcConfig,
     RsAuth, SignupConfig, Signups, WebAuthnConfig,
 };
 use serde_json::{Value, json};
 use taskies_core::Ports;
-use taskies_core::testing::{MemoryBackups, MemoryBlobs, MemoryRecords};
+use taskies_core::testing::{MemoryBlobs, MemoryRecords};
 use taskies_core::{Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
 use tower::ServiceExt;
@@ -38,6 +40,8 @@ pub const ADMIN_MAIL: &str = "admin@example.com";
 
 /// The password of the accounts tests register.
 pub const PASSWORD: &str = "correct horse battery";
+
+const MFA_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
 /// Local config whose database is unreachable (port 1), so readiness reports `down`.
 pub fn config() -> AppConfig {
@@ -96,11 +100,13 @@ async fn auth_with_registration(registration: Signups) -> RsAuth {
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .registration(registration)
-        .vault(true)
         .build()
         .expect("valid auth config");
+    // Group creation verifies the vault proof produced by the real RSAuth client.
+    let mut ports = Fakes::new().ports();
+    ports.digest = Some(Arc::new(rsauth::ports::ShaDigest));
     RsAuth::builder()
-        .ports(Fakes::new().ports())
+        .ports(ports)
         .config(config)
         .build()
         .await
@@ -119,16 +125,48 @@ pub async fn signin_app() -> (Router, Fakes) {
 /// [`signin_app`] whose OpenID Connect provider is at `issuer`, with `new_accounts` for first
 /// sign-ins there.
 pub async fn signin_app_at(issuer: &str, new_accounts: NewAccounts) -> (Router, Fakes) {
+    signin_app_with(issuer, new_accounts, None, None).await
+}
+
+/// The same mail capture as [`signin_app`], with real OPAQUE for password confirmation.
+pub async fn recovery_app() -> (Router, Fakes) {
+    signin_app_with(
+        FAKE_ISSUER,
+        NewAccounts::Pending,
+        Some(&generate_setup()),
+        None,
+    )
+    .await
+}
+
+/// Like [`recovery_app`], with optional second factors and a test authenticator.
+pub async fn mfa_app(crypto: impl MfaCrypto + 'static) -> (Router, Fakes) {
+    signin_app_with(
+        FAKE_ISSUER,
+        NewAccounts::Pending,
+        Some(&generate_setup()),
+        Some(Arc::new(crypto)),
+    )
+    .await
+}
+
+async fn signin_app_with(
+    issuer: &str,
+    new_accounts: NewAccounts,
+    setup: Option<&str>,
+    crypto: Option<Arc<dyn MfaCrypto>>,
+) -> (Router, Fakes) {
     let fakes = Fakes::new();
     let settings = AuthConfig::builder()
         .public_url(PUBLIC_URL)
+        .encryption(rsauth::EncryptionConfig::new(Fakes::ENCRYPTION_KEY).expect("test key"))
         .methods(vec![
             AuthMethod::Password,
             AuthMethod::Oidc,
             AuthMethod::Email,
         ])
         .setup_token(SETUP)
-        .opaque_setup(Fakes::SETUP)
+        .opaque_setup(setup.unwrap_or(Fakes::SETUP))
         .registration(Signups::Pending)
         .signup(
             SignupConfig::builder("http://localhost:4000/auth/signup")
@@ -136,7 +174,6 @@ pub async fn signin_app_at(issuer: &str, new_accounts: NewAccounts) -> (Router, 
                 .build()
                 .expect("valid signup config"),
         )
-        .vault(true)
         .oidc(
             OidcConfig::builder(issuer, "taskies")
                 .name("Authelia")
@@ -154,11 +191,26 @@ pub async fn signin_app_at(issuer: &str, new_accounts: NewAccounts) -> (Router, 
             .new_accounts(Signups::Open)
             .build()
             .expect("valid email config"),
-        )
-        .build()
-        .expect("valid auth config");
+        );
     // The token port that computes what real clients bind to the server.
     let mut ports = fakes.ports();
+    let settings = if let Some(crypto) = crypto {
+        ports.mfa_crypto = Some(crypto);
+        settings.mfa(
+            MfaConfig::builder(MFA_KEY)
+                .build()
+                .expect("valid mfa config"),
+        )
+    } else {
+        settings
+    };
+    let settings = settings.build().expect("valid auth config");
+    if setup.is_some() {
+        ports.opaque = Some(Arc::new(Server::new()));
+    }
+    // Exercise RSAuth's actual server-slot adapter with the real client.
+    ports.vault_keys = None;
+    ports.digest = Some(Arc::new(rsauth::ports::ShaDigest));
     ports.tokens = Arc::new(rsauth::ports::RandomTokens);
     let auth = RsAuth::builder()
         .ports(ports)
@@ -181,7 +233,6 @@ pub async fn forward_app(proxy: &str, forward: bool) -> Router {
         .methods(methods)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
-        .vault(true)
         .trusted_proxies(vec!["10.0.0.9".parse().expect("valid address")])
         .forward(
             ForwardConfig::builder("authelia", vec![proxy.parse().expect("valid address")])
@@ -216,9 +267,8 @@ pub async fn passkey_app(passkey: bool) -> Router {
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .registration(Signups::Open)
-        .vault(true)
         .mfa(
-            MfaConfig::builder("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
+            MfaConfig::builder(MFA_KEY)
                 .webauthn(relying_party)
                 .build()
                 .expect("valid mfa config"),
@@ -246,15 +296,17 @@ pub async fn opaque_app() -> Router {
 pub async fn opaque_app_on(fakes: &Fakes, setup: &str, previous: Option<&str>) -> Router {
     let mut settings = AuthConfig::builder()
         .public_url(PUBLIC_URL)
+        .encryption(rsauth::EncryptionConfig::new(Fakes::ENCRYPTION_KEY).expect("test key"))
         .setup_token(SETUP)
         .opaque_setup(setup)
-        .registration(Signups::Open)
-        .vault(true);
+        .registration(Signups::Open);
     if let Some(previous) = previous {
         settings = settings.opaque_previous(previous);
     }
     let settings = settings.build().expect("valid auth config");
     let mut ports = fakes.ports();
+    // Exercise RSAuth's actual server-slot adapter with the real client.
+    ports.vault_keys = None;
     ports.opaque = Some(Arc::new(Server::new()));
     // The vault's proof verifier as real clients compute it (SHA-256), for vault changes.
     ports.digest = Some(Arc::new(rsauth::ports::ShaDigest));
@@ -283,7 +335,7 @@ fn app_on(config: AppConfig, auth: RsAuth) -> Router {
             records: records.clone(),
             blobs: blobs.clone(),
             files: Arc::new(MemoryBlobs::default()),
-            repository: Arc::new(MemoryBackups::default()),
+            repository: Arc::new(records.backups.clone()),
             vaults: Arc::new(AuthVaults::new(auth.clone())),
         },
     ));
@@ -353,6 +405,46 @@ pub async fn call(
     }
     .expect("request");
     send(app.clone(), request).await
+}
+
+/// Make the vault's initial sharing identity for the signed-in test account.
+pub async fn vault_identity(app: &Router, token: &str, random: &mut dyn Random) -> Identity {
+    let response = call(app, "GET", "/api/auth/me", Some(token), None).await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+    let account = response.body["data"]["id"].as_str().expect("account id");
+    Identity::generate(random, account).expect("sharing identity")
+}
+
+/// Register a vault and its sharing identity through the same routes as the client.
+pub async fn create_vault(app: &Router, token: &str, keys: &Keys) -> Identity {
+    let identity = vault_identity(app, token, &mut OsRandom).await;
+    let id = new_id(&mut OsRandom);
+    let recovery = RecoveryKey::generate(&mut OsRandom);
+    let slot = keys
+        .recovery(&mut OsRandom, &id, "Recovery key", &recovery)
+        .expect("slot");
+    let vault = keys
+        .create(&mut OsRandom, &identity, vec![slot], None, 1)
+        .expect("vault");
+    let response = call(
+        app,
+        "POST",
+        "/api/auth/vault",
+        Some(token),
+        Some(json!(vault)),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+    assert_eq!(response.body["data"]["kid"], keys.kid().to_string());
+    identity
+}
+
+/// Sign up with the fixed vault key used by taskies_core::testing::e2ee.
+pub async fn sign_up_with_vault(app: &Router, username: &str) -> String {
+    let token = sign_up(app, username).await;
+    let keys = Keys::new(DataKey::new([9; 32]), Kid::new([7; 16]));
+    create_vault(app, &token, &keys).await;
+    token
 }
 
 /// A client of the API that listens at `address` and that people open at [`PUBLIC_URL`].
@@ -450,6 +542,43 @@ pub async fn lock_out(app: &Router, username: &str) {
         call(app, "POST", path, None, Some(finish)).await;
     }
     panic!("the account is not locked");
+}
+
+/// Starts a real OPAQUE sign-in and returns the client state with the start's answer.
+pub async fn opaque_login_start(
+    app: &Router,
+    username: &str,
+    password: &str,
+) -> (Login, String, Vec<u8>) {
+    let (login, request) = Login::start(password).expect("starts");
+    let body = json!({ "username": username, "credentialRequest": encode(&request) });
+    let started = call(
+        app,
+        "POST",
+        "/api/auth/opaque/login/start",
+        None,
+        Some(body),
+    )
+    .await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+    let data = &started.body["data"];
+    let token = data["login"].as_str().expect("login").to_owned();
+    let response = data["credentialResponse"]
+        .as_str()
+        .and_then(rsauth::base64url::decode)
+        .expect("credential response");
+    (login, token, response)
+}
+
+/// Prove the password for login or for confirming an existing session.
+pub async fn opaque_proof(app: &Router, username: &str, password: &str) -> Value {
+    let (login, token, response) = opaque_login_start(app, username, password).await;
+    let logged = login.finish(password, &response).expect("proves");
+    json!({
+        "login": token,
+        "credentialFinalization": encode(&logged.finalization),
+        "serverProof": rsauth::bind_to_server(PUBLIC_URL, &encode(&logged.session_key)),
+    })
 }
 
 /// Registers an account on [`opaque_app`] with rsauth's OPAQUE client (the first one with the

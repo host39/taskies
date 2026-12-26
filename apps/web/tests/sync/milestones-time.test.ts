@@ -26,7 +26,6 @@ test("opts in to a complete source snapshot and retries an authoritative removal
     async run({ account, changes }) {
       return {
         state: {},
-        vault: null,
         warnings: [],
         done: changes.map(({ entry }) => entry.id),
         remote: {},

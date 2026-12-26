@@ -6,29 +6,29 @@ meta {
 
 put {
   url: {{baseUrl}}/api/v1/attachments/bruno-file
-  body: text
+  body: file
   auth: none
 }
 
 headers {
   Authorization: Bearer {{token}}
   Content-Type: application/octet-stream
-  X-Content-SHA256: 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+  X-Content-SHA256: {{checksum}}
 }
 
-body:text {
-  hello
+body:file {
+  file: @file(.run/fixtures/attachment.bin) @contentType(application/octet-stream)
 }
 
 assert {
   res.status: eq 200
   res.body.data.id: eq bruno-file
-  res.body.data.size: eq 5
-  res.body.data.sha256: eq 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+  res.body.data.size: eq {{fileSize}}
+  res.body.data.sha256: eq {{checksum}}
 }
 
 docs {
   **Endpoint:** `PUT /api/v1/attachments/{id}`
 
-  **This test verifies:** the raw body is stored when it matches the record and the `X-Content-SHA256` header.
+  **This test verifies:** the API stores the sealed bytes when the encrypted record exists and the upload matches `X-Content-SHA256`.
 }

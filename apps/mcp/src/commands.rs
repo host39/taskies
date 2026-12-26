@@ -3,7 +3,6 @@
 
 use std::io::{BufRead, Write};
 
-use rsauth::vault::Standing;
 use serde_json::json;
 use taskies_client::vault::{self, Unlock};
 use taskies_client::{BridgeError, BridgeResult, Profile, signin, sync};
@@ -20,8 +19,6 @@ pub struct Login {
     /// or email).
     pub token: bool,
     pub recovery: bool,
-    /// Accept a server that reports no vault for an account this device knew as encrypted.
-    pub off: bool,
 }
 
 /// An error with what to do about it in a terminal.
@@ -97,10 +94,16 @@ pub async fn login(store: &Store, name: &str, options: Login) -> BridgeResult<()
         server: server.base().to_owned(),
         token: token.to_string(),
         keys: previous.as_ref().and_then(|old| old.keys.clone()),
-        epoch: previous.as_ref().map_or(0, |old| old.epoch),
+        memory: previous
+            .as_ref()
+            .map(|old| old.memory.clone())
+            .unwrap_or_default(),
         sharing: previous.as_ref().and_then(|old| old.sharing.clone()),
     };
-    unlock_vault(store, &server, &mut profile, options.recovery, options.off).await?;
+    if profile.keys.is_none() {
+        sync::setup(&server, &profile.token, &profile.memory).await?;
+    }
+    unlock_vault(store, &server, &mut profile, options.recovery).await?;
     say("");
     say("Signed in. Add this MCP server to your AI client:");
     say(&config(name));
@@ -108,68 +111,46 @@ pub async fn login(store: &Store, name: &str, options: Login) -> BridgeResult<()
 }
 
 /// Unlocks again with the saved session (after `lock`, or when the vault's key changed).
-pub async fn unlock(store: &Store, recovery: bool, off: bool) -> BridgeResult<()> {
+pub async fn unlock(store: &Store, recovery: bool) -> BridgeResult<()> {
     let mut profile = store.load()?.ok_or(BridgeError::SignedOut)?;
     let server = Server::new(&profile.server)?;
-    unlock_vault(store, &server, &mut profile, recovery, off).await
+    unlock_vault(store, &server, &mut profile, recovery).await
 }
 
+/// Gets the account's key: from the server while the account lets it, else with what only the
+/// person has.
 async fn unlock_vault(
     store: &Store,
     server: &Server,
     profile: &mut Profile,
     recovery: bool,
-    off: bool,
 ) -> BridgeResult<()> {
-    let header = sync::vault(server, &profile.token).await?;
     // Damaged keys count as none, so unlocking again repairs them.
     let held = profile.held().ok().flatten();
-    let standing = sync::standing(
-        server,
-        &profile.token,
-        held.as_ref(),
-        profile.epoch,
-        header.as_ref(),
-    )
-    .await;
-    let Some(header) = header else {
-        // Only a device that held the key can check that a person turned encryption off, so a
-        // server that simply reports no vault is not believed without confirmation.
-        if !matches!(standing, Ok(Standing::Off)) {
-            if !off {
-                return Err(BridgeError::Usage(
-                    "The server reports no end-to-end encryption for an account this device knew as encrypted. If you turned encryption off in the Taskies app, run this again with --encryption-off. For another account on the same server, use --profile NAME.".into(),
-                ));
-            }
-            if ask("Type OFF to send tool calls for this account to the server in the clear: ")?
-                != "OFF"
-            {
-                return Err(BridgeError::Usage("Not confirmed; nothing changed.".into()));
-            }
-            profile.keys = None;
-            profile.epoch = 0;
-            profile.sharing = None;
+    match sync::follow(server, &profile.token, held, &profile.memory).await {
+        Ok((keys, memory)) => {
+            profile.keys = Some(keys.export().to_string());
+            profile.memory = memory;
+            store.save(profile)?;
+            say(
+                "Ready. The data key is kept in this device's secret store until `taskies-mcp lock`.",
+            );
+            return Ok(());
         }
-        store.save(profile)?;
-        say(
-            "This account has no end-to-end encryption: the tools run here on its records, synced in the clear.",
-        );
-        return Ok(());
-    };
-    match standing {
-        // Epochs rise for the life of the account, across vaults of new keys, so an older one
-        // is a rollback whatever its key.
+        Err(BridgeError::Locked) => {}
+        Err(BridgeError::KeyChanged) => {
+            say("Note: this account's vault has a different key than the one this device knew.")
+        }
         Err(BridgeError::Tampered) => {
             return Err(BridgeError::Usage(
                 "The server sent an older or changed copy of this account's key vault, so nothing was read or written. For another account on the same server, use --profile NAME.".into(),
             ));
         }
-        Err(BridgeError::KeyChanged) => say(
-            "Note: this account's vault has a different key than the one this device knew, and the server cannot prove that you replaced it.",
-        ),
         Err(error) => return Err(error),
-        Ok(_) => {}
     }
+    let header = sync::vault(server, &profile.token)
+        .await?
+        .ok_or(BridgeError::KeyChanged)?;
     let typed = if recovery {
         secret("Recovery key: ")?
     } else {
@@ -180,9 +161,11 @@ async fn unlock_vault(
     } else {
         Unlock::Passphrase(&typed)
     };
-    let (keys, slot) = vault::open(&header, &unlock, profile.epoch)?;
+    let (keys, slot) = vault::open(&header, &unlock, profile.memory.seen())?;
+    let held = Some(keys.clone());
+    let (_, memory) = sync::follow(server, &profile.token, held, &profile.memory).await?;
     profile.keys = Some(keys.export().to_string());
-    profile.epoch = header.epoch.max(profile.epoch);
+    profile.memory = memory;
     store.save(profile)?;
     vault::used(server, &profile.token, &slot).await;
     say("Unlocked. The data key is kept in this device's secret store until `taskies-mcp lock`.");
@@ -220,35 +203,19 @@ pub async fn status(store: &Store) -> BridgeResult<()> {
     };
     say(&format!("Server: {}", profile.server));
     let server = Server::new(&profile.server)?;
-    let state = match state(&server, &profile).await {
+    let held = profile.held()?;
+    let locked = held.is_none();
+    let state = match sync::follow(&server, &profile.token, held, &profile.memory).await {
+        Ok(_) if locked => "encrypted, and the server can open it",
+        Ok(_) => "encrypted, unlocked on this device",
+        Err(BridgeError::Locked) => "only your devices can open it: run `taskies-mcp unlock`",
         Err(BridgeError::Expired) => "session expired: run `taskies-mcp login`",
-        Err(BridgeError::KeyChanged) => {
-            "the encryption key changed or is gone, and the server cannot prove why: see `taskies-mcp unlock --encryption-off`"
-        }
-        Ok(Standing::Off) => {
-            "no end-to-end encryption: the tools run here on records synced in the clear"
-        }
-        Ok(Standing::Ended) => {
-            "encryption was turned off, confirm it: see `taskies-mcp unlock --encryption-off`"
-        }
-        Ok(Standing::Unlocked) => "end-to-end encrypted, unlocked on this device",
-        Ok(Standing::Locked) => "end-to-end encrypted, locked: run `taskies-mcp unlock`",
+        Err(BridgeError::KeyChanged) => "the encryption key changed: run `taskies-mcp unlock`",
+        Err(BridgeError::NotSetUp) => "not set up yet: sign in once in the Taskies app",
         Err(error) => return Err(error),
     };
     say(&format!("Account: {state}"));
     Ok(())
-}
-
-async fn state(server: &Server, profile: &Profile) -> BridgeResult<Standing> {
-    let header = sync::vault(server, &profile.token).await?;
-    sync::standing(
-        server,
-        &profile.token,
-        profile.held()?.as_ref(),
-        profile.epoch,
-        header.as_ref(),
-    )
-    .await
 }
 
 /// The client configuration for this binary.
