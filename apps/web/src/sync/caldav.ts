@@ -67,10 +67,17 @@ export const SYNC_HELP = "https://github.com/host39/taskies/blob/main/docs/sync.
 /**
  * One synced task calendar and the project it maps to. `name` and `color` are the project's
  * name and colour last written to the calendar (or read from it); a project that differs gets a
- * PROPPATCH. Without `color` (a calendar picked from the server), the project's colour is taken
+ * PROPPATCH. `retry` holds refused hrefs to fetch even when the marker is unchanged.
+ * Without `color` (a calendar picked from the server), the project's colour is taken
  * as the start, so picking a calendar never recolours it.
  */
-export type Calendar = { projectId: string; name: string; color?: string; state: SyncState };
+export type Calendar = {
+  projectId: string;
+  name: string;
+  color?: string;
+  state: SyncState;
+  retry?: string[];
+};
 
 /**
  * What a CalDAV account keeps in `state`: the synced calendars and the calendar home set (a
@@ -255,11 +262,75 @@ function held(kind: string, data: unknown, waiting: Set<string>): boolean {
   return kind === "tasks" && project !== undefined && waiting.has(project);
 }
 
+// remoteRow replaces the put/delete arrays on each change. Copy the two row
+// containers so a failed page cannot modify a previous calendar's results.
+function stageChanges(remote: Change): Change {
+  const staged: Change = {};
+  if (remote.tasks) staged.tasks = { ...remote.tasks };
+  if (remote.labels) staged.labels = { ...remote.labels };
+  return staged;
+}
+
+function holdRefused(
+  account: string,
+  name: string,
+  state: SyncState,
+  retry: Set<string>,
+  deferred: Set<string>,
+  warnings: string[]
+): void {
+  for (const href of retry) {
+    warnings.push(`The server refused access to ${name} (${href}, 403). Sync will retry.`);
+    const id = state.items[href]?.taskId;
+    if (id) deferred.add(syncKey(account, "tasks", id));
+  }
+}
+
+function includeRetries(pull: Pull, outstanding: Set<string>, retry: Set<string>): void {
+  // Retry even if the server still advertises the same marker. Wait for the
+  // last page so an explicit removal on a later page wins.
+  for (const href of pull.removed) {
+    outstanding.delete(href);
+    retry.delete(href);
+  }
+  for (const href of pull.fetch) outstanding.delete(href);
+  if (!pull.more) pull.fetch.push(...outstanding);
+}
+
+// Leave incomplete, duplicate and transient answers to the strict multiget validator.
+// Only an explicit refusal for one requested resource can advance the list marker.
+function deferRefusals(pull: Pull, fetched: DavResponse[], retry: Set<string>): void {
+  const answers = new Map<string, DavResponse | null>();
+  for (const row of fetched) answers.set(row.href, answers.has(row.href) ? null : row);
+  pull.fetch = pull.fetch.filter((href) => {
+    const row = answers.get(href);
+    if (
+      row?.status === 403 &&
+      !row.collection &&
+      row.data === undefined &&
+      !pull.removed.includes(href)
+    ) {
+      retry.add(href);
+      return false;
+    }
+    retry.delete(href);
+    return true;
+  });
+}
+
+function updatedCalendar(calendar: Calendar, state: SyncState, retry: Set<string>): Calendar {
+  const next = { ...calendar, state };
+  if (retry.size) next.retry = [...retry];
+  else delete next.retry;
+  return next;
+}
+
 type PushContext = {
   mapping: () => Mapping;
   remote: Change;
   labels: Label[];
   tasks: Task[];
+  retry: Set<string>;
   done: (taskId: string) => void;
   warnings: string[];
 };
@@ -271,10 +342,10 @@ export class CaldavAdapter implements Adapter {
     if (!secret) throw new SyncError("Enter the app password to sync.", "signedOut");
     await loadCaldav();
     const client = createClient(this.fetcher, account.url, account.username, secret);
-    const remote: Change = {};
+    let remote: Change = {};
     const done = new Set<string>();
     const warnings: string[] = [];
-    const labels = [...snapshot.labels];
+    let labels = [...snapshot.labels];
     const pending = changes.filter(({ entry }) => entry.kind === "tasks");
     const pendingIds = pending.map(({ entry }) => entry.record);
     const calendars: Calendar[] = [];
@@ -288,51 +359,77 @@ export class CaldavAdapter implements Adapter {
       warnings
     );
 
-    for (const mapped of [...start.calendars, ...created]) {
-      const project = snapshot.projects.find((row) => row.id === mapped.projectId);
-      const member = project?.account === account.id;
-      const calendar = member ? await this.patch(client, mapped, project, warnings) : mapped;
+    const deferred = new Set<string>();
+    const failures: unknown[] = [];
+    const lists = [...start.calendars, ...created];
+    const syncCalendar = async (mapped: Calendar, member?: Project) => {
+      const staged = stageChanges(remote);
+      const listLabels = [...labels];
+      const settled = new Set<string>();
+      const doneTask = (id: string) => settled.add(syncKey(account.id, "tasks", id));
       const mapping = (): Mapping => ({
-        projectId: calendar.projectId,
+        projectId: mapped.projectId,
         zone: zone(),
-        labels,
+        labels: listLabels,
         now,
       });
+      const calendar = member ? await this.patch(client, mapped, member, warnings) : mapped;
+      const retry = new Set(member && calendar.retry);
       let state = calendar.state;
+      const context = {
+        mapping,
+        remote: staged,
+        labels: listLabels,
+        done: doneTask,
+        warnings,
+        retry,
+      };
       if (member) {
         state = await this.pull(client, state, {
-          mapping,
+          ...context,
           local: snapshot.tasks.filter((task) => task.projectId === calendar.projectId),
           pending: pendingIds,
-          remote,
-          labels,
-          done: (id) => done.add(syncKey(account.id, "tasks", id)),
-          warnings,
         });
       }
-      // A change the pull settled (the server copy was newer) is done: it is not uploaded.
+      holdRefused(account.id, calendar.name, state, retry, deferred, warnings);
       const outgoing = uploads(
-        pending.filter(({ entry }) => !done.has(entry.id)),
+        pending.filter(
+          ({ entry }) => !done.has(entry.id) && !settled.has(entry.id) && !deferred.has(entry.id)
+        ),
         state,
-        member ? calendar.projectId : null
+        member?.id ?? null
       );
       for (const { entry } of outgoing) uploading.add(entry.id);
       state = await this.push(
         client,
         state,
         outgoing.map(({ change }) => change),
-        {
-          mapping,
-          remote,
-          labels,
-          tasks: snapshot.tasks,
-          done: (id) => done.add(syncKey(account.id, "tasks", id)),
-          warnings,
-        }
+        { ...context, tasks: snapshot.tasks }
       );
       // A project moved out of the account takes its calendar mapping with it.
-      if (member) calendars.push({ ...calendar, state });
+      if (member) calendars.push(updatedCalendar(calendar, state, retry));
+      remote = staged;
+      labels = listLabels;
+      for (const id of settled) done.add(id);
+    };
+
+    for (const mapped of lists) {
+      const member = snapshot.projects.find(
+        (row) => row.id === mapped.projectId && row.account === account.id
+      );
+      try {
+        await syncCalendar(mapped, member);
+      } catch (error) {
+        if (error instanceof SyncError && error.status !== "error") throw error;
+        failures.push(error);
+        calendars.push(mapped);
+        uploads(pending, mapped.state, member?.id ?? null).forEach(({ entry }) => {
+          deferred.add(entry.id);
+        });
+        warnings.push(`Could not sync ${mapped.name}. Sync will retry.`);
+      }
     }
+    if (failures.length && failures.length === lists.length) throw failures[0];
     // Sections, time entries, project fields other than the name and colour (sent with
     // PROPPATCH above) and records of other kinds have no CalDAV form: they stay on the device.
     // Tasks outside any synced calendar have nothing to upload. A failed upload keeps its entry
@@ -340,12 +437,12 @@ export class CaldavAdapter implements Adapter {
     for (const { entry, data } of changes) {
       if (!uploading.has(entry.id) && !held(entry.kind, data, waiting)) done.add(entry.id);
     }
-    const state: CaldavState = home ? { home, calendars } : { calendars };
+    const state = readState({ home, calendars });
     return {
       state,
       remote,
       meta: [],
-      done: [...done],
+      done: [...done].filter((id) => !deferred.has(id)),
       warnings,
     };
   }
@@ -456,6 +553,7 @@ export class CaldavAdapter implements Adapter {
       labels: Label[];
       done: (taskId: string) => void;
       warnings: string[];
+      retry: Set<string>;
     }
   ): Promise<SyncState> {
     let state = start;
@@ -464,11 +562,15 @@ export class CaldavAdapter implements Adapter {
       body: calendarsBody(),
     });
     const info = check.responses[0];
-    if (!isStale(state, info?.ctag, info?.syncToken)) return state;
+    const stale = isStale(state, info?.ctag, info?.syncToken);
+    if (!stale && !context.retry.size) return state;
     const report = info?.syncToken !== undefined || state.syncToken !== undefined;
+    const outstanding = new Set(context.retry);
     let pull: Pull;
     do {
-      if (report) {
+      if (!stale) {
+        pull = { fetch: [], removed: [], more: false };
+      } else if (report) {
         const answer = await this.report(client, state);
         state = answer.state;
         pull = planSync(state, answer.multistatus);
@@ -479,6 +581,7 @@ export class CaldavAdapter implements Adapter {
         });
         pull = planListing(state, listing, info?.ctag);
       }
+      includeRetries(pull, outstanding, context.retry);
       const fetched: DavResponse[] = [];
       for (const batch of chunks(pull.fetch, BATCH)) {
         const answer = await client.multistatus("REPORT", state.href, {
@@ -487,6 +590,7 @@ export class CaldavAdapter implements Adapter {
         });
         fetched.push(...answer.responses);
       }
+      deferRefusals(pull, fetched, context.retry);
       const pulled = mergePull(
         state,
         pull,
@@ -507,7 +611,7 @@ export class CaldavAdapter implements Adapter {
         context.warnings.push(`A calendar entry could not be read: ${error.message}.`);
       }
       state = pulled.state;
-    } while (report && pull.more);
+    } while (pull.more);
     return state;
   }
 
@@ -545,7 +649,7 @@ export class CaldavAdapter implements Adapter {
     if (!outgoing.length) return state;
     const plan = planPush(state, outgoing, context.mapping());
     for (const id of plan.unchanged) context.done(id);
-    for (const request of plan.requests) {
+    for (const request of plan.requests.filter(({ href }) => !context.retry.has(href))) {
       const response = await this.upload(client, request);
       if (!response) {
         state = awaitVersion(state, request.href, context.warnings);

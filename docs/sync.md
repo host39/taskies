@@ -319,11 +319,13 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 | Discover | `PROPFIND` `Depth: 0` account URL, then principal; `Depth: 1` home set | `principalBody`, `homeBody`, `calendarsBody`, `parseMultistatus`, `principalHref`, `homeHref`, `taskCalendars`, `newSyncState` |
 | Make | `MKCALENDAR` at `calendarHref(home, projectId)` for a project of the account without a calendar; on `405` (the href exists), `PROPFIND` `Depth: 0` and use it when `taskCalendars` lists it | `mkcalendarBody` (display name, `calendar-color`, `supported-calendar-component-set` `VTODO`), `calendarHref`, `errorCondition` for the warning |
 | Rename | `PROPPATCH` calendar when the project's name or colour differs from the `name` and `color` the calendar was last synced with; a `207` answer is checked for refused properties | `proppatchBody` (only the changed properties), `refusedProperties` |
-| Check | `PROPFIND` `Depth: 0` calendar | `calendarsBody`, `isStale` (skip the pull when false) |
+| Check | `PROPFIND` `Depth: 0` calendar | `calendarsBody`, `isStale` (skip the listing when false) |
 | List | `REPORT` `sync-collection`, or `PROPFIND` `Depth: 1` without sync support | `syncBody`, `planSync`; `etagsBody`, `planListing`; on a 403 or 409 that `isTokenInvalid`, drop `syncToken` and report again |
 | Fetch | `REPORT` `calendar-multiget` for `pull.fetch`, in batches of 100 | `multigetBody`, `parseMultistatus`, `mergePull`: store `tasks` and `labels`, delete `deleted`, clear the outbox entries in `dropped`, keep `state`; repeat the list step while `pull.more` |
 | Push | `PUT` / `DELETE` per request, `If-Match` or `If-None-Match: *` as given | `planPush` (clear `unchanged`), `confirmPush` with the `ETag` header on 2xx |
 | Conflict | On 412, or 404 to an `If-Match` upload: `GET` the resource | `resolveConflict`: send `retry` if present, else store `task` and `labels` if present; clear the outbox entry |
+
+A single `403` response for an entry in a multiget leaves its stored task and any queued edit in place. The adapter saves the href with the calendar, advances the marker for the other entries and retries the refused entry at the next sync even if that marker is unchanged. The warning names the list and entry. Missing, duplicate or temporary error responses still fail the pull for that calendar. Other calendars can finish independently.
 
 `Mapping` carries the project of the calendar, the user's IANA zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`), every label, and the clock. `readTask` and `writeTask` are there for single resources (a `GET` after a 412, tests).
 

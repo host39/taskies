@@ -149,6 +149,162 @@ const local = () =>
   );
 
 describe("CalDAV adapter", () => {
+  test("a forbidden entry retries independently of its list marker and the other lists", async () => {
+    const stored = account();
+    const calendars = readState(stored.state).calendars;
+    const [work] = calendars;
+    if (!work) throw new Error("missing fixture calendar");
+    const href = "/cal/tasks/blocked.ics";
+    const blocked = { ...local(), id: "blocked", title: "Queued edit" };
+    const previous = VTODO.replace("remote-1", blocked.id);
+    const item = { etag: '"old"', taskId: blocked.id, ics: previous };
+    work.state.items[href] = item;
+    work.state.syncToken = "t1";
+    calendars.push({ name: "Home", projectId: "home", state: newSyncState("/cal/home/") });
+    const pending = local();
+    const before = snapshot([blocked, pending]);
+    before.projects.push({
+      ...createProject({ name: "Home", order: 2 }, "home", 1),
+      account: stored.id,
+    });
+    const store = new MemoryStore();
+    await store.write(
+      { projects: { put: before.projects }, tasks: { put: before.tasks } },
+      {
+        accounts: { put: [stored] },
+        secrets: { put: [{ id: stored.id, secret: "app-password" }] },
+        outbox: { put: [outgoing(blocked).entry, outgoing(pending).entry] },
+      }
+    );
+    const workspace = await Workspace.open(store);
+    const other = (xml: string) =>
+      multistatus(xml.replaceAll("/tasks/", "/home/").replaceAll("remote-1", "other"));
+    const changed = `<d:response><d:href>${href}</d:href><d:status>HTTP/1.1 200 OK</d:status></d:response>`;
+    const refused = `<d:response><d:href>${href}</d:href><d:status>HTTP/1.1 403 Forbidden</d:status></d:response>`;
+    let readable = false;
+    const { fetcher, calls } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () => multistatus(REPORT.replace("<d:sync-token>", `${changed}<d:sync-token>`)),
+        "sync-collection"
+      ),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        ({ body }) => {
+          if (readable) return multistatus(MULTIGET.replaceAll("remote-1", blocked.id));
+          const answer = body?.includes("remote-1")
+            ? MULTIGET
+            : '<d:multistatus xmlns:d="DAV:"></d:multistatus>';
+          return multistatus(answer.replace("</d:multistatus>", `${refused}</d:multistatus>`));
+        },
+        "calendar-multiget"
+      ),
+      on("PROPFIND", "/cal/home/", () => other(PROPS)),
+      on("REPORT", "/cal/home/", () => other(REPORT), "sync-collection"),
+      on("REPORT", "/cal/home/", () => other(MULTIGET), "calendar-multiget"),
+      on("PUT", "/cal/tasks/local-1.ics", () => new Response(null, { status: 201 })),
+      on("PUT", href, () => new Response(null, { status: 204 })),
+    ]);
+    const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter(fetcher) });
+    for (let run = 0; run < 3; run++) {
+      await sync.run(stored.id, true);
+      expect(sync.getState().status[stored.id]).toMatchObject({
+        status: "synced",
+        message: expect.stringMatching(/Chores.*blocked\.ics/),
+      });
+      expect(workspace.task("remote-1")?.title).toBe("Call the plumber");
+      expect(workspace.task("other")?.projectId).toBe("home");
+      expect(workspace.task(blocked.id)?.title).toBe(blocked.title);
+      const device = await store.loadDevice();
+      const state = readState(device.accounts[0]?.state).calendars[0]?.state;
+      expect(state?.syncToken).toBe("t2");
+      expect(state?.items[href]).toEqual(item);
+      expect(device.outbox).toEqual([outgoing(blocked).entry]);
+    }
+    expect(
+      calls.filter(({ method }) => method === "PUT").map((call) => new URL(call.url).pathname)
+    ).toEqual(["/cal/tasks/local-1.ics"]);
+    readable = true;
+    await sync.run(stored.id, true);
+    expect(sync.getState().status[stored.id]?.message).toBeUndefined();
+    expect((await store.loadDevice()).outbox).toEqual([]);
+    expect(calls.filter(({ body }) => body?.includes(href))).toHaveLength(4);
+    expect(calls.filter(({ body }) => body?.includes("remote-1.ics"))).toHaveLength(1);
+    expect(
+      calls
+        .find(({ method, url }) => method === "PUT" && url.endsWith(href))
+        ?.headers.get("if-match")
+    ).toBe('"e1"');
+  });
+
+  test.each([[503], [403, 403], [403, 404]])(
+    "rejects ambiguous or temporary multiget answers %j",
+    async (...statuses) => {
+      const items = statuses
+        .map(
+          (status) =>
+            `<d:response><d:href>/cal/tasks/remote-1.ics</d:href><d:status>HTTP/1.1 ${status} Error</d:status></d:response>`
+        )
+        .join("");
+      const { fetcher } = davServer([
+        on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+        on("REPORT", "/cal/tasks/", () => multistatus(REPORT), "sync-collection"),
+        on(
+          "REPORT",
+          "/cal/tasks/",
+          () => multistatus(`<d:multistatus xmlns:d="DAV:">${items}</d:multistatus>`),
+          "calendar-multiget"
+        ),
+      ]);
+      await expect(new CaldavAdapter(fetcher).run(input([]))).rejects.toThrow(
+        "incomplete calendar update"
+      );
+    }
+  );
+
+  test("a failed list keeps its marker and pending upload while another list syncs", async () => {
+    const pending = local();
+    const run = input([outgoing(pending)], [pending]);
+    run.snapshot.projects.push({
+      ...createProject({ name: "Home", order: 2 }, "home", 1),
+      account: run.account.id,
+    });
+    const calendars = readState(run.account.state).calendars;
+    calendars.push({ name: "Home", projectId: "home", state: newSyncState("/cal/home/") });
+    const { fetcher, calls } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      on("REPORT", "/cal/tasks/", () => multistatus(REPORT), "sync-collection"),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () => multistatus('<d:multistatus xmlns:d="DAV:"/>'),
+        "calendar-multiget"
+      ),
+      on("PROPFIND", "/cal/home/", () => multistatus(PROPS.replace("/tasks/", "/home/"))),
+      on(
+        "REPORT",
+        "/cal/home/",
+        () => multistatus(REPORT.replace("/tasks/", "/home/")),
+        "sync-collection"
+      ),
+      on(
+        "REPORT",
+        "/cal/home/",
+        () => multistatus(MULTIGET.replace("/tasks/", "/home/")),
+        "calendar-multiget"
+      ),
+    ]);
+    const output = await new CaldavAdapter(fetcher).run(run);
+    expect(output.warnings.join(" ")).toContain("Chores");
+    expect(readState(output.state).calendars[0]).toEqual(calendars[0]);
+    expect(output.remote.tasks?.put?.[0]?.projectId).toBe("home");
+    expect(output.done).toEqual([]);
+    expect(calls.some(({ method }) => method === "PUT")).toBe(false);
+  });
+
   test("a partial pull preserves stored tasks and queued edits until another run can retry", async () => {
     const stored = account();
     const [calendar] = readState(stored.state).calendars;
