@@ -221,6 +221,10 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
     services:
+      etesync:
+        image: etesync/test-server:0.15.0@sha256:e241ea683ea77e3867a38a8f5f169aa844ed48c7ff2b81354393e53c761fe9ef
+        ports:
+          - 3735:3735
       postgres:
         image: postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
         env:
@@ -329,8 +333,32 @@ jobs:
         with:
           tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
 
-      - name: Run sync tests against the API
-        run: make test-sync
+      - name: Setup Python for the live CalDAV fixture
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Run live Taskies, CalDAV, and EteSync sync tests
+        env:
+          CALDAV_TEST_URL: http://127.0.0.1:5232/tester/
+          CALDAV_TEST_USER: tester
+          CALDAV_TEST_PASSWORD: tester-pass
+          CALDAV_TEST_OTHER_URL: http://127.0.0.1:5232/other-tester/
+          CALDAV_TEST_OTHER_USER: other-tester
+          CALDAV_TEST_OTHER_PASSWORD: other-tester-pass
+          ETESYNC_TEST_URL: http://127.0.0.1:3735
+        run: |
+          : "${CALDAV_TEST_URL:?}" "${CALDAV_TEST_USER:?}" "${CALDAV_TEST_PASSWORD:?}"
+          : "${CALDAV_TEST_OTHER_URL:?}" "${CALDAV_TEST_OTHER_USER:?}" "${CALDAV_TEST_OTHER_PASSWORD:?}"
+          : "${ETESYNC_TEST_URL:?}"
+          python -m venv "$RUNNER_TEMP/taskies-dav"
+          "$RUNNER_TEMP/taskies-dav/bin/pip" install --require-hashes --only-binary=:all: \
+            -r apps/web/tests/support/requirements-dav.txt
+          RAD_BIN="$RUNNER_TEMP/taskies-dav/bin" bash apps/web/tests/support/caldav-servers.sh --background
+          make wasm
+          pnpm_web_tests=(pnpm --filter @taskies/web exec rstest run)
+          bash apps/web/tests/support/taskies-server.sh "${pnpm_web_tests[@]}" tests/sync/taskies.live.test.ts
+          bash apps/web/tests/support/taskies-server.sh "${pnpm_web_tests[@]}" tests/sync/four-sources.live.test.ts
 
       - name: Sign in to the web app and hosted MCP with real Authelia
         env:
