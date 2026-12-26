@@ -13,13 +13,13 @@ import { YearView } from "@web/components/Calendar/YearView";
 import { type Defaults, useUi } from "@web/components/Shell/ui";
 import { usePhone } from "@web/components/Shell/usePhone";
 import { arrowTarget, toOptions } from "@web/views/calendar";
-import type { Scope } from "@web/views/scope";
+import { inSource, type Scope } from "@web/views/scope";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { type KeyboardEvent, useMemo } from "react";
 
 type CalendarGridProps = {
   calendar: CalendarState;
-  /** The tasks to place on their days; every task when absent. */
+  /** Tasks already filtered by the source, or use the workspace tasks when absent. */
   tasks?: Task[];
   scope: Scope;
   /** Opens a week or month from a crowded day or the year. */
@@ -34,7 +34,11 @@ export function CalendarGrid({ calendar, tasks, scope, onView, defaults }: Calen
   const { today, quickAdd } = useUi();
   const phone = usePhone();
   const { view, anchor, range, selected } = calendar;
-  const listed = tasks ?? state.tasks;
+  const { accountId } = scope;
+  const listed = useMemo(
+    () => tasks ?? inSource(state.tasks, accountId, state.projects),
+    [tasks, accountId, state.tasks, state.projects]
+  );
   const options = useMemo(
     () => toOptions(scope, scope.projectId ? subprojects(state.projects, scope.projectId) : []),
     [scope, state.projects]

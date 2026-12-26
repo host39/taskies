@@ -1,4 +1,5 @@
 import type { ViewSettings } from "@web/components/View/useViewOptions";
+import { useSyncState } from "@web/sync/hooks";
 import { NO_SCOPE, type Scope } from "@web/views/scope";
 import { useMemo, useState } from "react";
 
@@ -8,9 +9,16 @@ import { useMemo, useState } from "react";
  */
 export function useScope(settings: ViewSettings): [Scope, (next: Scope) => void] {
   const [narrowed, setNarrowed] = useState(NO_SCOPE);
+  const { accounts } = useSyncState();
   const { options, change } = settings;
   const completed = options.showCompleted;
-  const scope = useMemo(() => ({ ...narrowed, completed }), [narrowed, completed]);
+  const selected = narrowed.accountId;
+  const accountId =
+    selected == null || accounts.some(({ id }) => id === selected) ? selected : undefined;
+  const scope = useMemo(
+    () => ({ ...narrowed, accountId, completed }),
+    [narrowed, accountId, completed]
+  );
   const set = (next: Scope) => {
     if (next.completed !== completed) change({ showCompleted: next.completed });
     setNarrowed(next);
