@@ -3,6 +3,7 @@ package app.taskies
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.net.ConnectivityManager
@@ -45,23 +46,11 @@ class OfflineReminderTimezoneTest {
   @Test
   fun localReminderRebasesWithoutReplacingSnooze() {
     assumeTrue(InstrumentationRegistry.getArguments().getString("offlineReminderTimezone") == "true")
-    check(shell("getprop ro.kernel.qemu") == "1" && shell("getprop ro.build.version.sdk") == "35") {
-      "Use the dedicated launcher with a disposable Android 15 emulator."
-    }
-    activityIsClosed()
-    check(fixtureFiles.none(File::exists)) {
-      "Install Taskies on a fresh emulator profile before this test."
-    }
-    assertEquals(PackageManager.PERMISSION_GRANTED, app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS))
-    assertTrue("The fixture needs exact alarm access", app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
-
+    requireFreshProfile()
     try {
       shell("settings put global auto_time_zone 0")
       assertEquals("0", shell("settings get global auto_time_zone"))
-      shell("cmd connectivity airplane-mode enable")
-      shell("svc wifi disable")
-      shell("svc data disable")
-      await("the emulator to go offline") { true.takeIf { isOffline() } }
+      goOffline()
       changeZone("Etc/UTC")
 
       val now = Instant.now()
@@ -79,12 +68,7 @@ class OfflineReminderTimezoneTest {
       SyncWorker.clockChanged(app).result.get(10, TimeUnit.SECONDS)
       val initial = waitForTimers(floating.toEpochMilli(), due.toEpochMilli(), snoozed = false)
       pressSnooze(initial.getValue(SNOOZED_TASK).id)
-      val pending = await("one native Snooze action") {
-        val entries = if (actions.exists()) JSONArray(actions.readText()) else JSONArray()
-        entries.takeIf { it.length() == 1 }?.getJSONObject(0)
-      }
-      assertEquals(SNOOZED_TASK, pending.getString("taskId"))
-      assertEquals("snooze", pending.getString("action"))
+      val pending = pendingSnooze()
       val deadline = pending.getLong("at") + Alarms.SNOOZE_MINUTES * 60_000L
       waitForTimers(floating.toEpochMilli(), deadline, snoozed = true)
       activityIsClosed()
@@ -136,6 +120,90 @@ class OfflineReminderTimezoneTest {
         for (file in fixtureFiles) file.delete()
       }
     }
+  }
+
+  @Test
+  fun foregroundTakesOverPendingReminderPage() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("foregroundReminder") == "true")
+    requireFreshProfile()
+    try {
+      goOffline()
+      val zone = ZoneId.systemDefault()
+      val noon = LocalDateTime.now(zone).toLocalDate().plusDays(1).atTime(12, 0)
+      val later = noon.plusDays(1)
+      val due = Instant.now().plusSeconds(20).truncatedTo(ChronoUnit.SECONDS)
+      // seedWorkspace serializes local wall times using the UTC fields of the supplied instants.
+      seedWorkspace(noon.toInstant(ZoneOffset.UTC),
+        LocalDateTime.ofInstant(due, zone).toInstant(ZoneOffset.UTC), later.toInstant(ZoneOffset.UTC))
+      val records = workspaceRows()
+      assertEquals(3, records.size)
+      assertEquals(0, accountCount())
+
+      // Only the due task is armed. The foreground must pick up both unscheduled tasks.
+      val alarm = Alarm(101, SNOOZED_TASK, "Bring the laundry in", "Due", due.toEpochMilli(), "once")
+      Alarms.replace(app, listOf(alarm))
+      pressSnooze(alarm.id)
+      val pending = pendingSnooze()
+      val deadline = pending.getLong("at") + Alarms.SNOOZE_MINUTES * 60_000L
+      await("the native Snooze timer") { true.takeIf { pendingFireTimes() == listOf(deadline) } }
+
+      // Hold the actual background page just before SyncWorker's first JS poll. Opening
+      // Taskies at this point must close the page and release the read-only native store.
+      activityIsClosed()
+      assertEquals("ready", SyncNative.open(app.dataDir.absolutePath, remindersOnly = true))
+      lateinit var background: SyncPage
+      try {
+        instrumentation.runOnMainSync { background = SyncPage(app, remindersOnly = true) }
+      } catch (error: Throwable) {
+        SyncNative.close()
+        throw error
+      }
+      assertTrue(!background.ended.isCompleted)
+      assertEquals(pending.toString(), pendingSnooze().toString())
+      instrumentation.startActivitySync(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      assertTrue("MainActivity must release the background page", background.ended.isCompleted)
+      await("the foreground to consume the queued Snooze") { true.takeUnless { actions.exists() } }
+      waitForTimers(noon.atZone(zone).toInstant().toEpochMilli(), deadline, snoozed = true,
+        edge = later.atZone(zone).toInstant().toEpochMilli())
+      instrumentation.runOnMainSync { assertTrue(MainActivity.created && MainActivity.page != null) }
+      assertEquals(records, workspaceRows())
+      assertEquals(0, accountCount())
+      assertTrue(isOffline())
+    } finally {
+      instrumentation.runOnMainSync { SyncPage.closeCurrent() }
+      Alarms.replace(app, emptyList())
+      app.getSystemService(NotificationManager::class.java).cancelAll()
+      // The activity owns the open database. Discard this installation after instrumentation.
+    }
+  }
+
+  private fun requireFreshProfile() {
+    check(shell("getprop ro.kernel.qemu") == "1" && shell("getprop ro.build.version.sdk") == "35") {
+      "Use the dedicated launcher with a disposable Android 15 emulator."
+    }
+    activityIsClosed()
+    check(fixtureFiles.none(File::exists)) {
+      "Install Taskies on a fresh emulator profile before this test."
+    }
+    assertEquals(PackageManager.PERMISSION_GRANTED, app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS))
+    assertTrue("The fixture needs exact alarm access", app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
+  }
+
+  private fun goOffline() {
+    shell("cmd connectivity airplane-mode enable")
+    shell("svc wifi disable")
+    shell("svc data disable")
+    await("the emulator to go offline") { true.takeIf { isOffline() } }
+  }
+
+  private fun pendingSnooze(): JSONObject {
+    val pending = await("one native Snooze action") {
+      val entries = if (actions.exists()) JSONArray(actions.readText()) else JSONArray()
+      entries.takeIf { it.length() == 1 }?.getJSONObject(0)
+    }
+    assertEquals(SNOOZED_TASK, pending.getString("taskId"))
+    assertEquals("snooze", pending.getString("action"))
+    return pending
   }
 
   private fun seedWorkspace(floating: Instant, due: Instant, edge: Instant) {
