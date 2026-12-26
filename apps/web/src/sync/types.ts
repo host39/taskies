@@ -4,10 +4,11 @@
 
 import type { Account, Attachment } from "@taskies/wasm";
 import type {
+  Access,
+  Memory,
   NewVault,
   RetiredKey,
   VaultChange,
-  VaultDisable,
   VaultHeader,
   VaultKeys,
   VaultRotation,
@@ -50,15 +51,15 @@ export type RunInput = {
   secret: string | undefined;
   /** The held data key, for accounts with end-to-end encryption. */
   key?: DataKey;
-  /** The person is turning end-to-end encryption off here, right now. */
-  turningOff?: boolean;
+  /** What this device remembers of the account's vault (rsauth ADR-029). */
+  memory?: Memory;
   changes: Outgoing[];
   /** Last seen `seq` by outbox key (`account|kind|id`). */
   meta: ReadonlyMap<string, number>;
   /** The device's data now (read-only). */
   snapshot: Snapshot;
   now: number;
-  /** Told while records and files are encrypted or decrypted again. */
+  /** Told while records and files are encrypted again. */
   progress?: (progress: Progress) => void;
 };
 
@@ -79,10 +80,14 @@ export type RunOutput = {
   revived?: string[];
   /** Changes the backend refused, shown with the account. */
   warnings: string[];
-  /** The account's key vault needs a key this device does not have: sync paused. */
+  /** Only the person can open the account here: sync paused until they unlock. */
   locked?: boolean;
-  /** The account's key vault as the run last read it, `null` for none (Taskies only). */
-  vault?: VaultHeader | null;
+  /** The account's key vault as the run last read it (Taskies only). */
+  vault?: VaultHeader;
+  /** The key the run used, when the device did not hold it before (Taskies only). */
+  key?: DataKey;
+  /** What to remember of the vault from now on (Taskies only). */
+  memory?: Memory;
   /** The server refused the encryption form read at the start of this run. */
   formChanged?: boolean;
   /** Something could not be written back in the current form yet. */
@@ -103,7 +108,7 @@ export interface Adapter {
   /** The account's key vault, for backends that keep one (Taskies). */
   vault?: Vault;
   /** The account's keys for shared lists (Taskies), opened with its data key. */
-  groups?(input: VaultInput, key: DataKey): Promise<Groups>;
+  groups?(input: VaultInput, key: DataKey, access: Access): Promise<Groups>;
   /** Forgets the open keys of an account that this device locks or removes. */
   forget?(account: string): void;
 }
@@ -124,14 +129,15 @@ export interface Vault {
   next(input: VaultInput): Promise<number>;
   create(input: VaultInput, vault: NewVault): Promise<VaultHeader>;
   change(input: VaultInput, change: VaultChange): Promise<VaultHeader>;
-  /**
-   * Whether the server would take the end of encryption now; fails with its reason. Asked before
-   * the end is signed, since a server can keep a signed one that it refuses.
-   */
-  mayDisable(input: VaultInput): Promise<void>;
-  /** Replaces the vault's key, and with it the sharing key of an account that has one. */
+  /** Replaces the vault's key, and with it the sharing key. */
   rotate(input: VaultInput, rotation: VaultRotation): Promise<VaultHeader>;
-  disable(input: VaultInput, request: VaultDisable): Promise<void>;
+  serverKey(input: VaultInput): Promise<string>;
+  restoreServerKey(
+    input: VaultInput,
+    body: { epoch: number; proof: string; serverKey: string }
+  ): Promise<void>;
+  open(input: VaultInput, deviceKey: string): Promise<string>;
+  startOver(input: VaultInput, kid: string): Promise<void>;
   /** Records that a slot unlocked, for its last use. */
   used(input: VaultInput, slot: string): Promise<void>;
 }

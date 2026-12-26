@@ -216,7 +216,8 @@ jobs:
     needs: scope
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.rust == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The static container builds Rust again for musl after the live suites.
+    timeout-minutes: 40
     env:
       CARGO_TERM_COLOR: always
     services:
@@ -277,7 +278,8 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
           cargo clippy -p taskies-api --all-targets --no-default-features --locked -- -D warnings
-          cargo clippy -p taskies-copilot --target wasm32-unknown-unknown --locked -- -D warnings
+          # Copilot supplies entropy through its host interface.
+          RUSTFLAGS='--cfg getrandom_backend="unsupported"' cargo clippy -p taskies-copilot --target wasm32-unknown-unknown --locked -- -D warnings
 
       - name: Check Rust import paths
         run: bash scripts/lint-rust-imports.sh

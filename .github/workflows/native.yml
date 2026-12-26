@@ -322,6 +322,7 @@ jobs:
         run: |
           if [[ "$EVENT" == "workflow_dispatch" ]] || ! git diff --quiet HEAD^1 HEAD -- \
             'apps/apk/**/Davx*.kt' apps/apk/src/davx.rs apps/apk/tests/android \
+            apps/apk/tests/sync-worker.mjs apps/apk/gen/android/app/build.gradle.kts \
             apps/apk/build.rs apps/apk/capabilities/mobile.json \
             apps/apk/gen/android/app/src/main/AndroidManifest.xml \
             apps/web/src/sync/davx.ts 'apps/apk/**/Sync*.kt' apps/apk/src/sync.rs \
@@ -333,6 +334,7 @@ jobs:
           fi
 
       - name: Test task providers, background sync, and task details on Android
+        id: instrumentation
         if: steps.device.outputs.run == 'true'
         timeout-minutes: 30
         env:
@@ -519,6 +521,29 @@ jobs:
           path: ${{ runner.temp }}/taskies-android-reports/
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Report failed Android test names and locations
+        if: failure() && steps.instrumentation.outcome == 'failure'
+        run: |
+          python3 - <<'PYTHON'
+          import re
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          # Keep exception messages, request bodies and device logs out of the workflow.
+          results = Path("apps/apk/gen/android/app/build/outputs/androidTest-results/connected")
+          for report in results.rglob("TEST-*.xml"):
+              for test in ElementTree.parse(report).iter("testcase"):
+                  for error in test.findall("failure") + test.findall("error"):
+                      name = test.get("classname", "") + "." + test.get("name", "")
+                      kind = error.get("type", "").split(":")[0]
+                      if not re.fullmatch(r"app\.taskies\.[\w.]+", name):
+                          continue
+                      if not re.fullmatch(r"[\w.]+", kind):
+                          kind = "failure"
+                      site = re.search(r"\b\w+Test\.kt:\d+", error.text or "")
+                      print(name, kind, site.group() if site else "")
+          PYTHON
 
       - name: Keep the APK
         if: github.event_name != 'release'

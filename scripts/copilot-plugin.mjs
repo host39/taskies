@@ -50,9 +50,15 @@ async function entry(id, name, description) {
     size: bytes.length,
     address: "The address of your Taskies",
     secrets: [
-      { name: "username", label: "Username" },
-      { name: "password", label: "Password, used once to sign in", optional: true },
-      { name: "passphrase", label: "Encryption passphrase or recovery key", optional: true },
+      { name: "username", label: "Username or Email Address" },
+      { name: "password", label: "Password", optional: true },
+      { name: "email-code", label: "Email Code (Enter SEND to Request One)", optional: true },
+      { name: "second-factor", label: "Authenticator or Recovery Code", optional: true },
+      {
+        name: "passphrase",
+        label: "Passphrase or Recovery Key for Only My Devices",
+        optional: true,
+      },
     ],
     tools,
   };

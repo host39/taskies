@@ -41,14 +41,15 @@ const ROLE_NAME: Record<ListRole, string> = {
 };
 
 /** What the keys of an encrypted list say about its people. */
-type Keys = { code: string; lacking: string[] };
+type Keys = { code?: string; lacking: string[] };
 
 function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "open">) {
   const sync = useSync();
   const client = useSharing(account);
   const joined = isJoined(useRole(project.id));
   const encryption = sync?.encryption(account.id);
-  const encrypted = encryption?.enabled ?? false;
+  // Every account is encrypted once this device has read its vault.
+  const encrypted = encryption?.access !== undefined;
   const locked = encrypted && !encryption?.unlocked;
   const [keys, setKeys] = useState<Keys>();
   const [asking, setAsking] = useState<{ member: ListMember; person: PersonKey }>();
@@ -83,7 +84,8 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
     const people = group ? await client.members(project.id) : [];
     const others = people.filter((member) => !member.you).map((member) => member.id);
     const lacking = group && !joined ? await groups.lacking(group, others) : [];
-    setKeys({ code: groups.code, lacking });
+    // Codes matter only while the server cannot open the account.
+    setKeys({ code: groups.access === "server" ? undefined : groups.code, lacking });
     setMembers(people);
   }, [client, encrypted, joined, sync, account.id, project.id]);
 
@@ -113,7 +115,8 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
     if (accepted) await groups.accept(accepted.person, accepted.verified);
     const person = await groups.person(member.id);
     if (!person) throw new Error(`${member.name} has to open Taskies once to get a key.`);
-    if (person.familiarity === "new" || person.familiarity === "changed") {
+    const unknown = person.familiarity === "new" || person.familiarity === "changed";
+    if (unknown && groups.access !== "server") {
       setAsking({ member, person });
       return;
     }
@@ -223,7 +226,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
             {encrypted &&
               " The list is encrypted for the people in it. Someone you remove keeps what they already have, but gets nothing new."}
           </p>
-          {keys && (
+          {keys?.code && (
             <div className="space-y-1 text-xs text-muted">
               <p>Your code, for others to compare:</p>
               <KeyCode code={keys.code} />

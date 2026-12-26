@@ -11,7 +11,7 @@ use crate::domains::attachments::{AttachmentService, BlobKey, BlobStore, hex};
 use crate::domains::backups::service::Ports;
 use crate::domains::sync::{Change, Kind, RecordRepository, SyncService};
 use crate::shared::errors::DomainError;
-use crate::testing::e2ee::{FixedVault, envelope, kid};
+use crate::testing::e2ee::{FixedVault, envelope, file, kid};
 use crate::testing::{MemoryBackups, MemoryBlobs, MemoryRecords};
 
 /// 2026-12-07 (a Monday) 12:00 UTC.
@@ -42,8 +42,9 @@ fn setup_with(limits: Limits) -> Setup {
     let records = Arc::new(MemoryRecords::default());
     let blobs = MemoryBlobs::default();
     let files = MemoryBlobs::default();
-    let backups = MemoryBackups::default();
+    let backups = records.backups.clone();
     let vault = Arc::new(FixedVault::default());
+    vault.set(Some(kid()));
     let key = secret();
     let service = BackupService::new(
         Ports {
@@ -92,6 +93,22 @@ fn file_record(id: &str, bytes: &[u8]) -> Value {
         "size": bytes.len(), "sha256": hex(&Sha256::digest(bytes)),
         "createdAt": 1, "updatedAt": 1
     })
+}
+
+async fn push_task(setup: &Setup, id: &str, title: &str, updated_at: i64) {
+    let sealed = envelope("tasks", id, &task(id, title));
+    push(setup, "tasks", id, Some(sealed), updated_at).await;
+}
+
+async fn upload_file(setup: &Setup, id: &str) {
+    let data = envelope("attachments", id, &file_record(id, b"hello"));
+    push(setup, "attachments", id, Some(data), 1).await;
+    let bytes = file(id, b"hello");
+    setup
+        .attachments
+        .upload(user(), id, bytes.into(), None)
+        .await
+        .expect("sealed file");
 }
 
 async fn push(setup: &Setup, kind: &str, id: &str, data: Option<Value>, updated_at: i64) {
@@ -169,7 +186,7 @@ async fn retention_keeps_exactly_n_and_never_the_newest() {
         interval: 0,
         ..Limits::default()
     });
-    push(&setup, "tasks", "t1", Some(task("t1", "Milk")), 1).await;
+    push_task(&setup, "t1", "Milk", 1).await;
     setup
         .service
         .configure(user(), settings(Schedule::Off, "UTC", 2), NOON)
@@ -204,7 +221,7 @@ async fn retention_keeps_exactly_n_and_never_the_newest() {
         interval: 0,
         ..Limits::default()
     });
-    push(&tiny, "tasks", "t1", Some(task("t1", "Milk")), 1).await;
+    push_task(&tiny, "t1", "Milk", 1).await;
     let first = tiny.service.run(user(), NOON).await.expect("first");
     let second = tiny.service.run(user(), NOON + 1).await.expect("second");
     let kept = tiny
@@ -238,21 +255,9 @@ async fn back_up_now_is_rate_limited() {
 #[tokio::test]
 async fn restores_records_deletions_and_files() {
     let setup = setup();
-    push(&setup, "tasks", "t1", Some(task("t1", "Milk")), 1).await;
-    push(&setup, "tasks", "t2", Some(task("t2", "Bread")), 1).await;
-    push(
-        &setup,
-        "attachments",
-        "a1",
-        Some(file_record("a1", b"hello")),
-        1,
-    )
-    .await;
-    setup
-        .attachments
-        .upload(user(), "a1", Bytes::from_static(b"hello"), None)
-        .await
-        .expect("upload");
+    push_task(&setup, "t1", "Milk", 1).await;
+    push_task(&setup, "t2", "Bread", 1).await;
+    upload_file(&setup, "a1").await;
     let before = live(&setup).await;
     let snapshot = setup.service.run(user(), NOON).await.expect("backup");
     assert_eq!(snapshot.counts.get("tasks"), Some(&2));
@@ -260,15 +265,16 @@ async fn restores_records_deletions_and_files() {
     let seen = setup.records.status(user()).await.expect("status").seq;
 
     // Change, delete, and add, and lose the file.
-    push(&setup, "tasks", "t1", Some(task("t1", "Oat milk")), 5).await;
+    push_task(&setup, "t1", "Oat milk", 5).await;
     push(&setup, "tasks", "t2", None, 5).await;
-    push(&setup, "tasks", "t3", Some(task("t3", "Eggs")), 5).await;
+    push_task(&setup, "t3", "Eggs", 5).await;
     setup
         .blobs
         .delete(&BlobKey::new(user(), "a1"))
         .await
         .expect("delete file");
 
+    let changed = live(&setup).await;
     let preview = setup
         .service
         .preview(user(), snapshot.id)
@@ -316,19 +322,12 @@ async fn restores_records_deletions_and_files() {
         .restore(user(), restored.undo.id, NOON + 2 * HOUR)
         .await
         .expect("undo");
-    let titles: Vec<String> = live(&setup)
-        .await
-        .into_iter()
-        .filter(|(kind, _, _)| *kind == Kind::Tasks)
-        .map(|(_, _, data)| data["title"].as_str().unwrap_or_default().to_owned())
-        .collect();
-    assert_eq!(titles, vec!["Oat milk", "Eggs"]);
+    assert_eq!(live(&setup).await, changed);
 }
 
 #[tokio::test]
 async fn encrypted_accounts_back_up_ciphertext_only() {
     let setup = setup();
-    setup.vault.set(Some(kid()));
     let secret_task = task("t1", "Secret plan");
     push(
         &setup,
@@ -373,16 +372,16 @@ async fn encrypted_accounts_back_up_ciphertext_only() {
         .service
         .restore(user(), snapshot.id, NOON + HOUR)
         .await
-        .expect("restore without a key");
+        .expect("restore under a retired key");
     assert_eq!(live(&setup).await, before);
 }
 
 #[tokio::test]
 async fn a_failed_restore_changes_nothing() {
     let setup = setup();
-    push(&setup, "tasks", "t1", Some(task("t1", "Milk")), 1).await;
+    push_task(&setup, "t1", "Milk", 1).await;
     let snapshot = setup.service.run(user(), NOON).await.expect("backup");
-    push(&setup, "tasks", "t1", Some(task("t1", "Oat milk")), 5).await;
+    push_task(&setup, "t1", "Oat milk", 5).await;
     let before = live(&setup).await;
     setup
         .files
@@ -409,7 +408,7 @@ async fn a_failed_restore_changes_nothing() {
 #[tokio::test]
 async fn a_missed_schedule_runs_once() {
     let setup = setup();
-    push(&setup, "tasks", "t1", Some(task("t1", "Milk")), 1).await;
+    push_task(&setup, "t1", "Milk", 1).await;
     setup
         .service
         .configure(user(), settings(Schedule::Daily, "UTC", 10), NOON)
@@ -462,10 +461,10 @@ async fn off_without_a_key() {
     let records = Arc::new(MemoryRecords::default());
     let service = BackupService::new(
         Ports {
+            repository: Arc::new(records.backups.clone()),
             records,
             blobs: Arc::new(MemoryBlobs::default()),
             files: Arc::new(MemoryBlobs::default()),
-            repository: Arc::new(MemoryBackups::default()),
             vaults: Arc::new(FixedVault::default()),
         },
         None,

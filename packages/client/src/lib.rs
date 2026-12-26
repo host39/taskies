@@ -16,3 +16,4 @@ pub mod vault;
 pub use crate::account::{Account, Profile};
 pub use crate::api::{Answer, Api};
 pub use crate::error::{BridgeError, BridgeResult};
+pub use rsauth::vault::Memory;

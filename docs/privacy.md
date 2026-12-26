@@ -22,6 +22,10 @@ Servers a person adds in the app:
 
 Links to the source code and docs (Settings > About, the CalDAV and EteSync help) open in the person's browser only when tapped.
 
+## Taskies Account Data
+
+Taskies seals synced records and files before sending them. By default, the account permits the server to open them for supported work. Choose **Only My Devices** in account settings to restrict who can open them. Metadata such as record IDs, versions and sharing membership remains visible to the server. An integration you use can receive the data it needs, such as a question and selected tasks sent to your configured AI provider. See [Data on the Server](./server-data.md).
+
 ## How It Is Enforced
 
 - **Content Security Policy.** The browser build carries a policy (`apps/web/rsbuild.config.ts`): scripts, styles, fonts, images, media, and workers load from the app's own origin only, nothing is framed, and only requests (`connect-src`) may reach other hosts, because the servers a person adds can be anywhere. The Tauri apps use the stricter policy in `tauri.conf.json` of each app (`apps/dca`, `apps/apk`): the web view reaches only the app itself, and every outbound request goes through the app to a server the person added.

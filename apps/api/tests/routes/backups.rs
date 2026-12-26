@@ -1,15 +1,18 @@
 use axum::Router;
 use serde_json::{Value, json};
+use taskies_core::testing::e2ee::envelope;
 
 use super::*;
 use crate::config::BackupConfig;
-use crate::helpers::testing::{app, app_with, call, config, sign_up};
+use crate::helpers::testing::{app, app_with, call, config, sign_up, sign_up_with_vault};
 
 fn label(id: &str, name: &str, updated_at: i64) -> Value {
     json!({
         "kind": "labels",
         "id": id,
-        "data": { "id": id, "name": name, "color": "red", "order": 0.0, "createdAt": 1, "updatedAt": updated_at },
+        "data": envelope("labels", id, &json!({
+            "id": id, "name": name, "color": "red", "order": 0.0, "createdAt": 1, "updatedAt": updated_at
+        })),
         "updatedAt": updated_at,
         "base": null,
     })
@@ -25,8 +28,9 @@ async fn push(app: &Router, token: &str, change: Value) {
 #[tokio::test]
 async fn backs_up_previews_and_restores() {
     let app = app().await;
-    let token = sign_up(&app, "ada").await;
-    push(&app, &token, label("l1", "Home", 1)).await;
+    let token = sign_up_with_vault(&app, "ada").await;
+    let home = label("l1", "Home", 1);
+    push(&app, &token, home.clone()).await;
 
     let overview = call(&app, "GET", "/api/v1/backups", Some(&token), None).await;
     assert_eq!(overview.status, StatusCode::OK, "{}", overview.body);
@@ -50,6 +54,7 @@ async fn backs_up_previews_and_restores() {
     assert_eq!(taken.status, StatusCode::CREATED, "{}", taken.body);
     assert_eq!(taken.body["data"]["counts"]["labels"], json!(1));
     assert_eq!(taken.body["data"]["trigger"], json!("manual"));
+    assert_eq!(taken.body["data"]["encrypted"], true);
     let id = taken.body["data"]["id"].as_str().expect("id").to_owned();
 
     let again = call(&app, "POST", "/api/v1/backups", Some(&token), None).await;
@@ -89,6 +94,7 @@ async fn backs_up_previews_and_restores() {
     assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
     assert_eq!(restored.body["data"]["deleted"], json!(1));
     assert_eq!(restored.body["data"]["undo"]["trigger"], json!("restore"));
+    assert_eq!(restored.body["data"]["undo"]["encrypted"], true);
 
     let undo = restored.body["data"]["undo"]["id"]
         .as_str()
@@ -116,6 +122,15 @@ async fn backs_up_previews_and_restores() {
         "{}",
         status.body
     );
+
+    let pulled = call(&app, "POST", "/api/v1/sync", Some(&token), Some(json!({}))).await;
+    let restored = pulled.body["pull"]
+        .as_array()
+        .expect("pull")
+        .iter()
+        .find(|record| record["id"] == "l1")
+        .expect("restored label");
+    assert_eq!(restored["data"], home["data"]);
 
     // Another account sees none of these backups.
     let other = sign_up(&app, "bob").await;
@@ -145,7 +160,7 @@ async fn backs_up_previews_and_restores() {
 #[tokio::test]
 async fn saves_settings_and_plans_the_next_run() {
     let app = app().await;
-    let token = sign_up(&app, "ada").await;
+    let token = sign_up_with_vault(&app, "ada").await;
     let settings = json!({ "schedule": "daily", "minute": 150, "weekday": 0, "zone": "Asia/Kolkata", "keep": 5 });
     let saved = call(
         &app,
@@ -196,20 +211,29 @@ async fn off_without_a_key() {
 }
 
 #[tokio::test]
-async fn readable_backup_cleanup_requires_an_authenticated_encrypted_account() {
+async fn backups_require_an_authenticated_account_with_a_vault() {
     let app = app().await;
-    let path = "/api/v1/backups/readable";
+    let path = "/api/v1/backups";
     assert_eq!(
-        call(&app, "DELETE", path, None, None).await.status,
+        call(&app, "POST", path, None, None).await.status,
         StatusCode::UNAUTHORIZED
     );
     let token = sign_up(&app, "ada").await;
-    let refused = call(&app, "DELETE", path, Some(&token), None).await;
+    let refused = call(&app, "POST", path, Some(&token), None).await;
     assert_eq!(
         refused.status,
         StatusCode::UNPROCESSABLE_ENTITY,
         "{}",
         refused.body
     );
-    assert_eq!(refused.body["code"], json!("BACKUP_ENCRYPTION_PENDING"));
+    assert_eq!(refused.body["code"], "BACKUP_ENCRYPTION_PENDING");
+    let retired = call(
+        &app,
+        "DELETE",
+        "/api/v1/backups/readable",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(retired.status, StatusCode::NOT_FOUND);
 }

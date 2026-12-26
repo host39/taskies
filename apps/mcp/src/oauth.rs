@@ -3,7 +3,7 @@
 //! authorization code grant with PKCE (S256 only), and refresh tokens that rotate.
 //!
 //! Everything lives in memory. A sign-in on the authorize page becomes a [`Grant`]: the account's
-//! rsauth session, its data key when it has end-to-end encryption, and its cached records. The
+//! rsauth session and its vault state. Server-managed keys live only during a call. The
 //! access and refresh tokens map to the grant; a restart drops every grant, and people sign in
 //! again. Tokens are random and stored as SHA-256 hashes only.
 //!
@@ -19,7 +19,8 @@ use rsauth::base64url::{decode, encode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use taskies_client::records::Cache;
+use taskies_client::Memory;
+use taskies_client::records::Bindings;
 use taskies_tools::rpc::Access;
 use tokio::time::Instant;
 use url::{Host, Url};
@@ -197,19 +198,23 @@ fn loopback(url: &Url) -> bool {
     }
 }
 
-/// A signed-in connection: the account's session, its data key when it has end-to-end
-/// encryption, and its records.
+/// Only verified metadata survives a tool call. No grant holds keys or records.
+#[derive(Default)]
+pub struct Vault {
+    pub memory: Memory,
+    pub bindings: Bindings,
+}
+
+/// A signed-in connection, scoped to the vault key id seen at sign-in.
 pub struct Grant {
     /// The rsauth session the sign-in opened; revoking it ends the grant.
     pub session: Zeroizing<String>,
-    /// The vault's key id, for an account with end-to-end encryption; the cache holds the data
-    /// key, dropped (and zeroed) with the grant.
-    pub kid: Option<String>,
+    pub kid: String,
     pub access: Access,
     pub client: String,
     /// The account's id: grants per account are bounded.
     pub account: String,
-    pub cache: tokio::sync::Mutex<Cache>,
+    pub vault: tokio::sync::Mutex<Vault>,
 }
 
 /// What the authorize page hands over once the person signed in.
@@ -575,11 +580,11 @@ mod tests {
     fn grant(client: &str) -> Grant {
         Grant {
             session: Zeroizing::new("session".into()),
-            kid: None,
+            kid: String::new(),
             access: Access::Full,
             client: client.to_owned(),
             account: "alice".to_owned(),
-            cache: tokio::sync::Mutex::new(Cache::plain()),
+            vault: tokio::sync::Mutex::default(),
         }
     }
 

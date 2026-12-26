@@ -1,7 +1,6 @@
 use super::*;
 use crate::DomainResult;
 use crate::domains::attachments::{Blob, Stored};
-use crate::domains::sync::services::{OccurrenceAction, OccurrenceEdit};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_requests_start_only_one_job_per_kind() {
@@ -42,20 +41,16 @@ async fn restored_completion_keeps_its_receipt_and_other_unknown_fields() {
     data["recurrence"] = json!({"rule":"FREQ=DAILY;COUNT=4","fromCompletion":false});
     data["links"] = json!([{"app":"milestones","server":"https://plan.example","id":"exercise"}]);
     data["extra"] = json!({"future":[1,2,3]});
-    push(&setup, "tasks", "t1", Some(data), 1).await;
-    let id = Uuid::new_v4();
-    let edit = |base| OccurrenceEdit {
-        id,
-        base,
-        action: OccurrenceAction::Complete("2026-12-20T09:00:00".to_owned()),
-    };
-    let base = setup.records.status(user()).await.expect("status").seq;
-    setup
-        .sync
-        .change_occurrence(user(), "t1", edit(base))
-        .await
-        .expect("complete");
-    let before = live(&setup).await;
+    // The device writes the receipt inside the encrypted record.
+    data["occurrenceReceipt"] = json!({
+        "summary": {
+            "id": Uuid::new_v4(), "total": 1, "version": 1,
+            "nextOccurrence": { "date": "2026-12-21", "time": null },
+            "lastCompletedAt": NOON
+        }
+    });
+    let sealed = envelope("tasks", "t1", &data);
+    push(&setup, "tasks", "t1", Some(sealed.clone()), 1).await;
     let snapshot = setup.service.run(user(), NOON).await.expect("backup");
     setup.records.clear(user()).await.expect("clear");
     setup
@@ -63,40 +58,41 @@ async fn restored_completion_keeps_its_receipt_and_other_unknown_fields() {
         .restore(user(), snapshot.id, NOON + 1)
         .await
         .expect("restore");
-    assert_eq!(live(&setup).await, before);
-    let seq = setup.records.status(user()).await.expect("status").seq;
-    let retry = setup
-        .sync
-        .change_occurrence(user(), "t1", edit(seq))
-        .await
-        .expect("retry");
-    assert_eq!(retry.seq, seq);
-    let receipt = retry.summary.expect("receipt");
-    assert_eq!((receipt.id, receipt.total), (id, 1));
     assert_eq!(
-        receipt.next_occurrence.expect("next").date.to_string(),
-        "2026-12-21"
+        live(&setup).await,
+        vec![(Kind::Tasks, "t1".to_owned(), sealed)]
     );
 }
 
-struct InterruptedUpload(MemoryBlobs, Option<Arc<MemoryRecords>>);
+enum Interrupt {
+    Offline,
+    Sync(Arc<MemoryRecords>),
+    Rotate(Arc<FixedVault>),
+    RemoveSource(MemoryBackups, Uuid),
+}
+
+struct InterruptedUpload(MemoryBlobs, Interrupt);
 
 #[async_trait::async_trait]
 impl BlobStore for InterruptedUpload {
     async fn put(&self, key: &BlobKey, bytes: Bytes) -> DomainResult<()> {
-        let Some(records) = &self.1 else {
-            return Err(DomainError::internal("test.upload", "offline"));
-        };
-        let mut transaction = records.begin(user()).await?;
-        transaction
-            .write(&[crate::Write {
-                kind: Kind::Tasks,
-                id: "t2".to_owned(),
-                data: Some(task("t2", "New")),
-                updated_at: NOON,
-            }])
-            .await?;
-        transaction.commit().await?;
+        match &self.1 {
+            Interrupt::Offline => return Err(DomainError::internal("test.upload", "offline")),
+            Interrupt::Sync(records) => {
+                let mut transaction = records.begin(user()).await?;
+                transaction
+                    .write(&[crate::Write {
+                        kind: Kind::Tasks,
+                        id: "t2".to_owned(),
+                        data: Some(envelope("tasks", "t2", &task("t2", "New"))),
+                        updated_at: NOON,
+                    }])
+                    .await?;
+                transaction.commit().await?;
+            }
+            Interrupt::Rotate(vault) => vault.set(Some("AQEBAQEBAQEBAQEBAQEBAQ".to_owned())),
+            Interrupt::RemoveSource(backups, id) => backups.remove(user(), *id).await?,
+        }
         self.0.put(key, bytes).await
     }
 
@@ -105,6 +101,9 @@ impl BlobStore for InterruptedUpload {
     }
 
     async fn delete(&self, key: &BlobKey) -> DomainResult<bool> {
+        if matches!(self.1, Interrupt::Offline) {
+            return Err(DomainError::internal("test.delete", "offline"));
+        }
         self.0.delete(key).await
     }
 
@@ -124,30 +123,18 @@ async fn failure_before_transaction_preserves_the_only_backup() {
         storage: 1,
         ..Limits::default()
     });
-    push(&setup, "tasks", "t1", Some(task("t1", "Milk")), 1).await;
-    push(
-        &setup,
-        "attachments",
-        "a1",
-        Some(file_record("a1", b"hello")),
-        1,
-    )
-    .await;
+    push_task(&setup, "t1", "Milk", 1).await;
+    upload_file(&setup, "a1").await;
     let key = BlobKey::new(user(), "a1");
-    setup
-        .blobs
-        .put(&key, Bytes::from_static(b"hello"))
-        .await
-        .expect("file");
     let before = live(&setup).await;
     let source = setup.service.run(user(), NOON).await.expect("backup");
     setup.records.clear(user()).await.expect("clear");
     setup.blobs.delete(&key).await.expect("delete");
-    let interrupted = |records| {
+    let interrupted = |event| {
         BackupService::new(
             Ports {
                 records: setup.records.clone(),
-                blobs: Arc::new(InterruptedUpload(setup.blobs.clone(), records)),
+                blobs: Arc::new(InterruptedUpload(setup.blobs.clone(), event)),
                 files: Arc::new(setup.files.clone()),
                 repository: Arc::new(setup.backups.clone()),
                 vaults: setup.vault.clone(),
@@ -160,7 +147,7 @@ async fn failure_before_transaction_preserves_the_only_backup() {
             },
         )
     };
-    interrupted(None)
+    interrupted(Interrupt::Offline)
         .restore(user(), source.id, NOON + 1)
         .await
         .expect_err("offline");
@@ -174,14 +161,18 @@ async fn failure_before_transaction_preserves_the_only_backup() {
             .snapshots,
         vec![source.clone()]
     );
-    let changed = interrupted(Some(setup.records.clone()))
+    let changed = interrupted(Interrupt::Sync(setup.records.clone()))
         .restore(user(), source.id, NOON + 2)
         .await
         .expect_err("a concurrent sync would be missing from undo");
     assert_eq!(changed.code(), "BACKUP_ACCOUNT_CHANGED");
     assert_eq!(
         live(&setup).await,
-        vec![(Kind::Tasks, "t2".to_owned(), task("t2", "New"))]
+        vec![(
+            Kind::Tasks,
+            "t2".to_owned(),
+            envelope("tasks", "t2", &task("t2", "New"))
+        )]
     );
     let result = setup
         .service
@@ -201,13 +192,52 @@ async fn failure_before_transaction_preserves_the_only_backup() {
 }
 
 #[tokio::test]
+async fn rotation_or_reset_during_undo_cannot_repopulate_an_empty_account() {
+    let setup = setup();
+    push_task(&setup, "t1", "Milk", 1).await;
+    let source = setup.service.run(user(), NOON).await.expect("backup");
+    setup.records.clear(user()).await.expect("clear");
+    for event in [
+        Interrupt::Rotate(setup.vault.clone()),
+        Interrupt::RemoveSource(setup.backups.clone(), source.id),
+    ] {
+        let service = BackupService::new(
+            Ports {
+                records: setup.records.clone(),
+                blobs: Arc::new(setup.blobs.clone()),
+                files: Arc::new(InterruptedUpload(setup.files.clone(), event)),
+                repository: Arc::new(setup.backups.clone()),
+                vaults: setup.vault.clone(),
+            },
+            Some(setup.key.clone()),
+            Limits::default(),
+        );
+        let error = service
+            .restore(user(), source.id, NOON + HOUR)
+            .await
+            .expect_err("changed");
+        assert_eq!(error.code(), "BACKUP_ACCOUNT_CHANGED");
+        assert!(live(&setup).await.is_empty());
+        assert_eq!(setup.files.count(), 1);
+    }
+    assert!(
+        setup
+            .backups
+            .list(user())
+            .await
+            .expect("backups")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn immediate_undo_is_allowed_once_per_restore_interval() {
     let setup = setup_with(Limits {
         keep: 1,
         ..Limits::default()
     });
     let source = setup.service.run(user(), NOON).await.expect("backup");
-    push(&setup, "tasks", "t1", Some(task("t1", "Milk")), 1).await;
+    push_task(&setup, "t1", "Milk", 1).await;
     let before = live(&setup).await;
     let restore = setup
         .service
@@ -249,24 +279,12 @@ async fn immediate_undo_is_allowed_once_per_restore_interval() {
 #[tokio::test]
 async fn restore_reserves_all_missing_files_before_writing_any() {
     let setup = setup_with(Limits {
-        attachment_quota: 10,
+        attachment_quota: 2 * taskies_crypto::sealed_size(5),
         ..Limits::default()
     });
-    push(&setup, "tasks", "t1", Some(task("t1", "Work")), 1).await;
+    push_task(&setup, "t1", "Work", 1).await;
     for id in ["a", "b"] {
-        push(
-            &setup,
-            "attachments",
-            id,
-            Some(file_record(id, b"hello")),
-            1,
-        )
-        .await;
-        setup
-            .attachments
-            .upload(user(), id, Bytes::from_static(b"hello"), None)
-            .await
-            .expect("file");
+        upload_file(&setup, id).await;
     }
     let source = setup.service.run(user(), NOON).await.expect("backup");
     for id in ["a", "b"] {
@@ -275,7 +293,7 @@ async fn restore_reserves_all_missing_files_before_writing_any() {
     let existing = BlobKey::new(user(), "other");
     setup
         .blobs
-        .put(&existing, Bytes::from_static(b"keep"))
+        .put(&existing, Bytes::from(file("other", b"keep")))
         .await
         .expect("original");
     let error = setup
@@ -295,49 +313,200 @@ async fn restore_reserves_all_missing_files_before_writing_any() {
 }
 
 #[tokio::test]
-async fn cleanup_keeps_the_readable_copy_until_attachment_bytes_are_sealed() {
+async fn unsealed_files_block_manual_backups_and_restore_undo_copies() {
     let setup = setup();
-    let data = file_record("a1", b"hello");
-    push(&setup, "attachments", "a1", Some(data.clone()), 1).await;
+    upload_file(&setup, "a1").await;
+    let source = setup.service.run(user(), NOON).await.expect("backup");
+    let key = BlobKey::new(user(), "a1");
     setup
-        .attachments
-        .upload(user(), "a1", Bytes::from_static(b"hello"), None)
+        .blobs
+        .put(&key, Bytes::from_static(b"not encrypted"))
         .await
-        .expect("upload");
-    let old = setup.service.run(user(), NOON).await.expect("readable");
-    setup.vault.set(Some(kid()));
-    push(
-        &setup,
-        "attachments",
-        "a1",
-        Some(envelope("attachments", "a1", &data)),
-        2,
-    )
-    .await;
-    for remove in [false, true] {
-        if remove {
-            setup
-                .blobs
-                .delete(&BlobKey::new(user(), "a1"))
-                .await
-                .expect("remove file");
-        }
+        .expect("file");
+    let before = live(&setup).await;
+    let error = setup
+        .service
+        .run(user(), NOON + HOUR)
+        .await
+        .expect_err("unsealed");
+    assert_eq!(error.code(), "BACKUP_ENCRYPTION_PENDING");
+    let error = setup
+        .service
+        .restore(user(), source.id, NOON + HOUR)
+        .await
+        .expect_err("unsealed undo");
+    assert_eq!(error.code(), "BACKUP_ENCRYPTION_PENDING");
+    assert_eq!(live(&setup).await, before);
+    assert_eq!(setup.files.count(), 1);
+    // Even after the metadata is gone, reusing a leftover plaintext file must fail.
+    setup.records.clear(user()).await.expect("clear");
+    let error = setup
+        .service
+        .restore(user(), source.id, NOON + HOUR)
+        .await
+        .expect_err("unsealed leftover");
+    assert_eq!(error.code(), "BACKUP_ENCRYPTION_PENDING");
+    assert!(live(&setup).await.is_empty());
+    assert_eq!(setup.files.count(), 1);
+    setup.blobs.delete(&key).await.expect("remove file");
+    setup
+        .service
+        .restore(user(), source.id, NOON + HOUR)
+        .await
+        .expect("retry");
+    assert_eq!(live(&setup).await, before);
+}
+
+#[tokio::test]
+async fn unsealed_rows_block_snapshots_and_restore_undo_copies() {
+    let setup = setup();
+    let source = setup.service.run(user(), NOON).await.expect("backup");
+    for data in [task("t1", "Private"), json!({"sealed": "invalid"})] {
+        let mut transaction = setup.records.begin(user()).await.expect("begin");
+        transaction
+            .write(&[crate::Write {
+                kind: Kind::Tasks,
+                id: "t1".to_owned(),
+                data: Some(data),
+                updated_at: 1,
+            }])
+            .await
+            .expect("invalid stored record");
+        transaction.commit().await.expect("commit");
+        let before = live(&setup).await;
         let error = setup
             .service
-            .delete_readable(user(), NOON + HOUR)
+            .run(user(), NOON + HOUR)
             .await
-            .expect_err("file pending");
+            .expect_err("unsealed");
         assert_eq!(error.code(), "BACKUP_ENCRYPTION_PENDING");
+        let error = setup
+            .service
+            .restore(user(), source.id, NOON + HOUR)
+            .await
+            .expect_err("unsealed undo");
+        assert_eq!(error.code(), "BACKUP_ENCRYPTION_PENDING");
+        assert_eq!(live(&setup).await, before);
+        assert_eq!(setup.files.count(), 1);
+        assert_eq!(
+            setup.backups.list(user()).await.expect("backups"),
+            vec![source.clone()]
+        );
+    }
+}
+
+#[tokio::test]
+async fn malformed_or_readable_archives_cannot_replace_the_account() {
+    let setup = setup();
+    let source = setup.service.run(user(), NOON).await.expect("backup");
+    push_task(&setup, "t1", "Keep", 1).await;
+    let before = live(&setup).await;
+    let public = taskies_backup::recipient(&setup.key).expect("recipient");
+    let file_id = BlobKey::new(user(), "a1").name().to_owned();
+    let data = envelope("attachments", "a1", &file_record("a1", b"hello"));
+    let attachment = json!({
+        "id": "attachments:a1", "kind": "attachments", "record": "a1", "updatedAt": 1, "data": data
+    });
+    let plain = task("t1", "Private");
+    let row = json!({
+        "id": "tasks:t1", "kind": "tasks", "record": "t1", "updatedAt": 1, "data": plain
+    });
+    let readable_file = taskies_backup::Attachment {
+        id: file_id.clone(),
+        name: format!("{file_id}.bin"),
+        mime_type: "application/octet-stream".to_owned(),
+        bytes: b"unsealed".to_vec(),
+    };
+    for (raw, files) in [
+        (json!({"tasks": [plain]}), vec![]),
+        (json!({"sealed": [row]}), vec![]),
+        (json!({"sealed": [attachment], "tasks": [plain]}), vec![]),
+        (json!({"sealed": [attachment, attachment]}), vec![]),
+        (json!({"sealed": [attachment]}), vec![readable_file]),
+    ] {
+        let zip =
+            taskies_backup::export::export_snapshot(raw, &files, "test", NOON).expect("archive");
+        let bytes = taskies_backup::seal(&zip, &public).expect("seal");
+        setup
+            .files
+            .put(&BlobKey::new(user(), &source.id.to_string()), bytes.into())
+            .await
+            .expect("replace");
+        setup
+            .service
+            .restore(user(), source.id, NOON + HOUR)
+            .await
+            .expect_err("invalid archive");
+        assert_eq!(live(&setup).await, before);
+        assert_eq!(setup.files.count(), 1);
+        assert_eq!(setup.blobs.count(), 0);
+        assert_eq!(
+            setup.backups.list(user()).await.expect("backups"),
+            vec![source.clone()]
+        );
+    }
+}
+
+#[tokio::test]
+async fn reset_cleanup_retries_offline_backup_storage_and_keeps_current_snapshots() {
+    let setup = setup();
+    let snapshot = setup
+        .service
+        .run(user(), NOON)
+        .await
+        .expect("current backup");
+    let other = Uuid::from_u128(2);
+    for (owner, name, modified) in [
+        (user(), "old", NOON - 1),
+        (user(), "boundary", NOON),
+        (user(), "new", NOON + 1),
+        (other, "old", NOON - 1),
+    ] {
+        setup.files.set_now(modified);
+        setup
+            .files
+            .put(&BlobKey::new(owner, name), Bytes::from_static(b"fixture"))
+            .await
+            .expect("file");
+    }
+    let offline = BackupService::new(
+        Ports {
+            records: setup.records.clone(),
+            blobs: Arc::new(setup.blobs.clone()),
+            files: Arc::new(InterruptedUpload(setup.files.clone(), Interrupt::Offline)),
+            repository: Arc::new(setup.backups.clone()),
+            vaults: setup.vault.clone(),
+        },
+        None,
+        Limits::default(),
+    );
+    offline
+        .clean_before(user(), NOON)
+        .await
+        .expect_err("retry deletion");
+    assert_eq!(setup.files.count(), 5);
+    for expected in [1, 0] {
         assert_eq!(
             setup
                 .service
-                .overview(user())
+                .clean_before(user(), NOON)
                 .await
-                .expect("overview")
-                .snapshots[0]
-                .id,
-            old.id
+                .expect("clean"),
+            expected
         );
-        assert_eq!(setup.files.list(user()).await.expect("files").len(), 1);
     }
+    assert!(
+        setup
+            .files
+            .get(&BlobKey::new(user(), "old"))
+            .await
+            .expect("get")
+            .is_none()
+    );
+    assert_eq!(setup.files.count(), 4);
+    setup
+        .service
+        .preview(user(), snapshot.id)
+        .await
+        .expect("still readable");
 }

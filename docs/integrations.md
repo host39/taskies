@@ -37,7 +37,7 @@ Use two disposable, empty databases with migrated schemas. Start password-enable
 4. Taskies devices coordinate their links. No API contacts another API, runs a link job or reads another database. Browser deployments allow the exact client origin through CORS, including authorization and JSON preflight. Native clients use their existing network adapter. Never follow redirects with credentials.
 5. Mark every peer sync request with `X-Taskies-Link: 1`. Allow that header in preflight. The peer checks its opt-in on every marked exchange and refuses disabled links. Never retry as ordinary sync. Revocation stops further runs. A local pause stops scheduling and cancels outstanding requests. A network outage leaves local work usable and pending changes intact. Only an enabled link retries. Show status and errors separately from account sync.
 
-[End-to-end encryption](e2ee.md) and links are mutually exclusive for a Taskies account, even when its vault is unlocked. Check before pairing and again before each run. Require a successful account sync with confirmed plaintext state. Stop on a vault change or pending encryption transition. Disconnect links before enabling encryption. Cancel active transfers and discard late responses on unlink, subject change or loss of eligibility. A different account on the same device remains independent.
+Taskies encrypts every account. Habits projections run on an open device after successful sync. The device checks its session before exchanging changes and cancels active transfers on unlink, subject change or loss of access. Server-side Milestones link edits are tracked in [#347](https://github.com/host39/taskies/issues/347).
 
 ## Identity and Sync
 

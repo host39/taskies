@@ -12,6 +12,7 @@ import {
   changePassword,
   confirmCode,
   confirmed,
+  confirmMailed,
   confirmPassword,
   emailVerify,
   endedNote,
@@ -22,6 +23,7 @@ import {
   keyCreation,
   keyOptions,
   listKeys,
+  mailConfirmation,
   mfaStatus,
   newCodes,
   type Proof,
@@ -29,6 +31,7 @@ import {
   proven,
   REKEY_WAIT,
   register,
+  removeEmail,
   removeKey,
   removeTotp,
   signIn,
@@ -42,6 +45,8 @@ import { bindToServer } from "@web/sync/bind";
 import { registerKey, signInKey } from "@web/sync/webauthn";
 
 const SERVER = "https://tasks.example.com";
+const MAIL_SERVER = "https://auth.example";
+const MAIL_CODE = "ABCD-EFGH-E35D";
 const PASSWORD = "correct horse battery";
 
 // The ristretto255 base point: a valid group element for the fake server's messages.
@@ -194,6 +199,9 @@ describe("password sign-in", () => {
     );
     expect(error).toBeInstanceOf(AuthError);
     expect(calls).toHaveLength(1);
+    expect((error as Error).message).toContain(
+      "try a device you’ve used before, reset your password, or ask an administrator"
+    );
     expect(calls[0]?.url).toBe(`${SERVER}/api/auth/opaque/login/start`);
     expect(Object.keys(calls[0]?.body ?? {}).sort()).toEqual(["credentialRequest", "username"]);
     expect(sent(calls)).not.toContain(PASSWORD);
@@ -342,6 +350,28 @@ describe("a sign-in made for one server", () => {
     expect(calls[3]?.authorization).toBe("Bearer session-token");
     expect(sent(calls)).not.toContain(PASSWORD);
   });
+
+  test.each(["change", "remove"] as const)("email %s requests password proof", async (action) => {
+    const me = { id: "u1", username: "jane", displayName: "Jane", pending: false };
+    const token = "session-token";
+    const { calls, fetcher } = server(
+      json({ error: "Confirm your password.", code: "REAUTH_REQUIRED" }, 401),
+      json({ data: me }),
+      started(),
+      new Response(null, { status: 204 }),
+      new Response(null, { status: 204 })
+    );
+    const emailAction =
+      action === "change"
+        ? () => mailConfirmation(SERVER, token, " jane@example.com ", fetcher)
+        : () => removeEmail(SERVER, token, fetcher);
+    await confirmed(() => confirmPassword(SERVER, token, PASSWORD, fetcher), emailAction);
+    expect(calls[3]?.url).toBe(`${SERVER}/api/auth/opaque/confirm`);
+    expect(calls[3]?.authorization).toBe(`Bearer ${token}`);
+    expect(calls[4]?.url).toBe(calls[0]?.url);
+    expect(calls[4]?.body).toEqual(calls[0]?.body);
+    expect(sent(calls)).not.toContain(PASSWORD);
+  });
 });
 
 const STEP = {
@@ -362,13 +392,25 @@ afterEach(() => {
 describe("second sign-in step", () => {
   test("a 202 answer is the second step, with the factors this app knows", async () => {
     const { fetcher } = server(json(STEP, 202));
-    const outcome = await emailVerify(SERVER, { email: "jane@example.com", code: "X" }, fetcher);
+    const outcome = await emailVerify(
+      MAIL_SERVER,
+      { email: "jane@example.com", code: MAIL_CODE },
+      fetcher
+    );
     expect(isStep(outcome)).toBe(true);
     if (!isStep(outcome)) return;
     expect(outcome.challenge).toBe("challenge-1");
     expect(outcome.factors).toEqual(["totp", "webauthn", "recovery_code"]);
     expect(expired(outcome, Date.parse("2026-12-31T00:00:00Z"))).toBe(false);
     expect(expired(outcome, Date.parse("2027-01-01T00:00:00Z"))).toBe(true);
+  });
+
+  test("confirming a new email sends only the code portion", async () => {
+    const { calls, fetcher } = server(new Response(null, { status: 204 }));
+    await confirmMailed(MAIL_SERVER, "session-token", MAIL_CODE, fetcher);
+    expect(calls[0]?.url).toBe(`${MAIL_SERVER}/api/auth/email/confirm`);
+    expect(calls[0]?.body).toEqual({ code: "ABCDEFGH" });
+    expect(calls[0]?.authorization).toBe("Bearer session-token");
   });
 
   test("a code finishes the sign-in with the challenge", async () => {

@@ -21,7 +21,6 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(overview, back_up))
         .routes(routes!(configure))
-        .routes(routes!(delete_readable))
         .routes(routes!(preview))
         .routes(routes!(restore))
 }
@@ -47,31 +46,6 @@ pub async fn overview(
     }))
 }
 
-/// Permanently deletes the caller's pre-encryption backups after encryption finishes.
-#[utoipa::path(
-    delete,
-    path = "/v1/backups/readable",
-    tag = "backups",
-    security(("bearerAuth" = [])),
-    responses(
-        (status = OK, description = "Remaining backups", body = DetailsResponse<BackupOverview>),
-        (status = UNAUTHORIZED, description = "Missing, expired, or revoked token", body = ErrorResponse),
-        (status = UNPROCESSABLE_ENTITY, description = "Encryption is incomplete", body = ErrorResponse),
-        (status = TOO_MANY_REQUESTS, description = "A backup or restore is running", body = ErrorResponse),
-        (status = SERVICE_UNAVAILABLE, description = "Server backups are off", body = ErrorResponse),
-    )
-)]
-pub async fn delete_readable(
-    State(state): State<AppState>,
-    caller: Caller,
-) -> Result<Json<DetailsResponse<BackupOverview>>, HttpError> {
-    state
-        .backups
-        .delete_readable(caller.user_id, SystemClock.now())
-        .await?;
-    overview(State(state), caller).await
-}
-
 /// Saves the schedule and retention count, and plans the next scheduled backup.
 #[utoipa::path(
     put,
@@ -82,6 +56,7 @@ pub async fn delete_readable(
     responses(
         (status = TOO_MANY_REQUESTS, description = "A backup or restore is running (`BACKUP_RATE_LIMITED`)", body = ErrorResponse),
         (status = OK, description = "Saved; the new overview", body = DetailsResponse<BackupOverview>),
+        (status = UNPROCESSABLE_ENTITY, description = "The account needs a vault (`BACKUP_ENCRYPTION_PENDING`)", body = ErrorResponse),
         (status = BAD_REQUEST, description = "An invalid setting (`VALIDATION_ERROR`, `field`)", body = ErrorResponse),
         (status = UNAUTHORIZED, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = SERVICE_UNAVAILABLE, description = "Server backups are off (`BACKUPS_OFF`)", body = ErrorResponse),
@@ -108,6 +83,7 @@ pub async fn configure(
     security(("bearerAuth" = [])),
     responses(
         (status = CREATED, description = "The new backup", body = DetailsResponse<BackupInfo>),
+        (status = UNPROCESSABLE_ENTITY, description = "Encryption is incomplete or the vault changed (`BACKUP_ENCRYPTION_PENDING`, `BACKUP_ACCOUNT_CHANGED`)", body = ErrorResponse),
         (status = UNAUTHORIZED, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = TOO_MANY_REQUESTS, description = "Another backup was taken a moment ago (`BACKUP_RATE_LIMITED`)", body = ErrorResponse),
         (status = SERVICE_UNAVAILABLE, description = "Server backups are off (`BACKUPS_OFF`)", body = ErrorResponse),
@@ -170,7 +146,7 @@ pub async fn preview(
     request_body = RestoreRequest,
     responses(
         (status = TOO_MANY_REQUESTS, description = "A backup or restore is running or a restore was recent (`BACKUP_RATE_LIMITED`)", body = ErrorResponse),
-        (status = UNPROCESSABLE_ENTITY, description = "Account changed while preparing the restore (`BACKUP_ACCOUNT_CHANGED`)", body = ErrorResponse),
+        (status = UNPROCESSABLE_ENTITY, description = "Encryption is incomplete or the account changed (`BACKUP_ENCRYPTION_PENDING`, `BACKUP_ACCOUNT_CHANGED`)", body = ErrorResponse),
         (status = OK, description = "Restored", body = DetailsResponse<RestoreResult>),
         (status = BAD_REQUEST, description = "`confirm` is not `true` (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = UNAUTHORIZED, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
@@ -246,7 +222,7 @@ pub(crate) fn to_info(snapshot: Snapshot) -> BackupInfo {
         size: snapshot.size,
         counts: snapshot.counts,
         trigger: snapshot.trigger.to_string(),
-        encrypted: snapshot.kid.is_some(),
+        encrypted: true,
     }
 }
 

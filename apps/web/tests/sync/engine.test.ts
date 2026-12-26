@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
 import type { Collection } from "@taskies/wasm/caldav";
-import { loadTestCaldav, loadTestDomain } from "@test/domain";
+import { loadTestCaldav, loadTestCrypto, loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { readState as readCalendars } from "@web/sync/caldav";
@@ -11,6 +11,7 @@ import { Workspace } from "@web/workspace/workspace";
 beforeAll(async () => {
   await loadTestDomain();
   await loadTestCaldav();
+  await loadTestCrypto();
 });
 
 class FakeAdapter implements Adapter {
@@ -448,7 +449,7 @@ describe("sync engine", () => {
     expect((await workspace.addProject({ name: "Here", account: "" })).account).toBeUndefined();
   });
 
-  test("a key vault turns encryption on; its header is kept", async () => {
+  test("an account that only its devices can open is shown as such; its header is kept", async () => {
     const id = await account();
     const header = {
       scheme: "rsauth/v1",
@@ -458,29 +459,24 @@ describe("sync engine", () => {
       seal: "s",
       slots: [],
     };
-    adapter.answer = () => ({
-      state: { cursor: 1, vault: "k2", vaultEpoch: 3 },
+    const run = (access: "server" | "only_my_devices") => () => ({
+      state: { cursor: 1, vault: "k2" },
       remote: {},
       meta: [],
       done: [],
       warnings: [],
       vault: header,
+      memory: { kid: "k2", epoch: 3, verifier: "v", access },
     });
+    adapter.answer = run("only_my_devices");
     await sync.run(id);
-    expect(sync.encryption(id)).toMatchObject({ enabled: true, unlocked: false });
+    expect(sync.encryption(id)).toMatchObject({ access: "only_my_devices", unlocked: false });
     expect(sync.vault(id)).toEqual(header);
-    expect(sync.plainBlocked("caldav")).toContain("End-to-end encryption is on for Server");
-    adapter.answer = () => ({
-      state: { cursor: 2 },
-      remote: {},
-      meta: [],
-      done: [],
-      warnings: [],
-      vault: null,
-    });
+    expect(sync.plainBlocked("caldav")).toContain("Only your devices can open Server");
+    adapter.answer = run("server");
     await sync.run(id);
-    expect(sync.encryption(id).enabled).toBe(false);
-    expect(sync.vault(id)).toBeUndefined();
+    expect(sync.encryption(id).access).toBe("server");
+    expect(sync.plainBlocked("caldav")).toBeUndefined();
   });
 
   describe("CalDAV task lists", () => {
@@ -581,7 +577,7 @@ describe("sync engine", () => {
       ]);
     });
 
-    test("CalDAV accounts take projects unless a Taskies account encrypts", async () => {
+    test("CalDAV accounts take projects unless a Taskies account is for its devices only", async () => {
       const caldavId = await caldavAccount();
       const taskiesId = await account();
       expect(
@@ -591,7 +587,8 @@ describe("sync engine", () => {
           .sort()
       ).toEqual([caldavId, taskiesId].sort());
       adapter.answer = () => ({
-        state: { vault: "k1", vaultEpoch: 1 },
+        state: { vault: "k1" },
+        memory: { kid: "k1", epoch: 1, verifier: "v", access: "only_my_devices" },
         remote: {},
         meta: [],
         done: [],
@@ -600,7 +597,7 @@ describe("sync engine", () => {
       await sync.run(taskiesId);
       expect(sync.projectAccounts().map((row) => row.id)).toEqual([taskiesId]);
       await expect(sync.addCalendars(caldavId, [list("/cal/sam/x/", "X")])).rejects.toThrow(
-        "End-to-end encryption is on"
+        "Only your devices can open"
       );
     });
   });

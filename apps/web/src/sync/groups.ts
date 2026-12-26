@@ -5,7 +5,9 @@
 
 import type { Project } from "@taskies/wasm";
 import {
+  type Access,
   acceptKey,
+  type CarriedSharing,
   type ChangedGroup,
   changeGroup,
   createGroup,
@@ -30,7 +32,6 @@ import {
   type SharingUpdate,
   saveSharing,
   type Trust,
-  vaultProof,
 } from "@taskies/wasm/crypto";
 import type { ListInvitation } from "@web/sync/shares";
 import { type DataKey, SyncError, type VaultInput } from "@web/sync/types";
@@ -123,13 +124,6 @@ export class SharingRoutes extends AuthRoutes {
     if (response.status !== 404) await told(response);
   }
 
-  /** Takes the account out of a group, or deletes one it manages, with the `proof` of its key. */
-  end(input: VaultInput, { id, manager }: Place, proof: string): Promise<void> {
-    return manager
-      ? this.tell(input, this.path(id), "DELETE", { proof })
-      : this.tell(input, `${this.path(id)}/leave`, "POST");
-  }
-
   private path(id: string): string {
     return `${GROUPS}/${encodeURIComponent(id)}`;
   }
@@ -180,7 +174,8 @@ export class Groups {
   private constructor(
     private readonly routes: SharingRoutes,
     private input: VaultInput,
-    readonly key: DataKey
+    readonly key: DataKey,
+    readonly access: Access
   ) {}
 
   /**
@@ -191,9 +186,10 @@ export class Groups {
     routes: SharingRoutes,
     input: VaultInput,
     key: DataKey,
+    access: Access,
     seen?: SharingSeen
   ): Promise<Groups> {
-    const groups = new Groups(routes, input, key);
+    const groups = new Groups(routes, input, key, access);
     groups.user = await routes.me(input);
     groups.last = seen;
     await groups.read();
@@ -228,7 +224,7 @@ export class Groups {
     const lowest = this.last?.kid === kid ? this.last.revision : 0;
     let open: { identity: string; trust: Trust };
     try {
-      open = openSharing(stored, this.key, this.user, lowest);
+      open = openSharing(stored, this.key, this.user, lowest, this.access);
     } catch {
       throw new GroupError(FORGED);
     }
@@ -239,20 +235,27 @@ export class Groups {
   }
 
   /**
-   * A new sharing key under `next`, the account's next key, for the request that replaces both. The
-   * trust keeps every group first: one that the old sharing key signed and it does not know is
-   * refused afterwards.
+   * The sharing state to carry over to a new data key. With `fresh`, a new sharing key takes the
+   * old one's place. The trust keeps every group first: one that the old sharing key signed and it
+   * does not know is refused afterwards.
    */
-  replace(next: DataKey): Promise<SharingUpdate> {
+  carry(fresh = true): Promise<CarriedSharing> {
     return this.current(async () => {
       for (const id of (await this.places()).keys()) {
         await this.openNow(id).catch((error: unknown) => {
           if (!isGroupProblem(error)) throw error;
         });
       }
-      const { identity, trust } = replaceIdentity(this.trust, this.identity);
-      return saveSharing(identity, next, trust, this.revision);
+      const next = fresh
+        ? replaceIdentity(this.trust, this.identity)
+        : { identity: this.identity, trust: this.trust };
+      return { identity: next.identity, trust: next.trust, revision: this.revision };
     });
+  }
+
+  /** The ids of the groups this account manages. */
+  async managed(): Promise<string[]> {
+    return [...(await this.places()).values()].filter((place) => place.manager).map(({ id }) => id);
   }
 
   /** Reads everything again, after another device changed it. */
@@ -308,7 +311,9 @@ export class Groups {
     const held = this.opened.get(id);
     if (held && held.header.epoch === place.epoch) return held;
     const state = await this.routes.group(this.input, id, this.trust.groups?.[id]?.epoch);
-    const { group, trust } = guarded(() => openGroup(this.identity, this.trust, id, state));
+    const { group, trust } = guarded(() =>
+      openGroup(this.identity, this.trust, id, state, this.access)
+    );
     if (this.trust.groups?.[id]?.epoch !== group.header.epoch) {
       await this.save(this.identity, trust);
     }
@@ -382,7 +387,7 @@ export class Groups {
   /** A new group with this account alone in it, and its id. */
   async create(): Promise<string> {
     return this.current(async () => {
-      const made = createGroup(this.identity, this.key, this.trust);
+      const made = createGroup(this.identity, this.key, this.trust, this.access);
       await this.routes.create(this.input, made.change);
       return this.keep(made);
     });
@@ -417,8 +422,12 @@ export class Groups {
   async admit(id: string, person: string): Promise<void> {
     await this.current(async () => {
       const group = await this.openNow(id);
-      const known = (await this.person(person))?.familiarity;
-      if (known !== "accepted" && known !== "verified") {
+      const found = await this.person(person);
+      const known = found?.familiarity;
+      // While the server can open the account nothing is compared: it holds the keys anyway.
+      if (found && this.access === "server" && (known === "new" || known === "changed")) {
+        await this.save(this.identity, acceptKey(this.trust, person, found.key, false));
+      } else if (known !== "accepted" && known !== "verified") {
         throw new GroupError("Check this person's key first.", person);
       }
       const others = group.members.filter((member) => member !== person);
@@ -465,7 +474,7 @@ export class Groups {
     let made: ChangedGroup | undefined;
     while (!made) {
       try {
-        made = changeGroup(group, this.identity, this.key, this.trust, seats, renew);
+        made = changeGroup(group, this.identity, this.key, this.trust, seats, this.access, renew);
       } catch (error) {
         const person = stranger(error);
         if (!person || !seats.some((seat) => seat.account === person)) throw error;
@@ -475,19 +484,9 @@ export class Groups {
     await this.routes.change(this.input, group.header.group, made.change);
     await this.keep(made);
   }
-
-  /** Leaves every group, and deletes the ones this account manages: encryption is going off. */
-  async end(): Promise<void> {
-    const proof = vaultProof(this.key);
-    for (const place of (await this.places()).values()) {
-      await this.routes.end(this.input, place, proof);
-    }
-    this.listed = undefined;
-    this.opened.clear();
-  }
 }
 
-/** What the server says about a person who left a group, or turned encryption off since. */
+/** What the server says about a person who left a group. */
 const LEFT = "Somebody left this group and has to ask to rejoin it.";
 const REJOIN =
   "This person left the list before. They have to choose Allow in their invitation first. Then choose Check Code.";

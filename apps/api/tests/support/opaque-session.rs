@@ -1,6 +1,7 @@
 //! Registers a new account over OPAQUE (rsauth ADR-011) on a running API and signs it in, for the
 //! Bruno smoke tests (`scripts/test-bruno.sh`): a collection cannot run an OPAQUE client, so this
-//! plays the client with rsauth's Rust one and writes `<username> <token>` to stdout.
+//! plays the client with rsauth's Rust one and writes `<username> <token>` to stdout. With a
+//! fourth argument, writes a sealed file there and emits a Bruno environment instead.
 //!
 //! `cargo run -p taskies-api --example opaque-session -- <base url> <setup token> <public url>`,
 //! the last one the server's `AUTH_PUBLIC_URL`. The first account of a database takes the setup
@@ -14,8 +15,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::http::Method;
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::Registration;
-use serde_json::json;
-use taskies_client::Api;
+use rsauth::vault::{Access, Caller, Group, Keys, Memory, OsRandom, Seat, Sharing, new_id};
+use serde_json::{Value, json};
+use taskies_client::{Api, sync};
+use taskies_crypto::{Part, seal, seal_file, seal_part};
 use taskies_mcp::client::Server;
 
 type Failure = Box<dyn std::error::Error>;
@@ -65,6 +68,98 @@ async fn register(
     Ok(())
 }
 
+/// The unknown-account check happens only after the project has a sharing group.
+async fn group(server: &Server, token: &str, account: &str, keys: &Keys) -> Result<Group, Failure> {
+    let answer = server
+        .send(Method::GET, "api/auth/sharing", Some(token), None)
+        .await?;
+    if !answer.ok() {
+        return Err(answer.error().into());
+    }
+    let sharing: Sharing = serde_json::from_value(answer.body["data"].clone())?;
+    let (identity, mut trust) = sharing.open(keys, account, 0, Access::Server)?;
+    let owner = Seat {
+        account: account.to_owned(),
+        key: identity.public(),
+        manager: true,
+    };
+    let caller = Caller {
+        identity: &identity,
+        keys,
+        access: Access::Server,
+    };
+    let id = new_id(&mut OsRandom);
+    let (group, change) = Group::create(&mut OsRandom, caller, &mut trust, &id, &[owner])?;
+    let created = server
+        .send(
+            Method::POST,
+            "api/auth/sharing/groups",
+            Some(token),
+            Some(&json!(change)),
+        )
+        .await?;
+    if !created.ok() {
+        return Err(created.error().into());
+    }
+    Ok(group)
+}
+
+/// Only public ids, ciphertext and the smoke account's session go to the local runner.
+fn fixtures(
+    file: &str,
+    username: &str,
+    token: &str,
+    keys: &Keys,
+    group: &Group,
+) -> Result<(), Failure> {
+    const NOW: i64 = 1_796_376_600_000;
+    let named = |id: &str, name: &str, updated: i64| json!({ "id": id, "name": name, "createdAt": NOW, "updatedAt": updated });
+    let label =
+        |id, name, updated| seal(keys, &mut OsRandom, "labels", id, &named(id, name, updated));
+    let project = seal_part(
+        group.keys(),
+        &mut OsRandom,
+        Part::Shared,
+        "projects",
+        "home",
+        &named("home", "Home", NOW),
+    )?;
+    let metadata: Value = json!({
+        "id": "bruno-file", "taskId": "bruno-task", "name": "Notes.html", "mimeType": "text/html",
+        "size": 5, "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        "createdAt": NOW, "updatedAt": NOW,
+    });
+    let attachment = seal(keys, &mut OsRandom, "attachments", "bruno-file", &metadata)?;
+    let mut sealer = seal_file(keys, &mut OsRandom, "bruno-file");
+    let mut bytes = sealer.header().to_vec();
+    bytes.extend(sealer.seal(b"hello", true)?);
+    std::fs::write(file, &bytes)?;
+
+    let mut output = std::io::stdout().lock();
+    writeln!(output, "vars {{")?;
+    writeln!(output, "  username: {username}")?;
+    writeln!(output, "  token: {token}")?;
+    writeln!(output, "  kid: {}", keys.kid())?;
+    writeln!(output, "  label: {}", label("l1", "Home", NOW)?.sealed)?;
+    writeln!(
+        output,
+        "  older: {}",
+        label("l1", "Older", NOW - 100_000)?.sealed
+    )?;
+    writeln!(
+        output,
+        "  rules: {}",
+        label("l-rules", "errands", NOW)?.sealed
+    )?;
+    writeln!(output, "  group: {}", group.header().group)?;
+    writeln!(output, "  groupKid: {}", project.kid)?;
+    writeln!(output, "  project: {}", project.sealed)?;
+    writeln!(output, "  attachment: {}", attachment.sealed)?;
+    writeln!(output, "  fileSize: {}", bytes.len())?;
+    writeln!(output, "}}")?;
+    Ok(())
+}
+
 fn main() -> Result<(), Failure> {
     let mut args = std::env::args().skip(1);
     let base = args
@@ -76,6 +171,7 @@ fn main() -> Result<(), Failure> {
     }
     let setup = args.next().unwrap_or_default();
     let public = args.next().unwrap_or_else(|| base.clone());
+    let file = args.next();
     if !local(&base) {
         return Err(format!(
             "{base} is not this machine: this example only runs against a local API"
@@ -90,17 +186,25 @@ fn main() -> Result<(), Failure> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let token = runtime.block_on(async {
+    runtime.block_on(async {
         let server = Server::new(&base)?.opened_at(&public)?;
         register(&server, &username, &password, &setup).await?;
-        let token = taskies_client::signin::password(&server, &username, &password, None, "bruno")
-            .await?
-            .session
-            .token;
-        Ok::<_, Failure>(token)
-    })?;
-    writeln!(std::io::stdout(), "{username} {}", token.as_str())?;
-    Ok(())
+        let session =
+            taskies_client::signin::password(&server, &username, &password, None, "bruno")
+                .await?
+                .session;
+        let token = session.token.as_str();
+        if let Some(file) = file {
+            let memory = Memory::new();
+            sync::setup(&server, token, &memory).await?;
+            let (keys, _) = sync::follow(&server, token, None, &memory).await?;
+            let group = group(&server, token, &session.account, &keys).await?;
+            fixtures(&file, &username, token, &keys, &group)?;
+        } else {
+            writeln!(std::io::stdout(), "{username} {token}")?;
+        }
+        Ok(())
+    })
 }
 
 /// Whether the base URL names this machine.

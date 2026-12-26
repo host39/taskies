@@ -75,9 +75,6 @@ impl ApiContext {
             builder = builder.mailer(Arc::new(SmtpMailer::start(&smtp).await?));
         }
         let auth = builder.build().await?;
-        if auth.vault().is_none() {
-            return Err("api.config.invalid AUTH_VAULT must be on: end-to-end encryption keeps its keys in the vault".into());
-        }
         let records = Arc::new(SqlxRecordRepository::with_record_quota(
             db.clone(),
             config.record_quota,
@@ -153,6 +150,50 @@ impl ApiContext {
     /// Deletes attachment files whose record is deleted or missing, every hour, once they are
     /// older than `ATTACHMENTS_GRACE_HOURS`. For long-running servers.
     pub fn clean_hourly(&self) {
+        // A reset can happen while Taskies is stopped. Replay from the epoch on startup.
+        // Deleted files are harmless on retry, and a new vault can already use the same IDs.
+        let vault = Arc::clone(self.auth.vault());
+        let attachments = Arc::clone(&self.attachments);
+        let backups = Arc::clone(&self.backups);
+        tokio::spawn(async move {
+            let mut hourly = tokio::time::interval(CLEAN_INTERVAL);
+            let mut since = Default::default();
+            loop {
+                hourly.tick().await;
+                let resets = match vault.started_over(since).await {
+                    Ok(resets) => resets,
+                    Err(error) => {
+                        tracing::warn!(error = %error, "api.vault.resets-failed");
+                        continue;
+                    }
+                };
+                let mut next = since;
+                let mut failed = false;
+                for reset in resets {
+                    let user = reset.user_id.as_uuid();
+                    let before = reset.at.as_millisecond();
+                    // Attempt both stores and later accounts even if one is unavailable.
+                    for (store, result) in [
+                        ("attachments", attachments.clean_before(user, before).await),
+                        ("backups", backups.clean_before(user, before).await),
+                    ] {
+                        if let Err(error) = result {
+                            tracing::warn!(store, error = %error, "api.vault.cleanup-failed");
+                            failed = true;
+                        }
+                    }
+                    // RSAuth recommends a minute of overlap for concurrently committed resets.
+                    next = reset
+                        .at
+                        .checked_sub(Duration::from_secs(60))
+                        .unwrap_or(since);
+                }
+                if !failed {
+                    since = next;
+                }
+            }
+        });
+
         let service = Arc::clone(&self.attachments);
         let grace = i64::try_from(self.config.attachments.grace.as_millis()).unwrap_or(i64::MAX);
         tokio::spawn(async move {
@@ -211,13 +252,10 @@ impl ApiContext {
     }
 }
 
-/// rsauth's variables, with the key vault on unless `AUTH_VAULT` says otherwise: end-to-end
-/// encryption keeps its keys there (`docs/e2ee.md`).
+/// rsauth's variables, as Taskies hands them to it.
 fn auth_vars(env: &Env) -> HashMap<String, String> {
     let mut vars = env.vars().clone();
     identify_mail_server(&mut vars);
-    vars.entry("AUTH_VAULT".to_owned())
-        .or_insert_with(|| "true".to_owned());
     vars
 }
 

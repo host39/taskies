@@ -108,7 +108,7 @@ docker run -d --name taskies-mcp --no-healthcheck --read-only -p 3100:3100 \
   --entrypoint /taskies-mcp "$digest" http
 ```
 
-- Publish the whole host through the reverse proxy over HTTPS (`https://mcp.example.com`): `/mcp`, the sign-in routes `/authorize`, `/callback`, `/unlock`, `/token`, `/register`, and `/.well-known/oauth-*`. `TASKIES_MCP_URL` is that address; AI clients add `https://mcp.example.com/mcp`.
+- Publish the whole host through the reverse proxy over HTTPS (`https://mcp.example.com`): `/mcp`, the sign-in routes `/authorize`, `/callback`, `/token`, `/register`, and `/.well-known/oauth-*`. `TASKIES_MCP_URL` is that address; AI clients add `https://mcp.example.com/mcp`.
 - `TASKIES_MCP_SERVER` is the API's base URL. When that is not the API's `AUTH_PUBLIC_URL`, set `TASKIES_MCP_APP_URL` to it: sign-ins are made for that address. To reach the API over a private network without TLS (`http://api:3000` on a Docker network), also set `TASKIES_MCP_ALLOW_HTTP=true`; never across the internet, as session tokens would travel in the clear.
 - With OpenID Connect on the API, register `https://mcp.example.com/callback` as another redirect URI of the same client ([mcp.md](./mcp.md#openid-connect)); the container then needs outbound HTTPS to the provider. Do not put a portal in front of this host: AI clients cannot pass it.
 - `TASKIES_MCP_ORIGINS` lists browser origins that may call `/mcp` (comma-separated); requests with any other `Origin` header are refused.

@@ -6,8 +6,8 @@ Issue #242. [Copilot](https://github.com/host39/copilot) is a self-hosted chat a
 
 1. In Copilot, open Settings, Plugins, Plugin Sources, choose **Add Source**, and enter `https://github.com/host39/taskies` with the branch `copilot-plugin`. Copilot needs `FEATURE_PLUGINS`, which is on by default.
 2. Install **Taskies**, or **Taskies (Read Only)**, which has only the tools that change nothing. The review shows the file's digest and its tools. The same digest is in `copilot-plugins.json` of the [release](https://github.com/host39/taskies/releases).
-3. On the page that opens, enter the address of your Taskies, your username and password, and, for an encrypted account that the password does not unlock, your encryption passphrase or a recovery key. Choose **Allow on This Device**.
-4. In a chat, turn Taskies on under Tools.
+3. Enter your Taskies address and fill in the [sign-in fields](#sign-in) on the plugin’s settings page. Choose **Allow on This Device**.
+4. In a chat, turn Taskies on under Tools. The first tool call starts sign-in. **Keep passwords, codes and keys out of the chat.**
 
 Each device is set up on its own, and again after an upgrade of the plugin.
 
@@ -15,22 +15,32 @@ A browser also needs the Taskies API to accept Copilot's origin. Add it to `CORS
 
 ## Sign-In
 
-- **The password is used once.** The plugin signs in over OPAQUE, so Taskies never sees the password, and then deletes it, also when it was wrong. It keeps the session's token, and a device token, so that wrong passwords from elsewhere do not lock it out. The username stays for the next time. The address has to be the server's `AUTH_PUBLIC_URL` ([env.md](./env.md#authentication)): the sign-in is made for it.
-- **The session is one of its own.** Settings, Accounts lists it as "Taskies in Copilot". Ending it there stops the plugin at its next call. The plugin then forgets the session and the key, and asks for the password again. A page cannot set `User-Agent`, so the plugin names itself in the header `X-Client-Name`, which the API puts in front of the browser's name.
-- **Unlocking.** The [password slot](./e2ee.md#password-slot) opens the vault at sign-in. Without one, the plugin uses the passphrase or recovery key that was entered, and deletes it afterwards. The device keeps the data key. When the account's encryption ended or its key changed, the plugin stops and says what to do. It never goes on in plaintext by itself.
-- **Where it is kept.** Copilot's apps keep the session and the key in the system's secret store. A browser keeps them in memory only, so they have to be entered again after Copilot was closed or reloaded. The session of the time before stays in the list until it ends or expires.
-- **Key checks** are those of [`taskies-mcp`](./mcp.md#stdio), from the same code. A server that hides the vault, offers an older one or another key is refused, and nothing is read or sent. A device that never opened the account cannot know that it is encrypted ([trust on first use](./e2ee.md#limits)). Entering the passphrase tells it: the plugin then refuses a server that reports no encryption.
+Use the address set as [`AUTH_PUBLIC_URL`](./env.md#authentication). Choose one sign-in method in Copilot’s plugin settings.
+
+- **Password.** Enter your username and password. Leave **Email Code** empty. The plugin signs in over OPAQUE, so Taskies never receives the password. It keeps a device token to recognize a device you have used before. If sign-in keeps failing on a new device, try a known device, reset your password or ask an administrator.
+- **Email.** Enter your email address and type `SEND` in **Email Code**. Leave **Password** empty. Run a Taskies tool once to request the email. Return to the plugin settings, enter the complete code from the message in **Email Code**, choose **Save** and retry the tool. The plugin checks the code against the configured server before sending it.
+- **Two-factor sign-in.** Enter a current authenticator code or an unused recovery code in **Authenticator or Recovery Code** at the same time as your password or the code from the email. If you need to enroll an authenticator, do that in Taskies first.
+
+The plugin consumes passwords and codes once, even if a request fails. To retry, enter the password or request a fresh email code. Include a fresh second factor if required.
+
+## Sessions and Data
+
+Taskies lists this device under Settings, Accounts as “Taskies in Copilot”. Ending that session stops the plugin at its next call. The plugin forgets the session and key and waits for you to sign in again.
+
+Every account stores encrypted records. When the server can open your data, the plugin gets the key automatically. For **Only My Devices**, a password sign-in can unlock the [password slot](./e2ee.md#password-slot). If the device still needs a key, enter your passphrase or a recovery key in the plugin settings and retry the tool. This key is separate from a two-factor recovery code.
+
+Copilot’s apps keep the session and data key in the system’s secret store. A browser keeps them in memory until you close or reload Copilot. The previous session remains listed until it ends or expires. The plugin keeps the vault checks for each server and username or email address separately, even after sign-out. After it has seen **Only My Devices**, it refuses an older or unproven replacement vault.
 
 | After this change in Taskies | Do this in Copilot, on the plugin's tool server |
 | --- | --- |
-| The encryption key was replaced | Enter the passphrase or a recovery key again |
-| Encryption was turned off, or you use another account | Choose **Forget on This Device** and set the plugin up again |
+| You replaced the key for **Only My Devices** | Enter your passphrase or a recovery key again |
+| You started over in Taskies | Verify the change in Taskies, then choose **Forget on This Device** and set up the plugin again |
 
 ## Who Can Read What
 
 | Who | Sees |
 | --- | --- |
-| The Taskies server | Ciphertext and metadata, as with any client of an encrypted account |
+| The Taskies server | Encrypted records and metadata. The server can open the records unless you chose **Only My Devices** |
 | The Copilot server | What the tools return and the arguments of each call, in plain text, since they are part of the chat (a Copilot account with its own end-to-end encryption keeps them sealed). Never the password, the session or the data key |
 | The AI provider of the chat | What the tools return |
 | The Copilot server, in a browser | **It delivers the page, so a hostile one could take what you enter there.** Use the app if you do not trust the operator with your tasks. Copilot says so before it takes a secret |
@@ -43,7 +53,7 @@ Tool descriptions and results flag record text as data. A shared-list member may
 
 ## Limits
 
-- Accounts with two-factor authentication, and accounts that sign in only with OpenID Connect, email or a passkey, cannot use the plugin yet. [`taskies-mcp`](./mcp.md) serves them.
+- OpenID Connect, passkeys and security keys require a browser sign-in that can return a session privately to the plugin. Copilot’s [plugin kit](https://github.com/host39/copilot/tree/476c9d5/packages/plugin-kit) has no browser callback or WebAuthn interface. Taskies has no device authorization flow for the plugin. A hosted MCP authorization grants access to the MCP server only. People whose account requires one of these methods can sign in to Taskies directly. Follow [#349](https://github.com/host39/taskies/issues/349) for plugin support.
 - The tools work while a device with the plugin is open.
 - The records stay in the memory of the plugin and are pulled again after a restart. Nothing of them is written to the device.
 
@@ -54,6 +64,7 @@ Tool descriptions and results flag record text as data. A shared-list member may
 | `packages/client` | What this plugin and `taskies-mcp` share: sign-in, the vault, sealed records, shared lists, sync, and running a tool. No IO: a client brings its own (`Api`) |
 | `apps/copilot/src/session.rs` | What the user entered, what the device keeps, and what to do about an error |
 | `apps/copilot/src/plugin.rs` | The module's exports on Copilot's [plugin kit](https://github.com/host39/copilot/tree/main/packages/plugin-kit). Compiled only for WebAssembly |
+| `apps/copilot/tests/signin.rs` | Private sign-in fields, email origin checks and two-factor success and failure cases |
 | `apps/api/tests/routes/copilot.rs` | The session against a real API: encrypted accounts, ended sessions, and a vault that is gone |
 
 `bash scripts/copilot-plugin.sh FOLDER` builds both modules and writes `copilot-plugins.json`, whose tools it asks the modules for. It fails above Copilot's limit of 4 MB.

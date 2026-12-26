@@ -20,7 +20,7 @@ input[type=text],input[type=password]{box-sizing:border-box;width:100%;padding:.
 button{margin-top:1.5rem;width:100%;padding:.75rem;font-size:1rem;font-weight:600}";
 
 /// Who can read the data, on every page that connects a client.
-const NOTE: &str = r#"<p class="note">Whoever runs this MCP server can read the tasks of everyone who signs in here, encrypted or not, while they are connected. Only sign in to a server you trust.</p>"#;
+const NOTE: &str = r#"<p class="note">Whoever runs this MCP server can read the tasks of everyone who signs in here while they are connected. Only sign in to a server you trust.</p>"#;
 
 /// The Content Security Policy of every page: the inline style by its hash, nothing else.
 pub static POLICY: LazyLock<String> = LazyLock::new(|| {
@@ -81,10 +81,7 @@ pub fn authorize(request: &Request<'_>, error: Option<&str>, username: &str) -> 
 <label for="username">Username</label>
 <input type="text" id="username" name="username" autocomplete="username" required value="{}">
 <label for="password">Password</label>
-<input type="password" id="password" name="password" autocomplete="current-password" required>
-<label for="secret">Encryption passphrase or recovery key</label>
-<input type="password" id="secret" name="secret" autocomplete="off">
-<p class="hint">Leave this empty for an account without encryption. Enter a passphrase or recovery key if your password cannot unlock your encrypted tasks.</p>"#,
+<input type="password" id="password" name="password" autocomplete="current-password" required>"#,
             escape(username)
         )
     } else {
@@ -118,6 +115,7 @@ pub fn authorize(request: &Request<'_>, error: Option<&str>, username: &str) -> 
     let body = format!(
         r#"<h1>Connect to Taskies</h1>
 <p><strong>{name}</strong> ({host}) asks to use your Taskies account at {server}. After you sign in, it can read and change your tasks (or only read them, with Read only below) until you sign its session out in Taskies, Settings, Accounts.</p>
+<p class="hint">If you use Only My Devices, use the local taskies-mcp connector on your own device.</p>
 {error}{fields}
 {NOTE}"#,
         name = escape(request.client_name),
@@ -125,24 +123,6 @@ pub fn authorize(request: &Request<'_>, error: Option<&str>, username: &str) -> 
         server = escape(request.server),
     );
     page("Taskies | Connect", &body)
-}
-
-/// Asks for the passphrase of an encrypted account after a sign-in at the provider.
-pub fn unlock(client: &str, server: &str, error: Option<&str>) -> String {
-    let body = format!(
-        r#"<h1>Unlock your tasks</h1>
-<p>Your account at {server} is end-to-end encrypted. Enter its encryption passphrase or a recovery key to connect <strong>{client}</strong>.</p>
-{error}<form method="post" action="/unlock">
-<label for="secret">Encryption passphrase or recovery key</label>
-<input type="password" id="secret" name="secret" autocomplete="off" required autofocus>
-<button type="submit">Unlock and allow</button>
-</form>
-{NOTE}"#,
-        client = escape(client),
-        server = escape(server),
-        error = alert(error),
-    );
-    page("Taskies | Unlock", &body)
 }
 
 fn alert(error: Option<&str>) -> String {

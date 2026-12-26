@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import type { Account } from "@taskies/wasm";
 import {
-  createVault,
-  disableVault,
   type Envelope,
+  isEnvelope,
+  type Memory,
   type NewVault,
   openRecord,
   type RetiredKey,
@@ -13,27 +13,20 @@ import {
   type VaultKeys,
 } from "@taskies/wasm/crypto";
 import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { serverPublicKey, testVault, USER } from "@test/vault";
 import { emptySnapshot, syncKey } from "@web/store/types";
 import { same, TaskiesAdapter } from "@web/sync/taskies";
 import { type Outgoing, type RunInput, SyncError, UnprovenError } from "@web/sync/types";
 
 let vault: { header: VaultHeader; keys: VaultKeys };
-/** The key of an earlier vault of the account, turned off since. */
-let old: { header: VaultHeader; keys: VaultKeys; end: RetiredKey };
+/** Another key, which the account does not use. */
+let old: { header: VaultHeader; keys: VaultKeys };
 
 beforeAll(async () => {
   await loadTestDomain();
   await loadTestCrypto();
-  const created = createVault("correct horse battery", 1);
-  vault = { header: { ...created.vault, epoch: 1 }, keys: created.keys };
-  const earlier = createVault("correct horse battery", 1);
-  const header = { ...earlier.vault, epoch: 1 };
-  const { retiredSeal } = disableVault(header, earlier.keys, 1);
-  old = {
-    header,
-    keys: earlier.keys,
-    end: { kid: header.kid, epoch: 1, seal: retiredSeal },
-  };
+  vault = testVault();
+  old = testVault();
 });
 
 const ACCOUNT: Account = {
@@ -55,39 +48,90 @@ type FakeVault = {
   header?: VaultHeader;
   retired?: RetiredKey[];
   create?: (body: NewVault) => Response;
+  /** Whether the server still holds a copy of the key. */
+  closed?: boolean;
   requests?: { method: string; body: unknown }[];
 };
 
-/** A fetch that answers each sync call with the next response, and vault calls from `vault`. */
-function server(...responses: (Response | Error)[]) {
-  return withVault({}, ...responses);
+const denied = () => json({ error: "Not found", code: "ENTITY_NOT_FOUND" }, 404);
+
+function keyRoutes(vault: FakeVault, url: string, init: RequestInit): Response {
+  const method = init.method ?? "GET";
+  const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
+  vault.requests?.push({ method, body });
+  if (url.endsWith("/retired")) return json({ items: vault.retired ?? [] });
+  if (url.endsWith("/next")) return json({ data: { epoch: 1 } });
+  if (url.endsWith("/server")) return json({ data: { publicKey: serverPublicKey() } });
+  if (url.endsWith("/open")) {
+    if (vault.closed || !vault.header) {
+      return json({ error: "Closed", code: "VAULT_CLOSED" }, 403);
+    }
+    return json({ data: { kid: vault.header.kid, sealed: "unused" } });
+  }
+  if (method === "GET") {
+    return vault.header
+      ? json({ data: vault.header })
+      : json({ error: "No vault", code: "VAULT_MISSING" }, 404);
+  }
+  if (method === "POST" && vault.create) return vault.create(body as NewVault);
+  return denied();
 }
 
-function withVault(vault: FakeVault, ...responses: (Response | Error)[]) {
+type Row = { kind: string; id: string; data: unknown };
+
+/** The server's records as it holds them: sealed with the account's key. */
+function sealRow<T extends Row>(row: T): T {
+  const { data } = row;
+  if (!data || typeof data !== "object" || "sealed" in data || "shared" in data) return row;
+  return { ...row, data: sealRecord(vault.keys, row.kind, row.id, data) };
+}
+
+async function stored(response: Response): Promise<Response> {
+  if (!response.ok) return response;
+  const body = await response.clone().json();
+  body.pull = body.pull?.map(sealRow);
+  for (const rejected of body.rejected ?? []) {
+    if (rejected.current) {
+      const { kind, id } = rejected;
+      rejected.current = sealRow({ ...rejected.current, kind, id });
+    }
+  }
+  return json(body, response.status);
+}
+
+/** A sync request with the records it sends opened, so tests can read them. */
+function sent(body: Call["body"]): Call["body"] {
+  const push = (body.push as Row[] | undefined)?.map((row) =>
+    isEnvelope(row.data) && row.data.kid === vault.keys.kid
+      ? { ...row, data: openRecord(vault.keys, row.kind, row.id, row.data) }
+      : row
+  );
+  return push ? { ...body, push } : body;
+}
+
+/**
+ * A fetch that answers each sync call with the next response, and vault calls from `keys`.
+ * `calls` holds sent records opened, `raw` as they went over the wire.
+ */
+function server(...responses: (Response | Error)[]) {
+  return withVault({ header: vault.header }, ...responses);
+}
+
+function withVault(keys: FakeVault, ...responses: (Response | Error)[]) {
   const calls: Call[] = [];
+  const raw: Call["body"][] = [];
   const fetcher = async (url: string, init: RequestInit = {}) => {
-    if (new URL(url).pathname.startsWith("/api/auth/vault")) {
-      const method = init.method ?? "GET";
-      const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
-      vault.requests?.push({ method, body });
-      if (url.endsWith("/retired")) return json({ items: vault.retired ?? [] });
-      if (method === "GET") {
-        return vault.header
-          ? json({ data: vault.header })
-          : json({ error: "No vault", code: "VAULT_MISSING" }, 404);
-      }
-      if (method === "POST" && vault.create) return vault.create(body as NewVault);
-      return json({ error: "Not found", code: "ENTITY_NOT_FOUND" }, 404);
-    }
-    if (new URL(url).pathname.startsWith("/api/auth/")) {
-      return json({ error: "Not found", code: "ENTITY_NOT_FOUND" }, 404);
-    }
-    calls.push({ url, init, body: JSON.parse(String(init.body)) });
+    if (new URL(url).pathname.startsWith("/api/auth/vault")) return keyRoutes(keys, url, init);
+    if (url.endsWith("/api/auth/me")) return json({ data: { id: USER } });
+    if (new URL(url).pathname.startsWith("/api/auth/")) return denied();
+    const body: Call["body"] = JSON.parse(String(init.body));
+    raw.push(body);
+    calls.push({ url, init, body: sent(body) });
     const next = responses.shift();
     if (!next || next instanceof Error) throw next ?? new Error("no response");
-    return next;
+    return stored(next);
   };
-  return { calls, adapter: new TaskiesAdapter(fetcher) };
+  return { calls, raw, adapter: new TaskiesAdapter(fetcher) };
 }
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -109,8 +153,10 @@ function change(kind: "tasks" | "labels" | "projects", id: string, data: object 
 }
 
 function input(changes: Outgoing[], meta: [string, number][] = []): RunInput {
+  const state = { cursor: 40, vault: vault.keys.kid, form: vault.keys.kid };
   return {
-    account: ACCOUNT,
+    account: { ...ACCOUNT, state },
+    key: vault.keys,
     secret: "tok",
     changes,
     meta: new Map(meta),
@@ -188,7 +234,7 @@ describe("Taskies adapter", () => {
         { kind: "labels", id: "l1", data: null, updatedAt: 4_000, base: null },
       ],
     });
-    expect(output.state).toEqual({ cursor: 41 });
+    expect(output.state).toMatchObject({ cursor: 41 });
     expect(output.done).toEqual([syncKey("a1", "tasks", "t1")]);
     expect(output.meta).toEqual([{ id: syncKey("a1", "tasks", "t1"), seq: 41 }]);
   });
@@ -287,76 +333,63 @@ describe("Taskies adapter", () => {
     expect(output.warnings.join(" ")).toContain("Home");
   });
 
-  for (const encrypted of [false, true]) {
-    test(`${encrypted ? "encrypted" : "plain"} list members see valid shared rows and a named warning`, async () => {
-      const project = { id: "home", name: "Groceries", createdAt: 1, updatedAt: 1 };
-      const task = {
-        id: "milk",
-        projectId: "home",
-        title: "Milk",
-        labels: ["own"],
-        reminders: [{ kind: "beforeDue", minutes: 5 }],
-        links: [{ app: "habits", server: "https://habits.example", id: "one" }],
-        createdAt: 1,
-        updatedAt: 2,
-      };
-      const { title: _, ...incomplete } = task;
-      const rows = [
-        task,
-        incomplete,
-        { ...task, labels: false },
-        { ...task, links: [{ ...task.links[0], app: "unknown" }] },
-        {
-          ...task,
-          due: { date: "2026-10-01", time: null },
-          recurrence: { rule: "FREQ=NOT_A_FREQUENCY", fromCompletion: false },
-        },
-        { ...task, id: "other" },
-        { ...task, id: "last", title: "Bread" },
-      ];
-      const group = encrypted ? "groceries-group" : undefined;
-      const record = (kind: string, id: string, body: object, seq: number) => ({
-        kind,
-        id,
-        seq,
-        updatedAt: seq,
-        data: group
-          ? { list: project.id, group, shared: sealPart(old.keys, "shared", kind, id, body) }
-          : body,
-      });
-      const { adapter } = withVault(
-        encrypted ? { header: vault.header } : {},
-        sync({
-          cursor: 48,
-          shares: [{ id: project.id, role: "editor", owner: "other", group }],
-          pull: [
-            record("projects", project.id, project, 41),
-            ...rows.map((body, index) =>
-              record("tasks", body.id === "last" ? "last" : "milk", body, 42 + index)
-            ),
-          ],
-        })
-      );
-      const run = input([]);
-      if (encrypted) {
-        run.account = {
-          ...ACCOUNT,
-          state: { cursor: 40, vault: vault.keys.kid, vaultEpoch: 1, form: vault.keys.kid },
-        };
-        run.key = vault.keys;
-        // Only key lookup is stubbed. The adapter opens real shared envelopes.
-        adapter.groups = async () =>
-          ({ keys: async () => old.keys }) as unknown as Awaited<ReturnType<typeof adapter.groups>>;
-      }
-      const output = await adapter.run(run);
-      const tasks = output.remote.tasks?.put ?? [];
-      expect(tasks.map(({ title }) => title)).toEqual(["Milk", "Bread"]);
-      expect(tasks[0].labels).toEqual([]);
-      expect(tasks[0].reminders).toBeUndefined();
-      expect(tasks[0].links).toBeUndefined();
-      expect(output.warnings.join(" ")).toContain("Groceries");
+  test("list members see valid shared rows and a named warning", async () => {
+    const project = { id: "home", name: "Groceries", createdAt: 1, updatedAt: 1 };
+    const task = {
+      id: "milk",
+      projectId: "home",
+      title: "Milk",
+      labels: ["own"],
+      reminders: [{ kind: "beforeDue", minutes: 5 }],
+      links: [{ app: "habits", server: "https://habits.example", id: "one" }],
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const { title: _, ...incomplete } = task;
+    const rows = [
+      task,
+      incomplete,
+      { ...task, labels: false },
+      { ...task, links: [{ ...task.links[0], app: "unknown" }] },
+      {
+        ...task,
+        due: { date: "2026-10-01", time: null },
+        recurrence: { rule: "FREQ=NOT_A_FREQUENCY", fromCompletion: false },
+      },
+      { ...task, id: "other" },
+      { ...task, id: "last", title: "Bread" },
+    ];
+    const group = "groceries-group";
+    const record = (kind: string, id: string, body: object, seq: number) => ({
+      kind,
+      id,
+      seq,
+      updatedAt: seq,
+      data: { list: project.id, group, shared: sealPart(old.keys, "shared", kind, id, body) },
     });
-  }
+    const { adapter } = server(
+      sync({
+        cursor: 48,
+        shares: [{ id: project.id, role: "editor", owner: "other", group }],
+        pull: [
+          record("projects", project.id, project, 41),
+          ...rows.map((body, index) =>
+            record("tasks", body.id === "last" ? "last" : "milk", body, 42 + index)
+          ),
+        ],
+      })
+    );
+    // Only key lookup is stubbed. The adapter opens real shared envelopes.
+    adapter.groups = async () =>
+      ({ keys: async () => old.keys }) as unknown as Awaited<ReturnType<typeof adapter.groups>>;
+    const output = await adapter.run(input([]));
+    const tasks = output.remote.tasks?.put ?? [];
+    expect(tasks.map(({ title }) => title)).toEqual(["Milk", "Bread"]);
+    expect(tasks[0].labels).toEqual([]);
+    expect(tasks[0].reminders).toBeUndefined();
+    expect(tasks[0].links).toBeUndefined();
+    expect(output.warnings.join(" ")).toContain("Groceries");
+  });
 
   test("pages while more is true; its own accepted records come back as no-ops", async () => {
     const mine = { id: "t1", projectId: "p1", title: "Mine", createdAt: 1, updatedAt: 9 };
@@ -392,7 +425,7 @@ describe("Taskies adapter", () => {
     const output = await adapter.run(input([change("tasks", "t1", mine)]));
     expect(calls).toHaveLength(2);
     expect(calls[1]?.body).toEqual({ cursor: 45 });
-    expect(output.state).toEqual({ cursor: 50 });
+    expect(output.state).toMatchObject({ cursor: 50 });
     expect(output.remote.projects?.put?.map((row) => row.id)).toEqual(["p1"]);
     expect(output.remote.tasks).toEqual({ delete: ["t2"] });
     expect(output.meta).toContainEqual({ id: syncKey("a1", "tasks", "t1"), seq: 50 });
@@ -447,21 +480,25 @@ describe("Taskies adapter with a key vault", () => {
     state: { cursor: 40, ...extra },
   });
   const on = (extra: object = {}): Account =>
-    plain({ vault: vault.keys.kid, vaultEpoch: 1, form: vault.keys.kid, ...extra });
+    plain({ vault: vault.keys.kid, form: vault.keys.kid, ...extra });
   const sealed = (kind: string, id: string, data: object): Envelope =>
     sealRecord(vault.keys, kind, id, { id, ...data });
+  /** What a device remembers of an account that only its devices can open. */
+  const deviceOnly = (kid: string, epoch: number): Memory => ({
+    kid,
+    epoch,
+    verifier: vault.header.verifier,
+    access: "only_my_devices",
+  });
 
   test("the vault decides: records go out sealed with its key id", async () => {
-    const { calls, adapter } = withVault(
-      { header: vault.header },
+    const { raw, adapter } = server(
       sync({ cursor: 42, accepted: [{ kind: "tasks", id: "t1", seq: 42 }] })
     );
-    const output = await adapter.run({
-      ...input([change("tasks", "t1", { title: "Secret", updatedAt: 9 })]),
-      account: plain(),
-      key: vault.keys,
-    });
-    const push = calls[0]?.body.push as { kind: string; data: Envelope }[];
+    const output = await adapter.run(
+      input([change("tasks", "t1", { title: "Secret", updatedAt: 9 })])
+    );
+    const push = raw[0]?.push as { kind: string; data: Envelope }[];
     expect(JSON.stringify(push)).not.toContain("Secret");
     expect(push[0]?.data.kid).toBe(vault.keys.kid);
     expect(openRecord(vault.keys, "tasks", "t1", push[0]?.data)).toEqual({
@@ -470,141 +507,115 @@ describe("Taskies adapter with a key vault", () => {
       updatedAt: 9,
     });
     expect(output.done).toEqual([syncKey("a1", "tasks", "t1")]);
-    expect(output.state).toMatchObject({
-      vault: vault.keys.kid,
-      vaultEpoch: 1,
-      form: vault.keys.kid,
-    });
+    expect(output.state).toMatchObject({ vault: vault.keys.kid, form: vault.keys.kid });
     expect(output.vault).toEqual(vault.header);
+    expect(output.memory).toMatchObject({ kid: vault.keys.kid, access: "server" });
   });
 
-  test("decrypts pulled records and encrypts plaintext until everything is encrypted", async () => {
+  test("a readable record or one moved from another record is refused", async () => {
     const fields = { projectId: "p1", createdAt: 1, updatedAt: 1 };
-    const { calls, adapter } = withVault(
-      { header: vault.header },
-      sync({
-        cursor: 45,
-        pull: [
-          {
-            kind: "tasks",
-            id: "t1",
-            data: sealed("tasks", "t1", { title: "Mine", ...fields }),
-            seq: 43,
-            updatedAt: 1,
-          },
-          {
-            kind: "tasks",
-            id: "t2",
-            data: { id: "t2", title: "Straggler", ...fields },
-            seq: 44,
-            updatedAt: 1,
-          },
-          // A ciphertext moved to another record fails to open.
-          {
-            kind: "tasks",
-            id: "t3",
-            data: sealed("tasks", "t1", { title: "Moved" }),
-            seq: 45,
-            updatedAt: 1,
-          },
-        ],
-      }),
-      sync({ cursor: 46, accepted: [{ kind: "tasks", id: "t2", seq: 46 }] })
-    );
-    const account = on({ form: undefined });
-    const output = await adapter.run({ ...input([]), account, key: vault.keys });
-    expect(output.remote.tasks?.put).toEqual([
-      { id: "t1", title: "Mine", ...fields },
-      { id: "t2", title: "Straggler", ...fields },
-    ]);
-    expect(calls[1]?.body.push).toMatchObject([
-      { id: "t2", data: { kid: vault.keys.kid }, updatedAt: 1, base: 44 },
-    ]);
+    const rows = [
+      {
+        kind: "tasks",
+        id: "t1",
+        data: sealed("tasks", "t1", { title: "Mine", ...fields }),
+        seq: 43,
+        updatedAt: 1,
+      },
+      {
+        kind: "tasks",
+        id: "t2",
+        data: { id: "t2", title: "Readable", ...fields },
+        seq: 44,
+        updatedAt: 1,
+      },
+      // A ciphertext moved to another record fails to open.
+      {
+        kind: "tasks",
+        id: "t3",
+        data: sealed("tasks", "t1", { title: "Moved" }),
+        seq: 45,
+        updatedAt: 1,
+      },
+    ];
+    const calls: unknown[] = [];
+    const adapter = new TaskiesAdapter(async (url, init = {}) => {
+      if (new URL(url).pathname.startsWith("/api/auth/")) {
+        return keyRoutes({ header: vault.header }, url, init);
+      }
+      calls.push(init.body);
+      return sync({ cursor: 45, pull: rows });
+    });
+    const output = await adapter.run({ ...input([]), account: on(), key: vault.keys });
+    expect(output.remote.tasks?.put).toEqual([{ id: "t1", title: "Mine", ...fields }]);
+    expect(output.warnings.join(" ")).toContain("was refused");
     expect(output.warnings.join(" ")).toContain("could not be decrypted");
-    expect(output.state).toMatchObject({ cursor: 46 });
+    expect(calls).toHaveLength(1);
   });
 
-  test("without the key a vault locks the device, and nothing is read or sent", async () => {
-    const { calls, adapter } = withVault({ header: vault.header });
+  test("the first sign-in makes a vault without asking", async () => {
+    const requests: { method: string; body: unknown }[] = [];
+    let made: NewVault | undefined;
+    const fake: FakeVault = {
+      requests,
+      create: (body) => {
+        made = body;
+        const { sharing: _, serverKey: __, ...header } = body;
+        fake.header = { ...header, epoch: body.epoch ?? 1 } as VaultHeader;
+        return json({ data: fake.header }, 201);
+      },
+    };
+    const { raw, adapter } = withVault(fake, sync());
+    const output = await adapter.run({
+      ...input([]),
+      changes: [change("labels", "l1", { name: "Secret", updatedAt: 9 })],
+      account: plain(),
+      key: undefined,
+    });
+    expect(made?.serverKey).toBeDefined();
+    expect(made?.sharing).toBeDefined();
+    expect(output.locked).toBeUndefined();
+    expect(output.key?.kid).toBe(made?.kid);
+    expect(JSON.stringify(raw)).not.toContain("Secret");
+  });
+
+  test("without the key, a vault the server cannot open locks the device", async () => {
+    const { calls, adapter } = withVault({ header: vault.header, closed: true });
     const output = await adapter.run({
       ...input([change("tasks", "t1", { title: "Secret" })]),
       account: plain(),
+      key: undefined,
     });
     expect(calls).toHaveLength(0);
     expect(output.locked).toBe(true);
     expect(output.done).toEqual([]);
-    // No key checked the epoch yet.
-    expect(output.state).toEqual({ cursor: 40, vault: vault.keys.kid });
+    expect(output.state).toEqual({ cursor: 40 });
   });
 
-  test("a vault older than the epoch seen stops sync, whatever its key", async () => {
-    const { calls, adapter } = withVault({ header: vault.header });
+  test("an older vault than a device-only account showed stops sync", async () => {
+    const { calls, adapter } = server();
     const error = await adapter
       .run({
         ...input([change("tasks", "t1", { title: "Secret" })]),
-        account: on({ vaultEpoch: 2 }),
-        key: vault.keys,
+        account: on(),
+        memory: deviceOnly(vault.keys.kid, 2),
       })
       .catch((caught: unknown) => caught);
     expect(error).toMatchObject({ status: "error" });
     expect(String(error)).toContain("do not match, this device's key");
-    // A device without any key, after encryption was off: epochs do not start over.
-    await expect(
-      adapter.run({ ...input([]), account: plain({ vaultEpoch: 2 }) })
-    ).rejects.toMatchObject({ status: "error" });
     expect(calls).toHaveLength(0);
   });
 
   test("a vault whose seal does not verify stops sync", async () => {
     const slots = vault.header.slots.map((slot) => ({ ...slot, label: "Changed" }));
     const { calls, adapter } = withVault({ header: { ...vault.header, slots } });
-    await expect(
-      adapter.run({ ...input([]), account: plain(), key: vault.keys })
-    ).rejects.toMatchObject({ status: "error" });
+    await expect(adapter.run({ ...input([]), account: on() })).rejects.toMatchObject({
+      status: "error",
+    });
     expect(calls).toHaveLength(0);
   });
 
-  test("an envelope while there was no vault: reads the vault again, and waits without the key", async () => {
-    let reads = 0;
-    const fake: FakeVault = {
-      get header() {
-        return reads++ > 0 ? vault.header : undefined;
-      },
-    };
-    const { calls, adapter } = withVault(
-      fake,
-      sync({
-        cursor: 42,
-        pull: [
-          {
-            kind: "labels",
-            id: "l1",
-            data: { id: "l1", name: "Old", createdAt: 1, updatedAt: 1 },
-            seq: 41,
-            updatedAt: 1,
-          },
-          {
-            kind: "tasks",
-            id: "t1",
-            data: sealed("tasks", "t1", { title: "A" }),
-            seq: 42,
-            updatedAt: 1,
-          },
-        ],
-      })
-    );
-    const output = await adapter.run({ ...input([]), account: plain() });
-    expect(calls).toHaveLength(1);
-    expect(output.locked).toBe(true);
-    expect(output.remote.labels?.put).toEqual([
-      { id: "l1", name: "Old", createdAt: 1, updatedAt: 1 },
-    ]);
-    expect(output.remote.tasks).toBeUndefined();
-    // Stopped right before the record it cannot read.
-    expect(output.state).toMatchObject({ cursor: 41, vault: vault.keys.kid });
-  });
-
-  test("an envelope with still no vault is a leftover: skipped with a warning", async () => {
+  test("a record of a key this device does not have is skipped with a warning", async () => {
     const page = () =>
       sync({
         cursor: 42,
@@ -612,7 +623,7 @@ describe("Taskies adapter with a key vault", () => {
           {
             kind: "tasks",
             id: "t1",
-            data: sealed("tasks", "t1", { title: "A" }),
+            data: sealRecord(old.keys, "tasks", "t1", { id: "t1", title: "A" }),
             seq: 41,
             updatedAt: 1,
           },
@@ -626,7 +637,8 @@ describe("Taskies adapter with a key vault", () => {
         ],
       });
     const { calls, adapter } = server(page(), page());
-    const output = await adapter.run({ ...input([]), account: plain() });
+    const output = await adapter.run(input([]));
+    // The vault was read again in case the key had changed.
     expect(calls.map((call) => call.body.cursor)).toEqual([40, 40]);
     expect(output.locked).toBeUndefined();
     expect(output.remote.labels?.put).toEqual([
@@ -641,54 +653,26 @@ describe("Taskies adapter with a key vault", () => {
       sync({
         cursor: 50,
         rejected: [
-          {
-            kind: "labels",
-            id: "l1",
-            reason: "invalid",
-            code: "ENCRYPTION_REQUIRED",
-          },
+          { kind: "labels", id: "l1", reason: "invalid", code: "ENCRYPTION_KEY_REPLACED" },
         ],
       })
     );
-    const output = await adapter.run(input([change("labels", "l1", { name: "Plain" })]));
+    const output = await adapter.run(input([change("labels", "l1", { name: "Old key" })]));
     expect(output.done).toEqual([]);
     expect(output.warnings).toEqual([]);
   });
 
-  test("a hidden vault stops sync, unless the person is turning encryption off here", async () => {
-    const seen = { vault: old.keys.kid, vaultEpoch: 1 };
-    const push = [change("tasks", "t1", { title: "Plain now" })];
-    const run = { ...input(push), account: plain(seen), key: old.keys };
-    for (const retired of [[], [{ ...old.end, epoch: 2 }], [old.end]]) {
-      const { calls, adapter } = withVault({ retired });
+  test("a device-only account asks before it follows a vault that hid or changed its key", async () => {
+    const run = {
+      ...input([change("tasks", "t1", { title: "Secret" })]),
+      account: plain({ vault: old.keys.kid }),
+      key: old.keys,
+      memory: deviceOnly(old.keys.kid, 1),
+    };
+    for (const header of [undefined, { ...vault.header, epoch: 2 }]) {
+      const { calls, adapter } = withVault({ header });
       await expect(adapter.run(run)).rejects.toBeInstanceOf(UnprovenError);
       expect(calls).toHaveLength(0);
     }
-
-    const { adapter } = withVault(
-      { retired: [old.end] },
-      sync({ cursor: 42, accepted: [{ kind: "tasks", id: "t1", seq: 42 }] })
-    );
-    const output = await adapter.run({ ...run, turningOff: true });
-    // The next vault starts above the one that ended.
-    expect(output.state).toEqual({ cursor: 42, vaultEpoch: 2 });
-    expect(output.vault).toBeNull();
-    expect(output.done).toEqual([syncKey("a1", "tasks", "t1")]);
-  });
-
-  test("a vault of another key stops a device that holds a key, unless that key ended", async () => {
-    const push = [change("tasks", "t1", { title: "Secret" })];
-    const seen = { vault: old.keys.kid, vaultEpoch: 1 };
-    const run = { ...input(push), account: plain(seen), key: old.keys };
-    const swapped = withVault({ header: { ...vault.header, epoch: 2 } });
-    await expect(swapped.adapter.run(run)).rejects.toBeInstanceOf(UnprovenError);
-    expect(swapped.calls).toHaveLength(0);
-
-    // With the proof it follows, and locks, since it lacks the new key.
-    const followed = withVault({ header: { ...vault.header, epoch: 2 }, retired: [old.end] });
-    const output = await followed.adapter.run(run);
-    expect(output.locked).toBe(true);
-    expect(output.state).toMatchObject({ vault: vault.keys.kid, vaultEpoch: 2 });
-    expect(followed.calls).toHaveLength(0);
   });
 });

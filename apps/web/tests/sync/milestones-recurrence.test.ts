@@ -35,7 +35,6 @@ test("recovers an accepted Exercise completion after restart and forwards its un
     async run({ account, changes }) {
       return {
         state: {},
-        vault: null,
         warnings: [],
         done: changes.map(({ entry }) => entry.id),
         remote: task ? { tasks: { put: [task] } } : {},

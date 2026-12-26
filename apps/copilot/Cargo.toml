@@ -19,7 +19,7 @@ read-only = []
 http = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-taskies-client = { workspace = true }
+taskies-client = { workspace = true, features = ["email"] }
 taskies-tools = { workspace = true }
 zeroize = { workspace = true }
 

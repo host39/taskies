@@ -7,13 +7,15 @@ use std::io;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use taskies_backup::Attachment;
 use taskies_backup::export::export_snapshot;
 use taskies_backup::import::{ARCHIVE_LIMIT, open_snapshot};
-use taskies_backup::{Attachment, Backup, is_safe_id};
+use taskies_crypto::VaultStatus;
 use uuid::Uuid;
 
-use crate::domains::attachments::service::check_quota;
+use crate::domains::attachments::service::{check_quota, clean_files};
 use crate::domains::attachments::{BlobKey, BlobStore, BlobStream};
 use crate::domains::backups::entities::{
     Limits, Overview, Preview, Restored, Settings, Snapshot, State, Trigger,
@@ -21,16 +23,37 @@ use crate::domains::backups::entities::{
 use crate::domains::backups::jobs::{Jobs, RATE_LIMITED};
 use crate::domains::backups::repository::BackupRepository;
 use crate::domains::sync::{
-    Kind, PULL_LIMIT, Record, RecordRepository, RecordTransaction, Vaults, Write, encrypted,
+    Change, Kind, PULL_LIMIT, Record, RecordRepository, RecordTransaction, Vaults, Write, encrypted,
 };
 use crate::shared::errors::{DomainError, DomainResult};
 
 /// Rule code when the operator has not configured server backups (HTTP 503).
 pub const BACKUPS_OFF: &str = "BACKUPS_OFF";
 
-/// The collection that holds encrypted records (`docs/e2ee.md`) in a server backup: one row per
-/// record, `{ id: "<kind>:<id>", kind, record, updatedAt, data: <envelope> }`.
-const SEALED: &str = "sealed";
+/// Server snapshots always contain this collection, including for an empty account.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Archive {
+    sealed: Vec<ArchivedRecord>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ArchivedRecord {
+    id: String,
+    kind: Kind,
+    record: String,
+    updated_at: i64,
+    data: Value,
+}
+
+struct Restore {
+    source: Uuid,
+    vault: VaultStatus,
+    records: BTreeMap<(Kind, String), Value>,
+    files: Vec<(BlobKey, Vec<u8>)>,
+}
+
 /// Scheduled backups one tick takes at most; the rest wait for the next tick.
 const TICK_LIMIT: usize = 20;
 /// What the settings page says when a backup failed for a reason only the server log shows.
@@ -106,49 +129,11 @@ impl BackupService {
         })
     }
 
-    /// Explicit opt-in only. Refuse until the caller's live records and files are sealed.
-    pub async fn delete_readable(&self, user: Uuid, now: i64) -> DomainResult<()> {
-        self.key()?;
-        let _job = self.jobs.start(user, now)?;
-        let Some(kid) = self.kid(user).await? else {
-            return Err(encryption_pending());
-        };
-        let snapshots = self.repository.list(user).await?;
-        if !snapshots.iter().any(|snapshot| snapshot.kid.is_none()) {
-            return Ok(());
-        }
-        for record in self.records.snapshot(user).await? {
-            let Some(data) = record.data else { continue };
-            if !sealed_for(&data, &kid) {
-                return Err(encryption_pending());
-            }
-            if record.kind == Kind::Attachments {
-                let Some(file) = self.file(user, &record.id, &data).await? else {
-                    return Err(encryption_pending());
-                };
-                if !taskies_crypto::is_sealed_file(&file.bytes, file.bytes.len() as u64) {
-                    return Err(encryption_pending());
-                }
-            }
-        }
-        if self.kid(user).await?.as_deref() != Some(&kid) {
-            return Err(encryption_pending());
-        }
-        for snapshot in snapshots
-            .into_iter()
-            .filter(|snapshot| snapshot.kid.is_none())
-        {
-            // Keep the index entry on storage failure. A retry tolerates a missing file.
-            self.files.delete(&file_key(user, snapshot.id)).await?;
-            self.repository.remove(user, snapshot.id).await?;
-        }
-        Ok(())
-    }
-
     /// Saves the settings and plans the next scheduled run after `now`.
     pub async fn configure(&self, user: Uuid, settings: Settings, now: i64) -> DomainResult<State> {
         self.key()?;
         settings.check(self.limits.keep)?;
+        self.vault(user).await?;
         let _job = self.jobs.start(user, now)?;
         let next_at = settings.next(now);
         self.repository.save(user, &settings, next_at).await?;
@@ -208,8 +193,9 @@ impl BackupService {
     /// One backup of the user's records and attachment files, read in one statement so sync
     /// is never blocked, written to the backup storage, then pruned to the retention count.
     async fn take(&self, user: Uuid, trigger: Trigger, now: i64) -> DomainResult<Snapshot> {
+        let vault = self.vault(user).await?;
         let records = self.records.snapshot(user).await?;
-        let snapshot = self.store(user, trigger, now, records).await?;
+        let snapshot = self.store(user, trigger, now, records, &vault).await?;
         let keep = self.state(user).await?.settings.keep;
         self.prune(user, keep, &[]).await?;
         Ok(snapshot)
@@ -222,68 +208,38 @@ impl BackupService {
         trigger: Trigger,
         now: i64,
         records: Vec<Record>,
+        vault: &VaultStatus,
     ) -> DomainResult<Snapshot> {
         let key = self.key()?;
         let public = taskies_backup::recipient(key).ok_or_else(|| {
             DomainError::internal("core.backups.key.invalid", "BACKUP_KEY is not an age key")
         })?;
-        let mut kid = self.kid(user).await?;
-
         let mut counts: BTreeMap<String, u64> = BTreeMap::new();
-        let mut collections: Map<String, Value> = Map::new();
-        let mut sealed = Vec::new();
+        let mut sealed = Vec::with_capacity(records.len());
         let mut files = Vec::new();
         for record in records {
             let Some(data) = record.data else {
                 continue;
             };
-            // A restore must still be undoable during a conversion. Its safety copy
-            // counts as operator-readable if even one item has yet to be sealed.
-            if kid.is_some() && !encrypted(&data) {
-                if trigger != Trigger::Restore {
-                    return Err(encryption_pending());
-                }
-                kid = None;
-            }
+            let data = checked(record.kind, &record.id, record.updated_at, data)?;
             *counts.entry(record.kind.as_str().to_owned()).or_default() += 1;
             if record.kind == Kind::Attachments
-                && let Some(file) = self.file(user, &record.id, &data).await?
+                && let Some(file) = self.file(user, &record.id).await?
             {
-                if kid.is_some()
-                    && !taskies_crypto::is_sealed_file(&file.bytes, file.bytes.len() as u64)
-                {
-                    if trigger != Trigger::Restore {
-                        return Err(encryption_pending());
-                    }
-                    kid = None;
-                }
                 files.push(file);
             }
-            if encrypted(&data) {
-                sealed.push(json!({
-                    "id": format!("{}:{}", record.kind, record.id),
-                    "kind": record.kind.as_str(),
-                    "record": record.id,
-                    "updatedAt": record.updated_at,
-                    "data": data,
-                }));
-            } else if let Value::Array(rows) = collections
-                .entry(record.kind.as_str())
-                .or_insert_with(|| Value::Array(Vec::new()))
-            {
-                rows.push(data);
-            }
+            sealed.push(ArchivedRecord {
+                id: format!("{}:{}", record.kind, record.id),
+                kind: record.kind,
+                record: record.id,
+                updated_at: record.updated_at,
+                data,
+            });
         }
-        if !sealed.is_empty() {
-            collections.insert(SEALED.to_owned(), Value::Array(sealed));
-        }
-        let zip = export_snapshot(
-            Value::Object(collections),
-            &files,
-            env!("CARGO_PKG_VERSION"),
-            now,
-        )
-        .map_err(|error| DomainError::internal("core.backups.export.failed", error))?;
+        let archive = serde_json::to_value(Archive { sealed })
+            .map_err(|error| DomainError::internal("core.backups.encode.failed", error))?;
+        let zip = export_snapshot(archive, &files, env!("CARGO_PKG_VERSION"), now)
+            .map_err(|error| DomainError::internal("core.backups.export.failed", error))?;
         let bytes = taskies_backup::seal(&zip, &public)
             .map_err(|error| DomainError::internal("core.backups.seal.failed", error))?;
 
@@ -292,53 +248,61 @@ impl BackupService {
             created_at: now,
             size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
             counts,
-            kid,
+            kid: Some(vault.kid.as_str().to_owned()),
             trigger,
         };
         self.files
             .put(&file_key(user, snapshot.id), Bytes::from(bytes))
             .await?;
+        if let Err(error) = self.check_vault(user, vault).await {
+            self.files.delete(&file_key(user, snapshot.id)).await?;
+            return Err(error);
+        }
         self.repository.add(user, &snapshot).await?;
+        // A reset may have removed the vault and created a new one during the insert.
+        if let Err(error) = self.check_vault(user, vault).await {
+            self.discard(user, snapshot.id).await?;
+            return Err(error);
+        }
         Ok(snapshot)
     }
 
-    /// The key id of the user's vault, if there is one.
-    async fn kid(&self, user: Uuid) -> DomainResult<Option<String>> {
-        let status = self.vaults.status(user).await?;
-        Ok(status.map(|status| status.kid.as_str().to_owned()))
+    async fn vault(&self, user: Uuid) -> DomainResult<VaultStatus> {
+        self.vaults
+            .status(user)
+            .await?
+            .ok_or_else(encryption_pending)
     }
 
-    /// An attachment's file for the archive: by its id for a readable record, by its storage
-    /// name for an encrypted one (the server knows no name or type). `None` when the file is
-    /// not stored (yet) or the id cannot name a file in the archive.
-    async fn file(&self, user: Uuid, id: &str, data: &Value) -> DomainResult<Option<Attachment>> {
-        let key = BlobKey::new(user, id);
-        let sealed = encrypted(data);
-        if !sealed && !is_safe_id(id) {
-            return Ok(None);
+    async fn check_vault(&self, user: Uuid, expected: &VaultStatus) -> DomainResult<()> {
+        if self.vaults.status(user).await?.as_ref() != Some(expected) {
+            return Err(account_changed());
         }
+        Ok(())
+    }
+
+    /// The index goes first. A file left behind can be collected by the cleanup job.
+    async fn discard(&self, user: Uuid, id: Uuid) -> DomainResult<()> {
+        self.repository.remove(user, id).await?;
+        self.files.delete(&file_key(user, id)).await?;
+        Ok(())
+    }
+
+    /// A device may have synced attachment metadata before uploading the file.
+    async fn file(&self, user: Uuid, id: &str) -> DomainResult<Option<Attachment>> {
+        let key = BlobKey::new(user, id);
         let Some(blob) = self.blobs.get(&key).await? else {
             return Ok(None);
         };
         let bytes = read_bounded(blob.body, crate::domains::attachments::max_upload())
             .await
             .map_err(|error| DomainError::internal("core.backups.attachment.read.failed", error))?;
-        let text = |field: &str| data.get(field).and_then(Value::as_str).map(str::to_owned);
-        Ok(Some(if sealed {
-            Attachment {
-                id: key.name().to_owned(),
-                name: format!("{}.bin", key.name()),
-                mime_type: "application/octet-stream".to_owned(),
-                bytes,
-            }
-        } else {
-            Attachment {
-                id: id.to_owned(),
-                name: text("name").unwrap_or_else(|| format!("{id}.bin")),
-                mime_type: text("mimeType")
-                    .unwrap_or_else(|| "application/octet-stream".to_owned()),
-                bytes,
-            }
+        check_file(&bytes)?;
+        Ok(Some(Attachment {
+            id: key.name().to_owned(),
+            name: format!("{}.bin", key.name()),
+            mime_type: "application/octet-stream".to_owned(),
+            bytes,
         }))
     }
 
@@ -355,9 +319,7 @@ impl BackupService {
                 continue;
             }
             if position >= usize::from(keep) || total > self.limits.storage {
-                // The row goes first: a file left behind is removed by `clean`.
-                self.repository.remove(user, snapshot.id).await?;
-                self.files.delete(&file_key(user, snapshot.id)).await?;
+                self.discard(user, snapshot.id).await?;
             }
         }
         Ok(())
@@ -377,7 +339,7 @@ impl BackupService {
     pub async fn preview(&self, user: Uuid, id: Uuid) -> DomainResult<Preview> {
         let snapshot = self.find(user, id).await?;
         let status = self.records.status(user).await?;
-        let kid = self.kid(user).await?;
+        let kid = Some(self.vault(user).await?.kid.as_str().to_owned());
         Ok(Preview {
             key_changed: snapshot.kid != kid,
             current: status
@@ -398,6 +360,7 @@ impl BackupService {
     pub async fn restore(&self, user: Uuid, id: Uuid, now: i64) -> DomainResult<Restored> {
         let key = self.key()?;
         let job = self.jobs.start(user, now)?;
+        let vault = self.vault(user).await?;
         let snapshots = self.repository.list(user).await?;
         if !snapshots.iter().any(|snapshot| snapshot.id == id) {
             return Err(DomainError::not_found("Backup", id.to_string()));
@@ -425,18 +388,19 @@ impl BackupService {
         let (backup, raw) = open_snapshot(&zip)
             .map_err(|error| DomainError::internal("core.backups.open.failed", error))?;
         drop(zip);
-        let wanted = wanted(raw)?;
+        let restore = Restore::parse(user, id, vault, raw, backup.attachments)?;
 
         let records = self.records.snapshot(user).await?;
         let revisions = records.iter().map(|record| record.seq).collect();
-        let undo = self.store(user, Trigger::Restore, now, records).await?;
+        let undo = self
+            .store(user, Trigger::Restore, now, records, &restore.vault)
+            .await?;
         let (transaction, written, deleted) =
-            match self.prepare(user, backup, wanted, revisions, now).await {
+            match self.prepare(user, restore, revisions, now).await {
                 Ok(prepared) => prepared,
                 Err(error) => {
                     // No commit attempted. Remove only this provisional copy, row first.
-                    self.repository.remove(user, undo.id).await?;
-                    self.files.delete(&file_key(user, undo.id)).await?;
+                    self.discard(user, undo.id).await?;
                     return Err(error);
                 }
             };
@@ -454,29 +418,29 @@ impl BackupService {
 
     /// Account for all missing files before publishing any of them. Use the same
     /// reservation as uploads, including when the API runs on several hosts.
-    async fn restore_files(&self, user: Uuid, backup: Backup) -> DomainResult<()> {
-        let reservation = self.records.begin(user).await?;
+    async fn restore_files(&self, user: Uuid, restore: &mut Restore) -> DomainResult<()> {
+        let mut reservation = self.records.begin(user).await?;
+        if !reservation.lock_backup(restore.source).await? {
+            return Err(account_changed());
+        }
         let stored = self.blobs.list(user).await?;
         let used = stored
             .iter()
             .map(|file| file.size)
             .fold(0, u64::saturating_add);
-        let mut keys: HashSet<_> = stored.into_iter().map(|file| file.key).collect();
-        let readable: HashSet<_> = backup.data.attachments.iter().map(|row| &row.id).collect();
+        let keys: HashSet<_> = stored.into_iter().map(|file| file.key).collect();
+        // Reusing an existing file must not make previously unreferenced plaintext visible.
+        for (kind, id) in restore.records.keys() {
+            if *kind == Kind::Attachments && keys.contains(&BlobKey::new(user, id)) {
+                self.file(user, id).await?;
+            }
+        }
         let mut missing = Vec::new();
         let mut extra = 0_u64;
-        for file in backup.attachments {
-            let key = if readable.contains(&file.id) {
-                BlobKey::new(user, &file.id)
-            } else {
-                let Some(key) = BlobKey::parse(user, &file.id) else {
-                    continue;
-                };
-                key
-            };
-            if keys.insert(key.clone()) {
-                extra = extra.saturating_add(file.bytes.len() as u64);
-                missing.push((key, file.bytes));
+        for (key, bytes) in restore.files.drain(..) {
+            if !keys.contains(&key) {
+                extra = extra.saturating_add(bytes.len() as u64);
+                missing.push((key, bytes));
             }
         }
         if !missing.is_empty() {
@@ -492,24 +456,25 @@ impl BackupService {
     async fn prepare(
         &self,
         user: Uuid,
-        backup: Backup,
-        wanted: BTreeMap<(Kind, String), Value>,
+        mut restore: Restore,
         mut revisions: HashSet<i64>,
         now: i64,
     ) -> DomainResult<(Box<dyn RecordTransaction>, usize, usize)> {
-        if !backup.attachments.is_empty() {
-            self.restore_files(user, backup).await?;
+        if restore
+            .records
+            .keys()
+            .any(|(kind, _)| *kind == Kind::Attachments)
+        {
+            self.restore_files(user, &mut restore).await?;
         }
-
+        // Read RSAuth outside the records transaction so a pool with one connection works.
+        self.check_vault(user, &restore.vault).await?;
         let mut transaction = self.records.begin(user).await?;
+        if !transaction.lock_backup(restore.source).await? {
+            return Err(account_changed());
+        }
         // The undo snapshot did not hold the sync lock. Each write gets a unique
         // sequence, so a changed set of live sequences means the undo is stale.
-        let changed = || {
-            DomainError::business_rule(
-                "The account changed during the restore. Try again.",
-                "BACKUP_ACCOUNT_CHANGED",
-            )
-        };
         let mut current = BTreeMap::new();
         let mut after = 0;
         loop {
@@ -521,17 +486,17 @@ impl BackupService {
             for record in page {
                 if let Some(data) = record.data {
                     if !revisions.remove(&record.seq) {
-                        return Err(changed());
+                        return Err(account_changed());
                     }
                     current.insert((record.kind, record.id), data);
                 }
             }
         }
         if !revisions.is_empty() {
-            return Err(changed());
+            return Err(account_changed());
         }
         let mut writes = Vec::new();
-        for (key, data) in wanted {
+        for (key, data) in restore.records {
             if current.remove(&key).as_ref() != Some(&data) {
                 writes.push(Write {
                     kind: key.0,
@@ -563,23 +528,27 @@ impl BackupService {
         let mut deleted = 0;
         for user in self.files.users().await? {
             deleted += self.files.clean_temporary(user).await?;
-            let known: HashSet<String> = self
-                .repository
-                .list(user)
-                .await?
-                .into_iter()
-                .map(|snapshot| file_key(user, snapshot.id).name().to_owned())
-                .collect();
-            for stored in self.files.list(user).await? {
-                if !known.contains(stored.key.name())
-                    && now.saturating_sub(stored.modified) > grace
-                    && self.files.delete(&stored.key).await?
-                {
-                    deleted += 1;
-                }
+            match self.clean_before(user, now.saturating_sub(grace)).await {
+                Ok(count) => deleted += count,
+                Err(error) if error.code() == RATE_LIMITED => continue,
+                Err(error) => return Err(error),
             }
         }
         Ok(deleted)
+    }
+
+    /// A reset removes the backup index by cascade. Keep indexed snapshots and anything
+    /// written at or after the reset, even when resuming an interrupted cleanup.
+    pub async fn clean_before(&self, user: Uuid, before: i64) -> DomainResult<u64> {
+        let _job = self.jobs.start(user, before)?;
+        let known = self
+            .repository
+            .list(user)
+            .await?
+            .into_iter()
+            .map(|snapshot| file_key(user, snapshot.id))
+            .collect();
+        clean_files(self.files.as_ref(), user, before, &known).await
     }
 }
 
@@ -590,13 +559,43 @@ fn encryption_pending() -> DomainError {
     )
 }
 
-fn sealed_for(data: &Value, kid: &str) -> bool {
-    if taskies_crypto::claims_shared(data) {
-        taskies_crypto::parse_shared(data)
-            .is_ok_and(|shared| shared.own.is_none_or(|envelope| envelope.kid == kid))
-    } else {
-        taskies_crypto::parse(data).is_ok_and(|envelope| envelope.kid == kid)
+fn account_changed() -> DomainError {
+    DomainError::business_rule(
+        "The account changed during the backup or restore. Try again.",
+        "BACKUP_ACCOUNT_CHANGED",
+    )
+}
+
+fn invalid_snapshot() -> DomainError {
+    DomainError::internal("core.backups.data.invalid", "Invalid server snapshot")
+}
+
+fn check_file(bytes: &[u8]) -> DomainResult<()> {
+    let size = bytes.len() as u64;
+    if size > crate::domains::attachments::max_upload()
+        || !taskies_crypto::is_sealed_file(bytes, size)
+    {
+        return Err(encryption_pending());
     }
+    Ok(())
+}
+
+/// Enforce the sync envelope and record limits, including on an undo snapshot.
+/// A retired key remains valid here. Only the device can open and update that record.
+fn checked(kind: Kind, id: &str, updated_at: i64, data: Value) -> DomainResult<Value> {
+    if !encrypted(&data) {
+        return Err(encryption_pending());
+    }
+    let change = Change {
+        kind: kind.to_string(),
+        id: id.to_owned(),
+        source_list: None,
+        base: None,
+        updated_at,
+        data: Some(data),
+    };
+    change.check().map_err(|_| encryption_pending())?;
+    change.data.ok_or_else(encryption_pending)
 }
 
 /// Where a backup's file is stored.
@@ -625,43 +624,44 @@ async fn read_bounded(mut body: BlobStream, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// The records a backup holds, by kind and id, as the server stores them. Collections
-/// that are not record kinds are ignored.
-fn wanted(value: Value) -> DomainResult<BTreeMap<(Kind, String), Value>> {
-    let Value::Object(collections) = value else {
-        return Err(DomainError::internal(
-            "core.backups.data.invalid",
-            "Missing backup collections",
-        ));
-    };
-    let mut records = BTreeMap::new();
-    for (name, rows) in collections {
-        let Value::Array(rows) = rows else {
-            continue;
-        };
-        for row in rows {
-            let (kind, id, data) = if name == SEALED {
-                let kind = row
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .map(str::parse::<Kind>);
-                let id = row.get("record").and_then(Value::as_str).map(str::to_owned);
-                let (Some(Ok(kind)), Some(id), Some(data)) = (kind, id, row.get("data").cloned())
-                else {
-                    continue;
-                };
-                (kind, id, data)
-            } else {
-                let Ok(kind) = name.parse::<Kind>() else {
-                    break;
-                };
-                let Some(id) = row.get("id").and_then(Value::as_str).map(str::to_owned) else {
-                    continue;
-                };
-                (kind, id, row)
-            };
-            records.insert((kind, id), data);
+impl Restore {
+    /// Check the entire archive before staging undo or writing any attachment.
+    fn parse(
+        user: Uuid,
+        source: Uuid,
+        vault: VaultStatus,
+        raw: Value,
+        files: Vec<Attachment>,
+    ) -> DomainResult<Self> {
+        let archive: Archive = serde_json::from_value(raw).map_err(|_| invalid_snapshot())?;
+        let mut records = BTreeMap::new();
+        let mut attachments = HashSet::new();
+        for row in archive.sealed {
+            if row.id != format!("{}:{}", row.kind, row.record) {
+                return Err(invalid_snapshot());
+            }
+            let data = checked(row.kind, &row.record, row.updated_at, row.data)?;
+            if row.kind == Kind::Attachments {
+                attachments.insert(BlobKey::new(user, &row.record));
+            }
+            if records.insert((row.kind, row.record), data).is_some() {
+                return Err(invalid_snapshot());
+            }
         }
+        let mut checked_files = Vec::with_capacity(files.len());
+        for file in files {
+            let key = BlobKey::parse(user, &file.id).ok_or_else(invalid_snapshot)?;
+            if !attachments.remove(&key) {
+                return Err(invalid_snapshot());
+            }
+            check_file(&file.bytes)?;
+            checked_files.push((key, file.bytes));
+        }
+        Ok(Self {
+            source,
+            vault,
+            records,
+            files: checked_files,
+        })
     }
-    Ok(records)
 }

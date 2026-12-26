@@ -24,15 +24,12 @@ use zeroize::Zeroizing;
 use crate::client::Server;
 use crate::oauth::token;
 
-/// How long a person may take at the provider, and then to unlock the account.
+/// How long a person may take at the provider.
 const LIFETIME: Duration = Duration::from_secs(15 * 60);
 /// The most sign-ins under way at a time; past it the oldest is dropped.
 const FLOWS: usize = 1024;
 /// The largest authorization request kept, in bytes of its values.
 const REQUEST_LENGTH: usize = 8 * 1024;
-/// Wrong passphrases or recovery keys before the sign-in ends.
-pub const TRIES: u8 = 5;
-
 /// The provider the API signs people in with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Provider {
@@ -208,28 +205,10 @@ fn endpoint(address: &str) -> BridgeResult<Url> {
     }
 }
 
-/// Where a sign-in under way stands.
-pub enum Stage {
-    /// The person is at the provider.
-    Away(Box<Trip>),
-    /// Signed in, but the account is end-to-end encrypted and needs its passphrase.
-    Locked { session: Session, tries: u8 },
-}
-
-/// A sign-in under way: the AI client's authorization request and where it stands.
+/// The AI client's authorization request while the browser is at the provider.
 pub struct Flow {
     pub request: HashMap<String, String>,
-    pub stage: Stage,
-}
-
-impl Flow {
-    /// The session to sign out when the flow is dropped.
-    fn session(self) -> Option<Zeroizing<String>> {
-        match self.stage {
-            Stage::Away(_) => None,
-            Stage::Locked { session, .. } => Some(session.token),
-        }
-    }
+    pub trip: Trip,
 }
 
 /// The sign-ins under way, by the hash of the browser's cookie.
@@ -248,48 +227,28 @@ impl Flows {
         request.values().map(String::len).sum::<usize>() <= REQUEST_LENGTH
     }
 
-    /// Keeps a flow and returns the browser's cookie value, with the sessions of the flows that
-    /// were dropped (too old, or the oldest of too many) for the caller to sign out.
-    pub fn keep(&self, flow: Flow) -> (String, Vec<Zeroizing<String>>) {
+    /// Keep a trip until the callback, bounded by age and number of pending requests.
+    pub fn keep(&self, flow: Flow) -> String {
         let mut flows = self.lock();
-        let mut dropped = sweep(&mut flows);
-        while flows.len() >= FLOWS {
-            let oldest = flows
+        flows.retain(|_, (_, since)| since.elapsed() <= LIFETIME);
+        if flows.len() >= FLOWS
+            && let Some(oldest) = flows
                 .iter()
                 .min_by_key(|(_, (_, since))| *since)
-                .map(|(key, _)| *key);
-            let Some((flow, _)) = oldest.and_then(|key| flows.remove(&key)) else {
-                break;
-            };
-            dropped.extend(flow.session());
+                .map(|(key, _)| *key)
+        {
+            flows.remove(&oldest);
         }
         let cookie = token();
         flows.insert(key(&cookie), (flow, Instant::now()));
-        (cookie, dropped)
+        cookie
     }
 
-    /// Takes the flow of a browser's cookie out, so each step runs once.
+    /// Taking the trip consumes the browser cookie even when it expired.
     pub fn take(&self, cookie: &str) -> Option<Flow> {
         let (flow, since) = self.lock().remove(&key(cookie))?;
-        // An expired one goes back for the sweep, which signs its session out.
-        if since.elapsed() > LIFETIME {
-            self.lock().insert(key(cookie), (flow, since));
-            return None;
-        }
-        Some(flow)
+        (since.elapsed() <= LIFETIME).then_some(flow)
     }
-
-    /// Drops the flows that took too long and returns their sessions to sign out.
-    pub fn sweep(&self) -> Vec<Zeroizing<String>> {
-        sweep(&mut self.lock())
-    }
-}
-
-fn sweep(flows: &mut HashMap<[u8; 32], (Flow, Instant)>) -> Vec<Zeroizing<String>> {
-    flows
-        .extract_if(|_, (_, since)| since.elapsed() > LIFETIME)
-        .filter_map(|(_, (flow, _))| flow.session())
-        .collect()
 }
 
 fn key(cookie: &str) -> [u8; 32] {
@@ -300,16 +259,21 @@ fn key(cookie: &str) -> [u8; 32] {
 mod tests {
     use super::*;
 
-    fn locked(name: &str) -> Flow {
+    fn pending() -> Flow {
         Flow {
             request: HashMap::new(),
-            stage: Stage::Locked {
-                session: Session {
-                    token: Zeroizing::new(name.to_owned()),
-                    account: name.to_owned(),
-                    pending: false,
+            trip: Trip {
+                provider: Provider {
+                    name: "Example".to_owned(),
+                    issuer: "https://auth.example.com".to_owned(),
+                    client_id: "taskies".to_owned(),
                 },
-                tries: 0,
+                token_endpoint: endpoint("https://auth.example.com/token").expect("url"),
+                issuer_promised: true,
+                redirect: "https://mcp.example.com/callback".to_owned(),
+                state: token(),
+                nonce: token(),
+                verifier: Zeroizing::new(token()),
             },
         }
     }
@@ -317,23 +281,27 @@ mod tests {
     #[test]
     fn a_flow_is_taken_once_by_its_cookie() {
         let flows = Flows::default();
-        let (cookie, _) = flows.keep(locked("one"));
+        let cookie = flows.keep(pending());
         assert!(flows.take("another").is_none());
         assert!(flows.take(&cookie).is_some());
         assert!(flows.take(&cookie).is_none());
+        let expired = flows.keep(pending());
+        flows.lock().get_mut(&key(&expired)).expect("flow").1 -= LIFETIME;
+        assert!(flows.take(&expired).is_none());
     }
 
     #[test]
-    fn the_oldest_flow_makes_room_and_hands_its_session_back() {
+    fn the_oldest_flow_makes_room_for_the_new_one() {
         let flows = Flows::default();
-        let (first, _) = flows.keep(locked("first"));
+        let first = flows.keep(pending());
+        flows.lock().get_mut(&key(&first)).expect("flow").1 -= Duration::from_secs(1);
         for _ in 1..FLOWS {
-            assert!(flows.keep(locked("more")).1.is_empty());
+            flows.keep(pending());
         }
-        let (_, dropped) = flows.keep(locked("last"));
-        assert_eq!(dropped.len(), 1);
-        assert_eq!(dropped[0].as_str(), "first");
+        let last = flows.keep(pending());
+        assert_eq!(flows.lock().len(), FLOWS);
         assert!(flows.take(&first).is_none());
+        assert!(flows.take(&last).is_some());
     }
 
     #[test]

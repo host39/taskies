@@ -1,12 +1,12 @@
 //! Signing in and unlocking with what the user entered in Copilot, and running a tool.
 //!
-//! The password and the passphrase are used once and forgotten. A session that was ended in Taskies
-//! therefore stays ended until the user enters the password again.
+//! A session that was ended in Taskies stays ended until the user signs in again.
 
 use std::future::Future;
 
 use http::Uri;
 use serde::{Deserialize, Serialize};
+use taskies_client::Memory;
 use taskies_client::account::{self, Account};
 use taskies_client::lists::Seen as SharingSeen;
 use taskies_client::{Api, BridgeError, BridgeResult, Profile, signin, sync, vault};
@@ -16,16 +16,14 @@ use zeroize::Zeroizing;
 /// The secrets the user enters, as the manifest names them.
 const USERNAME: &str = "username";
 const PASSWORD: &str = "password";
+const EMAIL_CODE: &str = "email-code";
+const SECOND_FACTOR: &str = "second-factor";
 const PASSPHRASE: &str = "passphrase";
-/// The secret that holds the [`Profile`].
+/// The secret that holds the active [`Connection`].
 const PROFILE: &str = "session";
-/// The stored [`Seen`]. It is no secret, and a browser forgets those.
-const SEEN: &str = "seen";
 /// The stored [`Known`], where a browser keeps it. It opens nothing: with it, somebody else's wrong
 /// passwords do not lock this device out.
 const DEVICE: &str = "device";
-
-const NOT_ENCRYPTED: &str = "The user entered an encryption passphrase, but the server says that this account has no encryption. Nothing was read or written. Ask the user to check the account in the Taskies app. If it has no encryption, they enter only their password for this plugin in Copilot's settings.";
 
 /// How the account's session list shows this plugin.
 pub const AGENT: &str = concat!("Taskies in Copilot/", env!("CARGO_PKG_VERSION"));
@@ -42,12 +40,19 @@ pub trait Device: Sync {
     fn write(&self, key: &str, value: &str) -> impl Future<Output = BridgeResult<()>> + Send;
 }
 
-/// The highest vault epoch this device saw on a server, so that an encrypted account is never
-/// taken for a plain one, or an older vault for the current one.
+/// The address and the name the user typed determine the place, never a server's answer.
+#[derive(Deserialize, Serialize)]
+struct Connection {
+    place: String,
+    #[serde(flatten)]
+    profile: Profile,
+}
+
+/// Stored at [`Memory::place`] separately from the session, so closing the browser or signing
+/// out never makes a device trust the server again with an account closed to it.
 #[derive(Default, Deserialize, Serialize)]
 struct Seen {
-    server: String,
-    epoch: i64,
+    memory: Memory,
     sharing: Option<SharingSeen>,
 }
 
@@ -89,25 +94,18 @@ impl Session {
         address: &str,
         call: &Call,
     ) -> BridgeResult<Outcome> {
-        let saved = load(device, address).await?;
-        let (mut profile, export_key) = match entered(device, PASSWORD).await? {
-            Some(password) => {
-                let (profile, key) = sign_in(device, server, address, saved, &password).await?;
-                (profile, Some(key))
-            }
-            None => (saved.ok_or(BridgeError::SignedOut)?, None),
-        };
+        let (mut connection, export_key) = sign_in(device, server, address).await?;
         let typed = entered(device, PASSPHRASE).await?;
-        let mut checked = account::check(server, &mut profile).await;
+        let mut checked = account::check(server, &mut connection.profile).await;
         if matches!(checked, Err(BridgeError::Locked | BridgeError::KeyChanged))
             && (typed.is_some() || export_key.is_some())
         {
             let export_key = export_key.as_ref().map(|key| key.as_slice());
             let typed = typed.as_ref().map_or("", |typed| typed.as_str());
-            checked = match unlock(server, &mut profile, export_key, typed).await {
+            checked = match unlock(server, &mut connection.profile, export_key, typed).await {
                 Ok(()) => {
-                    save(device, &profile).await?;
-                    account::check(server, &mut profile).await
+                    save(device, &connection).await?;
+                    account::check(server, &mut connection.profile).await
                 }
                 Err(error) => Err(error),
             };
@@ -116,20 +114,23 @@ impl Session {
         if typed.is_some() && !matches!(checked, Err(BridgeError::Network(_))) {
             device.keep(PASSPHRASE, None).await?;
         }
-        let (keys, newer) = checked?;
-        // The user says that the account is encrypted, and only they can know: a first sign-in has
-        // nothing to compare the server's answer with.
-        if typed.is_some() && keys.is_none() {
-            signin::sign_out(server, &profile.token).await;
+        if typed.is_some() && matches!(checked, Err(BridgeError::NotSetUp)) {
             device.keep(PROFILE, None).await?;
-            return Err(BridgeError::Usage(NOT_ENCRYPTED.into()));
+            signin::sign_out(server, &connection.profile.token).await;
+            return Err(BridgeError::Usage(
+                "The server has no vault for that passphrase or recovery key. Check your account in Taskies.".into(),
+            ));
         }
+        let (keys, newer) = checked?;
         if newer {
-            save(device, &profile).await?;
+            save(device, &connection).await?;
         }
-        let (outcome, newer) = self.account.run(server, &mut profile, keys, call).await?;
+        let (outcome, newer) = self
+            .account
+            .run(server, &mut connection.profile, keys, call)
+            .await?;
         if newer {
-            save(device, &profile).await?;
+            save(device, &connection).await?;
         }
         Ok(outcome)
     }
@@ -154,43 +155,100 @@ async fn entered(device: &impl Device, name: &str) -> BridgeResult<Option<Zeroiz
     Ok(entered.filter(|text| !text.is_empty()))
 }
 
+/// Consume before making a request so a cancellation or a lost response cannot replay a code.
+async fn take(device: &impl Device, name: &str) -> BridgeResult<Option<Zeroizing<String>>> {
+    let value = entered(device, name).await?;
+    if value.is_some() {
+        device.keep(name, None).await?;
+    }
+    Ok(value)
+}
+
 /// The saved session, if it belongs to the server at `address`.
-async fn load(device: &impl Device, address: &str) -> BridgeResult<Option<Profile>> {
+async fn load(device: &impl Device, address: &str) -> BridgeResult<Option<Connection>> {
     let Some(text) = device.secret(PROFILE).await?.map(Zeroizing::new) else {
         return Ok(None);
     };
-    let profile: Option<Profile> = serde_json::from_str(&text).ok();
-    Ok(profile.filter(|profile| profile.server == address))
+    let saved: Option<Connection> = serde_json::from_str(&text).ok();
+    Ok(saved.filter(|saved| saved.profile.server == address))
 }
 
-async fn save(device: &impl Device, profile: &Profile) -> BridgeResult<()> {
+async fn save(device: &impl Device, connection: &Connection) -> BridgeResult<()> {
     let internal = |error: serde_json::Error| BridgeError::Internal(error.to_string());
-    if profile.epoch > 0 {
+    let profile = &connection.profile;
+    if profile.memory.access().is_some() {
         let seen = Seen {
-            server: profile.server.clone(),
-            epoch: profile.epoch,
+            memory: profile.memory.clone(),
             sharing: profile.sharing.clone(),
         };
         let text = serde_json::to_string(&seen).map_err(internal)?;
-        device.write(SEEN, &text).await?;
+        device.write(&connection.place, &text).await?;
     }
-    let text = Zeroizing::new(serde_json::to_string(profile).map_err(internal)?);
+    let text = Zeroizing::new(serde_json::to_string(connection).map_err(internal)?);
     device.keep(PROFILE, Some(&text)).await
 }
 
-/// Opens a session with the password the user entered, ends the one before, and returns OPAQUE's
-/// export key, which may open the vault.
+/// A tool call never supplies credentials. Only the private fields in Copilot's settings can
+/// request a mail, open a session or authorize its second step.
 async fn sign_in(
     device: &impl Device,
     server: &impl Api,
     address: &str,
-    saved: Option<Profile>,
-    password: &str,
-) -> BridgeResult<(Profile, Zeroizing<Vec<u8>>)> {
+) -> BridgeResult<(Connection, Option<Zeroizing<Vec<u8>>>)> {
+    let saved = load(device, address).await?;
+    let second = take(device, SECOND_FACTOR).await?;
+    let email = take(device, EMAIL_CODE).await?;
+    let password = take(device, PASSWORD).await?;
     let username = entered(device, USERNAME)
         .await?
         .ok_or(BridgeError::SignedOut)?;
     let username = username.trim();
+    let place = Memory::place(address, username);
+    if password.is_none() && email.is_none() && second.is_none() {
+        let current = saved
+            .filter(|saved| saved.place == place)
+            .ok_or(BridgeError::SignedOut)?;
+        return Ok((current, None));
+    }
+    let second = second.as_ref().map(|value| value.as_str());
+    let (session, export_key) = match (password, email) {
+        (Some(password), None) => {
+            let signed = by_password(device, server, address, username, &password, second).await?;
+            (signed.session, Some(signed.export_key))
+        }
+        (None, Some(code)) if code.trim().eq_ignore_ascii_case("SEND") => {
+            signin::request_email(server, username, AGENT).await?;
+            return Err(BridgeError::Usage(
+                "Check your email. Enter the complete code and any second factor, then try again."
+                    .into(),
+            ));
+        }
+        (None, Some(code)) => {
+            let session = signin::email(server, username, &code, AGENT, second).await?;
+            (session, None)
+        }
+        (None, None) => return Err(BridgeError::SecondStep),
+        (Some(_), Some(_)) => {
+            return Err(BridgeError::Usage(
+                "Enter either a password or an email code.".into(),
+            ));
+        }
+    };
+    let replaced = replace(device, server, address, place, saved, &session).await;
+    if replaced.is_err() {
+        signin::sign_out(server, &session.token).await;
+    }
+    Ok((replaced?, export_key))
+}
+
+async fn by_password(
+    device: &impl Device,
+    server: &impl Api,
+    address: &str,
+    username: &str,
+    password: &str,
+    second: Option<&str>,
+) -> BridgeResult<signin::SignedIn> {
     let name = username.to_lowercase();
     let known: Option<Known> = device
         .read(DEVICE)
@@ -198,12 +256,8 @@ async fn sign_in(
         .and_then(|text| serde_json::from_str(&text).ok());
     let known = known.filter(|known| known.server == address && known.username == name);
     let token = known.as_ref().map(|known| known.device.as_str());
-    let signed = signin::password(server, username, password, token, AGENT).await;
-    // Asked once: a wrong password that stays would lock the account.
-    if !matches!(signed, Err(BridgeError::Network(_))) {
-        device.keep(PASSWORD, None).await?;
-    }
-    let signed = signed?;
+    let signed =
+        signin::password_with_code(server, username, password, token, AGENT, second).await?;
     if let Some(token) = &signed.device {
         let known = Known {
             server: address.to_owned(),
@@ -214,37 +268,54 @@ async fn sign_in(
             .map_err(|error| BridgeError::Internal(error.to_string()))?;
         device.write(DEVICE, &text).await?;
     }
-    let token = &signed.session.token;
-    if signed.session.pending {
-        signin::sign_out(server, token).await;
+    Ok(signed)
+}
+
+async fn replace(
+    device: &impl Device,
+    server: &impl Api,
+    address: &str,
+    place: String,
+    saved: Option<Connection>,
+    signed: &signin::Session,
+) -> BridgeResult<Connection> {
+    let token = &signed.token;
+    if signed.pending {
         return Err(BridgeError::Usage(
             "This account still waits for an administrator's approval.".into(),
         ));
     }
-    if let Some(saved) = &saved {
-        signin::sign_out(server, &saved.token).await;
-    }
-    let seen = device.read(SEEN).await?;
-    let seen: Seen = seen
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
-    let seen = if seen.server == address {
-        seen
-    } else {
-        Seen::default()
+    let seen: Seen = match device.read(&place).await? {
+        Some(text) => serde_json::from_str(&text).map_err(|_| BridgeError::Tampered)?,
+        None => Seen::default(),
     };
+    let previous = saved
+        .as_ref()
+        .filter(|saved| saved.place == place)
+        .map(|saved| &saved.profile);
     let profile = Profile {
         server: address.to_owned(),
         token: token.to_string(),
-        keys: saved.as_ref().and_then(|saved| saved.keys.clone()),
-        epoch: saved
-            .as_ref()
-            .map_or(0, |saved| saved.epoch)
-            .max(seen.epoch),
+        keys: previous.and_then(|saved| saved.keys.clone()),
+        // The newer of the two: the profile's is gone after a sign-out, the stored one after a
+        // browser dropped its storage.
+        memory: match previous {
+            Some(saved) if saved.memory.epoch() >= seen.memory.epoch() => saved.memory.clone(),
+            _ => seen.memory,
+        },
         sharing: seen.sharing,
     };
-    save(device, &profile).await?;
-    Ok((profile, signed.export_key))
+    // Only a new sign-in can create a vault. A typed vault secret means the user expects an
+    // existing one, including on a device with no memory of it.
+    if profile.memory.access().is_none() && entered(device, PASSPHRASE).await?.is_none() {
+        sync::setup(server, token, &profile.memory).await?;
+    }
+    let connection = Connection { place, profile };
+    save(device, &connection).await?;
+    if let Some(saved) = &saved {
+        signin::sign_out(server, &saved.profile.token).await;
+    }
+    Ok(connection)
 }
 
 async fn unlock(
@@ -253,15 +324,14 @@ async fn unlock(
     export_key: Option<&[u8]>,
     typed: &str,
 ) -> BridgeResult<()> {
-    // Without a vault there is nothing to unlock, and only the user can know why it is gone.
+    // Only an account that its own devices open comes here, so there is a vault to open.
     let header = sync::vault(server, &profile.token)
         .await?
         .ok_or(BridgeError::KeyChanged)?;
-    let epoch = header.epoch;
     let token = &profile.token;
-    let keys = vault::unlock(server, token, header, export_key, typed, profile.epoch).await?;
+    let seen = profile.memory.seen();
+    let keys = vault::unlock(server, token, header, export_key, typed, seen).await?;
     profile.keys = Some(keys.export().to_string());
-    profile.epoch = epoch.max(profile.epoch);
     Ok(())
 }
 
@@ -274,17 +344,18 @@ pub fn advice(error: &BridgeError) -> String {
     };
     match error {
         BridgeError::SignedOut | BridgeError::Expired => {
-            enter("their Taskies username and password")
+            enter("their Taskies username and password, or their email address and SEND in Email Code")
         }
         BridgeError::Locked | BridgeError::WrongSecret | BridgeError::RecoveryTypo => {
             enter("their encryption passphrase or a recovery key")
         }
-        BridgeError::KeyChanged => format!(
-            "{error} Nothing was read or written. If the user replaced the key, they enter their encryption passphrase for this plugin in Copilot's settings. If they turned encryption off, they choose Forget on This Device there and set the plugin up again."
+        BridgeError::KeyChanged | BridgeError::StartedOver => format!(
+            "{error} Nothing was read or written. If the user replaced the key or started over, they choose Forget on This Device for this plugin in Copilot's settings and set it up again."
         ),
-        BridgeError::SecondStep => {
-            format!("{error} Accounts with two-factor authentication cannot use this plugin yet.")
-        }
+        BridgeError::SecondStep => "Enter an authenticator or unused recovery code together with the password or a fresh email code in Copilot’s plugin settings, never in the chat.".into(),
+        BridgeError::Usage(_) => format!(
+            "{error} Enter credentials in Copilot’s plugin settings, never in the chat."
+        ),
         _ => error.to_string(),
     }
 }

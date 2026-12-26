@@ -37,6 +37,14 @@ pub fn envelope(kind: &str, id: &str, data: &Value) -> Value {
     serde_json::to_value(sealed).expect("json")
 }
 
+/// One short fixture file sealed with the same test key as its metadata.
+pub fn file(id: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut sealer = crate::seal_file(&keys(), &mut source(), id);
+    let mut sealed = sealer.header().to_vec();
+    sealed.extend(sealer.seal(bytes, true).expect("sealed fixture file"));
+    sealed
+}
+
 /// `data` of record `kind` / `id` in the shared list `list` of `group`, encrypted with a fixed
 /// key, with `own` for its owner alone.
 pub fn shared(

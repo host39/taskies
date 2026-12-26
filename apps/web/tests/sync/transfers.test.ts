@@ -1,5 +1,7 @@
 import { beforeAll, expect, test } from "@rstest/core";
-import { loadTestDomain } from "@test/domain";
+import { openRecord, sealRecord } from "@taskies/wasm/crypto";
+import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { testVault } from "@test/vault";
 import { MemoryStore } from "@web/store/memory";
 import { type Kind, syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
@@ -134,6 +136,20 @@ async function setup() {
   const moved = await workspace.moveToAccount(root.id, destination);
   return { server, one, two, root, child, task, file, moved };
 }
+
+test("a moved project without task defaults still matches its encrypted copy", async () => {
+  await loadTestCrypto();
+  const { one, moved } = await setup();
+  const { meta } = await one.store.loadDevice();
+  const move = meta.find((row) => row.move)?.move;
+  const project = move?.rows.find(({ copy }) => copy === moved)?.expected;
+  expect(project).toMatchObject({ id: moved });
+  const { keys } = testVault();
+  const sealed = sealRecord(keys, "projects", moved, project);
+  const stored = openRecord(keys, "projects", moved, sealed);
+  expect(stored).not.toHaveProperty("defaults");
+  expect(stored).toStrictEqual(project);
+});
 
 for (const order of ["source first", "destination first"]) {
   test(`two devices keep the whole project after a restart, ${order}`, async () => {

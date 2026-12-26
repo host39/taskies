@@ -1,36 +1,26 @@
+mod support;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
 use sqlx::PgPool;
 use taskies_core::testing::MemoryBlobs;
+use taskies_core::testing::e2ee::{envelope, file};
 use taskies_core::{AttachmentService, BlobStore, Kind, QUOTA_EXCEEDED, RecordRepository, Write};
 use taskies_database::SqlxRecordRepository;
-use uuid::Uuid;
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
 async fn uploads_share_the_account_reservation_across_api_instances(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    sqlx::raw_sql("CREATE SCHEMA auth; CREATE TABLE auth.users (id uuid PRIMARY KEY)")
-        .execute(&pool)
-        .await?;
-    sqlx::migrate!("./migrations").run(&pool).await?;
-    let owner = Uuid::new_v4();
-    sqlx::query("INSERT INTO auth.users VALUES ($1)")
-        .bind(owner)
-        .execute(&pool)
-        .await?;
+    let [owner] = support::accounts(&pool).await;
     let records = SqlxRecordRepository::new(pool.clone());
     let row = |id: &str| Write {
         kind: Kind::Attachments,
         id: id.to_owned(),
-        data: Some(json!({
-            "id": id, "taskId": "t1", "name": "report.txt", "mimeType": "text/plain",
-            "size": 5, "sha256":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
-            "createdAt": 1, "updatedAt": 1
-        })),
+        data: Some(envelope("attachments", id, &json!({"id": id}))),
         updated_at: 1,
     };
     let mut tx = records.begin(owner).await?;
@@ -38,18 +28,19 @@ async fn uploads_share_the_account_reservation_across_api_instances(
     tx.commit().await?;
 
     let blobs = Arc::new(MemoryBlobs::default());
+    let quota = u64::try_from(file("a", b"hello").len())?;
     let service = || {
         AttachmentService::new(
             Arc::new(SqlxRecordRepository::new(pool.clone())),
             blobs.clone(),
-            5,
+            quota,
         )
     };
     let (first, second) = (service(), service());
     let held = records.begin(owner).await?;
-    let bytes = || b"hello".as_slice().into();
-    let mut a = Box::pin(first.upload(owner, "a", bytes(), None));
-    let mut b = Box::pin(second.upload(owner, "b", bytes(), None));
+    let bytes = |id| file(id, b"hello").into();
+    let mut a = Box::pin(first.upload(owner, "a", bytes("a"), None));
+    let mut b = Box::pin(second.upload(owner, "b", bytes("b"), None));
     // Both requests wait behind the same account writer, including on another pool connection.
     assert!(
         tokio::time::timeout(Duration::from_millis(100), async {
@@ -67,10 +58,10 @@ async fn uploads_share_the_account_reservation_across_api_instances(
         other => panic!("expected exactly one upload to fit: {other:?}"),
     };
     assert_eq!(error.code(), QUOTA_EXCEEDED);
-    assert_eq!(error.context()["used"], 5);
+    assert_eq!(error.context()["used"], quota);
     assert_eq!(blobs.list(owner).await?.len(), 1);
     first.delete(owner, accepted).await?;
-    second.upload(owner, refused, bytes(), None).await?;
-    assert_eq!(blobs.list(owner).await?[0].size, 5);
+    second.upload(owner, refused, bytes(refused), None).await?;
+    assert_eq!(blobs.list(owner).await?[0].size, quota);
     Ok(())
 }

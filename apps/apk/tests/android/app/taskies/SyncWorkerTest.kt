@@ -28,7 +28,9 @@ import org.junit.runner.RunWith
 class SyncWorkerTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
   private val data = context.dataDir.absolutePath
-  private val server = Server()
+  private val fixture = InstrumentationRegistry.getInstrumentation().context.assets
+    .open("sync-worker.json").bufferedReader().use { JSONObject(it.readText()) }
+  private val server = Server(fixture)
 
   @Before
   fun connectAnAccount() {
@@ -54,7 +56,7 @@ class SyncWorkerTest {
   }
 
   @Test
-  fun bringsInChangesAndSendsWhatWasTickedOnAWidget() {
+  fun bringsInChangesAndSendsWhatWasTickedOnAWidget() = withAccountKey {
     sync()
     val list = WidgetData.lists(context).orEmpty().single { it.name == "Garden" }
     assertEquals(listOf("Water the plants"), list.tasks.map { it.title })
@@ -64,13 +66,31 @@ class SyncWorkerTest {
     sync()
     val task = server.pushed.single()
     assertEquals("water", task.getString("id"))
-    assertFalse(task.getJSONObject("data").isNull("completedAt"))
+    assertEquals("tasks", task.getString("kind"))
+    val envelope = task.getJSONObject("data")
+    assertEquals(fixture.getJSONObject("keys").getString("kid"), envelope.getString("kid"))
+    assertTrue(envelope.getString("sealed").isNotBlank())
+    assertFalse(envelope.has("completedAt"))
+    assertFalse(envelope.has("title"))
     assertTrue(WidgetData.pending(context).isEmpty())
     assertEquals(0, WidgetData.lists(context).orEmpty().single { it.name == "Garden" }.total)
+
+    // Start with an empty local store so only the accepted ciphertext can restore the tick.
+    connectAnAccount()
+    sync()
+    SQLiteDatabase.openDatabase(File(data, STORE).path, null, SQLiteDatabase.OPEN_READONLY).use { store ->
+      store.rawQuery("SELECT value FROM records WHERE kind='tasks' AND id='water'", null).use { rows ->
+        assertTrue(rows.moveToFirst())
+        val restored = JSONObject(rows.getString(0))
+        assertEquals("Water the plants", restored.getString("title"))
+        assertTrue(restored.getLong("completedAt") > 0)
+      }
+    }
+    assertEquals(1, server.pushed.size)
   }
 
   @Test
-  fun twoRunsAtOnceSendAChangeOnce() {
+  fun twoRunsAtOnceSendAChangeOnce() = withAccountKey {
     sync()
     WidgetData.queue(context, "water")
     val runs = listOf(start(), start())
@@ -97,6 +117,27 @@ class SyncWorkerTest {
     assertTrue(SyncNative.invoke("store_load", "{}").startsWith("-"))
   }
 
+  private fun withAccountKey(run: () -> Unit) {
+    val entry = JSONObject().put("entry", "${server.url}|server")
+    fun keyCommand(command: String) {
+      SyncNative.keys(context)
+      assertEquals("ready", SyncNative.open(data))
+      try {
+        assertEquals("+null", SyncNative.invoke(command, entry.toString()))
+      } finally {
+        SyncNative.close()
+      }
+    }
+    entry.put("key", fixture.getJSONObject("keys").toString())
+    keyCommand("key_save")
+    try {
+      run()
+    } finally {
+      entry.remove("key")
+      keyCommand("key_remove")
+    }
+  }
+
   private fun sync() = finish(start())
 
   private fun start(): UUID {
@@ -115,7 +156,7 @@ class SyncWorkerTest {
   }
 
   /** Answers `POST /api/v1/sync` with one project and one task, then keeps what is pushed. */
-  private class Server {
+  private class Server(private val fixture: JSONObject) {
     private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val url = "http://127.0.0.1:${socket.localPort}"
     val pushed = CopyOnWriteArrayList<JSONObject>()
@@ -154,9 +195,18 @@ class SyncWorkerTest {
       }
       val body = ByteArray(length)
       java.io.DataInputStream(input).readFully(body)
-      val found = route == "/api/v1/sync"
-      val text = if (found) sync(JSONObject(String(body))) else """{"error":"No vault","code":"VAULT_MISSING"}"""
-      val status = if (found) "200 OK" else "404 Not Found"
+      fun data(value: JSONObject) = JSONObject().put("data", value).toString()
+      val response = when (route) {
+        "/api/auth/me" -> data(JSONObject().put("id", fixture.getString("account")))
+        "/api/auth/vault" -> data(fixture.getJSONObject("header"))
+        "/api/auth/vault/retired" -> JSONObject().put("items", fixture.getJSONArray("retired")).toString()
+        "/api/auth/sharing" -> data(fixture.getJSONObject("sharing"))
+        "/api/auth/sharing/groups" -> """{"items":[]}"""
+        "/api/v1/sync" -> sync(JSONObject(String(body)))
+        else -> null
+      }
+      val text = response ?: """{"error":"Unknown route"}"""
+      val status = if (response != null) "200 OK" else "404 Not Found"
       connection.getOutputStream().write(
         ("HTTP/1.1 $status\r\ncontent-type: application/json\r\n" +
           "content-length: ${text.toByteArray().size}\r\nconnection: close\r\n\r\n$text").toByteArray()
@@ -176,23 +226,20 @@ class SyncWorkerTest {
       }
       val pull = JSONArray()
       if (request.getInt("cursor") == 0) {
-        pull.put(record("projects", "garden", 1, GARDEN)).put(record("tasks", "water", 2, WATER))
+        val latest = pushed.lastOrNull { it.getString("kind") == "tasks" && it.getString("id") == "water" }
+        pull.put(record("projects", "garden", 1, fixture.getJSONObject("garden")))
+        pull.put(record("tasks", "water", seq, latest?.getJSONObject("data") ?: fixture.getJSONObject("water"),
+          latest?.getLong("updatedAt") ?: 1000L))
       }
       return JSONObject().put("cursor", seq).put("accepted", accepted).put("rejected", JSONArray())
         .put("pull", pull).put("more", false).put("shares", JSONArray()).toString()
     }
 
-    private fun record(kind: String, id: String, seq: Int, data: String) = JSONObject()
-      .put("kind", kind).put("id", id).put("seq", seq).put("updatedAt", 1000)
-      .put("data", JSONObject(data))
+    private fun record(kind: String, id: String, seq: Int, data: JSONObject, updatedAt: Long = 1000L) =
+      JSONObject().put("kind", kind).put("id", id).put("seq", seq).put("updatedAt", updatedAt).put("data", data)
   }
 
   private companion object {
     const val STORE = "taskies.sqlite3"
-    const val GARDEN = """{"id":"garden","name":"Garden","parentId":null,"color":"","inbox":false,
-      "order":0,"createdAt":1000,"updatedAt":1000}"""
-    const val WATER = """{"id":"water","projectId":"garden","sectionId":null,"parentId":null,
-      "title":"Water the plants","notes":"","due":null,"start":null,"recurrence":null,"priority":4,
-      "labels":[],"completedAt":null,"order":0,"createdAt":1000,"updatedAt":1000}"""
   }
 }

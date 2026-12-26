@@ -197,14 +197,11 @@ A Taskies server can keep backups of each account (issue #54), on a schedule and
 
 Within one API process, only one backup, restore, cleanup or retention change runs per account at a time. Overlapping requests return `429 BACKUP_RATE_LIMITED`. A busy account stays due for the next scheduled check. Manual backups and restores have separate cooldowns of `BACKUP_NOW_MINUTES` each. A restore can be undone immediately once by restoring its undo copy. Deployments with multiple API processes need to route an account’s backup work to one process for this guarantee.
 
-The [encryption dialog](./e2ee.md#server-backups) offers an optional permanent cleanup. `DELETE /api/v1/backups/readable` removes only the signed-in account’s backups without an end-to-end key id. It checks the active vault, live records and encrypted attachment files first. A pending conversion returns `422 BACKUP_ENCRYPTION_PENDING`. Retry from **Server Backups** once sync finishes. During conversion, ordinary backups wait for encryption. An emergency copy taken to undo a restore remains available and is marked readable if it includes unsealed data.
+Server backups capture each account's sealed records and files without opening them. They share the archive format and size checks with the app backups described above.
 
-App and server backups share the file format and checks described above.
-
-- The server reads all of the account's live records in one statement (sync is never blocked), puts readable records into their collections of `data.json`, adds the attachment files, and writes the ZIP with `export_snapshot`. The server validates the domain types and keeps the original JSON fields, including `occurrenceReceipt`, so retrying a completion after restore does not advance the task again.
-- The whole ZIP is then encrypted to the operator's age post-quantum key (`taskies_backup::seal`, ML-KEM-768 with X25519); `age -d -i <key file>` opens it.
-- End-to-end encrypted records ([e2ee.md](./e2ee.md#server-backups)) cannot go into their collections: they go as they are into a collection `sealed`, one row per record (`{ "id": "<kind>:<id>", "kind", "record", "updatedAt", "data": <envelope> }`), and their encrypted files are named by their storage name (`attachments/<sha256 of the id>.bin`). The keys stay in the vault.
-- `backups` lists each one with its time, size, the number of live records per kind, the account's encryption key id (`kid`), and why it was taken (`manual`, `scheduled`, `restore`).
+- The server reads the account's live records in one statement. It stores each encrypted envelope in the `sealed` collection with its record kind, ID and timestamp. Encrypted attachment bytes use the storage file name, `attachments/<sha256 of the id>.bin`.
+- The server encrypts the archive to the operator's configured age key. The account vault still controls who can open the account's stored records.
+- The server lists each backup with its time, size, counts, vault key ID and trigger (`manual`, `scheduled`, `restore`).
 
 Scheduled runs: the `server` binary checks every minute for accounts whose `next_at` has passed, takes their backups (at most 20 a minute), and plans the next slot after now, so a server that was down runs each account once, not once per missed slot. A failure keeps its time and reason for the settings page ("Last backup failed at ..."), is logged as `api.backups.scheduled-failed`, and is retried at the next slot.
 

@@ -5,4 +5,4 @@
 | Mode | Runs |
 | --- | --- |
 | stdio | On the device: unlocks the end-to-end encryption vault and works on decrypted records |
-| `taskies-mcp http` | Hosted on any machine for many people, with its own OAuth sign-in page that also unlocks encrypted accounts; keys stay in memory |
+| `taskies-mcp http` | Hosted OAuth connector for accounts the API can open. It requests keys per tool. Use stdio for **Only My Devices**. |

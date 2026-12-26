@@ -32,7 +32,7 @@ Select checks using [DotMCP's verification guidance](https://github.com/atb00ker
 | Markdown, rules or skills | `pnpm check:markdown` and `pnpm exec markdownlint ".claude/**/*.md"` for hidden instructions. Verify changed links and examples. |
 | Rust | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `bash scripts/lint-rust-imports.sh`, `cargo test --workspace`, `pnpm boundaries`, `pnpm egress` |
 | Web | `make wasm`, `pnpm check:all`, `pnpm egress`, `pnpm type-check`, `pnpm test`, `pnpm --filter @taskies/web build` |
-| Plugin for Copilot | `cargo clippy -p taskies-copilot --target wasm32-unknown-unknown -- -D warnings`, `bash scripts/copilot-plugin.sh /tmp/copilot-plugin` |
+| Plugin for Copilot | `RUSTFLAGS='--cfg getrandom_backend="unsupported"' cargo clippy -p taskies-copilot --target wasm32-unknown-unknown -- -D warnings`, `bash scripts/copilot-plugin.sh /tmp/copilot-plugin` |
 | Contracts and domain types | `make contracts` regenerates `packages/contracts/ts/generated/` and `packages/wasm/ts/generated/`. Review new files, update the Zod validators and check API and web consumers. |
 | Database or API behavior | `bash scripts/with-env.sh apps/api/.env.local cargo test --workspace -- --ignored --skip write_fixture` runs PostgreSQL tests. `bash scripts/test-bruno.sh` runs API tests and can start the server. Verify that both use isolated fixtures first. |
 | Sync | `make test-sync` (Postgres and `psql`), `make test-caldav` (`apps/web/tests/support/caldav-servers.sh` starts servers) and `make test-etesync` (an Etebase server with open signup). |

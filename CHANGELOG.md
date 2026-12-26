@@ -38,7 +38,6 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Security
 
-- **Encryption ends only when a person says so** ([#292](https://github.com/host39/taskies/issues/292), [e2ee.md](./docs/e2ee.md#turning-off)): when encryption was turned off on another device, each device that holds the key asks once before it goes on in plaintext. Before, a server that had refused the end could show its signed statement later and get every record in the clear. The app asks the server first whether anything still needs the keys, and signs nothing when it does.
 - **A new encryption key brings a new sharing key** ([#293](https://github.com/host39/taskies/issues/293), [e2ee.md](./docs/e2ee.md#replacing-the-key)): both change in one request. With two-factor authentication the app asks for a second step first. The apps, `taskies-mcp` and the plugin for Copilot open the sharing key with the current key only, and never an older one.
 - **A sign-in is made for one server** ([sync.md](./docs/sync.md#authentication)), so a dishonest server cannot pass it on to another one: password, OpenID Connect, passkeys and security keys.
 - **Strangers cannot lock a known device out**: a device that signed in before counts wrong passwords for itself. Other lockouts end after an hour at most.
@@ -49,6 +48,8 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 - **Encrypted accounts trust the server less** ([e2ee.md](./docs/e2ee.md#client-rules)): once everything is encrypted with the current key, a device refuses records that are plaintext or under a replaced key, which a hostile server or the finder of a lost device could have made. The server can no longer make a device encrypt one of the account's own lists for somebody else, and a file under a replaced key opens only when it matches its record.
 
 ### Changed
+
+- **Every Taskies account stores encrypted records and files** ([#346](https://github.com/host39/taskies/issues/346)). Signed-in devices open their account through the server by default. **Only My Devices** restricts who can open the account. Server-side Milestones edits are tracked in [#347](https://github.com/host39/taskies/issues/347).
 
 - See [BRANDING.md](BRANDING.md) for logo and icon permissions, including reuse in forks.
 - Staging and production refuse the sample's `AUTH_SETUP_TOKEN` and `AUTH_EMAIL_SECRET` ([env.md](./docs/env.md)). Upgrade: a server that runs with one of them needs a value of its own (`openssl rand -base64 32`).
@@ -102,6 +103,8 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Removed
 
+- The plaintext sync route, the conversion to readable records, and the cleanup action for older readable server backups.
+
 - The iOS app, which was never released, and everything built for it. Taskies runs in the browser and on Android, Linux, Windows and macOS.
 - End-to-end encryption without the key vault ([#80](https://github.com/host39/taskies/issues/80), [e2ee.md](./docs/e2ee.md)): the keyring's passphrase and recovery wraps, moving a keyring into a vault and its `taskies/keyring/v1` slots, and the server's keyring rules. The vault alone decides whether an account is encrypted; the `keyring` record was then only the sealed "off" of the last key (gone since [#243](https://github.com/host39/taskies/issues/243)), which devices that hold the key need to accept that encryption was turned off. No data from before is carried over.
 - The API's Swagger UI page (`/ui`), which loaded its assets from a CDN. The OpenAPI document stays at `/doc`.
@@ -114,6 +117,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 There is no upgrade path between versions before `1.0.0`. Start from a new database (`make clean`, then `make setup`; in production a new database), clear the app's local data where it says it cannot open its store, and sign in again.
 
+- Start Taskies #346 on a fresh database and update all clients together. Preserve the previous database separately. RSAuth is pinned to `b7aa224`. Keep `AUTH_ENCRYPTION_KEY` in separate protected storage and remove `AUTH_VAULT` from the configuration.
 - Set `AUTH_PUBLIC_URL` to the address the apps reach the API at ([env.md](./docs/env.md#authentication)). The API does not start without it, and nobody can sign in at another address. Behind a reverse proxy it is the proxy's `https` address. Plain `http` works for loopback addresses only.
 - Remove `AUTH_*` settings of sign-in methods and features that are off. They stop the start and are named in the log.
 - Set `AUTH_LOCKOUT_MAX_MINUTES=1440` to keep lockouts of up to a day.

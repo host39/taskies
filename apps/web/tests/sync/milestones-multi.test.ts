@@ -29,7 +29,6 @@ test("keeps a link, syncs another pair independently, and unlinks only that pair
     async run({ account, changes }) {
       return {
         state: {},
-        vault: null,
         warnings: [],
         done: changes.map(({ entry }) => entry.id),
         remote: {},

@@ -15,3 +15,4 @@ To add a new ADR:
 - [003 - Rust Backend Stack](./003-rust-backend-stack.md)
 - [004 - Contracts and Type Sharing](./004-contracts-and-type-sharing.md)
 - [005 - Cross-Platform Stack](./005-cross-platform-stack.md)
+- [006 - Encrypted Account Storage](./006-encrypted-account-storage.md)

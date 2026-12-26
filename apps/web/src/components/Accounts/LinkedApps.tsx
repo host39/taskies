@@ -45,16 +45,17 @@ export function LinkedApps({
 }) {
   const sync = useSync();
   const { run } = useUi();
+  const state = useSyncState();
 
   if (!sync) return null;
   const { id } = account;
   const { links } = sync;
   const milestones = links.milestonesAccount(id);
   const link = links.view(id);
-  const blocked = sync.encryption(id).enabled
-    ? "Linked apps are unavailable while end-to-end encryption is on."
-    : !signedIn
-      ? "Sign in to Taskies to use linked apps."
+  const blocked = !signedIn
+    ? "Sign in to Taskies to use linked apps."
+    : state?.status[id]?.status === "locked"
+      ? "Open Your Taskies Account to Use Linked Apps."
       : null;
   const again = link?.status === "signedOut";
   return (
