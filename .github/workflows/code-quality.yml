@@ -312,6 +312,14 @@ jobs:
           bash apps/api/tests/authelia/run.sh
           AUTHELIA_TEST_MODE=forward bash apps/api/tests/authelia/run.sh
 
+      - name: Sign in through Caddy and real Authelia forward auth
+        env:
+          AUTHELIA_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          AUTHELIA_TEST_MODE: forward
+          AUTHELIA_TEST_PROXY: caddy
+          CHROME_BIN: google-chrome
+        run: bash apps/api/tests/authelia/run.sh
+
       - name: Verify the static container and manual migration command
         if: needs.scope.outputs.image == 'true' && github.event_name != 'push'
         run: |
