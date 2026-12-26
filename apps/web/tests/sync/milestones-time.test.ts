@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, expect, rstest, test } from "@rstest/core";
 import { apiRoutes, type PairedTimeSnapshot } from "@taskies/contracts";
-import { loadTestDomain } from "@test/domain";
-import { savedPair } from "@test/milestones";
+import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { milestonesVault, savedPair } from "@test/milestones";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
@@ -14,7 +14,9 @@ const milestones = "https://plan.example.org";
 const remoteId = "01934567-89ab-7cde-8fab-123456789abc";
 const sourceOwner = "8e97b571-a51b-46db-a6f5-24df3595b281";
 
-beforeAll(loadTestDomain);
+beforeAll(async () => {
+  await Promise.all([loadTestDomain(), loadTestCrypto()]);
+});
 afterEach(() => {
   rstest.unstubAllGlobals();
 });
@@ -25,6 +27,7 @@ test("opts in to a complete source snapshot and retries an authoritative removal
   const adapter: Adapter = {
     async run({ account, changes }) {
       return {
+        memory: milestonesVault(),
         state: {},
         warnings: [],
         done: changes.map(({ entry }) => entry.id),

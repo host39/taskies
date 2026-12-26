@@ -296,6 +296,7 @@ export class Links {
     return this.serialize(id, async (signal) => {
       await waitForAccount(this.sync.idle(id), signal);
       await this.requireOpen(id, signal, false);
+      this.requireMilestonesAccess(id);
       const { taskies, owner } = await this.identify(id, signal);
       const token = this.sync.secret(id);
       if (!token) throw inactive();
@@ -388,8 +389,23 @@ export class Links {
     );
   }
 
+  /** Milestones writes use the Taskies server to open the account. */
+  milestonesUnavailable(id: string): string | undefined {
+    const { access } = this.sync.encryption(id);
+    if (access === "server") return;
+    if (access === "only_my_devices")
+      return "Milestones needs your Taskies server to be able to open this account.";
+    return "Sync your Taskies account to check whether it can connect to Milestones.";
+  }
+
+  private requireMilestonesAccess(id: string) {
+    const reason = this.milestonesUnavailable(id);
+    if (reason) throw new PeerError(reason, 403);
+  }
+
   /** The canonical address of an `app` server, once it says that it takes links from Taskies. */
-  async reach(app: PeerApp, address: string): Promise<string> {
+  async reach(id: string, app: PeerApp, address: string): Promise<string> {
+    if (app === "milestones") this.requireMilestonesAccess(id);
     const server = peerBase(address);
     await new Peer(server, new AbortController().signal, undefined, app).enabled();
     return server;
@@ -402,6 +418,7 @@ export class Links {
   async connect(id: string, app: PeerApp, address: string, token: string) {
     const server = peerBase(address);
     try {
+      if (app === "milestones") this.requireMilestonesAccess(id);
       if (app === "habits") await this.habits.run(id, { server, token });
       else await this.signInMilestones(id, server, token);
     } catch (error) {
@@ -413,6 +430,7 @@ export class Links {
   private signInMilestones(id: string, server: string, token: string) {
     return this.serialize(id, async (signal) => {
       await this.requireOpen(id, signal, false);
+      this.requireMilestonesAccess(id);
       const identity = await this.identify(id, signal);
       const current = this.milestones.get(id);
       const peer = new Peer(server, signal, undefined, "milestones");
@@ -1024,14 +1042,17 @@ export class Links {
     peer: Peer,
     signal: AbortSignal
   ) {
+    this.requireMilestonesAccess(id);
     const identity = await this.identify(id, signal);
     if (!sameAccount(pair, identity.taskies, identity.owner, pair.server)) throw different();
+    this.requireMilestonesAccess(id);
     const capability = await peer.enabled();
     if (capability.app !== "milestones" || !capability.referenceWrites)
       throw new PeerError("This Milestones server does not allow task links.", 403);
     if ((await peer.subject(pair.token)) !== pair.userId) throw different();
     signal.throwIfAborted();
     if (!this.open.has(id) || !this.eligible(id)) throw inactive();
+    this.requireMilestonesAccess(id);
     return capability;
   }
 

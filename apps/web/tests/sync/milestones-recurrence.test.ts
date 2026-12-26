@@ -1,8 +1,8 @@
 import { afterEach, beforeAll, expect, rstest, test } from "@rstest/core";
 import { apiRoutes } from "@taskies/contracts";
 import type { Task } from "@taskies/wasm";
-import { loadTestDomain } from "@test/domain";
-import { savedPair } from "@test/milestones";
+import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { milestonesVault, savedPair } from "@test/milestones";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
@@ -12,7 +12,9 @@ import type { PeerPush } from "@web/sync/peer";
 import type { Adapter } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
 
-beforeAll(loadTestDomain);
+beforeAll(async () => {
+  await Promise.all([loadTestDomain(), loadTestCrypto()]);
+});
 afterEach(() => {
   rstest.unstubAllGlobals();
 });
@@ -34,6 +36,7 @@ test("recovers an accepted Exercise completion after restart and forwards its un
   const adapter: Adapter = {
     async run({ account, changes }) {
       return {
+        memory: milestonesVault(),
         state: {},
         warnings: [],
         done: changes.map(({ entry }) => entry.id),
