@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import contextmanager, suppress
+import errno
 import hashlib
 import json
 import os
@@ -50,9 +51,10 @@ class WebDriver:
                 return json.load(reply)["value"]
         except HTTPError as error:
             problem = json.load(error)["value"]
-            if problem.get("error") == "no such element":
+            code = problem.get("error")
+            if code == "no such element":
                 return None
-            raise RuntimeError(f"WebDriver {method} {path}: {problem.get('message')}") from error
+            raise RuntimeError(f"WebDriver {method} {path}: {code}: {problem.get('message')}") from error
 
     def ready(self):
         try:
@@ -166,6 +168,7 @@ def exercise(driver, profile, receipt):
     driver.click("main button.add-row")
     driver.type(QUICK_ADD + ' input[aria-label="Task name"]', "Attachment smoke")
     driver.click(QUICK_ADD + ' button[type="submit"]')
+    wait_for("the saved task dialog to close", lambda: not driver.locate(QUICK_ADD))
     driver.click("main button[data-open-task]")
     file_input = 'section[aria-label="Attachments"] input[type="file"]'
     for fixture in (text, image):
@@ -176,12 +179,16 @@ def exercise(driver, profile, receipt):
         driver.click(f'button[aria-label="Preview {fixture.name}"]')
         return f'dialog[open][aria-label="Preview {fixture.name}"]'
 
+    def dismiss(current):
+        driver.click(current + ' button[aria-label="Close Preview"]')
+        wait_for("the preview to close", lambda: not driver.locate(current))
+
     current = preview(text)
     wait_for("the real text preview", lambda: driver.run(
         "return document.querySelector(arguments[0])?.value === arguments[1]",
         current + ' textarea[aria-label="Attachment Text"]', text.read_text(),
     ))
-    driver.click(current + ' button[aria-label="Close Preview"]')
+    dismiss(current)
 
     def show_choice():
         current = preview(image)
@@ -201,8 +208,7 @@ def exercise(driver, profile, receipt):
         return current, options
 
     current, _ = show_choice()
-    driver.click(current + ' button[aria-label="Close Preview"]')
-    wait_for("the preview to close", lambda: not driver.locate(current))
+    dismiss(current)
     if receipt.exists() or list((profile / "cache").rglob("opened-attachments/*/*")):
         raise RuntimeError("Dismissing the preview should not dispatch or stage the file")
 
@@ -222,6 +228,29 @@ def exercise(driver, profile, receipt):
             or "opened-attachments" not in Path(record["path"]).parts):
         raise RuntimeError("The handler did not receive the original PNG in the private attachment cache")
     print("Text and PNG previewed. Dismissal opened nothing. Confirmed Open handed off the same PNG once.")
+
+
+def detach_document_portal(runtime):
+    # The private D-Bus session can exit before its FUSE mount is detached.
+    documents = runtime / "doc"
+    def mounted():
+        try:
+            return documents.stat().st_dev != runtime.stat().st_dev
+        except FileNotFoundError:
+            return False
+        except OSError as failure:
+            if failure.errno not in (errno.ECONNABORTED, errno.ENOTCONN):
+                raise
+            return True
+
+    if not mounted():
+        return
+    unmount = shutil.which("fusermount3") or shutil.which("fusermount")
+    if not unmount:
+        raise RuntimeError("Cannot detach the disposable document portal without fusermount")
+    result = subprocess.run([unmount, "-uz", str(documents)], check=False)
+    if result.returncode and mounted():
+        result.check_returncode()
 
 
 def main():
@@ -257,9 +286,12 @@ def main():
         environment["XDG_RUNTIME_DIR"] = str(runtime)
         environment["APPIMAGE_EXTRACT_AND_RUN"] = "1"
         receipt = None if args.launch_only else mime_handler(profile, environment)
-        with launch(binary, environment) as driver:
-            if receipt is not None:
-                exercise(driver, profile, receipt)
+        try:
+            with launch(binary, environment) as driver:
+                if receipt is not None:
+                    exercise(driver, profile, receipt)
+        finally:
+            detach_document_portal(runtime)
 
 
 if __name__ == "__main__":
