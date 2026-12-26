@@ -70,6 +70,10 @@ fn main() -> Result<(), Failure> {
     let base = args
         .next()
         .unwrap_or_else(|| "http://localhost:3000".to_owned());
+    if base == "--generate-setup" {
+        writeln!(std::io::stdout(), "{}", rsauth::opaque::generate_setup())?;
+        return Ok(());
+    }
     let setup = args.next().unwrap_or_default();
     let public = args.next().unwrap_or_else(|| base.clone());
     if !local(&base) {

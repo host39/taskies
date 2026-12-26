@@ -36,6 +36,10 @@ on:
         description: Test attachment preview and handoff in the installed Linux package
         type: boolean
         default: false
+      installed_android_upgrade:
+        description: Verify a same-key Android upgrade on a disposable emulator
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -84,7 +88,7 @@ jobs:
         run: echo "version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
 
       - name: Install wasm-bindgen CLI
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
 
@@ -177,7 +181,7 @@ jobs:
         run: echo "version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
 
       - name: Install wasm-bindgen CLI
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
 
@@ -246,11 +250,12 @@ jobs:
             apps/apk/gen/android/app/src/main/AndroidManifest.xml \
             apps/web/src/sync/davx.ts 'apps/apk/**/Sync*.kt' apps/apk/src/sync.rs \
             packages/native/src/headless.rs apps/web/src/background \
+            apps/web/src/components/Time apps/web/src/components/TaskSheet \
             .github/workflows/native.yml; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Test the task providers and the background sync on Android
+      - name: Test task providers, background sync, and compact timer on Android
         if: steps.device.outputs.run == 'true'
         timeout-minutes: 25
         run: |
@@ -288,7 +293,17 @@ jobs:
             exit 1
           fi
           cd apps/apk/gen/android
-          ./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug
+          ./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug \
+            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CompactTimerTest
+          # Connected tests usually uninstall the APK. Clear its data only if it remains.
+          if [[ "$(adb shell pm path app.taskies | tr -d '\r')" == package:* ]]; then
+            adb shell pm clear app.taskies
+          fi
+          adb shell wm density 320
+          adb shell wm size 720x1560
+          adb shell cmd uimode night no
+          ./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug \
+            -Pandroid.testInstrumentationRunnerArguments.class=app.taskies.CompactTimerTest
 
       - name: Keep the APK
         if: github.event_name != 'release'
@@ -311,6 +326,63 @@ jobs:
           path: taskies-android-arm64-unsigned.apk
           if-no-files-found: error
           retention-days: 7
+
+  installed-android-upgrade:
+    name: Installed Android upgrade with a disposable key
+    if: github.event_name == 'workflow_dispatch' && inputs.installed_android_upgrade
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update --target wasm32-unknown-unknown,x86_64-linux-android
+
+      - name: Read the wasm-bindgen version
+        id: bindgen
+        run: echo "version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Build both unsigned versions
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          pnpm install --frozen-lockfile
+          mkdir -p "$RUNNER_TEMP/taskies-upgrade-apks"
+          bash apps/apk/tests/upgrade/build.sh "$RUNNER_TEMP/taskies-upgrade-apks"
+
+      - name: Allow the hosted runner to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-taskies-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Verify the Android package upgrade
+        run: |
+          bash apps/apk/tests/upgrade/run-hosted.sh \
+            "$RUNNER_TEMP/taskies-upgrade-apks/1.apk" "$RUNNER_TEMP/taskies-upgrade-apks/2.apk"
 
   sign-android:
     name: Sign the Android release APK

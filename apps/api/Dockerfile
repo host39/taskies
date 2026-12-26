@@ -2,7 +2,7 @@
 # Build from the repository root. See docs/deployment-container.md.
 
 # The pinned Rust image brings the C compiler, linker, and CA bundle, so nothing is installed here.
-FROM rust:1.100.1-alpine@sha256:68c96a48cf7f805dc474b7f73379b03b79753d9894bf35d2fbdfa5c59b06e8b0 AS build
+FROM rust:1.100.1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS build
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 WORKDIR /app
 
@@ -25,6 +25,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && ! grep -Eq 'INTERP|NEEDED' /out.elf
 
 FROM scratch
+# Use the same production bundle as the web release archive. Copy only its runtime files.
+# Keep /web searchable when COPY creates it, and keep the bundle files read-only.
+COPY --chmod=u=rX,go=rX apps/web/dist/index.html apps/web/dist/manifest.webmanifest apps/web/dist/service-worker.js apps/web/dist/favicon.svg /web/
+COPY --chmod=u=rX,go=rX apps/web/dist/icons/ /web/icons/
+COPY --chmod=u=rX,go=rX apps/web/dist/static/ /web/static/
 COPY --from=build --chmod=0555 /out/server /server
 COPY --from=build --chmod=0555 /out/taskies-mcp /taskies-mcp
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
@@ -32,6 +37,7 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifica
 COPY --from=build --chown=10001:10001 --chmod=0700 /out/data /data
 
 USER 10001:10001
-ENV HOST=0.0.0.0 PORT=3000
+ENV HOST=0.0.0.0 PORT=3000 TASKIES_WEB_DIR=/web
 EXPOSE 3000
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 CMD ["/server", "health"]
 ENTRYPOINT ["/server"]
