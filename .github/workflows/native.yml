@@ -68,6 +68,10 @@ on:
         description: Check foreground takeover of an offline reminder page on a disposable Android emulator
         type: boolean
         default: false
+      installed_reminder_periodic:
+        description: Check periodic offline reminder refresh on a disposable Android emulator
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -340,6 +344,7 @@ jobs:
         if: steps.device.outputs.run == 'true'
         timeout-minutes: 30
         env:
+          REMINDER_PERIODIC: ${{ inputs.installed_reminder_periodic }}
           REMINDER_FOREGROUND: ${{ inputs.installed_reminder_foreground }}
           REMINDER_TIMEZONE: ${{ inputs.installed_reminder_timezone }}
           TEST_ATTACHMENT_HANDOFF: ${{ inputs.installed_android_attachment_handoff }}
@@ -381,6 +386,7 @@ jobs:
           modes=()
           if [[ "$REMINDER_TIMEZONE" == 'true' ]]; then modes+=(clock); fi
           if [[ "$REMINDER_FOREGROUND" == 'true' ]]; then modes+=(foreground); fi
+          if [[ "$REMINDER_PERIODIC" == 'true' ]]; then modes+=(periodic); fi
           if (( ${#modes[@]} )); then
             serial=$(adb get-serialno)
             (
