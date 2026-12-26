@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use taskies_domain::{Label, Task};
 
 use crate::dav::{DavResponse, canonical, resource};
+use crate::error::CaldavError;
 use crate::mapping::{Mapping, read, write};
 use crate::sync::state::{SyncItem, SyncState};
 
@@ -154,19 +155,19 @@ pub fn confirm(mut state: SyncState, request: &DavRequest, etag: Option<String>)
 }
 
 /// Settles a `412 Precondition Failed`: the caller fetched the resource again (`current`,
-/// with its ETag and data, or none when it is gone) and passes the local task (none for a
-/// deletion). The later `LAST-MODIFIED` / `updatedAt` wins, as on the Taskies API; a server
-/// copy that changed after a local deletion wins, so nothing is lost.
+/// with its status, ETag and data, or none if absence was confirmed) and passes the local
+/// task (none for a deletion). A failed or unreadable fetch cannot settle the local change.
+/// The later `LAST-MODIFIED` / `updatedAt` wins, as on the Taskies API; a server copy that
+/// changed after a local deletion wins.
 pub fn resolve(
     mut state: SyncState,
     request: &DavRequest,
     current: Option<&DavResponse>,
     local: Option<&Task>,
     mapping: &Mapping,
-) -> Resolved {
+) -> Result<Resolved, CaldavError> {
     let href = canonical(&request.href);
-    let data = current.and_then(|current| current.data.as_deref());
-    let (Some(current), Some(data)) = (current, data) else {
+    let Some(current) = current.filter(|response| response.status != Some(404)) else {
         // Gone from the server: upload a change again as new; a deletion is done.
         state.items.remove(&href);
         let retry = (request.method == Method::Put && local.is_some()).then(|| DavRequest {
@@ -174,20 +175,27 @@ pub fn resolve(
             if_none_match: true,
             ..request.clone()
         });
-        return Resolved {
+        return Ok(Resolved {
             state,
             retry,
             ..Resolved::default()
-        };
+        });
     };
-    let etag = current.etag.clone().unwrap_or_default();
-    let Ok(remote) = read(data, mapping, local) else {
-        // Unreadable on the server: keep it there and the local copy here.
-        return Resolved {
-            state,
-            ..Resolved::default()
-        };
-    };
+    if let Some(status) = current.status.filter(|status| !(200..300).contains(status)) {
+        return Err(CaldavError::xml(format!(
+            "could not read the task after a conflict (HTTP {status})"
+        )));
+    }
+    let data = current
+        .data
+        .as_deref()
+        .ok_or_else(|| CaldavError::xml("the conflict response did not contain calendar data"))?;
+    let etag = current
+        .etag
+        .as_ref()
+        .filter(|etag| !etag.trim().is_empty())
+        .ok_or_else(|| CaldavError::xml("the conflict response did not contain an ETag"))?;
+    let remote = read(data, mapping, local)?;
     state.items.insert(
         href.clone(),
         SyncItem {
@@ -198,25 +206,25 @@ pub fn resolve(
         },
     );
     if let Some(local) = local.filter(|local| local.updated_at > remote.task.updated_at) {
-        let body = write(Some(data), local, mapping).unwrap_or_default();
+        let body = write(Some(data), local, mapping)?;
         let retry = (body != data).then(|| DavRequest {
             method: Method::Put,
             href,
             task_id: local.id.clone(),
-            if_match: (!etag.is_empty()).then_some(etag),
+            if_match: Some(etag.clone()),
             if_none_match: false,
             body: Some(body),
         });
-        return Resolved {
+        return Ok(Resolved {
             state,
             retry,
             ..Resolved::default()
-        };
+        });
     }
-    Resolved {
+    Ok(Resolved {
         state,
         retry: None,
         task: Some(remote.task),
         labels: remote.labels,
-    }
+    })
 }

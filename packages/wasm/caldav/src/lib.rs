@@ -231,11 +231,8 @@ pub fn resolve_conflict(
     let current: Option<DavResponse> = optional(current)?;
     let local: Option<Task> = optional(local)?;
     let mapping: Mapping = read(mapping)?;
-    write(&taskies_caldav::resolve(
-        state,
-        &request,
-        current.as_ref(),
-        local.as_ref(),
-        &mapping,
-    ))
+    let resolved =
+        taskies_caldav::resolve(state, &request, current.as_ref(), local.as_ref(), &mapping)
+            .map_err(|error| JsError::new(&error.to_string()))?;
+    write(&resolved)
 }

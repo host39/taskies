@@ -229,7 +229,8 @@ export function confirmPush(
 
 /**
  * Settles a `412` (or a `404` on an `If-Match` upload): `current` is the resource fetched
- * again (none when it is gone), `local` the device's task (none for a deletion).
+ * again (none only when absence was confirmed), `local` the device's task (none for a deletion).
+ * An unreadable or unavailable copy leaves the change queued.
  */
 export function resolveConflict(
   state: SyncState,

@@ -591,6 +591,44 @@ function newTask(project: string, id: string, title: string, extra: Partial<Task
     expect(device.outbox.size).toBe(0);
   });
 
+  test.each([
+    { label: "an unavailable response", status: 503, body: "", etag: null },
+    { label: "an unreadable calendar", status: 200, body: "not iCalendar", etag: '"fresh"' },
+    { label: "a response without an ETag", status: 200, body: null, etag: null },
+  ])("keeps a queued deletion after $label on a conflict read", async (failure) => {
+    const here = place("conflict-read");
+    const id = "conflict-read-1";
+    let failed = false;
+    const fetcher: Fetch = async (input, init) => {
+      if (!failed || !String(input).endsWith(`/${id}.ics`)) return real(input, init);
+      if (init?.method === "DELETE") return new Response(null, { status: 412 });
+      if (init?.method === "GET") {
+        const headers = failure.etag ? { etag: failure.etag } : undefined;
+        return new Response(failure.body ?? (await here.text(id)), {
+          status: failure.status,
+          headers,
+        });
+      }
+      return real(input, init);
+    };
+    const device = await here.open(here.device(fetcher));
+    device.save(newTask(here.project.id, id, "Original task"));
+    await device.sync();
+    const state = device.state;
+    device.remove(id);
+    failed = true;
+
+    await expect(device.sync()).rejects.toThrow();
+    expect(device.state).toEqual(state);
+    expect(device.outbox.has(id)).toBe(true);
+    expect(await here.text(id)).toContain("SUMMARY:Original task");
+
+    failed = false;
+    await device.sync();
+    expect(device.outbox.has(id)).toBe(false);
+    expect(await here.text(id)).toBeNull();
+  });
+
   test("deletes travel both ways", async () => {
     const here = place("delete");
     const device = await here.open(here.device());

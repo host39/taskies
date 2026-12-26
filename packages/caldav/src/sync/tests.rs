@@ -421,7 +421,8 @@ fn a_conflict_goes_to_the_later_change() {
         Some(&current),
         Some(&newer),
         &mapping(),
-    );
+    )
+    .expect("readable conflict");
     let retry = resolved.retry.expect("retries");
     assert_eq!(retry.if_match.as_deref(), Some("\"n3\""));
     assert!(
@@ -441,7 +442,8 @@ fn a_conflict_goes_to_the_later_change() {
         Some(&current),
         Some(&older),
         &mapping(),
-    );
+    )
+    .expect("readable conflict");
     assert_eq!(resolved.retry, None);
     assert_eq!(
         resolved.task.map(|task| task.title).as_deref(),
@@ -450,9 +452,48 @@ fn a_conflict_goes_to_the_later_change() {
 }
 
 #[test]
+fn a_conflict_read_without_valid_data_and_etag_cannot_settle_the_write() {
+    let href = "/cal/tasks/nc.ics";
+    let local = remote(NEXTCLOUD);
+    let status_error = DavResponse {
+        status: Some(503),
+        ..listed(href, "\"n2\"")
+    };
+    let no_etag = DavResponse {
+        data: Some(NEXTCLOUD.to_owned()),
+        href: href.to_owned(),
+        ..DavResponse::default()
+    };
+    let malformed = fetched(href, "\"n2\"", "not a calendar");
+    for response in [status_error, no_etag, malformed] {
+        assert!(
+            resolve(
+                state(),
+                &put("pending"),
+                Some(&response),
+                Some(&local),
+                &mapping()
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn a_change_to_a_deleted_resource_is_uploaded_as_new() {
     let local = remote(NEXTCLOUD);
-    let resolved = resolve(state(), &put("body"), None, Some(&local), &mapping());
+    let response = DavResponse {
+        status: Some(404),
+        ..DavResponse::default()
+    };
+    let resolved = resolve(
+        state(),
+        &put("body"),
+        Some(&response),
+        Some(&local),
+        &mapping(),
+    )
+    .expect("confirmed deletion");
     let retry = resolved.retry.expect("retries");
     assert!(retry.if_none_match);
     assert_eq!(retry.if_match, None);
@@ -469,7 +510,8 @@ fn a_server_edit_beats_a_local_deletion() {
         ..DavRequest::default()
     };
     let current = fetched("/cal/tasks/nc.ics", "\"n2\"", NEXTCLOUD);
-    let resolved = resolve(state(), &delete, Some(&current), None, &mapping());
+    let resolved =
+        resolve(state(), &delete, Some(&current), None, &mapping()).expect("readable conflict");
     assert_eq!(resolved.retry, None);
     assert_eq!(
         resolved.task.map(|task| task.id).as_deref(),
