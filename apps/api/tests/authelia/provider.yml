@@ -43,7 +43,9 @@ identity_providers:
         consent_mode: "implicit"
         require_pkce: true
         pkce_challenge_method: "S256"
-        redirect_uris: ["http://127.0.0.1:5487/auth/callback"]
+        redirect_uris:
+          - "http://127.0.0.1:5487/auth/callback"
+          - "http://127.0.0.1:5489/callback"
         scopes: ["openid", "profile", "email"]
         grant_types: ["authorization_code"]
         response_types: ["code"]

@@ -303,6 +303,10 @@ fn read(base: &str, plain: bool) -> BridgeResult<Url> {
 }
 
 #[cfg(test)]
+#[path = "../tests/hosted/authelia.rs"]
+mod authelia;
+
+#[cfg(test)]
 mod tests {
     use rcgen::{CertifiedKey, generate_simple_self_signed};
     use rustls::crypto::aws_lc_rs::{self, kx_group};

@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { connect as connectMcp } from "../support/mcp-client.mjs";
 
 const forward = process.env.AUTHELIA_TEST_MODE === "forward";
 const multi = process.env.AUTHELIA_TEST_MODE === "multi";
 const web = forward ? "https://127.0.0.1:5488" : "http://127.0.0.1:5487";
-const [directory, fingerprint] = process.argv.slice(2);
+const [directory, fingerprint, hosted] = process.argv.slice(2);
 const primary = {
   api: forward ? web : "http://127.0.0.1:5486",
   provider: "https://127.0.0.1:5485",
@@ -98,6 +101,31 @@ function inPage(origin, operation, input) {
       Array.from(document.querySelectorAll(selector)).find(e => e.textContent.trim() === title);
     return (${operation})(${JSON.stringify(input)}, { exact });
   })()`;
+}
+
+// Reuse the portal session from the web sign-in. The OAuth client only talks to hosted MCP.
+async function verifyHosted(send, page) {
+  const callback = createServer((_request, response) => response.end("Connected")).unref();
+  try {
+    const tool = await connectMcp(hosted, callback, async (url) => {
+      await send("Page.navigate", { url });
+      await page("Allow read-only access through Authelia", hosted, () => {
+        const form = document.querySelector('form[action="/authorize"]');
+        const provider = form?.querySelector('button[value="provider"]');
+        if (!provider || !form.elements.read_only) return false;
+        form.elements.read_only.checked = true;
+        provider.click();
+        return true;
+      });
+    });
+    const result = await tool(1, "list_projects", {});
+    assert(Array.isArray(result.projects));
+    await writeFile(join(directory, "mcp-connected"), "");
+    process.stdout.write("Hosted MCP signed in with Authelia and listed projects.\n");
+  } finally {
+    callback.close();
+    callback.closeAllConnections();
+  }
 }
 
 async function verify() {
@@ -288,6 +316,7 @@ async function verify() {
     );
     return;
   }
+  if (hosted) await verifyHosted(send, page);
   if (forward) await signInAgain(primary);
   process.stdout.write(
     forward

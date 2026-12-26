@@ -327,13 +327,13 @@ jobs:
       - name: Run sync tests against the API
         run: make test-sync
 
-      - name: Sign in and sync with a real Authelia provider
+      - name: Sign in to the web app and hosted MCP with real Authelia
         env:
           AUTHELIA_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           CHROME_BIN: google-chrome
         run: |
           PUBLIC_API_URL=http://127.0.0.1:5486 pnpm --filter @taskies/web build
-          bash apps/api/tests/authelia/run.sh
+          AUTHELIA_TEST_MODE=hosted bash apps/api/tests/authelia/run.sh
           AUTHELIA_TEST_MODE=forward bash apps/api/tests/authelia/run.sh
 
       - name: Switch accounts signed in through two real Authelia providers

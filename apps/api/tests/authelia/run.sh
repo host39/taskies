@@ -19,7 +19,7 @@ proxy="${AUTHELIA_TEST_PROXY:-node}"
 public_api="http://127.0.0.1:$api_port"
 forward_env=()
 case "$mode" in
-  oidc|multi) methods=oidc ;;
+  oidc|multi|hosted) methods=oidc ;;
   forward)
     methods=oidc,forward
     public_api="https://127.0.0.1:5488"
@@ -28,7 +28,7 @@ case "$mode" in
   *) printf 'Unsupported test mode: %s\n' "$mode" >&2; exit 1 ;;
 esac
 case "$mode:$proxy" in
-  oidc:node|multi:node|forward:node|forward:caddy) ;;
+  oidc:node|multi:node|hosted:node|forward:node|forward:caddy) ;;
   *) printf 'Use AUTHELIA_TEST_PROXY=caddy only in forward mode.\n' >&2; exit 1 ;;
 esac
 if [[ "$proxy" == caddy ]]; then
@@ -114,7 +114,8 @@ start_provider() {
   local directory="$1" host="$2" port="$3" client="$4" username="$5" label="$6" password="$7"
   local digest
   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$directory/oidc.key" 2>/dev/null
-  awk -v key="$directory/oidc.key" -v host="$host" -v port="$port" -v client="$client" '
+  awk -v mode="$mode" -v key="$directory/oidc.key" -v host="$host" -v port="$port" -v client="$client" '
+    /:5489\/callback/ && mode != "hosted" { next }
     /%%OIDC_SIGNING_KEY%%/ { while ((getline line < key) > 0) print "          " line; close(key); next }
     /domain: "127\.0\.0\.1"/ { sub(/127\.0\.0\.1/, host) }
     { gsub(/127\.0\.0\.1:5485/, host ":" port); sub(/taskies-smoke/, client); print }
@@ -215,5 +216,14 @@ if [[ "$mode" == forward ]]; then
   test "$status" = 401
 fi
 
-env AUTHELIA_TEST_MODE="$mode" CHROME_BIN="$chrome" OIDC_SETUP="$setup" OIDC_PASSWORD="$password" "${second_env[@]}" \
-  node "$here/browser.mjs" "$work" "$fingerprint"
+browser_env=(AUTHELIA_TEST_MODE="$mode" CHROME_BIN="$chrome" OIDC_SETUP="$setup" OIDC_PASSWORD="$password")
+if [[ "$mode" == hosted ]]; then
+  # The test starts the hosted router, then drives the same web sign-in and an MCP read.
+  cd "$repo"
+  env "${browser_env[@]}" AUTHELIA_TEST_DIR="$work" AUTHELIA_TEST_PIN="$fingerprint" \
+    cargo test --locked -p taskies-mcp --lib client::authelia::hosted_mcp_chromium_authelia \
+    -- --ignored --exact --nocapture
+  test -f "$work/mcp-connected"
+else
+  env "${browser_env[@]}" "${second_env[@]}" node "$here/browser.mjs" "$work" "$fingerprint"
+fi
