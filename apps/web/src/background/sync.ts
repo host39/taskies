@@ -6,38 +6,42 @@ import { loadDomain } from "@taskies/wasm";
 import { hostFetch, hostInvoke, type Port } from "@web/background/host";
 import { log } from "@web/logging";
 import { routeFetch } from "@web/native";
-import { MobileSchedule } from "@web/reminders/mobile";
+import { MobileSchedule, scheduleAndroidReminders } from "@web/reminders/mobile";
 import { type Notifier, Reminders } from "@web/reminders/reminders";
 import { NativeStore } from "@web/store/native";
+import { SETTINGS } from "@web/store/types";
 import { syncAdapters } from "@web/sync/adapters";
 import { Sync } from "@web/sync/engine";
 import { NativeKeys } from "@web/sync/keys";
 import { AndroidWidgets } from "@web/widgets/android";
+import { reviewStored } from "@web/workspace/recovery";
 import { Workspace } from "@web/workspace/workspace";
 
 type Answer = "running" | "done" | "failed";
 
 /** Runs `job` when the worker asks for a sync, and tells it how that ended once. */
-export function answerWorker(job: () => Promise<void>): void {
-  let state: Answer | undefined;
-  (globalThis as { taskiesSync?: () => Answer }).taskiesSync = () => {
-    if (state === "done" || state === "failed") {
-      const end = state;
+export function answerWorker(job: (remindersOnly: boolean) => Promise<void>): void {
+  let state: { remindersOnly: boolean; answer: Answer } | undefined;
+  (globalThis as { taskiesSync?: (remindersOnly?: boolean) => Answer }).taskiesSync = (
+    remindersOnly = false
+  ) => {
+    if (state?.answer === "running") return "running";
+    if (state?.remindersOnly === remindersOnly) {
+      const { answer } = state;
       state = undefined;
-      return end;
+      return answer;
     }
-    if (!state) {
-      state = "running";
-      job().then(
-        () => {
-          state = "done";
-        },
-        (error: unknown) => {
-          log("warn", "web.sync.background.failed", { error: String(error) });
-          state = "failed";
-        }
-      );
-    }
+    const request = { remindersOnly, answer: "running" as Answer };
+    state = request;
+    job(remindersOnly).then(
+      () => {
+        request.answer = "done";
+      },
+      (error: unknown) => {
+        log("warn", "web.sync.background.failed", { error: String(error) });
+        request.answer = "failed";
+      }
+    );
     return "running";
   };
 }
@@ -76,9 +80,17 @@ export function startBackgroundPage(port: Port): void {
     hostFetch(invoke),
     globalThis.location.origin
   );
-  answerWorker(async () => {
+  answerWorker(async (remindersOnly) => {
     await loadDomain();
     const store = new NativeStore(invoke);
+    if (remindersOnly) {
+      if (!(await invoke<boolean>("plugin:notification|is_permission_granted"))) return;
+      const snapshot = await store.load();
+      reviewStored(snapshot);
+      const time = snapshot.settings.find((row) => row.id === SETTINGS)?.reminderTime;
+      await scheduleAndroidReminders(snapshot.tasks, time ? { time } : {});
+      return;
+    }
     const workspace = await Workspace.open(store);
     // DAVx⁵ lists need the app's activity, so they wait for the open app.
     const sync = await Sync.open(workspace, store, syncAdapters(), {

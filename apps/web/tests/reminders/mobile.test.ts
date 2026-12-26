@@ -1,6 +1,13 @@
 import { describe, expect, test } from "@rstest/core";
 import type { Alarm, Task } from "@taskies/wasm";
-import { alarmId, toQueued, toScheduled, wallClock } from "@web/reminders/mobile";
+import {
+  alarmId,
+  toQueued,
+  toScheduled,
+  toScheduledSnoozes,
+  wallClock,
+} from "@web/reminders/mobile";
+import { forgetStoredSnoozes, storedSnoozes } from "@web/reminders/reminders";
 
 const alarm = (taskId: string, at: string, mode: Alarm["mode"] = "once"): Alarm => ({
   taskId,
@@ -45,5 +52,37 @@ describe("mobile scheduling", () => {
       ])
     ).toEqual([{ taskId: "a", action: "snooze", at: 1 }]);
     expect(toQueued("nope")).toEqual([]);
+  });
+
+  test("keeps the absolute deadline when the legacy wall time represents another instant", () => {
+    const now = wallClock("2026-12-10T09:30:00").getTime();
+    const until = "2026-12-10T11:45:00";
+    const deadline = now + 15 * 60_000 + 123;
+    const task = { id: "task-1", title: "Pills" } as Task;
+    const tasks = new Map([[task.id, task]]);
+    const [absolute] = toScheduledSnoozes([{ taskId: task.id, until, deadline }], tasks, now);
+    const [legacy] = toScheduledSnoozes([{ taskId: task.id, until }], tasks, now);
+    expect(absolute).toMatchObject({ at: deadline, snoozed: true, legacySnooze: false });
+    expect(legacy).toMatchObject({
+      at: wallClock(until).getTime(),
+      snoozed: true,
+      legacySnooze: true,
+    });
+    expect(absolute?.id).toBe(legacy?.id);
+  });
+
+  test("clears the migrated snooze without deleting a newer action", () => {
+    const original = { taskId: "task-1", until: "2026-12-10T09:45:00", deadline: 100 };
+    const newer = { ...original, deadline: 101 };
+    const migrated = { taskId: "task-2", until: original.until };
+    let raw = JSON.stringify([newer, migrated]);
+    const memory = {
+      getItem: () => raw,
+      setItem: (_: string, value: string) => {
+        raw = value;
+      },
+    };
+    forgetStoredSnoozes(memory, [original, migrated]);
+    expect(storedSnoozes(memory)).toEqual([newer]);
   });
 });

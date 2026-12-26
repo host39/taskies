@@ -7,19 +7,22 @@
 // alarm clock, with a looping sound and a lock screen alarm, until the person acts; what they
 // pressed waits in a queue that the app takes here.
 
-import { type Alarm, type Task, upcomingAlarms } from "@taskies/wasm";
+import { type Alarm, type ReminderOptions, type Task, upcomingAlarms } from "@taskies/wasm";
 import type * as NotificationPlugin from "@tauri-apps/plugin-notification";
 import { log } from "@web/logging";
 import { isAndroid } from "@web/native";
 import {
   type Action,
   describe,
+  forgetStoredSnoozes,
   local,
   type Memory,
   type Notifier,
   type Reminders,
   type Ring,
   SNOOZE_MINUTES,
+  type StoredSnooze,
+  storedSnoozes,
 } from "@web/reminders/reminders";
 import { localDateTime } from "@web/views/dates";
 import type { Workspace } from "@web/workspace/workspace";
@@ -48,6 +51,8 @@ export type Scheduled = {
   /** Epoch milliseconds. */
   at: number;
   mode: Alarm["mode"];
+  snoozed?: boolean;
+  legacySnooze?: boolean;
 };
 
 /** An action pressed on an Android alarm, waiting for the app. */
@@ -92,18 +97,66 @@ export async function openNotificationSettings(): Promise<void> {
 export function toScheduled(alarms: Alarm[], tasks: Map<string, Task>): Scheduled[] {
   return alarms.flatMap((alarm) => {
     const task = tasks.get(alarm.taskId);
-    if (!task) return [];
-    return [
-      {
-        id: alarmId(alarm),
-        taskId: task.id,
-        title: task.title,
-        body: describe(alarm, task),
-        at: wallClock(alarm.at).getTime(),
-        mode: alarm.mode,
-      },
-    ];
+    return task ? [scheduled(alarm, task)] : [];
   });
+}
+
+function scheduled(alarm: Alarm, task: Task): Scheduled {
+  return {
+    id: alarmId(alarm),
+    taskId: task.id,
+    title: task.title,
+    body: describe(alarm, task),
+    at: wallClock(alarm.at).getTime(),
+    mode: alarm.mode,
+  };
+}
+
+/** Projects the snoozes that may still need a native timer. Native timers take precedence. */
+export function toScheduledSnoozes(
+  snoozes: StoredSnooze[],
+  tasks: Map<string, Task>,
+  now: number
+): Scheduled[] {
+  return snoozes.flatMap((snooze) => {
+    const task = tasks.get(snooze?.taskId);
+    if (!task || typeof snooze.until !== "string") return [];
+    const legacySnooze = !Number.isFinite(snooze.deadline);
+    const at = legacySnooze ? wallClock(snooze.until).getTime() : Number(snooze.deadline);
+    if (!Number.isFinite(at) || at <= now || at > now + DAYS * 86_400_000) return [];
+    const alarm: Alarm = {
+      taskId: task.id,
+      at: snooze.until,
+      mode: task.reminderMode ?? "once",
+      reason: { kind: "snooze" },
+    };
+    return [{ ...scheduled(alarm, task), at, snoozed: true, legacySnooze }];
+  });
+}
+
+/** Projects the Android schedule from the workspace. Native retains absolute snooze times. */
+export async function scheduleAndroidReminders(
+  tasks: Task[],
+  options: ReminderOptions
+): Promise<void> {
+  const now = new Date();
+  const after = localDateTime(now);
+  const until = localDateTime(new Date(now.getTime() + DAYS * 86_400_000));
+  const active = tasks.filter((task) => task.completedAt === null && task.reminders?.length);
+  const upcoming = upcomingAlarms(active, [], after, until, options, LIMIT);
+  const byId = new Map(active.map((task) => [task.id, task]));
+  const memory = local();
+  const stored = storedSnoozes(memory);
+  const snoozes = toScheduledSnoozes(stored, byId, now.getTime());
+  await call("schedule", {
+    alarms: JSON.stringify([...toScheduled(upcoming, byId), ...snoozes]),
+    taskIds: [...byId.keys()],
+  });
+  const sent = new Set(snoozes.map((snooze) => snooze.taskId));
+  forgetStoredSnoozes(
+    memory,
+    stored.filter((snooze) => sent.has(snooze?.taskId))
+  );
 }
 
 /** Queued actions the app understands, oldest first. */
@@ -198,6 +251,7 @@ export class MobileNotifier implements Notifier {
 
 /** Keeps the system's scheduled reminders in step with the tasks. */
 export class MobileSchedule {
+  private work: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stops: (() => void)[] = [];
 
@@ -228,8 +282,8 @@ export class MobileSchedule {
     ]);
     this.stops.push(
       this.notifier.listen((taskId, action) => {
-        this.reminders
-          .handle(taskId, action)
+        const at = Date.now();
+        this.enqueue(() => this.reminders.handle(taskId, action, at, true))
           .then(() => this.soon())
           .catch((error: unknown) =>
             log("warn", "web.reminders.action.failed", { action, error: String(error) })
@@ -283,35 +337,32 @@ export class MobileSchedule {
   }
 
   /** Completes or snoozes what was pressed on Android alarms, as of when it was pressed. */
-  async drain(): Promise<void> {
-    try {
-      const { actions } = await call<{ actions: unknown }>("pending");
-      for (const item of toQueued(actions)) {
-        // Opening went to the task already (the alarm opened the app at it).
-        if (item.action === "open") continue;
-        await this.reminders.handle(item.taskId, item.action, item.at);
+  drain(): Promise<void> {
+    return this.enqueue(async () => {
+      try {
+        const { actions } = await call<{ actions: unknown }>("pending");
+        for (const item of toQueued(actions)) {
+          // Opening went to the task already (the alarm opened the app at it).
+          if (item.action === "open") continue;
+          await this.reminders.handle(item.taskId, item.action, item.at, true);
+        }
+      } catch (error) {
+        log("warn", "web.reminders.pending.failed", { error: String(error) });
       }
-    } catch (error) {
-      log("warn", "web.reminders.pending.failed", { error: String(error) });
-    }
+    });
   }
 
   /** Replaces the pending reminders with the coming week's. */
-  async schedule(): Promise<void> {
-    if ((await this.notifier.permission()) !== "granted") return;
-    const now = new Date();
-    const after = localDateTime(now);
-    const until = localDateTime(new Date(now.getTime() + DAYS * 86_400_000));
-    const tasks = this.workspace.getState().tasks.filter((task) => task.reminders?.length);
-    const upcoming = upcomingAlarms(
-      tasks,
-      this.reminders.snoozes(),
-      after,
-      until,
-      this.reminders.options(),
-      LIMIT
-    );
-    const byId = new Map<string, Task>(tasks.map((task) => [task.id, task]));
-    await call("schedule", { alarms: JSON.stringify(toScheduled(upcoming, byId)) });
+  schedule(): Promise<void> {
+    return this.enqueue(async () => {
+      if ((await this.notifier.permission()) !== "granted") return;
+      await scheduleAndroidReminders(this.workspace.getState().tasks, this.reminders.options());
+    });
+  }
+
+  private enqueue(job: () => Promise<void>): Promise<void> {
+    const result = this.work.then(job);
+    this.work = result.catch(() => undefined);
+    return result;
   }
 }
