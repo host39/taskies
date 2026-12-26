@@ -5,6 +5,8 @@ DROP TABLE backup_settings;
 DROP TABLE record_exits;
 DROP TABLE list_members;
 DROP TABLE records;
+DROP TABLE record_usage;
+DROP FUNCTION track_record_usage;
 DROP FUNCTION leave_records;
 DROP FUNCTION leave_changed_lists;
 DROP FUNCTION leave_deleted_list;

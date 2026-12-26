@@ -47,6 +47,48 @@ COMMENT ON COLUMN records.list_id IS 'The list (project id) of a live project, s
 COMMENT ON COLUMN records.group_id IS 'The rsauth group whose key encrypts the list, on its project; null for a list the server can read';
 COMMENT ON COLUMN records.paired_deletion IS 'Private Milestones references and parent ID from the previous live leaf task; read-only grants omit it';
 
+-- Charge the stored JSON size, the key and a fixed row cost. Tombstones
+-- keep their key and may still carry paired deletion metadata.
+CREATE TABLE record_usage (
+  user_id uuid PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+  bytes bigint NOT NULL CHECK (bytes >= 0)
+);
+
+-- Aggregate just the changed keys, once per statement and owner. An upsert
+-- fires both triggers, each with its own set of rows. A cascading delete
+-- must never reinsert the usage row of an account that no longer exists.
+CREATE FUNCTION track_record_usage() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP <> 'INSERT' THEN
+    UPDATE record_usage usage SET bytes = usage.bytes - removed.bytes
+    FROM (
+      SELECT user_id, sum(128 + octet_length(id) + coalesce(pg_column_size(data), 0)
+                          + coalesce(pg_column_size(paired_deletion), 0)) AS bytes
+      FROM old_records GROUP BY user_id
+    ) removed WHERE usage.user_id = removed.user_id;
+  END IF;
+  IF TG_OP <> 'DELETE' THEN
+    -- The new transition table can contain JSON from before compression.
+    -- Read the final sizes from the stored rows using their primary keys.
+    INSERT INTO record_usage (user_id, bytes)
+    SELECT user_id, sum(128 + octet_length(id) + coalesce(pg_column_size(records.data), 0)
+                        + coalesce(pg_column_size(records.paired_deletion), 0))
+    FROM new_records JOIN records USING (user_id, kind, id)
+    GROUP BY user_id
+    ON CONFLICT (user_id) DO UPDATE SET bytes = record_usage.bytes + EXCLUDED.bytes;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER records_inserted_usage AFTER INSERT ON records
+REFERENCING NEW TABLE AS new_records FOR EACH STATEMENT EXECUTE FUNCTION track_record_usage();
+CREATE TRIGGER records_updated_usage AFTER UPDATE ON records
+REFERENCING OLD TABLE AS old_records NEW TABLE AS new_records
+FOR EACH STATEMENT EXECUTE FUNCTION track_record_usage();
+CREATE TRIGGER records_deleted_usage AFTER DELETE ON records
+REFERENCING OLD TABLE AS old_records FOR EACH STATEMENT EXECUTE FUNCTION track_record_usage();
+
 -- Shared lists (docs/sync.md, "Shared Lists"). list_members holds who the owner of a list invited
 -- and who joined; the records of the list stay the owner's rows in records. record_exits holds
 -- what an account could reach through a list and no longer can, which its devices pull as
