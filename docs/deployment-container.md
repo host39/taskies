@@ -1,16 +1,39 @@
 # Container Deployment
 
-The [API image](../apps/api/Dockerfile) runs a static Rust server as UID and GID `10001`. The `scratch` image contains `/server`, `/taskies-mcp` (the MCP server, see [MCP](#mcp)) and a CA bundle. It needs PostgreSQL and an external reverse proxy for HTTPS. Serve the web bundle separately.
+The official image is `ghcr.io/host39/taskies`. It runs the web app and API together as UID and GID `10001` on Linux amd64 and arm64. The [scratch image](../apps/api/Dockerfile) contains the web bundle, `/server`, `/taskies-mcp` and a CA bundle. Provide PostgreSQL and an HTTPS reverse proxy. MCP runs separately from the same image.
 
-## Build and Run
+## Verify a Release
 
-Build from the repository root after reviewing the embedded SQL in `packages/database/migrations/`.
+Use a version from [Releases](https://github.com/host39/taskies/releases) that includes a container. The tag omits the initial `v`. The release workflow tests both architectures before tagging the image index. It adds BuildKit provenance and a software bill of materials (SBOM) per platform, then attests the combined digest with GitHub Actions.
 
 ```bash
-docker build -f apps/api/Dockerfile -t taskies-api .
+version=0.1.0 # Replace with the published release version.
+image="ghcr.io/host39/taskies:$version"
+docker pull "$image"
+digest=$(docker image inspect "$image" --format '{{index .RepoDigests 0}}')
+gh attestation verify "oci://$digest" --repo host39/taskies
+docker buildx imagetools inspect "$digest" --format '{{json .SBOM}}'
 ```
 
-Create the PostgreSQL database first. Store the [API environment](./env.md) outside the repository, for example in a protected `/etc/taskies/api.env` file. Set `ENVIRONMENT=production`, set up sign-in (below) and supply `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. Use a hostname reachable from the container. PostgreSQL TLS verification defaults to on in production. For a private CA, mount its certificate read-only and set `DB_SSL_ROOT_CERT` to the path inside the container.
+Use the verified digest for deployment. On a private registry, authenticate Docker and the GitHub CLI first. A manually dispatched archive rebuild does not publish a new image.
+
+## Build Locally
+
+A local build takes the same production web bundle as the web archive. Build from a clean checkout with the [development tools](../README.md) installed. Review the embedded SQL in `packages/database/migrations/`.
+
+```bash
+pnpm install --frozen-lockfile
+make wasm
+pnpm --filter @taskies/web build
+docker build -f apps/api/Dockerfile -t taskies-api .
+bash scripts/test-container.sh taskies-api
+```
+
+The test uses a disposable PostgreSQL container and generated credentials, checks web routes, registers and signs in an administrator, and stops the test database to verify Docker reports the server unhealthy. For a local deployment set `digest=taskies-api` in the commands below.
+
+## Run
+
+Create the PostgreSQL database first. Store the [API environment](./env.md) outside the repository, for example in a protected `/etc/taskies/api.env` file. Set `ENVIRONMENT=production` and `HOST=0.0.0.0` inside the container, set up sign-in (below) and supply `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. Use a hostname reachable from the container. PostgreSQL TLS verification defaults to on in production. For a private CA, mount its certificate read-only and set `DB_SSL_ROOT_CERT` to the path inside the container.
 
 Release archives include a production `env.sample` with registration off and generation commands for required secrets. The source checkout has the same template at [`apps/api/.env.production.sample`](../apps/api/.env.production.sample). The separate local development sample uses public credentials and is restricted to a loopback listener and a loopback sign-in URL.
 
@@ -30,7 +53,7 @@ For a reverse proxy running on the host, publish the HTTP port on loopback.
 ```bash
 docker run -d --name taskies-api --read-only \
   --env-file /etc/taskies/api.env \
-  -p 127.0.0.1:3000:3000 taskies-api
+  -v taskies-data:/data -p 127.0.0.1:3000:3000 "$digest"
 curl --fail http://127.0.0.1:3000/health/ready
 ```
 
@@ -51,7 +74,7 @@ By default (`AUTO_MIGRATE=true`), startup applies pending [migrations](./adr/002
 To use an API account without schema privileges, run a one-off command with separate migration credentials before starting each release.
 
 ```bash
-docker run --rm --read-only --env-file /etc/taskies/migrate.env taskies-api migrate
+docker run --rm --read-only --env-file /etc/taskies/migrate.env "$digest" migrate
 ```
 
 This invokes `/server migrate` and exits. Supply the same database and environment settings as the API with a user allowed to apply SQL. Only set `DB_READONLY_USER` and `DB_READONLY_PASSWORD` on this command if you also want to manage the readonly role.
@@ -64,7 +87,7 @@ Attachment files go to `ATTACHMENTS_DIR` by default: mount a volume there and ba
 
 ## Health Checks
 
-Probe the server from the host or proxy. The runtime image has no shell or HTTP client.
+Docker runs `/server health` every 15 seconds, with a 30-second startup grace period. The command asks the running server for `/health/ready`. It exits with 0 on HTTP 200 and 1 on any other status, connection error or timeout. Three consecutive failures mark the container unhealthy. Run `docker exec taskies-api /server health` to check it immediately. The command needs no shell or external HTTP client.
 
 | Probe | Path |
 | --- | --- |
@@ -78,11 +101,11 @@ On `SIGTERM` the server stops accepting connections, gives in-flight requests 8 
 The API serves no MCP tools ([mcp.md](./mcp.md)). For AI clients that need a URL, run the HTTP transport of `taskies-mcp` from the same image as its own container, here or on another machine (a Raspberry Pi in front of a larger API server works). It is a sync client of the API and its own OAuth server: it needs no database, no secrets, and no variables of the API, only the API's address and its own public address.
 
 ```bash
-docker run -d --name taskies-mcp --read-only -p 3100:3100 \
+docker run -d --name taskies-mcp --no-healthcheck --read-only -p 3100:3100 \
   -e TASKIES_MCP_SERVER=https://api.example.com \
   -e TASKIES_MCP_URL=https://mcp.example.com \
   -e TASKIES_MCP_LISTEN=0.0.0.0:3100 \
-  --entrypoint /taskies-mcp taskies-api http
+  --entrypoint /taskies-mcp "$digest" http
 ```
 
 - Publish the whole host through the reverse proxy over HTTPS (`https://mcp.example.com`): `/mcp`, the sign-in routes `/authorize`, `/callback`, `/unlock`, `/token`, `/register`, and `/.well-known/oauth-*`. `TASKIES_MCP_URL` is that address; AI clients add `https://mcp.example.com/mcp`.
@@ -95,6 +118,10 @@ docker run -d --name taskies-mcp --read-only -p 3100:3100 \
 - On the API, add the MCP server's dedicated source address to `AUTH_TRUSTED_PROXIES` so rsauth uses the visitor address MCP supplies. If another proxy sits between them, configure each trusted hop. Never trust a shared client network. Without this setting the API counts all MCP sign-in failures against one address, and one visitor can interrupt other people's sign-ins. Per-account lockout still applies.
 
 ## Web App
+
+The image sets `TASKIES_WEB_DIR=/web`. At startup, the server loads the built assets and the content security policy from `index.html`. Browser pages such as `/today` and `/auth/callback` get that page and policy. API, health, app association and MCP paths keep their own responses. A standalone server binary with `TASKIES_WEB_DIR` unset continues to serve API information at `/`. To use a standalone binary with the web app, set the variable to a trusted production build directory and restart after changing the bundle.
+
+To deploy the web app on a separate host, build with the API address.
 
 ```bash
 pnpm install --frozen-lockfile

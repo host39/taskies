@@ -104,7 +104,7 @@ jobs:
     # An Etebase server in debug mode (throwaway SQLite, open signup) for the live EteSync tests.
     services:
       etesync:
-        image: etesync/test-server:0.15.0
+        image: etesync/test-server:0.15.0@sha256:e241ea683ea77e3867a38a8f5f169aa844ed48c7ff2b81354393e53c761fe9ef
         ports:
           - 3735:3735
     steps:
@@ -131,7 +131,7 @@ jobs:
         run: echo "version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
 
       - name: Install wasm-bindgen CLI
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
 
@@ -156,13 +156,22 @@ jobs:
       - name: Run TypeScript tests
         run: pnpm test
 
+      - name: Setup Python for DAV fixtures
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install DAV test server dependencies
+        run: |
+          python -m venv /tmp/taskies-dav
+          /tmp/taskies-dav/bin/pip install --require-hashes --only-binary=:all: \
+            -r apps/web/tests/support/requirements-dav.txt
+
       # The CalDAV adapter against real servers (Radicale and Xandikos on localhost, throwaway
       # storage); every test makes and removes its own calendar.
       - name: Run live CalDAV tests
         run: |
-          python3 -m venv /tmp/rad
-          /tmp/rad/bin/pip install --quiet radicale==3.9.3 xandikos==0.4.11
-          bash apps/web/tests/support/caldav-servers.sh --background
+          RAD_BIN=/tmp/taskies-dav/bin bash apps/web/tests/support/caldav-servers.sh --background
           for url in http://127.0.0.1:5232/tester/ http://127.0.0.1:5233/; do
             CALDAV_TEST_URL="$url" CALDAV_TEST_USER=tester CALDAV_TEST_PASSWORD=tester-pass \
               pnpm --filter @taskies/web exec rstest run tests/sync/caldav.live.test.ts
@@ -170,9 +179,7 @@ jobs:
 
       - name: Run live WebDAV tests
         run: |
-          python3 -m venv /tmp/taskies-webdav
-          /tmp/taskies-webdav/bin/pip install --quiet WsgiDAV==4.3.3 cheroot==11.1.2
-          PATH="/tmp/taskies-webdav/bin:$PATH" bash apps/web/tests/support/webdav-server.sh
+          PATH="/tmp/taskies-dav/bin:$PATH" bash apps/web/tests/support/webdav-server.sh
 
       # The EteSync adapter against a real Etebase server (the service container above).
       - name: Run live EteSync tests
@@ -296,7 +303,7 @@ jobs:
         run: echo "version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
 
       - name: Install wasm-bindgen CLI
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
 
@@ -312,8 +319,24 @@ jobs:
           bash apps/api/tests/authelia/run.sh
           AUTHELIA_TEST_MODE=forward bash apps/api/tests/authelia/run.sh
 
-      - name: Verify the static container and manual migration command
+      - name: Sign in through Caddy and real Authelia forward auth
+        env:
+          AUTHELIA_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          AUTHELIA_TEST_MODE: forward
+          AUTHELIA_TEST_PROXY: caddy
+          CHROME_BIN: google-chrome
+        run: bash apps/api/tests/authelia/run.sh
+
+      - name: Build the static container
         if: needs.scope.outputs.image == 'true' && github.event_name != 'push'
         run: |
+          pnpm --filter @taskies/web build
           docker build -f apps/api/Dockerfile -t taskies-api:ci .
-          docker run --rm --read-only --network host --env-file apps/api/.env.local taskies-api:ci migrate
+
+      - name: Verify the container migration command
+        if: needs.scope.outputs.image == 'true' && github.event_name != 'push'
+        run: docker run --rm --read-only --network host --env-file apps/api/.env.local taskies-api:ci migrate
+
+      - name: Verify the web app, sign-in and readiness inside the container
+        if: needs.scope.outputs.image == 'true' && github.event_name != 'push'
+        run: bash scripts/test-container.sh taskies-api:ci
