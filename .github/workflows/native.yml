@@ -56,6 +56,10 @@ on:
         description: Run the installed DAVx⁵ preflight with OpenTasks and jtx Board
         type: boolean
         default: false
+      installed_android_attachment_handoff:
+        description: Verify PNG handoff and staging cleanup on an Android emulator
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -319,13 +323,16 @@ jobs:
             apps/web/src/sync/davx.ts 'apps/apk/**/Sync*.kt' apps/apk/src/sync.rs \
             packages/native/src/headless.rs apps/web/src/background \
             apps/web/src/components/Time apps/web/src/components/TaskSheet \
+            apps/web/src/components/Attachments apps/web/src/back.ts \
             .github/workflows/native.yml; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Test task providers, background sync, and compact timer on Android
+      - name: Test task providers, background sync, and task details on Android
         if: steps.device.outputs.run == 'true'
         timeout-minutes: 25
+        env:
+          TEST_ATTACHMENT_HANDOFF: ${{ inputs.installed_android_attachment_handoff }}
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -361,17 +368,39 @@ jobs:
             exit 1
           fi
           cd apps/apk/gen/android
-          ./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug \
-            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CompactTimerTest,app.taskies.ExactAlarmPromptTest
-          # Connected tests usually uninstall the APK. Clear its data only if it remains.
-          if [[ "$(adb shell pm path app.taskies | tr -d '\r')" == package:* ]]; then
-            adb shell pm clear app.taskies
-          fi
-          adb shell wm density 320
-          adb shell wm size 720x1560
-          adb shell cmd uimode night no
-          ./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug \
-            -Pandroid.testInstrumentationRunnerArguments.class=app.taskies.CompactTimerTest
+          status=0
+          run_device_suite() {
+            local suite=$1
+            shift
+            echo "::group::Android instrumentation: $suite"
+            if ./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug "$@"; then
+              echo '::endgroup::'
+              return
+            fi
+            echo '::endgroup::'
+            status=1
+            local reports="$RUNNER_TEMP/taskies-android-reports/$suite"
+            mkdir -p "$reports"
+            if [[ -d app/build/outputs/androidTest-results/connected ]]; then
+              cp -R app/build/outputs/androidTest-results/connected/. "$reports"
+            fi
+            echo "::error::Android instrumentation failed: $suite"
+          }
+
+          run_device_suite background \
+            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CompactTimerTest,app.taskies.AttachmentPreviewTest,app.taskies.AttachmentHandoffTest,app.taskies.ExactAlarmPromptTest
+          # Each foreground fixture starts with a fresh process, store and phone viewport.
+          for test_class in CompactTimerTest AttachmentPreviewTest; do
+            # Connected tests usually uninstall the APK. Clear its data only if it remains.
+            if [[ "$(adb shell pm path app.taskies | tr -d '\r')" == package:* ]]; then
+              adb shell pm clear app.taskies
+            fi
+            adb shell wm density 320
+            adb shell wm size 720x1560
+            adb shell cmd uimode night no
+            run_device_suite "$test_class" \
+              "-Pandroid.testInstrumentationRunnerArguments.class=app.taskies.$test_class"
+          done
 
           # Run the first-alarm prompt in a clean install with its own permission setup.
           outputs="$PWD/app/build/outputs/apk"
@@ -384,7 +413,87 @@ jobs:
               adb uninstall "$package"
             fi
           done
-          bash "$GITHUB_WORKSPACE/apps/apk/tests/exact-alarm-prompt.sh" "${app_apks[0]}" "${test_apks[0]}"
+          if ! bash "$GITHUB_WORKSPACE/apps/apk/tests/exact-alarm-prompt.sh" "${app_apks[0]}" "${test_apks[0]}"; then status=1; fi
+
+          if [[ "$TEST_ATTACHMENT_HANDOFF" == true ]]; then
+            ./gradlew :app:assembleX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug
+            outputs="$PWD/app/build/outputs/apk"
+            mapfile -t app_apks < <(find "$outputs/x86_64/debug" -maxdepth 1 -name '*.apk')
+            mapfile -t test_apks < <(find "$outputs/androidTest/x86_64/debug" -maxdepth 1 -name '*.apk')
+            test "${#app_apks[@]}" -eq 1
+            test "${#test_apks[@]}" -eq 1
+            for package in app.taskies.test app.taskies; do
+              if [[ "$(adb shell pm path "$package" | tr -d '\r')" == package:* ]]; then
+                adb uninstall "$package"
+              fi
+            done
+            bash "$GITHUB_WORKSPACE/apps/apk/tests/attachment-handoff.sh" "${app_apks[0]}" "${test_apks[0]}"
+          fi
+          exit "$status"
+
+      - name: Summarize Android instrumentation failures
+        if: failure() && steps.device.outputs.run == 'true'
+        run: |
+          python3 - "$RUNNER_TEMP/taskies-android-reports" <<'PYTHON'
+          import re
+          import sys
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          # Print only structured test names, source locations and known fixture assertions.
+          # Gradle retains the original reports in the failure artifact.
+          results = Path(sys.argv[1])
+          found = False
+          for report in sorted(results.rglob("TEST-*.xml")):
+              suite = report.relative_to(results).parts[0]
+              if not re.fullmatch(r"[\w-]+", suite):
+                  continue
+              try:
+                  tests = ElementTree.parse(report).iter("testcase")
+              except (OSError, ElementTree.ParseError):
+                  print(f"{suite}: unreadable instrumentation XML")
+                  continue
+              for test in tests:
+                  test_class = test.get("classname", "")
+                  name = test_class + "." + test.get("name", "")
+                  if not re.fullmatch(r"app\.taskies\.[\w.$]+", name):
+                      continue
+                  for error in test.findall("failure") + test.findall("error"):
+                      found = True
+                      trace = error.text or ""
+                      reason = error.get("type", "").split(":")[0] or "failure"
+                      if not re.fullmatch(r"[\w.$]+", reason):
+                          reason = "failure"
+                      if suite in {"CompactTimerTest", "AttachmentPreviewTest"}:
+                          for text in (error.get("message", ""), trace):
+                              first = text.lstrip().partition("\n")[0].strip()
+                              match = re.fullmatch(
+                                  r"(?:java\.lang\.AssertionError: )?"
+                                  r"(The Android Task Details check timed out: [\w .%()-]{1,100}|"
+                                  r"[\w .%()-]{1,100} should have a phone-sized touch target|"
+                                  r"The installed WebView did not respond|"
+                                  r"The edited note was not saved to the local store)", first
+                              )
+                              if match:
+                                  reason = match.group(1)
+                                  break
+                      sites = re.findall(r"\b(?:ForegroundTask|\w+Test)\.kt:\d+", trace)
+                      test_file = test_class.rsplit(".", 1)[-1] + ".kt:"
+                      sites.sort(key=lambda site: not site.startswith(test_file))
+                      locations = " → ".join(list(dict.fromkeys(sites))[:2])
+                      print(f"{suite} / {name}: {reason}" + (f" ({locations})" if locations else ""))
+          if not found:
+              print("No Taskies test failures were found in the instrumentation XML.")
+          PYTHON
+
+      - name: Keep Android instrumentation failure reports
+        if: failure() && steps.device.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-instrumentation-failures
+          path: ${{ runner.temp }}/taskies-android-reports/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Keep the APK
         if: github.event_name != 'release'

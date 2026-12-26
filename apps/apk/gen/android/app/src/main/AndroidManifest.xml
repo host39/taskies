@@ -45,7 +45,7 @@
                 android:resource="@xml/webview_capture" />
         </provider>
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name=".AttachmentFileProvider"
             android:authorities="${applicationId}.attachments"
             android:exported="false"
             android:grantUriPermissions="true">
