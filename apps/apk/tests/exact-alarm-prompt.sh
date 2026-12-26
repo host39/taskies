@@ -35,8 +35,11 @@ installed_tests=true
 adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
 adb shell cmd appops set "$app" SCHEDULE_EXACT_ALARM ignore
 
+# The launcher uninstalls after the result. Keep AndroidJUnitRunner from
+# finishing the last WebView activity before it can report that result.
 instrument_exit=0
 result=$(timeout 120 adb shell am instrument -w -r \
+  -e waitForActivitiesToComplete false \
   -e class app.taskies.ExactAlarmPromptTest \
   "$tests/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r') || instrument_exit=$?
 printf '%s\n' "$result"

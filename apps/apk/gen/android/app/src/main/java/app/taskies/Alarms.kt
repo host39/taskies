@@ -7,12 +7,18 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.icu.util.Calendar
+import android.icu.util.GregorianCalendar
+import android.icu.util.TimeZone as IcuTimeZone
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import java.io.File
+import java.util.TimeZone
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,6 +43,7 @@ class Alarm(
   val fired: Boolean = false,
   /** An unmigrated floating snooze supplied by the web view. */
   val legacySnooze: Boolean = false,
+  private val zoneId: String? = null,
 ) {
   /** Rings like an alarm rather than as a single notification. */
   val loud: Boolean
@@ -51,11 +58,30 @@ class Alarm(
     .put("mode", mode)
     .put("snoozed", snoozed)
     .put("fired", fired)
+    .put("zone", zoneId)
 
   /** The same alarm at another time (a snooze). */
   fun snoozeAt(time: Long): Alarm = Alarm(id, taskId, title, body, time, mode, snoozed = true)
 
-  fun markFired(): Alarm = Alarm(id, taskId, title, body, at, mode, snoozed, fired = true)
+  fun markFired(): Alarm = Alarm(id, taskId, title, body, at, mode, snoozed, fired = true, zoneId = zoneId)
+
+  /** Keep the scheduled local time if the device changed zones while Taskies was asleep. */
+  fun inZone(zone: TimeZone): Alarm {
+    if (snoozed || zoneId == zone.id) return this
+    val time = if (zoneId == null) at else {
+      val original = GregorianCalendar(IcuTimeZone.getTimeZone(zoneId)).apply { timeInMillis = at }
+      GregorianCalendar(IcuTimeZone.getTimeZone(zone.id)).apply {
+        // Match JS local Date: earlier instant on an overlap, gap length forward when skipped.
+        repeatedWallTimeOption = Calendar.WALLTIME_FIRST
+        skippedWallTimeOption = Calendar.WALLTIME_LAST
+        clear()
+        set(original.get(Calendar.YEAR), original.get(Calendar.MONTH), original.get(Calendar.DAY_OF_MONTH),
+          original.get(Calendar.HOUR_OF_DAY), original.get(Calendar.MINUTE), original.get(Calendar.SECOND))
+        set(Calendar.MILLISECOND, original.get(Calendar.MILLISECOND))
+      }.timeInMillis
+    }
+    return Alarm(id, taskId, title, body, time, mode, fired = fired, zoneId = zone.id)
+  }
 
   companion object {
     fun parse(item: JSONObject): Alarm = Alarm(
@@ -69,6 +95,7 @@ class Alarm(
       snoozed = item.optBoolean("snoozed", item.optString("body") == "Snoozed reminder"),
       fired = item.optBoolean("fired"),
       legacySnooze = item.optBoolean("legacySnooze"),
+      zoneId = item.optString("zone").takeIf { it.isNotEmpty() },
     )
 
     /** The alarms of a JSON array. */
@@ -111,6 +138,7 @@ object Alarms {
 
   private const val SCHEDULED = "alarms.json"
   private const val QUEUE = "alarm-actions.json"
+  private const val RESTORED_BOOT = "alarm-restored-boot"
 
   private val lock = Any()
 
@@ -129,8 +157,13 @@ object Alarms {
   /** Replaces floating times without moving a native snooze or taking any pending action. */
   fun update(context: Context, alarms: List<Alarm>, taskIds: Set<String>) = synchronized(lock) {
     val now = System.currentTimeMillis()
-    val old = scheduled(context)
+    val persisted = scheduled(context)
     val pending = reminderActions(queued(context))
+    val zone = TimeZone.getDefault()
+    val boot = bootCount(context)
+    val previous = read(context, RESTORED_BOOT)?.toIntOrNull()
+    val old = inCurrentZone(persisted, pending, zone)
+    val recovering = needsRecovery(context, boot, previous, now)
     val kept = old.filter { it.taskId in taskIds && it.at > now - DELIVERY_HISTORY && it.fired }
     val retries = old.asSequence()
       .filter { it.taskId in taskIds && it.at > now && !it.fired }
@@ -155,21 +188,38 @@ object Alarms {
       ) continue
       retries.putIfAbsent(alarm.taskId, alarm.snoozeAt(alarm.at))
     }
-    val known = (kept + retries.values).mapTo(mutableSetOf()) { it.id }
+    // Startup work can run before the boot broadcast. Claim old alarms while they
+    // still exist, using the same active tasks and future snoozes as the new schedule.
+    val claimed = if (recovering) {
+      catchUp(context, old, pending, retries.keys, now, taskIds)
+        .filter { it.taskId in taskIds && it.fired && (it.snoozed || it.at > now - DELIVERY_HISTORY) }
+    } else kept
+    val known = (claimed + retries.values).mapTo(mutableSetOf()) { it.id }
     val next = alarms.filter { alarm ->
       !alarm.snoozed && pending[alarm.taskId]?.optString("action") != "complete" && alarm.id !in known &&
         (retries[alarm.taskId]?.at ?: now) < alarm.at
     }
-    install(context, old, kept + retries.values + next)
+    install(context, persisted, claimed + retries.values + next.map { it.inZone(zone) }, now)
+    rememberBoot(context, boot)
   }
 
-  private fun install(context: Context, old: List<Alarm>, next: List<Alarm>) {
+  private fun install(
+    context: Context,
+    old: List<Alarm>,
+    next: List<Alarm>,
+    after: Long = System.currentTimeMillis(),
+    keepDueTimers: Boolean = false,
+  ) {
+    // A permission refresh must not remove a due timer Android is about to deliver.
+    val due = if (keepDueTimers) next.filter { !it.fired && it.at <= after }.associateBy { it.id }
+      else emptyMap()
     // Cancel only the delivery timer. A notification already ringing owns its quiet timer.
     val manager = context.getSystemService(AlarmManager::class.java)
-    for (alarm in old) if (!alarm.fired) manager.cancel(broadcast(context, FIRE, alarm))
+    for (alarm in old) {
+      if (!alarm.fired && due[alarm.id]?.at != alarm.at) manager.cancel(broadcast(context, FIRE, alarm))
+    }
     save(context, next)
-    val now = System.currentTimeMillis()
-    for (alarm in next) if (!alarm.fired && alarm.at > now) schedule(context, alarm)
+    for (alarm in next) if (!alarm.fired && alarm.at > after) schedule(context, alarm)
   }
 
   private fun reminderActions(actions: JSONArray): Map<String, JSONObject> = buildMap {
@@ -186,12 +236,87 @@ object Alarms {
     action != null && action.optString("action") == "snooze" &&
       at == action.optLong("at") + SNOOZE_MINUTES * 60_000L
 
-  /** Schedules the saved alarms again (after a restart or an update of the app). */
-  fun restore(context: Context) {
-    synchronized(lock) {
-      val now = System.currentTimeMillis()
-      for (alarm in scheduled(context)) if (!alarm.fired && alarm.at > now) schedule(context, alarm)
+  private fun inCurrentZone(
+    alarms: List<Alarm>,
+    actions: Map<String, JSONObject>,
+    zone: TimeZone,
+  ): List<Alarm> = alarms.map {
+    if (!it.snoozed && !it.fired && it.isLegacySnooze(actions[it.taskId])) it.snoozeAt(it.at)
+    else it.inZone(zone)
+  }
+
+  private fun bootCount(context: Context): Int? =
+    Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1).takeIf { it >= 0 }
+
+  private fun rememberBoot(context: Context, boot: Int?) {
+    if (boot != null && read(context, RESTORED_BOOT) != boot.toString()) {
+      write(context, RESTORED_BOOT, boot.toString())
     }
+  }
+
+  private fun needsRecovery(context: Context, boot: Int?, previous: Int?, now: Long): Boolean {
+    if (boot != null && previous != null) return boot != previous
+    // Schedules from before boot tracking can still predate this boot. Do not use
+    // wall time once a boot count is available, because the clock can be changed.
+    val savedAt = File(context.filesDir, SCHEDULED).lastModified()
+    return savedAt != 0L && savedAt < now - SystemClock.elapsedRealtime()
+  }
+
+  /** Restores timers and, after a reboot, catches up on alarms missed while powered off. */
+  fun restore(context: Context, afterBoot: Boolean = false): Unit = synchronized(lock) {
+    // Android can grant exact alarm access before the first schedule exists.
+    if (!File(context.filesDir, SCHEDULED).exists()) return@synchronized
+    val now = System.currentTimeMillis()
+    val old = scheduled(context)
+    val pending = reminderActions(queued(context))
+    val alarms = inCurrentZone(old, pending, TimeZone.getDefault())
+    val boot = bootCount(context)
+    val previous = read(context, RESTORED_BOOT)?.toIntOrNull()
+    val recovering = needsRecovery(context, boot, previous, now)
+    val futureSnoozes = alarms.filter { it.snoozed && !it.fired && it.at > now }
+      .groupBy { it.taskId }.mapValues { (_, entries) -> entries.maxBy { it.at } }
+    val claimed = if (afterBoot && (boot == null || boot != previous)) {
+      catchUp(context, alarms, pending, futureSnoozes.keys, now)
+    } else alarms
+    val next = claimed.filter { alarm ->
+      if (pending[alarm.taskId]?.optString("action") == "complete") return@filter alarm.fired
+      val snooze = futureSnoozes[alarm.taskId]
+      alarm.fired || snooze == null || alarm === snooze || (!alarm.snoozed && alarm.at > snooze.at)
+    }
+    install(context, old, next, now, keepDueTimers = !afterBoot)
+    // A permission or package broadcast can precede BOOT_COMPLETED. Leave the
+    // previous boot marker in place until the missed alarms are actually claimed.
+    if (afterBoot || !recovering) rememberBoot(context, boot)
+    else if (previous == null && boot != null) rememberBoot(context, boot - 1)
+  }
+
+  private fun catchUp(
+    context: Context,
+    alarms: List<Alarm>,
+    pending: Map<String, JSONObject>,
+    snoozedUntilLater: Set<String>,
+    now: Long,
+    activeTasks: Set<String>? = null,
+  ): List<Alarm> {
+    val delivered = alarms.filter { it.fired }.groupBy { it.taskId }
+      .mapValues { (_, entries) -> entries.maxOf { it.at } }
+    val missed = alarms.filter {
+      !it.fired && it.at <= now &&
+        (activeTasks == null || it.taskId in activeTasks) &&
+        pending[it.taskId]?.optString("action") != "complete"
+    }.groupBy { it.taskId }
+    var result = alarms
+    for ((taskId, entries) in missed) {
+      val latest = entries.maxBy { it.at }
+      result = result.map { if (it in entries) it.markFired() else it }
+      // Claim one task at a time before posting. A restart can still recover
+      // the other tasks if the process stops while posting this notification.
+      save(context, result)
+      if (taskId !in snoozedUntilLater && latest.at > (delivered[taskId] ?: Long.MIN_VALUE)) {
+        deliver(context, latest)
+      }
+    }
+    return result
   }
 
   private fun save(context: Context, alarms: List<Alarm>) {
@@ -248,9 +373,30 @@ object Alarms {
   /** Rings `alarm` now. */
   fun ring(context: Context, alarm: Alarm): Unit = synchronized(lock) {
     val all = scheduled(context)
-    val current = all.find { it.id == alarm.id && it.at == alarm.at && !it.fired } ?: return@synchronized
-    if (reminderActions(queued(context))[alarm.taskId]?.optString("action") == "complete") return@synchronized
-    save(context, all.map { if (it === current) it.markFired() else it })
+    val stored = all.find {
+      it.id == alarm.id && it.taskId == alarm.taskId && it.at == alarm.at && !it.fired
+    } ?: return@synchronized
+    val pending = reminderActions(queued(context))
+    if (pending[stored.taskId]?.optString("action") == "complete") return@synchronized
+    val now = System.currentTimeMillis()
+    val zone = TimeZone.getDefault()
+    val current = inCurrentZone(listOf(stored), pending, zone).single()
+    val adjusted = all.map { if (it === stored) current else it }
+    if (current.at > now) {
+      if (current !== stored) save(context, adjusted)
+      schedule(context, current)
+      return@synchronized
+    }
+    val newer = all.any { it.taskId == current.taskId && it.fired && it.inZone(zone).at >= current.at }
+    val futureSnooze = all.any {
+      !it.fired && it.taskId == current.taskId && it.at > now &&
+        (it.snoozed || it.isLegacySnooze(pending[it.taskId]))
+    }
+    save(context, adjusted.map { if (it === current) it.markFired() else it })
+    if (!newer && !futureSnooze) deliver(context, current)
+  }
+
+  private fun deliver(context: Context, alarm: Alarm) {
     channels(context)
     val builder = NotificationCompat.Builder(context, if (alarm.loud) ALARMS else REMINDERS)
       .setSmallIcon(R.drawable.reminder_bell)

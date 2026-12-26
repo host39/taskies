@@ -23,7 +23,7 @@ class AlarmReceiver : BroadcastReceiver() {
 class AlarmRestoreReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     when (intent.action) {
-      Intent.ACTION_BOOT_COMPLETED,
+      Intent.ACTION_BOOT_COMPLETED -> Alarms.restore(context, afterBoot = true)
       Intent.ACTION_MY_PACKAGE_REPLACED,
       "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
       -> Alarms.restore(context)
