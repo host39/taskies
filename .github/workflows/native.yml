@@ -60,6 +60,10 @@ on:
         description: Verify PNG handoff and staging cleanup on an Android emulator
         type: boolean
         default: false
+      installed_linux_encrypted_attachment:
+        description: Verify encrypted remote attachments in the installed Linux app
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -133,6 +137,10 @@ jobs:
       - name: Build the .deb and the AppImage
         if: github.event_name != 'pull_request'
         run: make desktop
+
+      - name: Verify encrypted attachments in the installed .deb
+        if: github.event_name == 'workflow_dispatch' && inputs.installed_linux_encrypted_attachment
+        run: bash apps/dca/tests/installed/run-encrypted.sh
 
       - name: Keep the packages
         if: github.event_name != 'pull_request'
