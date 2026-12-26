@@ -51,7 +51,7 @@
     ],
     "linux": {
       "deb": {
-        "depends": []
+        "depends": ["libayatana-appindicator3-1"]
       }
     }
   },
