@@ -741,8 +741,6 @@ export class CaldavAdapter implements Adapter {
     for (const { entry, data } of changes) {
       if (!uploading.has(entry.id) && !held(entry.kind, data, waiting)) done.add(entry.id);
     }
-    const state = readState({ home, calendars: [...calendars.values()] });
-    if (ambiguous.size) state.ambiguous = [...ambiguous];
     let followUp = false;
     const moves: CalendarMove[] = [];
     const advanceMove = async (id: string) => {
@@ -767,6 +765,8 @@ export class CaldavAdapter implements Adapter {
       }
     };
     for (const id of moving) await advanceMove(id);
+    const state = readState({ home, calendars: [...calendars.values()] });
+    if (ambiguous.size) state.ambiguous = [...ambiguous];
     if (moves.length) state.moves = moves;
     return {
       state,
@@ -833,18 +833,22 @@ export class CaldavAdapter implements Adapter {
     // immediately before the conditional DELETE.
     const copy = await this.copyMove(client, move);
     if (!move.confirmed) return { ...move, confirmed: copy };
-    if (!current(entry)) throw new Error("Newer edit");
-    await this.retireMove(client, move, !!original);
+    // A verified copy can precede the destination's next sync token. Stage
+    // both alarm caches now and commit them only after retiring the source.
     const items = { ...from.state.items };
     delete items[move.source];
-    from.state = { ...from.state, items };
-    to.state = {
+    const remaining = observed(from, { ...from.state, items });
+    const updated = observed(to, {
       ...to.state,
       items: {
         ...to.state.items,
         [move.destination]: { taskId: move.id, ics: move.body, etag: copy },
       },
-    };
+    });
+    if (!current(entry)) throw new Error("Newer edit");
+    await this.retireMove(client, move, !!original);
+    calendars.set(source, remaining);
+    calendars.set(target, updated);
     return undefined;
   }
 
