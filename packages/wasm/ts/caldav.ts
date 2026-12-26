@@ -200,7 +200,7 @@ export function planSync(state: SyncState, report: Multistatus): Pull {
 
 /**
  * Merges fetched resources into the device. `local` holds the device's tasks, `pending` the
- * task ids with outbox entries. Changes nothing: the caller stores the result.
+ * task ids with outbox entries. Throws when a requested resource was not received or confirmed gone.
  */
 export function mergePull(
   state: SyncState,

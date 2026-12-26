@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from "@rstest/core";
 import { type Account, createInbox, createProject, createTask, type Task } from "@taskies/wasm";
 import { newSyncState } from "@taskies/wasm/caldav";
 import { loadTestCaldav, loadTestDomain } from "@test/domain";
+import { MemoryStore } from "@web/store/memory";
 import { emptySnapshot, type Snapshot, syncKey } from "@web/store/types";
 import {
   CaldavAdapter,
@@ -11,7 +12,9 @@ import {
   readState,
   unsynced,
 } from "@web/sync/caldav";
+import { Sync } from "@web/sync/engine";
 import type { Outgoing, RunInput } from "@web/sync/types";
+import { Workspace } from "@web/workspace/workspace";
 
 beforeAll(async () => {
   await loadTestDomain();
@@ -146,6 +149,72 @@ const local = () =>
   );
 
 describe("CalDAV adapter", () => {
+  test("a partial pull preserves stored tasks and queued edits until another run can retry", async () => {
+    const stored = account();
+    const [calendar] = readState(stored.state).calendars;
+    if (!calendar) throw new Error("missing fixture calendar");
+    calendar.state.syncToken = "t1";
+    calendar.state.items["/cal/tasks/remote-1.ics"] = {
+      etag: '"e0"',
+      taskId: "remote-1",
+      ics: VTODO,
+    };
+    const original = { ...local(), id: "remote-1", title: "Before the update" };
+    const pending = local();
+    const before = snapshot([original, pending]);
+    const healthy = { ...account(), id: "healthy", url: "https://other.example.com", state: {} };
+    const store = new MemoryStore();
+    await store.write(
+      { projects: { put: before.projects }, tasks: { put: before.tasks } },
+      {
+        accounts: { put: [stored, healthy] },
+        secrets: { put: [stored, healthy].map(({ id }) => ({ id, secret: "app-password" })) },
+        outbox: { put: [outgoing(pending).entry] },
+      }
+    );
+    const workspace = await Workspace.open(store);
+    let complete = false;
+    const { fetcher, calls } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      on("REPORT", "/cal/tasks/", () => multistatus(REPORT), "sync-collection"),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () =>
+          multistatus(
+            complete
+              ? MULTIGET
+              : MULTIGET.replace(`<c:calendar-data>${VTODO}</c:calendar-data>`, "")
+          ),
+        "calendar-multiget"
+      ),
+      on("PUT", "/cal/tasks/local-1.ics", () => new Response(null, { status: 201 })),
+    ]);
+    const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter(fetcher) });
+    await sync.runAll(true);
+    expect(sync.getState().status[stored.id]?.status).toBe("error");
+    expect(sync.getState().status[healthy.id]?.status).toBe("synced");
+    expect((await store.load()).tasks).toEqual(before.tasks);
+    const failed = await store.loadDevice();
+    expect(failed.accounts.find(({ id }) => id === stored.id)?.state).toEqual(stored.state);
+    expect(failed.outbox).toEqual([outgoing(pending).entry]);
+    expect(calls.some(({ method }) => method === "PUT")).toBe(false);
+
+    complete = true;
+    await sync.run(stored.id, true);
+    const retried = await store.loadDevice();
+    expect(workspace.task(original.id)?.title).toBe("Call the plumber");
+    expect(workspace.task(pending.id)?.title).toBe(pending.title);
+    expect(
+      readState(retried.accounts.find(({ id }) => id === stored.id)?.state).calendars[0]?.state
+        .syncToken
+    ).toBe("t2");
+    expect(retried.outbox).toEqual([]);
+    expect(
+      calls.filter(({ body }) => body?.includes("<d:sync-token>t1</d:sync-token>"))
+    ).toHaveLength(2);
+  });
+
   test("pulls with sync-collection and pushes a new task", async () => {
     const { calls, fetcher } = davServer([
       on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),

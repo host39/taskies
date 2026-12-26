@@ -11,6 +11,9 @@ pub enum CaldavError {
     /// The WebDAV XML response is malformed.
     #[error("server response: {0}")]
     Xml(String),
+    /// A calendar multiget did not provide a conclusive answer for every requested resource.
+    #[error("The CalDAV server returned an incomplete calendar update. Sync will retry.")]
+    IncompleteMultiget,
 }
 
 impl CaldavError {

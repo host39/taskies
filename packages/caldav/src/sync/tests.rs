@@ -1,5 +1,6 @@
 use taskies_domain::Task;
 
+use crate::CaldavError;
 use crate::dav::{DavResponse, Multistatus};
 use crate::fixtures::{NEXTCLOUD, TASKS_ORG};
 use crate::mapping::{Mapping, read};
@@ -154,7 +155,8 @@ fn merging_stores_new_tasks_and_their_labels() {
         &[],
         &[],
         &mapping(),
-    );
+    )
+    .expect("complete multiget");
     assert_eq!(pulled.tasks.len(), 1);
     assert_eq!(pulled.tasks[0].id, "fresh");
     assert_eq!(pulled.labels.len(), 2);
@@ -174,14 +176,19 @@ fn a_newer_server_copy_replaces_a_pending_local_change() {
         "LAST-MODIFIED:20261201T173045Z",
         "LAST-MODIFIED:20261203T080000Z",
     );
+    let pull = Pull {
+        fetch: vec!["/cal/tasks/nc.ics".to_owned()],
+        ..Pull::default()
+    };
     let pulled = merge(
         state(),
-        &Pull::default(),
+        &pull,
         &[fetched("/cal/tasks/nc.ics", "\"n2\"", &changed)],
         &[local],
         &[NEXTCLOUD_ID.to_owned()],
         &mapping(),
-    );
+    )
+    .expect("complete multiget");
     assert_eq!(pulled.tasks.len(), 1);
     assert_eq!(
         pulled.tasks[0].title,
@@ -196,14 +203,19 @@ fn a_newer_local_change_survives_and_rebases() {
     local.title = "Local edit".to_owned();
     local.updated_at = NOW;
     let changed = NEXTCLOUD.replace("X-OC-HIDESUBTASKS:0", "X-OC-HIDESUBTASKS:1");
+    let pull = Pull {
+        fetch: vec!["/cal/tasks/nc.ics".to_owned()],
+        ..Pull::default()
+    };
     let pulled = merge(
         state(),
-        &Pull::default(),
+        &pull,
         &[fetched("/cal/tasks/nc.ics", "\"n2\"", &changed)],
         std::slice::from_ref(&local),
         &[NEXTCLOUD_ID.to_owned()],
         &mapping(),
-    );
+    )
+    .expect("complete multiget");
     assert!(pulled.tasks.is_empty());
     assert!(pulled.dropped.is_empty());
     let stored = &pulled.state.items["/cal/tasks/nc.ics"];
@@ -237,7 +249,8 @@ fn removals_delete_tasks_unless_changed_here() {
         std::slice::from_ref(&local),
         &[],
         &mapping(),
-    );
+    )
+    .expect("confirmed removal");
     assert_eq!(pulled.deleted, [NEXTCLOUD_ID]);
     assert!(pulled.state.items.is_empty());
 
@@ -248,7 +261,8 @@ fn removals_delete_tasks_unless_changed_here() {
         std::slice::from_ref(&local),
         &[NEXTCLOUD_ID.to_owned()],
         &mapping(),
-    );
+    )
+    .expect("confirmed removal");
     assert!(kept.deleted.is_empty());
     assert!(kept.state.items.is_empty());
     let plan = push(
@@ -276,10 +290,77 @@ fn a_task_moved_to_another_href_is_not_deleted() {
         &[remote(NEXTCLOUD)],
         &[],
         &mapping(),
-    );
+    )
+    .expect("complete multiget");
     assert!(pulled.deleted.is_empty());
     assert_eq!(pulled.state.items.len(), 1);
     assert!(pulled.state.items.contains_key("/cal/tasks/renamed.ics"));
+}
+
+#[test]
+fn an_incomplete_multiget_does_not_merge_or_advance() {
+    const HREF: &str = "/cal/tasks/nc.ics";
+    let mut start = state();
+    start.sync_token = Some("t1".to_owned());
+    let local = remote(NEXTCLOUD);
+    let pull = Pull {
+        fetch: vec![HREF.to_owned(), "/cal/tasks/to.ics".to_owned()],
+        sync_token: Some("t2".to_owned()),
+        ctag: Some("c2".to_owned()),
+        ..Pull::default()
+    };
+    for (description, incomplete) in [
+        ("no data", Some(listed(HREF, "\"n2\""))),
+        (
+            "transient status",
+            Some(DavResponse {
+                status: Some(503),
+                ..listed(HREF, "\"n2\"")
+            }),
+        ),
+        ("omitted row", None),
+    ] {
+        let mut fetched = vec![fetched("/cal/tasks/to.ics", "\"t1\"", TASKS_ORG)];
+        fetched.extend(incomplete);
+        assert_eq!(
+            merge(
+                start.clone(),
+                &pull,
+                &fetched,
+                std::slice::from_ref(&local),
+                &[NEXTCLOUD_ID.to_owned()],
+                &mapping(),
+            ),
+            Err(CaldavError::IncompleteMultiget),
+            "{description}"
+        );
+    }
+
+    let retried = merge(
+        start,
+        &pull,
+        &[
+            fetched(
+                "https://dav.example.com/cal/tasks/nc.ics",
+                "\"n2\"",
+                NEXTCLOUD,
+            ),
+            fetched("/cal/tasks/to.ics", "\"t1\"", TASKS_ORG),
+            DavResponse {
+                href: "/cal/tasks/unrequested.ics".to_owned(),
+                status: Some(503),
+                ..DavResponse::default()
+            },
+        ],
+        &[local],
+        &[NEXTCLOUD_ID.to_owned()],
+        &mapping(),
+    )
+    .expect("complete retry");
+    assert_eq!(retried.state.sync_token.as_deref(), Some("t2"));
+    assert_eq!(retried.state.ctag.as_deref(), Some("c2"));
+    assert_eq!(retried.state.items[HREF].etag, "\"n2\"");
+    assert!(retried.deleted.is_empty());
 }
 
 #[test]
@@ -305,7 +386,8 @@ fn unreadable_and_missing_resources() {
         &[remote(NEXTCLOUD)],
         &[],
         &mapping(),
-    );
+    )
+    .expect("complete multiget with an unreadable entry");
     assert_eq!(pulled.errors.len(), 1);
     assert_eq!(pulled.errors[0].href, "/cal/tasks/bad.ics");
     assert_eq!(pulled.state.items["/cal/tasks/bad.ics"].task_id, "");
