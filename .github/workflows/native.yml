@@ -31,6 +31,11 @@ on:
       - "scripts/sign-android-release.sh"
       - ".github/workflows/native.yml"
   workflow_dispatch:
+    inputs:
+      installed_linux_attachments:
+        description: Test attachment preview and handoff in the installed Linux package
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -115,6 +120,23 @@ jobs:
             packages/native/target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
           retention-days: 14
+
+      - name: Test attachments in the installed .deb
+        if: github.event_name == 'workflow_dispatch' && inputs.installed_linux_attachments
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          mapfile -t packages < <(find "$PWD/packages/native/target/release/bundle/deb" -maxdepth 1 -type f -name '*.deb' -print)
+          if [[ "${#packages[@]}" -ne 1 ]]; then
+            echo "Expected exactly one Taskies .deb from this job"
+            exit 1
+          fi
+          deb="${packages[0]}"
+          sudo apt-get install -y --no-install-recommends "$deb" webkit2gtk-driver xvfb xauth xdg-utils dbus libglib2.0-bin
+          package=$(dpkg-deb --field "$deb" Package)
+          dpkg-query -L "$package" | grep -Fx /usr/bin/taskies
+          test -x /usr/bin/taskies
+          xvfb-run -a -s '-screen 0 1280x900x24' python3 apps/dca/tests/installed/attachments.py /usr/bin/taskies
 
   # Development runs produce debug APKs. Release runs hand off an unsigned release APK.
   android:
