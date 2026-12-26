@@ -190,6 +190,11 @@ jobs:
       - name: Build web
         run: pnpm --filter @taskies/web build
 
+      - name: Verify password recovery link behavior in Chrome
+        env:
+          CHROME_BIN: google-chrome
+        run: node apps/web/tests/routes/auth/recovery-browser.mjs
+
   # Everything that needs Rust or Postgres.
   rust:
     name: Rust and Postgres
