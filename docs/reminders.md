@@ -28,7 +28,7 @@ The rules live in the domain (`packages/domain/src/reminders`), and the apps onl
 
 Any action on a notification (Open, Complete, Snooze, Dismiss, or closing it) stops the ringing.
 
-On Android, "Five times" and "Until dismissed" ring like an alarm clock, also with the app closed and the phone locked: a looping alarm sound and vibration on the Alarms channel (alarm volume; it rings in Do Not Disturb modes that let alarms through), and a full-screen alarm on the lock screen with Complete, Snooze 15 min, Open, and Dismiss. The app schedules them with the system's alarm clock, so they wake the phone from Doze to the minute, and schedules them again after a restart. Android 14 asks the person to allow full-screen alarms, and Android 12 and later to allow exact alarms: Settings, Reminders shows a button for each while it is off. A button pressed while the app is closed waits on the phone (`alarm-actions.json`) until the app runs again, which then completes or snoozes the task as of the moment it was pressed; Snooze also rings again in 15 minutes by itself.
+On Android, "Five times" and "Until dismissed" ring like an alarm clock, also with the app closed and the phone locked: a looping alarm sound and vibration on the Alarms channel (alarm volume; it rings in Do Not Disturb modes that let alarms through), and a full-screen alarm on the lock screen with Complete, Snooze 15 min, Open, and Dismiss. The app schedules them with the system's alarm clock, so they wake the phone from Doze to the minute. After a restart and device unlock, Android restores future alarms and can ring the latest missed alarm for each task whose reminder was scheduled before shutdown. Android 14 asks the person to allow full-screen alarms, and Android 12 and later to allow exact alarms: Settings, Reminders shows a button for each while it is off. A button pressed while the app is closed waits on the phone (`alarm-actions.json`) until the app runs again, which then completes or snoozes the task as of the moment it was pressed; Snooze also rings again in 15 minutes by itself.
 
 The desktop app and the browser stop repeating an old alarm on their next check if an edit or sync moves the occurrence or removes the reminder.
 
@@ -36,7 +36,7 @@ The desktop app and the browser beep with Web Audio (no sound file), and on Linu
 
 ## Snooze
 
-Snooze waits 15 minutes. Android saves the retry time on the phone so a restart or app update before the retry can restore it while Taskies is closed. While a snooze is ahead, the task's other alarms are quiet, and when it ends the task rings once. Snoozes and the time of the last check stay on the device (`localStorage`): a snooze on the laptop does not quiet the phone, and every device with Taskies open rings.
+Snooze waits 15 minutes. Android saves the absolute retry time on the phone. If the phone restarts after the retry is due, Android can ring the missed snooze when the device unlocks. While a snooze is ahead, the task's other alarms are quiet, and when it ends the task rings once. Snoozes and the time of the last check stay on the device (`localStorage`): a snooze on the laptop does not quiet the phone, and every device with Taskies open rings.
 
 ## Where Notifications Appear
 
@@ -45,7 +45,7 @@ Snooze waits 15 minutes. Android saves the retry time on the phone so a restart 
 | Browser | The Notification API while a Taskies tab is open. Allow notifications in Settings. Clicking a notification opens the task; browsers show no buttons without a service worker |
 | Linux desktop app | Notifications from the app (`apps/dca/src/notify.rs`), also while the window is hidden in the tray, with Open, Complete, and Snooze 15 min |
 | macOS and Windows apps | The title and text, without buttons |
-| Android | Scheduled with the system ahead of time (`Alarms.kt`): the coming week, refreshed when tasks change or the app comes to the front. Exact alarms; Once on the Reminders channel, the other modes on the Alarms channel with the lock screen alarm. Complete and Snooze buttons |
+| Android | Scheduled with the system ahead of time (`Alarms.kt`): the coming week, refreshed when tasks change, the app comes to the front, or the clock or time zone changes. Exact alarms; Once on the Reminders channel, the other modes on the Alarms channel with the lock screen alarm. Complete and Snooze buttons |
 
 Setting the first reminder asks for what reminders need, instead of waiting for Settings: the notification permission (browsers, Android 13 and later), and on Android, once notifications are on, the "Alarms and reminders" setting for exact alarms. While something is still missing, the reminder says so under its ring times with a button that fixes it: the dialog while it can still show, otherwise the system's notification settings for Taskies, "Alarms and reminders", or, for the ringing modes, lock screen alarms. Settings, Reminders shows the same rows.
 
@@ -53,6 +53,6 @@ The desktop app can start on login (Settings, Reminders). It then starts in the 
 
 ## Limits
 
-- The apps check every 30 seconds, so a reminder may ring up to half a minute late. A device that sleeps rings what it missed when it wakes.
+- The desktop app and browser check every 30 seconds, so a reminder may ring up to half a minute late. Android recovery after shutdown covers reminders and snoozes already saved by the app. Android controls when boot recovery runs and whether notifications and alarm permissions allow delivery.
 - The browser rings only while a Taskies tab is open.
 - CalDAV sync does not map reminders yet: alarms (`VALARM`) set in other apps stay on the server untouched but do not ring in Taskies, and reminders set in Taskies stay in Taskies.

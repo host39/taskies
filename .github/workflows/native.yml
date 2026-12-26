@@ -76,6 +76,14 @@ on:
         description: Check foreground takeover of an offline reminder page on a disposable Android emulator
         type: boolean
         default: false
+      installed_reminder_periodic:
+        description: Check periodic offline reminder refresh on a disposable Android emulator
+        type: boolean
+        default: false
+      installed_reminder_reboot:
+        description: Verify missed reminders after a disposable Android emulator powers back on
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -354,6 +362,8 @@ jobs:
         if: steps.device.outputs.run == 'true'
         timeout-minutes: 30
         env:
+          REMINDER_REBOOT: ${{ inputs.installed_reminder_reboot }}
+          REMINDER_PERIODIC: ${{ inputs.installed_reminder_periodic }}
           REMINDER_FOREGROUND: ${{ inputs.installed_reminder_foreground }}
           REMINDER_TIMEZONE: ${{ inputs.installed_reminder_timezone }}
           TEST_ENCRYPTED_ATTACHMENT: ${{ inputs.installed_android_encrypted_attachment }}
@@ -396,6 +406,7 @@ jobs:
           modes=()
           if [[ "$REMINDER_TIMEZONE" == 'true' ]]; then modes+=(clock); fi
           if [[ "$REMINDER_FOREGROUND" == 'true' ]]; then modes+=(foreground); fi
+          if [[ "$REMINDER_PERIODIC" == 'true' ]]; then modes+=(periodic); fi
           if (( ${#modes[@]} )); then
             serial=$(adb get-serialno)
             (
@@ -477,7 +488,7 @@ jobs:
                 adb uninstall "$package"
               fi
             done
-            bash "$GITHUB_WORKSPACE/apps/apk/tests/attachment-handoff.sh" "${app_apks[0]}" "${test_apks[0]}"
+            if ! bash "$GITHUB_WORKSPACE/apps/apk/tests/attachment-handoff.sh" "${app_apks[0]}" "${test_apks[0]}"; then status=1; fi
           fi
           if [[ "$TEST_ENCRYPTED_ATTACHMENT" == true ]]; then
             for package in app.taskies.test app.taskies; do
@@ -488,6 +499,22 @@ jobs:
             run_device_suite EncryptedAttachmentPreview \
               '-Pandroid.testInstrumentationRunnerArguments.class=app.taskies.SyncWorkerTest#opensRemoteEncryptedAttachmentInTaskDetails' \
               -Pandroid.testInstrumentationRunnerArguments.taskiesEncryptedPreview=true
+          fi
+          if [[ "$REMINDER_REBOOT" == 'true' ]]; then
+            cd "$GITHUB_WORKSPACE"
+            serial=$(adb get-serialno)
+            adb -s "$serial" emu kill
+            wait "$emulator_pid" || true
+            trap - EXIT
+            echo no | avdmanager create avd --force --name taskies-reboot --package "$image" \
+              --path "$ANDROID_AVD_HOME/taskies-reboot.avd"
+            outputs=apps/apk/gen/android/app/build/outputs/apk
+            mapfile -t app_apks < <(find "$outputs/x86_64/debug" -maxdepth 1 -name '*.apk')
+            mapfile -t test_apks < <(find "$outputs/androidTest/x86_64/debug" -maxdepth 1 -name '*.apk')
+            test "${#app_apks[@]}" -eq 1
+            test "${#test_apks[@]}" -eq 1
+            if ! bash apps/apk/tests/manual/reboot-reminders.sh taskies-reboot emulator-5556 \
+              "${app_apks[0]}" "${test_apks[0]}"; then status=1; fi
           fi
           exit "$status"
 
