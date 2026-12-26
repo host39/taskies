@@ -18,14 +18,31 @@ import {
 } from "@taskies/wasm";
 import { joinHref } from "@taskies/wasm/caldav";
 import { loadTestCaldav, loadTestDomain } from "@test/domain";
+import { MemoryStore } from "@web/store/memory";
 import { emptySnapshot, syncKey } from "@web/store/types";
-import { CaldavAdapter, type CaldavState, discover, readState } from "@web/sync/caldav";
+import {
+  CaldavAdapter,
+  type CaldavState,
+  calendarProjects,
+  discover,
+  readState,
+  startState,
+} from "@web/sync/caldav";
+import { Sync } from "@web/sync/engine";
 import type { Fetch, RunOutput } from "@web/sync/types";
+import { Workspace } from "@web/workspace/workspace";
 
 const URL_ = process.env.CALDAV_TEST_URL ?? "";
 const USER = process.env.CALDAV_TEST_USER ?? "";
 const PASSWORD = process.env.CALDAV_TEST_PASSWORD ?? "";
 const live = Boolean(URL_ && USER && PASSWORD);
+
+// The local Radicale fixture provisions a second home. Single-user servers run the other tests.
+const other = [
+  process.env.CALDAV_TEST_OTHER_URL ?? "",
+  process.env.CALDAV_TEST_OTHER_USER ?? "",
+  process.env.CALDAV_TEST_OTHER_PASSWORD ?? "",
+] as const;
 
 const AUTH = `Basic ${btoa(`${USER}:${PASSWORD}`)}`;
 const ACCOUNT = "live";
@@ -257,6 +274,91 @@ function newTask(project: string, id: string, title: string, extra: Partial<Task
     expect(Array.isArray(found.calendars)).toBe(true);
     for (const calendar of found.calendars) expect(calendar.href.startsWith(found.home)).toBe(true);
   });
+
+  test.skipIf(!other.every(Boolean))(
+    "keeps two accounts isolated when one is removed from the workspace",
+    async () => {
+      expect(other[1]).not.toBe(USER);
+      expect(new URL(other[0]).origin).toBe(new URL(URL_).origin);
+      const open = async (store = new MemoryStore()) => {
+        const workspace = await Workspace.open(store);
+        const engine = await Sync.open(workspace, store, { caldav: new CaldavAdapter() });
+        return { workspace, engine };
+      };
+      const store = new MemoryStore();
+      const { workspace, engine } = await open(store);
+      const name = `Shared Calendar Name ${crypto.randomUUID()}`;
+      const title = "Review Plan";
+      const cleanup: (() => Promise<Response>)[] = [];
+
+      const add = async (credentials: readonly [string, string, string], notes: string) => {
+        const [url, username, password] = credentials;
+        const input = { kind: "caldav", name: username, url, username, order: 0 } as const;
+        const { home } = await discover(...credentials);
+        const account = await engine.addAccount(input, password, startState([], home));
+        const project = await workspace.addProject({ name, account: account.id });
+        await engine.runAccount(account.id, true);
+        const href = readState(engine.account(account.id)?.state).calendars.find(
+          (calendar) => calendar.projectId === project.id
+        )?.state.href;
+        if (!href) throw new Error("The account did not create its CalDAV calendar.");
+        cleanup.push(() =>
+          fetch(joinHref(url, href), {
+            method: "DELETE",
+            headers: { authorization: `Basic ${btoa(`${username}:${password}`)}` },
+          })
+        );
+        const task = await workspace.addTask({ projectId: project.id, title, notes });
+        return { credentials, input, home, href, account, project, task };
+      };
+
+      const checkRemote = async (side: Awaited<ReturnType<typeof add>>, notes: string) => {
+        const { calendars } = await discover(...side.credentials);
+        const [calendar] = calendars.filter((calendar) => calendar.name === name);
+        expect(calendars.filter((calendar) => calendar.name === name)).toHaveLength(1);
+        expect(calendar?.href).toBe(side.href);
+        if (!calendar) throw new Error("The account did not expose its CalDAV calendar.");
+        const [picked] = calendarProjects([calendar], [], Date.now(), () => crypto.randomUUID());
+        const reader = await open();
+        const account = await reader.engine.addAccount(
+          side.input,
+          side.credentials[2],
+          startState([{ calendar, projectId: picked.project.id }], side.home),
+          { projects: { put: [picked.project] } }
+        );
+        expect(reader.engine.getState().status[account.id]?.status).toBe("synced");
+        expect(reader.workspace.snapshot().tasks).toMatchObject([
+          { projectId: picked.project.id, title, notes },
+        ]);
+      };
+
+      try {
+        const first = await add([URL_, USER, PASSWORD], "First account only");
+        const second = await add(other, "Second account only");
+        expect(first.home).not.toBe(second.home);
+        await engine.runAll(true);
+        expect(engine.getState().status[first.account.id]?.status).toBe("synced");
+        expect(engine.getState().status[second.account.id]?.status).toBe("synced");
+        expect(workspace.snapshot().tasks).toHaveLength(2);
+
+        await engine.removeAccount(first.account.id, false);
+        const resumed = await open(store);
+        expect(resumed.engine.getState().accounts.map(({ id }) => id)).toEqual([second.account.id]);
+        expect(resumed.workspace.snapshot().tasks).toMatchObject([
+          { id: second.task.id, notes: second.task.notes, projectId: second.project.id },
+        ]);
+
+        const updated = "Second account still syncs after removing the first";
+        await resumed.workspace.updateTask(second.task.id, { notes: updated });
+        await resumed.engine.runAll(true);
+        expect(resumed.engine.getState().status[second.account.id]?.status).toBe("synced");
+        expect(resumed.engine.pending(second.account.id)).toBe(0);
+        await Promise.all([checkRemote(first, first.task.notes), checkRemote(second, updated)]);
+      } finally {
+        await Promise.all(cleanup.map((remove) => remove()));
+      }
+    }
+  );
 
   test("makes a calendar from a project, pushes a task and pulls it on another device", async () => {
     const here = place("push");
