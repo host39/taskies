@@ -210,13 +210,12 @@ jobs:
           CHROME_BIN: google-chrome
         run: node apps/web/tests/routes/auth/recovery-browser.mjs
 
-  # Everything that needs Rust or Postgres.
+  # Rust, database, and live service checks share the host toolchain.
   rust:
-    name: Rust and Postgres
+    name: Rust, PostgreSQL, and live sync
     needs: scope
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.rust == 'true') }}
     runs-on: ubuntu-latest
-    # The static container builds Rust again for musl after the live suites.
     timeout-minutes: 40
     env:
       CARGO_TERM_COLOR: always
@@ -272,9 +271,6 @@ jobs:
       - name: Prepare API env for CI
         run: cp apps/api/.env.sample apps/api/.env.local
 
-      - name: Run migrations
-        run: make migrate
-
       - name: Check Rust formatting
         run: cargo fmt --all --check
 
@@ -293,6 +289,9 @@ jobs:
 
       - name: Enforce dependency boundaries
         run: pnpm boundaries
+
+      - name: Run migrations
+        run: make migrate
 
       - name: Run unit tests
         run: cargo test --workspace --locked
@@ -340,6 +339,7 @@ jobs:
 
       - name: Run live Taskies, CalDAV, and EteSync sync tests
         env:
+          TASKIES_TEST_BIN_DIR: target/release
           CALDAV_TEST_URL: http://127.0.0.1:5232/tester/
           CALDAV_TEST_USER: tester
           CALDAV_TEST_PASSWORD: tester-pass
@@ -385,16 +385,99 @@ jobs:
           CHROME_BIN: google-chrome
         run: bash apps/api/tests/authelia/run.sh
 
+  # The image compiles for musl independently of the host Rust suite.
+  static-container:
+    name: Static container
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.image == 'true' && github.event_name != 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+        env:
+          POSTGRES_DB: taskies
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d taskies"
+          --health-interval 2s
+          --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update --target wasm32-unknown-unknown
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: static-container
+
+      - name: Read the wasm-bindgen version
+        id: bindgen
+        run: echo "version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the domain to WebAssembly
+        run: make wasm
+
+      - name: Prepare API env for CI
+        run: cp apps/api/.env.sample apps/api/.env.local
+
       - name: Build the static container
-        if: needs.scope.outputs.image == 'true' && github.event_name != 'push'
         run: |
           pnpm --filter @taskies/web build
           docker build -f apps/api/Dockerfile -t taskies-api:ci .
 
       - name: Verify the container migration command
-        if: needs.scope.outputs.image == 'true' && github.event_name != 'push'
-        run: docker run --rm --read-only --network host --env-file apps/api/.env.local taskies-api:ci migrate
+        run: |
+          docker run --rm --read-only --network host --env-file apps/api/.env.local taskies-api:ci migrate
+          docker run --rm --read-only --network host --env-file apps/api/.env.local taskies-api:ci migrate
 
       - name: Verify the web app, sign-in and readiness inside the container
-        if: needs.scope.outputs.image == 'true' && github.event_name != 'push'
         run: bash scripts/test-container.sh taskies-api:ci
+
+  # Keep the existing required status and require the image whenever it is in scope.
+  rust-and-postgres:
+    name: Rust and Postgres
+    needs: [scope, rust, static-container]
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.rust == 'true') }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    steps:
+      - name: Require Rust and container verification
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          RUST_RESULT: ${{ needs.rust.result }}
+          IMAGE_REQUIRED: ${{ needs.scope.outputs.image }}
+          IMAGE_RESULT: ${{ needs.static-container.result }}
+        run: |
+          test "$SCOPE_RESULT" = success
+          test "$RUST_RESULT" = success
+          if [[ "$IMAGE_REQUIRED" == true && "$GITHUB_EVENT_NAME" != push ]]; then
+            test "$IMAGE_RESULT" = success
+          else
+            test "$IMAGE_RESULT" = skipped
+          fi
