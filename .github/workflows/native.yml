@@ -332,7 +332,7 @@ jobs:
           fi
           cd apps/apk/gen/android
           ./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug \
-            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CompactTimerTest
+            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CompactTimerTest,app.taskies.ExactAlarmPromptTest
           # Connected tests usually uninstall the APK. Clear its data only if it remains.
           if [[ "$(adb shell pm path app.taskies | tr -d '\r')" == package:* ]]; then
             adb shell pm clear app.taskies
@@ -342,6 +342,19 @@ jobs:
           adb shell cmd uimode night no
           ./gradlew :app:connectedX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug \
             -Pandroid.testInstrumentationRunnerArguments.class=app.taskies.CompactTimerTest
+
+          # Run the first-alarm prompt in a clean install with its own permission setup.
+          outputs="$PWD/app/build/outputs/apk"
+          mapfile -t app_apks < <(find "$outputs/x86_64/debug" -maxdepth 1 -name '*.apk')
+          mapfile -t test_apks < <(find "$outputs/androidTest/x86_64/debug" -maxdepth 1 -name '*.apk')
+          test "${#app_apks[@]}" -eq 1
+          test "${#test_apks[@]}" -eq 1
+          for package in app.taskies.test app.taskies; do
+            if [[ "$(adb shell pm path "$package" | tr -d '\r')" == package:* ]]; then
+              adb uninstall "$package"
+            fi
+          done
+          bash "$GITHUB_WORKSPACE/apps/apk/tests/exact-alarm-prompt.sh" "${app_apks[0]}" "${test_apks[0]}"
 
       - name: Keep the APK
         if: github.event_name != 'release'

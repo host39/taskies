@@ -1,0 +1,7 @@
+# Android exact-alarm setting after notifications were allowed
+
+On a disposable Android 35 Google APIs x86_64 emulator, use a debug Taskies APK and the matching instrumentation APK. The native workflow documents the existing Tauri debug build. After that build, `./gradlew :app:assembleX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug` in `apps/apk/gen/android` assembles the instrumentation APK. Run `bash apps/apk/tests/exact-alarm-prompt.sh <Taskies APK> <test APK>` from the repository root with `adb` targeting that unlocked emulator.
+
+The runner grants Android notification permission before Taskies opens and sets exact-alarm access to off. It invokes only `ExactAlarmPromptTest` and uninstalls both packages afterward. The native workflow runs this case separately after the regular instrumentation on its disposable emulator. For a local run, use a fresh emulator or run it after normal instrumentation has uninstalled its packages.
+
+The test starts with a local task due tomorrow and no reminder. It taps **Reminders**, then **When due** in the installed app, and checks for Android’s app-specific **Alarms and reminders** Settings activity. It goes back without granting exact-alarm access and checks that **When due** remains enabled, the exact-alarm hint appears, and Taskies has not recorded making its own notification permission request. This covers the prompt and return route. Alarm delivery and granting exact-alarm access are outside this test.
