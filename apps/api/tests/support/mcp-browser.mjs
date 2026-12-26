@@ -2,29 +2,18 @@
 // Drive form controls over Chromium's private pipe. Never set request headers for the browser.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { connect } from "./mcp-client.mjs";
 
 const base = process.argv[2];
 const secret = process.env.TEST_RECOVERY;
 delete process.env.TEST_RECOVERY;
 assert(secret && new URL(base).hostname === "127.0.0.1");
-
-async function post(path, body, token) {
-  const headers = token ? { authorization: `Bearer ${token}` } : {};
-  if (!(body instanceof URLSearchParams)) {
-    headers["content-type"] = "application/json";
-    body = JSON.stringify(body);
-  }
-  const response = await fetch(base + path, { method: "POST", headers, body, redirect: "error" });
-  assert(response.ok, `${path} returned ${response.status}`);
-  return response.json();
-}
 
 function protocol(browser) {
   const input = browser.stdio[3];
@@ -80,57 +69,7 @@ async function signIn(browser, address) {
 }
 
 async function run(browser, callback) {
-  callback.listen(0, "127.0.0.1");
-  await once(callback, "listening");
-  const redirect = `http://127.0.0.1:${callback.address().port}/callback`;
-  const { client_id } = await post("/register", {
-    client_name: "Browser test",
-    redirect_uris: [redirect],
-  });
-  const verifier = randomBytes(32).toString("base64url");
-  const state = randomBytes(16).toString("base64url");
-  const params = new URLSearchParams({
-    client_id,
-    redirect_uri: redirect,
-    state,
-    response_type: "code",
-    resource: `${base}/mcp`,
-    code_challenge_method: "S256",
-    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-  });
-  const returned = once(callback, "request");
-  await signIn(browser, `${base}/authorize?${params}`);
-  const [request] = await returned;
-  const { pathname, searchParams } = new URL(request.url, redirect);
-  assert.equal(pathname, "/callback");
-  assert.equal(searchParams.get("state"), state);
-  assert.equal(searchParams.get("iss"), base);
-  assert(searchParams.has("code"));
-  const { access_token } = await post(
-    "/token",
-    new URLSearchParams({
-      grant_type: "authorization_code",
-      client_id,
-      redirect_uri: redirect,
-      code: searchParams.get("code"),
-      code_verifier: verifier,
-    })
-  );
-  assert(access_token);
-  const tool = async (id, name, args) => {
-    const answer = await post(
-      "/mcp",
-      {
-        jsonrpc: "2.0",
-        id,
-        method: "tools/call",
-        params: { name, arguments: args },
-      },
-      access_token
-    );
-    assert.equal(answer.result?.isError, false, name);
-    return answer.result.structuredContent;
-  };
+  const tool = await connect(base, callback, (url) => signIn(browser, url));
   const { project } = await tool(1, "add_project", { name: "Browser checks" });
   await tool(2, "add_task", { text: "Check the browser", projectId: project.id });
   const { tasks } = await tool(3, "search_tasks", { text: "browser" });
