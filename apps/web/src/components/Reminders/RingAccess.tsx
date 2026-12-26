@@ -62,7 +62,7 @@ export function useRingAccess(): RingAccess {
   return {
     missing: (mode) => missing(permission, access, mode),
     ask: () => {
-      if (!notifier || permission === "granted" || permission === "denied") return;
+      if (!notifier || permission === "denied" || (permission === "granted" && !mobile)) return;
       settle(
         ask({
           notifier,
