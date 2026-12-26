@@ -13,12 +13,27 @@ import {
 } from "@taskies/wasm";
 import { mainKey, newSalt, readLogin, signupBody } from "@taskies/wasm/etesync";
 import { loadTestCaldav, loadTestDomain, loadTestEtesync } from "@test/domain";
+import { MemoryStore } from "@web/store/memory";
 import { emptySnapshot, type Kind, type Snapshot, syncKey } from "@web/store/types";
+import {
+  CaldavAdapter,
+  calendarProjects,
+  discover,
+  readState as readCaldavState,
+  startState,
+} from "@web/sync/caldav";
+import { Sync } from "@web/sync/engine";
 import { connect, EtesyncAdapter, readState } from "@web/sync/etesync";
 import type { Fetch, Outgoing, RunOutput } from "@web/sync/types";
+import { Workspace } from "@web/workspace/workspace";
 
 const URL_ = (process.env.ETESYNC_TEST_URL ?? "").replace(/\/+$/, "");
 const live = Boolean(URL_);
+const caldav = [
+  process.env.CALDAV_TEST_URL ?? "",
+  process.env.CALDAV_TEST_USER ?? "",
+  process.env.CALDAV_TEST_PASSWORD ?? "",
+] as const;
 const PASSWORD = "a long test password";
 
 // Every sign-in stretches the password with 256 MiB of Argon2id.
@@ -31,7 +46,7 @@ const tick = () => {
 };
 
 /** Signs up a new user the way EteSync's own apps do. */
-async function signup(): Promise<string> {
+async function signup(): Promise<{ username: string; secret: string }> {
   const username = `taskies${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
   const salt = newSalt();
   const key = mainKey(salt, PASSWORD);
@@ -41,8 +56,8 @@ async function signup(): Promise<string> {
     body: signupBody(key, username, `${username}@example.com`, salt) as BodyInit,
   });
   expect(response.ok).toBe(true);
-  readLogin(key, new Uint8Array(await response.arrayBuffer()));
-  return username;
+  const { token, accountKey } = readLogin(key, new Uint8Array(await response.arrayBuffer()));
+  return { username, secret: JSON.stringify({ token, accountKey, mainKey: key }) };
 }
 
 /** One device: an adapter, its account state and secret, and its records. */
@@ -134,7 +149,7 @@ const task = (projectId: string, id: string, title: string): Task =>
   });
 
   test("signs in with the password and opens the same account key", async () => {
-    const username = await signup();
+    const { username } = await signup();
     const first = await connect(URL_, username, PASSWORD);
     const second = await connect(URL_, username, PASSWORD);
     expect(second.accountKey).toBe(first.accountKey);
@@ -142,8 +157,125 @@ const task = (projectId: string, id: string, title: string): Task =>
     await expect(connect(URL_, username, "a wrong password")).rejects.toThrow();
   });
 
+  test.skipIf(!caldav.every(Boolean))(
+    "keeps EteSync moving while a CalDAV edit survives a restart and reconnect",
+    async () => {
+      const [url, caldavUser, caldavPassword] = caldav;
+      const { home } = await discover(...caldav);
+      const caldavInput = {
+        kind: "caldav",
+        name: "Calendar",
+        url,
+        username: caldavUser,
+        order: 0,
+      } as const;
+      const { username, secret } = await signup();
+      let blocked = false;
+      const calendarFetch: Fetch = (href, init) =>
+        blocked
+          ? Promise.reject(new TypeError("Calendar unavailable to this device"))
+          : fetch(href, init);
+
+      const store = new MemoryStore();
+      const open = async () => {
+        const workspace = await Workspace.open(store);
+        const engine = await Sync.open(workspace, store, {
+          caldav: new CaldavAdapter(calendarFetch),
+          etesync: new EtesyncAdapter(),
+        });
+        return { workspace, engine };
+      };
+      const writer = await open();
+      const calendarAccount = await writer.engine.addAccount(
+        caldavInput,
+        caldavPassword,
+        startState([], home)
+      );
+      const eteAccount = await writer.engine.addAccount(
+        { kind: "etesync", name: "Encrypted Lists", url: URL_, username, order: 1 },
+        secret
+      );
+      const calendar = await writer.workspace.addProject({
+        name: `Mixed Calendar ${crypto.randomUUID()}`,
+        account: calendarAccount.id,
+      });
+      const collection = await writer.workspace.addProject({
+        name: "Encrypted Project",
+        account: eteAccount.id,
+      });
+      const fields = { title: "Confirm Meeting", notes: "Original directions" };
+      const meeting = await writer.workspace.addTask({ projectId: calendar.id, ...fields });
+      await writer.engine.runAll(true);
+      const href = readCaldavState(writer.engine.account(calendarAccount.id)?.state).calendars.find(
+        (item) => item.projectId === calendar.id
+      )?.state.href;
+      if (!href) throw new Error("The writer did not create the CalDAV calendar.");
+
+      try {
+        expect(writer.engine.getState().status[calendarAccount.id]?.status).toBe("synced");
+        blocked = true;
+        const edited = { ...fields, notes: "Use the east entrance after the restart" };
+        await writer.workspace.updateTask(meeting.id, { notes: edited.notes });
+        const healthy = { title: "Send Notes", notes: "EteSync can still write during the outage" };
+        await writer.workspace.addTask({ projectId: collection.id, ...healthy });
+        await writer.engine.runAll(true);
+        expect(writer.engine.getState().status[calendarAccount.id]?.status).not.toBe("synced");
+        expect(writer.engine.pending(calendarAccount.id)).toBe(1);
+        expect(writer.engine.getState().status[eteAccount.id]?.status).toBe("synced");
+        expect(writer.engine.pending(eteAccount.id)).toBe(0);
+
+        const eteReader = new Device(username, secret);
+        await eteReader.sync();
+        expect(eteReader.snapshot.tasks).toMatchObject([healthy]);
+        expect(eteReader.project(calendar.name)).toBeUndefined();
+
+        const resumed = await open();
+        await resumed.engine.runAll(true);
+        expect(resumed.workspace.task(meeting.id)).toMatchObject(edited);
+        expect(resumed.engine.pending(calendarAccount.id)).toBe(1);
+        expect(resumed.engine.pending(eteAccount.id)).toBe(0);
+        blocked = false;
+        await resumed.engine.runAll(true);
+        expect(resumed.engine.getState().status[calendarAccount.id]?.status).toBe("synced");
+        expect(resumed.engine.pending(calendarAccount.id)).toBe(0);
+        expect(resumed.workspace.snapshot().tasks).toHaveLength(2);
+
+        const { calendars } = await discover(...caldav);
+        expect(calendars.some((item) => item.name === collection.name)).toBe(false);
+        const [picked] = calendarProjects(
+          calendars.filter((item) => item.href === href),
+          [],
+          Date.now(),
+          () => crypto.randomUUID()
+        );
+        if (!picked) throw new Error("The CalDAV calendar was not found after reconnecting.");
+        const readerStore = new MemoryStore();
+        const readerWorkspace = await Workspace.open(readerStore);
+        const reader = await Sync.open(readerWorkspace, readerStore, {
+          caldav: new CaldavAdapter(),
+        });
+        const connected = await reader.addAccount(
+          caldavInput,
+          caldavPassword,
+          startState([{ calendar: picked.calendar, projectId: picked.project.id }], home),
+          { projects: { put: [picked.project] } }
+        );
+        expect(reader.getState().status[connected.id]?.status).toBe("synced");
+        expect(readerWorkspace.snapshot().tasks).toMatchObject([
+          { ...edited, projectId: picked.project.id },
+        ]);
+      } finally {
+        await fetch(new URL(href, url), {
+          method: "DELETE",
+          headers: { authorization: `Basic ${btoa(`${caldavUser}:${caldavPassword}`)}` },
+        });
+      }
+    },
+    60_000
+  );
+
   test("two devices share task lists and tasks", async () => {
-    const username = await signup();
+    const { username } = await signup();
     const one = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
     const two = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
     const garden = project("Garden");
@@ -171,7 +303,7 @@ const task = (projectId: string, id: string, title: string): Task =>
   });
 
   test("preserves task details through reauthentication, edits and a fresh device pull", async () => {
-    const username = await signup();
+    const { username } = await signup();
     const session = await connect(URL_, username, PASSWORD);
     const first = new Device(username, JSON.stringify({ ...session, token: "expired" }));
     const plans = project("Travel plans");
@@ -212,7 +344,7 @@ const task = (projectId: string, id: string, title: string): Task =>
   });
 
   test("renaming a project renames its list on the other device", async () => {
-    const username = await signup();
+    const { username } = await signup();
     const one = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
     const two = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
     const errands = project("Errands");
@@ -227,7 +359,7 @@ const task = (projectId: string, id: string, title: string): Task =>
   });
 
   test("the later edit wins when both devices change a task", async () => {
-    const username = await signup();
+    const { username } = await signup();
     const one = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
     const two = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
     const garden = project("Garden");
@@ -248,7 +380,7 @@ const task = (projectId: string, id: string, title: string): Task =>
   });
 
   test("a delete and an edit at the same time keep the edit", async () => {
-    const username = await signup();
+    const { username } = await signup();
     const one = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
     const two = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
     const garden = project("Garden");
@@ -274,7 +406,7 @@ const task = (projectId: string, id: string, title: string): Task =>
   });
 
   test("undoing a synced delete brings the task back on every device", async () => {
-    const username = await signup();
+    const { username } = await signup();
     const one = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
     const garden = project("Garden");
     const mow: Task = { ...task(garden.id, "t1", "Mow"), notes: "Edges too", priority: 2 };
@@ -291,7 +423,7 @@ const task = (projectId: string, id: string, title: string): Task =>
   });
 
   test("an upload whose answer was lost is retried without a duplicate", async () => {
-    const username = await signup();
+    const { username } = await signup();
     const secret = JSON.stringify(await connect(URL_, username, PASSWORD));
     let lose = false;
     const one = new Device(username, secret, async (input, init) => {
@@ -314,7 +446,7 @@ const task = (projectId: string, id: string, title: string): Task =>
   });
 
   test("an expired session signs in again with the stored main key", async () => {
-    const username = await signup();
+    const { username } = await signup();
     const session = await connect(URL_, username, PASSWORD);
     const one = new Device(username, JSON.stringify({ ...session, token: "expired" }));
     const output = await one.sync();
