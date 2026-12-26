@@ -14,6 +14,7 @@ import type { Outgoing } from "#generated/Outgoing";
 import type { Pull } from "#generated/Pull";
 import type { Pulled } from "#generated/Pulled";
 import type { Push } from "#generated/Push";
+import type { Reminder } from "#generated/Reminder";
 import type { Remote } from "#generated/Remote";
 import type { Resolved } from "#generated/Resolved";
 import type { SyncItem } from "#generated/SyncItem";
@@ -55,6 +56,11 @@ function defined<T extends object>(input: T): T {
 }
 
 // Mapping between tasks and VTODOs.
+
+/** DISPLAY alarms on one known resource, separate from private reminders. */
+export function displayReminders(ics: string, taskId: string): Reminder[] {
+  return wasm.displayReminders(ics, taskId);
+}
 
 /**
  * Reads the task of a calendar object. `local` is the device's copy, whose device-only fields

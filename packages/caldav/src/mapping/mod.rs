@@ -4,6 +4,7 @@
 //! came from, changing only the properties whose Taskies value differs and keeping everything
 //! else (alarms, attendees, `X-` properties, other clients' parameters) byte for byte.
 
+mod alarm;
 mod fields;
 mod read;
 mod write;
@@ -11,6 +12,7 @@ mod write;
 #[cfg(test)]
 mod tests;
 
+pub use crate::mapping::alarm::display_reminders;
 pub use crate::mapping::read::{Remote, read};
 pub use crate::mapping::write::write;
 

@@ -6,6 +6,7 @@
 // not quiet the phone, and two devices both ring.
 
 import {
+  type Account,
   type Alarm,
   dueAlarms,
   nextAlarm,
@@ -15,7 +16,9 @@ import {
   type Task,
 } from "@taskies/wasm";
 import { log } from "@web/logging";
+import { calendarDelivery } from "@web/reminders/calendar";
 import type { Sound } from "@web/reminders/siren";
+import type { Sync } from "@web/sync/engine";
 import { localDateTime } from "@web/views/dates";
 import type { Workspace } from "@web/workspace/workspace";
 
@@ -119,6 +122,12 @@ function stillDue(ringing: Ringing, task: Task, options: ReminderOptions): boole
 }
 
 export class Reminders {
+  private checking = 0;
+  private projection?: {
+    source: ReturnType<Workspace["getState"]>;
+    accounts: Account[];
+    byId: Map<string, Task>;
+  };
   private timer: ReturnType<typeof setInterval> | undefined;
   private ringing = new Map<string, Ringing>();
   private openers = new Set<(taskId: string) => void>();
@@ -129,18 +138,33 @@ export class Reminders {
     private readonly notifier: Notifier,
     private readonly clock: () => number = Date.now,
     private readonly memory: Memory | undefined = local(),
-    private readonly sound: Sound | undefined = undefined
+    private readonly sound: Sound | undefined = undefined,
+    private readonly sync?: Pick<Sync, "getState" | "subscribe">
   ) {}
 
   /** Starts the timer. A first start rings nothing that was due before it. */
   start(): void {
     if (this.timer) return;
     if (!this.read(LAST)) this.write(LAST, localDateTime(new Date(this.clock())));
-    this.unlisten = this.notifier.listen((taskId, action) => {
+    const stopActions = this.notifier.listen((taskId, action) => {
       this.handle(taskId, action).catch((error: unknown) =>
         log("warn", "web.reminders.action.failed", { action, error: String(error) })
       );
     });
+    // A successful pull can change only the account. Revalidate ongoing sounds after
+    // replaceAccount, without advancing LAST or replaying alarms from an earlier check.
+    let previous = this.sync?.getState().accounts;
+    const stopAccounts = this.sync?.subscribe(() => {
+      const current = this.sync?.getState().accounts;
+      if (current === previous) return;
+      previous = current;
+      this.projection = undefined;
+      for (const [id, ringing] of this.ringing) this.active(id, ringing);
+    });
+    this.unlisten = () => {
+      stopActions();
+      stopAccounts?.();
+    };
     this.timer = setInterval(() => {
       this.check().catch((error: unknown) =>
         log("warn", "web.reminders.check.failed", { error: String(error) })
@@ -152,6 +176,8 @@ export class Reminders {
   }
 
   stop(): void {
+    this.checking += 1;
+    this.projection = undefined;
     clearInterval(this.timer);
     this.timer = undefined;
     this.unlisten?.();
@@ -183,24 +209,32 @@ export class Reminders {
     const now = this.clock();
     const until = localDateTime(new Date(now));
     const after = this.read(LAST) ?? until;
+    if (until <= after) {
+      this.write(LAST, until);
+      return;
+    }
+    const check = ++this.checking;
+    const calendar = this.sync?.getState().accounts.some((account) => account.kind === "caldav")
+      ? await this.allowed()
+      : false;
+    if (check !== this.checking) return;
     this.write(LAST, until);
-    if (until <= after) return;
     const options = this.options();
-    const alarms = dueAlarms(this.tasks(), this.snoozes(), after, until, options);
+    const alarms = dueAlarms(this.tasks(calendar), this.snoozes(), after, until, options);
     this.prune(until);
     for (const alarm of alarms) {
-      const task = this.workspace.task(alarm.taskId);
+      const task = this.task(alarm.taskId, calendar);
       if (task) this.ringing.set(alarm.taskId, { count: 0, last: 0, alarm, after, task, options });
     }
     for (const [taskId, ringing] of this.ringing) {
-      await this.ring(taskId, ringing, now);
+      await this.ring(taskId, ringing, now, calendar);
     }
   }
 
-  private active(taskId: string, ringing: Ringing): Task | undefined {
+  private active(taskId: string, ringing: Ringing, calendar = true): Task | undefined {
     // A dismissal, shutdown or newer alarm can overtake an asynchronous notification.
     if (this.ringing.get(taskId) !== ringing) return;
-    const task = this.workspace.task(taskId);
+    const task = this.task(taskId, calendar);
     if (!task || task.completedAt !== null || !stillDue(ringing, task, this.options())) {
       this.drop(taskId);
       return;
@@ -208,8 +242,13 @@ export class Reminders {
     return task;
   }
 
-  private async ring(taskId: string, ringing: Ringing, now: number): Promise<void> {
-    const task = this.active(taskId, ringing);
+  private async ring(
+    taskId: string,
+    ringing: Ringing,
+    now: number,
+    calendar: boolean
+  ): Promise<void> {
+    const task = this.active(taskId, ringing, calendar);
     if (!task) return;
     const limit =
       ringing.alarm.mode === "once" ? 1 : ringing.alarm.mode === "fiveTimes" ? FIVE : Infinity;
@@ -228,7 +267,9 @@ export class Reminders {
       body: describe(ringing.alarm, task),
       sticky: loud,
     });
-    if (!this.active(taskId, ringing)) return;
+    // Browser permission or the source can change while the notification opens.
+    if (loud && calendar && task !== this.workspace.task(taskId)) calendar = await this.allowed();
+    if (!this.active(taskId, ringing, calendar)) return;
     if (loud) this.sound?.start(taskId);
     else this.drop(taskId);
   }
@@ -281,8 +322,38 @@ export class Reminders {
     this.write(SNOOZES, JSON.stringify(kept));
   }
 
-  private tasks(): Task[] {
-    return this.workspace.getState().tasks.filter((task) => (task.reminders?.length ?? 0) > 0);
+  private async allowed(): Promise<boolean> {
+    try {
+      return (await this.notifier.permission()) === "granted";
+    } catch {
+      // Unavailable platform permissions must not suppress existing private reminders.
+      return false;
+    }
+  }
+
+  private projected(): Map<string, Task> | undefined {
+    const accounts = this.sync?.getState().accounts;
+    if (!accounts?.some((account) => account.kind === "caldav")) return;
+    const source = this.workspace.getState();
+    if (this.projection?.accounts !== accounts || this.projection.source !== source) {
+      const projected = calendarDelivery(source.tasks, source.projects, accounts);
+      this.projection = {
+        source,
+        accounts,
+        byId: new Map(projected.map((task) => [task.id, task])),
+      };
+    }
+    return this.projection.byId;
+  }
+
+  private task(id: string, calendar: boolean): Task | undefined {
+    return (calendar ? this.projected()?.get(id) : undefined) ?? this.workspace.task(id);
+  }
+
+  private tasks(calendar = true): Task[] {
+    const projected = calendar ? this.projected() : undefined;
+    const tasks = projected ? Array.from(projected.values()) : this.workspace.getState().tasks;
+    return tasks.filter((task) => task.reminders?.length);
   }
 
   private read(key: string): string | undefined {

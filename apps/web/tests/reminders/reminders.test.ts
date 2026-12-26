@@ -1,5 +1,8 @@
-import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
+import { beforeAll, beforeEach, describe, expect, rstest, test } from "@rstest/core";
+import { type Account, createProject, createTask, type Reminder } from "@taskies/wasm";
 import { loadTestDomain } from "@test/domain";
+import { BrowserNotifier } from "@web/reminders/browser";
+import { NativeNotifier } from "@web/reminders/native";
 import {
   type Action,
   type Memory,
@@ -9,6 +12,8 @@ import {
 } from "@web/reminders/reminders";
 import type { Sound } from "@web/reminders/siren";
 import { MemoryStore } from "@web/store/memory";
+import type { CaldavState } from "@web/sync/caldav";
+import { Sync } from "@web/sync/engine";
 import { Workspace } from "@web/workspace/workspace";
 
 beforeAll(loadTestDomain);
@@ -353,5 +358,279 @@ describe("active reminders", () => {
     expect(sound.ringing.size).toBe(0);
     await check(at(10, 1));
     expect(notifier.rings).toHaveLength(1);
+  });
+});
+
+describe("foreground calendar delivery", () => {
+  const atDue: Reminder = { kind: "atDue" };
+  const href = "/calendar/task.ics";
+
+  function observed(present: boolean): CaldavState {
+    const resource = {
+      taskId: "task",
+      etag: present ? '"e1"' : '"e2"',
+      ics: [
+        "BEGIN:VCALENDAR",
+        "BEGIN:VTODO",
+        "UID:task",
+        "DUE:20261210T100000",
+        ...(present
+          ? [
+              "BEGIN:VALARM",
+              "ACTION:DISPLAY",
+              "TRIGGER;RELATED=END:PT0S",
+              "DESCRIPTION:Reminder",
+              "END:VALARM",
+            ]
+          : []),
+        "END:VTODO",
+        "END:VCALENDAR",
+        "",
+      ].join("\r\n"),
+    };
+    return {
+      calendars: [
+        {
+          projectId: "work",
+          name: "Work",
+          state: { href: "/calendar/", items: { [href]: resource } },
+          alarms: present
+            ? [{ href, taskId: resource.taskId, etag: resource.etag, reminders: [atDue] }]
+            : [],
+        },
+      ],
+    };
+  }
+
+  async function setup(
+    present = true,
+    privateReminders: Reminder[] = [],
+    initial: unknown = observed(present)
+  ) {
+    const source: Account = {
+      id: "calendar",
+      kind: "caldav",
+      name: "Office",
+      url: "https://dav.example.org",
+      username: "sam",
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      state: initial,
+    };
+    const project = { ...createProject({ name: "Work", order: 1 }, "work", 1), account: source.id };
+    const task = createTask(
+      {
+        projectId: project.id,
+        title: "Call Alex",
+        notes: "",
+        order: 1,
+        due: { date: "2026-12-10", time: "10:00:00" },
+        start: { date: "2026-12-10", time: "10:00:00" },
+        reminders: privateReminders,
+        reminderMode: "nonstop",
+      },
+      "task",
+      clock
+    );
+    const store = new MemoryStore();
+    await store.write(
+      { projects: { put: [project] }, tasks: { put: [task] } },
+      { accounts: { put: [source] }, secrets: { put: [{ id: source.id, secret: "fixture" }] } }
+    );
+    workspace = await Workspace.open(store);
+    const sync = await Sync.open(workspace, store, {
+      caldav: {
+        run: async () => ({
+          state: observed(present),
+          remote: {},
+          meta: [],
+          done: [],
+          warnings: [],
+        }),
+      },
+    });
+    reminders = new Reminders(workspace, notifier, () => clock, memory(), sound, sync);
+    notifier.request = async () => {
+      throw new Error("Background delivery must not prompt");
+    };
+    return async (next: boolean) => {
+      present = next;
+      await sync.run(source.id, true);
+      expect(sync.getState().status[source.id]?.status).toBe("synced");
+    };
+  }
+
+  test("native permission and account-only changes update active delivery without replay", async () => {
+    const refresh = await setup(false);
+    const native = new NativeNotifier();
+    notifier.permission = () => native.permission();
+    reminders.start();
+    try {
+      expect(reminders.next()).toBeNull();
+      await refresh(true);
+      expect(reminders.next()).toBe("2026-12-10T10:00:00");
+      await check(at(10));
+      expect(sound.ringing.has("task")).toBe(true);
+      await refresh(true);
+      await check(at(10));
+      expect(notifier.rings).toHaveLength(1);
+      await refresh(false);
+      expect(sound.ringing.size).toBe(0);
+      await refresh(true);
+      await check(at(10, 1));
+      expect(notifier.rings).toHaveLength(1);
+      expect(workspace.task("task")?.reminders ?? []).toEqual([]);
+    } finally {
+      reminders.stop();
+    }
+  });
+
+  test("granted browser delivery uses the native notification API without asking", async () => {
+    await setup();
+    const seen: string[] = [];
+    rstest.stubGlobal(
+      "Notification",
+      class {
+        static permission = "granted";
+        constructor(title: string) {
+          seen.push(title);
+        }
+      }
+    );
+    try {
+      const browser = new BrowserNotifier();
+      notifier.permission = () => browser.permission();
+      notifier.show = (ring) => browser.show(ring);
+      await check(at(8));
+      await check(at(10));
+      expect(seen).toEqual(["Call Alex"]);
+      expect(sound.ringing.has("task")).toBe(true);
+    } finally {
+      rstest.unstubAllGlobals();
+    }
+  });
+
+  test("stopping while permission is pending prevents a late notification", async () => {
+    await setup();
+    await check(at(8));
+    let grant: () => void = () => {
+      throw new Error("Permission was never checked");
+    };
+    notifier.permission = () =>
+      new Promise((resolve) => {
+        grant = () => resolve("granted");
+      });
+    const pending = check(at(10));
+    reminders.stop();
+    grant();
+    await pending;
+    expect(notifier.rings).toEqual([]);
+    expect(sound.ringing.size).toBe(0);
+  });
+
+  for (const permission of ["denied", "default"] as const) {
+    test(`browser permission ${permission} skips calendar delivery without replay after grant`, async () => {
+      await setup();
+      notifier.permission = async () => permission;
+      await check(at(8));
+      await check(at(10));
+      notifier.permission = async () => "granted";
+      await check(at(10, 1));
+      expect(notifier.rings).toHaveLength(0);
+      expect(sound.ringing.size).toBe(0);
+    });
+  }
+
+  test("unavailable browser notifications do not replace a private alarm in the same interval", async () => {
+    await setup(true, [{ kind: "beforeDue", minutes: 15 }]);
+    const browser = new BrowserNotifier();
+    notifier.permission = () => browser.permission();
+    await check(at(8));
+    await check(at(10));
+    expect(notifier.rings.map((r) => r.alarm.at)).toEqual(["2026-12-10T09:45:00"]);
+  });
+
+  test("a remote removal during the awaited repeat silences the old occurrence", async () => {
+    const refresh = await setup();
+    await check(at(8));
+    await check(at(10));
+    expect(sound.ringing.has("task")).toBe(true);
+    notifier.show = async () => {
+      await refresh(false);
+    };
+    await check(at(10, 1));
+    expect(sound.ringing.size).toBe(0);
+    expect(reminders.next()).toBeNull();
+  });
+
+  test("revocation while showing a calendar notification prevents late audio", async () => {
+    await setup();
+    await check(at(8));
+    notifier.show = async () => {
+      notifier.permission = async () => "denied";
+    };
+    await check(at(10));
+    expect(sound.ringing.size).toBe(0);
+  });
+
+  for (const initial of [false, true]) {
+    test(`an equal-time calendar trigger changing from ${initial} preserves the private start repeat`, async () => {
+      const refresh = await setup(initial, [{ kind: "atStart" }]);
+      reminders.start();
+      try {
+        await check(at(10));
+        expect(notifier.rings.map((ring) => ring.alarm.reason.kind)).toEqual(["start"]);
+        await refresh(!initial);
+        expect(sound.ringing.has("task")).toBe(true);
+        await check(at(10) + 30_000);
+        expect(notifier.rings).toHaveLength(1);
+        await check(at(10, 1));
+        expect(notifier.rings.map((ring) => ring.alarm.reason.kind)).toEqual(["start", "start"]);
+      } finally {
+        reminders.stop();
+      }
+    });
+  }
+
+  test("malformed calendar cache entries cannot interrupt private notification delivery", async () => {
+    const [calendar] = observed(true).calendars;
+    const known = calendar.alarms?.[0];
+    const alarms = [
+      null,
+      { ...known, reminders: "atDue" },
+      { ...known, reminders: new Array<Reminder>(1) },
+      {
+        ...known,
+        reminders: [
+          null,
+          { kind: "overdue" },
+          { kind: "absolute" },
+          { kind: "beforeDue", minutes: 0 },
+          { kind: "beforeDue", minutes: 0.5 },
+          { kind: "beforeDue", minutes: "1" },
+          { kind: "beforeDue", minutes: 43201 },
+        ],
+      },
+    ];
+    await setup(true, [{ kind: "beforeDue", minutes: 15 }], {
+      calendars: [{ ...calendar, alarms }],
+    });
+    await check(at(8));
+    await check(at(10));
+    expect(notifier.rings.map((ring) => ring.alarm.at)).toEqual(["2026-12-10T09:45:00"]);
+    expect(notifier.rings[0].task.reminders).toEqual([{ kind: "beforeDue", minutes: 15 }]);
+  });
+
+  test("a same-valued private edit continues exactly one ring after calendar removal", async () => {
+    const refresh = await setup();
+    await check(at(8));
+    await check(at(10));
+    await workspace.updateTask("task", { reminders: [atDue] });
+    await refresh(false);
+    await check(at(10, 1));
+    expect(notifier.rings).toHaveLength(2);
+    expect(workspace.task("task")?.reminders).toEqual([atDue]);
+    expect(sound.ringing.has("task")).toBe(true);
   });
 });

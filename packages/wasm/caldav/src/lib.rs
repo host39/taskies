@@ -31,6 +31,12 @@ fn write<T: Serialize>(value: &T) -> Result<JsValue, JsError> {
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
+/// Supported server reminders for a known task, separate from the task's private reminders.
+#[wasm_bindgen(js_name = displayReminders)]
+pub fn display_reminders(ics: &str, task_id: &str) -> Result<JsValue, JsError> {
+    write(&taskies_caldav::mapping::display_reminders(ics, task_id))
+}
+
 /// Reads the task of a calendar object; `local` is the device's copy, if any.
 #[wasm_bindgen(js_name = readTask)]
 pub fn read_task(ics: &str, mapping: JsValue, local: JsValue) -> Result<JsValue, JsError> {

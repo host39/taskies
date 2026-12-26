@@ -1,7 +1,15 @@
 import { beforeAll, describe, expect, rs, test } from "@rstest/core";
-import { type Account, createInbox, createProject, createTask, type Task } from "@taskies/wasm";
+import {
+  type Account,
+  createInbox,
+  createProject,
+  createTask,
+  dueAlarms,
+  type Task,
+} from "@taskies/wasm";
 import { newSyncState } from "@taskies/wasm/caldav";
 import { loadTestCaldav, loadTestDomain } from "@test/domain";
+import { calendarDelivery } from "@web/reminders/calendar";
 import { MemoryStore } from "@web/store/memory";
 import { emptySnapshot, type Snapshot, syncKey } from "@web/store/types";
 import {
@@ -319,12 +327,22 @@ describe("CalDAV adapter", () => {
     const [work] = calendars;
     if (!work) throw new Error("missing fixture calendar");
     const href = "/cal/tasks/blocked.ics";
-    const blocked = { ...local(), id: "blocked", title: "Queued edit" };
-    const previous = VTODO.replace("remote-1", blocked.id);
+    const privateReminder = { kind: "beforeDue", minutes: 7 } as const;
+    const blocked = {
+      ...local(),
+      id: "blocked",
+      title: "Queued edit",
+      reminders: [privateReminder],
+    };
+    const previous = VTODO.replace("remote-1", blocked.id).replace(
+      "END:VTODO",
+      "DUE:20261215T120000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT15M\r\nDESCRIPTION:Desk\r\nEND:VALARM\r\nEND:VTODO"
+    );
     const item = { etag: '"old"', taskId: blocked.id, ics: previous };
     work.state.items[href] = item;
     work.state.syncToken = "t1";
     calendars.push({ name: "Home", projectId: "home", state: newSyncState("/cal/home/") });
+    stored.state = { calendars };
     const pending = local();
     const before = snapshot([blocked, pending]);
     before.projects.push({
@@ -383,7 +401,14 @@ describe("CalDAV adapter", () => {
       expect(workspace.task("other")?.projectId).toBe("home");
       expect(workspace.task(blocked.id)?.title).toBe(blocked.title);
       const device = await store.loadDevice();
-      const state = readState(device.accounts[0]?.state).calendars[0]?.state;
+      const calendar = readState(device.accounts[0]?.state).calendars[0];
+      const state = calendar?.state;
+      expect(calendar?.retry).toEqual([href]);
+      expect(calendarDelivery([blocked], before.projects, device.accounts)[0].reminders).toEqual([
+        { kind: "beforeDue", minutes: 15 },
+        privateReminder,
+      ]);
+      expect(workspace.task(blocked.id)?.reminders).toEqual([privateReminder]);
       expect(state?.syncToken).toBe("t2");
       expect(state?.items[href]).toEqual(item);
       expect(device.outbox).toEqual([outgoing(blocked).entry]);
@@ -394,7 +419,13 @@ describe("CalDAV adapter", () => {
     readable = true;
     await sync.run(stored.id, true);
     expect(sync.getState().status[stored.id]?.message).toBeUndefined();
-    expect((await store.loadDevice()).outbox).toEqual([]);
+    const recovered = await store.loadDevice();
+    expect(recovered.outbox).toEqual([]);
+    expect(readState(recovered.accounts[0]?.state).calendars[0]?.retry).toBeUndefined();
+    expect(calendarDelivery([blocked], before.projects, recovered.accounts)[0].reminders).toEqual([
+      privateReminder,
+    ]);
+    expect(workspace.task(blocked.id)?.reminders).toEqual([privateReminder]);
     expect(calls.filter(({ body }) => body?.includes(href))).toHaveLength(4);
     expect(calls.filter(({ body }) => body?.includes("remote-1.ics"))).toHaveLength(1);
     expect(
@@ -438,6 +469,7 @@ describe("CalDAV adapter", () => {
     });
     const calendars = readState(run.account.state).calendars;
     calendars.push({ name: "Home", projectId: "home", state: newSyncState("/cal/home/") });
+    run.account.state = { calendars };
     const { fetcher, calls } = davServer([
       on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
       on("REPORT", "/cal/tasks/", () => multistatus(REPORT), "sync-collection"),
@@ -1220,8 +1252,182 @@ describe("CalDAV reminder ownership before any sharing choice", () => {
     };
   }
 
+  const imported = { kind: "beforeDue", minutes: 15 } as const;
+
+  function delivery(task: Task, source: Account) {
+    return calendarDelivery([task], snapshot().projects, [source])[0];
+  }
+
+  for (const reminderMode of ["once", "fiveTimes", "nonstop"] as const) {
+    test(`reopened calendar rings once per distinct trigger and keeps ${reminderMode} mode`, async () => {
+      const initial = await copy();
+      const task: Task = {
+        ...initial.snapshot.tasks[0],
+        due: { date: "2026-12-15", time: "12:00:00" },
+        reminders: [],
+        reminderMode,
+      };
+      const ringing = delivery(task, initial.account);
+      expect(ringing.reminders).toEqual([imported]);
+      expect(task.reminders).toEqual([]);
+      expect(dueAlarms([ringing], [], "2026-12-15T11:44:59", "2026-12-15T11:45:00")).toMatchObject([
+        { taskId: task.id, mode: reminderMode, at: "2026-12-15T11:45:00" },
+      ]);
+      expect(dueAlarms([task], [], "2026-12-15T11:44:59", "2026-12-15T11:45:00")).toEqual([]);
+    });
+  }
+
+  test("a missing cache stays quiet until sync inspects the unchanged observed resource", async () => {
+    const initial = await copy();
+    const [stored] = readState(initial.account.state).calendars;
+    const task = { ...initial.snapshot.tasks[0], reminders: [] };
+    delete stored.alarms;
+    expect(delivery(task, initial.account)).toBe(task);
+    const { calls, fetcher } = davServer([on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS))]);
+    const output = await new CaldavAdapter(fetcher).run({
+      ...initial,
+      changes: [],
+      snapshot: snapshot([task]),
+    });
+    expect(calls.map((call) => call.method)).toEqual(["PROPFIND"]);
+    expect(delivery(task, { ...initial.account, state: output.state }).reminders).toEqual([
+      imported,
+    ]);
+    expect(delivery(task, initial.account)).toBe(task);
+  });
+
+  test("an account-only refresh survives reopening without writing imported alarms into tasks", async () => {
+    const initial = await copy();
+    const [stored] = readState(initial.account.state).calendars;
+    delete stored.alarms;
+    const task = { ...initial.snapshot.tasks[0], reminders: [] };
+    const store = new MemoryStore();
+    await store.write(
+      { projects: { put: initial.snapshot.projects }, tasks: { put: [task] } },
+      {
+        accounts: { put: [initial.account] },
+        secrets: { put: [{ id: initial.account.id, secret: "app-password" }] },
+      }
+    );
+    const workspace = await Workspace.open(store);
+    const { fetcher } = davServer([on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS))]);
+    const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter(fetcher) });
+    expect(delivery(task, sync.getState().accounts[0])).toBe(task);
+    await sync.run(initial.account.id, true);
+    expect(sync.getState().status[initial.account.id]?.status).toBe("synced");
+    const persisted = await store.loadDevice();
+    expect(persisted.outbox).toEqual([]);
+    expect((await store.load()).tasks).toEqual([task]);
+    const reopened = await Workspace.open(store);
+    const known = reopened.getState();
+    expect(calendarDelivery(known.tasks, known.projects, persisted.accounts)[0].reminders).toEqual([
+      imported,
+    ]);
+  });
+
+  test("an unchanged sync repairs a stale entry beside a valid reminder", async () => {
+    const initial = await copy();
+    const [stored] = readState(initial.account.state).calendars;
+    const task = { ...initial.snapshot.tasks[0], reminders: [] };
+    const other = { ...task, id: "another" };
+    const otherHref = "/cal/tasks/another.ics";
+    const item = stored.state.items[href];
+    stored.state.items[otherHref] = {
+      ...item,
+      taskId: other.id,
+      ics: item.ics.replace(task.id, other.id),
+    };
+    stored.alarms = [
+      { href, etag: '"old"', taskId: task.id, reminders: [{ kind: "atDue" }] },
+      { href: otherHref, etag: item.etag, taskId: other.id, reminders: [imported] },
+    ];
+    expect(delivery(task, initial.account)).toBe(task);
+    expect(delivery(other, initial.account).reminders).toEqual([imported]);
+    const { fetcher } = davServer([on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS))]);
+    const output = await new CaldavAdapter(fetcher).run({
+      ...initial,
+      changes: [],
+      snapshot: snapshot([task, other]),
+    });
+    const refreshed = { ...initial.account, state: output.state };
+    expect(delivery(task, refreshed).reminders).toEqual([imported]);
+    expect(delivery(other, refreshed).reminders).toEqual([imported]);
+  });
+
+  test("a mismatched alarm cache is rebuilt from the stored resource, never rebound by href", async () => {
+    const initial = await copy();
+    const [stored] = readState(initial.account.state).calendars;
+    stored.alarms = [{ href, etag: '"old"', taskId: "unrelated", reminders: [{ kind: "atDue" }] }];
+    const task = { ...initial.snapshot.tasks[0], reminders: [] };
+    expect(delivery(task, initial.account)).toBe(task);
+    const { fetcher } = davServer([on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS))]);
+    const output = await new CaldavAdapter(fetcher).run({
+      ...initial,
+      changes: [],
+      snapshot: snapshot([task]),
+    });
+    expect(delivery(task, { ...initial.account, state: output.state }).reminders).toEqual([
+      imported,
+    ]);
+  });
+
+  test("a held duplicate UID cannot add a calendar alarm to a private task", async () => {
+    const initial = await copy();
+    const task = { ...initial.snapshot.tasks[0], reminders: [{ kind: "atDue" } as const] };
+    const state = { ...readState(initial.account.state), ambiguous: [task.id] };
+    expect(delivery(task, { ...initial.account, state })).toBe(task);
+    expect(delivery(task, initial.account).reminders).toEqual([imported, ...task.reminders]);
+  });
+
+  test("other accounts, other projects and missing resource metadata cannot inherit alarms", async () => {
+    const initial = await copy();
+    const task = { ...initial.snapshot.tasks[0], reminders: [] };
+    expect(delivery(task, { ...initial.account, kind: "etesync" })).toBe(task);
+    expect(delivery(task, { ...initial.account, id: "other" })).toBe(task);
+    const moved = { ...task, projectId: "inbox" };
+    expect(delivery(moved, initial.account)).toBe(moved);
+    const [stored] = readState(initial.account.state).calendars;
+    stored.state.items[href].etag = '"e2"';
+    expect(delivery(task, initial.account)).toBe(task);
+    delete stored.state.items[href];
+    expect(delivery(task, initial.account)).toBe(task);
+  });
+
+  test("a pull refreshes a changed alarm without a local upload", async () => {
+    const initial = await copy();
+    const task = { ...initial.snapshot.tasks[0], reminders: [] };
+    const changed = calendar(display(30, "Changed"));
+    const { fetcher } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS.replace("t2", "t3"))),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () => multistatus(REPORT.replace("t2", "t3").replace("e1", "e2")),
+        "sync-collection"
+      ),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () => multistatus(MULTIGET.replace("e1", "e2").replace(VTODO, xml(changed))),
+        "calendar-multiget"
+      ),
+    ]);
+    const output = await new CaldavAdapter(fetcher).run({
+      ...initial,
+      changes: [],
+      snapshot: snapshot([task]),
+    });
+    expect(delivery(task, { ...initial.account, state: output.state }).reminders).toEqual([
+      { kind: "beforeDue", minutes: 30 },
+    ]);
+  });
+
   test("server alarm removal preserves an equal private trigger and the local sound mode", async () => {
     const initial = await copy();
+    const privateEdit = initial.snapshot.tasks[0];
+    const withoutEdit = { ...privateEdit, reminders: [] };
+    expect(delivery(withoutEdit, initial.account).reminders).toEqual([imported]);
+    expect(delivery(privateEdit, initial.account)).toBe(privateEdit);
     const newer = calendar(opaque).replace("20261201T100000Z", "20261210T100000Z");
     const { calls, fetcher } = davServer([
       on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS.replace("t2", "t3"))),
@@ -1245,6 +1451,9 @@ describe("CalDAV reminder ownership before any sharing choice", () => {
     });
     expect(calls.some(({ method }) => method === "PUT")).toBe(false);
     expect(readState(output.state).calendars[0].state.items[href].ics).toBe(newer);
+    const refreshed = { ...initial.account, state: output.state };
+    expect(delivery(withoutEdit, refreshed)).toBe(withoutEdit);
+    expect(delivery(privateEdit, refreshed).reminders).toEqual(localReminders);
   });
 
   test("a private reminder change alone never writes a VALARM", async () => {
@@ -1302,6 +1511,11 @@ describe("CalDAV reminder ownership before any sharing choice", () => {
       }).toEqual({ title: task.title, done: 1, keptServerAlarms: true, conditionalWrite: true });
       expect(accepted?.body).toContain("SUMMARY:Reschedule plumber");
       expect(accepted?.body).toContain(expected);
+      expect(delivery(task, { ...initial.account, state: output.state }).reminders).toEqual([
+        { kind: "beforeDue", minutes: 30 },
+        ...(localReminders ?? []),
+      ]);
+      expect(task.reminders).toEqual(localReminders);
     });
   }
 

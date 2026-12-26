@@ -116,14 +116,16 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
       : platform === "mobile"
         ? new MobileNotifier()
         : new BrowserNotifier();
+  // Desktop and browser beep while a repeating reminder is unhandled; phones ring natively.
+  const foreground = platform === "mobile" ? {} : { sound: new Siren(), sync };
   const reminders: RemindersValue = {
-    // Desktop and browser beep while a repeating reminder is unhandled; phones ring natively.
     reminders: new Reminders(
       workspace,
       notifier,
       undefined,
       undefined,
-      platform === "mobile" ? undefined : new Siren()
+      foreground.sound,
+      foreground.sync
     ),
     notifier,
     platform,
