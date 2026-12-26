@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs tests/sync/taskies.live.test.ts against this checkout's API on a database, port and folders
-# of its own, and removes them afterwards. Needs Postgres (the DB_* variables, by default those of
-# `apps/api/.env.sample`), `psql`, and the WebAssembly packages (`make wasm`).
+# Starts this checkout's API with a disposable database, port, and attachment directory.
+# Runs the standard live sync suite unless a test command is supplied as arguments.
+# Needs Postgres (the DB_* variables, by default those of `apps/api/.env.sample`) and `psql`.
+# The standard suite also needs the WebAssembly packages (`make wasm`).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
@@ -43,6 +44,7 @@ cargo build --quiet --locked -p taskies-database --bin migrate
 bin="${CARGO_TARGET_DIR:-target}/debug"
 
 trap cleanup EXIT
+mkdir "$ATTACHMENTS_DIR"
 sql "CREATE DATABASE $DB_NAME"
 "${env[@]}" "$bin/migrate" >"$work/migrate.log" 2>&1 || { cat "$work/migrate.log" >&2; exit 1; }
 "${env[@]}" "$bin/server" >"$work/server.log" 2>&1 &
@@ -50,8 +52,11 @@ server=$!
 
 for ((attempt = 0; attempt < 100; attempt++)); do
   if curl --silent --fail "$url/health" >/dev/null; then
-    TASKIES_TEST_URL="$url" TASKIES_TEST_SETUP_TOKEN="$AUTH_SETUP_TOKEN" \
-      pnpm --filter @taskies/web exec rstest run tests/sync/taskies.live.test.ts
+    export TASKIES_TEST_URL="$url" TASKIES_TEST_SETUP_TOKEN="$AUTH_SETUP_TOKEN"
+    if (( $# == 0 )); then
+      set -- pnpm --filter @taskies/web exec rstest run tests/sync/taskies.live.test.ts
+    fi
+    "$@"
     exit
   fi
   sleep .1
