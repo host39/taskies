@@ -65,6 +65,14 @@ describe("first reminder ask", () => {
     expect(again.opened).toEqual([]);
   });
 
+  test("opens Alarms and reminders once if notifications were already allowed", async () => {
+    const allowed = deps("granted", "granted", { exact: false, fullScreen: true });
+    expect(await ask(allowed.deps)).toBe("granted");
+    expect(await ask(allowed.deps)).toBe("granted");
+    expect(allowed.counts.requests).toBe(0);
+    expect(allowed.opened).toEqual(["exact"]);
+  });
+
   test("does not send a person who refused notifications to the alarm setting", async () => {
     const refused = deps("default", "denied", { exact: false, fullScreen: true });
     expect(await ask(refused.deps)).toBe("denied");
