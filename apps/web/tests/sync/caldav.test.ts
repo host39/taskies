@@ -1580,6 +1580,26 @@ describe("CalDAV moves between two calendars", () => {
   async function fixture(reverse: boolean, fault = "") {
     const stored = lists(reverse);
     const moved = { ...local(), id: "remote-1", projectId: "home", title: "Changed during move" };
+    const delayed = fault === "delayed listing";
+    const resource = delayed
+      ? original.replace(
+          "END:VTODO",
+          [
+            "DUE:20261215T120000Z",
+            "BEGIN:VALARM",
+            "ACTION:DISPLAY",
+            "TRIGGER;RELATED=END:-PT13M",
+            "DESCRIPTION:Desk",
+            "END:VALARM",
+            "END:VTODO",
+          ].join("\r\n")
+        )
+      : original;
+    if (delayed) {
+      readState(stored.state).calendars[0].state.items[source].ics = resource;
+      moved.due = { date: "2026-12-15", time: "12:00:00" };
+      moved.reminders = [{ kind: "atDue" }];
+    }
     const before = snapshot([moved]);
     before.projects.push({
       ...createProject({ name: "Home", order: 2 }, "home", 1),
@@ -1597,7 +1617,8 @@ describe("CalDAV moves between two calendars", () => {
     let destination: { path: string; body: string } | undefined;
     let removed = false;
     let message: string | undefined;
-    const homeReply = (body: string) => multistatus(body.replace("t2", destination ? "h3" : "t2"));
+    const homeReply = (body: string) =>
+      multistatus(body.replace("t2", destination && !delayed ? "h3" : "t2"));
     const upload: Route = ({ url, method, body }) => {
       const path = new URL(url).pathname;
       if (method !== "PUT" || !path.startsWith(home)) return;
@@ -1634,7 +1655,7 @@ describe("CalDAV moves between two calendars", () => {
       on(
         "REPORT",
         "/cal/tasks/",
-        () => multistatus(MULTIGET.replace(VTODO, xml(original))),
+        () => multistatus(MULTIGET.replace(VTODO, xml(resource))),
         "calendar-multiget"
       ),
       on(
@@ -1657,7 +1678,7 @@ describe("CalDAV moves between two calendars", () => {
       on("GET", source, () =>
         removed
           ? new Response(null, { status: 404 })
-          : new Response(original, { headers: { etag: '"e1"' } })
+          : new Response(resource, { headers: { etag: '"e1"' } })
       ),
       on("DELETE", source, () => {
         if (fault === "changed source") return new Response(null, { status: 412 });
@@ -1724,6 +1745,26 @@ describe("CalDAV moves between two calendars", () => {
       ]);
     });
   }
+
+  test("a verified move refreshes alarms before the destination listing advances", async () => {
+    const server = await fixture(false, "delayed listing");
+    expect(await server.run()).toEqual([]);
+    expect(server.removed()).toBe(true);
+    const { tasks, projects } = await server.store.load();
+    const { accounts } = await server.store.loadDevice();
+    const [from, to] = readState(accounts[0].state).calendars;
+    expect(to.state.syncToken).toBe("t2");
+    expect(tasks[0]).toMatchObject({
+      id: "remote-1",
+      projectId: "home",
+      reminders: [{ kind: "atDue" }],
+    });
+    expect(calendarDelivery(tasks, projects, accounts)[0].reminders).toEqual([
+      { kind: "beforeDue", minutes: 13 },
+      { kind: "atDue" },
+    ]);
+    expect(from.alarms).toEqual([]);
+  });
 
   test("a malformed move marker cannot excuse a duplicate UID after a lost PUT", async () => {
     const server = await fixture(false, "lost put");
