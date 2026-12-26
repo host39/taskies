@@ -200,9 +200,10 @@ export async function discover(
   return { home, calendars };
 }
 
-function resource(href: string, response: Response, data: string): DavResponse {
+function resource(href: string, response: Response, data?: string): DavResponse {
   return {
     href,
+    status: response.status,
     etag: response.headers.get("etag") ?? undefined,
     data,
     collection: false,
@@ -550,7 +551,7 @@ export class CaldavAdapter implements Adapter {
     context: PushContext
   ): Promise<SyncState> {
     const current = await client.send("GET", request.href);
-    const body = current.ok ? resource(request.href, current, await current.text()) : null;
+    const body = resource(request.href, current, current.ok ? await current.text() : undefined);
     const local = context.tasks.find((task) => task.id === request.taskId) ?? null;
     const resolved = resolveConflict(
       start,
