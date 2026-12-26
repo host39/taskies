@@ -12,7 +12,7 @@
 // cover the fields the app reads. Every sign-in is made for the
 // server it goes to (`@web/sync/bind`).
 
-import { codeForServer } from "@rsauth/contracts";
+import { codeForServer, passwordSetBodySchema } from "@rsauth/contracts";
 import { apiRoutes, errorResponseSchema } from "@taskies/contracts";
 import { isOpaqueError } from "@taskies/wasm/crypto";
 import { log } from "@web/logging";
@@ -141,14 +141,6 @@ const changeStartSchema = z.object({
   }),
 });
 
-/** What a new password ended, and the address that can still sign in with a mailed code. */
-const passwordSetSchema = z.object({
-  data: z.object({
-    passkeysEnded: z.number().int().nonnegative(),
-    signInEmail: z.string().optional(),
-  }),
-});
-
 /** The signed-in account (`GET /auth/me`). */
 const meSchema = z.object({
   data: userSchema.extend({
@@ -185,7 +177,7 @@ const reviewSchema = z.object({
 const decisionSchema = z.object({ data: z.object({ user: userSchema, verdict: verdictSchema }) });
 
 export type Setup = z.output<typeof setupSchema>["data"];
-export type PasswordSet = z.output<typeof passwordSetSchema>["data"];
+export type PasswordSet = z.output<typeof passwordSetBodySchema>["data"];
 export type SignIn = z.output<typeof signInSchema>["data"];
 export type MfaStep = z.output<typeof stepSchema>["data"];
 export type TotpSetup = z.output<typeof totpSchema>["data"];
@@ -633,7 +625,7 @@ export async function changePassword(
   };
   const ended = await finished(record.exportKey, async () => {
     const options = { method: "POST", body: finish, token, fetcher };
-    return (await call(passwordSetSchema, url, apiRoutes.opaquePasswordFinish, options)).data;
+    return (await call(passwordSetBodySchema, url, apiRoutes.opaquePasswordFinish, options)).data;
   });
   return { ...ended, exportKey: record.exportKey };
 }
@@ -978,7 +970,8 @@ export async function enroll(
   exportKey.fill(0);
   const finish = { registration: started.registration, registrationRecord: message };
   const options = { method: "POST", body: finish, fetcher };
-  const ended = (await call(passwordSetSchema, url, apiRoutes.opaqueEnrollFinish, options)).data;
+  const ended = (await call(passwordSetBodySchema, url, apiRoutes.opaqueEnrollFinish, options))
+    .data;
   return { ...ended, username: started.username };
 }
 

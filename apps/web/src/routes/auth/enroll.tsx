@@ -1,5 +1,5 @@
 import { describe } from "@web/components/Accounts/Field";
-import { NewPassword } from "@web/components/Accounts/PasswordRecovery";
+import { NewPassword, RecoveredDataNote } from "@web/components/Accounts/PasswordRecovery";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { AuthPanel } from "@web/routes/auth/callback";
 import { settingsPath } from "@web/routes/path";
@@ -12,7 +12,7 @@ import { Link } from "react-router-dom";
  * and sends nothing until the recipient explicitly submits a password for the displayed server. */
 export default function EnrollPage() {
   const [link, setLink] = useState(() => readEnrollment(window.location.hash));
-  const [username, setUsername] = useState<string>();
+  const [result, setResult] = useState<{ username: string; contentNeedsKey: boolean }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string } | null>(null);
   useEffect(() => {
@@ -24,8 +24,7 @@ export default function EnrollPage() {
     setBusy(true);
     setError(null);
     try {
-      const result = await enroll(link.server, link.token, password);
-      setUsername(result.username);
+      setResult(await enroll(link.server, link.token, password));
       setLink(null);
     } catch (caught) {
       setError({
@@ -51,9 +50,10 @@ export default function EnrollPage() {
           </p>
           <NewPassword submit="Set Password" busy={busy} error={error} onSubmit={setPassword} />
         </>
-      ) : username ? (
+      ) : result ? (
         <>
-          <p role="status">Password set. You can now sign in as {username}.</p>
+          <p role="status">Password set. You can now sign in as {result.username}.</p>
+          {result.contentNeedsKey && <RecoveredDataNote contentNeedsKey />}
           <Link className="primary-button" to={settingsPath("accounts")}>
             Go to Accounts and Sync
           </Link>

@@ -320,7 +320,7 @@ describe("a sign-in made for one server", () => {
 
   test("a new password says what it ended", async () => {
     const answer = Buffer.concat([POINT, POINT]).toString("base64url");
-    const ended = { passkeysEnded: 2, signInEmail: "jane@example.com" };
+    const ended = { passkeysEnded: 2, signInEmail: "jane@example.com", contentNeedsKey: true };
     const start = started({ change: "change-1", registrationResponse: answer });
     const { calls, fetcher } = server(start, json({ data: ended }));
     const passwords = { current: PASSWORD, next: "a new and longer password" };
@@ -328,7 +328,7 @@ describe("a sign-in made for one server", () => {
     expect(calls[1]?.body.serverProof).toBe(`proof for ${SERVER}`);
     expect(endedNote(result)).toContain("Passkeys no longer sign in");
     expect(endedNote(result)).toContain("jane@example.com can still sign in");
-    expect(endedNote({ passkeysEnded: 0 })).toBe("");
+    expect(endedNote({ passkeysEnded: 0, contentNeedsKey: false })).toBe("");
   });
 
   test("a first factor asks the person to confirm it is them, once", async () => {

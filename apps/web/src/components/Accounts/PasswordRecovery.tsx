@@ -14,7 +14,7 @@ type Step =
   | { step: "email" }
   | { step: "code"; email: string }
   | { step: "password"; enrollment: string }
-  | { step: "done"; username: string; note: string };
+  | { step: "done"; username: string; note: string; contentNeedsKey: boolean };
 
 type PasswordRecoveryProps = {
   url: string;
@@ -24,12 +24,15 @@ type PasswordRecoveryProps = {
   initial?: Step;
 };
 
-/**
- * After a reset, a password slot of the account's key vault stays bound to the old password
- * (rsauth ADR-016), so it no longer unlocks.
- */
-export const RESET_NOTE =
-  "If your password also unlocked end-to-end encryption, it no longer does: unlock with your passphrase, a recovery key, or a security key, then replace the password unlock in Settings, Accounts.";
+export function RecoveredDataNote({ contentNeedsKey }: { contentNeedsKey: boolean }) {
+  return (
+    <p className="text-sm text-muted">
+      {contentNeedsKey
+        ? "Encrypted data requires an existing unlock method, such as a recovery key or an unlocked device. If your old password unlocked data, replace its stale password slot after unlocking with another method."
+        : "Your encrypted data stays in place."}
+    </p>
+  );
+}
 
 /**
  * Forgot password: the address, the code from the mail, then the new password. The mail's link
@@ -111,17 +114,22 @@ export function PasswordRecovery({ url, onBack, initial }: PasswordRecoveryProps
         onSubmit={(password) =>
           attempt(async () => {
             const set = await enroll(url, enrollment, password);
-            setState({ step: "done", username: set.username, note: endedNote(set) });
+            setState({
+              step: "done",
+              username: set.username,
+              note: endedNote(set),
+              contentNeedsKey: set.contentNeedsKey,
+            });
           })
         }
       />
     );
   }
-  const { username, note } = state;
+  const { username, note, contentNeedsKey } = state;
   return (
     <div className="space-y-3" role="status">
       <p className="text-sm">Password changed. Sign in with it. {note}</p>
-      <p className="text-sm text-muted">{RESET_NOTE}</p>
+      <RecoveredDataNote contentNeedsKey={contentNeedsKey} />
       <div className="pref-actions">
         <button type="button" className="primary-button" onClick={() => onBack(username)}>
           Sign In
@@ -200,7 +208,7 @@ function CodeStep({
   return (
     <form onSubmit={submit} className="space-y-3" aria-label="Enter the Code from the Mail">
       <p className="text-sm text-muted" role="status">
-        {`We sent a code to ${masked(email)} if it belongs to an account. Type it below, or open the link in the mail in this browser.`}
+        {`We sent a code to ${masked(email)} if it belongs to an account. Enter it below or open the link in the email.`}
       </p>
       <Field id={`${id}-code`} label="Code">
         <input
