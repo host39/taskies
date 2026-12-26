@@ -26,7 +26,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM scratch
 # Use the same production bundle as the web release archive. Copy only its runtime files.
-COPY --chmod=0444 apps/web/dist/index.html apps/web/dist/manifest.webmanifest apps/web/dist/service-worker.js apps/web/dist/favicon.svg /web/
+# Keep /web searchable when COPY creates it, and keep the bundle files read-only.
+COPY --chmod=u=rX,go=rX apps/web/dist/index.html apps/web/dist/manifest.webmanifest apps/web/dist/service-worker.js apps/web/dist/favicon.svg /web/
 COPY --chmod=u=rX,go=rX apps/web/dist/icons/ /web/icons/
 COPY --chmod=u=rX,go=rX apps/web/dist/static/ /web/static/
 COPY --from=build --chmod=0555 /out/server /server
