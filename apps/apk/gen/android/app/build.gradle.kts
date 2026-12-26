@@ -60,7 +60,10 @@ android {
         buildConfig = true
         compose = true
     }
-    sourceSets.getByName("androidTest").java.srcDir(rootProject.file("../../tests/android"))
+    sourceSets.getByName("androidTest") {
+        java.srcDir(rootProject.file("../../tests/android"))
+        manifest.srcFile(rootProject.file("../../tests/android/AndroidManifest.xml"))
+    }
 }
 
 kotlin {
