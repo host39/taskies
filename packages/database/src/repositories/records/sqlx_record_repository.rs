@@ -302,18 +302,15 @@ struct SqlxRecordTransaction {
     user: Uuid,
 }
 
-// pg_column_size counts stored (including compressed) JSON without expanding every
-// document. Charge for the key and row even when only a tombstone remains.
+// The first write creates the owner's counter. The records triggers update
+// it inside the same savepoint as the batch, including shared writes.
 async fn usage(connection: &mut PgConnection, owner: Uuid) -> DomainResult<i64> {
-    sqlx::query_scalar(
-        "SELECT coalesce(sum(128 + octet_length(id) + coalesce(pg_column_size(data), 0)
-            + coalesce(pg_column_size(paired_deletion), 0)), 0)
-         FROM records WHERE user_id = $1",
-    )
-    .bind(owner)
-    .fetch_one(connection)
-    .await
-    .map_err(|error| DomainError::internal("database.records.usage.failed", error))
+    sqlx::query_scalar("SELECT bytes FROM record_usage WHERE user_id = $1")
+        .bind(owner)
+        .fetch_optional(connection)
+        .await
+        .map(Option::unwrap_or_default)
+        .map_err(|error| DomainError::internal("database.records.usage.failed", error))
 }
 
 #[async_trait]

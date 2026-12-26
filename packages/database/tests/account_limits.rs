@@ -40,7 +40,8 @@ async fn quota_refuses_only_growth_and_rolls_back_the_whole_batch(pool: PgPool) 
     tx.write(std::slice::from_ref(&original)).await?;
     tx.commit().await?;
 
-    let reduced = SqlxRecordRepository::with_record_quota(pool, 1);
+    let before = reconciled(&pool, user).await?;
+    let reduced = SqlxRecordRepository::with_record_quota(pool.clone(), 1);
     let mut tx = reduced.begin(user).await?;
     let error = tx
         .write(&[view("one", "new"), view("two", "next")])
@@ -48,6 +49,7 @@ async fn quota_refuses_only_growth_and_rolls_back_the_whole_batch(pool: PgPool) 
         .unwrap_err();
     assert_eq!(error.code(), QUOTA_EXCEEDED);
     tx.commit().await?;
+    assert_eq!(reconciled(&pool, user).await?, before);
     let kept = records.find(user, Kind::Views, "one").await?.unwrap();
     assert_eq!(kept.data, original.data);
     assert!(records.find(user, Kind::Views, "two").await?.is_none());
@@ -117,5 +119,119 @@ async fn a_busy_account_has_a_bounded_wait_and_another_can_work(pool: PgPool) ->
     assert_eq!(error.code(), "ACCOUNT_BUSY");
     held.commit().await?;
     records.begin(user).await?.commit().await?;
+    Ok(())
+}
+
+async fn reconciled(pool: &PgPool, owner: Uuid) -> Result<i64> {
+    let (stored, measured): (i64, i64) = sqlx::query_as(
+        "SELECT coalesce((SELECT bytes FROM record_usage WHERE user_id = $1), 0),
+                coalesce(sum(128 + octet_length(id) + coalesce(pg_column_size(data), 0)
+                    + coalesce(pg_column_size(paired_deletion), 0)), 0)
+         FROM records WHERE user_id = $1",
+    )
+    .bind(owner)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(stored, measured);
+    Ok(stored)
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires disposable PostgreSQL"]
+async fn usage_tracks_shared_edits_restore_tombstones_and_account_removal(
+    pool: PgPool,
+) -> Result<()> {
+    let owner = setup(&pool).await?;
+    let member = Uuid::new_v4();
+    sqlx::query("INSERT INTO auth.users VALUES ($1)")
+        .bind(member)
+        .execute(&pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO list_members (owner_id, user_id, list_id, role, invited_as, accepted_at)
+         VALUES ($1, $2, 'list', 'editor', 'member', now())",
+    )
+    .bind(owner)
+    .bind(member)
+    .execute(&pool)
+    .await?;
+    let records = SqlxRecordRepository::new(pool.clone());
+    let mut tx = records.begin(owner).await?;
+    tx.write(&[view("café", &"x".repeat(100_000))]).await?;
+    tx.commit().await?;
+    let initial = reconciled(&pool, owner).await?;
+
+    let mut tx = records.begin_shared(member).await?;
+    tx.write_in(
+        owner,
+        &[Write {
+            kind: Kind::Tasks,
+            id: "task".into(),
+            data: Some(json!({"projectId":"list", "links":[{"app":"milestones","id":"m"}]})),
+            updated_at: 2,
+        }],
+    )
+    .await?;
+    tx.commit().await?;
+    assert!(reconciled(&pool, owner).await? > initial);
+    assert_eq!(reconciled(&pool, member).await?, 0);
+
+    // Restore writes new, replaced and removed records together in one batch.
+    let mut tx = records.begin(owner).await?;
+    tx.write(&[
+        view("café", "restored"),
+        view("new", "added"),
+        Write {
+            kind: Kind::Tasks,
+            id: "task".into(),
+            data: None,
+            updated_at: 3,
+        },
+    ])
+    .await?;
+    tx.commit().await?;
+    let with_metadata = reconciled(&pool, owner).await?;
+    let mut tx = records.begin(owner).await?;
+    tx.clear_paired_deletions().await?;
+    tx.commit().await?;
+    assert!(reconciled(&pool, owner).await? < with_metadata);
+
+    assert_eq!(records.clear(owner).await?, 3);
+    assert_eq!(reconciled(&pool, owner).await?, 0);
+    let mut tx = records.begin(owner).await?;
+    tx.write(&[view("again", "after clear")]).await?;
+    tx.commit().await?;
+    assert!(reconciled(&pool, owner).await? > 0);
+    sqlx::query("DELETE FROM auth.users WHERE id = $1")
+        .bind(owner)
+        .execute(&pool)
+        .await?;
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM record_usage WHERE user_id = $1")
+        .bind(owner)
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(remaining, 0);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires disposable PostgreSQL"]
+async fn parallel_writers_cannot_both_spend_the_last_bytes(pool: PgPool) -> Result<()> {
+    let owner = setup(&pool).await?;
+    // One small view fits, but even two empty tombstones cost more than 256 bytes.
+    let records = SqlxRecordRepository::with_record_quota(pool.clone(), 256);
+    let write = async |id: &str| -> Result<bool> {
+        let mut tx = records.begin(owner).await?;
+        let result = tx.write(&[view(id, "small")]).await;
+        tx.commit().await?;
+        if let Err(error) = result {
+            assert_eq!(error.code(), QUOTA_EXCEEDED);
+            return Ok(false);
+        }
+        Ok(true)
+    };
+    let (first, second) = tokio::join!(write("one"), write("two"));
+    assert_ne!(first?, second?);
+    assert!((1..=256).contains(&reconciled(&pool, owner).await?));
     Ok(())
 }
