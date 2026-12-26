@@ -1,0 +1,280 @@
+package app.taskies
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteDatabase
+import android.net.ConnectivityManager
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkManager
+import java.io.File
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Uses the installed app, real Android notification actions and system clock broadcasts. */
+@RunWith(AndroidJUnit4::class)
+class OfflineReminderTimezoneTest {
+  private val instrumentation = InstrumentationRegistry.getInstrumentation()
+  private val app = instrumentation.targetContext
+  private val automation get() = instrumentation.uiAutomation
+  private val database = File(app.dataDir, "taskies.sqlite3")
+  private val alarms = File(app.filesDir, "alarms.json")
+  private val actions = File(app.filesDir, "alarm-actions.json")
+  private val fixtureFiles = listOf(
+    database, File("$database-wal"), File("$database-shm"), File("$database-journal"),
+    alarms, File("$alarms.tmp"), actions, File("$actions.tmp"),
+  )
+
+  @Test
+  fun localReminderRebasesWithoutReplacingSnooze() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("offlineReminderTimezone") == "true")
+    check(shell("getprop ro.kernel.qemu") == "1" && shell("getprop ro.build.version.sdk") == "35") {
+      "Use the dedicated launcher with a disposable Android 15 emulator."
+    }
+    activityIsClosed()
+    check(fixtureFiles.none(File::exists)) {
+      "Install Taskies on a fresh emulator profile before this test."
+    }
+    assertEquals(PackageManager.PERMISSION_GRANTED, app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS))
+    assertTrue("The fixture needs exact alarm access", app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
+
+    try {
+      shell("settings put global auto_time_zone 0")
+      assertEquals("0", shell("settings get global auto_time_zone"))
+      shell("cmd connectivity airplane-mode enable")
+      shell("svc wifi disable")
+      shell("svc data disable")
+      await("the emulator to go offline") { true.takeIf { isOffline() } }
+      changeZone("Etc/UTC")
+
+      val now = Instant.now()
+      val floating = now.plus(8, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MINUTES)
+      val due = now.plusSeconds(50).truncatedTo(ChronoUnit.SECONDS)
+      // Five minutes outside the rolling seven-day window after the move to Kolkata.
+      val edge = now.plus(7, ChronoUnit.DAYS).plus(5, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.SECONDS)
+      val kolkata = ZoneId.of("Asia/Kolkata")
+      seedWorkspace(floating, due, LocalDateTime.ofInstant(edge, kolkata).toInstant(ZoneOffset.UTC))
+      val records = workspaceRows()
+      assertEquals(3, records.size)
+      assertEquals(0, accountCount())
+
+      // Initial arming uses the same production entry point as the real broadcast below.
+      SyncWorker.clockChanged(app).result.get(10, TimeUnit.SECONDS)
+      val initial = waitForTimers(floating.toEpochMilli(), due.toEpochMilli(), snoozed = false)
+      pressSnooze(initial.getValue(SNOOZED_TASK).id)
+      val pending = await("one native Snooze action") {
+        val entries = if (actions.exists()) JSONArray(actions.readText()) else JSONArray()
+        entries.takeIf { it.length() == 1 }?.getJSONObject(0)
+      }
+      assertEquals(SNOOZED_TASK, pending.getString("taskId"))
+      assertEquals("snooze", pending.getString("action"))
+      val deadline = pending.getLong("at") + Alarms.SNOOZE_MINUTES * 60_000L
+      waitForTimers(floating.toEpochMilli(), deadline, snoozed = true)
+      activityIsClosed()
+      assertTrue(isOffline())
+
+      // Ask Android to change system state. Its manifest receiver must enqueue the refresh.
+      changeZone(kolkata.id)
+      val rebased = LocalDateTime.ofInstant(floating, ZoneOffset.UTC)
+        .atZone(kolkata).toInstant().toEpochMilli()
+      assertEquals(330 * 60_000L, floating.toEpochMilli() - rebased)
+      val refreshed = waitForTimers(rebased, deadline, snoozed = true)
+      assertEquals(initial.getValue(FLOATING_TASK).id, refreshed.getValue(FLOATING_TASK).id)
+      assertEquals(initial.getValue(SNOOZED_TASK).id, refreshed.getValue(SNOOZED_TASK).id)
+      assertEquals(records, workspaceRows())
+      assertEquals(0, accountCount())
+      val remaining = JSONArray(actions.readText())
+      assertEquals(1, remaining.length())
+      assertEquals(pending.toString(), remaining.getJSONObject(0).toString())
+      assertTrue(isOffline())
+      activityIsClosed()
+
+      // No task edit or worker call: only Android's TIME_SET can bring the third task into range.
+      shell("settings put global auto_time 0")
+      assertEquals("0", shell("settings get global auto_time"))
+      assertTrue(edge.isAfter(Instant.now().plus(7, ChronoUnit.DAYS)))
+      val advanced = System.currentTimeMillis() + 6 * 60_000L
+      assertTrue(advanced < deadline)
+      shell("cmd alarm set-time $advanced")
+      await("Android to advance its clock", timeout = 5_000L) {
+        true.takeIf { System.currentTimeMillis() >= advanced }
+      }
+      val scheduled = waitForTimers(rebased, deadline, snoozed = true, edge = edge.toEpochMilli())
+      assertEquals(refreshed.getValue(FLOATING_TASK).id, scheduled.getValue(FLOATING_TASK).id)
+      assertEquals(refreshed.getValue(SNOOZED_TASK).id, scheduled.getValue(SNOOZED_TASK).id)
+      assertEquals(records, workspaceRows())
+      assertEquals(0, accountCount())
+      assertEquals(remaining.toString(), JSONArray(actions.readText()).toString())
+      assertTrue(isOffline())
+      activityIsClosed()
+    } finally {
+      // The launcher restores global clock, zone and radio settings even if instrumentation fails.
+      try {
+        WorkManager.getInstance(app).cancelUniqueWork("taskies-reminder-timezone")
+          .result.get(10, TimeUnit.SECONDS)
+      } finally {
+        instrumentation.runOnMainSync { SyncPage.closeCurrent() }
+        Alarms.replace(app, emptyList())
+        app.getSystemService(NotificationManager::class.java).cancelAll()
+        for (file in fixtureFiles) file.delete()
+      }
+    }
+  }
+
+  private fun seedWorkspace(floating: Instant, due: Instant, edge: Instant) {
+    System.loadLibrary("taskies_apk")
+    try {
+      assertEquals("no-accounts", SyncNative.open(app.dataDir.absolutePath))
+    } finally {
+      SyncNative.close()
+    }
+    SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READWRITE).use { store ->
+      store.beginTransaction()
+      try {
+        val insertedAt = System.currentTimeMillis()
+        val project = JSONObject().put("id", PROJECT).put("name", "Reminder fixture")
+          .put("createdAt", insertedAt).put("updatedAt", insertedAt)
+        insert(store, "projects", project)
+        insert(store, "tasks", task(FLOATING_TASK, "Water plants", floating, insertedAt))
+        insert(store, "tasks", task(SNOOZED_TASK, "Bring the laundry in", due, insertedAt))
+        insert(store, "tasks", task(EDGE_TASK, "Return books", edge, insertedAt))
+        store.setTransactionSuccessful()
+      } finally {
+        store.endTransaction()
+      }
+    }
+  }
+
+  private fun task(id: String, title: String, due: Instant, insertedAt: Long): JSONObject {
+    val time = LocalDateTime.ofInstant(due, ZoneOffset.UTC)
+    return JSONObject().put("id", id).put("title", title).put("projectId", PROJECT)
+      .put("createdAt", insertedAt).put("updatedAt", insertedAt).put("completedAt", JSONObject.NULL)
+      .put("due", JSONObject().put("date", time.toLocalDate().toString()).put("time", time.format(CLOCK)))
+      .put("reminders", JSONArray().put(JSONObject().put("kind", "atDue")))
+      .put("reminderMode", "once")
+  }
+
+  private fun insert(store: SQLiteDatabase, kind: String, row: JSONObject) {
+    store.execSQL("INSERT INTO records (kind, id, value) VALUES (?, ?, ?)",
+      arrayOf(kind, row.getString("id"), row.toString()))
+  }
+
+  private fun workspaceRows(): List<String> =
+    SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READONLY).use { store ->
+      store.rawQuery("SELECT value FROM records WHERE kind = 'tasks' ORDER BY id", null).use { rows ->
+        buildList { while (rows.moveToNext()) add(rows.getString(0)) }
+      }
+    }
+
+  private fun accountCount(): Int =
+    SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READONLY).use { store ->
+      store.rawQuery("SELECT count(*) FROM records WHERE kind = 'accounts'", null).use { rows ->
+        check(rows.moveToFirst())
+        rows.getInt(0)
+      }
+    }
+
+  private fun pressSnooze(id: Int) {
+    val notifications = app.getSystemService(NotificationManager::class.java)
+    val posted = await("the installed app's reminder notification", timeout = 60_000L) {
+      notifications.activeNotifications.singleOrNull { it.id == id }
+    }
+    val action = posted.notification.actions.single {
+      it.title.toString() == "Snooze ${Alarms.SNOOZE_MINUTES} min"
+    }
+    action.actionIntent.send()
+  }
+
+  private fun waitForTimers(
+    floating: Long, retry: Long, snoozed: Boolean, edge: Long? = null,
+  ): Map<String, Alarm> {
+    val expected = listOfNotNull(floating, retry, edge).sorted()
+    return await("Taskies FIRE timers at $expected") {
+      val rows = if (alarms.exists()) Alarm.list(alarms.readText()) else emptyList()
+      val active = rows.filter { !it.fired && it.at > System.currentTimeMillis() }
+      val byTask = active.associateBy { it.taskId }
+      val matching = active.size == expected.size && byTask[EDGE_TASK]?.at == edge &&
+        byTask[FLOATING_TASK]?.at == floating &&
+        byTask[SNOOZED_TASK]?.at == retry && byTask[SNOOZED_TASK]?.snoozed == snoozed
+      byTask.takeIf { matching && pendingFireTimes() == expected }
+    }
+  }
+
+  private fun pendingFireTimes(): List<Long> {
+    val dump = shell("dumpsys alarm")
+    val pending = dump.substringBefore("Pending user blocked background alarms:")
+    val packageName = Regex.escape(app.packageName)
+    val fire = Regex.escape(Alarms.FIRE)
+    // API 35 prints the original RTC epoch in the pending entry, not in delivery history.
+    val entry = Regex("""Alarm\{[^ }]+ type 0 origWhen (\d+) whenElapsed \d+ $packageName\}\s+tag=\*walarm\*:$fire\b""")
+    return entry.findAll(pending).map { it.groupValues[1].toLong() }.sorted().toList()
+  }
+
+  private fun activityIsClosed() = instrumentation.runOnMainSync {
+    assertNull(MainActivity.page)
+    assertTrue("The fixture must never launch a Taskies activity", !MainActivity.created)
+  }
+
+  private fun isOffline(): Boolean {
+    automation.adoptShellPermissionIdentity(Manifest.permission.ACCESS_NETWORK_STATE)
+    try {
+      return app.getSystemService(ConnectivityManager::class.java).activeNetwork == null
+    } finally {
+      automation.dropShellPermissionIdentity()
+    }
+  }
+
+  private fun changeZone(zone: String) {
+    shell("cmd alarm set-timezone $zone")
+    val expected = ZoneId.of(zone).rules.getOffset(Instant.now())
+    await("Android to use $zone") {
+      true.takeIf {
+        shell("getprop persist.sys.timezone") == zone &&
+          ZoneId.systemDefault().rules.getOffset(Instant.now()) == expected
+      }
+    }
+  }
+
+  private fun shell(command: String): String {
+    val (output, input, errors) = automation.executeShellCommandRwe(command)
+    input.close()
+    val text = ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().use { it.readText() }
+    val error = ParcelFileDescriptor.AutoCloseInputStream(errors).bufferedReader().use { it.readText() }
+    check(error.isBlank()) { "An Android fixture command failed: $command" }
+    return text.trim()
+  }
+
+  private fun <T : Any> await(what: String, timeout: Long = 35_000L, get: () -> T?): T {
+    val end = SystemClock.elapsedRealtime() + timeout
+    while (SystemClock.elapsedRealtime() < end) {
+      get()?.let { return it }
+      Thread.sleep(250)
+    }
+    error("Timed out waiting for $what")
+  }
+
+  private companion object {
+    const val PROJECT = "reminder-fixture"
+    const val FLOATING_TASK = "offline-floating-reminder"
+    const val EDGE_TASK = "offline-window-reminder"
+    const val SNOOZED_TASK = "offline-snoozed-reminder"
+    val CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss")
+  }
+}

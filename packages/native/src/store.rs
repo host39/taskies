@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
@@ -93,6 +93,18 @@ impl Store {
     /// Opens (or creates) the store file. A file of another schema version is refused untouched.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         Self::prepare(Connection::open(path)?)
+    }
+
+    /// Reads an existing workspace without creating it or updating its schema or settings.
+    pub(crate) fn read_only(path: &Path) -> Result<Self, StoreError> {
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version != VERSION {
+            return Err(StoreError::Version(version));
+        }
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
     }
 
     /// A store that lives only in memory (tests).

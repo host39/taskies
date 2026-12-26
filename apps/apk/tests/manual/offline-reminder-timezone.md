@@ -1,0 +1,27 @@
+# Android Offline Reminder After a Time-Zone Change
+
+This is the next installed acceptance case for Taskies #7. Build the production time-zone refresh and the `OfflineReminderTimezoneTest.localReminderRebasesWithoutReplacingSnooze` instrumentation case into matching APKs. Use a fresh Android 15 x86_64 `google_apis` AVD with both APKs installed. Leave Taskies unopened, and do not run the regular Android suite against this profile first. The runner discovers the test before any settings change, and the test checks that the fixture will not overwrite local data.
+
+Grant the two reminder permissions on the disposable AVD without opening Taskies, then run the test through the launcher. Substitute the AVD's serial in all three commands.
+
+```bash
+adb -s emulator-5554 shell pm grant app.taskies android.permission.POST_NOTIFICATIONS
+adb -s emulator-5554 shell cmd appops set app.taskies SCHEDULE_EXACT_ALARM allow
+bash apps/apk/tests/manual/offline-reminder-timezone.sh emulator-5554
+```
+
+## Production Prerequisite
+
+The system `TIMEZONE_CHANGED` broadcast must enqueue reminder reconciliation without a network constraint or a sync account. The production draft provides this path while retaining normal sync's account and network requirements.
+
+The test observes the normal receiver and WorkManager path. The production draft reads the local workspace through `Headless` and `SyncPage`, computes floating reminders using the shared domain, and reconciles the native timers without draining queued actions. The test does not insert a sync account or run a server.
+
+## Installed Test Contract
+
+1. Use one fresh app profile and leave network disabled for the full check. The test owns its Android settings changes through `UiAutomation` shell commands. Turn off automatic time-zone selection, set the initial zone to `Etc/UTC` with `cmd alarm set-timezone`, and wait for Android and the scheduling WebView to observe it. Use airplane mode and disable Wi-Fi and mobile data. Check there is no active network with internet capability before the time-zone change and at the final assertions. No API server or login is needed. Grant notifications and exact-alarm access on the disposable emulator before arming reminders.
+2. With no activity started, initialize the disposable app store through `SyncNative.open` and insert two local-only fixture tasks using the same serialized records as `Workspace`. The installed background page validates them and computes `atDue` reminders with the shared domain. Call the production schedule-only dispatcher for initial arming. Set an ordinary task eight hours ahead in UTC, so it remains future in both zones. Set a second task due soon and let Android post its notification. The test reads the app's own active notifications and invokes the posted Snooze action's `PendingIntent`.
+3. Before the zone change, snapshot the ordinary task's scheduled instant and the snoozed task's retry. Read the pending Snooze action without draining it and check that the retry equals the action timestamp plus 15 minutes. The test separately checks the actual app-scoped RTC FIRE timer epochs from the Android 15 `dumpsys alarm` pending list.
+4. With the app still closed, run `cmd alarm set-timezone Asia/Kolkata`. Poll with a bounded `SystemClock.elapsedRealtime()` deadline for the actual zone and the schedule result. The ordinary task's one active alarm must represent the same original local minute in `Asia/Kolkata`, now 5 h 30 min earlier in epoch time than it was in UTC. The entire app-scoped FIRE timer list must contain exactly that time and the original snooze deadline. The local-only task records and the one pending Snooze action must remain unchanged.
+5. In `finally`, cancel fixture alarms and clear the fixture notifications. The runner restores the original time zone, automatic-zone setting, airplane mode, Wi-Fi and mobile data on success, assertion failure, or shell interrupt. Use one disposable AVD for this case and discard it after a runner force-kill or disconnection because an exit trap cannot then restore the device.
+
+This scope checks time-zone rebasing and existing snooze preservation. A separate clock-change test should check elapsed snooze duration when the system clock jumps, and physical-device notification delivery remains separate.

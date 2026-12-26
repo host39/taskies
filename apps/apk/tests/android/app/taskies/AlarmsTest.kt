@@ -63,4 +63,37 @@ class AlarmsTest {
       directory.deleteRecursively()
     }
   }
+
+  @Test
+  fun reminderRefreshKeepsNativeDeadlineAndAdoptsOneWebSnooze() {
+    check(directory.mkdir())
+    val now = System.currentTimeMillis()
+    val native = Alarm(-103, "walk", "Walk", "Due", now - 60_000L, "once")
+    val duplicate = Alarm(-104, "walk", "Walk", "Snoozed reminder", now + 1_200_000L, "once", snoozed = true)
+    val web = Alarm(-105, "water", "Water", "Snoozed reminder", now + 900_000L, "once", snoozed = true)
+    val ordinary = Alarm(-106, "water", "Water", "Due", now + 300_000L, "once")
+    val file = File(directory, "alarms.json")
+    try {
+      Alarms.replace(context, listOf(native))
+      Alarms.act(context, native, "snooze")
+      val deadline = Alarm.list(file.readText()).single().at
+      repeat(2) {
+        Alarms.update(context, listOf(duplicate, web, ordinary), setOf("walk", "water"))
+        val saved = Alarm.list(file.readText())
+        assertEquals(2, saved.size)
+        assertEquals(deadline, saved.single { it.taskId == "walk" }.at)
+        assertEquals(web.at, saved.single { it.taskId == "water" }.at)
+        assertNotNull(fire(native.id))
+        assertNotNull(fire(web.id))
+        assertNull(fire(duplicate.id))
+        assertNull(fire(ordinary.id))
+      }
+      assertEquals(1, Alarms.take(context).length())
+    } finally {
+      Alarms.replace(context, emptyList())
+      fire(native.id)?.cancel()
+      fire(web.id)?.cancel()
+      directory.deleteRecursively()
+    }
+  }
 }

@@ -21,7 +21,8 @@ import org.json.JSONObject
 /** The Rust side of the background sync (apps/apk/src/sync.rs). */
 object SyncNative {
   @JvmStatic external fun keys(context: Context)
-  @JvmStatic external fun open(dataDir: String): String
+  fun open(dataDir: String, remindersOnly: Boolean = false): String = openStore(dataDir, remindersOnly)
+  @JvmStatic private external fun openStore(dataDir: String, remindersOnly: Boolean): String
   @JvmStatic external fun close()
   @JvmStatic external fun invoke(command: String, args: String): String
   @JvmStatic external fun asset(path: String): ByteArray?
@@ -34,7 +35,7 @@ object SyncNative {
  * commands straight from the Rust library, and reaches no other address itself. It has the
  * origin of the app's own page, so both share the same local storage.
  */
-class SyncPage @MainThread constructor(private val context: Context) {
+class SyncPage @MainThread constructor(private val context: Context, private val remindersOnly: Boolean) {
   private val main = Handler(Looper.getMainLooper())
   private val commands = Executors.newFixedThreadPool(4)
   private val policy = SyncNative.policy()
@@ -45,17 +46,17 @@ class SyncPage @MainThread constructor(private val context: Context) {
 
   /** Puts back what the page took from the widget and alarm queues but has not stored yet. */
   private val taken = mutableListOf<() -> Unit>()
-  private var closed = false
+  @Volatile private var closed = false
 
   init {
-    current = this
     @SuppressLint("SetJavaScriptEnabled")
     view.settings.javaScriptEnabled = true
     view.settings.domStorageEnabled = true
     view.webViewClient = Files()
     WebViewCompat.addWebMessageListener(view, "taskiesHost", setOf(ORIGIN)) { _, message, _, _, reply ->
       val (id, command, args) = message.data.orEmpty().split('\n', limit = 3)
-      if (!closed) commands.execute {
+      val respond = Runnable {
+        if (closed) return@Runnable
         val answer = try {
           run(command, args)
         } catch (error: Exception) {
@@ -63,12 +64,23 @@ class SyncPage @MainThread constructor(private val context: Context) {
         }
         main.post { if (!closed) reply.postMessage("$id\n$answer") }
       }
+      if (!closed) {
+        // The schedule commit and activity takeover must have the same ordering on the main thread.
+        if (command == "plugin:alarms|schedule") main.post(respond)
+        else commands.execute(respond)
+      }
     }
     view.loadUrl("$ORIGIN/")
+    current = this
   }
 
   /** `+` and the answer as JSON, or `-` and why it failed. */
-  private fun run(command: String, args: String): String = when (command) {
+  private fun run(command: String, args: String): String {
+    if (remindersOnly && command !in reminderCommands) return "-The reminder refresh only reads the workspace."
+    return dispatch(command, args)
+  }
+
+  private fun dispatch(command: String, args: String): String = when (command) {
     "plugin:widgets|publish" -> {
       WidgetData.publish(context, JSONObject(args).getString("snapshot"))
       "+null"
@@ -98,12 +110,19 @@ class SyncPage @MainThread constructor(private val context: Context) {
       taken.clear()
       null
     }
-    "plugin:alarms|schedule" -> {
-      Alarms.replace(context, Alarm.list(JSONObject(args).getString("alarms")))
-      "+null"
+    "plugin:alarms|schedule" -> take {
+      check(current === this) { "The background page no longer owns reminder scheduling." }
+      val payload = JSONObject(args)
+      val tasks = payload.getJSONArray("taskIds")
+      Alarms.update(context, Alarm.list(payload.getString("alarms")),
+        (0 until tasks.length()).map(tasks::getString).toSet())
+      null
     }
     "plugin:notification|is_permission_granted" ->
       "+${NotificationManagerCompat.from(context).areNotificationsEnabled()}"
+    "store_load" -> synchronized(taken) {
+      if (closed) "-The background page has ended." else SyncNative.invoke(command, args)
+    }
     else -> SyncNative.invoke(command, args)
   }
 
@@ -147,6 +166,7 @@ class SyncPage @MainThread constructor(private val context: Context) {
 
   companion object {
     private const val ORIGIN = "http://tauri.localhost"
+    private val reminderCommands = setOf("store_load", "plugin:notification|is_permission_granted", "plugin:alarms|schedule")
     private val TYPES = mapOf(
       "html" to "text/html",
       "js" to "text/javascript",

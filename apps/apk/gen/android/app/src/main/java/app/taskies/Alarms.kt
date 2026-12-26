@@ -33,6 +33,10 @@ class Alarm(
   val at: Long,
   /** `once`, `fiveTimes`, or `nonstop`. */
   val mode: String,
+  val snoozed: Boolean = false,
+  val fired: Boolean = false,
+  /** An unmigrated floating snooze supplied by the web view. */
+  val legacySnooze: Boolean = false,
 ) {
   /** Rings like an alarm rather than as a single notification. */
   val loud: Boolean
@@ -45,9 +49,13 @@ class Alarm(
     .put("body", body)
     .put("at", at)
     .put("mode", mode)
+    .put("snoozed", snoozed)
+    .put("fired", fired)
 
   /** The same alarm at another time (a snooze). */
-  fun at(time: Long): Alarm = Alarm(id, taskId, title, body, time, mode)
+  fun snoozeAt(time: Long): Alarm = Alarm(id, taskId, title, body, time, mode, snoozed = true)
+
+  fun markFired(): Alarm = Alarm(id, taskId, title, body, at, mode, snoozed, fired = true)
 
   companion object {
     fun parse(item: JSONObject): Alarm = Alarm(
@@ -57,6 +65,10 @@ class Alarm(
       body = item.optString("body"),
       at = item.getLong("at"),
       mode = item.optString("mode", "once"),
+      // Older versions recognized the snooze only through the notification text.
+      snoozed = item.optBoolean("snoozed", item.optString("body") == "Snoozed reminder"),
+      fired = item.optBoolean("fired"),
+      legacySnooze = item.optBoolean("legacySnooze"),
     )
 
     /** The alarms of a JSON array. */
@@ -94,6 +106,8 @@ object Alarms {
 
   /** "Ring five times" rings this long, then stays in the shade without sound. */
   private const val FIVE_MINUTES = 5 * 60_000L
+  // Longer than the offset change between any two IANA time zones.
+  private const val DELIVERY_HISTORY = 2L * 24L * 60L * 60_000L
 
   private const val SCHEDULED = "alarms.json"
   private const val QUEUE = "alarm-actions.json"
@@ -108,18 +122,75 @@ object Alarms {
   /** Replaces the scheduled alarms with `alarms`. */
   fun replace(context: Context, alarms: List<Alarm>) {
     synchronized(lock) {
-      for (old in scheduled(context)) cancel(context, old)
-      save(context, alarms)
-      val now = System.currentTimeMillis()
-      for (alarm in alarms) if (alarm.at > now) schedule(context, alarm)
+      install(context, scheduled(context), alarms)
     }
   }
+
+  /** Replaces floating times without moving a native snooze or taking any pending action. */
+  fun update(context: Context, alarms: List<Alarm>, taskIds: Set<String>) = synchronized(lock) {
+    val now = System.currentTimeMillis()
+    val old = scheduled(context)
+    val pending = reminderActions(queued(context))
+    val kept = old.filter { it.taskId in taskIds && it.at > now - DELIVERY_HISTORY && it.fired }
+    val retries = old.asSequence()
+      .filter { it.taskId in taskIds && it.at > now && !it.fired }
+      .filter { alarm ->
+        val action = pending[alarm.taskId]
+        action?.optString("action") != "complete" && (alarm.snoozed || alarm.isLegacySnooze(action))
+      }
+      .map { if (it.snoozed) it else it.snoozeAt(it.at) }
+      .groupBy { it.taskId }
+      .mapValues { (_, entries) -> entries.maxBy { it.at } }
+      .toMutableMap()
+    val firedIds = kept.mapTo(mutableSetOf()) { it.id }
+    val recentSnoozes = old.asSequence()
+      .filter { it.snoozed && it.at <= now && it.at > now - DELIVERY_HISTORY }
+      .groupBy { it.taskId }
+      .mapValues { (_, entries) -> entries.maxOf { it.at } }
+    for (alarm in alarms.filter { it.snoozed }.sortedByDescending { it.at }) {
+      val previous = recentSnoozes[alarm.taskId]
+      if (alarm.taskId !in taskIds || alarm.at <= now || alarm.id in firedIds ||
+        (previous != null && (alarm.legacySnooze || alarm.at - SNOOZE_MINUTES * 60_000L <= previous)) ||
+        pending[alarm.taskId]?.optString("action") == "complete"
+      ) continue
+      retries.putIfAbsent(alarm.taskId, alarm.snoozeAt(alarm.at))
+    }
+    val known = (kept + retries.values).mapTo(mutableSetOf()) { it.id }
+    val next = alarms.filter { alarm ->
+      !alarm.snoozed && pending[alarm.taskId]?.optString("action") != "complete" && alarm.id !in known &&
+        (retries[alarm.taskId]?.at ?: now) < alarm.at
+    }
+    install(context, old, kept + retries.values + next)
+  }
+
+  private fun install(context: Context, old: List<Alarm>, next: List<Alarm>) {
+    // Cancel only the delivery timer. A notification already ringing owns its quiet timer.
+    val manager = context.getSystemService(AlarmManager::class.java)
+    for (alarm in old) if (!alarm.fired) manager.cancel(broadcast(context, FIRE, alarm))
+    save(context, next)
+    val now = System.currentTimeMillis()
+    for (alarm in next) if (!alarm.fired && alarm.at > now) schedule(context, alarm)
+  }
+
+  private fun reminderActions(actions: JSONArray): Map<String, JSONObject> = buildMap {
+    for (index in 0 until actions.length()) {
+      val action = actions.optJSONObject(index) ?: continue
+      if (action.optString("action") in setOf("complete", "snooze")) {
+        put(action.optString("taskId"), action)
+      }
+    }
+  }
+
+  // #343 already persisted the exact retry, without an explicit snooze marker.
+  private fun Alarm.isLegacySnooze(action: JSONObject?): Boolean =
+    action != null && action.optString("action") == "snooze" &&
+      at == action.optLong("at") + SNOOZE_MINUTES * 60_000L
 
   /** Schedules the saved alarms again (after a restart or an update of the app). */
   fun restore(context: Context) {
     synchronized(lock) {
       val now = System.currentTimeMillis()
-      for (alarm in scheduled(context)) if (alarm.at > now) schedule(context, alarm)
+      for (alarm in scheduled(context)) if (!alarm.fired && alarm.at > now) schedule(context, alarm)
     }
   }
 
@@ -175,7 +246,11 @@ object Alarms {
   // Ringing
 
   /** Rings `alarm` now. */
-  fun ring(context: Context, alarm: Alarm) {
+  fun ring(context: Context, alarm: Alarm): Unit = synchronized(lock) {
+    val all = scheduled(context)
+    val current = all.find { it.id == alarm.id && it.at == alarm.at && !it.fired } ?: return@synchronized
+    if (reminderActions(queued(context))[alarm.taskId]?.optString("action") == "complete") return@synchronized
+    save(context, all.map { if (it === current) it.markFired() else it })
     channels(context)
     val builder = NotificationCompat.Builder(context, if (alarm.loud) ALARMS else REMINDERS)
       .setSmallIcon(R.drawable.reminder_bell)
@@ -250,8 +325,13 @@ object Alarms {
       write(context, QUEUE, queue.toString())
       if (action == "snooze") {
         // A restart forgets the system timer before the app can process the queued action.
-        val retry = alarm.at(now + SNOOZE_MINUTES * 60_000L)
-        save(context, scheduled(context).filterNot { it.id == alarm.id } + retry)
+        val retry = alarm.snoozeAt(now + SNOOZE_MINUTES * 60_000L)
+        val previous = scheduled(context)
+        val superseded = previous.filter {
+          it.taskId == alarm.taskId && (it.id == alarm.id || (!it.fired && it.at <= retry.at) || it.snoozed)
+        }
+        for (old in superseded) if (!old.fired) cancel(context, old)
+        save(context, previous - superseded.toSet() + retry)
         schedule(context, retry)
       }
     }
@@ -261,6 +341,15 @@ object Alarms {
   /** The actions the web app has not taken yet, oldest first; empties the queue. */
   fun take(context: Context): JSONArray = synchronized(lock) {
     val queue = queued(context)
+    val actions = reminderActions(queue)
+    if (actions.isNotEmpty()) {
+      // Mark an older persisted retry before the action that identifies it leaves this queue.
+      val old = scheduled(context)
+      val marked = old.map {
+        if (!it.snoozed && !it.fired && it.isLegacySnooze(actions[it.taskId])) it.snoozeAt(it.at) else it
+      }
+      if (marked != old) save(context, marked)
+    }
     File(context.filesDir, QUEUE).delete()
     queue
   }

@@ -63,12 +63,41 @@ const SNOOZES = "taskies.reminders.snoozes";
 /** Where the last check and snoozes are kept. */
 export type Memory = Pick<Storage, "getItem" | "setItem">;
 
+/** Android can also keep the exact timer deadline while waiting to hand it to AlarmManager. */
+export type StoredSnooze = Snooze & { deadline?: number };
+
 /** The device's storage, or nothing where it is unavailable (Node, some private windows). */
 export function local(): Memory | undefined {
   try {
     return globalThis.localStorage;
   } catch {
     return undefined;
+  }
+}
+
+export function storedSnoozes(memory: Memory | undefined): StoredSnooze[] {
+  try {
+    const parsed: unknown = JSON.parse(memory?.getItem(SNOOZES) ?? "[]");
+    return Array.isArray(parsed) ? (parsed as StoredSnooze[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Drops only the entries Android has reconciled; a newer action can have arrived meanwhile. */
+export function forgetStoredSnoozes(memory: Memory | undefined, sent: StoredSnooze[]): void {
+  if (!memory || !sent.length) return;
+  const byTask = new Map(sent.map((snooze) => [snooze.taskId, snooze]));
+  const current = storedSnoozes(memory);
+  const kept = current.filter((snooze) => {
+    const previous = byTask.get(snooze?.taskId);
+    return !previous || previous.until !== snooze.until || previous.deadline !== snooze.deadline;
+  });
+  if (kept.length === current.length) return;
+  try {
+    memory.setItem(SNOOZES, JSON.stringify(kept));
+  } catch (error: unknown) {
+    log("warn", "web.reminders.storage.failed", { error: String(error) });
   }
 }
 
@@ -284,34 +313,35 @@ export class Reminders {
    * Acts on a notification: every action stops a repeating ring. `at` is when the person acted,
    * for actions that waited in a queue (Android alarms).
    */
-  async handle(taskId: string, action: Action, at: number = this.clock()): Promise<void> {
+  async handle(
+    taskId: string,
+    action: Action,
+    at: number = this.clock(),
+    keepDeadline = false
+  ): Promise<void> {
     this.drop(taskId);
     const task = this.workspace.task(taskId);
     if (!task) return;
     if (action === "complete" && task.completedAt === null) {
       await this.workspace.toggleTask(taskId);
     } else if (action === "snooze") {
-      this.snooze(taskId, SNOOZE_MINUTES, at);
+      this.snooze(taskId, SNOOZE_MINUTES, at, keepDeadline);
     } else if (action === "open") {
       for (const opener of this.openers) opener(taskId);
     }
   }
 
   /** Snoozes a task on this device, from `at` (now unless given). */
-  snooze(taskId: string, minutes: number, at: number = this.clock()): void {
+  snooze(taskId: string, minutes: number, at: number = this.clock(), keepDeadline = false): void {
     const now = localDateTime(new Date(at));
     const added = snoozeTask(taskId, now, minutes);
     const others = this.snoozes().filter((snooze) => snooze.taskId !== taskId);
-    this.write(SNOOZES, JSON.stringify([...others, added]));
+    const snooze = keepDeadline ? { ...added, deadline: at + minutes * 60_000 } : added;
+    this.write(SNOOZES, JSON.stringify([...others, snooze]));
   }
 
-  snoozes(): Snooze[] {
-    try {
-      const parsed: unknown = JSON.parse(this.read(SNOOZES) ?? "[]");
-      return Array.isArray(parsed) ? (parsed as Snooze[]) : [];
-    } catch {
-      return [];
-    }
+  snoozes(): StoredSnooze[] {
+    return storedSnoozes(this.memory);
   }
 
   /** Drops snoozes that rang and snoozes of tasks that are gone. */

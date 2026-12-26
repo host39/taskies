@@ -1,7 +1,10 @@
 import { expect, test } from "@rstest/core";
 import { answerWorker, backgroundSync } from "@web/background/sync";
 
-const ask = () => (globalThis as unknown as { taskiesSync: () => string }).taskiesSync();
+const ask = (remindersOnly = false) =>
+  (globalThis as unknown as { taskiesSync: (remindersOnly: boolean) => string }).taskiesSync(
+    remindersOnly
+  );
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 test("starts one sync per request and tells how it ended once", async () => {
@@ -21,6 +24,30 @@ test("starts one sync per request and tells how it ended once", async () => {
   finish?.();
   await settle();
   expect(ask()).toBe("failed");
+});
+
+test("keeps reminder-only refreshes distinct from account sync", async () => {
+  const modes: boolean[] = [];
+  let finish: (() => void) | undefined;
+  answerWorker((remindersOnly) => {
+    modes.push(remindersOnly);
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  });
+
+  expect(ask(true)).toBe("running");
+  expect(ask()).toBe("running");
+  expect(modes).toEqual([true]);
+  finish?.();
+  await settle();
+  expect(ask(true)).toBe("done");
+
+  expect(ask()).toBe("running");
+  expect(modes).toEqual([true, false]);
+  finish?.();
+  await settle();
+  expect(ask()).toBe("done");
 });
 
 test("sends what waited on widgets and alarms, then shows what came in", async () => {

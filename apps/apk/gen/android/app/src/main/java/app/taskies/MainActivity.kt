@@ -61,6 +61,7 @@ class MainActivity : TauriActivity() {
   // WebViews pass it as `env(safe-area-inset-*)`; for older ones the page gets the same numbers
   // as `--inset-*` properties (main.css takes the larger of the two).
   override fun onWebViewCreate(webView: WebView) {
+    SyncPage.closeCurrent()
     this.webView = webView
     page = webView
     ViewCompat.setOnApplyWindowInsetsListener(webView) { _, windowInsets ->

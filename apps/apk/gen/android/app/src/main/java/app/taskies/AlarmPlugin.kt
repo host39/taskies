@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.webkit.WebView
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -16,6 +17,7 @@ import app.tauri.plugin.Plugin
 class ScheduleArgs {
   /** A JSON array of alarms (Alarm.json). */
   lateinit var alarms: String
+  lateinit var taskIds: List<String>
 }
 
 @InvokeArg
@@ -31,19 +33,27 @@ class SettingsArgs {
  */
 @TauriPlugin
 class AlarmPlugin(private val activity: Activity) : Plugin(activity) {
-  override fun load(webView: android.webkit.WebView) {
+  @Volatile private var ownerView: WebView? = null
+
+  override fun load(webView: WebView) {
     super.load(webView)
+    ownerView = webView
     Alarms.listener = { trigger("action", JSObject()) }
   }
 
   @Command
   fun schedule(invoke: Invoke) {
-    try {
-      val args = invoke.parseArgs(ScheduleArgs::class.java)
-      Alarms.replace(activity, Alarm.list(args.alarms))
-      invoke.resolve()
-    } catch (error: Exception) {
-      invoke.reject("The reminders could not be scheduled.", error)
+    activity.runOnUiThread {
+      try {
+        check(ownerView != null && ownerView === MainActivity.page) {
+          "The reminder schedule belongs to a different activity."
+        }
+        val args = invoke.parseArgs(ScheduleArgs::class.java)
+        Alarms.update(activity, Alarm.list(args.alarms), args.taskIds.toSet())
+        invoke.resolve()
+      } catch (error: Exception) {
+        invoke.reject("The reminders could not be scheduled.", error)
+      }
     }
   }
 

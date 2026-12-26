@@ -3,6 +3,7 @@ package app.taskies
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.core.content.ContextCompat
 
 /** Rings scheduled reminders and takes the buttons on them (Alarms.kt, docs/reminders.md). */
 class AlarmReceiver : BroadcastReceiver() {
@@ -26,6 +27,18 @@ class AlarmRestoreReceiver : BroadcastReceiver() {
       Intent.ACTION_MY_PACKAGE_REPLACED,
       "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
       -> Alarms.restore(context)
+      Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> {
+        val broadcast = goAsync()
+        try {
+          SyncWorker.clockChanged(context).result.addListener(
+            { broadcast.finish() },
+            ContextCompat.getMainExecutor(context),
+          )
+        } catch (error: RuntimeException) {
+          broadcast.finish()
+          throw error
+        }
+      }
     }
   }
 }
