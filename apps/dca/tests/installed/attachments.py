@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 import zlib
 
@@ -82,8 +83,18 @@ class WebDriver:
         return wait_for(selector, lambda: self.locate(selector))
 
     def click(self, selector):
-        element = self.element(selector)
+        self.click_element(self.element(selector))
+
+    def click_element(self, element):
         self.request("POST", self.session + f"/element/{element}/click", {})
+
+    def click_named(self, selector, title):
+        element = wait_for(title, lambda: self.run(
+            "return [...document.querySelectorAll(arguments[0])].find(node => "
+            "(node.querySelector('.pref-label') ?? node).textContent.trim() === arguments[1]) ?? null;",
+            selector, title,
+        ))
+        self.click_element(element[ELEMENT])
 
     def type(self, selector, text):
         element = self.element(selector)
@@ -315,22 +326,8 @@ def detach_document_portal(runtime):
         result.check_returncode()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, help="Installed Taskies binary or shipped AppImage")
-    parser.add_argument("--launch-only", action="store_true", help="Verify only the packaged app starts")
-    args = parser.parse_args()
-    binary = args.binary.resolve()
-    if not binary.is_file() or not os.access(binary, os.X_OK):
-        parser.error("provide an executable installed Taskies binary or AppImage")
-    if sys.platform != "linux" or not os.environ.get("DISPLAY"):
-        parser.error("run on Linux inside a desktop session or xvfb-run")
-    requirements = ["WebKitWebDriver", "dbus-run-session"]
-    if not args.launch_only:
-        requirements.extend(("gio", "xdg-mime", "xdg-open"))
-    for command in requirements:
-        if not shutil.which(command):
-            parser.error(f"{command} is required")
+@contextmanager
+def installed_profile(binary, observe=True):
     with tempfile.TemporaryDirectory(prefix="taskies-installed-") as temporary:
         profile = Path(temporary)
         # Select the GLib MIME path even on a runner with Xvfb and no desktop shell.
@@ -347,13 +344,139 @@ def main():
         runtime.mkdir(mode=0o700)
         environment["XDG_RUNTIME_DIR"] = str(runtime)
         environment["APPIMAGE_EXTRACT_AND_RUN"] = "1"
-        receipt = None if args.launch_only else mime_handler(profile, environment)
+        receipt = mime_handler(profile, environment) if observe else None
         try:
             with launch(binary, environment) as driver:
-                if receipt is not None:
-                    exercise(driver, profile, receipt)
+                yield driver, profile, receipt
         finally:
             detach_document_portal(runtime)
+
+
+def connect_fixture(driver, url, account):
+    driver.click('nav[aria-label="Main"] button[aria-label="More Options"]')
+    driver.click_named('[role="menuitem"]', "Settings")
+    driver.click('nav[aria-label="Settings"] a[href="/settings/accounts"]')
+    driver.click_named('button.pref-row', "WebDAV")
+    form = 'form:has(input[type="url"][id$="-url"])'
+    driver.type(form + ' input[type="url"]', url)
+    driver.type(form + ' input[id$="-name"]', account)
+    driver.type(form + ' input[autocomplete="username"]', os.environ["WEBDAV_TEST_USER"])
+    driver.type(form + ' input[autocomplete="current-password"]', os.environ["WEBDAV_TEST_PASSWORD"])
+    driver.click_named(form + ' button[type="submit"]', "Connect")
+
+    def connected():
+        state = driver.run(
+            "const form = document.querySelector(arguments[0]); "
+            "return form?.querySelector('[role=alert]')?.textContent ?? "
+            "[...document.querySelectorAll('button.pref-row')].some(row => "
+            "row.querySelector('.pref-label')?.textContent === arguments[1]);", form, account,
+        )
+        if isinstance(state, str):
+            raise RuntimeError(f"WebDAV connection failed: {state}")
+        return state
+
+    wait_for("the connected WebDAV fixture account", connected, timeout=50)
+
+
+def exercise_remote(binary):
+    url = os.environ["WEBDAV_TEST_URL"]
+    if urlsplit(url).hostname != "127.0.0.1":
+        raise RuntimeError("The hosted fixture must run on loopback")
+    share = Path(os.environ["WEBDAV_TEST_ROOT"])
+    account = "Attachment WebDAV Fixture"
+    project = "Remote Attachment Check"
+    filename = "fixture.desktop"
+    task = "Attachment from WebDAV"
+    contents = png_bytes()
+
+    print("Opening a fresh uploader profile and connecting the fixture account.", flush=True)
+    with installed_profile(binary) as (driver, profile, _receipt):
+        connect_fixture(driver, url, account)
+        driver.click('nav[aria-label="Main"] button[aria-label="Add Project"]')
+        project_input = 'input[aria-label="Project name"]'
+        account_input = 'form:has(' + project_input + ') select[aria-label="Account"]'
+        wait_for("the WebDAV project account option", lambda: driver.run(
+            "const select = document.querySelector(arguments[0]); "
+            "const option = [...(select?.options ?? [])].find(item => item.text === arguments[1]); "
+            "if (!option) return false; "
+            "select.value = option.value; select.dispatchEvent(new Event('change', {bubbles: true})); "
+            "return true;", account_input, account,
+        ))
+        driver.type(project_input, project + "\ue007")
+        wait_for("the new WebDAV project page", lambda: driver.run(
+            "return document.querySelector('main h1')?.textContent.trim() === arguments[0];", project,
+        ))
+        driver.click("main button.add-row")
+        driver.type(QUICK_ADD + ' input[aria-label="Task name"]', task)
+        driver.click(QUICK_ADD + ' button[type="submit"]')
+        wait_for("the saved remote task dialog to close", lambda: not driver.locate(QUICK_ADD))
+        driver.click_named("main button[data-open-task] > span > span:first-child", task)
+        fixture = profile / filename
+        fixture.write_bytes(contents)
+        driver.type('section[aria-label="Attachments"] input[type="file"]', str(fixture))
+        driver.element(f'button[aria-label="Preview {filename}"]')
+        driver.click('button[aria-label="Close Task Details"]')
+        driver.click('nav[aria-label="Main"] button[aria-label="More Options"]')
+        driver.click_named('[role="menuitem"]', "Sync Now")
+
+        def uploaded():
+            manifest = share / "taskies-sync-v1.json"
+            with suppress(FileNotFoundError):
+                return filename in manifest.read_text() and any(
+                    path.read_bytes() == contents for path in share.glob("taskies-file-*")
+                )
+            return False
+
+        wait_for("the WebDAV server to store the attachment metadata and bytes", uploaded, timeout=60)
+    print("The server received the attachment. Opening a separate reader profile.", flush=True)
+
+    with installed_profile(binary) as (driver, profile, receipt):
+        connect_fixture(driver, url, account)
+        driver.click_named('nav[aria-label="Main"] a[href^="/projects/"] span.truncate', project)
+        driver.click_named("main button[data-open-task] > span > span:first-child", task)
+        driver.click(f'button[aria-label="Preview {filename}"]')
+        dialog = f'dialog[open][aria-label="Preview {filename}"]'
+        details = 'section:is([aria-label="Attachment Details"], [aria-label="Preview Unavailable"])'
+        wait_for("the remote attachment name and Save File-only action", lambda: driver.run(
+            "const dialog = document.querySelector(arguments[0]); "
+            "const image = dialog?.querySelector('img'); "
+            "if (image?.naturalWidth) image.dispatchEvent(new Event('error')); "
+            "const details = dialog?.querySelector(arguments[1]); "
+            "return details?.querySelector('dd')?.textContent === arguments[2] "
+            "&& [...details.querySelectorAll('button')].map(button => button.textContent.trim()).join() "
+            "=== 'Save File';", dialog, details, filename,
+        ), timeout=45)
+        driver.click(dialog + ' button[aria-label="Close Preview"]')
+        wait_for("the remote attachment dialog to close", lambda: not driver.locate(dialog))
+        if receipt.exists() or list((profile / "cache").rglob("opened-attachments/*/*")):
+            raise RuntimeError("The remote attachment should not dispatch or stage a file")
+    print("The server-sourced attachment offered Save File only and opened nothing.", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path, help="Installed Taskies binary or shipped AppImage")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--launch-only", action="store_true", help="Verify only the packaged app starts")
+    mode.add_argument("--webdav", action="store_true", help="Verify a server-sourced attachment in two profiles")
+    args = parser.parse_args()
+    binary = args.binary.resolve()
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        parser.error("provide an executable installed Taskies binary or AppImage")
+    if sys.platform != "linux" or not os.environ.get("DISPLAY"):
+        parser.error("run on Linux inside a desktop session or xvfb-run")
+    requirements = ["WebKitWebDriver", "dbus-run-session"]
+    if not args.launch_only:
+        requirements.extend(("gio", "xdg-mime", "xdg-open"))
+    for command in requirements:
+        if not shutil.which(command):
+            parser.error(f"{command} is required")
+    if args.webdav:
+        exercise_remote(binary)
+    else:
+        with installed_profile(binary, observe=not args.launch_only) as (driver, profile, receipt):
+            if receipt is not None:
+                exercise(driver, profile, receipt)
 
 
 if __name__ == "__main__":
