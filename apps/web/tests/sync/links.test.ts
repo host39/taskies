@@ -5,7 +5,9 @@ import {
   type SyncResponse,
   syncRequestSchema,
 } from "@taskies/contracts";
-import { loadTestDomain } from "@test/domain";
+import type { Access } from "@taskies/wasm/crypto";
+import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { milestonesVault } from "@test/milestones";
 import { MemoryStore } from "@web/store/memory";
 import { identityKey } from "@web/sync/account-identity";
 import { Sync } from "@web/sync/engine";
@@ -21,7 +23,9 @@ const now = () => new Date(2026, 1, 6, 12).getTime();
 const today = "2026-02-06";
 const tomorrow = "2026-02-07";
 
-beforeAll(loadTestDomain);
+beforeAll(async () => {
+  await Promise.all([loadTestDomain(), loadTestCrypto()]);
+});
 afterEach(() => {
   rstest.unstubAllGlobals();
   rstest.restoreAllMocks();
@@ -92,11 +96,12 @@ function milestonesResponse(url: string, init: RequestInit, user: string) {
   throw new Error("Unexpected Milestones request");
 }
 
-async function linked() {
+async function linked(access: Access | null = "server") {
   const store = new MemoryStore();
   const calls: string[] = [];
   const batches: PushChange[][] = [];
   const server = {
+    access,
     owner: "planner",
     user: "walker",
     status: 200,
@@ -107,6 +112,7 @@ async function linked() {
   const adapter: Adapter = {
     async run({ changes }) {
       return {
+        memory: server.access ? milestonesVault(server.access) : undefined,
         state: server.encrypted ? { vault: "key" } : {},
         locked: server.encrypted,
         formChanged: server.formChanged,
@@ -394,9 +400,59 @@ test("local disconnect works without a peer and removes the private session", as
   await sync.runAll(true);
   expect(sync.links.view(id)).toBeUndefined();
   expect(sync.links.url(task)).toBeUndefined();
-  expect((await store.loadDevice()).secrets.map((row) => row.id)).toEqual([id, identityKey(id)]);
+  expect((await store.loadDevice()).secrets.map((row) => row.id)).toEqual([
+    id,
+    identityKey(id),
+    expect.stringMatching(/^vault-memory:/),
+  ]);
   expect(workspace.task(task.id)?.title).toBe("walk");
   expect(calls).toEqual([]);
+});
+
+test.each([
+  ["only_my_devices", "needs your Taskies server"],
+  [null, "Sync your Taskies account"],
+] as const)(
+  "blocks discovery and revokes an issued Milestones session when access is %s",
+  async (access, message) => {
+    const { calls, id, sync, workspace } = await linked(access);
+    const before = workspace.snapshot();
+    const secrets = await workspace.deviceSecrets();
+    calls.length = 0;
+
+    await expect(sync.links.reach(id, "milestones", MILESTONES)).rejects.toThrow(message);
+    expect(calls.filter((url) => url.startsWith(MILESTONES))).toEqual([]);
+
+    await expect(sync.links.connect(id, "milestones", MILESTONES, "session")).rejects.toThrow(
+      message
+    );
+    expect(calls.filter((url) => url.startsWith(MILESTONES))).toEqual([
+      MILESTONES + apiRoutes.logout,
+    ]);
+    expect(sync.links.milestonesAccount(id)).toBeUndefined();
+    expect(sync.links.view(id)?.status).toBe("synced");
+    expect(workspace.snapshot()).toEqual(before);
+    expect(await workspace.deviceSecrets()).toEqual(secrets);
+    sync.stop();
+  }
+);
+
+test("an existing Milestones session cannot exchange records after switching to Only My Devices", async () => {
+  const { calls, id, server, sync, workspace } = await linked();
+  await sync.links.connect(id, "milestones", MILESTONES, "session");
+  expect(await sync.links.previewMilestones(id)).toMatchObject({ projects: 1, tasks: 1 });
+  server.access = "only_my_devices";
+  await sync.run(id, true);
+  const before = workspace.snapshot();
+  const secrets = await workspace.deviceSecrets();
+  calls.length = 0;
+
+  await expect(sync.links.previewMilestones(id)).rejects.toThrow("needs your Taskies server");
+  expect(calls.filter((url) => url.startsWith(MILESTONES))).toEqual([]);
+  expect(workspace.snapshot()).toEqual(before);
+  expect(await workspace.deviceSecrets()).toEqual(secrets);
+  expect(sync.links.view(id)?.status).toBe("synced");
+  sync.stop();
 });
 
 test("Milestones preview drains marked pages and leaves workspace and credentials untouched", async () => {

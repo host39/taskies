@@ -21,7 +21,7 @@ serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = { workspace = true }
 taskies-backup = { workspace = true }
-taskies-crypto = { workspace = true }
+taskies-crypto = { workspace = true, features = ["server"] }
 taskies-domain = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true, features = ["v4", "serde"] }

@@ -1,8 +1,8 @@
 import { afterEach, beforeAll, expect, rstest, test } from "@rstest/core";
 import { apiRoutes, type PairedTaskPlanning } from "@taskies/contracts";
 import type { Task } from "@taskies/wasm";
-import { loadTestDomain } from "@test/domain";
-import { savedPair } from "@test/milestones";
+import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { milestonesVault, savedPair } from "@test/milestones";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
@@ -17,7 +17,9 @@ const milestones = "https://plan.example.org";
 const remoteId = "01934567-89ab-7cde-8fab-123456789abc";
 const day = (date: string) => ({ date, time: null });
 
-beforeAll(loadTestDomain);
+beforeAll(async () => {
+  await Promise.all([loadTestDomain(), loadTestCrypto()]);
+});
 afterEach(() => {
   rstest.unstubAllGlobals();
 });
@@ -41,6 +43,7 @@ async function fixture(loseResponse?: "milestones" | "taskies") {
   const adapter: Adapter = {
     async run({ account, changes }) {
       return {
+        memory: milestonesVault(),
         state: {},
         warnings: [],
         done: changes.map(({ entry }) => entry.id),

@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, test } from "@rstest/core";
 import { type Account, createProject } from "@taskies/wasm";
 import { FakeKey, fakeApp, fakeBrowser } from "@test/authenticator";
 import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { milestonesVault } from "@test/milestones";
 import { testVault } from "@test/vault";
 import { Slots, UnlockDialog } from "@web/components/Accounts/Encryption";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
@@ -262,13 +263,8 @@ describe("accounts", () => {
         { id: "read", name: "Read", taskId: "task" },
       ],
     };
-    Object.assign(engine, {
-      links: {
-        view: (account: string) => (account === work.id ? link : undefined),
-        milestonesAccount: () => undefined,
-        milestonesViews: () => [],
-        milestonesProjectView: () => undefined,
-      },
+    Object.assign(engine.links, {
+      view: (account: string) => (account === work.id ? link : undefined),
     });
     const linked = () => render("/settings/apps", true, engine, space);
     const page = linked();
@@ -350,8 +346,21 @@ describe("accounts", () => {
     seed.stop();
 
     const space = await Workspace.open(store);
-    const engine = await Sync.open(space, store, {});
+    let access: "server" | "only_my_devices" = "server";
+    const engine = await Sync.open(space, store, {
+      taskies: {
+        run: async ({ account }) => ({
+          state: account.state,
+          memory: milestonesVault(access),
+          remote: {},
+          meta: [],
+          done: [],
+          warnings: [],
+        }),
+      },
+    });
     try {
+      await engine.run(id, true);
       const html = render("/settings/apps", true, engine, space);
       expect(html).toContain("Local work");
       expect(html).toContain(project.id);
@@ -362,6 +371,15 @@ describe("accounts", () => {
       expect(html.toLowerCase()).toContain(`datetime="${saved.toLowerCase()}"`);
       expect(html).toContain("Remove Project Pairing");
       expect(html).not.toContain("secret-not-for-project-settings");
+
+      access = "only_my_devices";
+      await engine.run(id, true);
+      const unavailable = render("/settings/apps", true, engine, space);
+      expect(unavailable).toContain("Milestones needs your Taskies server");
+      expect(unavailable).toContain("Forget Milestones on This Device");
+      expect(unavailable).toContain("Connect Habits");
+      expect(unavailable).not.toContain("Remote plan");
+      expect(unavailable).not.toContain("secret-not-for-project-settings");
     } finally {
       engine.stop();
     }

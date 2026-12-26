@@ -83,11 +83,17 @@ impl fmt::Debug for OccurrenceResult {
 
 impl SyncService {
     pub async fn occurrence(&self, user: Uuid, task: &str) -> DomainResult<OccurrenceResult> {
-        self.require_plaintext(user, "OCCURRENCE_UNAVAILABLE")
-            .await?;
-        let record = self.occurrence_record(user, task).await?;
-        let (_, receipt) = paired_task(&record)?;
-        Ok(result(record.seq, receipt))
+        self.paired(
+            user,
+            "OCCURRENCE_UNAVAILABLE",
+            |mut transaction| async move {
+                let record = transaction.occurrence_task(task).await?;
+                let (_, receipt) = paired_task(&record)?;
+                transaction.commit().await?;
+                Ok(result(record.seq, receipt))
+            },
+        )
+        .await
     }
 
     pub async fn change_occurrence(
@@ -96,74 +102,69 @@ impl SyncService {
         task: &str,
         edit: OccurrenceEdit,
     ) -> DomainResult<OccurrenceResult> {
-        self.require_plaintext(user, "OCCURRENCE_UNAVAILABLE")
-            .await?;
-        let mut transaction = self.records.begin(user).await?;
-        let record = transaction
-            .lock(&[(Kind::Tasks, task.to_owned())])
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(|| DomainError::not_found("Task", task))?;
-        let (mut current, receipt) = paired_task(&record)?;
-        if receipt
-            .as_ref()
-            .is_some_and(|receipt| receipt.summary.id == edit.id)
-            || record.seq != edit.base
-        {
-            transaction.commit().await?;
-            return Ok(result(record.seq, receipt));
-        }
-        if transaction.has_task_children(task).await? {
-            return Err(DomainError::validation(
-                "A paired occurrence can be recorded only on a task without subtasks.",
-            ));
-        }
-        let now = Timestamp::now().as_millisecond();
-        let updated_at = now.max(current.updated_at);
-        let next = match edit.action {
-            OccurrenceAction::Complete(local) => complete(
-                &mut current,
-                receipt,
-                edit.id,
-                now,
-                local.parse().map_err(|_| {
-                    DomainError::validation("Use a local completion date and time.")
-                })?,
-            )?,
-            OccurrenceAction::Undo(id) => undo(&mut current, receipt, id, edit.id, now)?,
-        };
-        let Some(Value::Object(mut data)) = record.data else {
-            return Err(DomainError::not_found("Task", task));
-        };
-        data.insert("due".to_owned(), json!(current.due));
-        data.insert("start".to_owned(), json!(current.start));
-        data.insert("recurrence".to_owned(), json!(current.recurrence));
-        data.insert("completedAt".to_owned(), json!(current.completed_at));
-        data.insert("updatedAt".to_owned(), json!(updated_at));
-        data.insert(RECEIPT.to_owned(), json!(next));
-        let seq = transaction
-            .write(&[Write {
-                kind: Kind::Tasks,
-                id: task.to_owned(),
-                data: Some(Value::Object(data)),
-                updated_at,
-            }])
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(|| {
-                DomainError::internal("occurrence.write.failed", "Missing task sequence")
-            })?;
-        transaction.commit().await?;
-        Ok(result(seq, Some(next)))
-    }
-
-    async fn occurrence_record(&self, user: Uuid, task: &str) -> DomainResult<Record> {
-        self.records
-            .find(user, Kind::Tasks, task)
-            .await?
-            .ok_or_else(|| DomainError::not_found("Task", task))
+        self.paired(
+            user,
+            "OCCURRENCE_UNAVAILABLE",
+            |mut transaction| async move {
+                let record = transaction.occurrence_task(task).await?;
+                let (mut current, receipt) = paired_task(&record)?;
+                if receipt
+                    .as_ref()
+                    .is_some_and(|receipt| receipt.summary.id == edit.id)
+                    || record.seq != edit.base
+                {
+                    transaction.commit().await?;
+                    return Ok(result(record.seq, receipt));
+                }
+                if transaction.has_task_children(task).await? {
+                    return Err(DomainError::validation(
+                        "A paired occurrence can be recorded only on a task without subtasks.",
+                    ));
+                }
+                let now = Timestamp::now().as_millisecond();
+                let updated_at = now.max(current.updated_at);
+                let next = match edit.action {
+                    OccurrenceAction::Complete(local) => complete(
+                        &mut current,
+                        receipt,
+                        edit.id,
+                        now,
+                        local.parse().map_err(|_| {
+                            DomainError::validation("Use a local completion date and time.")
+                        })?,
+                    )?,
+                    OccurrenceAction::Undo(id) => undo(&mut current, receipt, id, edit.id, now)?,
+                };
+                let Some(Value::Object(mut data)) = record.data else {
+                    return Err(DomainError::not_found("Task", task));
+                };
+                data.insert("due".to_owned(), json!(current.due));
+                data.insert("start".to_owned(), json!(current.start));
+                data.insert("recurrence".to_owned(), json!(current.recurrence));
+                data.insert("completedAt".to_owned(), json!(current.completed_at));
+                data.insert("updatedAt".to_owned(), json!(updated_at));
+                data.insert(RECEIPT.to_owned(), json!(next));
+                let seq = transaction
+                    .write_occurrence(
+                        Write {
+                            kind: Kind::Tasks,
+                            id: task.to_owned(),
+                            data: Some(Value::Object(data)),
+                            updated_at,
+                        },
+                        &json!(next),
+                    )
+                    .await?
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| {
+                        DomainError::internal("occurrence.write.failed", "Missing task sequence")
+                    })?;
+                transaction.commit().await?;
+                Ok(result(seq, Some(next)))
+            },
+        )
+        .await
     }
 }
 

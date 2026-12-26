@@ -27,6 +27,10 @@ pub const SCHEMA_TABLES: &[TableDoc] = &[
                 reason: "the user's own tasks, notes, and settings",
             },
             OmittedColumn {
+                name: "paired_receipt",
+                reason: "private task recurrence history",
+            },
+            OmittedColumn {
                 name: "paired_deletion",
                 reason: "private deleted-task integration references",
             },

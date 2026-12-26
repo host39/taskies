@@ -2,6 +2,8 @@
 
 Taskies seals account records and files from the first sign-in. In **Who Can Open My Data**, **My Devices and the Server** is the default. The server can help signed-in devices open their account and can open the data for authorized work. **Only My Devices** requires a device that can open the vault with a recovery or unlock method you set up. Both settings use the same stored format.
 
+Milestones link edits use this server access for authenticated requests. Changed tasks stay in the same encrypted format and sync to other devices. **Only My Devices** pauses these edits and leaves the linked data in place. [Connected Apps](./integrations.md#connect-milestones) explains how to set up a link.
+
 This change requires a fresh server database. Keep a separate copy of the old database and use the export workflow before replacing a deployment. See [Data on the Server](server-data.md) for what the server stores and [Privacy](privacy.md) for data sent to linked services.
 
 ## Key Vault

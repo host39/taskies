@@ -10,7 +10,7 @@ The device caches Habits records and pending completions alongside its separate 
 
 ## Connect Milestones
 
-Enable the Taskies link on the Milestones API and allow the Taskies origin there, as for Habits. Select Settings → Connected Apps → Connect Milestones, enter the API base and sign in. "Choose What to Link" lists the projects and tasks to link or create. The sign-in stays in memory until the first link is saved, so restarting the app before that asks for it again. "Sign In to Milestones Again" renews the session of every link of the account.
+Enable the Taskies link on the Milestones API and allow the Taskies origin there, as for Habits. In Taskies, select **My Devices and the Server** under **Who Can Open My Data**. Milestones edits need Taskies server access. Select Settings → Connected Apps → Connect Milestones, enter the API base and sign in. "Choose What to Link" lists the projects and tasks to link or create. The sign-in stays in memory until the first link is saved, so restarting the app before that asks for it again. "Sign In to Milestones Again" renews the session of every link of the account.
 
 ## Sign-In Methods
 
@@ -34,10 +34,10 @@ Use two disposable, empty databases with migrated schemas. Start password-enable
 1. Links start off. Install and explicitly enable the integration on the peer API and enable it for a specific Taskies API account on the device. Never discover servers from records, LAN scans, environment defaults or backups. With either app absent or the link off, ordinary operation generates no cross-app traffic.
 2. On explicit setup, the person supplies the enabled peer's API base. Require HTTPS except for loopback development. Reject credentials, queries and fragments. Normalize the origin and remove trailing slashes while retaining a deployment path. Confirm the operator has enabled the peer. On explicit pairing, verify the enabled capability at `GET /api/v1/links/taskies` before sign-in. Require the expected app name and enabled state. A generic RSAuth server is insufficient.
 3. Use the methods advertised by `GET /api/auth/setup`. Sign in to the peer separately. Only the device initiating the link holds its bearer session, in `secrets`. Never sync, export, log or embed tokens in URLs. A 401 signs out that link. Require the same peer account to resume it.
-4. Taskies devices coordinate their links. No API contacts another API, runs a link job or reads another database. Browser deployments allow the exact client origin through CORS, including authorization and JSON preflight. Native clients use their existing network adapter. Never follow redirects with credentials.
+4. Taskies devices coordinate their links and send requests to both APIs. Each API authenticates requests and applies them to records in its own database. Browser deployments allow the exact client origin through CORS, including authorization and JSON preflight. Native clients use their existing network adapter. Never follow redirects with credentials.
 5. Mark every peer sync request with `X-Taskies-Link: 1`. Allow that header in preflight. The peer checks its opt-in on every marked exchange and refuses disabled links. Never retry as ordinary sync. Revocation stops further runs. A local pause stops scheduling and cancels outstanding requests. A network outage leaves local work usable and pending changes intact. Only an enabled link retries. Show status and errors separately from account sync.
 
-Taskies encrypts every account. Habits projections run on an open device after successful sync. The device checks its session before exchanging changes and cancels active transfers on unlink, subject change or loss of access. Server-side Milestones link edits are tracked in [#347](https://github.com/host39/taskies/issues/347).
+Taskies encrypts every account. For **My Devices and the Server**, the Taskies API can open records encrypted by that account for an authenticated Milestones link request, check its link and revisions, and seal the resulting edit for sync. Switching to **Only My Devices** pauses Milestones writes and keeps the existing tasks and links. Habits projections run on an open device after successful sync. The device checks its session before exchanging changes and cancels active transfers on unlink, subject change or loss of access.
 
 ## Identity and Sync
 

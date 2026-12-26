@@ -16,6 +16,8 @@ Every Taskies account uses the same [encrypted storage format](./e2ee.md) for sy
 
 A shared list has a group envelope for member content and an account envelope for the owner's private fields. Labels, reminders, linked apps and occurrence receipts can be private to the owner.
 
+For accounts that allow server access, authenticated Milestones requests open the relevant account records and seal the results before committing an edit. Task links, occurrence receipts and any saved deletion proof stay sealed in storage.
+
 ## Readable Metadata
 
 | Field | Purpose |

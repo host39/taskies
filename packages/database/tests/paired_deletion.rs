@@ -2,78 +2,173 @@ mod support;
 
 use std::sync::Arc;
 
-use serde_json::json;
+use rsauth::vault::{Current, Identity, Keys, OsRandom, RecoveryKey, State, Trust, new_id};
+use serde_json::{Value, json};
 use sqlx::PgPool;
-use taskies_core::SyncService;
-use taskies_core::testing::e2ee::{FixedVault, kid};
-use taskies_core::{Kind, RecordRepository, Write};
+use taskies_core::domains::sync::repositories::{VaultJob, Vaults};
+use taskies_core::domains::sync::services::{
+    OccurrenceAction, OccurrenceEdit, PairedDeletionTarget, PairedTimeTarget,
+};
+use taskies_core::testing::e2ee::{FixedVault, envelope, kid, status};
+use taskies_core::{Change, DomainError, DomainResult, RecordRepository, SyncService, Synced};
+use taskies_crypto::{VaultStatus, open, parse, seal, testing::keys};
 use taskies_database::SqlxRecordRepository;
+use uuid::Uuid;
+
+const SERVER: &str = "https://plan.example.org";
+const REMOTE: &str = "01934567-89ab-7cde-8fab-123456789abc";
+
+async fn managed(
+    pool: &PgPool,
+) -> Result<(Uuid, Arc<SqlxRecordRepository>, SyncService), sqlx::Error> {
+    let [owner] = support::accounts(pool).await;
+    // These extra ownership fields let the transaction check the key and lock its server slot.
+    sqlx::raw_sql(
+        "ALTER TABLE auth.vaults ADD COLUMN kid text;
+         CREATE TABLE auth.vault_slots (user_id uuid, kind text);
+         INSERT INTO auth.vault_slots SELECT user_id, 'server' FROM auth.vaults",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("UPDATE auth.vaults SET kid = $1 WHERE user_id = $2")
+        .bind(kid())
+        .bind(owner)
+        .execute(pool)
+        .await?;
+    let records = Arc::new(SqlxRecordRepository::new(pool.clone()));
+    let service = SyncService::new(records.clone()).vaults(Arc::new(FixedVault::managed()));
+    Ok((owner, records, service))
+}
+
+fn change(kind: &str, id: &str, data: Value) -> Change {
+    Change {
+        source_list: None,
+        kind: kind.into(),
+        id: id.into(),
+        base: None,
+        updated_at: 20,
+        data: Some(envelope(kind, id, &data)),
+    }
+}
+
+fn task(id: &str, parent: Option<&str>) -> Change {
+    let mut links = vec![json!({"app":"milestones","server":SERVER,"id":REMOTE})];
+    if id == "tracked" {
+        links.push(json!({"app":"habits","server":"https://habits.example.org","id":"streak"}));
+    }
+    change(
+        "tasks",
+        id,
+        json!({
+            "id":id,"projectId":"work","title":"Draft","notes":"private text",
+            "parentId":parent,"links":links,"createdAt":20,"updatedAt":20
+        }),
+    )
+}
+
+fn seq(response: &Synced, id: &str) -> i64 {
+    response
+        .accepted
+        .iter()
+        .find(|row| row.id == id)
+        .expect("accepted")
+        .seq
+}
+
+fn delete(response: &Synced, id: &str) -> Change {
+    Change {
+        source_list: None,
+        kind: "tasks".into(),
+        id: id.into(),
+        base: Some(seq(response, id)),
+        updated_at: 30,
+        data: None,
+    }
+}
+
+fn target(id: &str) -> PairedDeletionTarget {
+    PairedDeletionTarget {
+        id: id.into(),
+        server: SERVER.into(),
+        remote_id: REMOTE.into(),
+    }
+}
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
 async fn paired_task_tombstone_keeps_only_leaf_proof(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let [owner] = support::accounts(&pool).await;
-    let records = SqlxRecordRepository::new(pool.clone());
-    let server = "https://plan.example.org";
-    let remote = "01934567-89ab-7cde-8fab-123456789abc";
-    let reference = json!({"app": "milestones", "server": server, "id": remote});
-    let row = |id: &str, data| Write {
-        kind: Kind::Tasks,
-        id: id.into(),
-        data,
-        updated_at: 20,
-    };
-
-    let mut tx = records.begin(owner).await?;
-    tx.write(&[
-        row("leaf", Some(json!({"links": [reference], "notes": "private text"}))),
-        row("parent", Some(json!({"links": [reference]}))),
-        row("child", Some(json!({"links": [reference], "parentId": "parent"}))),
-        row("tracked", Some(json!({"links": [reference, {"app": "habits", "server": "https://habits.example.org", "id": "streak"}]}))),
-    ]).await?;
-    tx.commit().await?;
-    let mut tx = records.begin(owner).await?;
-    // The child is written first, but source leaf eligibility uses the original batch snapshot.
-    let versions = tx
-        .write(&[
-            row("child", None),
-            row("parent", None),
-            row("leaf", None),
-            row("tracked", None),
-            row("unseen", None),
-        ])
+    let (owner, records, service) = managed(&pool).await?;
+    let saved = service
+        .sync(
+            owner,
+            0,
+            vec![
+                task("leaf", None),
+                task("parent", None),
+                task("child", Some("parent")),
+                task("tracked", None),
+            ],
+        )
         .await?;
-    tx.commit().await?;
-
-    let proof = records
-        .paired_tombstone(owner, "leaf", server, remote)
-        .await?
-        .expect("leaf proof");
-    assert_eq!(proof.seq, versions[2]);
-    assert!(proof.data.is_none());
+    // Device batch order cannot turn the parent into a leaf.
+    let mut unseen = delete(&saved, "leaf");
+    unseen.id = "unseen".into();
+    unseen.base = None;
+    let deleted = service
+        .sync(
+            owner,
+            0,
+            vec![
+                delete(&saved, "child"),
+                delete(&saved, "parent"),
+                delete(&saved, "leaf"),
+                delete(&saved, "tracked"),
+                unseen,
+            ],
+        )
+        .await?;
+    assert_eq!(deleted.accepted.len(), 5);
+    let proof = service.paired_deletion_state(owner, target("leaf")).await?;
+    assert_eq!(proof.pull.len(), 1);
+    assert_eq!(proof.pull[0].seq, seq(&deleted, "leaf"));
+    assert!(proof.pull[0].data.is_none());
+    service.sync(owner, 0, vec![]).await?;
+    assert_eq!(
+        service.paired_deletion_state(owner, target("leaf")).await?,
+        proof
+    );
+    let other = PairedDeletionTarget {
+        server: "https://other.example.org".into(),
+        ..target("leaf")
+    };
     assert!(
-        records
-            .paired_tombstone(owner, "leaf", "https://other.example.org", remote)
+        service
+            .paired_deletion_state(owner, other)
             .await?
-            .is_none()
+            .pull
+            .is_empty()
     );
     for id in ["parent", "child", "tracked", "unseen"] {
         assert!(
-            records
-                .paired_tombstone(owner, id, server, remote)
+            service
+                .paired_deletion_state(owner, target(id))
                 .await?
-                .is_none()
+                .pull
+                .is_empty()
         );
     }
-    let private = sqlx::query_scalar::<_, serde_json::Value>(
+    let private = sqlx::query_scalar::<_, Value>(
         "SELECT paired_deletion FROM records WHERE user_id = $1 AND kind = 'tasks' AND id = 'leaf'",
     )
     .bind(owner)
     .fetch_one(&pool)
     .await?;
-    assert_eq!(private, json!({"links": [reference], "parentId": null}));
+    assert!(private["sealed"].is_string());
+    for text in [SERVER, REMOTE, "private text", "parentId"] {
+        assert!(!private.to_string().contains(text));
+    }
     let description = taskies_database::operations::describe::SCHEMA_TABLES
         .iter()
         .find(|table| table.name == "records")
@@ -86,65 +181,478 @@ async fn paired_task_tombstone_keeps_only_leaf_proof(
     );
     assert!(records.snapshot(owner).await?.is_empty());
 
-    let mut tx = records.begin(owner).await?;
-    tx.write(&[row("leaf", None)]).await?;
-    tx.commit().await?;
-    assert!(
-        records
-            .paired_tombstone(owner, "leaf", server, remote)
-            .await?
-            .is_some()
-    );
-    let mut tx = records.begin(owner).await?;
-    tx.write(&[row("leaf", Some(json!({"links": [reference]})))])
+    let retry = service
+        .sync(owner, 0, vec![delete(&deleted, "leaf")])
         .await?;
-    tx.commit().await?;
-    assert!(
-        records
-            .paired_tombstone(owner, "leaf", server, remote)
-            .await?
-            .is_none()
-    );
-    let mut tx = records.begin(owner).await?;
-    tx.write(&[
-        row("another_parent", Some(json!({"links": [reference]}))),
-        row(
-            "another_child",
-            Some(json!({"links": [reference], "parentId": "another_parent"})),
-        ),
-    ])
-    .await?;
-    tx.commit().await?;
-    let mut tx = records.begin(owner).await?;
-    tx.write(&[row("another_child", None)]).await?;
-    tx.commit().await?;
-    assert!(
-        records
-            .paired_tombstone(owner, "another_child", server, remote)
-            .await?
-            .is_some()
-    );
-    let mut tx = records.begin(owner).await?;
-    tx.write(&[row("another_parent", None)]).await?;
-    tx.commit().await?;
-    assert!(
-        records
-            .paired_tombstone(owner, "another_child", server, remote)
-            .await?
-            .is_none()
-    );
-    let vault = Arc::new(FixedVault::default());
-    vault.set(Some(kid()));
-    let service = SyncService::new(Arc::new(records)).vaults(vault);
-    service.sync(owner, 0, Vec::new()).await?;
-    let (deleted, proofs): (i64, i64) = sqlx::query_as(
-        "SELECT count(*) FILTER (WHERE data IS NULL), count(paired_deletion)
-         FROM records WHERE user_id = $1",
+    let replay = service.paired_deletion_state(owner, target("leaf")).await?;
+    assert_eq!(replay.pull[0].seq, seq(&retry, "leaf"));
+    let mut revived = task("leaf", None);
+    revived.base = Some(seq(&retry, "leaf"));
+    service.sync(owner, 0, vec![revived]).await?;
+    let live = service.paired_deletion_state(owner, target("leaf")).await?;
+    assert_eq!(live.pull[0].data, Some(json!({"id":"leaf"})));
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(paired_deletion) FROM records WHERE user_id=$1 AND id='leaf'",
     )
     .bind(owner)
     .fetch_one(&pool)
     .await?;
-    assert!(deleted > 0);
-    assert_eq!(proofs, 0);
+    assert_eq!(count, 0);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
+async fn proof_of_a_deleted_child_expires_with_its_parent(
+    pool: PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (owner, _, service) = managed(&pool).await?;
+    let saved = service
+        .sync(
+            owner,
+            0,
+            vec![task("parent", None), task("child", Some("parent"))],
+        )
+        .await?;
+    assert!(
+        service
+            .delete_paired_task(owner, target("parent"), seq(&saved, "parent"))
+            .await
+            .is_err()
+    );
+    let deleted = service
+        .delete_paired_task(owner, target("child"), seq(&saved, "child"))
+        .await?;
+    let proof = service
+        .paired_deletion_state(owner, target("child"))
+        .await?;
+    assert_eq!(proof.pull[0].seq, seq(&deleted, "child"));
+    service
+        .sync(owner, 0, vec![delete(&saved, "parent")])
+        .await?;
+    assert!(
+        service
+            .paired_deletion_state(owner, target("child"))
+            .await?
+            .pull
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
+async fn managed_queries_filter_time_entries_and_failed_deletes_leave_no_changes(
+    pool: PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (owner, records, service) = managed(&pool).await?;
+    let entry = |id: &str, task_id: &str| {
+        change(
+            "timeEntries",
+            id,
+            json!({
+                "id":id,"taskId":task_id,"startedAt":20,"endedAt":120,"pausedMs":12,
+                "note":"Recorded","createdAt":20,"updatedAt":20
+            }),
+        )
+    };
+    let saved = service
+        .sync(
+            owner,
+            0,
+            vec![
+                task("leaf", None),
+                entry("first", "leaf"),
+                entry("other", "elsewhere"),
+            ],
+        )
+        .await?;
+    let time = || PairedTimeTarget {
+        id: "leaf".into(),
+        server: SERVER.into(),
+        remote_id: REMOTE.into(),
+    };
+    let snapshot = service.paired_time(owner, time()).await?;
+    assert_eq!(snapshot.entries.len(), 1);
+    assert_eq!(snapshot.entries[0].id, "first");
+    let removed = service
+        .sync(
+            owner,
+            0,
+            vec![Change {
+                kind: "timeEntries".into(),
+                ..delete(&saved, "first")
+            }],
+        )
+        .await?;
+    let next = service.paired_time(owner, time()).await?;
+    assert!(next.entries.is_empty());
+    assert_eq!(next.generation, seq(&removed, "first"));
+
+    let before = service.sync(owner, 0, vec![]).await?;
+    let base = seq(&saved, "leaf");
+    let wrong = PairedDeletionTarget {
+        remote_id: "01934567-89ab-7cde-8fab-123456789ab1".into(),
+        ..target("leaf")
+    };
+    assert!(matches!(
+        service.delete_paired_task(owner,wrong,base).await,
+        Err(DomainError::BusinessRule {rule_code,..}) if rule_code == "PAIRED_DELETE_UNAVAILABLE"
+    ));
+    assert_eq!(service.sync(owner, 0, vec![]).await?, before);
+    // Force an actual database error during the write, after validating the exact link.
+    sqlx::query(
+        "ALTER TABLE records ADD CONSTRAINT keep_leaf CHECK (id <> 'leaf' OR data IS NOT NULL)",
+    )
+    .execute(&pool)
+    .await?;
+    assert!(matches!(
+        service
+            .delete_paired_task(owner, target("leaf"), base)
+            .await,
+        Err(DomainError::Internal { .. })
+    ));
+    assert_eq!(service.sync(owner, 0, vec![]).await?, before);
+    sqlx::query("ALTER TABLE records DROP CONSTRAINT keep_leaf")
+        .execute(&pool)
+        .await?;
+
+    // The previously opened key is no longer authorized once the server slot disappears.
+    sqlx::query("DELETE FROM auth.vault_slots WHERE user_id = $1")
+        .bind(owner)
+        .execute(&pool)
+        .await?;
+    assert!(service.paired_time(owner, time()).await.is_err());
+    assert!(
+        service
+            .delete_paired_task(owner, target("leaf"), base)
+            .await
+            .is_err()
+    );
+    assert_eq!(service.sync(owner, 0, vec![]).await?, before);
+    assert_eq!(records.status(owner).await?.seq, before.cursor);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
+async fn managed_vault_and_slot_stay_locked_until_the_paired_edit_commits(
+    pool: PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (owner, records, _) = managed(&pool).await?;
+    let mut tx = records.begin(owner).await?;
+    assert!(!tx.lock_managed_vault("previous-key").await?);
+    assert!(tx.lock_managed_vault(&kid()).await?);
+    let writers = [
+        "SELECT user_id FROM auth.vaults WHERE user_id = $1 FOR UPDATE NOWAIT",
+        "SELECT user_id FROM auth.vault_slots WHERE user_id = $1 FOR UPDATE NOWAIT",
+    ];
+    for sql in writers {
+        let Err(sqlx::Error::Database(error)) = sqlx::query(sql).bind(owner).fetch_one(&pool).await
+        else {
+            panic!("a second connection must wait for the account operation");
+        };
+        assert_eq!(error.code().as_deref(), Some("55P03"));
+    }
+    tx.commit().await?;
+    for sql in writers {
+        sqlx::query(sql).bind(owner).fetch_one(&pool).await?;
+    }
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
+async fn retained_occurrence_receipts_are_private_and_bound_to_the_live_task(
+    pool: PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (owner, _, service) = managed(&pool).await?;
+    let mut data = json!({
+        "id":"run","projectId":"training","title":"Run","createdAt":20,"updatedAt":20,
+        "due":{"date":"2026-12-20","time":null},
+        "recurrence":{"rule":"FREQ=DAILY","fromCompletion":false},
+        "links":[{"app":"milestones","server":SERVER,"id":REMOTE}]
+    });
+    let seed = service
+        .sync(owner, 0, vec![change("tasks", "run", data.clone())])
+        .await?;
+    let id = Uuid::new_v4();
+    let rolled = service
+        .change_occurrence(
+            owner,
+            "run",
+            OccurrenceEdit {
+                id,
+                base: seq(&seed, "run"),
+                action: OccurrenceAction::Complete("2026-12-20T08:30:00".into()),
+            },
+        )
+        .await?;
+    let query =
+        "SELECT paired_receipt FROM records WHERE user_id = $1 AND kind = 'tasks' AND id = 'run'";
+    let sealed: Value = sqlx::query_scalar(query)
+        .bind(owner)
+        .fetch_one(&pool)
+        .await?;
+    assert!(sealed["sealed"].is_string());
+    assert!(!sealed.to_string().contains(&id.to_string()));
+    assert!(
+        taskies_database::operations::describe::SCHEMA_TABLES
+            .iter()
+            .any(|table| table.name == "records"
+                && table
+                    .omitted_columns
+                    .iter()
+                    .any(|column| column.name == "paired_receipt"))
+    );
+    data["due"]["date"] = json!("2026-12-21");
+    data["notes"] = json!("Bring water");
+    data["occurrenceReceipt"] = json!({"summary":{"id":"not server-owned"}});
+    let device = Change {
+        base: Some(rolled.seq),
+        ..change("tasks", "run", data)
+    };
+    let updated = service.sync(owner, 0, vec![device]).await?;
+    let current = service.occurrence(owner, "run").await?;
+    assert_eq!(current.summary.expect("server-owned receipt").id, id);
+    assert_eq!(current.seq, seq(&updated, "run"));
+    assert_eq!(
+        sqlx::query_scalar::<_, Value>(query)
+            .bind(owner)
+            .fetch_one(&pool)
+            .await?,
+        sealed
+    );
+
+    // Replacing a receipt by a different kind's valid envelope must fail closed.
+    sqlx::query("UPDATE records SET paired_receipt = data WHERE user_id = $1 AND id = 'run'")
+        .bind(owner)
+        .execute(&pool)
+        .await?;
+    assert!(matches!(service.occurrence(owner,"run").await,
+        Err(DomainError::BusinessRule {rule_code,..}) if rule_code == "OCCURRENCE_UNAVAILABLE"));
+    let deleted = service
+        .sync(owner, 0, vec![delete(&updated, "run")])
+        .await?;
+    assert_eq!(deleted.accepted.len(), 1);
+    let removed: Option<Value> = sqlx::query_scalar(query)
+        .bind(owner)
+        .fetch_one(&pool)
+        .await?;
+    assert!(removed.is_none());
+    Ok(())
+}
+
+struct ManagedKey(Keys);
+
+#[async_trait::async_trait]
+impl Vaults for ManagedKey {
+    async fn with_milestones(&self, _user: Uuid, job: VaultJob<'_>) -> DomainResult<()> {
+        job(self.0.clone()).await
+    }
+
+    async fn status(&self, _user: Uuid) -> DomainResult<Option<VaultStatus>> {
+        Ok(Some(status(&self.0.kid().to_string())))
+    }
+
+    async fn group(&self, _user: Uuid, _group: &str) -> DomainResult<Option<VaultStatus>> {
+        Ok(None)
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
+async fn managed_rotation_retains_verified_occurrence_and_deletion_history(
+    pool: PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (owner, records, service) = managed(&pool).await?;
+    let data = json!({
+        "id":"run","projectId":"training","title":"Run","createdAt":20,"updatedAt":20,
+        "due":{"date":"2026-12-20","time":null},
+        "recurrence":{"rule":"FREQ=DAILY","fromCompletion":false},
+        "links":[{"app":"milestones","server":SERVER,"id":REMOTE}]
+    });
+    let seed = service
+        .sync(
+            owner,
+            0,
+            vec![change("tasks", "run", data), task("leaf", None)],
+        )
+        .await?;
+    let id = Uuid::new_v4();
+    let complete = || OccurrenceEdit {
+        id,
+        base: seq(&seed, "run"),
+        action: OccurrenceAction::Complete("2026-12-20T08:30:00".into()),
+    };
+    let rolled = service.change_occurrence(owner, "run", complete()).await?;
+    let deleted = service
+        .delete_paired_task(owner, target("leaf"), seq(&seed, "leaf"))
+        .await?;
+
+    let old = keys();
+    let next = Keys::generate(&mut OsRandom);
+    let identity = Identity::generate(&mut OsRandom, &owner.to_string())?;
+    let recovery_slot = |keys: &Keys| {
+        let recovery = RecoveryKey::generate(&mut OsRandom);
+        let slot = new_id(&mut OsRandom);
+        keys.recovery(&mut OsRandom, &slot, "Recovery key", &recovery)
+    };
+    let header = old
+        .create(
+            &mut OsRandom,
+            &identity,
+            vec![recovery_slot(&old)?],
+            None,
+            1,
+        )?
+        .header();
+    let (rotation, _) = next.rotate(
+        &mut OsRandom,
+        Current {
+            keys: &old,
+            header: &header,
+            seen: Some(1),
+        },
+        vec![recovery_slot(&next)?],
+        State {
+            identity: &identity,
+            trust: &Trust::new(),
+            revision: 0,
+        },
+        None,
+    )?;
+    sqlx::query(
+        "CREATE TABLE auth.vault_retired_keys (
+            retired_at timestamptz NOT NULL, epoch bigint NOT NULL,
+            user_id uuid NOT NULL, kid text NOT NULL,
+            seal text, next_kid text, wrap text, PRIMARY KEY (user_id, kid)
+        )",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE auth.vaults SET kid = $1 WHERE user_id = $2")
+        .bind(next.kid().to_string())
+        .bind(owner)
+        .execute(&pool)
+        .await?;
+    let service = SyncService::new(records).vaults(Arc::new(ManagedKey(next.clone())));
+    let pulled = service.sync(owner, 0, vec![]).await?;
+    let row = pulled.pull.iter().find(|row| row.id == "run").expect("run");
+    let mut current = open(
+        &old,
+        "tasks",
+        "run",
+        &parse(row.data.as_ref().expect("task"))?,
+    )?;
+    current
+        .as_object_mut()
+        .expect("task")
+        .remove("occurrenceReceipt");
+    current["notes"] = json!("Bring water");
+    let updated_at = row.updated_at + 1;
+    current["updatedAt"] = json!(updated_at);
+    let updated = service
+        .sync(
+            owner,
+            0,
+            vec![Change {
+                source_list: None,
+                kind: "tasks".into(),
+                id: "run".into(),
+                base: Some(rolled.seq),
+                updated_at,
+                data: Some(json!(seal(&next, &mut OsRandom, "tasks", "run", &current)?)),
+            }],
+        )
+        .await?;
+    let latest = seq(&updated, "run");
+    let before = service.sync(owner, 0, vec![]).await?;
+    let undo = || OccurrenceEdit {
+        id: Uuid::new_v4(),
+        base: latest,
+        action: OccurrenceAction::Undo(id),
+    };
+    let insert = "INSERT INTO auth.vault_retired_keys
+        (retired_at, epoch, user_id, kid, seal, next_kid, wrap)
+        VALUES (now(), $1, $2, $3, $4, $5, $6)
+        ON CONFLICT (user_id, kid) DO UPDATE SET seal = EXCLUDED.seal";
+    for history in [
+        None,
+        Some(rotation.seal.as_str()),
+        Some(rotation.retired_seal.as_str()),
+    ] {
+        if let Some(seal) = history {
+            sqlx::query(insert)
+                .bind(header.epoch)
+                .bind(owner)
+                .bind(&header.kid)
+                .bind(seal)
+                .bind(&rotation.kid)
+                .bind(&rotation.retired_wrap)
+                .execute(&pool)
+                .await?;
+        }
+        if history == Some(rotation.retired_seal.as_str()) {
+            break;
+        }
+        assert!(matches!(
+            service.change_occurrence(owner, "run", undo()).await,
+            Err(DomainError::BusinessRule { rule_code, .. }) if rule_code == "OCCURRENCE_UNAVAILABLE"
+        ));
+        assert!(matches!(
+            service.paired_deletion_state(owner, target("leaf")).await,
+            Err(DomainError::BusinessRule { rule_code, .. }) if rule_code == "PAIRED_DELETE_UNAVAILABLE"
+        ));
+        assert_eq!(service.sync(owner, 0, vec![]).await?, before);
+    }
+
+    sqlx::query("DELETE FROM auth.vault_slots WHERE user_id = $1")
+        .bind(owner)
+        .execute(&pool)
+        .await?;
+    assert!(service.occurrence(owner, "run").await.is_err());
+    assert!(
+        service
+            .paired_deletion_state(owner, target("leaf"))
+            .await
+            .is_err()
+    );
+    sqlx::query("INSERT INTO auth.vault_slots (user_id, kind) VALUES ($1, 'server')")
+        .bind(owner)
+        .execute(&pool)
+        .await?;
+
+    let proof = service.paired_deletion_state(owner, target("leaf")).await?;
+    assert_eq!(proof.pull.len(), 1);
+    assert_eq!(proof.pull[0].seq, seq(&deleted, "leaf"));
+    assert!(proof.pull[0].data.is_none());
+    let receipt = service.occurrence(owner, "run").await?;
+    assert_eq!(receipt.seq, latest);
+    assert_eq!(receipt.summary.expect("retained receipt").id, id);
+    let retry = service.change_occurrence(owner, "run", complete()).await?;
+    assert_eq!(retry.seq, latest);
+    assert_eq!(retry.summary.expect("retained receipt").id, id);
+    assert_eq!(service.sync(owner, 0, vec![]).await?, before);
+
+    let undone = service.change_occurrence(owner, "run", undo()).await?;
+    assert_eq!(undone.summary.expect("undo receipt").total, 0);
+    let after = service.sync(owner, 0, vec![]).await?;
+    let task = after.pull.iter().find(|row| row.id == "run").expect("run");
+    let task = open(
+        &next,
+        "tasks",
+        "run",
+        &parse(task.data.as_ref().expect("task"))?,
+    )?;
+    assert_eq!(task["due"]["date"], "2026-12-20");
+    assert_eq!(task["notes"], "Bring water");
+    let metadata: Value = sqlx::query_scalar(
+        "SELECT paired_receipt FROM records WHERE user_id = $1 AND kind = 'tasks' AND id = 'run'",
+    )
+    .bind(owner)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(parse(&metadata)?.kid, next.kid().to_string());
     Ok(())
 }

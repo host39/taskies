@@ -10,8 +10,7 @@ use uuid::{Uuid, Version};
 
 use crate::domains::sync::services::paired_task::{accepted, local_id, write_task};
 use crate::{
-    Change, DomainError, DomainResult, Kind, SyncService, Synced,
-    domains::{attachments::hex, sync::encrypted},
+    Change, DomainError, DomainResult, Kind, SyncService, Synced, domains::attachments::hex,
 };
 
 pub struct PairedTaskCreate {
@@ -58,8 +57,6 @@ impl SyncService {
                 "Use a valid task title, project, and account binding.",
             ));
         }
-        self.require_plaintext(user, "PAIRED_CREATE_UNAVAILABLE")
-            .await?;
         // Keep this tuple in step with the Taskies client, which stores the intended id
         // before making the first request. The project is excluded so a retry never
         // creates a second copy in a different project.
@@ -71,61 +68,59 @@ impl SyncService {
             server: edit.server,
             id: edit.remote_id,
         };
-        let mut transaction = self.records.begin(user).await?;
-        let rows = transaction
-            .lock(&[
-                (Kind::Projects, edit.project_id.clone()),
-                (Kind::Tasks, id.clone()),
-            ])
-            .await?;
-        if !rows.iter().any(|row| {
-            row.kind == Kind::Projects && row.data.as_ref().is_some_and(|data| !encrypted(data))
-        }) {
-            return Err(DomainError::not_found("Project", edit.project_id));
-        }
-        let seq = if let Some(record) = rows.iter().find(|row| row.kind == Kind::Tasks) {
-            let current = record
-                .data
-                .as_ref()
-                .and_then(|data| serde_json::from_value::<Task>(data.clone()).ok())
-                .filter(|task| task.project_id == edit.project_id && task.links.contains(&link));
-            if current.is_none() {
-                return Err(DomainError::business_rule(
-                    "This imported task ID already belongs to a different or deleted record.",
-                    "PAIRED_CREATE_CONFLICT",
-                ));
+        self.paired(user, "PAIRED_CREATE_UNAVAILABLE", |mut tx| async move {
+            let rows = tx
+                .lock(&[
+                    (Kind::Projects, edit.project_id.clone()),
+                    (Kind::Tasks, id.clone()),
+                ])
+                .await?;
+            if !rows
+                .iter()
+                .any(|row| row.kind == Kind::Projects && row.data.is_some())
+            {
+                return Err(DomainError::not_found("Project", edit.project_id));
             }
-            record.seq
-        } else {
-            let now = Timestamp::now().as_millisecond();
-            let mut task = NewTask {
-                title: edit.title,
-                project_id: edit.project_id,
-                ..Default::default()
-            }
-            .create(id.clone(), now)
-            .map_err(|error| DomainError::validation(error.to_string()))?;
-            task.links.push(link);
-            let data: Value = json!(task);
-            let change = Change {
-                source_list: None,
-                kind: "tasks".to_owned(),
-                id: id.clone(),
-                base: None,
-                data: Some(data),
-                updated_at: now,
+            let seq = if let Some(record) = rows.iter().find(|row| row.kind == Kind::Tasks) {
+                let current = record
+                    .data
+                    .as_ref()
+                    .and_then(|data| serde_json::from_value::<Task>(data.clone()).ok())
+                    .filter(|task| {
+                        task.project_id == edit.project_id && task.links.contains(&link)
+                    });
+                if current.is_none() {
+                    return Err(DomainError::business_rule(
+                        "This imported task ID already belongs to a different or deleted record.",
+                        "PAIRED_CREATE_CONFLICT",
+                    ));
+                }
+                record.seq
+            } else {
+                let now = Timestamp::now().as_millisecond();
+                let mut task = NewTask {
+                    title: edit.title,
+                    project_id: edit.project_id,
+                    ..Default::default()
+                }
+                .create(id.clone(), now)
+                .map_err(|error| DomainError::validation(error.to_string()))?;
+                task.links.push(link);
+                let data: Value = json!(task);
+                let change = Change {
+                    source_list: None,
+                    kind: "tasks".to_owned(),
+                    id: id.clone(),
+                    base: None,
+                    data: Some(data),
+                    updated_at: now,
+                };
+                change.check().map_err(DomainError::validation)?;
+                write_task(&mut tx, &id, change.data, now, "task.create.paired.failed").await?
             };
-            change.check().map_err(DomainError::validation)?;
-            write_task(
-                transaction.as_mut(),
-                &id,
-                change.data,
-                now,
-                "task.create.paired.failed",
-            )
-            .await?
-        };
-        transaction.commit().await?;
-        Ok(accepted(Kind::Tasks, id, seq))
+            tx.commit().await?;
+            Ok(accepted(Kind::Tasks, id, seq))
+        })
+        .await
     }
 }

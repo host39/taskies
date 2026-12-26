@@ -6,9 +6,7 @@
 //! envelope. It does no IO: the caller passes randomness in.
 
 use rsauth::vault::encoding::decode;
-use rsauth::vault::{
-    Envelope, FileOpener, FileSealer, Keys, Kid, RECORD_PADDING, Random, RetiredKey, VaultError,
-};
+use rsauth::vault::{Envelope, FileOpener, FileSealer, Kid, RECORD_PADDING, Random, VaultError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -17,7 +15,9 @@ pub mod testing;
 #[cfg(test)]
 mod tests;
 
-pub use rsauth::vault::sealed_size;
+#[cfg(feature = "server")]
+pub use rsauth::vault::OsRandom;
+pub use rsauth::vault::{Keys, RetiredKey, sealed_size};
 pub use rsauth::{Refusal, VaultStatus, admit};
 
 /// The label of every encrypted record.

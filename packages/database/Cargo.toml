@@ -46,6 +46,7 @@ rsauth = { workspace = true, features = ["migrate", "password", "postgres"] }
 uuid = { workspace = true, features = ["v4"] }
 # Encrypted records for the end-to-end encryption tests.
 taskies-core = { workspace = true, features = ["testing"] }
+taskies-crypto = { workspace = true, features = ["server", "testing"] }
 
 [lints]
 workspace = true

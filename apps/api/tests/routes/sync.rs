@@ -1,8 +1,13 @@
+#[path = "paired.rs"]
+mod paired;
+
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use taskies_core::testing::e2ee::envelope;
 
-use crate::helpers::testing::{app, call, sign_up, sign_up_with_vault};
+use crate::helpers::testing::{
+    app, call, create_managed_vault, paired_accounts, sign_up, sign_up_with_vault,
+};
 
 fn plain_label(id: &str, name: &str, updated_at: i64, base: Value) -> Value {
     json!({
@@ -387,10 +392,8 @@ async fn every_kind_requires_encryption_and_syncs_as_an_envelope() {
 }
 
 #[tokio::test]
-async fn paired_title_cannot_modify_an_encrypted_task_even_on_an_exact_base() {
-    let app = app().await;
-    let owner = sign_up_with_vault(&app, "owner").await;
-    let other = sign_up(&app, "other").await;
+async fn paired_title_cannot_modify_a_device_only_task_even_on_an_exact_base() {
+    let (app, owner, other) = paired_accounts().await;
     let sync = "/api/v1/sync";
     let record = json!({
         "id":"exercise", "projectId":"health", "title":"Exercise", "createdAt":10, "updatedAt":10,
@@ -414,6 +417,10 @@ async fn paired_title_cannot_modify_an_encrypted_task_even_on_an_exact_base() {
         response.body["error"],
         "Send a paired title edit by itself."
     );
+    let missing = call(&app, "POST", sync, Some(&other), Some(edit.clone())).await;
+    assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(missing.body["code"], "TITLE_SYNC_UNAVAILABLE");
+    create_managed_vault(&app, &other).await;
     let foreign = call(&app, "POST", sync, Some(&other), Some(edit.clone())).await;
     assert_eq!(foreign.status, StatusCode::NOT_FOUND);
     let mut wrong = edit.clone();

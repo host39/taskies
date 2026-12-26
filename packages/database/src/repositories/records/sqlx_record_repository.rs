@@ -2,11 +2,12 @@
 //! serialized per user with a transaction-scoped advisory lock, `seq` from the global
 //! `records_seq` sequence.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::{Acquire, PgConnection, Postgres, Transaction};
+use taskies_core::domains::sync::repositories::RetiredKey;
 use taskies_core::{
     DomainError, DomainResult, Kind, PULL_BYTES, QUOTA_EXCEEDED, RawData, Record, RecordRepository,
     RecordTransaction, Role, Share, Status, Write,
@@ -261,29 +262,6 @@ impl RecordRepository for SqlxRecordRepository {
         row.map(Record::try_from).transpose()
     }
 
-    async fn paired_tombstone(
-        &self,
-        user: Uuid,
-        id: &str,
-        server: &str,
-        remote_id: &str,
-    ) -> DomainResult<Option<Record>> {
-        let row: Option<RecordRow> = sqlx::query_as(
-            "SELECT kind, id, data, seq, updated_at FROM records tombstone
-             WHERE user_id = $1 AND kind = 'tasks' AND id = $2 AND data IS NULL
-               AND paired_deletion -> 'links' @> jsonb_build_array(jsonb_build_object('app', 'milestones', 'server', $3::text, 'id', $4::text))
-               AND (paired_deletion ->> 'parentId' IS NULL OR EXISTS (
-                   SELECT 1 FROM records parent WHERE parent.user_id = tombstone.user_id
-                     AND parent.kind = 'tasks' AND parent.id = tombstone.paired_deletion ->> 'parentId'
-                     AND parent.data IS NOT NULL
-               ))",
-        )
-        .bind(user).bind(id).bind(server).bind(remote_id)
-        .fetch_optional(&self.pool).await
-        .map_err(|_| DomainError::internal("database.paired_deletion.find.failed", "Deletion proof unavailable"))?;
-        row.map(Record::try_from).transpose()
-    }
-
     async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>> {
         sqlx::query_scalar(
             "SELECT id FROM records WHERE user_id = $1 AND kind = $2 AND data IS NOT NULL",
@@ -311,6 +289,92 @@ async fn usage(connection: &mut PgConnection, owner: Uuid) -> DomainResult<i64> 
         .await
         .map(Option::unwrap_or_default)
         .map_err(|error| DomainError::internal("database.records.usage.failed", error))
+}
+
+impl SqlxRecordTransaction {
+    async fn write_batch(
+        &mut self,
+        owner: Uuid,
+        writes: &[Write],
+        metadata: &BTreeMap<String, Value>,
+    ) -> DomainResult<Vec<i64>> {
+        if writes.is_empty() {
+            return Ok(Vec::new());
+        }
+        // The transaction holds the owner's advisory lock, including shared edits.
+        // Roll back just these writes even if a caller catches the error and commits.
+        let failed = |error| DomainError::internal("database.records.write.failed", error);
+        let before = usage(&mut self.transaction, owner).await?;
+        let mut batch = self.transaction.begin().await.map_err(failed)?;
+        let kinds: Vec<&str> = writes.iter().map(|write| write.kind.as_str()).collect();
+        let ids: Vec<&str> = writes.iter().map(|write| write.id.as_str()).collect();
+        let data: Vec<Option<String>> = writes
+            .iter()
+            .map(|write| write.data.as_ref().map(Value::to_string))
+            .collect();
+        let metadata: Vec<Option<String>> = writes
+            .iter()
+            .map(|write| metadata.get(&write.id).map(Value::to_string))
+            .collect();
+        let times: Vec<i64> = writes.iter().map(|write| write.updated_at).collect();
+
+        let rows: Vec<(String, String, i64)> = sqlx::query_as(
+            "INSERT INTO records (user_id, kind, id, data, seq, updated_at, paired_deletion, paired_receipt)
+             SELECT $1, change.kind, change.id, change.data::jsonb, nextval('records_seq'),
+                    change.updated_at,
+                    CASE WHEN change.kind = 'tasks' AND change.data IS NULL THEN
+                        COALESCE(previous.paired_deletion, change.metadata::jsonb)
+                    END,
+                    CASE WHEN change.kind = 'tasks' AND change.data IS NOT NULL THEN
+                        COALESCE(change.metadata::jsonb, previous.paired_receipt)
+                    END
+             FROM UNNEST($2::text[], $3::text[], $4::text[], $5::bigint[], $6::text[])
+                  WITH ORDINALITY AS change (kind, id, data, updated_at, metadata, position)
+             LEFT JOIN records previous ON previous.user_id = $1
+                AND previous.kind = change.kind AND previous.id = change.id
+             ORDER BY change.position
+             ON CONFLICT (user_id, kind, id) DO UPDATE
+             SET data = EXCLUDED.data, seq = EXCLUDED.seq, updated_at = EXCLUDED.updated_at,
+                 paired_deletion = EXCLUDED.paired_deletion, paired_receipt = EXCLUDED.paired_receipt
+             RETURNING kind, id, seq",
+        )
+        .bind(owner)
+        .bind(kinds)
+        .bind(ids)
+        .bind(data)
+        .bind(times)
+        .bind(metadata)
+        .fetch_all(&mut *batch)
+        .await
+        .map_err(|error| DomainError::internal("database.records.write.failed", error))?;
+
+        let after = usage(&mut batch, owner).await?;
+        if after > self.quota && after > before {
+            batch.rollback().await.map_err(failed)?;
+            return Err(DomainError::business_rule(
+                "Record storage is full. Remove unused records to make room.",
+                QUOTA_EXCEEDED,
+            )
+            .with_context("used", before)
+            .with_context("quota", self.quota));
+        }
+        batch.commit().await.map_err(failed)?;
+
+        let seqs: HashMap<(String, String), i64> = rows
+            .into_iter()
+            .map(|(kind, id, seq)| ((kind, id), seq))
+            .collect();
+        writes
+            .iter()
+            .map(|write| {
+                seqs.get(&(write.kind.as_str().to_owned(), write.id.clone()))
+                    .copied()
+                    .ok_or_else(|| {
+                        DomainError::internal("database.records.write.missing", write.id.clone())
+                    })
+            })
+            .collect()
+    }
 }
 
 #[async_trait]
@@ -352,35 +416,99 @@ impl RecordTransaction for SqlxRecordTransaction {
         to_records(rows)
     }
 
-    async fn has_task_children(&mut self, task: &str) -> DomainResult<bool> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM records
-             WHERE user_id = $1 AND kind = 'tasks' AND data ->> 'parentId' = $2)",
+    async fn lock_managed_vault(&mut self, kid: &str) -> DomainResult<bool> {
+        sqlx::query(
+            "SELECT vault.user_id FROM auth.vaults vault JOIN auth.vault_slots slot USING (user_id)
+            WHERE vault.user_id = $1 AND vault.kid = $2 AND slot.kind = 'server'
+            FOR SHARE OF vault, slot",
         )
         .bind(self.user)
-        .bind(task)
-        .fetch_one(&mut *self.transaction)
+        .bind(kid)
+        .fetch_optional(&mut *self.transaction)
         .await
-        .map_err(|error| DomainError::internal("database.records.children.failed", error))
+        .map(|row| row.is_some())
+        .map_err(|error| lock_error("database.vault.lock.failed", error))
     }
 
-    async fn paired_time(&mut self, task: &str, limit: usize) -> DomainResult<(i64, Vec<Record>)> {
-        let failed = |error| DomainError::internal("database.paired_time.failed", error);
-        // Include tombstones in the fence. Readers and writers hold the same
-        // per-owner transaction lock, so the fence and records describe one state.
-        let generation =
-            sqlx::query_scalar("SELECT coalesce(max(seq), 0) FROM records WHERE user_id = $1")
-                .bind(self.user)
-                .fetch_one(&mut *self.transaction)
-                .await
-                .map_err(failed)?;
+    async fn retired_keys(&mut self) -> DomainResult<Vec<RetiredKey>> {
+        let rows = sqlx::query_as(
+            "SELECT kid, epoch, next_kid, seal, wrap FROM auth.vault_retired_keys
+             WHERE user_id = $1 ORDER BY epoch, retired_at",
+        )
+        .bind(self.user)
+        .fetch_all(&mut *self.transaction)
+        .await
+        .map_err(|error| DomainError::internal("database.vault.retired.failed", error))?;
+        Ok(rows
+            .into_iter()
+            .map(|(kid, epoch, next_kid, seal, wrap)| RetiredKey {
+                kid,
+                epoch,
+                next_kid,
+                seal,
+                wrap,
+            })
+            .collect())
+    }
+
+    async fn generation(&mut self) -> DomainResult<i64> {
+        sqlx::query_scalar("SELECT coalesce(max(seq), 0) FROM records WHERE user_id = $1")
+            .bind(self.user)
+            .fetch_one(&mut *self.transaction)
+            .await
+            .map_err(|error| DomainError::internal("database.records.generation.failed", error))
+    }
+
+    async fn owned_page(
+        &mut self,
+        kind: Kind,
+        after: i64,
+        limit: usize,
+    ) -> DomainResult<Vec<Record>> {
         let rows = sqlx::query_as(
             "SELECT kind, id, data, seq, updated_at FROM records
-             WHERE user_id = $1 AND kind = 'timeEntries' AND data IS NOT NULL AND data ->> 'taskId' = $2
-             ORDER BY id COLLATE \"C\" LIMIT $3",
-        ).bind(self.user).bind(task).bind(limit as i64)
-         .fetch_all(&mut *self.transaction).await.map_err(failed)?;
-        Ok((generation, to_records(rows)?))
+            WHERE user_id = $1 AND kind = $2 AND seq > $3 AND data IS NOT NULL
+            ORDER BY seq LIMIT $4",
+        )
+        .bind(self.user)
+        .bind(kind.as_str())
+        .bind(after)
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .fetch_all(&mut *self.transaction)
+        .await
+        .map_err(|error| DomainError::internal("database.records.page.failed", error))?;
+        to_records(rows)
+    }
+
+    async fn paired_proof(&mut self, id: &str) -> DomainResult<Option<Value>> {
+        sqlx::query_scalar("SELECT paired_deletion FROM records
+            WHERE user_id = $1 AND kind = 'tasks' AND id = $2 AND data IS NULL AND paired_deletion IS NOT NULL")
+            .bind(self.user).bind(id).fetch_optional(&mut *self.transaction).await
+            .map_err(|error| DomainError::internal("database.paired_deletion.find.failed", error))
+    }
+
+    async fn paired_receipts(&mut self, ids: &[String]) -> DomainResult<BTreeMap<String, Value>> {
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let rows: Vec<(String, Value)> = sqlx::query_as(
+            "SELECT id, paired_receipt FROM records
+             WHERE user_id = $1 AND kind = 'tasks' AND id = ANY($2) AND paired_receipt IS NOT NULL",
+        )
+        .bind(self.user)
+        .bind(ids)
+        .fetch_all(&mut *self.transaction)
+        .await
+        .map_err(|error| DomainError::internal("database.paired_receipts.failed", error))?;
+        Ok(rows.into_iter().collect())
+    }
+
+    async fn write_paired(
+        &mut self,
+        writes: &[Write],
+        metadata: &BTreeMap<String, Value>,
+    ) -> DomainResult<Vec<i64>> {
+        self.write_batch(self.user, writes, metadata).await
     }
 
     async fn write(&mut self, writes: &[Write]) -> DomainResult<Vec<i64>> {
@@ -388,99 +516,7 @@ impl RecordTransaction for SqlxRecordTransaction {
     }
 
     async fn write_in(&mut self, owner: Uuid, writes: &[Write]) -> DomainResult<Vec<i64>> {
-        if writes.is_empty() {
-            return Ok(Vec::new());
-        }
-        // The transaction holds the owner's advisory lock, including shared edits.
-        // Roll back just these writes even if a caller catches the error and commits.
-        let failed = |error| DomainError::internal("database.records.write.failed", error);
-        let before = usage(&mut self.transaction, owner).await?;
-        let mut batch = self.transaction.begin().await.map_err(failed)?;
-        let kinds: Vec<&str> = writes.iter().map(|write| write.kind.as_str()).collect();
-        let ids: Vec<&str> = writes.iter().map(|write| write.id.as_str()).collect();
-        let data: Vec<Option<String>> = writes
-            .iter()
-            .map(|write| write.data.as_ref().map(Value::to_string))
-            .collect();
-        let times: Vec<i64> = writes.iter().map(|write| write.updated_at).collect();
-
-        let rows: Vec<(String, String, i64)> = sqlx::query_as(
-            "INSERT INTO records (user_id, kind, id, data, seq, updated_at, paired_deletion)
-             SELECT $1, change.kind, change.id, change.data::jsonb, nextval('records_seq'),
-                    change.updated_at,
-                    CASE WHEN change.kind = 'tasks' AND change.data IS NULL THEN
-                        COALESCE(previous.paired_deletion, CASE
-                            WHEN previous.data IS NOT NULL
-                             AND NOT jsonb_path_exists(previous.data, '$.links[*] ? (@.app == \"habits\")')
-                             AND jsonb_path_exists(previous.data, '$.links[*] ? (@.app == \"milestones\")')
-                             AND NOT EXISTS (
-                                 SELECT 1 FROM records child
-                                 WHERE child.user_id = $1 AND child.kind = 'tasks' AND child.data IS NOT NULL
-                                   AND child.data ->> 'parentId' = change.id
-                             )
-                             AND (previous.data ->> 'parentId' IS NULL OR (
-                                 EXISTS (
-                                     SELECT 1 FROM records parent WHERE parent.user_id = $1
-                                       AND parent.kind = 'tasks' AND parent.id = previous.data ->> 'parentId'
-                                       AND parent.data IS NOT NULL
-                                 )
-                                 AND NOT EXISTS (
-                                     SELECT 1 FROM UNNEST($2::text[], $3::text[], $4::text[]) AS removed(kind, id, data)
-                                     WHERE removed.kind = 'tasks' AND removed.id = previous.data ->> 'parentId'
-                                       AND removed.data IS NULL
-                                 )
-                             ))
-                            THEN jsonb_build_object(
-                                'links', jsonb_path_query_array(previous.data, '$.links[*] ? (@.app == \"milestones\")'),
-                                'parentId', previous.data ->> 'parentId'
-                            )
-                        END)
-                    END
-             FROM UNNEST($2::text[], $3::text[], $4::text[], $5::bigint[])
-                  WITH ORDINALITY AS change (kind, id, data, updated_at, position)
-             LEFT JOIN records previous ON previous.user_id = $1
-                AND previous.kind = change.kind AND previous.id = change.id
-             ORDER BY change.position
-             ON CONFLICT (user_id, kind, id) DO UPDATE
-             SET data = EXCLUDED.data, seq = EXCLUDED.seq, updated_at = EXCLUDED.updated_at,
-                 paired_deletion = EXCLUDED.paired_deletion
-             RETURNING kind, id, seq",
-        )
-        .bind(owner)
-        .bind(kinds)
-        .bind(ids)
-        .bind(data)
-        .bind(times)
-        .fetch_all(&mut *batch)
-        .await
-        .map_err(|error| DomainError::internal("database.records.write.failed", error))?;
-
-        let after = usage(&mut batch, owner).await?;
-        if after > self.quota && after > before {
-            batch.rollback().await.map_err(failed)?;
-            return Err(DomainError::business_rule(
-                "Record storage is full. Remove unused records to make room.",
-                QUOTA_EXCEEDED,
-            )
-            .with_context("used", before)
-            .with_context("quota", self.quota));
-        }
-        batch.commit().await.map_err(failed)?;
-
-        let seqs: HashMap<(String, String), i64> = rows
-            .into_iter()
-            .map(|(kind, id, seq)| ((kind, id), seq))
-            .collect();
-        writes
-            .iter()
-            .map(|write| {
-                seqs.get(&(write.kind.as_str().to_owned(), write.id.clone()))
-                    .copied()
-                    .ok_or_else(|| {
-                        DomainError::internal("database.records.write.missing", write.id.clone())
-                    })
-            })
-            .collect()
+        self.write_batch(owner, writes, &BTreeMap::new()).await
     }
 
     async fn pull(&mut self, after: i64, skip: &[i64], limit: usize) -> DomainResult<Vec<Record>> {
@@ -583,20 +619,6 @@ impl RecordTransaction for SqlxRecordTransaction {
         .fetch_all(&mut *self.transaction)
         .await
         .map_err(|error| DomainError::internal("database.shares.departed.failed", error))
-    }
-
-    async fn clear_paired_deletions(&mut self) -> DomainResult<()> {
-        sqlx::query(
-            "UPDATE records SET paired_deletion = NULL
-             WHERE user_id = $1 AND kind = 'tasks' AND paired_deletion IS NOT NULL",
-        )
-        .bind(self.user)
-        .execute(&mut *self.transaction)
-        .await
-        .map_err(|error| {
-            DomainError::internal("database.records.clear-paired-deletions.failed", error)
-        })?;
-        Ok(())
     }
 
     async fn pull_shared(

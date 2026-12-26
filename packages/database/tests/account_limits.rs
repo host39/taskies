@@ -114,7 +114,8 @@ async fn reconciled(pool: &PgPool, owner: Uuid) -> Result<i64> {
     let (stored, measured): (i64, i64) = sqlx::query_as(
         "SELECT coalesce((SELECT bytes FROM record_usage WHERE user_id = $1), 0),
                 coalesce(sum(128 + octet_length(id) + coalesce(pg_column_size(data), 0)
-                    + coalesce(pg_column_size(paired_deletion), 0)), 0)
+                    + coalesce(pg_column_size(paired_deletion), 0)
+                    + coalesce(pg_column_size(paired_receipt), 0)), 0)
          FROM records WHERE user_id = $1",
     )
     .bind(owner)
@@ -161,21 +162,33 @@ async fn usage_tracks_shared_edits_restore_tombstones_and_account_removal(
 
     // Restore writes new, replaced and removed records together in one batch.
     let mut tx = records.begin(owner).await?;
-    tx.write(&[
-        view("café", "restored"),
-        view("new", "added"),
-        Write {
-            kind: Kind::Tasks,
-            id: "task".into(),
-            data: None,
-            updated_at: 3,
-        },
-    ])
+    let proof =
+        taskies_core::testing::e2ee::envelope("pairedDeletion", "task", &json!({"links":[]}));
+    tx.write_paired(
+        &[
+            view("café", "restored"),
+            view("new", "added"),
+            Write {
+                kind: Kind::Tasks,
+                id: "task".into(),
+                data: None,
+                updated_at: 3,
+            },
+        ],
+        &[("task".to_owned(), proof)].into(),
+    )
     .await?;
     tx.commit().await?;
     let with_metadata = reconciled(&pool, owner).await?;
     let mut tx = records.begin(owner).await?;
-    tx.clear_paired_deletions().await?;
+    // A revived task clears its private proof and releases that quota.
+    tx.write(&[Write {
+        kind: Kind::Tasks,
+        id: "task".into(),
+        data: Some(json!({"id":"task"})),
+        updated_at: 4,
+    }])
+    .await?;
     tx.commit().await?;
     assert!(reconciled(&pool, owner).await? < with_metadata);
 
