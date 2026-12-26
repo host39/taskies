@@ -59,6 +59,10 @@ mkdir -p apps/web
 touch apps/web/rsbuild.config.ts
 commit
 expect push "$(git rev-parse HEAD^)" 'true true false true'
+mkdir -p apps/web/scripts
+touch apps/web/scripts/precompress.mjs
+commit
+expect push "$(git rev-parse HEAD^)" 'true true false true'
 touch 'new notes.md'
 commit
 expect push "$(git rev-parse HEAD^)" 'false false true false'

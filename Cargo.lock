@@ -3924,6 +3924,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "taskies-backup",
  "taskies-client",
  "taskies-contracts",

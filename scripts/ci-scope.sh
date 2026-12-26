@@ -30,7 +30,7 @@ classify() (
           rust-toolchain.toml|.cargo/*) web=true ;;
         esac ;;
       # The sync tests in the Rust job run the web app against the API.
-      apps/web/rsbuild.config.ts|apps/web/pwa/plugin.ts) rust=true web=true image=true ;;
+      apps/web/rsbuild.config.ts|apps/web/pwa/plugin.ts|apps/web/scripts/precompress.mjs|apps/web/package.json) rust=true web=true image=true ;;
       apps/web/*) rust=true web=true ;;
       apps/api/*|apps/copilot/*|apps/mcp/*|packages/client/*|packages/core/*|packages/database/*|\
       packages/logger/*|packages/http/*|packages/middleware/*)

@@ -9,13 +9,13 @@
   },
   "scripts": {
     "dev": "rsbuild dev --port 4000",
-    "build": "rsbuild build",
+    "build": "rsbuild build && node scripts/precompress.mjs",
     "preview": "rsbuild preview --port 4000",
     "check": "pnpm type-check && biome check .",
     "check:fix": "biome check --write .",
     "type-check": "tsc --noEmit && tsc -p tsconfig.test.json",
     "format": "biome format --write .",
-    "test": "rstest run && node --test pwa/worker.check.mjs"
+    "test": "rstest run && node --test pwa/worker.check.mjs tests/scripts/precompress.check.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
