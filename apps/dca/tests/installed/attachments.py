@@ -104,10 +104,14 @@ def launch(binary, environment):
 
             wait_for("WebKitWebDriver", ready)
             driver.open(binary)
+            wait_for("the packaged app's Today page", lambda: driver.run(
+                "return document.querySelector('main h1')?.textContent.trim() === 'Today'"
+            ), timeout=60)
+            driver.click('nav[aria-label="Main"] a[href="/inbox"]')
             wait_for("the packaged app's Inbox", lambda: driver.run(
                 "return document.querySelector('main h1')?.textContent.trim() === 'Inbox'"
-            ), timeout=60)
-            print("Packaged Taskies opened its Inbox in WebKitGTK.", flush=True)
+            ))
+            print("Packaged Taskies launched on Today and opened Inbox in WebKitGTK.", flush=True)
             yield driver
         finally:
             if driver.session:
