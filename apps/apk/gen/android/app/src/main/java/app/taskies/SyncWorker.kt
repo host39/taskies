@@ -119,6 +119,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private const val NAME = "taskies-sync"
     private const val AFTER_LEAVING = "taskies-sync-after-leaving"
     private const val CLOCK_REFRESH = "taskies-reminder-timezone"
+    private const val REMINDER_REFRESH = "taskies-reminder-refresh"
     private const val REMINDERS_ONLY = "reminders-only"
     private const val POLL = 500L
 
@@ -143,13 +144,19 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         .enqueueUniqueWork(CLOCK_REFRESH, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
-    /** Keeps the regular sync queued; a second call keeps the one already there. */
+    /** Keeps account sync and the local reminder schedule queued independently. */
     fun schedule(context: Context) {
-      val request = PeriodicWorkRequestBuilder<SyncWorker>(30, TimeUnit.MINUTES)
+      val scheduler = WorkManager.getInstance(context)
+      val sync = PeriodicWorkRequestBuilder<SyncWorker>(30, TimeUnit.MINUTES)
         .setConstraints(online().setRequiresBatteryNotLow(true).build())
         .build()
-      WorkManager.getInstance(context)
-        .enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+      scheduler.enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, sync)
+
+      // Refresh daily to keep the seven-day alarm window ahead of the device.
+      val reminders = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.DAYS)
+        .setInputData(workDataOf(REMINDERS_ONLY to true))
+        .build()
+      scheduler.enqueueUniquePeriodicWork(REMINDER_REFRESH, ExistingPeriodicWorkPolicy.KEEP, reminders)
     }
 
     /** The person left the app: sync once more, when there is a connection. */
