@@ -460,6 +460,14 @@ export class Sync {
       this.outbox
     );
     if (!entries.length) return undefined;
+    const calendarTasks = entries.filter(
+      (entry) => entry.kind === "tasks" && this.account(entry.account)?.kind === "caldav"
+    );
+    if (calendarTasks.length) {
+      const origin = new Map(before.tasks.map((task) => [task.id, task.projectId]));
+      for (const entry of calendarTasks)
+        entry.sourceList = this.outbox.get(entry.id)?.sourceList ?? origin.get(entry.record);
+    }
     const marker = move && this.stage(move, before, change);
     return { outbox: { put: entries }, ...(marker ? { meta: { put: [marker] } } : {}) };
   }

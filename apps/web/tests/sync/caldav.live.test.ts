@@ -18,6 +18,7 @@ import {
 } from "@taskies/wasm";
 import { joinHref } from "@taskies/wasm/caldav";
 import { loadTestCaldav, loadTestDomain } from "@test/domain";
+import { calendarDelivery } from "@web/reminders/calendar";
 import { MemoryStore } from "@web/store/memory";
 import { emptySnapshot, syncKey } from "@web/store/types";
 import {
@@ -36,6 +37,7 @@ const URL_ = process.env.CALDAV_TEST_URL ?? "";
 const USER = process.env.CALDAV_TEST_USER ?? "";
 const PASSWORD = process.env.CALDAV_TEST_PASSWORD ?? "";
 const live = Boolean(URL_ && USER && PASSWORD);
+const ROUND_TRIP_TIMEOUT = 20_000;
 
 // The local Radicale fixture provisions a second home. Single-user servers run the other tests.
 const other = [
@@ -268,54 +270,137 @@ function newTask(project: string, id: string, title: string, extra: Partial<Task
     for (const made of places) await made.remove();
   });
 
-  test("moves a task to a second calendar and verifies it from a fresh reader", async () => {
-    const { home } = await discover(URL_, USER, PASSWORD);
-    const store = new MemoryStore();
-    const workspace = await Workspace.open(store);
-    const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter() });
-    const account = await sync.addAccount(
-      { kind: "caldav", name: USER, url: URL_, username: USER, order: 0 },
-      PASSWORD,
-      startState([], home)
-    );
-    const from = await workspace.addProject({ name: "Source", account: account.id });
-    const to = await workspace.addProject({ name: "Target", account: account.id });
-    const task = await workspace.addTask({
-      projectId: from.id,
-      title: "Move this task",
-      notes: "Original notes",
-    });
-    const state = () => readState(sync.account(account.id)?.state);
-    try {
-      await sync.runAccount(account.id, true);
-      expect(state().calendars).toHaveLength(2);
-      await workspace.moveTask(task.id, { projectId: to.id });
-      await sync.runAccount(account.id, true);
-      expect(sync.getState().status[account.id]?.message).toBeUndefined();
-      expect((await store.loadDevice()).outbox).toEqual([]);
-      const fresh = state().calendars.map((c) => ({
-        ...c,
-        state: { href: c.state.href, items: {} },
-      }));
-      const read = await new CaldavAdapter().run({
-        account: { ...account, state: { home, calendars: fresh } },
-        secret: PASSWORD,
-        changes: [],
-        meta: new Map(),
-        now: tick(),
-        snapshot: { ...workspace.snapshot(), tasks: [] },
+  test(
+    "moves a task to a second calendar and verifies it from a fresh reader",
+    async () => {
+      const { home } = await discover(URL_, USER, PASSWORD);
+      const store = new MemoryStore();
+      const workspace = await Workspace.open(store);
+      const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter() });
+      const account = await sync.addAccount(
+        { kind: "caldav", name: USER, url: URL_, username: USER, order: 0 },
+        PASSWORD,
+        startState([], home)
+      );
+      const from = await workspace.addProject({ name: "Source", account: account.id });
+      const to = await workspace.addProject({ name: "Target", account: account.id });
+      const task = await workspace.addTask({
+        projectId: from.id,
+        title: "Move this task",
+        notes: "Original notes",
       });
-      expect(read.warnings).toEqual([]);
-      expect(read.remote.tasks?.put).toMatchObject([
-        { id: task.id, projectId: to.id, title: task.title, notes: task.notes },
-      ]);
-      expect(
-        readState(read.state).calendars.find((c) => c.projectId === from.id)?.state.items
-      ).toEqual({});
-    } finally {
-      for (const calendar of state().calendars) await dav("DELETE", calendar.state.href);
-    }
-  });
+      const state = () => readState(sync.account(account.id)?.state);
+      try {
+        await sync.runAccount(account.id, true);
+        expect(state().calendars).toHaveLength(2);
+        const source = state().calendars.find(({ projectId }) => projectId === from.id);
+        const [resource] = Object.entries(source?.state.items ?? {});
+        if (!resource) throw new Error("Missing original DAV resource");
+        const [href, { taskId: uid }] = resource;
+
+        await workspace.moveTask(task.id, { projectId: to.id });
+        await sync.runAccount(account.id, true);
+        expect(sync.getState().status[account.id]?.message).toBeUndefined();
+        expect((await store.loadDevice()).outbox).toEqual([]);
+        expect(workspace.task(task.id)).toMatchObject({
+          id: task.id,
+          projectId: to.id,
+          title: task.title,
+          notes: task.notes,
+        });
+        expect((await dav("GET", href)).status).toBe(404);
+
+        const fresh = new MemoryStore();
+        const reader = await Workspace.open(fresh);
+        const readerSync = await Sync.open(reader, fresh, { caldav: new CaldavAdapter() });
+        const readingAccount = await readerSync.addAccount(
+          { kind: "caldav", name: USER, url: URL_, username: USER, order: 0 },
+          PASSWORD,
+          {
+            home,
+            calendars: state().calendars.map(({ projectId, name, state }) => ({
+              projectId,
+              name,
+              state: { href: state.href, items: {} },
+            })),
+          },
+          { projects: { put: [from, to] } }
+        );
+        expect(readerSync.getState().status[readingAccount.id]?.message).toBeUndefined();
+        expect(reader.snapshot().tasks).toMatchObject([
+          { projectId: to.id, title: task.title, notes: task.notes },
+        ]);
+        const read = readState(readerSync.account(readingAccount.id)?.state).calendars;
+        expect(read.find(({ projectId }) => projectId === from.id)?.state.items).toEqual({});
+        const destination = read.find(({ projectId }) => projectId === to.id);
+        expect(Object.values(destination?.state.items ?? {}).map(({ taskId }) => taskId)).toEqual([
+          uid,
+        ]);
+      } finally {
+        for (const calendar of state().calendars) await dav("DELETE", calendar.state.href);
+      }
+    },
+    ROUND_TRIP_TIMEOUT
+  );
+
+  test(
+    "moves a task whose first upload was refused without duplicating it",
+    async () => {
+      const { home } = await discover(URL_, USER, PASSWORD);
+      const store = new MemoryStore();
+      const workspace = await Workspace.open(store);
+      let sourceHref: string | undefined;
+      let refused = 0;
+      const fetcher: Fetch = (url, init) => {
+        if (init?.method === "PUT" && sourceHref && new URL(url).pathname.startsWith(sourceHref)) {
+          refused++;
+          return Promise.resolve(new Response(null, { status: 403 }));
+        }
+        return fetch(url, init);
+      };
+      const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter(fetcher) });
+      const account = await sync.addAccount(
+        { kind: "caldav", name: USER, url: URL_, username: USER, order: 0 },
+        PASSWORD,
+        startState([], home)
+      );
+      const from = await workspace.addProject({ name: "Refused Source", account: account.id });
+      const to = await workspace.addProject({ name: "Refused Target", account: account.id });
+      const state = () => readState(sync.account(account.id)?.state);
+      try {
+        await sync.runAccount(account.id, true);
+        sourceHref = state().calendars.find(({ projectId }) => projectId === from.id)?.state.href;
+        if (!sourceHref) throw new Error("Missing initial calendar");
+        const task = await workspace.addTask({ projectId: from.id, title: "First upload" });
+        await sync.runAccount(account.id, true);
+        expect(refused).toBeGreaterThan(0);
+        const uid = state().reserved?.entries.find(({ id }) => id === task.id)?.uid;
+        expect(uid).toBeTruthy();
+        expect((await store.loadDevice()).outbox).toContainEqual(
+          expect.objectContaining({ kind: "tasks", record: task.id })
+        );
+
+        await workspace.moveTask(task.id, { projectId: to.id });
+        await sync.runAccount(account.id, true);
+        const reopened = await Workspace.open(store);
+        const reader = await Sync.open(reopened, store, { caldav: new CaldavAdapter() });
+        await reader.runAccount(account.id, true);
+        expect((await store.loadDevice()).outbox).toEqual([]);
+        expect(reopened.snapshot().tasks).toEqual([
+          expect.objectContaining({ id: task.id, projectId: to.id, title: "First upload" }),
+        ]);
+        const target = readState(reader.account(account.id)?.state).calendars.find(
+          ({ projectId }) => projectId === to.id
+        );
+        expect(Object.values(target?.state.items ?? {})).toEqual([
+          expect.objectContaining({ taskId: uid }),
+        ]);
+      } finally {
+        for (const calendar of state().calendars) await dav("DELETE", calendar.state.href);
+      }
+    },
+    ROUND_TRIP_TIMEOUT
+  );
 
   test("discovers the principal, the home set and the task calendars", async () => {
     const found = await discover(URL_, USER, PASSWORD);
@@ -323,6 +408,198 @@ function newTask(project: string, id: string, title: string, extra: Partial<Task
     expect(Array.isArray(found.calendars)).toBe(true);
     for (const calendar of found.calendars) expect(calendar.href.startsWith(found.home)).toBe(true);
   });
+
+  for (const separateAccounts of [false, true])
+    test.skipIf(separateAccounts && !other.every(Boolean))(
+      `same UID in two ${separateAccounts ? "accounts" : "lists"} survives editing, deletion, Undo and a fresh reader`,
+      async () => {
+        const uid = crypto.randomUUID();
+        const childUid = crypto.randomUUID();
+        const store = new MemoryStore();
+        const open = async (device: MemoryStore) => {
+          const workspace = await Workspace.open(device);
+          const sync = await Sync.open(workspace, device, { caldav: new CaldavAdapter() });
+          return { workspace, sync };
+        };
+        const first = await open(store);
+        const cleanup: (() => Promise<Response>)[] = [];
+        async function connect(credentials: readonly [string, string, string]) {
+          const [url, username, password] = credentials;
+          const input = { kind: "caldav", name: username, url, username, order: 0 } as const;
+          const { home } = await discover(...credentials);
+          const account = await first.sync.addAccount(input, password, startState([], home));
+          return { credentials, input, home, account };
+        }
+        async function seed(
+          connection: Awaited<ReturnType<typeof connect>>,
+          title: string,
+          minutes: number
+        ) {
+          const [url, username, password] = connection.credentials;
+          const { account } = connection;
+          const project = await first.workspace.addProject({
+            name: `UID test ${title} ${uid}`,
+            account: account.id,
+          });
+          await first.sync.runAccount(account.id, true);
+          const list = readState(first.sync.account(account.id)?.state).calendars.find(
+            (c) => c.projectId === project.id
+          );
+          if (!list) throw new Error("Missing fixture list");
+          const href = list.state.href;
+          const request = (method: string, path = "", body?: string) =>
+            fetch(joinHref(url, href + path), {
+              method,
+              headers: {
+                authorization: `Basic ${btoa(`${username}:${password}`)}`,
+                ...(body ? { "content-type": "text/calendar", "if-none-match": "*" } : {}),
+              },
+              body,
+            });
+          cleanup.push(() => request("DELETE"));
+          const parent = vtodo(uid, [
+            `SUMMARY:${title}`,
+            "DUE:20270102T110000Z",
+            "BEGIN:VALARM",
+            "ACTION:DISPLAY",
+            "DESCRIPTION:Reminder",
+            `TRIGGER;RELATED=END:-PT${minutes}M`,
+            "END:VALARM",
+          ]);
+          expect((await request("PUT", `${uid}.ics`, parent)).ok).toBe(true);
+          expect(
+            (
+              await request(
+                "PUT",
+                `${childUid}.ics`,
+                vtodo(childUid, [`SUMMARY:${title} child`, `RELATED-TO:${uid}`])
+              )
+            ).ok
+          ).toBe(true);
+          return {
+            connection,
+            href,
+            project,
+            read: () => request("GET", `${childUid}.ics`),
+          };
+        }
+        try {
+          const primary = await connect([URL_, USER, PASSWORD]);
+          const secondary = separateAccounts ? await connect(other) : primary;
+          const a = await seed(primary, "First", 10);
+          const b = await seed(secondary, "Second", 25);
+          expect(a.href).not.toBe(b.href);
+          await first.sync.runAll(true);
+          const { workspace, sync } = await open(store);
+          const tasks = workspace.snapshot().tasks;
+          expect(new Set(tasks.map((t) => t.id)).size).toBe(4);
+          const delivered = calendarDelivery(
+            tasks,
+            workspace.snapshot().projects,
+            sync.getState().accounts
+          );
+          expect(delivered.find((task) => task.title === "First")?.reminders).toEqual([
+            { kind: "beforeDue", minutes: 10 },
+          ]);
+          expect(delivered.find((task) => task.title === "Second")?.reminders).toEqual([
+            { kind: "beforeDue", minutes: 25 },
+          ]);
+          expect(tasks.flatMap((task) => task.reminders ?? [])).toEqual([]);
+          const child = tasks.find((t) => t.title === "Second child");
+          if (!child) throw new Error("Missing child");
+          expect(tasks.find((t) => t.id === child.parentId)).toMatchObject({
+            title: "Second",
+            projectId: b.project.id,
+          });
+          await workspace.updateTask(child.id, { title: "Edited child" });
+          await sync.runAll(true);
+          const check = async () => {
+            const body = await (await b.read()).text();
+            expect(body).toContain("SUMMARY:Edited child");
+            expect(body).toContain(`UID:${childUid}`);
+            expect(body).toContain(`RELATED-TO:${uid}`);
+            expect((await store.loadDevice()).outbox).toEqual([]);
+          };
+          await check();
+          await workspace.deleteTask(child.id);
+          await sync.runAll(true);
+          expect((await b.read()).status).toBe(404);
+          expect(await (await a.read()).text()).toContain("SUMMARY:First child");
+          await workspace.undo();
+          await sync.runAll(true);
+          await check();
+          expect(workspace.task(child.id)?.title).toBe("Edited child");
+          const fresh = await open(new MemoryStore());
+          for (const connection of new Set([primary, secondary])) {
+            const hrefs = [a, b]
+              .filter((side) => side.connection === connection)
+              .map((side) => side.href);
+            const { calendars } = await discover(...connection.credentials);
+            const picked = calendarProjects(
+              calendars.filter((calendar) => hrefs.includes(calendar.href)),
+              [],
+              Date.now(),
+              () => crypto.randomUUID()
+            );
+            expect(picked).toHaveLength(hrefs.length);
+            await fresh.sync.addAccount(
+              connection.input,
+              connection.credentials[2],
+              startState(
+                picked.map(({ calendar, project }) => ({ calendar, projectId: project.id })),
+                connection.home
+              ),
+              { projects: { put: picked.map(({ project }) => project) } }
+            );
+          }
+          const rows = fresh.workspace.snapshot().tasks;
+          expect(rows.map((t) => t.title).sort()).toEqual([
+            "Edited child",
+            "First",
+            "First child",
+            "Second",
+          ]);
+          expect(rows.find((t) => t.title === "Edited child")?.parentId).toBe(
+            rows.find((t) => t.title === "Second")?.id
+          );
+          if (!separateAccounts) {
+            await workspace.moveTask(child.id, { projectId: a.project.id });
+            await sync.runAll(true);
+            expect(await (await a.read()).text()).toContain("SUMMARY:First child");
+            expect(await (await b.read()).text()).toContain("SUMMARY:Edited child");
+            expect((await store.loadDevice()).outbox).toContainEqual(
+              expect.objectContaining({ kind: "tasks", record: child.id })
+            );
+            const empty = await workspace.addProject({
+              name: `UID move ${uid}`,
+              account: primary.account.id,
+            });
+            const calendar = () =>
+              readState(sync.account(primary.account.id)?.state).calendars.find(
+                ({ projectId }) => projectId === empty.id
+              );
+            await sync.runAll(true);
+            const target = calendar();
+            if (!target) throw new Error("Missing empty move destination");
+            cleanup.push(() => dav("DELETE", target.state.href));
+            await workspace.moveTask(child.id, { projectId: empty.id });
+            await sync.runAll(true);
+            expect(workspace.task(child.id)).toMatchObject({
+              projectId: empty.id,
+              title: "Edited child",
+            });
+            expect((await store.loadDevice()).outbox).toEqual([]);
+            expect((await b.read()).status).toBe(404);
+            expect(await (await a.read()).text()).toContain("SUMMARY:First child");
+            const [moved] = Object.values(calendar()?.state.items ?? {});
+            expect(moved?.taskId).toBe(childUid);
+          }
+        } finally {
+          await Promise.all(cleanup.map((remove) => remove()));
+        }
+      },
+      ROUND_TRIP_TIMEOUT
+    );
 
   test.skipIf(!other.every(Boolean))(
     "keeps two accounts isolated when one is removed from the workspace",
