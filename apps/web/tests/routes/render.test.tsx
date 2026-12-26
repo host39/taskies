@@ -1,6 +1,7 @@
 // Smoke tests: every page renders inside the shell with real data, without a browser.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
+import { createAccount } from "@taskies/wasm";
 import { loadTestDomain } from "@test/domain";
 import { AttachmentSection } from "@web/components/Attachments/AttachmentSection";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
@@ -75,11 +76,13 @@ beforeAll(async () => {
   await workspace.startTimer(done.id);
 });
 
-function render(path: string): string {
+function render(path: string, current = workspace, sync: Sync | null = null): string {
   return renderToString(
     <MemoryRouter initialEntries={[path]}>
-      <WorkspaceContext.Provider value={workspace}>
-        <AppRouter notices={{ memory: false, persistence: "persisted" }} />
+      <WorkspaceContext.Provider value={current}>
+        <SyncContext.Provider value={sync}>
+          <AppRouter notices={{ memory: false, persistence: "persisted" }} />
+        </SyncContext.Provider>
       </WorkspaceContext.Provider>
     </MemoryRouter>
   );
@@ -145,6 +148,47 @@ describe("pages", () => {
     expect(html).toContain("Taskies | Inbox");
     expect(html).toContain('aria-label="Complete Buy milk"');
     expect(html).not.toContain("Ship widgets");
+  });
+
+  test("mixed views and search offer Local and every connected Source", async () => {
+    const store = new MemoryStore();
+    const current = await Workspace.open(store);
+    await current.addTask({ title: "Local Inbox Task" });
+    const accounts = [
+      ["Work", "alex"],
+      ["Work", "sam"],
+      ["Personal", "me"],
+    ].map(([name, username], order) =>
+      createAccount(
+        { kind: "caldav", name, url: "https://caldav.example", username, order },
+        username,
+        1
+      )
+    );
+    await store.write({}, { accounts: { put: accounts } });
+    const sync = await Sync.open(current, store, {});
+    for (const route of [
+      "/today",
+      "/upcoming",
+      "/all",
+      "/completed",
+      "/no-date",
+      "/search?q=calendar",
+    ]) {
+      const html = render(route, current, sync);
+      expect(html).toContain('aria-label="Source"');
+      expect(html).toContain('value="local">Local');
+      expect(html).toContain('value="account:alex">Work · alex · caldav.example');
+      expect(html).toContain('value="account:sam">Work · sam · caldav.example');
+      expect(html).toContain('value="account:me">Personal');
+    }
+    const inbox = render("/inbox", current, sync);
+    expect(inbox).toContain("Local Inbox Task");
+    expect(inbox).not.toContain('aria-label="Source"');
+    const search = render("/search?q=local", current, sync);
+    expect(search).not.toContain('aria-label="Show"');
+    expect(search).not.toContain('aria-label="Project"');
+    expect(render("/today")).not.toContain('aria-label="Source"');
   });
 
   test("Today shows tasks due today with their project", () => {

@@ -1,8 +1,9 @@
 import path from "@web/routes/path";
 import type { Snapshot } from "@web/store/types";
+import { projectAccounts } from "@web/sync/outbox";
 import type { Scope } from "@web/views/scope";
-import { type RefObject, useEffect } from "react";
-import { matchPath, useOutletContext } from "react-router-dom";
+import { type RefObject, useEffect, useMemo } from "react";
+import { matchPath, useLocation, useOutletContext } from "react-router-dom";
 
 type UpcomingScope = {
   page: "Upcoming";
@@ -21,7 +22,9 @@ type TimeScope = {
   groupBy: string;
 };
 
-export type ViewDetails = UpcomingScope | TimeScope;
+type FilteredScope = { page: "Filtered"; pathname: string; filter: Scope };
+
+export type ViewDetails = UpcomingScope | TimeScope | FilteredScope;
 export type ViewDetailsRef = RefObject<ViewDetails | undefined>;
 
 const FIXED: Record<string, string> = {
@@ -35,15 +38,25 @@ const FIXED: Record<string, string> = {
   [path.search]: "Search",
 };
 
-export function useViewDetails(details: ViewDetails): void {
+export function useViewDetails(details: ViewDetails | undefined): void {
   const scope = useOutletContext<ViewDetailsRef | null>();
   useEffect(() => {
-    if (!scope) return;
+    if (!scope || !details) return;
     scope.current = details;
     return () => {
       if (scope.current === details) scope.current = undefined;
     };
   }, [scope, details]);
+}
+
+export function useFilterDetails(filter: Scope): void {
+  const { pathname } = useLocation();
+  const details = useMemo<FilteredScope>(
+    () => ({ page: "Filtered", pathname, filter }),
+    [pathname, filter]
+  );
+  // Upcoming supplies its filter along with the calendar period.
+  useViewDetails(pathname === path.upcoming ? undefined : details);
 }
 
 export function assistantView(
@@ -56,24 +69,25 @@ export function assistantView(
   const page = FIXED[pathname];
   if (page === "Upcoming" && details?.page === page) {
     const { filter, ...calendar } = details;
-    const projectHidden = Boolean(filter.projectId && hidden.has(filter.projectId));
-    return {
-      ...calendar,
-      filters: {
-        includeCompleted: filter.completed,
-        project: projectHidden ? undefined : named(snapshot.projects, filter.projectId),
-        projectHidden: projectHidden || undefined,
-        label: named(snapshot.labels, filter.labelId),
-        priority: filter.priority === 4 ? undefined : filter.priority,
-      },
-    };
+    return { ...calendar, filters: describeFilters(filter, snapshot, hidden) };
   }
   if (page === "Time" && details?.page === page) return details;
+  const scope =
+    details?.page === "Filtered" && details.pathname === pathname ? details.filter : undefined;
+  const filters = scope && describeFilters(scope, snapshot, hidden);
   if (page === "Search") {
-    return { page, query: hidden.size === 0 ? new URLSearchParams(search).get("q") : undefined };
+    return {
+      page,
+      query: hidden.size === 0 ? new URLSearchParams(search).get("q") : undefined,
+      filters,
+    };
   }
-  if (page) return { page };
+  if (page) return { page, filters };
+  const view = namedView(pathname, snapshot, hidden);
+  if (view) return { ...view, filters };
+}
 
+function namedView(pathname: string, snapshot: Snapshot, hidden: ReadonlySet<string>) {
   const project = matchPath(path.project, pathname)?.params.id;
   if (project) {
     if (hidden.has(project)) return { page: "Project", projectHidden: true };
@@ -89,6 +103,29 @@ export function assistantView(
       filter: hidden.size > 0 || !saved ? undefined : { name: saved.name, query: saved.query },
     };
   }
+}
+
+function describeFilters(filter: Scope, snapshot: Snapshot, hidden: ReadonlySet<string>) {
+  const projectHidden = Boolean(filter.projectId && hidden.has(filter.projectId));
+  const { accountId } = filter;
+  // The caller has already removed projects outside the helper's grants.
+  const source =
+    accountId === undefined
+      ? undefined
+      : {
+          local: accountId === null,
+          projectIds: [...projectAccounts(snapshot.projects)]
+            .filter(([id, owner]) => !hidden.has(id) && owner === accountId)
+            .map(([id]) => id),
+        };
+  return {
+    includeCompleted: filter.completed,
+    project: projectHidden ? undefined : named(snapshot.projects, filter.projectId),
+    projectHidden: projectHidden || undefined,
+    label: named(snapshot.labels, filter.labelId),
+    priority: filter.priority === 4 ? undefined : filter.priority,
+    source,
+  };
 }
 
 function named<T extends { id: string; name: string }>(items: T[], id: string) {

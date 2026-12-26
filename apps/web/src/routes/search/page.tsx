@@ -5,12 +5,16 @@ import { SearchTabs } from "@web/components/Search/SearchTabs";
 import { useUi } from "@web/components/Shell/ui";
 import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
+import { FilterBar } from "@web/components/View/FilterBar";
 import { FilterLists } from "@web/components/View/FilterLists";
+import { useScope } from "@web/components/View/useScope";
 import { useViewOptions } from "@web/components/View/useViewOptions";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
 import { searchPath } from "@web/routes/path";
+import { useSyncState } from "@web/sync/hooks";
 import { runOptions } from "@web/views/filters";
+import { inScope } from "@web/views/scope";
 import { clearRecent, loadRecent } from "@web/views/searches";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo, useState } from "react";
@@ -25,9 +29,11 @@ export default function SearchPage() {
   const [params] = useSearchParams();
   const query = (params.get("q") ?? "").trim();
   const state = useWorkspaceState();
+  const { accounts } = useSyncState();
   const { today, editFilter } = useUi();
   const settings = useViewOptions(VIEW);
   const { options } = settings;
+  const [scope, setScope] = useScope(settings);
   const [recent, setRecent] = useState(loadRecent);
 
   // Open matches come from the search box's own matching; with "show completed" the same words
@@ -37,6 +43,10 @@ export default function SearchPage() {
     const ids = new Set(searchTasks(query, state, runOptions(today)));
     return state.tasks.filter((task) => ids.has(task.id));
   }, [query, options.showCompleted, state, today]);
+  const listed = useMemo(
+    () => (query ? inScope(found ?? state.tasks, scope, state.projects) : undefined),
+    [query, found, scope, state.tasks, state.projects]
+  );
   const filters = useMemo<Filter[]>(
     () => (found ? ALL : [{ kind: "search", text: query }]),
     [found, query]
@@ -69,18 +79,28 @@ export default function SearchPage() {
         <SearchTabs />
       </div>
       {query ? (
-        <FilterLists
-          filters={filters}
-          options={options}
-          tasks={found}
-          list={VIEW}
-          label="Search results"
-          empty={
-            <EmptyState title="No tasks found">
-              Search looks at task names, notes and labels.
-            </EmptyState>
-          }
-        />
+        <>
+          {accounts.length > 0 && (
+            <FilterBar
+              scope={scope}
+              onChange={setScope}
+              fields={["source"]}
+              showViewControls={false}
+            />
+          )}
+          <FilterLists
+            filters={filters}
+            options={options}
+            tasks={listed}
+            list={VIEW}
+            label="Search results"
+            empty={
+              <EmptyState title="No tasks found">
+                Search looks at task names, notes and labels.
+              </EmptyState>
+            }
+          />
+        </>
       ) : recent.length ? (
         <section aria-labelledby="recent-heading">
           <h2 id="recent-heading" className="section-heading justify-between">

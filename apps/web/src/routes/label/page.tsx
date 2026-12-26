@@ -71,7 +71,7 @@ function LabelView({ id }: { id: string }) {
           </>
         }
       />
-      <FilterBar scope={scope} onChange={setScope} fields={["project", "priority"]} />
+      <FilterBar scope={scope} onChange={setScope} fields={["source", "project", "priority"]} />
       <TaskViews
         view={view}
         layout={layout}

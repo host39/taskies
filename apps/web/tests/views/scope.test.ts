@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
-import { inScope, NO_SCOPE } from "@web/views/scope";
+import { inScope, inSource, NO_SCOPE } from "@web/views/scope";
 import { Workspace } from "@web/workspace/workspace";
 
 beforeAll(loadTestDomain);
@@ -23,6 +23,37 @@ describe("the filter bar", () => {
     expect(titles({ projectId: work.id })).toEqual(["Top", "Nested"]);
     expect(titles({ projectId: work.id, priority: 2 })).toEqual(["Top"]);
     expect(titles({ labelId: label.id })).toEqual(["Loose"]);
+  });
+
+  test("shows every project in a source and composes with a project selection", async () => {
+    const workspace = await Workspace.open(new MemoryStore());
+    const first = await workspace.addProject({ name: "First Calendar", account: "work" });
+    const child = await workspace.addProject({ name: "Child Calendar", parentId: first.id });
+    const second = await workspace.addProject({ name: "Second Calendar", account: "work" });
+    const personal = await workspace.addProject({ name: "Personal Calendar", account: "personal" });
+    const local = await workspace.addProject("Local Calendar");
+    const inboxTask = await workspace.addTask({ title: "Inbox Task" });
+    const firstTask = await workspace.addTask({ title: "First Task", projectId: first.id });
+    const childTask = await workspace.addTask({ title: "Child Task", projectId: child.id });
+    const secondTask = await workspace.addTask({ title: "Second Task", projectId: second.id });
+    const personalTask = await workspace.addTask({
+      title: "Personal Task",
+      projectId: personal.id,
+    });
+    const localTask = await workspace.addTask({ title: "Local Task", projectId: local.id });
+    const snapshot = structuredClone(workspace.snapshot());
+    const { tasks, projects } = workspace.getState();
+    const ids = (scope: Partial<typeof NO_SCOPE>) =>
+      inScope(tasks, { ...NO_SCOPE, ...scope }, projects).map(({ id }) => id);
+
+    expect(ids({ accountId: "work" })).toEqual([firstTask.id, childTask.id, secondTask.id]);
+    expect(ids({ accountId: "personal" })).toEqual([personalTask.id]);
+    expect(ids({ accountId: null })).toEqual([inboxTask.id, localTask.id]);
+    expect(ids({ accountId: "work", projectId: first.id })).toEqual([firstTask.id, childTask.id]);
+    expect(ids({ accountId: "work", projectId: personal.id })).toEqual([]);
+    expect(inSource(tasks, "work", projects)).toEqual([firstTask, childTask, secondTask]);
+    expect(inScope(tasks, NO_SCOPE, projects)).toBe(tasks);
+    expect(workspace.snapshot()).toEqual(snapshot);
   });
 
   test("rescheduling several tasks is one step to undo", async () => {
