@@ -11,6 +11,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.NetworkType
 import androidx.work.WorkManager
 import java.io.File
 import java.time.Instant
@@ -29,7 +30,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Uses the installed app, real Android notification actions and system clock broadcasts. */
+/** Uses the installed app, real Android notification actions, WorkManager and clock broadcasts. */
 @RunWith(AndroidJUnit4::class)
 class OfflineReminderTimezoneTest {
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -177,6 +178,59 @@ class OfflineReminderTimezoneTest {
     }
   }
 
+  @Test
+  fun periodicRefreshSchedulesLocalRemindersOffline() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("periodicReminder") == "true")
+    requireFreshProfile()
+    val scheduler = WorkManager.getInstance(app)
+    try {
+      goOffline()
+      val zone = ZoneId.systemDefault()
+      val first = LocalDateTime.now(zone).plusHours(1).truncatedTo(ChronoUnit.SECONDS)
+      val second = first.plusHours(1)
+      val edge = first.plusDays(6)
+      seedWorkspace(first.toInstant(ZoneOffset.UTC), second.toInstant(ZoneOffset.UTC),
+        edge.toInstant(ZoneOffset.UTC))
+      val records = workspaceRows()
+      assertEquals(3, records.size)
+      assertEquals(0, accountCount())
+      assertTrue(pendingFireTimes().isEmpty())
+
+      // Register the same work as MainActivity, without starting an activity, changing the
+      // clock, invoking a one-time refresh, or overriding the WorkManager constraints.
+      SyncWorker.schedule(app)
+      SyncWorker.schedule(app)
+      val periodic = await("one periodic reminder job") {
+        scheduler.getWorkInfosForUniqueWork("taskies-reminder-refresh").get(5, TimeUnit.SECONDS)
+          .singleOrNull { !it.state.isFinished }
+      }
+      assertEquals(TimeUnit.DAYS.toMillis(1), periodic.periodicityInfo?.repeatIntervalMillis)
+      assertEquals(NetworkType.NOT_REQUIRED, periodic.constraints.requiredNetworkType)
+      val accountSync = scheduler.getWorkInfosForUniqueWork("taskies-sync").get(5, TimeUnit.SECONDS)
+        .single { !it.state.isFinished }
+      assertEquals(NetworkType.CONNECTED, accountSync.constraints.requiredNetworkType)
+      waitForTimers(first.atZone(zone).toInstant().toEpochMilli(),
+        second.atZone(zone).toInstant().toEpochMilli(), snoozed = false,
+        edge = edge.atZone(zone).toInstant().toEpochMilli(), timeout = 90_000L)
+
+      assertEquals(records, workspaceRows())
+      assertEquals(0, accountCount())
+      assertTrue(!actions.exists())
+      assertTrue(isOffline())
+      activityIsClosed()
+    } finally {
+      try {
+        for (name in listOf("taskies-reminder-refresh", "taskies-sync")) {
+          scheduler.cancelUniqueWork(name).result.get(10, TimeUnit.SECONDS)
+        }
+      } finally {
+        instrumentation.runOnMainSync { SyncPage.closeCurrent() }
+        Alarms.replace(app, emptyList())
+        for (file in fixtureFiles) file.delete()
+      }
+    }
+  }
+
   private fun requireFreshProfile() {
     check(shell("getprop ro.kernel.qemu") == "1" && shell("getprop ro.build.version.sdk") == "35") {
       "Use the dedicated launcher with a disposable Android 15 emulator."
@@ -271,10 +325,10 @@ class OfflineReminderTimezoneTest {
   }
 
   private fun waitForTimers(
-    floating: Long, retry: Long, snoozed: Boolean, edge: Long? = null,
+    floating: Long, retry: Long, snoozed: Boolean, edge: Long? = null, timeout: Long = 35_000L,
   ): Map<String, Alarm> {
     val expected = listOfNotNull(floating, retry, edge).sorted()
-    return await("Taskies FIRE timers at $expected") {
+    return await("Taskies FIRE timers at $expected", timeout = timeout) {
       val rows = if (alarms.exists()) Alarm.list(alarms.readText()) else emptyList()
       val active = rows.filter { !it.fired && it.at > System.currentTimeMillis() }
       val byTask = active.associateBy { it.taskId }
