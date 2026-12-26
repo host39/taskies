@@ -84,7 +84,7 @@ export type Calendar = {
  * canonical href), where new calendars are made. Accounts added before `home` was kept find it
  * again when they first need it.
  */
-export type CaldavState = { home?: string; calendars: Calendar[] };
+export type CaldavState = { home?: string; calendars: Calendar[]; ambiguous?: string[] };
 
 /** What discovery finds: the calendar home set and its task calendars. */
 export type Discovery = { home: string; calendars: Collection[] };
@@ -100,7 +100,10 @@ const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
 export function readState(state: unknown): CaldavState {
   const read = state as Partial<CaldavState> | null;
   const calendars = Array.isArray(read?.calendars) ? read.calendars : [];
-  return typeof read?.home === "string" ? { home: read.home, calendars } : { calendars };
+  const result: CaldavState = { calendars };
+  if (typeof read?.home === "string") result.home = read.home;
+  if (Array.isArray(read?.ambiguous)) result.ambiguous = read.ambiguous;
+  return result;
 }
 
 /** The calendars of picked task lists, to add to an account's state. */
@@ -262,13 +265,90 @@ function held(kind: string, data: unknown, waiting: Set<string>): boolean {
   return kind === "tasks" && project !== undefined && waiting.has(project);
 }
 
-// remoteRow replaces the put/delete arrays on each change. Copy the two row
-// containers so a failed page cannot modify a previous calendar's results.
-function stageChanges(remote: Change): Change {
-  const staged: Change = {};
-  if (remote.tasks) staged.tasks = { ...remote.tasks };
-  if (remote.labels) staged.labels = { ...remote.labels };
-  return staged;
+// A UID identifies a resource within a calendar. Until task IDs can represent
+// both resources, never infer a move, deletion or conflict winner from a collision.
+function duplicateTasks(calendars: Calendar[], warnings?: string[]): Set<string> {
+  const owners = new Map<string, Calendar>();
+  const duplicates = new Set<string>();
+  for (const calendar of calendars) {
+    for (const { taskId } of Object.values(calendar.state.items)) {
+      if (!taskId) continue;
+      const other = owners.get(taskId);
+      if (other && other !== calendar) {
+        duplicates.add(taskId);
+        warnings?.push(
+          `Tasks in ${other.name} and ${calendar.name} have the same UID. Sync paused for those tasks. Any pending changes stay on this device.`
+        );
+      } else owners.set(taskId, calendar);
+    }
+  }
+  return duplicates;
+}
+
+type ReadCalendar = {
+  member?: Project;
+  context: PushContext;
+  settled: Set<string>;
+};
+
+function survivingResources(
+  previous: Set<string>,
+  calendars: Map<Calendar, Calendar>,
+  ready: Map<Calendar, ReadCalendar>
+) {
+  const survivors = new Map<string, { project: string; href: string; retry: Set<string> }>();
+  for (const [mapped, { context, member }] of ready) {
+    const calendar = calendars.get(mapped);
+    if (!calendar || !member) continue;
+    for (const [href, item] of Object.entries(calendar.state.items)) {
+      if (previous.has(item.taskId))
+        survivors.set(item.taskId, { project: member.id, href, retry: context.retry });
+    }
+  }
+  return survivors;
+}
+
+function guardCollisions(
+  start: CaldavState,
+  calendars: Map<Calendar, Calendar>,
+  ready: Map<Calendar, ReadCalendar>,
+  pending: Outgoing[],
+  warnings: string[]
+) {
+  const blocked = duplicateTasks([...calendars.values()], warnings);
+  const previous = duplicateTasks(start.calendars);
+  for (const id of start.ambiguous ?? []) previous.add(id);
+  const ambiguous = new Set(blocked);
+  if (!previous.size) return { blocked, ambiguous };
+
+  const targets = new Map(
+    pending.map(({ entry, data }) => [entry.record, (data as Task | null)?.projectId])
+  );
+  // A vanished alias's tombstone must never replace the surviving task. Re-read
+  // the survivor in isolation before accepting an edit belonging to its project.
+  const survivors = survivingResources(previous, calendars, ready);
+  for (const id of previous) {
+    if (blocked.has(id)) continue;
+    blocked.add(id);
+    const survivor = survivors.get(id);
+    if (targets.has(id) && (!survivor || targets.get(id) !== survivor.project)) {
+      ambiguous.add(id);
+      warnings.push(
+        "A previously duplicated calendar UID has a pending change. Its target is unclear, so the change stays queued."
+      );
+    } else if (survivor) survivor.retry.add(survivor.href);
+  }
+  return { blocked, ambiguous };
+}
+
+function applyList(remote: Change, list: Change, blocked: Set<string>): void {
+  for (const label of list.labels?.put ?? []) remoteRow(remote, "labels", label.id, label);
+  for (const task of list.tasks?.put ?? []) {
+    if (!blocked.has(task.id)) remoteRow(remote, "tasks", task.id, task);
+  }
+  for (const id of list.tasks?.delete ?? []) {
+    if (!blocked.has(id)) remoteRow(remote, "tasks", id, null);
+  }
 }
 
 function holdRefused(
@@ -342,13 +422,12 @@ export class CaldavAdapter implements Adapter {
     if (!secret) throw new SyncError("Enter the app password to sync.", "signedOut");
     await loadCaldav();
     const client = createClient(this.fetcher, account.url, account.username, secret);
-    let remote: Change = {};
+    const remote: Change = {};
     const done = new Set<string>();
     const warnings: string[] = [];
     let labels = [...snapshot.labels];
     const pending = changes.filter(({ entry }) => entry.kind === "tasks");
     const pendingIds = pending.map(({ entry }) => entry.record);
-    const calendars: Calendar[] = [];
     const uploading = new Set<string>();
     const start = readState(account.state);
     const { home, created, waiting } = await this.prepare(
@@ -358,77 +437,90 @@ export class CaldavAdapter implements Adapter {
       snapshot,
       warnings
     );
-
     const deferred = new Set<string>();
     const failures: unknown[] = [];
     const lists = [...start.calendars, ...created];
-    const syncCalendar = async (mapped: Calendar, member?: Project) => {
-      const staged = stageChanges(remote);
-      const listLabels = [...labels];
-      const settled = new Set<string>();
-      const doneTask = (id: string) => settled.add(syncKey(account.id, "tasks", id));
-      const mapping = (): Mapping => ({
-        projectId: mapped.projectId,
-        zone: zone(),
-        labels: listLabels,
-        now,
-      });
-      const calendar = member ? await this.patch(client, mapped, member, warnings) : mapped;
-      const retry = new Set(member && calendar.retry);
-      let state = calendar.state;
-      const context = {
-        mapping,
-        remote: staged,
-        labels: listLabels,
-        done: doneTask,
-        warnings,
-        retry,
-      };
-      if (member) {
-        state = await this.pull(client, state, {
-          ...context,
-          local: snapshot.tasks.filter((task) => task.projectId === calendar.projectId),
-          pending: pendingIds,
-        });
-      }
-      holdRefused(account.id, calendar.name, state, retry, deferred, warnings);
-      const outgoing = uploads(
-        pending.filter(
-          ({ entry }) => !done.has(entry.id) && !settled.has(entry.id) && !deferred.has(entry.id)
-        ),
-        state,
-        member?.id ?? null
-      );
-      for (const { entry } of outgoing) uploading.add(entry.id);
-      state = await this.push(
-        client,
-        state,
-        outgoing.map(({ change }) => change),
-        { ...context, tasks: snapshot.tasks }
-      );
-      // A project moved out of the account takes its calendar mapping with it.
-      if (member) calendars.push(updatedCalendar(calendar, state, retry));
-      remote = staged;
-      labels = listLabels;
-      for (const id of settled) done.add(id);
+    const calendars = new Map(lists.map((calendar) => [calendar, calendar]));
+    const ready = new Map<Calendar, ReadCalendar>();
+
+    const failed = (error: unknown, mapped: Calendar, member?: Project) => {
+      if (error instanceof SyncError && error.status !== "error") throw error;
+      failures.push(error);
+      calendars.set(mapped, mapped);
+      for (const { entry } of uploads(pending, mapped.state, member?.id ?? null))
+        deferred.add(entry.id);
+      warnings.push(`Could not sync ${mapped.name}. Sync will retry.`);
     };
 
-    for (const mapped of lists) {
+    // Finish every pull before allowing even the first DELETE. A later list may
+    // reveal that the apparent move was a different task with the same UID.
+    const readCalendar = async (mapped: Calendar) => {
       const member = snapshot.projects.find(
         (row) => row.id === mapped.projectId && row.account === account.id
       );
       try {
-        await syncCalendar(mapped, member);
+        const calendar = member ? await this.patch(client, mapped, member, warnings) : mapped;
+        const settled = new Set<string>();
+        const context: PushContext = {
+          mapping: () => ({
+            projectId: mapped.projectId,
+            zone: zone(),
+            labels: context.labels,
+            now,
+          }),
+          remote: {},
+          labels: [...labels],
+          tasks: snapshot.tasks,
+          retry: new Set(member && calendar.retry),
+          done: (id) => settled.add(syncKey(account.id, "tasks", id)),
+          warnings,
+        };
+        if (member) {
+          const state = await this.pull(client, calendar.state, {
+            ...context,
+            local: snapshot.tasks.filter((task) => task.projectId === mapped.projectId),
+            pending: pendingIds,
+          });
+          calendars.set(mapped, { ...calendar, state });
+          holdRefused(account.id, calendar.name, state, context.retry, deferred, warnings);
+        }
+        labels = context.labels;
+        ready.set(mapped, { member, context, settled });
       } catch (error) {
-        if (error instanceof SyncError && error.status !== "error") throw error;
-        failures.push(error);
-        calendars.push(mapped);
-        uploads(pending, mapped.state, member?.id ?? null).forEach(({ entry }) => {
-          deferred.add(entry.id);
-        });
-        warnings.push(`Could not sync ${mapped.name}. Sync will retry.`);
+        failed(error, mapped, member);
       }
-    }
+    };
+    for (const mapped of lists) await readCalendar(mapped);
+    const { blocked, ambiguous } = guardCollisions(start, calendars, ready, pending, warnings);
+    for (const id of blocked) deferred.add(syncKey(account.id, "tasks", id));
+
+    const writeCalendar = async (mapped: Calendar, { member, context, settled }: ReadCalendar) => {
+      const calendar = calendars.get(mapped);
+      if (!calendar) return;
+      try {
+        const outgoing = uploads(
+          pending.filter(
+            ({ entry }) => !done.has(entry.id) && !settled.has(entry.id) && !deferred.has(entry.id)
+          ),
+          calendar.state,
+          member?.id ?? null
+        );
+        for (const { entry } of outgoing) uploading.add(entry.id);
+        const state = await this.push(
+          client,
+          calendar.state,
+          outgoing.map(({ change }) => change),
+          context
+        );
+        if (member) calendars.set(mapped, updatedCalendar(calendar, state, context.retry));
+        else calendars.delete(mapped);
+        applyList(remote, context.remote, blocked);
+        for (const id of settled) done.add(id);
+      } catch (error) {
+        failed(error, mapped, member);
+      }
+    };
+    for (const [mapped, list] of ready) await writeCalendar(mapped, list);
     if (failures.length && failures.length === lists.length) throw failures[0];
     // Sections, time entries, project fields other than the name and colour (sent with
     // PROPPATCH above) and records of other kinds have no CalDAV form: they stay on the device.
@@ -437,7 +529,8 @@ export class CaldavAdapter implements Adapter {
     for (const { entry, data } of changes) {
       if (!uploading.has(entry.id) && !held(entry.kind, data, waiting)) done.add(entry.id);
     }
-    const state = readState({ home, calendars });
+    const state = readState({ home, calendars: [...calendars.values()] });
+    if (ambiguous.size) state.ambiguous = [...ambiguous];
     return {
       state,
       remote,

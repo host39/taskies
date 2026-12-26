@@ -325,6 +325,8 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 | Push | `PUT` / `DELETE` per request, `If-Match` or `If-None-Match: *` as given | `planPush` (clear `unchanged`), `confirmPush` with the `ETag` header on 2xx |
 | Conflict | On 412, or 404 to an `If-Match` upload: `GET` the resource | `resolveConflict`: send `retry` if present, else store `task` and `labels` if present; clear the outbox entry |
 
+Taskies currently uses the VTODO UID as the local task ID. If two calendars in an account contain the same UID, sync keeps both remote resources and their mappings, warns about the affected lists and leaves that ID out of local updates and uploads. Other tasks still sync. When only one resource remains, sync fetches it again before resuming. A pending deletion or an edit for another project stays queued because the surviving UID alone cannot identify its target. Taskies cannot yet display both copies independently.
+
 A single `403` response for an entry in a multiget leaves its stored task and any queued edit in place. The adapter saves the href with the calendar, advances the marker for the other entries and retries the refused entry at the next sync even if that marker is unchanged. The warning names the list and entry. Missing, duplicate or temporary error responses still fail the pull for that calendar. Other calendars can finish independently.
 
 `Mapping` carries the project of the calendar, the user's IANA zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`), every label, and the clock. `readTask` and `writeTask` are there for single resources (a `GET` after a 412, tests).
