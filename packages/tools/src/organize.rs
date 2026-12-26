@@ -12,7 +12,7 @@ use crate::call::{Output, Run, gone, put, put_tasks, removals};
 use crate::error::ToolError;
 
 /// Most tasks `update_tasks` changes in one call.
-pub const BULK_LIMIT: usize = 100;
+pub(crate) const BULK_LIMIT: usize = 100;
 
 /// The order after every item of `orders`, as the apps place a new item last.
 fn last(orders: impl Iterator<Item = f64>) -> f64 {

@@ -5,6 +5,7 @@ mod text;
 
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
+use std::fmt;
 use taskies_domain::model::{Link, LinkApp, Task};
 use uuid::{Uuid, Variant, Version};
 
@@ -25,12 +26,30 @@ pub struct PairedCompletionEdit {
     pub done: bool,
 }
 
+impl fmt::Debug for PairedCompletionEdit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairedCompletionEdit")
+            .field("base", &self.base)
+            .finish_non_exhaustive()
+    }
+}
+
 pub struct PairedLinkEdit {
     pub id: String,
     pub base: i64,
     pub server: String,
     pub remote_id: String,
     pub created_at: i64,
+}
+
+impl fmt::Debug for PairedLinkEdit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairedLinkEdit")
+            .field("base", &self.base)
+            .finish_non_exhaustive()
+    }
 }
 
 pub(super) fn local_id(id: &str) -> bool {

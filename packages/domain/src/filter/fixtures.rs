@@ -5,7 +5,7 @@ use jiff::civil::{Date, Time, date, time};
 use crate::filter::context::{Clock, Context};
 use crate::model::{Due, Label, NO_PRIORITY, Project, ReminderMode, Section, Task};
 
-pub fn clock(today: Date) -> Clock {
+pub(crate) fn clock(today: Date) -> Clock {
     Clock {
         today,
         now: time(12, 0, 0, 0),
@@ -14,11 +14,11 @@ pub fn clock(today: Date) -> Clock {
 }
 
 /// Friday 2026-12-04 at noon, UTC.
-pub fn friday() -> Clock {
+pub(crate) fn friday() -> Clock {
     clock(date(2026, 12, 4))
 }
 
-pub fn project(id: &str, name: &str, parent: Option<&str>, order: f64) -> Project {
+pub(crate) fn project(id: &str, name: &str, parent: Option<&str>, order: f64) -> Project {
     Project {
         links: Vec::new(),
         id: id.to_owned(),
@@ -34,7 +34,7 @@ pub fn project(id: &str, name: &str, parent: Option<&str>, order: f64) -> Projec
     }
 }
 
-pub fn section(id: &str, project_id: &str, name: &str, order: f64) -> Section {
+pub(crate) fn section(id: &str, project_id: &str, name: &str, order: f64) -> Section {
     Section {
         id: id.to_owned(),
         project_id: project_id.to_owned(),
@@ -45,7 +45,7 @@ pub fn section(id: &str, project_id: &str, name: &str, order: f64) -> Section {
     }
 }
 
-pub fn label(id: &str, name: &str, order: f64) -> Label {
+pub(crate) fn label(id: &str, name: &str, order: f64) -> Label {
     Label {
         id: id.to_owned(),
         name: name.to_owned(),
@@ -57,7 +57,7 @@ pub fn label(id: &str, name: &str, order: f64) -> Label {
     }
 }
 
-pub fn task(id: &str, project_id: &str) -> Task {
+pub(crate) fn task(id: &str, project_id: &str) -> Task {
     Task {
         links: Vec::new(),
         id: id.to_owned(),
@@ -81,18 +81,18 @@ pub fn task(id: &str, project_id: &str) -> Task {
     }
 }
 
-pub fn due(mut task: Task, date: Date) -> Task {
+pub(crate) fn due(mut task: Task, date: Date) -> Task {
     task.due = Some(Due::day(date));
     task
 }
 
-pub fn due_at(mut task: Task, date: Date, at: Time) -> Task {
+pub(crate) fn due_at(mut task: Task, date: Date, at: Time) -> Task {
     task.due = Some(Due::at(date, at));
     task
 }
 
 /// Projects, sections, labels and tasks for the tests.
-pub struct Data {
+pub(crate) struct Data {
     pub projects: Vec<Project>,
     pub sections: Vec<Section>,
     pub labels: Vec<Label>,
@@ -100,7 +100,7 @@ pub struct Data {
 }
 
 impl Data {
-    pub fn new(tasks: Vec<Task>) -> Self {
+    pub(crate) fn new(tasks: Vec<Task>) -> Self {
         let mut inbox = project("inbox", "Inbox", None, 0.0);
         inbox.inbox = true;
         Self {
@@ -126,7 +126,7 @@ impl Data {
         }
     }
 
-    pub fn context(&self, clock: Clock) -> Context<'_> {
+    pub(crate) fn context(&self, clock: Clock) -> Context<'_> {
         Context::new(
             clock,
             &self.projects,

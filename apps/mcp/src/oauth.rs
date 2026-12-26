@@ -12,6 +12,7 @@
 //! clients valid across restarts.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -205,6 +206,15 @@ pub struct Vault {
     pub bindings: Bindings,
 }
 
+impl fmt::Debug for Vault {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Vault")
+            .field("bindings", &self.bindings)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A signed-in connection, scoped to the vault key id seen at sign-in.
 pub struct Grant {
     /// The rsauth session the sign-in opened; revoking it ends the grant.
@@ -217,6 +227,15 @@ pub struct Grant {
     pub vault: tokio::sync::Mutex<Vault>,
 }
 
+impl fmt::Debug for Grant {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Grant")
+            .field("access", &self.access)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What the authorize page hands over once the person signed in.
 pub struct Approval {
     pub client: String,
@@ -225,10 +244,25 @@ pub struct Approval {
     pub grant: Grant,
 }
 
+impl fmt::Debug for Approval {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Approval")
+            .field("grant", &self.grant)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Tokens of a successful exchange or refresh.
 pub struct Tokens {
     pub access: String,
     pub refresh: String,
+}
+
+impl fmt::Debug for Tokens {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Tokens").finish_non_exhaustive()
+    }
 }
 
 impl Tokens {
@@ -362,6 +396,12 @@ impl State {
 #[derive(Default)]
 pub struct Authority {
     state: Mutex<State>,
+}
+
+impl fmt::Debug for Authority {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Authority").finish_non_exhaustive()
+    }
 }
 
 impl Authority {

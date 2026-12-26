@@ -17,7 +17,7 @@ fn nullable<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-pub fn parse<T: serde::de::DeserializeOwned>(arguments: Value) -> Result<T, ToolError> {
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(arguments: Value) -> Result<T, ToolError> {
     let arguments = if arguments.is_null() {
         Value::Object(serde_json::Map::new())
     } else {
@@ -73,7 +73,7 @@ fn check_strings(value: &Value, field: &str, depth: usize) -> Result<(), ToolErr
 }
 
 /// Reads `YYYY-MM-DD`, with an optional `THH:MM[:SS]` (or a space instead of `T`).
-pub fn due(field: &str, value: &str) -> Result<Due, ToolError> {
+pub(crate) fn due(field: &str, value: &str) -> Result<Due, ToolError> {
     let wrong = || {
         ToolError::validation(format!(
             "{field} must be YYYY-MM-DD, optionally with a time: YYYY-MM-DDTHH:MM."
@@ -96,7 +96,7 @@ pub fn due(field: &str, value: &str) -> Result<Due, ToolError> {
 }
 
 /// `Some(None)` clears, `Some(Some(due))` sets.
-pub fn nullable_due(
+pub(crate) fn nullable_due(
     field: &str,
     value: Option<Option<String>>,
 ) -> Result<Option<Option<Due>>, ToolError> {
@@ -109,14 +109,14 @@ pub fn nullable_due(
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Empty {
+pub(crate) struct Empty {
     #[serde(default)]
     pub utc_offset_minutes: Option<i32>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Search {
+pub(crate) struct Search {
     #[serde(default)]
     pub query: Option<String>,
     #[serde(default)]
@@ -129,13 +129,13 @@ pub struct Search {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Id {
+pub(crate) struct Id {
     pub id: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Add {
+pub(crate) struct Add {
     pub text: String,
     #[serde(default)]
     pub notes: Option<String>,
@@ -157,7 +157,7 @@ pub struct Add {
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Repeat {
+pub(crate) struct Repeat {
     pub rule: String,
     #[serde(default)]
     pub from_completion: bool,
@@ -166,7 +166,7 @@ pub struct Repeat {
 /// The changes of `update_task`, and of `update_tasks` for each of its tasks.
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Update {
+pub(crate) struct Update {
     #[serde(default)]
     pub id: String,
     #[serde(default)]
@@ -202,7 +202,7 @@ pub struct Update {
 /// `update_tasks`: the same changes for each task of `ids`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Bulk {
+pub(crate) struct Bulk {
     pub ids: Vec<String>,
     #[serde(flatten)]
     pub changes: Value,
@@ -210,7 +210,7 @@ pub struct Bulk {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NewProject {
+pub(crate) struct NewProject {
     pub name: String,
     #[serde(default)]
     pub parent_id: Option<String>,
@@ -220,7 +220,7 @@ pub struct NewProject {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct EditProject {
+pub(crate) struct EditProject {
     pub id: String,
     #[serde(default)]
     pub name: Option<String>,
@@ -234,14 +234,14 @@ pub struct EditProject {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NewSection {
+pub(crate) struct NewSection {
     pub project_id: String,
     pub name: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct EditSection {
+pub(crate) struct EditSection {
     pub id: String,
     #[serde(default)]
     pub name: Option<String>,
@@ -251,7 +251,7 @@ pub struct EditSection {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NewLabel {
+pub(crate) struct NewLabel {
     pub name: String,
     #[serde(default)]
     pub color: Option<String>,
@@ -259,7 +259,7 @@ pub struct NewLabel {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct EditLabel {
+pub(crate) struct EditLabel {
     pub id: String,
     #[serde(default)]
     pub name: Option<String>,
@@ -269,7 +269,7 @@ pub struct EditLabel {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NewFilter {
+pub(crate) struct NewFilter {
     pub name: String,
     pub query: String,
     #[serde(default)]
@@ -280,7 +280,7 @@ pub struct NewFilter {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct EditFilter {
+pub(crate) struct EditFilter {
     pub id: String,
     #[serde(default)]
     pub name: Option<String>,
@@ -295,14 +295,14 @@ pub struct EditFilter {
 /// An optional task, to narrow a list to one task.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OfTask {
+pub(crate) struct OfTask {
     #[serde(default)]
     pub task_id: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NewEntry {
+pub(crate) struct NewEntry {
     pub task_id: String,
     pub start: String,
     #[serde(default)]
@@ -317,13 +317,13 @@ pub struct NewEntry {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TaskId {
+pub(crate) struct TaskId {
     pub task_id: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Complete {
+pub(crate) struct Complete {
     pub id: String,
     #[serde(default)]
     pub forever: bool,
@@ -333,7 +333,7 @@ pub struct Complete {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Upcoming {
+pub(crate) struct Upcoming {
     #[serde(default)]
     pub days: Option<i32>,
     #[serde(default)]

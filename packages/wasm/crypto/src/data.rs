@@ -10,12 +10,20 @@ use crate::vault::{cached, keys};
 use crate::{read, system, thrown, write};
 
 /// True when a record's data claims to be encrypted (has a `sealed` field).
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = isEnvelope)]
 pub fn is_envelope(data: JsValue) -> bool {
     read::<Value>(data).is_ok_and(|value| taskies_crypto::claims(&value))
 }
 
 /// Encrypts the data of record `kind` / `id`.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = sealRecord)]
 pub fn seal_record(held: JsValue, kind: &str, id: &str, data: JsValue) -> Result<JsValue, JsValue> {
     let data: Value = read(data)?;
@@ -25,6 +33,10 @@ pub fn seal_record(held: JsValue, kind: &str, id: &str, data: JsValue) -> Result
 }
 
 /// Decrypts a record's envelope. Throws `OtherKey`, `Damaged` or `Invalid`.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = openRecord)]
 pub fn open_record(
     held: JsValue,
@@ -37,6 +49,10 @@ pub fn open_record(
 }
 
 /// The keys that `held` replaced, newest first, from the account's retired keys.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = olderKeys)]
 pub fn older_keys(held: JsValue, retired: JsValue) -> Result<JsValue, JsValue> {
     let retired: Vec<RetiredKey> = read(retired)?;
@@ -48,24 +64,40 @@ pub fn older_keys(held: JsValue, retired: JsValue) -> Result<JsValue, JsValue> {
 }
 
 /// Bytes in front of the first chunk of an encrypted file.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = fileHeaderBytes)]
 pub fn file_header_bytes() -> usize {
     FILE_HEADER_BYTES
 }
 
 /// Bytes of a file's full chunk.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = fileChunkBytes)]
 pub fn file_chunk_bytes() -> usize {
     FILE_CHUNK_BYTES
 }
 
 /// Bytes of a full chunk once encrypted.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = sealedChunkBytes)]
 pub fn sealed_chunk_bytes() -> usize {
     SEALED_CHUNK_BYTES
 }
 
 /// True when `header` starts an encrypted file of `size` bytes.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = isSealedFile)]
 pub fn is_sealed_file(header: &[u8], size: f64) -> bool {
     taskies_crypto::is_sealed_file(header, size as u64)
@@ -75,10 +107,16 @@ pub fn is_sealed_file(header: &[u8], size: f64) -> bool {
 #[wasm_bindgen]
 pub struct FileSealer(rsauth::vault::FileSealer);
 
+impl std::fmt::Debug for FileSealer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("FileSealer").finish_non_exhaustive()
+    }
+}
+
 #[wasm_bindgen]
 impl FileSealer {
     #[wasm_bindgen(constructor)]
-    pub fn new(held: JsValue, id: &str) -> Result<FileSealer, JsValue> {
+    pub fn new(held: JsValue, id: &str) -> Result<Self, JsValue> {
         Ok(Self(taskies_crypto::seal_file(
             &keys(held)?,
             &mut system,
@@ -101,11 +139,17 @@ impl FileSealer {
 #[wasm_bindgen]
 pub struct FileOpener(rsauth::vault::FileOpener);
 
+impl std::fmt::Debug for FileOpener {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("FileOpener").finish_non_exhaustive()
+    }
+}
+
 #[wasm_bindgen]
 impl FileOpener {
     /// Reads the header of a file of `size` encrypted bytes. Throws `Damaged`.
     #[wasm_bindgen(constructor)]
-    pub fn new(held: JsValue, id: &str, header: &[u8], size: f64) -> Result<FileOpener, JsValue> {
+    pub fn new(held: JsValue, id: &str, header: &[u8], size: f64) -> Result<Self, JsValue> {
         taskies_crypto::open_file(&keys(held)?, id, header, size as u64)
             .map(Self)
             .map_err(thrown)

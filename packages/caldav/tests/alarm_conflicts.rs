@@ -27,7 +27,7 @@ fn check(data: &str, retain: bool) {
     let base = original();
     let mapping = Mapping::default();
     let mut local = read(&base, &mapping, None).expect("task").task;
-    local.title = LOCAL.to_owned();
+    LOCAL.clone_into(&mut local.title);
     local.updated_at += 86_400_000;
     let mut state = SyncState::new("/calendar/");
     state.items.insert(
@@ -118,7 +118,7 @@ fn an_alarm_change_without_a_fresh_etag_cannot_trigger_an_unconditional_write() 
     let base = original();
     let mapping = Mapping::default();
     let mut local = read(&base, &mapping, None).expect("task").task;
-    local.title = LOCAL.to_owned();
+    LOCAL.clone_into(&mut local.title);
     let mut state = SyncState::new("/calendar/");
     state.items.insert(
         HREF.to_owned(),

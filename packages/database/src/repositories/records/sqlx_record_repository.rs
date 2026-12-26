@@ -57,7 +57,7 @@ impl SqlxRecordRepository {
 pub(crate) fn lock_error(key: &'static str, error: sqlx::Error) -> DomainError {
     if error
         .as_database_error()
-        .and_then(|error| error.code())
+        .and_then(sqlx::error::DatabaseError::code)
         .as_deref()
         == Some("55P03")
     {
@@ -1044,7 +1044,7 @@ mod tests {
         let vault = Arc::new(FixedVault::default());
         vault.set(Some(kid()));
         let sync = SyncService::new(records.clone()).vaults(vault);
-        let change = |kind: &str, id: &str, data: serde_json::Value| Change {
+        let change = |kind: &str, id: &str, data: Value| Change {
             source_list: None,
             kind: kind.to_owned(),
             id: id.to_owned(),

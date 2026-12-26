@@ -2,6 +2,7 @@
 //!
 //! A session that was ended in Taskies stays ended until the user signs in again.
 
+use std::fmt;
 use std::future::Future;
 
 use http::Uri;
@@ -68,6 +69,15 @@ struct Known {
 #[derive(Default)]
 pub struct Session {
     account: Account,
+}
+
+impl fmt::Debug for Session {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Session")
+            .field("account", &self.account)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Session {

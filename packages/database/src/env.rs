@@ -79,12 +79,11 @@ impl<'a> EnvParser<'a> {
 
     /// A required string. Records the variable as invalid when unset.
     pub fn required(&mut self, name: &'static str) -> String {
-        match self.env.get(name) {
-            Some(value) => value.to_owned(),
-            None => {
-                self.reject(name);
-                String::new()
-            }
+        if let Some(value) = self.env.get(name) {
+            value.to_owned()
+        } else {
+            self.reject(name);
+            String::new()
         }
     }
 
@@ -94,12 +93,11 @@ impl<'a> EnvParser<'a> {
 
     /// A required value parsed with `FromStr`.
     pub fn parse<T: FromStr + Default>(&mut self, name: &'static str) -> T {
-        match self.env.get(name).map(str::parse) {
-            Some(Ok(value)) => value,
-            _ => {
-                self.reject(name);
-                T::default()
-            }
+        if let Some(Ok(value)) = self.env.get(name).map(str::parse) {
+            value
+        } else {
+            self.reject(name);
+            T::default()
         }
     }
 
@@ -226,7 +224,7 @@ mod tests {
     use super::*;
 
     fn env(environment: &str, ssl: Option<&str>) -> Env {
-        let mut pairs: Vec<(String, String)> = [
+        [
             ("ENVIRONMENT", environment),
             ("DB_HOST", "localhost"),
             ("DB_PORT", "5432"),
@@ -235,12 +233,9 @@ mod tests {
             ("DB_PASSWORD", "database-test-password"),
         ]
         .into_iter()
+        .chain(ssl.map(|ssl| ("DB_SSL", ssl)))
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
-        .collect();
-        if let Some(ssl) = ssl {
-            pairs.push(("DB_SSL".to_owned(), ssl.to_owned()));
-        }
-        pairs.into_iter().collect()
+        .collect()
     }
 
     #[test]

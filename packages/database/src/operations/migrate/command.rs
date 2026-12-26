@@ -40,12 +40,11 @@ async fn run(env: &Env) -> Result<(), BoxError> {
     let result = async {
         migrate::prepare(&pool, true).await?;
 
-        match readonly_config {
-            Some(readonly_config) => {
-                readonly::grant(&pool, &config.database, &readonly_config.password).await?;
-                tracing::info!(role = readonly::READONLY_ROLE, "database.readonly.granted");
-            }
-            None => tracing::info!("database.readonly.skipped"),
+        if let Some(readonly_config) = readonly_config {
+            readonly::grant(&pool, &config.database, &readonly_config.password).await?;
+            tracing::info!(role = readonly::READONLY_ROLE, "database.readonly.granted");
+        } else {
+            tracing::info!("database.readonly.skipped");
         }
         Ok::<(), BoxError>(())
     }

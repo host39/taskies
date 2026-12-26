@@ -210,11 +210,6 @@ pub fn refused(body: &str) -> Vec<String> {
 
 fn response(node: Node) -> Vec<DavResponse> {
     let mut base = DavResponse::default();
-    let hrefs: Vec<String> = node
-        .children()
-        .filter(|child| is(*child, DAV, "href"))
-        .filter_map(text)
-        .collect();
     for child in node.children().filter(Node::is_element) {
         if is(child, DAV, "status") {
             base.status = text(child).and_then(|line| status(&line));
@@ -235,8 +230,9 @@ fn response(node: Node) -> Vec<DavResponse> {
             }
         }
     }
-    hrefs
-        .into_iter()
+    node.children()
+        .filter(|child| is(*child, DAV, "href"))
+        .filter_map(text)
         .map(|href| DavResponse {
             href,
             ..base.clone()

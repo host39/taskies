@@ -71,7 +71,6 @@ pub fn descendants(tasks: &[Task], id: &str) -> Vec<String> {
 
 /// Number of levels from the task down to its deepest subtask (1 for a task without subtasks).
 fn height(tasks: &[Task], id: &str) -> usize {
-    let children = children(tasks);
     fn walk(children: &HashMap<&str, Vec<&Task>>, id: &str, guard: usize) -> usize {
         if guard > MAX_DEPTH * 4 {
             return guard;
@@ -84,7 +83,7 @@ fn height(tasks: &[Task], id: &str) -> usize {
             .max()
             .unwrap_or(0)
     }
-    walk(&children, id, 0)
+    walk(&children(tasks), id, 0)
 }
 
 fn parent_in_list<'a>(tasks: &HashMap<&str, &'a Task>, task: &Task) -> Option<&'a Task> {

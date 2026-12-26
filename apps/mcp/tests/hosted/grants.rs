@@ -111,7 +111,9 @@ async fn idle_connections_end_before_the_session_check() {
     let authority = Authority::default();
     let tokens = connected(&authority);
     tokio::time::advance(IDLE).await;
-    let ended = authority.holder(&tokens.refresh).err().expect("idle");
+    let Err(ended) = authority.holder(&tokens.refresh) else {
+        panic!("idle connection must end");
+    };
     assert_eq!(ended.len(), 1);
     assert_eq!(authority.grants(), 0);
 }
@@ -121,7 +123,9 @@ async fn access_cannot_revive_an_idle_connection() {
     let authority = Authority::default();
     let tokens = connected(&authority);
     tokio::time::advance(IDLE).await;
-    let ended = authority.grant(&tokens.access).err().expect("idle");
+    let Err(ended) = authority.grant(&tokens.access) else {
+        panic!("idle connection must end");
+    };
     assert_eq!(ended.len(), 1);
     assert_eq!(authority.grants(), 0);
 }

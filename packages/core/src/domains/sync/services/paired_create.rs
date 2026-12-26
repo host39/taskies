@@ -1,6 +1,7 @@
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::fmt;
 use taskies_domain::{
     commands::NewTask,
     model::{Link, LinkApp, Task},
@@ -19,6 +20,14 @@ pub struct PairedTaskCreate {
     pub server: String,
     pub peer_user_id: String,
     pub remote_id: String,
+}
+
+impl fmt::Debug for PairedTaskCreate {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairedTaskCreate")
+            .finish_non_exhaustive()
+    }
 }
 
 impl SyncService {

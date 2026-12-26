@@ -201,18 +201,17 @@ pub fn handle(message: Value, access: Access) -> Step {
                 .get("uri")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            match RESOURCES.iter().find(|resource| resource.0 == uri) {
-                Some((uri, _, _, tool)) => Step::Call(Call {
+            if let Some((uri, _, _, tool)) = RESOURCES.iter().find(|resource| resource.0 == uri) {
+                Step::Call(Call {
                     id,
                     name: (*tool).to_owned(),
                     arguments: json!({}),
                     resource: Some((*uri).to_owned()),
-                }),
-                None => {
-                    let mut error = failure(id, NO_RESOURCE, "Resource not found.");
-                    error["error"]["data"] = json!({ "uri": uri });
-                    Step::Answer(error)
-                }
+                })
+            } else {
+                let mut error = failure(id, NO_RESOURCE, "Resource not found.");
+                error["error"]["data"] = json!({ "uri": uri });
+                Step::Answer(error)
             }
         }
         other => Step::Answer(failure(

@@ -3,7 +3,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-pub async fn accounts<const N: usize>(pool: &PgPool) -> [Uuid; N] {
+pub(crate) async fn accounts<const N: usize>(pool: &PgPool) -> [Uuid; N] {
     sqlx::raw_sql(
         "CREATE SCHEMA auth;
          CREATE TABLE auth.users (id uuid PRIMARY KEY);

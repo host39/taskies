@@ -6,6 +6,7 @@
 //! data key in the clear, like the desktop app's local store.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -21,6 +22,15 @@ const DEVICES: &str = "sign-in.devices";
 pub enum Store {
     Keychain(String),
     File(PathBuf),
+}
+
+impl fmt::Debug for Store {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Keychain(_) => formatter.write_str("Keychain(..)"),
+            Self::File(_) => formatter.write_str("File(..)"),
+        }
+    }
 }
 
 impl Store {

@@ -17,7 +17,7 @@ use utoipa_axum::routes;
 use crate::config::AppState;
 
 /// Where the app takes the answer: the deep link it registers (`apps/apk`).
-pub const APP_RETURN: &str = "app.taskies:/oidc";
+pub(super) const APP_RETURN: &str = "app.taskies:/oidc";
 
 /// The parameters of an authorization response (RFC 6749 section 4.1.2, RFC 9207 `iss`).
 const PARAMETERS: [&str; 6] = [
@@ -29,7 +29,7 @@ const PARAMETERS: [&str; 6] = [
     "error_uri",
 ];
 
-pub fn router() -> OpenApiRouter<AppState> {
+pub(super) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(app_return))
 }
 
@@ -43,7 +43,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         content_type = "text/html"
     ))
 )]
-pub async fn app_return(RawQuery(query): RawQuery) -> impl IntoResponse {
+pub(super) async fn app_return(RawQuery(query): RawQuery) -> impl IntoResponse {
     let link = target(query.as_deref().unwrap_or_default());
     (
         [
@@ -61,7 +61,7 @@ pub async fn app_return(RawQuery(query): RawQuery) -> impl IntoResponse {
 }
 
 /// The app link with the answer's parameters in `query`, each once, encoded again.
-pub fn target(query: &str) -> String {
+pub(super) fn target(query: &str) -> String {
     let mut kept = url::form_urlencoded::Serializer::new(String::new());
     let mut seen = Vec::new();
     for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {

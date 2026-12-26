@@ -95,6 +95,10 @@ struct Created {
 /// The vault of an account's first sign-in, made without asking anything: a new data key and
 /// sharing key, sealed to the server's public key `server` so the server can open the account
 /// (the `POST /auth/vault` body), for the start epoch `start`, and the key to cache.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = createVault)]
 pub fn create_vault(account: &str, server: &str, start: f64) -> Result<JsValue, JsValue> {
     let start = first(start)?;
@@ -135,6 +139,10 @@ fn opened(id: &str, keys: &Keys) -> Result<JsValue, JsValue> {
 
 /// The data key from the passphrase (about a second of work), after the header's seal checked.
 /// Throws `WrongSecret`, `Forged`, or `MissingSlot` when the vault has no passphrase.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = unlockPassphrase)]
 pub fn unlock_passphrase(
     value: JsValue,
@@ -156,6 +164,10 @@ pub fn unlock_passphrase(
 
 /// The data key from a recovery key, tried on each recovery slot. Throws `RecoveryTypo` before
 /// any decryption, `WrongSecret` when no slot opens.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = unlockRecovery)]
 pub fn unlock_recovery(value: JsValue, text: &str, seen: Option<f64>) -> Result<JsValue, JsValue> {
     let header = header(value)?;
@@ -179,6 +191,10 @@ pub fn unlock_recovery(value: JsValue, text: &str, seen: Option<f64>) -> Result<
 /// password slot, after the header's seal checked. Wipes `export_key`. Throws `MissingSlot` when
 /// the vault has no password slot, `StalePassword` when the slot was made with an earlier
 /// password (a change or reset since).
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = unlockPassword)]
 pub fn unlock_password(
     value: JsValue,
@@ -206,6 +222,10 @@ fn open_password(value: JsValue, export_key: &[u8], seen: Option<f64>) -> Result
 /// sign-in or new password that just finished), sealed with the key after checking `header`:
 /// it replaces the vault's password slot, keeping its id and label, or adds one. Wipes
 /// `export_key`. The vault refuses a slot set of password slots only, so one always has company.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = passwordSlot)]
 pub fn password_slot(
     value: JsValue,
@@ -262,6 +282,10 @@ fn wrap_password(
 /// Checks a pulled header with the cached key: the seal (`Forged`) and, with `seen`
 /// (`Memory`'s, while only the person's devices can open the account), that its epoch is not
 /// older (`Rollback`).
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = checkVault)]
 pub fn check_vault(value: JsValue, held: JsValue, seen: Option<f64>) -> Result<(), JsValue> {
     keys(held)?
@@ -333,6 +357,10 @@ struct Edited {
 }
 
 /// A change of the vault's slots, sealed with the key after checking `header`.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = changeVault)]
 pub fn change_vault(
     value: JsValue,
@@ -398,6 +426,10 @@ fn memory(value: JsValue) -> Result<Memory, JsValue> {
 /// `ask_server`, `locked`, or `ready` with the memory to store before sending anything. `held`
 /// is the key it has, `value` the vault and `retired` the account's retired keys. Throws
 /// `Rollback`, `Forged`, `Unproven` or `StartedOver`: the device must send nothing.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen]
 pub fn standing(
     held: JsValue,
@@ -421,6 +453,10 @@ pub fn standing(
 
 /// Where to keep what this device remembers of an account: the server's address and the
 /// username as the person typed it.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = memoryPlace)]
 pub fn memory_place(server: &str, username: &str) -> String {
     Memory::place(server, username)
@@ -429,6 +465,14 @@ pub fn memory_place(server: &str, username: &str) -> String {
 /// A key pair made for one `POST /auth/vault/open`.
 #[wasm_bindgen(js_name = DeviceKey)]
 pub struct WasmDeviceKey(DeviceKey);
+
+impl std::fmt::Debug for WasmDeviceKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WasmDeviceKey")
+            .finish_non_exhaustive()
+    }
+}
 
 impl Default for WasmDeviceKey {
     fn default() -> Self {
@@ -469,6 +513,10 @@ impl WasmDeviceKey {
 
 /// The `PUT /auth/vault/server` body that gives the server its copy again, after checking that
 /// `held` sealed `value` with a server slot in it.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = repairServerKey)]
 pub fn repair_server_key(
     value: JsValue,
@@ -497,6 +545,10 @@ struct NewKeys {
 
 /// A new key with a passphrase slot and a recovery key slot (about a second of work), and the
 /// recovery key to show once. Changes nothing until [`rotate_vault`].
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = newKeys)]
 pub fn new_keys(passphrase: &str) -> Result<JsValue, JsValue> {
     let keys = Keys::generate(&mut system);
@@ -544,6 +596,10 @@ struct Carried {
 /// checking `value`. The old key goes along wrapped under the new one, so records that are not
 /// encrypted again yet still open. Who can open the account stays: give `server`, the server's
 /// public key, exactly while the server can.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = rotateVault)]
 pub fn rotate_vault(
     value: JsValue,
@@ -581,6 +637,10 @@ pub fn rotate_vault(
 /// The switch to "Only my devices can open it" (rsauth ADR-029): a rotation that also replaces
 /// the sharing key and drops the server's slot. `groups` are the groups the account manages; it
 /// opened each of them before, and renews each one next.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = onlyMyDevices)]
 pub fn only_my_devices(
     value: JsValue,
@@ -648,6 +708,10 @@ fn key_slot(keys: &Keys, key: &NewKey) -> Result<Slot, JsValue> {
 
 /// True when `value` can be a WebAuthn relying party id of a vault slot: a lowercase domain
 /// with at least one dot, or `localhost`; never an IP address.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = isRpId)]
 pub fn is_rp_id(value: &str) -> bool {
     check_rp_id(value).is_ok()
@@ -676,6 +740,10 @@ struct KeyOptions {
 /// Creation options for a vault-only credential (`navigator.credentials.create`), asking for PRF
 /// on a new salt and excluding the keys that already hold a slot of `header` at this relying
 /// party.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = securityKeyOptions)]
 pub fn security_key_options(value: JsValue, setup: JsValue) -> Result<JsValue, JsValue> {
     let header = header(value)?;
@@ -702,6 +770,10 @@ struct Made {
 
 /// Reads a new credential: its id, base64url. Throws `NoPrf` when the browser or the key has no
 /// PRF, so the app refuses the key before asking for another touch.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = readCreated)]
 pub fn read_created(credential: JsValue) -> Result<JsValue, JsValue> {
     let credential: Credential = read(credential)?;
@@ -714,6 +786,10 @@ pub fn read_created(credential: JsValue) -> Result<JsValue, JsValue> {
 
 /// Request options (`navigator.credentials.get`) that evaluate a new credential's salt: the
 /// fresh assertion that confirms the slot before it is saved.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = evaluationOptions)]
 pub fn evaluation_options(
     rp_id: &str,
@@ -729,6 +805,10 @@ pub fn evaluation_options(
 /// Request options that unlock with any security key slot of `header` at `rp_id`: whichever key
 /// the person touches evaluates its own slot's salt. Throws `MissingSlot` when no slot serves
 /// this relying party.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = unlockOptions)]
 pub fn unlock_options(value: JsValue, rp_id: &str) -> Result<JsValue, JsValue> {
     let header = header(value)?;
@@ -739,6 +819,10 @@ pub fn unlock_options(value: JsValue, rp_id: &str) -> Result<JsValue, JsValue> {
 /// The data key from an assertion of `unlockOptions`, after the header's seal checked. Throws
 /// `NoPrf` without a PRF result, `MissingSlot` when the key holds no slot, `WrongSecret` when its
 /// output does not open it.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = unlockSecurityKey)]
 pub fn unlock_security_key(
     value: JsValue,
@@ -753,6 +837,10 @@ pub fn unlock_security_key(
 
 /// A credential's JSON without its PRF result (`clientExtensionResults.prf`), for anything that
 /// leaves the device.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = withoutPrf)]
 pub fn without_prf(credential: JsValue) -> Result<JsValue, JsValue> {
     let mut credential: Value = read(credential)?;

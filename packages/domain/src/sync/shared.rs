@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::model::{Project, Section, Task};
+use crate::model::{Project, ReminderMode, Section, Task};
 use crate::sync::Kind;
 
 /// The kinds a shared list holds. Everything else, time entries and attachments included, stays
@@ -80,7 +80,7 @@ fn shared_task(row: Task) -> Task {
         updated_at,
         labels: Vec::new(),
         reminders: Vec::new(),
-        reminder_mode: Default::default(),
+        reminder_mode: ReminderMode::default(),
         links: Vec::new(),
     }
 }

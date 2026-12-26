@@ -542,27 +542,26 @@ impl Run<'_> {
                 .iter()
                 .find(|label| label.name.to_lowercase() == wanted)
                 .map(|label| label.id.clone());
-            let id = match found {
-                Some(id) => id,
-                None => {
-                    let order = self
-                        .data
-                        .labels
-                        .iter()
-                        .map(|label| label.order)
-                        .fold(0.0, f64::max)
-                        + 1.0;
-                    let label = NewLabel {
-                        name: name.trim_start_matches('@').to_owned(),
-                        color: None,
-                        order,
-                    }
-                    .create((self.ids)(), self.now)?;
-                    self.puts.push(put("labels", &label.id, &label, self.now)?);
-                    let id = label.id.clone();
-                    self.data.labels.push(label);
-                    id
+            let id = if let Some(id) = found {
+                id
+            } else {
+                let order = self
+                    .data
+                    .labels
+                    .iter()
+                    .map(|label| label.order)
+                    .fold(0.0, f64::max)
+                    + 1.0;
+                let label = NewLabel {
+                    name: name.trim_start_matches('@').to_owned(),
+                    color: None,
+                    order,
                 }
+                .create((self.ids)(), self.now)?;
+                self.puts.push(put("labels", &label.id, &label, self.now)?);
+                let id = label.id.clone();
+                self.data.labels.push(label);
+                id
             };
             if !ids.contains(&id) {
                 ids.push(id);

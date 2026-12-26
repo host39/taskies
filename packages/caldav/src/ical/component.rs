@@ -8,7 +8,7 @@ pub struct Component {
     /// The name as written after `BEGIN:`.
     pub name: String,
     pub properties: Vec<Property>,
-    pub components: Vec<Component>,
+    pub components: Vec<Self>,
 }
 
 impl Component {
@@ -56,12 +56,11 @@ pub fn parse(text: &str) -> Result<Component, CaldavError> {
             let Some(done) = stack.pop() else {
                 return Err(CaldavError::calendar("END without BEGIN"));
             };
-            match stack.last_mut() {
-                Some(parent) => parent.components.push(done),
-                None => {
-                    root = Some(done);
-                    break;
-                }
+            if let Some(parent) = stack.last_mut() {
+                parent.components.push(done);
+            } else {
+                root = Some(done);
+                break;
             }
             continue;
         }

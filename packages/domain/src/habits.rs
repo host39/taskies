@@ -74,6 +74,10 @@ mod date_only {
 mod interval {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+    #[expect(
+        clippy::ref_option,
+        reason = "Serde passes a reference to the complete field"
+    )]
     pub(super) fn serialize<S: Serializer>(
         value: &Option<u16>,
         serializer: S,
@@ -154,6 +158,8 @@ pub fn plan(
     completed: &[Date],
     today: Date,
 ) -> Result<Option<HabitPlan>, DomainError> {
+    const HORIZON: usize = 365;
+
     if !(1..=3660).contains(&schedules.len())
         || !schedules
             .windows(2)
@@ -171,7 +177,6 @@ pub fn plan(
 
     // Replay the current week to credit days under their own targets, without
     // carrying unfinished work forward. At most six days precede the search.
-    const HORIZON: usize = 365;
     let start = today.max(schedules[0].starts);
     let first = week(start, Weekday::Monday).from.max(schedules[0].starts);
     let offset = |date| (epoch_days(date) - epoch_days(first)) as usize;

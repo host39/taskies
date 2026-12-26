@@ -1,5 +1,6 @@
 use jiff::civil::Date;
 use serde_json::{Value, json};
+use std::fmt;
 use taskies_domain::model::{Due, Task};
 
 use crate::{DomainError, DomainResult};
@@ -12,12 +13,31 @@ pub enum PlanningFields {
     Priority(u8),
 }
 
+impl fmt::Debug for PlanningFields {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Schedule { .. } => formatter.write_str("Schedule { .. }"),
+            Self::Priority(_) => formatter.write_str("Priority(..)"),
+        }
+    }
+}
+
 pub struct PairedPlanningEdit {
     pub id: String,
     pub base: i64,
     pub server: String,
     pub remote_id: String,
     pub fields: PlanningFields,
+}
+
+impl fmt::Debug for PairedPlanningEdit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairedPlanningEdit")
+            .field("base", &self.base)
+            .field("fields", &self.fields)
+            .finish_non_exhaustive()
+    }
 }
 
 pub(super) fn apply_planning(
