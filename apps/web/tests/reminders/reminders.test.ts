@@ -202,6 +202,32 @@ describe("Reminders", () => {
     expect(reminders.snoozes()).toEqual([]);
   });
 
+  test("rings a persisted snooze once after reopening", async () => {
+    const saved = memory();
+    reminders = new Reminders(workspace, notifier, () => clock, saved);
+    const task = await workspace.addTask({
+      title: "Set out the recycling",
+      due: { date: "2026-12-10", time: "11:00:00" },
+      reminders: [{ kind: "atDue" }],
+    });
+    await check(at(8));
+    await check(at(11));
+    expect(notifier.rings.map((ring) => ring.body)).toEqual(["Due at 11:00"]);
+    await reminders.handle(task.id, "snooze");
+    reminders.stop();
+
+    clock = at(11, 16);
+    notifier = new FakeNotifier();
+    reminders = new Reminders(workspace, notifier, () => clock, saved);
+    await reminders.check();
+    expect(notifier.rings.map((ring) => [ring.task.id, ring.body])).toEqual([
+      [task.id, "Snoozed reminder"],
+    ]);
+    expect(reminders.snoozes()).toEqual([]);
+    await check(at(11, 17));
+    expect(notifier.rings).toHaveLength(1);
+  });
+
   test("opens the task from a notification", async () => {
     const opened: string[] = [];
     reminders.onOpen((id) => opened.push(id));
