@@ -10,6 +10,9 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.Plugin
 import java.io.File
 
+/** Android registers providers by component class, so attachments need their own class. */
+class AttachmentFileProvider : FileProvider()
+
 @InvokeArg
 class AttachmentArgs {
     lateinit var path: String

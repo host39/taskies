@@ -24,6 +24,7 @@ internal class ForegroundTask(private val taskId: String) {
     title: String,
     estimate: Int? = null,
     seed: (SQLiteDatabase) -> Unit = {},
+    finishAfterActions: Boolean = true,
     actions: () -> Unit,
   ) {
     seedTask(title, estimate, seed)
@@ -31,7 +32,7 @@ internal class ForegroundTask(private val taskId: String) {
     try {
       actions()
     } finally {
-      instrumentation.runOnMainSync { activity.finish() }
+      if (finishAfterActions) instrumentation.runOnMainSync { activity.finish() }
     }
   }
 
