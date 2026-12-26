@@ -281,7 +281,7 @@ A CalDAV account maps each task calendar (a collection with `VTODO` in `supporte
 
 | Taskies | VTODO |
 | --- | --- |
-| `id` | `UID` (tasks made elsewhere keep their `UID` as id) |
+| `id` | A device-local task ID maps to the VTODO `UID` in its account and calendar |
 | `title`, `notes` | `SUMMARY`, `DESCRIPTION` |
 | `due` (date or date and time) | `DUE` (`VALUE=DATE` or local date-time with `TZID`) |
 | `start` | `DTSTART` |
@@ -289,7 +289,7 @@ A CalDAV account maps each task calendar (a collection with `VTODO` in `supporte
 | `order` | `X-APPLE-SORT-ORDER` (used by common CalDAV clients), written when the resource has one or Taskies made it |
 | `priority` 1 to 4 | `PRIORITY` 1, 5, 9 and absent (`1` to `4` are p1, `5` is p2, `6` to `9` are p3) |
 | `labels` | `CATEGORIES` |
-| `parentId` | `RELATED-TO;RELTYPE=PARENT` |
+| `parentId` | `RELATED-TO;RELTYPE=PARENT` uses the parent’s UID in the same calendar |
 | `completedAt` | `STATUS:COMPLETED` plus `COMPLETED`; open tasks `STATUS:NEEDS-ACTION` |
 | `createdAt`, `updatedAt` | `CREATED`, `LAST-MODIFIED` |
 
@@ -325,7 +325,11 @@ The web adapter calls `@taskies/wasm/caldav` (`packages/wasm/ts/caldav.ts`, load
 | Push | `PUT` / `DELETE` per request, `If-Match` or `If-None-Match: *` as given | `planPush` (clear `unchanged`), `confirmPush` with the `ETag` header on 2xx |
 | Conflict | On 412, or 404 to an `If-Match` upload: `GET` the resource | `resolveConflict`: send `retry` if present, else store `task` and `labels` if present; clear the outbox entry |
 
-Taskies currently uses the VTODO UID as the local task ID. If two calendars in an account contain the same UID, sync keeps both remote resources and their mappings, warns about the affected lists and leaves that ID out of local updates and uploads. Other tasks still sync. When only one resource remains, sync fetches it again before resuming. A pending deletion or an edit for another project stays queued because the surviving UID alone cannot identify its target. Taskies cannot yet display both copies independently.
+The workspace stores a local task ID for each resource in a calendar. Two calendars can use the same `UID`, even on the same account. Each task keeps its own edits, reminders and parent links. If a parent arrives later, sync preserves the child’s `RELATED-TO` value until it can resolve the parent in that calendar.
+
+The account stores each binding with the resource href and wire UID. A new import receives a fresh local ID. For a task created on the device, sync saves a separate UID before the first upload and reuses it on retry or undo. Older tasks keep their local IDs when the saved calendar and project or queued source identify the same resource. An older edit or deletion with an unclear target stays queued with a warning.
+
+Moving a task to another calendar in the account preserves both IDs. If the destination already contains that UID, sync leaves both resources in place and keeps the move queued.
 
 A single `403` response for an entry in a multiget leaves its stored task and any queued edit in place. The adapter saves the href with the calendar, advances the marker for the other entries and retries the refused entry at the next sync even if that marker is unchanged. The warning names the list and entry. Missing, duplicate or temporary error responses still fail the pull for that calendar. Other calendars can finish independently.
 

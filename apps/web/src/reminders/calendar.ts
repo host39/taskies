@@ -1,8 +1,49 @@
 import type { Account, Project, Reminder, Task } from "@taskies/wasm";
-import { readState } from "@web/sync/caldav";
+import { type Calendar, readState } from "@web/sync/caldav";
 
 function key(reminder: Reminder): string {
   return reminder.kind === "beforeDue" ? `beforeDue:${reminder.minutes}` : reminder.kind;
+}
+
+// Only pre-mapping calendars use the wire UID as the local row ID. Once
+// mappings exist, a bad or missing binding must never fall back to a raw UID.
+function alarmTargets(calendar: Calendar): Map<string, string> | undefined {
+  const ids = calendar.identities;
+  if (ids === undefined) return undefined;
+  const targets = new Map<string, string>();
+  if (ids?.version !== 1 || !Array.isArray(ids.bindings)) return targets;
+  const rows = new Set<string>();
+  const uids = new Set<string>();
+  for (const binding of ids.bindings) {
+    if (
+      typeof binding?.id !== "string" ||
+      !binding.id ||
+      typeof binding.uid !== "string" ||
+      !binding.uid ||
+      typeof binding.href !== "string" ||
+      !binding.href ||
+      calendar.state?.items?.[binding.href]?.taskId !== binding.uid ||
+      targets.has(binding.href) ||
+      uids.has(binding.uid) ||
+      rows.has(binding.id)
+    )
+      return new Map();
+    targets.set(binding.href, binding.id);
+    rows.add(binding.id);
+    uids.add(binding.uid);
+  }
+  return targets;
+}
+
+function importedAlarms(calendar: Calendar, held: Set<string>) {
+  const targets = alarmTargets(calendar);
+  const alarms = new Map<string, Reminder[]>();
+  for (const entry of calendar.alarms ?? []) {
+    if (held.has(entry.taskId)) continue;
+    const id = targets === undefined ? entry.taskId : targets.get(entry.href);
+    if (id) alarms.set(id, entry.reminders);
+  }
+  return alarms;
 }
 
 /**
@@ -16,18 +57,14 @@ export function calendarDelivery(tasks: Task[], projects: Project[], accounts: A
   for (const account of accounts) {
     if (account.kind !== "caldav") continue;
     const state = readState(account.state);
-    const held = new Set(state.ambiguous);
+
     for (const calendar of state.calendars) {
       if (owners.get(calendar.projectId) !== account.id || !Array.isArray(calendar.alarms))
         continue;
-      byProject.set(
-        calendar.projectId,
-        new Map(
-          calendar.alarms
-            .filter((entry) => !held.has(entry.taskId))
-            .map((entry) => [entry.taskId, entry.reminders])
-        )
-      );
+      const held = new Set(state.ambiguous);
+      for (const move of state.moves ?? [])
+        if (move?.from === calendar.projectId || move?.to === calendar.projectId) held.add(move.id);
+      byProject.set(calendar.projectId, importedAlarms(calendar, held));
     }
   }
   if (!byProject.size) return tasks;
