@@ -177,10 +177,13 @@ jobs:
       - name: Run live CalDAV tests
         run: |
           RAD_BIN=/tmp/taskies-dav/bin bash apps/web/tests/support/caldav-servers.sh --background
-          for url in http://127.0.0.1:5232/tester/ http://127.0.0.1:5233/; do
-            CALDAV_TEST_URL="$url" CALDAV_TEST_USER=tester CALDAV_TEST_PASSWORD=tester-pass \
-              pnpm --filter @taskies/web exec rstest run tests/sync/caldav.live.test.ts
-          done
+          export CALDAV_TEST_USER=tester CALDAV_TEST_PASSWORD=tester-pass
+          CALDAV_TEST_URL=http://127.0.0.1:5232/tester/ \
+            CALDAV_TEST_OTHER_URL=http://127.0.0.1:5232/other-tester/ \
+            CALDAV_TEST_OTHER_USER=other-tester CALDAV_TEST_OTHER_PASSWORD=other-tester-pass \
+            pnpm --filter @taskies/web exec rstest run tests/sync/caldav.live.test.ts
+          CALDAV_TEST_URL=http://127.0.0.1:5233/ \
+            pnpm --filter @taskies/web exec rstest run tests/sync/caldav.live.test.ts
 
       - name: Run live WebDAV tests
         run: |

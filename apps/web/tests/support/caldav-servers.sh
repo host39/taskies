@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts Radicale and Xandikos on localhost for the live CalDAV tests (`make test-caldav`), with
-# throwaway storage and a throwaway test user. No Docker. Both servers must be installed:
+# throwaway storage and disposable test users. No Docker. Both servers must be installed:
 #   python3 -m venv /tmp/rad && /tmp/rad/bin/pip install radicale xandikos
 # Set RAD_BIN to another virtualenv's bin directory. Stops both servers on Ctrl-C, or leaves them
 # running with --background (CI), once both answer.
@@ -10,6 +10,8 @@ BIN="${RAD_BIN:-/tmp/rad/bin}"
 DIR="$(mktemp -d "${TMPDIR:-/tmp}/taskies-caldav.XXXXXX")"
 USER_NAME="tester"
 PASSWORD="tester-pass"
+OTHER_USER="other-tester"
+OTHER_PASSWORD="other-tester-pass"
 RADICALE_PORT="${RADICALE_PORT:-5232}"
 XANDIKOS_PORT="${XANDIKOS_PORT:-5233}"
 
@@ -21,7 +23,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 mkdir -p "$DIR/radicale" "$DIR/xandikos"
-echo "$USER_NAME:$PASSWORD" >"$DIR/htpasswd"
+printf '%s\n' "$USER_NAME:$PASSWORD" "$OTHER_USER:$OTHER_PASSWORD" >"$DIR/htpasswd"
 
 if [[ -x "$BIN/radicale" ]]; then
   "$BIN/radicale" \
@@ -30,6 +32,7 @@ if [[ -x "$BIN/radicale" ]]; then
     --storage-filesystem-folder "$DIR/radicale" >"$DIR/radicale.log" 2>&1 &
   pids+=($!)
   echo "Radicale:  CALDAV_TEST_URL=http://127.0.0.1:$RADICALE_PORT/$USER_NAME/ CALDAV_TEST_USER=$USER_NAME CALDAV_TEST_PASSWORD=$PASSWORD"
+  echo "Second account: CALDAV_TEST_OTHER_URL=http://127.0.0.1:$RADICALE_PORT/$OTHER_USER/ CALDAV_TEST_OTHER_USER=$OTHER_USER CALDAV_TEST_OTHER_PASSWORD=$OTHER_PASSWORD"
 else
   echo "Radicale not found in $BIN (set RAD_BIN); skipped" >&2
 fi
