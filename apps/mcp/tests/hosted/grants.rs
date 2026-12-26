@@ -5,11 +5,11 @@ fn ending_a_family_cleans_up_its_entire_history() {
     let mut state = State::default();
     let grant = Grant {
         session: Zeroizing::new("test session".to_owned()),
-        kid: None,
+        kid: String::new(),
         access: Access::Full,
         client: "test".into(),
         account: "alice".into(),
-        cache: tokio::sync::Mutex::new(Cache::plain()),
+        vault: tokio::sync::Mutex::default(),
     };
     let id = [1; 32];
     let code = [2; 32];
@@ -37,11 +37,11 @@ pub(crate) fn waiting(account: &str) -> Approval {
         challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
         grant: Grant {
             session: Zeroizing::new(format!("session-{account}")),
-            kid: None,
+            kid: String::new(),
             access: Access::Full,
             client: "test".into(),
             account: account.into(),
-            cache: tokio::sync::Mutex::new(Cache::plain()),
+            vault: tokio::sync::Mutex::default(),
         },
     }
 }

@@ -56,6 +56,10 @@ pub trait RecordRepository: Send + Sync {
 /// One sync request's transaction. Dropping it without [`RecordTransaction::commit`] rolls back.
 #[async_trait]
 pub trait RecordTransaction: Send {
+    /// Hold a backup of this account until commit. A vault reset cascades to its
+    /// backup index, so a restore cannot reinsert the previous vault's records.
+    async fn lock_backup(&mut self, id: Uuid) -> DomainResult<bool>;
+
     /// The stored records among `keys`, locked until the transaction ends.
     async fn lock(&mut self, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>>;
 
@@ -93,11 +97,6 @@ pub trait RecordTransaction: Send {
 
     /// Discards the account's plaintext Milestones retry metadata, keeping tombstones intact.
     async fn clear_paired_deletions(&mut self) -> DomainResult<()>;
-
-    /// Takes the user out of every list others share with them, and everyone else out of the
-    /// user's own lists, open invitations to them included. `encrypted` lists stay unless it is
-    /// `true`.
-    async fn end_sharing(&mut self, encrypted: bool) -> DomainResult<()>;
 
     /// Like [`RecordTransaction::pull`], with the records of the lists the user joined (`true`
     /// next to each) and a deletion for every record that left them. The same shared record wins

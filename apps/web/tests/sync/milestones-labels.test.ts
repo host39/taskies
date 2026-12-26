@@ -31,7 +31,6 @@ test("recovers a partial label pair and adds only the reviewed assignment", asyn
     async run({ account, changes }) {
       return {
         state: {},
-        vault: null,
         warnings: [],
         done: changes.map(({ entry }) => entry.id),
         remote: label ? { labels: { put: [label] } } : {},

@@ -6,8 +6,8 @@
 //! server only sealed (`saveSharing`). Every function that changes `trust` returns the new one.
 
 use rsauth::vault::{
-    Familiarity, Group, GroupChange, GroupExport, GroupState, Identity, PublicKey, Seat, Sharing,
-    Trust,
+    Access, Caller, Familiarity, Group, GroupChange, GroupExport, GroupState, Identity, PublicKey,
+    Seat, Sharing, Trust,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -110,6 +110,15 @@ struct Opened {
     trust: Trust,
 }
 
+/// Who can open the account: `server` or `only_my_devices`.
+fn access(value: &str) -> Result<Access, JsValue> {
+    match value {
+        "server" => Ok(Access::Server),
+        "only_my_devices" => Ok(Access::OnlyMyDevices),
+        _ => Err(invalid("the access is server or only_my_devices")),
+    }
+}
+
 /// The sharing key and trust of `account`, at least at revision `seen`. Throws `OtherKey`,
 /// `Rollback` or `Damaged`.
 #[wasm_bindgen(js_name = openSharing)]
@@ -118,10 +127,11 @@ pub fn open_sharing(
     held: JsValue,
     account: &str,
     seen: f64,
+    open_to: &str,
 ) -> Result<JsValue, JsValue> {
     let sharing: Sharing = read(sharing)?;
     let (identity, trust) = sharing
-        .open(&keys(held)?, account, whole(seen)?)
+        .open(&keys(held)?, account, whole(seen)?, access(open_to)?)
         .map_err(thrown)?;
     let identity = identity.export();
     write(&Opened { identity, trust })
@@ -177,7 +187,12 @@ struct Changed {
 /// A new group with the caller's account alone in it, and the request that creates it. That holds
 /// the proof of the account's data key `held`, so keep it out of logs.
 #[wasm_bindgen(js_name = createGroup)]
-pub fn create_group(own: &str, held: JsValue, trust: JsValue) -> Result<JsValue, JsValue> {
+pub fn create_group(
+    own: &str,
+    held: JsValue,
+    trust: JsValue,
+    open_to: &str,
+) -> Result<JsValue, JsValue> {
     let mut trust: Trust = read(trust)?;
     let identity = identity(own)?;
     let seat = Seat {
@@ -186,9 +201,14 @@ pub fn create_group(own: &str, held: JsValue, trust: JsValue) -> Result<JsValue,
         manager: true,
     };
     let id = rsauth::vault::new_id(&mut system);
-    let (group, change) = identity
-        .create_group(&mut system, &keys(held)?, &mut trust, &id, &[seat])
-        .map_err(thrown)?;
+    let keys = keys(held)?;
+    let caller = Caller {
+        identity: &identity,
+        keys: &keys,
+        access: access(open_to)?,
+    };
+    let (group, change) =
+        Group::create(&mut system, caller, &mut trust, &id, &[seat]).map_err(thrown)?;
     write(&Changed {
         group: group.export(),
         change,
@@ -206,11 +226,17 @@ struct OpenedGroup {
 /// `KeyChanged` with the manager's `account`, and `Forged`, `Rollback` or `Unproven` when the
 /// server cannot be trusted with it.
 #[wasm_bindgen(js_name = openGroup)]
-pub fn open_group(own: &str, trust: JsValue, id: &str, state: JsValue) -> Result<JsValue, JsValue> {
+pub fn open_group(
+    own: &str,
+    trust: JsValue,
+    id: &str,
+    state: JsValue,
+    open_to: &str,
+) -> Result<JsValue, JsValue> {
     let mut trust: Trust = read(trust)?;
     let state: GroupState = read(state)?;
     let group = identity(own)?
-        .open_group(&mut trust, id, &state)
+        .open_group(&mut trust, id, &state, access(open_to)?)
         .map_err(thrown)?
         .export();
     write(&OpenedGroup { group, trust })
@@ -236,18 +262,19 @@ pub fn change_group(
     trust: JsValue,
     seats: JsValue,
     renew: bool,
+    open_to: &str,
 ) -> Result<JsValue, JsValue> {
     let mut trust: Trust = read(trust)?;
     let seats: Vec<Seat> = read(seats)?;
+    let identity = identity(own)?;
+    let keys = keys(held)?;
+    let caller = Caller {
+        identity: &identity,
+        keys: &keys,
+        access: access(open_to)?,
+    };
     let (group, change) = group(current)?
-        .change(
-            &mut system,
-            &identity(own)?,
-            &keys(held)?,
-            &mut trust,
-            &seats,
-            renew,
-        )
+        .change(&mut system, caller, &mut trust, &seats, renew)
         .map_err(thrown)?;
     write(&Changed {
         group: group.export(),
@@ -265,4 +292,13 @@ pub fn group_keys(current: JsValue, kid: Option<String>) -> Result<JsValue, JsVa
         None => cached(group.keys()),
     };
     write(&keys?)
+}
+
+/// Whether the group still lists an earlier key of this account: its manager renews it before
+/// anything is written to it.
+#[wasm_bindgen(js_name = needsRenewal)]
+pub fn needs_renewal(current: JsValue, own: &str) -> Result<bool, JsValue> {
+    group(current)?
+        .needs_renewal(&identity(own)?)
+        .map_err(thrown)
 }

@@ -1,3 +1,5 @@
+mod support;
+
 use std::sync::Arc;
 
 use serde_json::json;
@@ -7,19 +9,6 @@ use taskies_database::SqlxRecordRepository;
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-async fn setup(pool: &PgPool) -> Result<Uuid> {
-    sqlx::raw_sql("CREATE SCHEMA auth; CREATE TABLE auth.users (id uuid PRIMARY KEY)")
-        .execute(pool)
-        .await?;
-    sqlx::migrate!("./migrations").run(pool).await?;
-    let owner = Uuid::new_v4();
-    sqlx::query("INSERT INTO auth.users VALUES ($1)")
-        .bind(owner)
-        .execute(pool)
-        .await?;
-    Ok(owner)
-}
 
 fn view(id: &str, name: &str) -> Write {
     Write {
@@ -33,7 +22,7 @@ fn view(id: &str, name: &str) -> Write {
 #[sqlx::test(migrations = false)]
 #[ignore = "requires disposable PostgreSQL"]
 async fn quota_refuses_only_growth_and_rolls_back_the_whole_batch(pool: PgPool) -> Result<()> {
-    let user = setup(&pool).await?;
+    let [user] = support::accounts(&pool).await;
     let records = SqlxRecordRepository::new(pool.clone());
     let original = view("one", "old");
     let mut tx = records.begin(user).await?;
@@ -75,7 +64,7 @@ async fn quota_refuses_only_growth_and_rolls_back_the_whole_batch(pool: PgPool) 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires disposable PostgreSQL"]
 async fn raw_pages_advance_at_the_byte_limit_without_losing_changes(pool: PgPool) -> Result<()> {
-    let user = setup(&pool).await?;
+    let [user] = support::accounts(&pool).await;
     let records = Arc::new(SqlxRecordRepository::new(pool));
     let mut tx = records.begin(user).await?;
     let name = "a".repeat(PULL_BYTES / 8);
@@ -86,7 +75,7 @@ async fn raw_pages_advance_at_the_byte_limit_without_losing_changes(pool: PgPool
     tx.commit().await?;
 
     let sync = SyncService::new(records);
-    let page = sync.exchange(user, 0, Vec::new(), false).await?;
+    let page = sync.exchange(user, 0, Vec::new()).await?;
     assert!(page.more);
     assert_eq!(page.cursor, seqs[6]);
     let bytes = page
@@ -106,10 +95,9 @@ async fn raw_pages_advance_at_the_byte_limit_without_losing_changes(pool: PgPool
 #[sqlx::test(migrations = false)]
 #[ignore = "requires disposable PostgreSQL"]
 async fn a_busy_account_has_a_bounded_wait_and_another_can_work(pool: PgPool) -> Result<()> {
-    let user = setup(&pool).await?;
+    let [user, other] = support::accounts(&pool).await;
     let records = SqlxRecordRepository::new(pool);
     let held = records.begin(user).await?;
-    let other = Uuid::new_v4();
     let wait = records.begin_shared(user);
     let (result, independent) = tokio::join!(wait, records.begin(other));
     independent?.commit().await?;
@@ -141,12 +129,7 @@ async fn reconciled(pool: &PgPool, owner: Uuid) -> Result<i64> {
 async fn usage_tracks_shared_edits_restore_tombstones_and_account_removal(
     pool: PgPool,
 ) -> Result<()> {
-    let owner = setup(&pool).await?;
-    let member = Uuid::new_v4();
-    sqlx::query("INSERT INTO auth.users VALUES ($1)")
-        .bind(member)
-        .execute(&pool)
-        .await?;
+    let [owner, member] = support::accounts(&pool).await;
     sqlx::query(
         "INSERT INTO list_members (owner_id, user_id, list_id, role, invited_as, accepted_at)
          VALUES ($1, $2, 'list', 'editor', 'member', now())",
@@ -217,7 +200,7 @@ async fn usage_tracks_shared_edits_restore_tombstones_and_account_removal(
 #[sqlx::test(migrations = false)]
 #[ignore = "requires disposable PostgreSQL"]
 async fn parallel_writers_cannot_both_spend_the_last_bytes(pool: PgPool) -> Result<()> {
-    let owner = setup(&pool).await?;
+    let [owner] = support::accounts(&pool).await;
     // One small view fits, but even two empty tombstones cost more than 256 bytes.
     let records = SqlxRecordRepository::with_record_quota(pool.clone(), 256);
     let write = async |id: &str| -> Result<bool> {

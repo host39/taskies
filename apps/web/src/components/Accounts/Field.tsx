@@ -17,7 +17,7 @@ export function Field({ id, label, children }: { id: string; label: string; chil
 export function CodeServer({ url }: { url: string }) {
   return (
     <p className="text-xs text-muted">
-      The code goes to {new URL(url).origin}. Type it only if the mail names this address.
+      Enter the complete code from the email for {new URL(url).origin}.
     </p>
   );
 }

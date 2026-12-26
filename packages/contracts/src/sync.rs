@@ -9,17 +9,16 @@ use utoipa::ToSchema;
 
 use crate::sharing::SharedList;
 
-/// `POST /api/v1/sync/plaintext` request: the sync of a device that is turning end-to-end
-/// encryption off.
+/// `POST /api/v1/sync/retire` request: atomically remove a verified source project.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-pub struct PlaintextSyncRequest {
+pub struct RetireProjectRequest {
     /// As in `POST /api/v1/sync`.
     #[serde(default)]
     #[cfg_attr(test, ts(optional, as = "Option<f64>"))]
     pub cursor: Option<i64>,
-    /// At most 500 changes, none of them encrypted.
+    /// At most 500 deletions, each with its exact base revision.
     #[serde(default)]
     #[cfg_attr(test, ts(optional, as = "Option<Vec<PushChange>>"))]
     pub push: Vec<PushChange>,

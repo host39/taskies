@@ -87,9 +87,10 @@ rsauth = { workspace = true, features = [
   "postgres",
   "smtp",
   "testing",
-  "vault",
+  "vault-os",
   "webauthn",
 ] }
+taskies-crypto = { workspace = true }
 taskies-core = { workspace = true, features = ["testing"] }
 taskies-client = { workspace = true }
 taskies-copilot = { workspace = true }

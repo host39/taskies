@@ -315,6 +315,16 @@ async fn usage(connection: &mut PgConnection, owner: Uuid) -> DomainResult<i64> 
 
 #[async_trait]
 impl RecordTransaction for SqlxRecordTransaction {
+    async fn lock_backup(&mut self, id: Uuid) -> DomainResult<bool> {
+        sqlx::query("SELECT id FROM backups WHERE user_id = $1 AND id = $2 FOR SHARE")
+            .bind(self.user)
+            .bind(id)
+            .fetch_optional(&mut *self.transaction)
+            .await
+            .map(|row| row.is_some())
+            .map_err(|error| lock_error("database.backups.lock.failed", error))
+    }
+
     async fn lock(&mut self, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>> {
         self.lock_in(self.user, keys).await
     }
@@ -589,23 +599,6 @@ impl RecordTransaction for SqlxRecordTransaction {
         Ok(())
     }
 
-    async fn end_sharing(&mut self, encrypted: bool) -> DomainResult<()> {
-        sqlx::query(
-            "DELETE FROM list_members member
-             WHERE (owner_id = $1 OR (user_id = $1 AND accepted_at IS NOT NULL))
-               AND ($2 OR NOT EXISTS (
-                 SELECT 1 FROM records list
-                 WHERE list.user_id = member.owner_id AND list.kind = 'projects'
-                   AND list.id = member.list_id AND list.group_id IS NOT NULL))",
-        )
-        .bind(self.user)
-        .bind(encrypted)
-        .execute(&mut *self.transaction)
-        .await
-        .map_err(|error| DomainError::internal("database.shares.end.failed", error))?;
-        Ok(())
-    }
-
     async fn pull_shared(
         &mut self,
         after: i64,
@@ -709,65 +702,17 @@ impl RecordTransaction for SqlxRecordTransaction {
 mod tests {
     use std::sync::Arc;
 
-    use rsauth::opaque::{Registration, generate_setup};
-    use rsauth::{AuthConfig, ClientInfo, EncryptionConfig, RsAuth, SignedIn};
+    use crate::repositories::registered::register;
     use serde_json::json;
     use sqlx::PgPool;
     use taskies_core::{Change, Reason, SyncService};
 
     use super::*;
 
-    const SETUP: &str = "a-long-enough-setup-token";
-
     /// Migrates the throwaway database (again, harmlessly) and registers an account to own the
     /// records. The first account of a database is its administrator.
     async fn setup(pool: &PgPool, username: &str) -> Uuid {
         register(pool, username).await.1.user.id.as_uuid()
-    }
-
-    async fn register(pool: &PgPool, username: &str) -> (RsAuth, SignedIn) {
-        crate::operations::migrate::prepare(pool, true)
-            .await
-            .expect("migrated");
-        let config = AuthConfig::builder()
-            .public_url("https://tasks.example.com")
-            .setup_token(SETUP)
-            .opaque_setup(generate_setup())
-            .encryption(
-                EncryptionConfig::new("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
-                    .expect("valid key"),
-            )
-            .registration(rsauth::Signups::Open)
-            .build()
-            .expect("valid config");
-        let auth = RsAuth::builder()
-            .pool(pool.clone())
-            .config(config)
-            .build()
-            .await
-            .expect("built");
-        // Password sign-in is OPAQUE only: rsauth's Rust client plays the browser.
-        let password = "correct horse battery";
-        let opaque = auth.opaque().expect("password sign-in");
-        let (registration, request) = Registration::start(password).expect("starts");
-        let step = opaque
-            .register_start(username, &request)
-            .await
-            .expect("answered");
-        let registered = registration
-            .finish(password, &step.response)
-            .expect("finishes");
-        let signed = opaque
-            .register_finish(
-                step.token.expose(),
-                username,
-                Some(SETUP),
-                &registered.upload,
-                &ClientInfo::new(None, "test"),
-            )
-            .await
-            .expect("registered");
-        (auth, signed)
     }
 
     fn label(id: &str, name: &str, updated_at: i64, base: Option<i64>) -> Change {

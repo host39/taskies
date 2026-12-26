@@ -4,13 +4,12 @@
 //! signs in against the real server.
 
 use axum::http::StatusCode;
-use rsauth::base64url::{decode, encode};
-use rsauth::bind_to_server;
-use rsauth::opaque::{ClientError, Login};
+use rsauth::opaque::ClientError;
 use serde_json::json;
 
 use crate::helpers::testing::{
-    PASSWORD, PUBLIC_URL, app, call, opaque_app, opaque_sign_up, sign_in, sign_up,
+    PASSWORD, app, call, opaque_app, opaque_login_start, opaque_proof, opaque_sign_up, sign_in,
+    sign_up,
 };
 
 #[tokio::test]
@@ -43,40 +42,12 @@ async fn signs_in_with_the_password_only() {
     assert_eq!(wrong.body["code"], "INVALID_CREDENTIALS");
 }
 
-/// Starts a real OPAQUE sign-in and returns the client state with the start's answer.
-async fn start(app: &axum::Router, username: &str, password: &str) -> (Login, String, Vec<u8>) {
-    let (login, request) = Login::start(password).expect("starts");
-    let body = json!({ "username": username, "credentialRequest": encode(&request) });
-    let started = call(
-        app,
-        "POST",
-        "/api/auth/opaque/login/start",
-        None,
-        Some(body),
-    )
-    .await;
-    assert_eq!(started.status, StatusCode::OK, "{}", started.body);
-    let data = &started.body["data"];
-    let token = data["login"].as_str().expect("login").to_owned();
-    let response = data["credentialResponse"]
-        .as_str()
-        .and_then(decode)
-        .expect("credential response");
-    (login, token, response)
-}
-
 #[tokio::test]
 async fn the_real_client_registers_and_signs_in() {
     let app = opaque_app().await;
     opaque_sign_up(&app, "alice", PASSWORD).await;
 
-    let (login, token, response) = start(&app, "alice", PASSWORD).await;
-    let logged = login.finish(PASSWORD, &response).expect("proves");
-    let body = json!({
-        "login": token,
-        "credentialFinalization": encode(&logged.finalization),
-        "serverProof": bind_to_server(PUBLIC_URL, &encode(&logged.session_key)),
-    });
+    let body = opaque_proof(&app, "alice", PASSWORD).await;
     let finished = call(
         &app,
         "POST",
@@ -89,10 +60,10 @@ async fn the_real_client_registers_and_signs_in() {
     assert!(finished.body["data"]["token"].is_string());
 
     // A wrong password, or an unknown user, fails on the client: nothing proves it.
-    let (login, _, response) = start(&app, "alice", "not the password at all").await;
+    let (login, _, response) = opaque_login_start(&app, "alice", "not the password at all").await;
     let refused = login.finish("not the password at all", &response);
     assert!(matches!(refused, Err(ClientError::Rejected)));
-    let (login, _, response) = start(&app, "nobody", PASSWORD).await;
+    let (login, _, response) = opaque_login_start(&app, "nobody", PASSWORD).await;
     assert!(matches!(
         login.finish(PASSWORD, &response),
         Err(ClientError::Rejected)

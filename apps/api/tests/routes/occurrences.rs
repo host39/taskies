@@ -1,22 +1,26 @@
 use axum::http::StatusCode;
 use serde_json::json;
+use taskies_core::testing::e2ee::envelope;
 use uuid::Uuid;
 
-use crate::helpers::testing::{app, call, sign_up};
+use crate::helpers::testing::{app, call, sign_up, sign_up_with_vault};
 
 #[tokio::test]
-async fn paired_occurrence_route_returns_accepted_and_current_receipts() {
+async fn paired_occurrences_cannot_read_or_change_an_encrypted_task() {
     let app = app().await;
-    let owner = sign_up(&app, "owner").await;
+    let owner = sign_up_with_vault(&app, "owner").await;
     let other = sign_up(&app, "other").await;
     let path = "/api/v1/tasks/exercise/occurrence";
-    let seeded = call(&app, "POST", "/api/v1/sync", Some(&owner), Some(json!({ "push": [{
-        "kind": "tasks", "id":"exercise", "updatedAt":10, "data":{
-            "id":"exercise", "projectId":"health", "title":"Exercise", "createdAt":10, "updatedAt":10,
-            "due":{"date":"2026-12-20", "time":null}, "recurrence":{"rule":"FREQ=DAILY", "fromCompletion":false},
-            "links":[{"app":"milestones", "server":"https://plan.example", "id":"exercise"}]
-        }
-    }] }))).await;
+    let record = json!({
+        "id":"exercise", "projectId":"health", "title":"Exercise", "createdAt":10, "updatedAt":10,
+        "due":{"date":"2026-12-20", "time":null}, "recurrence":{"rule":"FREQ=DAILY", "fromCompletion":false},
+        "links":[{"app":"milestones", "server":"https://plan.example", "id":"exercise"}]
+    });
+    let sealed = envelope("tasks", "exercise", &record);
+    let body = json!({ "push": [{
+        "kind": "tasks", "id":"exercise", "updatedAt":10, "data": sealed
+    }] });
+    let seeded = call(&app, "POST", "/api/v1/sync", Some(&owner), Some(body)).await;
     let base = seeded.body["accepted"][0]["seq"].clone();
     assert!(base.is_i64());
     let pending = json!({"id":Uuid::new_v4(),"base":base,"local":"2026-12-20T08:30:00"});
@@ -24,15 +28,16 @@ async fn paired_occurrence_route_returns_accepted_and_current_receipts() {
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
     let foreign = call(&app, "POST", path, Some(&other), Some(pending.clone())).await;
     assert_eq!(foreign.status, StatusCode::NOT_FOUND);
-    let first = call(&app, "POST", path, Some(&owner), Some(pending.clone())).await;
-    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
-    assert_eq!(
-        first.body["summary"]["nextOccurrence"]["date"],
-        "2026-12-21"
-    );
-    assert_eq!(first.body["summary"]["total"], 1);
-    let duplicate = call(&app, "POST", path, Some(&owner), Some(pending)).await;
-    assert_eq!(duplicate.body, first.body);
-    let fetched = call(&app, "GET", path, Some(&owner), None).await;
-    assert_eq!(fetched.body, first.body);
+    for (method, body) in [
+        ("POST", Some(pending.clone())),
+        ("POST", Some(pending)),
+        ("GET", None),
+    ] {
+        let response = call(&app, method, path, Some(&owner), body).await;
+        assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(response.body["code"], "OCCURRENCE_UNAVAILABLE");
+    }
+    let pulled = call(&app, "POST", "/api/v1/sync", Some(&owner), Some(json!({}))).await;
+    assert_eq!(pulled.body["pull"][0]["seq"], base);
+    assert_eq!(pulled.body["pull"][0]["data"], sealed);
 }

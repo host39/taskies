@@ -1,7 +1,7 @@
 import type { Connection } from "@web/sync/link-state";
 import { Peer, type PeerApp, PeerError } from "@web/sync/peer";
 
-export const inactive = () => new PeerError("Sync an unencrypted Taskies account first.");
+export const inactive = () => new PeerError("Open and sync your Taskies account first.");
 export const different = () =>
   new PeerError("Reconnect using the original server and account.", 403);
 

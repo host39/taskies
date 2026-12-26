@@ -1,9 +1,10 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
+use taskies_core::testing::e2ee::envelope;
 
-use crate::helpers::testing::{app, call, sign_up};
+use crate::helpers::testing::{app, call, sign_up, sign_up_with_vault};
 
-fn label(id: &str, name: &str, updated_at: i64, base: Value) -> Value {
+fn plain_label(id: &str, name: &str, updated_at: i64, base: Value) -> Value {
     json!({
         "kind": "labels",
         "id": id,
@@ -11,6 +12,12 @@ fn label(id: &str, name: &str, updated_at: i64, base: Value) -> Value {
         "updatedAt": updated_at,
         "base": base,
     })
+}
+
+fn label(id: &str, name: &str, updated_at: i64, base: Value) -> Value {
+    let mut change = plain_label(id, name, updated_at, base);
+    change["data"] = envelope("labels", id, &change["data"]);
+    change
 }
 
 #[tokio::test]
@@ -32,8 +39,9 @@ async fn needs_a_signed_in_caller() {
 #[tokio::test]
 async fn pushes_and_pulls_between_devices() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
-    let push = json!({ "cursor": 0, "push": [label("l1", "Home", 10, Value::Null)] });
+    let token = sign_up_with_vault(&app, "alice").await;
+    let home = label("l1", "Home", 10, Value::Null);
+    let push = json!({ "cursor": 0, "push": [home] });
     let response = call(&app, "POST", "/api/v1/sync", Some(&token), Some(push)).await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.body);
     assert_eq!(
@@ -53,15 +61,16 @@ async fn pushes_and_pulls_between_devices() {
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(response.body["cursor"], 1);
     assert_eq!(response.body["pull"][0]["kind"], "labels");
-    assert_eq!(response.body["pull"][0]["data"]["name"], "Home");
+    assert_eq!(response.body["pull"][0]["data"], home["data"]);
     assert_eq!(response.body["pull"][0]["updatedAt"], 10);
 }
 
 #[tokio::test]
 async fn answers_conflicts_and_invalid_changes_with_reasons() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
-    let first = json!({ "push": [label("l1", "Home", 10, Value::Null)] });
+    let token = sign_up_with_vault(&app, "alice").await;
+    let home = label("l1", "Home", 10, Value::Null);
+    let first = json!({ "push": [home] });
     call(&app, "POST", "/api/v1/sync", Some(&token), Some(first)).await;
 
     let push = json!({ "cursor": 1, "push": [
@@ -80,7 +89,7 @@ async fn answers_conflicts_and_invalid_changes_with_reasons() {
     let conflict = rejected("l1");
     assert_eq!(conflict["reason"], "conflict");
     assert_eq!(conflict["current"]["seq"], 1);
-    assert_eq!(conflict["current"]["data"]["name"], "Home");
+    assert_eq!(conflict["current"]["data"], home["data"]);
     let invalid = rejected("n1");
     assert_eq!(invalid["reason"], "invalid");
     assert_eq!(invalid["message"], "Unknown record kind 'notes'.");
@@ -90,10 +99,11 @@ async fn answers_conflicts_and_invalid_changes_with_reasons() {
 #[tokio::test]
 async fn keeps_each_user_to_their_own_records() {
     let app = app().await;
-    let alice = sign_up(&app, "alice").await;
-    let bob = sign_up(&app, "bob").await;
+    let alice = sign_up_with_vault(&app, "alice").await;
+    let bob = sign_up_with_vault(&app, "bob").await;
     let push = json!({ "push": [label("l1", "Home", 10, Value::Null)] });
-    call(&app, "POST", "/api/v1/sync", Some(&alice), Some(push)).await;
+    let saved = call(&app, "POST", "/api/v1/sync", Some(&alice), Some(push)).await;
+    assert_eq!(saved.body["accepted"][0]["id"], "l1");
     let response = call(&app, "POST", "/api/v1/sync", Some(&bob), Some(json!({}))).await;
     assert_eq!(response.body["pull"], json!([]));
     assert_eq!(response.body["cursor"], 0);
@@ -102,7 +112,7 @@ async fn keeps_each_user_to_their_own_records() {
 #[tokio::test]
 async fn refuses_too_many_changes_with_413() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
+    let token = sign_up_with_vault(&app, "alice").await;
     let push: Vec<Value> = (0..=500)
         .map(|index| label(&format!("l{index}"), "x", 1, Value::Null))
         .collect();
@@ -116,14 +126,30 @@ async fn refuses_too_many_changes_with_413() {
 #[tokio::test]
 async fn takes_a_push_over_two_megabytes() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
+    let token = sign_up_with_vault(&app, "alice").await;
+    let notes = "x".repeat(6 * 1024);
     let push: Vec<Value> = (0..400)
-        .map(|index| label(&format!("l{index}"), &"x".repeat(6 * 1024), 1, Value::Null))
+        .map(|index| {
+            let id = format!("t{index}");
+            let task = json!({
+                "id": id, "projectId": "inbox", "title": "Notes", "notes": notes,
+                "createdAt": 1, "updatedAt": 1
+            });
+            json!({
+                "kind": "tasks", "id": id, "data": envelope("tasks", &id, &task),
+                "updatedAt": 1, "base": null
+            })
+        })
         .collect();
     let body = json!({ "push": push });
     assert!(body.to_string().len() > 2 * 1024 * 1024);
     let response = call(&app, "POST", "/api/v1/sync", Some(&token), Some(body)).await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+    assert_eq!(
+        response.body["accepted"].as_array().map(Vec::len),
+        Some(400)
+    );
+    assert_eq!(response.body["rejected"], json!([]));
 }
 
 #[tokio::test]
@@ -139,7 +165,7 @@ async fn refuses_malformed_bodies_with_400() {
 #[tokio::test]
 async fn reports_status_and_clears_records() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
+    let token = sign_up_with_vault(&app, "alice").await;
     let push = json!({ "push": [
         label("l1", "Home", 10, Value::Null),
         label("l2", "Work", 10, Value::Null),
@@ -180,36 +206,14 @@ async fn reports_status_and_clears_records() {
 }
 
 #[tokio::test]
-async fn a_vault_turns_encryption_on() {
-    use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
-    use taskies_core::testing::e2ee::{envelope, kid};
-
+async fn the_vault_accepts_envelopes_and_plaintext_stays_unavailable() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
-    let mut counter = 0u8;
-    let mut source = |bytes: &mut [u8]| {
-        for byte in bytes {
-            counter = counter.wrapping_add(1);
-            *byte = counter;
-        }
-    };
-    // The key id of the test envelopes, so they match the vault.
-    let keys = Keys::new(DataKey::new([9; 32]), Kid::new([7; 16]));
-    let id = new_id(&mut source);
-    let recovery = RecoveryKey::generate(&mut source);
-    let slot = keys
-        .recovery(&mut source, &id, "Recovery key", &recovery)
-        .expect("slot");
-    let vault = keys.create(vec![slot], 1).expect("vault");
-    let body = serde_json::to_value(&vault).expect("json");
-    let response = call(&app, "POST", "/api/auth/vault", Some(&token), Some(body)).await;
-    assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
-    assert_eq!(response.body["data"]["kid"], kid());
-
+    let token = sign_up_with_vault(&app, "alice").await;
     let data = json!({ "id": "l2", "name": "Home", "createdAt": 1, "updatedAt": 1 });
+    let sealed = envelope("labels", "l2", &data);
     let push = json!({ "push": [
-        label("l1", "Home", 1, Value::Null),
-        { "kind": "labels", "id": "l2", "data": envelope("labels", "l2", &data),
+        plain_label("l1", "Home", 1, Value::Null),
+        { "kind": "labels", "id": "l2", "data": sealed,
           "updatedAt": 1, "base": null },
     ] });
     let response = call(&app, "POST", "/api/v1/sync", Some(&token), Some(push)).await;
@@ -218,15 +222,30 @@ async fn a_vault_turns_encryption_on() {
     assert_eq!(response.body["rejected"][0]["id"], "l1");
     assert_eq!(response.body["rejected"][0]["code"], "ENCRYPTION_REQUIRED");
 
-    // Turning off: plaintext goes in through its own route while the vault still exists.
-    let plain =
-        json!({ "push": [label("l2", "Home", 1, response.body["accepted"][0]["seq"].clone())] });
+    // The retired route must never allow replacing a stored encrypted record with plaintext.
+    let plain = json!({ "push": [plain_label("l2", "Home", 1, response.body["accepted"][0]["seq"].clone())] });
     let route = "/api/v1/sync/plaintext";
     let response = call(&app, "POST", route, Some(&token), Some(plain)).await;
-    assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(response.body["accepted"][0]["id"], "l2");
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
     let pull = call(&app, "POST", "/api/v1/sync", Some(&token), Some(json!({}))).await;
-    assert_eq!(pull.body["pull"][0]["data"]["name"], "Home");
+    assert_eq!(pull.body["pull"][0]["data"], sealed);
+}
+
+#[tokio::test]
+async fn no_record_can_be_stored_before_vault_setup() {
+    let app = app().await;
+    let token = sign_up(&app, "alice").await;
+    let body = json!({ "push": [
+        plain_label("l1", "Home", 1, Value::Null),
+        label("l2", "Work", 1, Value::Null)
+    ] });
+    let result = call(&app, "POST", "/api/v1/sync", Some(&token), Some(body)).await;
+    assert_eq!(result.status, StatusCode::OK);
+    assert_eq!(result.body["accepted"], json!([]));
+    assert_eq!(result.body["rejected"][0]["code"], "ENCRYPTION_REQUIRED");
+    assert_eq!(result.body["rejected"][1]["code"], "ENCRYPTION_NOT_SET_UP");
+    let status = call(&app, "GET", "/api/v1/sync/status", Some(&token), None).await;
+    assert_eq!(status.body["data"], json!({ "seq": 0, "counts": {} }));
 }
 
 /// A record of every content kind, as the web store keeps it.
@@ -275,142 +294,102 @@ fn every_kind() -> Vec<(&'static str, &'static str, Value)> {
             "e1",
             with(json!({ "id": "e1", "taskId": "t1", "startedAt": 1 })),
         ),
+        (
+            "attachments",
+            "a1",
+            with(json!({
+                "id": "a1", "taskId": "t1", "name": "note.txt", "mimeType": "text/plain",
+                "size": 1, "sha256": "a".repeat(64)
+            })),
+        ),
     ]
 }
 
-/// One sync script on a plain account and on an encrypted one (records as envelopes of the
-/// account's vault key): every kind is accepted, pulled by another device, conflicts and
-/// deletions behave alike, and each account's form of data is refused on the other.
 #[tokio::test]
-async fn every_kind_syncs_alike_with_and_without_encryption() {
-    use rsauth::vault::{DataKey, Keys, Kid, RecoveryKey, new_id};
-    use taskies_core::testing::e2ee::envelope;
-
+async fn every_kind_requires_encryption_and_syncs_as_an_envelope() {
     let app = app().await;
-    let plain = sign_up(&app, "plain").await;
-    let sealed = sign_up(&app, "sealed").await;
-    let mut counter = 0u8;
-    let mut source = |bytes: &mut [u8]| {
-        for byte in bytes {
-            counter = counter.wrapping_add(1);
-            *byte = counter;
-        }
+    let token = sign_up_with_vault(&app, "alice").await;
+    let route = "/api/v1/sync";
+    let records = every_kind();
+    assert_eq!(records.len(), taskies_domain::sync::Kind::ALL.len());
+    let change = |kind: &str, id: &str, data: &Value, updated_at: i64, base: Value| {
+        json!({
+            "kind": kind, "id": id, "data": data, "updatedAt": updated_at, "base": base
+        })
     };
-    let keys = Keys::new(DataKey::new([9; 32]), Kid::new([7; 16]));
-    let id = new_id(&mut source);
-    let recovery = RecoveryKey::generate(&mut source);
-    let slot = keys
-        .recovery(&mut source, &id, "Recovery key", &recovery)
-        .expect("slot");
-    let vault = serde_json::to_value(keys.create(vec![slot], 1).expect("vault")).expect("json");
-    let response = call(&app, "POST", "/api/auth/vault", Some(&sealed), Some(vault)).await;
-    assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
-
-    let form = |encrypted: bool, kind: &str, id: &str, data: &Value| {
-        if encrypted {
-            envelope(kind, id, data)
-        } else {
-            data.clone()
-        }
-    };
-    let change = |data: Value, kind: &str, id: &str, updated_at: i64, base: Value| json!({ "kind": kind, "id": id, "data": data, "updatedAt": updated_at, "base": base });
-    let mut seen = Vec::new();
-    for (token, encrypted) in [(&plain, false), (&sealed, true)] {
-        let push: Vec<Value> = every_kind()
-            .iter()
-            .map(|(kind, id, data)| {
-                change(form(encrypted, kind, id, data), kind, id, 10, Value::Null)
-            })
-            .collect();
-        let response = call(
-            &app,
-            "POST",
-            "/api/v1/sync",
-            Some(token),
-            Some(json!({ "push": push })),
-        )
-        .await;
-        assert_eq!(response.status, StatusCode::OK);
-        assert_eq!(
-            response.body["rejected"],
-            json!([]),
-            "encrypted {encrypted}"
-        );
-        assert_eq!(response.body["accepted"].as_array().map(Vec::len), Some(8));
-        let cursor = response.body["cursor"].clone();
-
-        // The other form is refused, each change alone.
-        let (kind, id, data) = &every_kind()[3];
-        let wrong = change(
-            form(!encrypted, kind, id, data),
-            kind,
-            "t2",
-            10,
-            Value::Null,
-        );
-        let response = call(
-            &app,
-            "POST",
-            "/api/v1/sync",
-            Some(token),
-            Some(json!({ "push": [wrong] })),
-        )
-        .await;
-        assert_eq!(
-            response.body["rejected"][0]["reason"], "invalid",
-            "encrypted {encrypted}"
-        );
-
-        // A stale, older edit loses; a deletion with the right base wins.
-        let stale = change(form(encrypted, kind, id, data), kind, id, 5, json!(0));
-        let response = call(
-            &app,
-            "POST",
-            "/api/v1/sync",
-            Some(token),
-            Some(json!({ "push": [stale] })),
-        )
-        .await;
-        assert_eq!(response.body["rejected"][0]["reason"], "conflict");
-        let base = response.body["rejected"][0]["current"]["seq"].clone();
-        let delete = change(Value::Null, kind, id, 20, base);
-        let response = call(
-            &app,
-            "POST",
-            "/api/v1/sync",
-            Some(token),
-            Some(json!({ "cursor": cursor, "push": [delete] })),
-        )
-        .await;
-        assert_eq!(
-            response.body["accepted"][0]["id"], "t1",
-            "encrypted {encrypted}"
-        );
-
-        // Another device pulls every record in the account's form, the deletion as null.
-        let response = call(&app, "POST", "/api/v1/sync", Some(token), Some(json!({}))).await;
-        let pulled = response.body["pull"].as_array().expect("pull").clone();
-        assert_eq!(pulled.len(), 8);
-        for record in &pulled {
-            let data = &record["data"];
-            if record["id"] == "t1" {
-                assert!(data.is_null());
-            } else {
-                assert_eq!(data["sealed"].is_string(), encrypted, "{record}");
-            }
-        }
-        let status = call(&app, "GET", "/api/v1/sync/status", Some(token), None).await;
-        seen.push(status.body["data"]["counts"].clone());
+    let plain: Vec<_> = records
+        .iter()
+        .map(|(kind, id, data)| change(kind, id, data, 10, Value::Null))
+        .collect();
+    let body = json!({ "push": plain });
+    let refused = call(&app, "POST", route, Some(&token), Some(body)).await;
+    assert_eq!(refused.status, StatusCode::OK);
+    assert_eq!(refused.body["accepted"], json!([]));
+    let rejected = refused.body["rejected"].as_array().expect("rejected");
+    assert_eq!(rejected.len(), records.len());
+    for record in rejected {
+        assert_eq!(record["reason"], "invalid");
+        assert_eq!(record["code"], "ENCRYPTION_REQUIRED", "{record}");
     }
-    assert_eq!(seen[0], seen[1]);
-    assert_eq!(seen[0]["tasks"], Value::Null, "the only task was deleted");
-    assert_eq!(seen[0]["projects"], 1);
+
+    let push: Vec<_> = records
+        .iter()
+        .map(|(kind, id, data)| change(kind, id, &envelope(kind, id, data), 10, Value::Null))
+        .collect();
+    let body = json!({ "push": push });
+    let saved = call(&app, "POST", route, Some(&token), Some(body)).await;
+    assert_eq!(saved.status, StatusCode::OK);
+    assert_eq!(saved.body["rejected"], json!([]));
+    assert_eq!(
+        saved.body["accepted"].as_array().map(Vec::len),
+        Some(records.len())
+    );
+
+    // A stale edit loses. Deleting the same task at the current revision succeeds.
+    let task = push
+        .iter()
+        .find(|row| row["kind"] == "tasks")
+        .expect("task");
+    let stale = change("tasks", "t1", &task["data"], 5, json!(0));
+    let body = json!({ "push": [stale] });
+    let conflict = call(&app, "POST", route, Some(&token), Some(body)).await;
+    assert_eq!(conflict.body["rejected"][0]["reason"], "conflict");
+    let current = &conflict.body["rejected"][0]["current"];
+    assert_eq!(current["data"], task["data"]);
+    let delete = change("tasks", "t1", &Value::Null, 20, current["seq"].clone());
+    let body = json!({ "cursor": saved.body["cursor"], "push": [delete] });
+    let deleted = call(&app, "POST", route, Some(&token), Some(body)).await;
+    assert_eq!(deleted.body["accepted"][0]["id"], "t1");
+
+    let response = call(&app, "POST", route, Some(&token), Some(json!({}))).await;
+    let pulled = response.body["pull"].as_array().expect("pull");
+    assert_eq!(pulled.len(), records.len());
+    for change in push {
+        let record = pulled
+            .iter()
+            .find(|record| record["id"] == change["id"])
+            .expect("record");
+        assert_eq!(record["kind"], change["kind"]);
+        if record["id"] == "t1" {
+            assert!(record["data"].is_null());
+        } else {
+            assert_eq!(record["data"], change["data"]);
+        }
+    }
+    let status = call(&app, "GET", "/api/v1/sync/status", Some(&token), None).await;
+    let counts = &status.body["data"]["counts"];
+    assert_eq!(counts["tasks"], Value::Null, "the only task was deleted");
+    for (kind, _, _) in records {
+        if kind != "tasks" {
+            assert_eq!(counts[kind], 1, "{kind}");
+        }
+    }
 }
 
 #[tokio::test]
-async fn paired_title_updates_only_the_selected_task_on_an_exact_base() {
+async fn paired_title_cannot_modify_an_encrypted_task_even_on_an_exact_base() {
     let app = app().await;
-    let owner = sign_up(&app, "owner").await;
+    let owner = sign_up_with_vault(&app, "owner").await;
     let other = sign_up(&app, "other").await;
     let sync = "/api/v1/sync";
     let record = json!({
@@ -418,16 +397,11 @@ async fn paired_title_updates_only_the_selected_task_on_an_exact_base() {
         "notes":"**Keep**", "thirdParty": { "keep": true },
         "links":[{"app":"milestones", "server":"https://plan.example", "id":"exercise"}]
     });
-    let seeded = call(
-        &app,
-        "POST",
-        sync,
-        Some(&owner),
-        Some(json!({ "push": [{
-        "kind": "tasks", "id":"exercise", "updatedAt":10, "data":record,
-    }] })),
-    )
-    .await;
+    let sealed = envelope("tasks", "exercise", &record);
+    let body = json!({ "push": [{
+        "kind": "tasks", "id":"exercise", "updatedAt":10, "data":sealed,
+    }] });
+    let seeded = call(&app, "POST", sync, Some(&owner), Some(body)).await;
     let base = seeded.body["accepted"][0]["seq"].clone();
     assert!(base.is_i64());
     let edit = json!({"pairedTitle":{"id":"exercise","base":base,"title":"Cycle","server":"https://plan.example","remoteId":"exercise"}});
@@ -446,22 +420,18 @@ async fn paired_title_updates_only_the_selected_task_on_an_exact_base() {
     wrong["pairedTitle"]["remoteId"] = json!("other");
     let wrong = call(&app, "POST", sync, Some(&owner), Some(wrong)).await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
-    let first = call(&app, "POST", sync, Some(&owner), Some(edit.clone())).await;
-    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
-    assert_eq!(first.body["accepted"][0]["id"], "exercise");
-    let stale = call(&app, "POST", sync, Some(&owner), Some(edit)).await;
-    assert_eq!(stale.body["rejected"][0]["reason"], "conflict");
-    let current = &stale.body["rejected"][0]["current"]["data"];
-    assert_eq!(current["title"], "Cycle");
-    assert_eq!(current["notes"], record["notes"]);
-    assert_eq!(current["thirdParty"], record["thirdParty"]);
-    assert_eq!(current["links"], record["links"]);
+    let refused = call(&app, "POST", sync, Some(&owner), Some(edit)).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.body["code"], "TITLE_SYNC_UNAVAILABLE");
+    let pulled = call(&app, "POST", sync, Some(&owner), Some(json!({}))).await;
+    assert_eq!(pulled.body["pull"][0]["seq"], base);
+    assert_eq!(pulled.body["pull"][0]["data"], sealed);
 }
 
 #[tokio::test]
-async fn sync_keeps_the_saved_filter_when_a_query_exceeds_the_limit() {
+async fn an_oversized_plaintext_query_cannot_replace_the_encrypted_filter() {
     let app = app().await;
-    let token = sign_up(&app, "filter_user").await;
+    let token = sign_up_with_vault(&app, "filter_user").await;
     let route = "/api/v1/sync";
     let filter = |query: &str, updated_at: i64, base: Value| {
         json!({ "push": [{
@@ -472,14 +442,10 @@ async fn sync_keeps_the_saved_filter_when_a_query_exceeds_the_limit() {
             },
         }] })
     };
-    let original = call(
-        &app,
-        "POST",
-        route,
-        Some(&token),
-        Some(filter("today", 1, Value::Null)),
-    )
-    .await;
+    let mut body = filter("today", 1, Value::Null);
+    let sealed = envelope("filters", "test-filter", &body["push"][0]["data"]);
+    body["push"][0]["data"] = sealed.clone();
+    let original = call(&app, "POST", route, Some(&token), Some(body)).await;
     assert_eq!(original.status, StatusCode::OK, "{}", original.body);
     let seq = original.body["accepted"][0]["seq"].clone();
     assert!(seq.is_number(), "{}", original.body);
@@ -495,24 +461,30 @@ async fn sync_keeps_the_saved_filter_when_a_query_exceeds_the_limit() {
     .await;
     assert_eq!(refused.status, StatusCode::OK, "{}", refused.body);
     assert_eq!(refused.body["rejected"][0]["reason"], "invalid");
+    assert!(
+        refused.body["rejected"][0]["message"]
+            .as_str()
+            .expect("query error")
+            .contains("query")
+    );
     assert_eq!(refused.body["accepted"], json!([]));
     let pulled = call(&app, "POST", route, Some(&token), Some(json!({}))).await;
-    assert_eq!(pulled.body["pull"][0]["data"]["query"], "today");
+    assert_eq!(pulled.body["pull"][0]["data"], sealed);
 }
 
 #[tokio::test]
 async fn project_retirement_checks_all_revisions_in_one_transaction() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
+    let token = sign_up_with_vault(&app, "alice").await;
     let path = "/api/v1/sync/retire";
     let project = json!({
         "kind":"projects", "id":"work", "updatedAt":1,
-        "data":{"id":"work","name":"Work","createdAt":1,"updatedAt":1}
+        "data":envelope("projects", "work", &json!({"id":"work","name":"Work","createdAt":1,"updatedAt":1}))
     });
     let task = |title: &str, time: i64| {
         json!({
             "kind":"tasks", "id":"call", "updatedAt":time,
-            "data":{"id":"call","projectId":"work","title":title,"createdAt":1,"updatedAt":time}
+            "data":envelope("tasks", "call", &json!({"id":"call","projectId":"work","title":title,"createdAt":1,"updatedAt":time}))
         })
     };
     let first = json!({"push":[project,task("Call",2)]});
@@ -527,7 +499,8 @@ async fn project_retirement_checks_all_revisions_in_one_transaction() {
             {"kind":"tasks","id":"call","updatedAt":10,"base":task_seq,"data":null}
         ]})
     };
-    let update = json!({"push":[task("Call back",3)]});
+    let updated = task("Call back", 3);
+    let update = json!({"push":[updated]});
     let edited = call(&app, "POST", "/api/v1/sync", Some(&token), Some(update)).await;
     for cursor in [&created.body["cursor"], &edited.body["cursor"]] {
         let stale = retirement(cursor, &created.body["accepted"][1]["seq"]);
@@ -536,8 +509,8 @@ async fn project_retirement_checks_all_revisions_in_one_transaction() {
         assert_eq!(refused.body["accepted"], json!([]));
     }
     let intact = call(&app, "POST", "/api/v1/sync", Some(&token), Some(json!({}))).await;
-    assert_eq!(intact.body["pull"][0]["data"]["name"], "Work");
-    assert_eq!(intact.body["pull"][1]["data"]["title"], "Call back");
+    assert_eq!(intact.body["pull"][0]["data"], project["data"]);
+    assert_eq!(intact.body["pull"][1]["data"], updated["data"]);
     let latest = retirement(&edited.body["cursor"], &edited.body["accepted"][0]["seq"]);
     let retired = call(&app, "POST", path, Some(&token), Some(latest)).await;
     assert_eq!(

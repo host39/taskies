@@ -13,7 +13,7 @@ The server does no pagination, search, filtering, or sorting for the apps ([#64]
 3. Lists, search, filters, sorting, grouping, and paging all run on the device, with the rules of `taskies-domain` through `@taskies/wasm`.
 4. Changes go back as sync pushes, and the client pulls other devices' changes after its cursor.
 
-The only batching is transport: a pull stops at 1,000 records or 1 MiB of stored JSON data and sets `more: true` when another page remains, so a big account downloads in several requests instead of one slow, fragile one. It is not paging for the UI. Because the server never needs to read a record to answer a request, an account with end-to-end encryption works exactly like a plaintext one ([e2ee.md](./e2ee.md)).
+The only batching is transport: a pull stops at 1,000 records or 1 MiB of stored JSON data and sets `more: true` when another page remains, so a big account downloads in several requests instead of one slow, fragile one. It is not paging for the UI. The sync transport uses sealed records for every Taskies account. Its cursors and revisions operate on record metadata ([Encryption](./e2ee.md)).
 
 ## Accounts
 
@@ -145,7 +145,7 @@ Rules, applied in one transaction per request:
 
 - `kind` must be one of `projects`, `sections`, `labels`, `tasks`, `filters`, `views`, `settings`, `timeEntries`, `attachments`. `id` is 1 to 200 characters without control characters and equals `data.id`. `updatedAt` is a Unix time in milliseconds from 0 to the end of the year 9999, and `base`, when sent, is not negative. `data` is at most 256 KiB and holds no NUL character (U+0000) in any key or string, which Postgres `jsonb` cannot store. Kinds with a domain type (`Project`, `Section`, `Label`, `Task`, `SavedFilter`, `TimeEntry`, `Attachment`) must deserialize into it and pass its rules in `taskies-domain` (`Task::check`, `Project::check`, `Label::check`, `Section::check`, `SavedFilter::check`, `TimeEntry::check`, `attachment::check`; see [Domain Rules](#domain-rules) and [Attachments](#attachments)); `views` and `settings` must be JSON objects. A change that fails is rejected with a reason that names the field (`The tasks record is invalid: title: must not be empty.`); the others still apply.
 - **Project transfers.** `POST /api/v1/sync/retire` takes the last verified cursor and a single batch of tombstones with exact bases. The source server checks the caller’s own records inside one transaction. Any new child, changed revision or shared project leaves all rows untouched. Older servers and projects exceeding the single batch limit (500 rows) keep both copies. WebDAV verifies the document revision under its folder lock and writes the tombstones in one conditional replacement.
-- **End-to-end encryption** ([e2ee.md](./e2ee.md#server-rules)). The account's key vault (rsauth, `/api/auth/vault`) decides: while it exists, plaintext content and envelopes of another key are rejected as `invalid`; without it, envelopes are. `code` in `rejected` names the rule. Content whose `data` is an envelope (`{ "kid", "sealed" }`) skips the domain checks and the `data.id` rule. `POST /api/v1/sync/plaintext` takes the same request from a device that is turning encryption off.
+- **Encryption** ([Server Rules](./e2ee.md#server-rules)). Non-deleted records must use a sealed account or shared-list envelope under an allowed key. The API checks the envelope and routes by its metadata. The receiving client verifies and opens the stored content.
 - **Conflicts.** `updatedAt` is when the record was changed on the device, also for a deletion made offline and pushed later. When `base` equals the stored `seq`, or the record does not exist, the change is accepted. Otherwise someone else wrote the record since this device saw it: the change with the later `updatedAt` wins, and on a tie the server's copy wins. A losing push is answered in `rejected` with the server's copy, which the device then stores.
 - An accepted change gets a new `seq`.
 
@@ -167,7 +167,7 @@ Response:
 
 Errors use the API's error envelope: `400` for a malformed body, `401` without a valid token, `413` for too many changes.
 
-A device can send `pairedCreate` by itself with `projectId`, `title`, the canonical Milestones `server`, `peerUserId`, and the selected task `remoteId`. The server validates that the caller owns the destination project and that plaintext sync is active. The response identifies the one accepted task. A retry reports the matching record’s current sequence, and the next regular sync pulls that record. An unrelated record or tombstone is a conflict.
+A device can send `pairedCreate` by itself with `projectId`, `title`, the canonical Milestones `server`, `peerUserId`, and the selected task `remoteId`. Server-side creation through this action is tracked in [#347](https://github.com/host39/taskies/issues/347). The response identifies the one accepted task. A retry reports the matching record’s current sequence, and the next regular sync pulls that record. An unrelated record or tombstone is a conflict.
 
 An authenticated device can send `pairedLink` alone to finish a selected Milestones creation. The request names the Taskies task by `id`, its current `base` and original `createdAt`, and the Milestones `server` and `remoteId`. This adds one reciprocal reference. The server preserves all other task fields and reports the current sequence when that reference is already present.
 
@@ -215,7 +215,7 @@ To an account without access, a list answers `404`, as if it did not exist. Only
 
 ### Domain Rules
 
-A plaintext record must hold every rule its commands enforce on the device, so a buggy or hostile client cannot store a record the apps would never make. Each check reads one record:
+The device checks these fields when it opens a record. Each check reads one record:
 
 - **Tasks:** a project, a title (not blank, at most 500 characters), notes up to 100,000 characters, priority 1 to 4, an estimate up to 1,000 hours, "before due" reminders of 1 minute to 30 days, no parent equal to the task itself, and a recurrence whose rule parses, with a due date, and a due time for minute and hour repeats.
 - **Projects:** a name, a palette colour, a parent other than itself (the Inbox has none), and clean task defaults.
@@ -235,7 +235,7 @@ Rules across records stay on the device: a parent with open subtasks cannot be c
 
 ### End-to-End Encryption
 
-Optional per Taskies account: the devices encrypt every record and file, and the server stores ciphertext. Format, keys, switching rules and limits: [e2ee.md](./e2ee.md).
+Devices seal the records and files for every Taskies account before sync. The account selects who can open them. See [Taskies Account Encryption](./e2ee.md).
 
 ### MCP
 

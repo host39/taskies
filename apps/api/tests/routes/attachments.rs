@@ -8,9 +8,10 @@ use futures_util::stream::once;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use taskies_core::max_upload;
+use taskies_core::testing::e2ee::{envelope, file as sealed_bytes};
 use tower::ServiceExt;
 
-use crate::helpers::testing::{PASSWORD, app, call, sign_in, sign_up};
+use crate::helpers::testing::{PASSWORD, app, app_with, call, config, sign_in, sign_up_with_vault};
 
 fn unread() -> Body {
     let chunks =
@@ -26,10 +27,10 @@ fn record(id: &str, name: &str, mime_type: &str) -> Value {
     json!({
         "kind": "attachments",
         "id": id,
-        "data": {
-            "id": id, "taskId": "t1", "name": name, "mimeType": mime_type, "size": 5,
-            "sha256": HELLO_SHA, "createdAt": 1, "updatedAt": 1
-        },
+        "data": envelope("attachments", id, &json!({
+            "id": id, "taskId": "t1", "name": name, "mimeType": mime_type,
+            "size": 5, "sha256": HELLO_SHA, "createdAt": 1, "updatedAt": 1
+        })),
         "updatedAt": 1,
         "base": null,
     })
@@ -48,13 +49,13 @@ struct Raw {
     bytes: Vec<u8>,
 }
 
-async fn raw(app: &Router, method: &str, uri: &str, token: &str, body: &'static [u8]) -> Raw {
+async fn raw(app: &Router, method: &str, uri: &str, token: &str, body: &[u8]) -> Raw {
     let request = Request::builder()
         .method(method)
         .uri(uri)
         .header("authorization", format!("Bearer {token}"))
         .header("content-type", "application/octet-stream")
-        .body(Body::from(body))
+        .body(Body::from(body.to_vec()))
         .expect("request");
     let response = app.clone().oneshot(request).await.expect("infallible");
     let status = response.status();
@@ -89,25 +90,31 @@ async fn needs_a_signed_in_caller() {
 #[tokio::test]
 async fn uploads_and_downloads_as_an_attachment() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
+    let token = sign_up_with_vault(&app, "alice").await;
     push(&app, &token, record("a1", "Grüße \"x\".txt", "text/plain")).await;
 
-    let uploaded = raw(&app, "PUT", "/api/v1/attachments/a1", &token, b"hello").await;
+    let bytes = sealed_bytes("a1", b"hello");
+    let uploaded = raw(&app, "PUT", "/api/v1/attachments/a1", &token, &bytes).await;
     assert_eq!(uploaded.status, StatusCode::OK);
-    assert_eq!(
-        json_body(&uploaded),
-        json!({ "data": { "id": "a1", "size": 5, "sha256": HELLO_SHA } })
-    );
+    let uploaded = json_body(&uploaded);
+    assert_eq!(uploaded["data"]["id"], "a1");
+    assert_eq!(uploaded["data"]["size"], bytes.len());
+    let digest = uploaded["data"]["sha256"].as_str().expect("checksum");
+    assert_eq!(digest.len(), 64);
+    assert_ne!(digest, HELLO_SHA);
 
     let file = raw(&app, "GET", "/api/v1/attachments/a1", &token, b"").await;
     assert_eq!(file.status, StatusCode::OK);
-    assert_eq!(file.bytes, b"hello");
-    assert_eq!(file.headers["content-type"], "text/plain");
-    assert_eq!(file.headers["content-length"], "5");
+    assert_eq!(file.bytes, bytes);
+    assert_eq!(file.headers["content-type"], "application/octet-stream");
+    assert_eq!(
+        file.headers["content-length"].to_str().unwrap(),
+        bytes.len().to_string()
+    );
     assert_eq!(file.headers["x-content-type-options"], "nosniff");
     assert_eq!(
         file.headers["content-disposition"],
-        "attachment; filename=\"Gr__e _x_.txt\"; filename*=UTF-8''Gr%C3%BC%C3%9Fe%20%22x%22.txt"
+        "attachment; filename=\"a1.bin\"; filename*=UTF-8''a1.bin"
     );
     assert!(
         file.headers["content-security-policy"]
@@ -125,14 +132,16 @@ async fn uploads_and_downloads_as_an_attachment() {
 #[tokio::test]
 async fn a_session_that_ends_during_the_upload_stores_nothing() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
+    let token = sign_up_with_vault(&app, "alice").await;
     push(&app, &token, record("a1", "a.txt", "text/plain")).await;
     let (held, ended) = (app.clone(), token.clone());
-    let first = once(async { Ok::<_, Infallible>("hel") });
+    let mut start = sealed_bytes("a1", b"hello");
+    let end = start.split_off(start.len() / 2);
+    let first = once(async move { Ok::<_, Infallible>(start) });
     let rest = once(async move {
         let response = call(&held, "POST", "/api/auth/logout", Some(&ended), None).await;
         assert!(response.status.is_success(), "{}", response.body);
-        Ok("lo")
+        Ok(end)
     });
     let request = Request::put("/api/v1/attachments/a1")
         .header("authorization", format!("Bearer {token}"))
@@ -149,8 +158,10 @@ async fn a_session_that_ends_during_the_upload_stores_nothing() {
 
 #[tokio::test]
 async fn never_serves_markup_as_markup() {
-    let app = app().await;
-    let token = sign_up(&app, "alice").await;
+    let mut settings = config();
+    settings.attachments.quota = 3 * taskies_crypto::sealed_size(5);
+    let app = app_with(settings).await;
+    let token = sign_up_with_vault(&app, "alice").await;
     for (id, mime_type) in [
         ("h", "text/html"),
         ("s", "image/svg+xml"),
@@ -158,7 +169,11 @@ async fn never_serves_markup_as_markup() {
     ] {
         push(&app, &token, record(id, "page.html", mime_type)).await;
         let uri = format!("/api/v1/attachments/{id}");
-        raw(&app, "PUT", &uri, &token, b"hello").await;
+        let bytes = sealed_bytes(id, b"hello");
+        assert_eq!(
+            raw(&app, "PUT", &uri, &token, &bytes).await.status,
+            StatusCode::OK
+        );
         let file = raw(&app, "GET", &uri, &token, b"").await;
         assert_eq!(
             file.headers["content-type"], "application/octet-stream",
@@ -176,12 +191,18 @@ async fn never_serves_markup_as_markup() {
 #[tokio::test]
 async fn keeps_files_to_their_owner() {
     let app = app().await;
-    let alice = sign_up(&app, "alice").await;
-    let bob = sign_up(&app, "bob").await;
+    let alice = sign_up_with_vault(&app, "alice").await;
+    let bob = sign_up_with_vault(&app, "bob").await;
     push(&app, &alice, record("a1", "a.txt", "text/plain")).await;
-    let refused = raw(&app, "PUT", "/api/v1/attachments/a1", &bob, b"hello").await;
+    let bytes = sealed_bytes("a1", b"hello");
+    let refused = raw(&app, "PUT", "/api/v1/attachments/a1", &bob, &bytes).await;
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
-    raw(&app, "PUT", "/api/v1/attachments/a1", &alice, b"hello").await;
+    assert_eq!(
+        raw(&app, "PUT", "/api/v1/attachments/a1", &alice, &bytes)
+            .await
+            .status,
+        StatusCode::OK
+    );
     let read = raw(&app, "GET", "/api/v1/attachments/a1", &bob, b"").await;
     assert_eq!(read.status, StatusCode::NOT_FOUND);
     let delete = raw(&app, "DELETE", "/api/v1/attachments/a1", &bob, b"").await;
@@ -193,7 +214,7 @@ async fn keeps_files_to_their_owner() {
 #[tokio::test]
 async fn path_ids_never_reach_the_disk() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
+    let token = sign_up_with_vault(&app, "alice").await;
     let response = raw(
         &app,
         "GET",
@@ -208,36 +229,51 @@ async fn path_ids_never_reach_the_disk() {
 #[tokio::test]
 async fn refuses_mismatched_and_unsynced_files() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
+    let token = sign_up_with_vault(&app, "alice").await;
     let unsynced = raw(&app, "PUT", "/api/v1/attachments/a1", &token, b"hello").await;
     assert_eq!(unsynced.status, StatusCode::NOT_FOUND);
     push(&app, &token, record("a1", "a.txt", "text/plain")).await;
     let wrong = raw(&app, "PUT", "/api/v1/attachments/a1", &token, b"jello").await;
     assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
     assert_eq!(json_body(&wrong)["code"], "CHECKSUM_MISMATCH");
+
+    // The upload checksum covers the ciphertext, even when the metadata describes the original file.
+    let uri = "/api/v1/attachments/a1";
+    let request = Request::put(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .header(taskies_contracts::CHECKSUM_HEADER, HELLO_SHA)
+        .body(Body::from(sealed_bytes("a1", b"hello")))
+        .expect("request");
+    let refused = crate::helpers::testing::send(app.clone(), request).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.body["code"], "CHECKSUM_MISMATCH");
+    assert_eq!(
+        raw(&app, "GET", uri, &token, b"").await.status,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]
 async fn answers_quota_and_size_limits() {
     // The test app allows 64 bytes per user.
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
-    let big: &'static [u8] = &[b'x'; 40];
-    // SHA-256 of 40 times `x`.
-    let sha = "bd913ff68243d41b9611b2690dfbf2b0f6e42ea14536a98232af60e9f64ffdaa";
+    let token = sign_up_with_vault(&app, "alice").await;
     for id in ["b1", "b2"] {
-        let change = json!({
-            "kind": "attachments", "id": id,
-            "data": {
-                "id": id, "taskId": "t1", "name": "b.bin", "mimeType": "application/octet-stream",
-                "size": 40, "sha256": sha,
-                "createdAt": 1, "updatedAt": 1
-            },
-            "updatedAt": 1, "base": null,
-        });
-        push(&app, &token, change).await;
+        push(
+            &app,
+            &token,
+            record(id, "b.bin", "application/octet-stream"),
+        )
+        .await;
     }
-    let first = raw(&app, "PUT", "/api/v1/attachments/b1", &token, big).await;
+    let first = raw(
+        &app,
+        "PUT",
+        "/api/v1/attachments/b1",
+        &token,
+        &sealed_bytes("b1", b"hello"),
+    )
+    .await;
     assert_eq!(first.status, StatusCode::OK);
     let request = Request::put("/api/v1/attachments/b2")
         .header("authorization", format!("Bearer {token}"))
@@ -265,7 +301,7 @@ async fn answers_quota_and_size_limits() {
 #[tokio::test]
 async fn an_interrupted_upload_can_be_retried() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
+    let token = sign_up_with_vault(&app, "alice").await;
     push(&app, &token, record("a1", "note.txt", "text/plain")).await;
     let uri = "/api/v1/attachments/a1";
     let body = futures_util::stream::iter([
@@ -282,17 +318,18 @@ async fn an_interrupted_upload_can_be_retried() {
         raw(&app, "GET", uri, &token, b"").await.status,
         StatusCode::NOT_FOUND
     );
+    let bytes = sealed_bytes("a1", b"hello");
     assert_eq!(
-        raw(&app, "PUT", uri, &token, b"hello").await.status,
+        raw(&app, "PUT", uri, &token, &bytes).await.status,
         StatusCode::OK
     );
-    assert_eq!(raw(&app, "GET", uri, &token, b"").await.bytes, b"hello");
+    assert_eq!(raw(&app, "GET", uri, &token, b"").await.bytes, bytes);
 }
 
 #[tokio::test]
 async fn preflight_refuses_a_missing_record_or_wrong_length_without_reading() {
     let app = app().await;
-    let token = sign_up(&app, "alice").await;
+    let token = sign_up_with_vault(&app, "alice").await;
     push(&app, &token, record("a1", "note.txt", "text/plain")).await;
     for (id, expected) in [
         ("missing", StatusCode::NOT_FOUND),
@@ -311,8 +348,8 @@ async fn preflight_refuses_a_missing_record_or_wrong_length_without_reading() {
 #[tokio::test]
 async fn pending_upload_leaves_other_accounts_free_and_cancellation_allows_retry() {
     let app = app().await;
-    let alice = sign_up(&app, "alice").await;
-    let bob = sign_up(&app, "bob").await;
+    let alice = sign_up_with_vault(&app, "alice").await;
+    let bob = sign_up_with_vault(&app, "bob").await;
     let uri = "/api/v1/attachments/a1";
     for token in [&alice, &bob] {
         push(&app, token, record("a1", "note.txt", "text/plain")).await;
@@ -334,16 +371,22 @@ async fn pending_upload_leaves_other_accounts_free_and_cancellation_allows_retry
         result = ready => result.unwrap(),
     }
     assert_eq!(
-        raw(&app, "PUT", uri, &alice, b"hello").await.status,
+        raw(&app, "PUT", uri, &alice, &sealed_bytes("a1", b"hello"))
+            .await
+            .status,
         StatusCode::TOO_MANY_REQUESTS
     );
     assert_eq!(
-        raw(&app, "PUT", uri, &bob, b"hello").await.status,
+        raw(&app, "PUT", uri, &bob, &sealed_bytes("a1", b"hello"))
+            .await
+            .status,
         StatusCode::OK
     );
     drop(pending);
     assert_eq!(
-        raw(&app, "PUT", uri, &alice, b"hello").await.status,
+        raw(&app, "PUT", uri, &alice, &sealed_bytes("a1", b"hello"))
+            .await
+            .status,
         StatusCode::OK
     );
 }

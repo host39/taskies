@@ -7,17 +7,23 @@ fn task(id: &str) -> Value {
 
 #[test]
 fn invalid_replacements_leave_the_last_valid_copy_and_other_rows_intact() {
-    let mut cache = Cache::plain();
+    use rsauth::vault::{Access, Keys};
+    let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
+    let keys = Keys::generate(&mut random);
+    let mut cache = Cache::sealed(keys.clone(), vec![], Access::Server);
+    let mut seal = |id: &str, data: &Value| {
+        taskies_crypto::seal(&keys, &mut random, "tasks", id, data).expect("seal")
+    };
     cache
         .pull(&json!({"cursor":1,"pull":[
-            {"kind":"tasks", "id":"milk", "data":task("milk"), "seq":1}
+            {"kind":"tasks", "id":"milk", "data":seal("milk", &task("milk")), "seq":1}
         ]}))
         .expect("initial page");
     for data in invalid_tasks() {
         cache
             .pull(&json!({"cursor":3,"pull":[
-                {"kind":"tasks","id":"milk","data":data,"seq":2},
-                {"kind":"tasks","id":"second","data":task("second"),"seq":3}
+                {"kind":"tasks","id":"milk","data":seal("milk", &data),"seq":2},
+                {"kind":"tasks","id":"second","data":seal("second", &task("second")),"seq":3}
             ]}))
             .expect("page");
         assert_eq!(cache.take_skipped(), 1);
@@ -26,27 +32,6 @@ fn invalid_replacements_leave_the_last_valid_copy_and_other_rows_intact() {
         assert_eq!(rows[0].data, Some(task("milk")));
         assert_eq!(rows[1].data, Some(task("second")));
     }
-}
-
-#[test]
-fn plain_shared_tasks_keep_private_fields_only_for_the_owner() {
-    let mut cache = Cache::plain();
-    let mut shared = task("milk");
-    shared["labels"] = json!(["mine"]);
-    let mut own = task("bread");
-    own["projectId"] = json!("private");
-    own["labels"] = json!(["mine"]);
-    cache
-        .pull(
-            &json!({"cursor":2,"shares":[{"id":"home","role":"editor"}],"pull":[
-                {"kind":"tasks", "id":"milk", "data":shared, "seq":1},
-                {"kind":"tasks", "id":"bread", "data":own, "seq":2}
-            ]}),
-        )
-        .expect("page");
-    let rows = cache.records();
-    assert_eq!(rows[0].data, Some(own));
-    assert_eq!(rows[1].data.as_ref().expect("milk")["labels"], json!([]));
 }
 
 fn invalid_tasks() -> [Value; 5] {
@@ -64,7 +49,7 @@ fn invalid_tasks() -> [Value; 5] {
 
 #[test]
 fn encrypted_list_checks_the_same_rows_before_replacing_valid_data() {
-    use rsauth::vault::{DataKey, Identity, Keys, Kid, Seat, Trust};
+    use rsauth::vault::{Access, Caller, DataKey, Group, Identity, Keys, Kid, Seat, Trust};
     use taskies_crypto::{Part, Shared};
 
     const MEMBER: &str = "018f0000-0000-7000-8000-000000000002";
@@ -77,10 +62,23 @@ fn encrypted_list_checks_the_same_rows_before_replacing_valid_data() {
         manager: true,
     };
     let group_id = rsauth::vault::new_id(&mut random);
-    let (group, _) = identity
-        .create_group(&mut random, &keys, &mut Trust::new(), &group_id, &[seat])
-        .expect("group");
-    let mut cache = Cache::sealed(keys, vec![]);
+    let (group, _) = Group::create(
+        &mut random,
+        Caller {
+            identity: &identity,
+            keys: &keys,
+            access: Access::Server,
+        },
+        &mut Trust::new(),
+        &group_id,
+        &[seat],
+    )
+    .expect("group");
+    let mut own = task("bread");
+    own["projectId"] = json!("private");
+    own["labels"] = json!(["mine"]);
+    let private = taskies_crypto::seal(&keys, &mut random, "tasks", "bread", &own).expect("seal");
+    let mut cache = Cache::sealed(keys, vec![], Access::Server);
     cache.hold(group.clone());
     let mut row = |id: &str, seq: i64, data: Value| {
         let envelope = Shared {
@@ -106,12 +104,14 @@ fn encrypted_list_checks_the_same_rows_before_replacing_valid_data() {
         rows.push(row("milk", seq, data));
     }
     rows.push(row("second", 7, task("second")));
-    cache.pull(&json!({"cursor":7,"shares":[{"id":"home","role":"editor","owner":"other","group":group_id}],"pull":rows})).expect("pull");
+    rows.push(json!({"kind":"tasks","id":"bread","seq":8,"data":private}));
+    cache.pull(&json!({"cursor":8,"shares":[{"id":"home","role":"editor","owner":"other","group":group_id}],"pull":rows})).expect("pull");
     assert_eq!(cache.take_skipped(), 5);
     let received = cache.records();
-    assert_eq!(received.len(), 2);
-    let milk = received[0].data.as_ref().expect("initial milk");
+    assert_eq!(received.len(), 3);
+    assert_eq!(received[0].data, Some(own));
+    let milk = received[1].data.as_ref().expect("initial milk");
     assert_eq!(milk["title"], "Milk");
     assert_eq!(milk["labels"], json!([]));
-    assert_eq!(received[1].id, "second");
+    assert_eq!(received[2].id, "second");
 }

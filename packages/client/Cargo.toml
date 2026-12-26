@@ -7,6 +7,10 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# RSAuth's origin check for a code from an email (ADR-027).
+email = ["rsauth/crypto"]
+
 [dependencies]
 http = { workspace = true }
 rsauth = { workspace = true, features = ["opaque", "vault"] }

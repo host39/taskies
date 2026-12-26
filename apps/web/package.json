@@ -22,6 +22,8 @@
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
+    "@rsauth/contracts": "github:atb00ker/rsauth#b7aa224aa0af5b4dc905516bb3381390abc0a08e&path:packages/contracts",
+    "@rsauth/vault": "github:atb00ker/rsauth#b7aa224aa0af5b4dc905516bb3381390abc0a08e&path:packages/vault",
     "@tailwindcss/postcss": "^4.3.5",
     "@taskies/contracts": "workspace:*",
     "@taskies/wasm": "workspace:*",

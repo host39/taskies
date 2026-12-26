@@ -12,6 +12,7 @@ import { MemoryStore } from "@web/store/memory";
 import { KINDS } from "@web/store/types";
 import { register, wipe } from "@web/sync/auth";
 import { Sync } from "@web/sync/engine";
+import type { KeyStore } from "@web/sync/keys";
 import { groupOf, Sharing } from "@web/sync/shares";
 import { TaskiesAdapter } from "@web/sync/taskies";
 import type { Fetch } from "@web/sync/types";
@@ -69,7 +70,8 @@ class Device {
   private constructor(
     readonly store: MemoryStore,
     public workspace: Workspace,
-    public sync: Sync
+    public sync: Sync,
+    private readonly keys: KeyStore
   ) {}
 
   /** A new device signed in to the account, after its first sync. */
@@ -77,7 +79,20 @@ class Device {
     const store = new MemoryStore();
     const workspace = await Workspace.open(store, now);
     const network = new Network();
-    const device = new Device(store, workspace, await Device.engine(workspace, store, network));
+    const secrets = new Map<string, string>();
+    const keys: KeyStore = {
+      async load(account) {
+        return secrets.get(account.id);
+      },
+      async save(account, key) {
+        secrets.set(account.id, key);
+      },
+      async remove(account) {
+        secrets.delete(account.id);
+      },
+    };
+    const sync = await Device.engine(workspace, store, network, keys);
+    const device = new Device(store, workspace, sync, keys);
     Object.assign(device, { network });
     const { id } = await device.sync.addAccount(
       { kind: "taskies", name: "Tasks", url: SERVER, order: 0 },
@@ -88,16 +103,21 @@ class Device {
     return device;
   }
 
-  private static engine(workspace: Workspace, store: MemoryStore, network: Network) {
+  private static engine(
+    workspace: Workspace,
+    store: MemoryStore,
+    network: Network,
+    keys: KeyStore
+  ) {
     const adapters = { taskies: new TaskiesAdapter(network.fetch) };
-    return Sync.open(workspace, store, adapters, { now });
+    return Sync.open(workspace, store, adapters, { now, keys });
   }
 
   /** Closes the app and opens it again on the same storage. */
   async restart(): Promise<void> {
     this.sync.stop();
     this.workspace = await Workspace.open(this.store, now);
-    this.sync = await Device.engine(this.workspace, this.store, this.network);
+    this.sync = await Device.engine(this.workspace, this.store, this.network, this.keys);
   }
 
   get status() {
@@ -210,6 +230,7 @@ async function sharing(role: "editor" | "viewer") {
   const [ownerToken, name] = [await user(), newName()];
   const memberToken = await user(NO_SETUP, name);
   const owner = await Device.open(ownerToken);
+  const member = await Device.open(memberToken);
   const list = await owner.workspace.addProject({ name: "Home", account: owner.account });
   const label = await owner.workspace.addLabel("private");
   const milk = await owner.workspace.addTask({
@@ -218,25 +239,36 @@ async function sharing(role: "editor" | "viewer") {
     labels: [label.id],
   });
   await owner.synced();
+  await owner.sync.encryptList(owner.account, list.id);
+  const group = groupOf(owner.row, list.id);
+  if (!group) throw new Error("The shared list has no group.");
   const people = new Sharing(SERVER, ownerToken);
   const own = new Sharing(SERVER, memberToken);
-  await people.invite(list.id, { account: name, role });
+  const invited = await people.invite(list.id, { account: name, role });
+  const ownerGroups = await owner.sync.groups(owner.account);
+  await ownerGroups.admit(group, invited.id);
   const [invitation] = await own.invitations();
-  expect(invitation).toMatchObject({ list: list.id, name: "Home", role });
+  expect(invitation).toMatchObject({ list: list.id, role });
+  const memberGroups = await member.sync.groups(member.account);
+  expect(await memberGroups.invited(invitation)).toBe("Home");
+  await memberGroups.join(group);
   await own.accept(invitation.id);
-  const member = await Device.open(memberToken);
   await member.synced();
   const [, joined] = await people.members(list.id);
-  return { owner, member, list, milk, people, joined };
+  return { owner, ownerToken, member, memberToken, list, milk, people, joined };
 }
 
-/** Turns encryption on for an owner and a member, who are both in each of the `names` lists. */
+async function closeToServer({ sync, account }: Device): Promise<void> {
+  await sync.replaceKey(account, await sync.prepareKey(account, PASSPHRASE));
+}
+
+/** Creates device-only owner and member accounts, both in each of the named lists. */
 async function sealed(names: string[]) {
   const [ownerToken, name] = [await user(), newName()];
   const memberToken = await user(NO_SETUP, name);
   const [owner, member] = [await Device.open(ownerToken), await Device.open(memberToken)];
-  for (const { sync, account } of [owner, member]) {
-    await sync.enableEncryption(account, await sync.prepareEncryption(account, PASSPHRASE));
+  for (const device of [owner, member]) {
+    await closeToServer(device);
   }
   const [people, own] = [new Sharing(SERVER, ownerToken), new Sharing(SERVER, memberToken)];
   const lists: { list: string; group: string; task: string }[] = [];
@@ -263,7 +295,7 @@ async function sealed(names: string[]) {
     lists.push({ list, group, task });
   }
   await member.synced();
-  return { owner, member, lists, people, own, name };
+  return { owner, member, memberToken, lists, people, own, name };
 }
 
 (SERVER ? describe : describe.skip)("Taskies devices against a real API", () => {
@@ -319,10 +351,7 @@ async function sealed(names: string[]) {
     const memberToken = await user(NO_SETUP, name);
     const [owner, member] = [await Device.open(ownerToken), await Device.open(memberToken)];
     for (const device of [owner, member]) {
-      await device.sync.enableEncryption(
-        device.account,
-        await device.sync.prepareEncryption(device.account, PASSPHRASE)
-      );
+      await closeToServer(device);
     }
     const list = await owner.workspace.addProject({ name: "Home", account: owner.account });
     const label = await owner.workspace.addLabel("private");
@@ -422,12 +451,13 @@ async function sealed(names: string[]) {
     await second.synced();
     expect(second.task(milk.id)?.title).toBe("Soy milk");
 
-    // Turning encryption off ends the group and gives everything back.
-    await second.sync.disableEncryption(second.account);
+    // Letting the server open the account keeps the group and its records.
+    await second.sync.openToServer(second.account);
     await second.synced();
-    const plain = await Device.open(ownerToken);
-    await plain.synced();
-    expect(plain.records()).toEqual(second.records());
+    const fresh = await Device.open(ownerToken);
+    await fresh.synced();
+    expect(groupOf(fresh.row, list.id)).toBe(group);
+    expect(fresh.records()).toEqual(second.records());
   }, 40_000);
 
   test("a shared list only uses the key it came with, whatever the server says", async () => {
@@ -498,7 +528,6 @@ async function sealed(names: string[]) {
     const next = await member.sync.prepareKey(member.account, "another passphrase for all");
     await member.sync.replaceKey(member.account, next);
     await member.sync.runAll(true);
-    await member.sync.rememberKey(member.account, true);
     await member.restart();
     await member.sync.runAll(true);
     expect(saved).toEqual([]);
@@ -511,14 +540,20 @@ async function sealed(names: string[]) {
     expect(person?.familiarity).toBe("verified");
   }, 40_000);
 
-  test("somebody who left an encrypted list comes back once they allow it", async () => {
-    const { owner, member, lists, people, own, name } = await sealed(["Home"]);
+  test("a member who left the RSAuth group must allow readmission to the list", async () => {
+    const { owner, member, memberToken, lists, people, own, name } = await sealed(["Home"]);
     const [{ list, group, task }] = lists;
-    // Turning encryption off leaves the lists of others.
-    await member.sync.disableEncryption(member.account);
+    // Leaving the list and replacing the device-only key requires a new invitation.
+    const memberKey = (await member.sync.groups(member.account)).user;
+    await own.remove(list, memberKey);
+    // The member also leaves the key group, so RSAuth requires consent before readmission.
+    const left = await fetch(`${SERVER}/api/auth/sharing/groups/${group}/leave`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${memberToken}` },
+    });
+    expect(left.status).toBe(204);
     await owner.synced();
-    const again = await member.sync.prepareEncryption(member.account, PASSPHRASE);
-    await member.sync.enableEncryption(member.account, again);
+    await closeToServer(member);
 
     const joining = await people.invite(list, { account: name, role: "editor" });
     const keys = await owner.sync.groups(owner.account);
@@ -575,16 +610,7 @@ async function sealed(names: string[]) {
   });
 
   test("the owner and a member on one device keep one copy of the list", async () => {
-    const ownerToken = await user();
-    const name = newName();
-    const memberToken = await user(NO_SETUP, name);
-    const device = await Device.open(ownerToken);
-    const list = await device.workspace.addProject({ name: "Home", account: device.account });
-    const milk = await device.workspace.addTask({ projectId: list.id, title: "Milk" });
-    await device.synced();
-    await new Sharing(SERVER, ownerToken).invite(list.id, { account: name, role: "viewer" });
-    const own = new Sharing(SERVER, memberToken);
-    await own.accept((await own.invitations())[0].id);
+    const { owner: device, ownerToken, memberToken, list, milk } = await sharing("viewer");
     await device.synced();
     await device.sync.addAccount(
       { kind: "taskies", name: "Other", url: SERVER, order: 1 },
@@ -638,9 +664,9 @@ async function sealed(names: string[]) {
   test("a push whose answer was lost is retried without a duplicate or a lost edit", async () => {
     const { one, two, project, task } = await pair();
     await one.workspace.updateTask(task.id, { notes: "By the fence" });
-    await one.workspace.addTask({ projectId: project.id, title: "Rake leaves" });
+    const added = await one.workspace.addTask({ projectId: project.id, title: "Rake leaves" });
     one.network.lose = (url, init) =>
-      url.endsWith("/sync") && String(init?.body).includes("Rake leaves");
+      url.endsWith("/sync") && String(init?.body).includes(JSON.stringify(added.id));
     await one.fails("offline");
     // Another edit before the retry must not lose to the server's copy of the first try.
     await one.workspace.updateTask(task.id, { notes: "By the old fence" });
@@ -721,10 +747,7 @@ async function sealed(names: string[]) {
     const shared = await pair();
     const { one, two } = shared;
     if (sealed) {
-      await one.sync.enableEncryption(
-        one.account,
-        await one.sync.prepareEncryption(one.account, PASSPHRASE)
-      );
+      await closeToServer(one);
       await one.synced();
       await two.sync.runAll(true);
       await two.sync.unlock(two.account, PASSPHRASE);
@@ -998,7 +1021,7 @@ async function sealed(names: string[]) {
     }
   });
 
-  test("turning encryption on and off keeps every record and file", async () => {
+  test("switching access in both directions keeps every record and file", async () => {
     const token = await user();
     const one = await Device.open(token);
     const { parent, attachment, bytes } = await fill(one);
@@ -1007,13 +1030,10 @@ async function sealed(names: string[]) {
     await two.synced();
     const before = one.records();
 
-    // The second device edits offline while the first turns encryption on.
+    // The second device edits offline while the first switches to Only My Devices.
     two.network.offline = true;
     await two.workspace.updateTask(parent.id, { title: "Book the night train" });
-    await one.sync.enableEncryption(
-      one.account,
-      await one.sync.prepareEncryption(one.account, PASSPHRASE)
-    );
+    await closeToServer(one);
     await one.synced();
     expect(one.records()).toEqual(before);
 
@@ -1033,28 +1053,22 @@ async function sealed(names: string[]) {
     expect(locked.records()).toEqual(one.records());
     expect(await locked.bytes(attachment.id)).toEqual(bytes);
 
-    await one.sync.disableEncryption(one.account);
+    await one.sync.openToServer(one.account);
     await one.synced();
-    // Nobody turned it off on the second device, so it asks before it goes on in plaintext.
-    await two.sync.runAll(true);
-    expect(two.status).toMatchObject({ status: "error", unproven: true });
-    await two.sync.confirmEnded(two.account);
+    // The second device already holds the key that verifies this change.
     await two.synced();
     expect(two.records()).toEqual(one.records());
-    const plain = await Device.open(token);
-    await plain.synced();
-    expect(plain.records()).toEqual(one.records());
-    expect(await plain.bytes(attachment.id)).toEqual(bytes);
+    const fresh = await Device.open(token);
+    await fresh.synced();
+    expect(fresh.records()).toEqual(one.records());
+    expect(await fresh.bytes(attachment.id)).toEqual(bytes);
   });
 
   test("a key replaced on one device is finished on another", async () => {
     const token = await user();
     const one = await Device.open(token);
     const { attachment, bytes } = await fill(one);
-    await one.sync.enableEncryption(
-      one.account,
-      await one.sync.prepareEncryption(one.account, PASSPHRASE)
-    );
+    await closeToServer(one);
     await one.synced();
     const two = await Device.open(token);
     await two.sync.unlock(two.account, PASSPHRASE);

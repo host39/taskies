@@ -2,6 +2,8 @@ use super::*;
 use axum::extract::Json;
 use axum::http::{HeaderMap, Request};
 use axum::{Router, routing};
+use futures_util::{StreamExt, stream};
+use tokio::sync::Notify;
 use tower::ServiceExt;
 
 use crate::config::AssistantConfig;
@@ -30,19 +32,7 @@ async fn requires_a_session_and_is_off_until_configured() {
     assert!(response.body["requestId"].is_string());
 }
 
-#[tokio::test]
-async fn relays_the_stream_with_the_operator_model_and_key() {
-    async fn upstream(headers: HeaderMap, Json(body): Json<Value>) -> impl IntoResponse {
-        assert_eq!(headers[header::AUTHORIZATION], "Bearer provider-fixture");
-        assert_eq!(body["model"], "operator-model");
-        assert_eq!(body["stream"], true);
-        assert_eq!(body["max_tokens"], 4096);
-        assert!(body.get("customOption").is_none());
-        (
-            [(header::CONTENT_TYPE, "text/event-stream")],
-            "data: [DONE]\n\n",
-        )
-    }
+async fn assistant_app(provider: Router) -> (Router, tokio::task::JoinHandle<()>) {
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("test server");
@@ -51,12 +41,9 @@ async fn relays_the_stream_with_the_operator_model_and_key() {
         socket.local_addr().expect("address")
     );
     let peer = tokio::spawn(async move {
-        axum::serve(
-            socket,
-            Router::new().route("/chat/completions", routing::post(upstream)),
-        )
-        .await
-        .expect("serve fake provider");
+        axum::serve(socket, provider)
+            .await
+            .expect("serve fake provider");
     });
     let mut key = HeaderValue::from_static("provider-fixture");
     key.set_sensitive(true);
@@ -71,6 +58,24 @@ async fn relays_the_stream_with_the_operator_model_and_key() {
         ..config()
     })
     .await;
+    (app, peer)
+}
+
+#[tokio::test]
+async fn relays_the_stream_with_the_operator_model_and_key() {
+    async fn upstream(headers: HeaderMap, Json(body): Json<Value>) -> impl IntoResponse {
+        assert_eq!(headers[header::AUTHORIZATION], "Bearer provider-fixture");
+        assert_eq!(body["model"], "operator-model");
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["max_tokens"], 4096);
+        assert!(body.get("customOption").is_none());
+        (
+            [(header::CONTENT_TYPE, "text/event-stream")],
+            "data: [DONE]\n\n",
+        )
+    }
+    let provider = Router::new().route("/chat/completions", routing::post(upstream));
+    let (app, peer) = assistant_app(provider).await;
     let token = sign_up(&app, "assistant_user").await;
     let metadata = call(&app, "GET", "/api/v1/assistant", Some(&token), None).await;
     assert_eq!(
@@ -108,5 +113,52 @@ async fn relays_the_stream_with_the_operator_model_and_key() {
         .expect("response stream")
         .to_bytes();
     assert_eq!(body, "data: [DONE]\n\n");
+    peer.abort();
+}
+
+#[tokio::test]
+async fn signing_out_ends_a_pending_assistant_stream_before_the_next_event() {
+    async fn upstream(State(release): State<Arc<Notify>>) -> impl IntoResponse {
+        let first = stream::once(async { Ok::<_, std::convert::Infallible>("data: first\n\n") });
+        let later = stream::once(async move {
+            release.notified().await;
+            Ok("data: later\n\n")
+        });
+        (
+            [(header::CONTENT_TYPE, "text/event-stream")],
+            Body::from_stream(first.chain(later)),
+        )
+    }
+
+    let release = Arc::new(Notify::new());
+    let provider = Router::new()
+        .route("/chat/completions", routing::post(upstream))
+        .with_state(release.clone());
+    let (app, peer) = assistant_app(provider).await;
+    let token = sign_up(&app, "assistant_user").await;
+    let request = Request::post("/api/v1/assistant")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"messages": []}).to_string()))
+        .expect("request");
+    let reply = app.clone().oneshot(request).await.expect("reply");
+    assert_eq!(reply.status(), StatusCode::OK);
+    let mut body = reply.into_body();
+    let first = tokio::time::timeout(Duration::from_secs(5), body.frame())
+        .await
+        .expect("first event before provider finishes")
+        .expect("first frame")
+        .expect("stream")
+        .into_data()
+        .expect("data");
+    assert_eq!(first, "data: first\n\n");
+
+    let logout = call(&app, "POST", "/api/auth/logout", Some(&token), None).await;
+    assert!(logout.status.is_success(), "{}", logout.body);
+    release.notify_one();
+    let next = tokio::time::timeout(Duration::from_secs(5), body.frame())
+        .await
+        .expect("stream ends after logout");
+    assert!(next.is_none(), "no later event after logout");
     peer.abort();
 }

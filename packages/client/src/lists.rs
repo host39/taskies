@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use http::Method;
-use rsauth::vault::{Group, GroupState, Identity, Keys, Sharing, Trust};
+use rsauth::vault::{Access, Group, GroupState, Identity, Keys, Sharing, Trust};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -109,25 +109,24 @@ pub async fn open(
     groups: BTreeSet<String>,
 ) -> BridgeResult<()> {
     // Whoever holds a key that was replaced could have sealed a sharing key of their own under it.
-    let Some(keys) = cache.keys().and_then(<[Keys]>::first) else {
-        return Ok(());
-    };
+    let keys = cache.key();
     if groups.is_empty() {
         return Ok(());
     }
-    let opened = identity(server, token, keys, cache.sharing.as_ref()).await?;
+    let access = cache.access();
+    let opened = identity(server, token, keys, cache.sharing.as_ref(), access).await?;
     let Some((identity, trust, seen)) = opened else {
         return Ok(());
     };
     cache.sharing = Some(seen);
     for id in groups {
-        let from = trust.epoch(&id).unwrap_or_default();
+        let from = trust.epoch(&id, access).unwrap_or_default();
         let path = format!("api/auth/sharing/groups/{id}?from={from}");
         let Some(state) = get::<GroupState>(server, token, &path).await? else {
             continue;
         };
         // What this learns about the group stays here: an app stores it.
-        match identity.open_group(&mut trust.clone(), &id, &state) {
+        match identity.open_group(&mut trust.clone(), &id, &state, access) {
             Ok(group) => cache.hold(group),
             Err(error) => tracing::warn!(%error, "client.lists.group.refused"),
         }
@@ -141,6 +140,7 @@ async fn identity(
     token: &str,
     keys: &Keys,
     seen: Option<&Seen>,
+    access: Access,
 ) -> BridgeResult<Option<(Identity, Trust, Seen)>> {
     let Some(me) = get::<Value>(server, token, "api/auth/me").await? else {
         return Ok(None);
@@ -152,7 +152,7 @@ async fn identity(
     let kid = keys.kid().to_string();
     let lowest = seen.filter(|seen| seen.kid == kid);
     let lowest = lowest.map_or(0, |seen| seen.revision);
-    match sharing.open(keys, account, lowest) {
+    match sharing.open(keys, account, lowest, access) {
         Ok((identity, trust)) => {
             let revision = sharing.revision;
             Ok(Some((identity, trust, Seen { kid, revision })))
@@ -183,7 +183,7 @@ async fn get<T: DeserializeOwned + Send>(
 #[cfg(test)]
 mod tests {
     use futures_util::FutureExt;
-    use rsauth::vault::{DataKey, Kid, Seat};
+    use rsauth::vault::{Caller, DataKey, Kid, Seat};
     use serde_json::json;
     use taskies_crypto::{Part, Shared};
 
@@ -268,9 +268,18 @@ mod tests {
             key: identity.public(),
             manager: true,
         };
-        let (group, change) = identity
-            .create_group(&mut counting(), &keys(1), trust, GROUP, &[seat])
-            .expect("group");
+        let (group, change) = Group::create(
+            &mut counting(),
+            Caller {
+                identity,
+                keys: &keys(1),
+                access: Access::Server,
+            },
+            trust,
+            GROUP,
+            &[seat],
+        )
+        .expect("group");
         let state = json!({
             "headers": [{ "header": change.header, "signature": change.signature }],
             "grant": change.grants[0].sealed,
@@ -298,7 +307,7 @@ mod tests {
     /// Whether a cache with the account's second key reads `task` on `server`, in a list that
     /// somebody shares with the account.
     fn reads(server: &Stored, task: &Value) -> bool {
-        let mut cache = Cache::sealed(keys(2), vec![keys(1)]);
+        let mut cache = Cache::sealed(keys(2), vec![keys(1)], Access::OnlyMyDevices);
         let row = json!({ "kind": "tasks", "id": "task", "data": task, "seq": 1 });
         let shares = [json!({ "id": "list", "role": "editor", "group": GROUP })];
         cache
@@ -312,7 +321,7 @@ mod tests {
     }
 
     fn opens(server: &Stored, keys: &Keys, seen: Option<&Seen>) -> Option<Seen> {
-        let opened = identity(server, "token", keys, seen).now_or_never();
+        let opened = identity(server, "token", keys, seen, Access::OnlyMyDevices).now_or_never();
         let opened = opened.expect("ready").expect("answers");
         opened.map(|(_, _, seen)| seen)
     }

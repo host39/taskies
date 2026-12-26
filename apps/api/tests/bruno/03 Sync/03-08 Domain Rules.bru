@@ -34,8 +34,15 @@ body:json {
       },
       {
         "kind": "labels",
+        "id": "l-plain",
+        "data": { "id": "l-plain", "name": "errands", "createdAt": 1796376600000, "updatedAt": 1796376600000 },
+        "updatedAt": 1796376600000,
+        "base": null
+      },
+      {
+        "kind": "labels",
         "id": "l-rules",
-        "data": { "id": "l-rules", "name": "errands", "createdAt": 1796376600000, "updatedAt": 1796376600000 },
+        "data": { "kid": "{{kid}}", "sealed": "{{rules}}" },
         "updatedAt": 1796376600000,
         "base": null
       }
@@ -47,7 +54,10 @@ assert {
   res.status: eq 200
   res.body.accepted.length: eq 1
   res.body.accepted[0].id: eq l-rules
-  res.body.rejected.length: eq 2
+  res.body.rejected.length: eq 3
+  res.body.rejected[2].id: eq l-plain
+  res.body.rejected[2].reason: eq invalid
+  res.body.rejected[2].code: eq ENCRYPTION_REQUIRED
   res.body.rejected[0].reason: eq invalid
   res.body.rejected[0].message: eq "The tasks record is invalid: title: must not be empty."
   res.body.rejected[1].message: eq "The tasks record is invalid: recurrence: a recurring task needs a due date."
@@ -56,5 +66,5 @@ assert {
 docs {
   **Endpoint:** `POST /api/v1/sync`
 
-  **This test verifies:** plaintext records pass the domain rules of `taskies-domain`, not only its shape: a blank title and a recurring task without a due date are rejected as `invalid` with a message naming the field, while the valid label still applies.
+  **This test verifies:** invalid tasks fail domain validation, a well-formed plaintext label is refused with `ENCRYPTION_REQUIRED`, and the sealed label still applies.
 }

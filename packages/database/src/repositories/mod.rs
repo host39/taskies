@@ -7,6 +7,10 @@ pub mod backups;
 pub mod records;
 pub mod shares;
 
+#[cfg(test)]
+#[path = "../../tests/support/registered.rs"]
+mod registered;
+
 pub use crate::repositories::backups::SqlxBackupRepository;
 pub use crate::repositories::records::SqlxRecordRepository;
 pub use crate::repositories::shares::SqlxShareRepository;

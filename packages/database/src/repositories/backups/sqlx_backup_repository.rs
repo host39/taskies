@@ -241,8 +241,7 @@ impl BackupRepository for SqlxBackupRepository {
 
 #[cfg(test)]
 mod tests {
-    use rsauth::opaque::{Registration, generate_setup};
-    use rsauth::{AuthConfig, ClientInfo, EncryptionConfig, RsAuth};
+    use crate::repositories::registered::register;
     use sqlx::PgPool;
     use taskies_core::Schedule;
 
@@ -250,49 +249,7 @@ mod tests {
 
     /// Migrates the throwaway database and registers an account to own the backups.
     async fn setup(pool: &PgPool) -> Uuid {
-        crate::operations::migrate::prepare(pool, true)
-            .await
-            .expect("migrated");
-        let config = AuthConfig::builder()
-            .public_url("https://tasks.example.com")
-            .setup_token("a-long-enough-setup-token")
-            .opaque_setup(generate_setup())
-            .encryption(
-                EncryptionConfig::new("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
-                    .expect("valid key"),
-            )
-            .registration(rsauth::Signups::Open)
-            .build()
-            .expect("valid config");
-        let auth = RsAuth::builder()
-            .pool(pool.clone())
-            .config(config)
-            .build()
-            .await
-            .expect("built");
-        let password = "correct horse battery";
-        let opaque = auth.opaque().expect("password sign-in");
-        let (registration, request) = Registration::start(password).expect("starts");
-        let step = opaque
-            .register_start("ada", &request)
-            .await
-            .expect("answered");
-        let registered = registration
-            .finish(password, &step.response)
-            .expect("finishes");
-        opaque
-            .register_finish(
-                step.token.expose(),
-                "ada",
-                Some("a-long-enough-setup-token"),
-                &registered.upload,
-                &ClientInfo::new(None, "test"),
-            )
-            .await
-            .expect("registered")
-            .user
-            .id
-            .as_uuid()
+        register(pool, "ada").await.1.user.id.as_uuid()
     }
 
     #[sqlx::test(migrations = false)]

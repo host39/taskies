@@ -1,5 +1,4 @@
-//! The sync service's view of rsauth's key vault (`docs/e2ee.md`): only whether a user has one,
-//! and its current key, and the same of the groups a user is in.
+//! The sync service's view of rsauth's current account and group keys.
 
 use async_trait::async_trait;
 use rsauth::{GroupId, RsAuth, UserId, VaultStatus};
@@ -19,12 +18,8 @@ impl AuthVaults {
 #[async_trait]
 impl Vaults for AuthVaults {
     async fn status(&self, user: Uuid) -> DomainResult<Option<VaultStatus>> {
-        // The composition root turns the vault on, so a missing service is a setup error.
-        let service = self
-            .auth
+        self.auth
             .vault()
-            .ok_or_else(|| DomainError::internal("api.vault.missing", "the rsauth vault is off"))?;
-        service
             .status(UserId::from(user))
             .await
             .map_err(|error| DomainError::internal("api.vault.status.failed", error))
@@ -35,12 +30,9 @@ impl Vaults for AuthVaults {
         let Ok(group) = GroupId::parse(group, "group") else {
             return Ok(None);
         };
-        // On with the vault.
-        let service = self
+        let place = self
             .auth
             .sharing()
-            .ok_or_else(|| DomainError::internal("api.vault.missing", "the rsauth vault is off"))?;
-        let place = service
             .membership(group, UserId::from(user))
             .await
             .map_err(|error| DomainError::internal("api.vault.group.failed", error))?;

@@ -14,6 +14,9 @@ type Asking = { resolve: () => void; reject: (error: Error) => void };
 
 /** How the person can confirm it is them: the password, and the address that gets a code. */
 type Ways = { password: boolean; email?: string };
+const PASSWORD_ONLY: Ways = { password: true };
+const EMAIL_EXPLANATION =
+  "Confirm your password to change or remove the email address. If this account has no password, sign in again first.";
 
 /**
  * Asks the person to confirm it is them, for `confirmed`: `confirm`, and the `dialog` to render. A
@@ -21,7 +24,8 @@ type Ways = { password: boolean; email?: string };
  */
 export function useReauth(
   url: string,
-  token: string
+  token: string,
+  passwordOnly = false
 ): { confirm: () => Promise<void>; dialog: ReactNode } {
   const [asking, setAsking] = useState<Asking | null>(null);
   const confirm = () =>
@@ -32,6 +36,8 @@ export function useReauth(
     <ReauthDialog
       url={url}
       token={token}
+      initial={passwordOnly ? PASSWORD_ONLY : undefined}
+      explanation={passwordOnly ? EMAIL_EXPLANATION : undefined}
       onDone={() => {
         setAsking(null);
         asking.resolve();
@@ -51,6 +57,7 @@ export function ReauthDialog({
   url,
   token,
   initial,
+  explanation = "A new way to sign in needs a fresh confirmation. The password stays on this device.",
   onDone,
   onCancel,
 }: {
@@ -58,6 +65,7 @@ export function ReauthDialog({
   token: string;
   /** The ways when already known (tests); asked from the server otherwise. */
   initial?: Ways;
+  explanation?: string;
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -117,12 +125,8 @@ export function ReauthDialog({
       className="md:w-[min(28rem,calc(100vw-2rem))]"
     >
       <form onSubmit={submit} className="space-y-3 p-5">
-        <h2 className="text-base font-bold">Confirm it's you</h2>
-        <p className="text-sm text-muted">
-          {mailed
-            ? `We sent a code to ${email}.`
-            : "A new way to sign in needs a fresh confirmation. The password stays on this device."}
-        </p>
+        <h2 className="text-base font-bold">Confirm It's You</h2>
+        <p className="text-sm text-muted">{mailed ? `We sent a code to ${email}.` : explanation}</p>
         {asks && (
           <Field id={id} label={mailed ? "Code" : "Password"}>
             <input

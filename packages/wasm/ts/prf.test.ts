@@ -9,6 +9,7 @@ import {
   changeVault,
   createVault,
   credentialJson,
+  deviceKey,
   evaluationOptions,
   isRpId,
   isVaultError,
@@ -32,8 +33,9 @@ beforeAll(async () => {
   await loadCrypto({
     module_or_path: await readFile(new URL("taskies_crypto_wasm_bg.wasm", pkg)),
   });
-  const created = createVault("correct horse battery", 1);
-  vault = { header: { ...created.vault, epoch: 1 }, keys: created.keys };
+  const created = createVault("01890a5d-ac96-774b-bcce-b302099a8057", deviceKey().publicKey, 1);
+  const { scheme, kid, verifier, seal, slots } = created.vault;
+  vault = { header: { scheme, kid, verifier, seal, slots, epoch: 1 }, keys: created.keys };
 });
 
 function thrown(run: () => unknown): unknown {

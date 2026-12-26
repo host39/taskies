@@ -146,7 +146,11 @@ async fn encrypt(app: &Router, signed: &Signed) -> Keys {
         keys.password(&mut random, &ids[1], "Password", &signed.export_key)
             .expect("password slot"),
     ];
-    let body = serde_json::to_value(keys.create(slots, 1).expect("vault")).expect("json");
+    let identity = crate::helpers::testing::vault_identity(app, &signed.token, &mut random).await;
+    let vault = keys
+        .create(&mut random, &identity, slots, None, 1)
+        .expect("vault");
+    let body = serde_json::to_value(vault).expect("json");
     let created = call(
         app,
         "POST",

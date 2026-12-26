@@ -3,7 +3,6 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import {
   createGroup,
-  createVault,
   generateIdentity,
   newKeys,
   openSharing,
@@ -13,6 +12,7 @@ import {
 } from "@taskies/wasm/crypto";
 import { loadTestCrypto } from "@test/domain";
 import { FakeSharing } from "@test/sharing";
+import { testVault } from "@test/vault";
 import { Groups, SharingRoutes, type SharingSeen } from "@web/sync/groups";
 import type { VaultInput } from "@web/sync/types";
 
@@ -26,20 +26,22 @@ const input = {
 /** An account with a sharing key under its first data key. */
 async function account() {
   const server = new FakeSharing();
-  const vault = createVault("correct horse battery", 1);
-  const header = { ...vault.vault, epoch: 1 } as VaultHeader;
+  const vault = testVault();
+  const header: VaultHeader = { ...vault.header };
   const routes = new SharingRoutes(async (url, init) => {
     const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
     const target = new URL(url);
     if (target.pathname === "/api/auth/me") return Response.json({ data: { id: server.user } });
     return server.answer(target, init?.method ?? "GET", body, header);
   });
-  const load = (key: VaultKeys, seen?: SharingSeen) => Groups.load(routes, input, key, seen);
+  const load = (key: VaultKeys, seen?: SharingSeen) =>
+    Groups.load(routes, input, key, "only_my_devices", seen);
   const groups = await load(vault.keys);
   /** Replaces both keys, as the server stores them in one step. */
   const replace = async () => {
     const { keys } = newKeys("a passphrase for the new key").replacement;
-    const update = await groups.replace(keys);
+    const carried = await groups.carry();
+    const update = saveSharing(carried.identity, keys, carried.trust, carried.revision);
     header.kid = keys.kid;
     server.save(update, header);
     return keys;
@@ -87,9 +89,9 @@ describe("a replaced key", () => {
     const { server, old, load, replace } = await account();
     if (!server.state) throw new Error("no sharing key");
 
-    const stolen = openSharing(server.state, old, server.user, 0);
+    const stolen = openSharing(server.state, old, server.user, 0, "only_my_devices");
     const next = await load(await replace());
-    const { group, change } = createGroup(stolen.identity, old, stolen.trust);
+    const { group, change } = createGroup(stolen.identity, old, stolen.trust, "only_my_devices");
     server.keep(change as Parameters<FakeSharing["keep"]>[0]);
     await expect(next.open(group.header.group)).rejects.toThrow("do not match");
   });

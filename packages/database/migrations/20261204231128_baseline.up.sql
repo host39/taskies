@@ -1,5 +1,8 @@
 -- baseline: the whole Taskies schema. Until 1.0.0 schema changes edit this file (issue #185).
 --
+-- Every owner and member references the vault. Starting over removes the old data and access
+-- even though the login remains. Account deletion cascades through the same vault.
+--
 -- records: the records the Taskies API syncs (docs/sync.md, "Taskies API"). Each row is one
 -- record of a device store as JSON; a deletion keeps its row as a tombstone (data null) so every
 -- device learns about it. `seq` comes from one global sequence and is set on every write.
@@ -11,7 +14,7 @@ CREATE TABLE records (
   created_at timestamptz NOT NULL DEFAULT now(),
   seq        bigint      NOT NULL,
   updated_at bigint      NOT NULL,
-  user_id    uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  user_id    uuid        NOT NULL REFERENCES auth.vaults (user_id) ON DELETE CASCADE,
   kind       text        NOT NULL CHECK (kind IN (
     'projects', 'sections', 'labels', 'tasks', 'filters', 'views', 'settings', 'timeEntries',
     'attachments'
@@ -98,8 +101,8 @@ CREATE TABLE list_members (
   created_at  timestamptz NOT NULL DEFAULT now(),
   accepted_at timestamptz,
   id          uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-  owner_id    uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
-  user_id     uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  owner_id    uuid        NOT NULL REFERENCES auth.vaults (user_id) ON DELETE CASCADE,
+  user_id     uuid        NOT NULL REFERENCES auth.vaults (user_id) ON DELETE CASCADE,
   list_id     text        NOT NULL,
   role        text        NOT NULL CHECK (role IN ('editor', 'viewer')),
   invited_as  text        NOT NULL,
@@ -117,7 +120,7 @@ COMMENT ON COLUMN list_members.invited_as IS 'The username or email address the 
 
 CREATE TABLE record_exits (
   seq     bigint NOT NULL,
-  user_id uuid   NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  user_id uuid   NOT NULL REFERENCES auth.vaults (user_id) ON DELETE CASCADE,
   kind    text   NOT NULL,
   id      text   NOT NULL,
   PRIMARY KEY (user_id, kind, id)
@@ -148,17 +151,27 @@ CREATE TRIGGER records_changed
 AFTER UPDATE ON records REFERENCING OLD TABLE AS before NEW TABLE AS after
 FOR EACH STATEMENT EXECUTE FUNCTION leave_changed_lists();
 
--- Deletions run before each row, not after: deleting an account cascades to its records and its
+-- Deletions run before each row, not after: deleting a vault cascades to its records and its
 -- lists' members in one command, and either one still needs to see the other.
 CREATE FUNCTION leave_deleted_list() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  recipient uuid;
+  failed_constraint text;
 BEGIN
-  INSERT INTO record_exits (user_id, kind, id, seq)
-  SELECT member.user_id, OLD.kind, OLD.id, nextval('records_seq')
-  FROM list_members member
-  JOIN auth.users account ON account.id = member.user_id
-  WHERE member.owner_id = OLD.user_id AND member.list_id = OLD.list_id
-    AND member.accepted_at IS NOT NULL
-  ON CONFLICT (user_id, kind, id) DO UPDATE SET seq = EXCLUDED.seq;
+  FOR recipient IN
+    SELECT user_id FROM list_members
+    WHERE owner_id = OLD.user_id AND list_id = OLD.list_id AND accepted_at IS NOT NULL
+  LOOP
+    BEGIN
+      INSERT INTO record_exits (user_id, kind, id, seq)
+      VALUES (recipient, OLD.kind, OLD.id, nextval('records_seq'))
+      ON CONFLICT (user_id, kind, id) DO UPDATE SET seq = EXCLUDED.seq;
+    EXCEPTION WHEN foreign_key_violation THEN
+      GET STACKED DIAGNOSTICS failed_constraint = CONSTRAINT_NAME;
+      -- The same cascade can be removing the recipient's vault.
+      IF failed_constraint <> 'record_exits_user_id_fkey' THEN RAISE; END IF;
+    END;
+  END LOOP;
   IF OLD.kind = 'projects' THEN
     DELETE FROM list_members WHERE owner_id = OLD.user_id AND list_id = OLD.list_id;
   END IF;
@@ -170,16 +183,21 @@ CREATE TRIGGER records_deleted
 BEFORE DELETE ON records FOR EACH ROW WHEN (OLD.list_id IS NOT NULL)
 EXECUTE FUNCTION leave_deleted_list();
 
--- A member left a list, or was removed: everything in it leaves with them. An account being
--- deleted has nothing left to tell.
+-- A member left a list, or was removed: everything in it leaves with them. A deleted vault
+-- has no device left to tell, even when the account remains.
 CREATE FUNCTION leave_records() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  failed_constraint text;
 BEGIN
   INSERT INTO record_exits (user_id, kind, id, seq)
   SELECT OLD.user_id, record.kind, record.id, nextval('records_seq')
   FROM records record
   WHERE record.user_id = OLD.owner_id AND record.list_id = OLD.list_id
-    AND EXISTS (SELECT 1 FROM auth.users WHERE id = OLD.user_id)
   ON CONFLICT (user_id, kind, id) DO UPDATE SET seq = EXCLUDED.seq;
+  RETURN OLD;
+EXCEPTION WHEN foreign_key_violation THEN
+  GET STACKED DIAGNOSTICS failed_constraint = CONSTRAINT_NAME;
+  IF failed_constraint <> 'record_exits_user_id_fkey' THEN RAISE; END IF;
   RETURN OLD;
 END;
 $$;
@@ -190,7 +208,7 @@ EXECUTE FUNCTION leave_records();
 
 -- Server backups (docs/backup.md, "Server Backups"). backup_settings holds each
 -- user's schedule and the state of its runs; backups lists the stored backups, whose files live
--- in the backup storage (BACKUP_DIR), apart from the database. Deleting a user deletes both
+-- in the backup storage (BACKUP_DIR), apart from the database. Deleting a vault deletes both
 -- rows; the cleanup job then deletes the files.
 
 CREATE TABLE backup_settings (
@@ -200,7 +218,7 @@ CREATE TABLE backup_settings (
   minute     smallint    NOT NULL CHECK (minute BETWEEN 0 AND 1439),
   keep       smallint    NOT NULL CHECK (keep >= 1),
   weekday    smallint    NOT NULL CHECK (weekday BETWEEN 0 AND 6),
-  user_id    uuid        PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+  user_id    uuid        PRIMARY KEY REFERENCES auth.vaults (user_id) ON DELETE CASCADE,
   schedule   text        NOT NULL CHECK (schedule IN ('off', 'daily', 'weekly')),
   zone       text        NOT NULL,
   error      text
@@ -216,7 +234,7 @@ CREATE TABLE backups (
   created_at timestamptz NOT NULL,
   size       bigint      NOT NULL CHECK (size >= 0),
   id         uuid        PRIMARY KEY,
-  user_id    uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  user_id    uuid        NOT NULL REFERENCES auth.vaults (user_id) ON DELETE CASCADE,
   trigger    text        NOT NULL CHECK (trigger IN ('manual', 'scheduled', 'restore')),
   kid        text,
   counts     jsonb       NOT NULL DEFAULT '{}'

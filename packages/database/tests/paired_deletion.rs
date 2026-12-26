@@ -1,3 +1,5 @@
+mod support;
+
 use std::sync::Arc;
 
 use serde_json::json;
@@ -6,22 +8,13 @@ use taskies_core::SyncService;
 use taskies_core::testing::e2ee::{FixedVault, kid};
 use taskies_core::{Kind, RecordRepository, Write};
 use taskies_database::SqlxRecordRepository;
-use uuid::Uuid;
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
 async fn paired_task_tombstone_keeps_only_leaf_proof(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    sqlx::raw_sql("CREATE SCHEMA auth; CREATE TABLE auth.users (id uuid PRIMARY KEY)")
-        .execute(&pool)
-        .await?;
-    sqlx::migrate!("./migrations").run(&pool).await?;
-    let owner = Uuid::new_v4();
-    sqlx::query("INSERT INTO auth.users VALUES ($1)")
-        .bind(owner)
-        .execute(&pool)
-        .await?;
+    let [owner] = support::accounts(&pool).await;
     let records = SqlxRecordRepository::new(pool.clone());
     let server = "https://plan.example.org";
     let remote = "01934567-89ab-7cde-8fab-123456789abc";

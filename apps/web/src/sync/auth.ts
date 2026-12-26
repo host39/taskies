@@ -8,11 +8,11 @@
 // also gives the export key (rsauth ADR-016) that unlocks the vault's password slot: it is
 // returned to the caller, held in memory only, and zeroed once used. A password sign-in under the
 // server's previous OPAQUE setup moves the record to the current one right away (the rekey of
-// rsauth ADR-017), in the same worker, which still holds the password. The schemas mirror the parts of
-// `@rsauth/contracts` (rsauth `docs/integration.md`, section 10) the app reads; the package
-// itself is not a dependency yet, so these are kept to what is used. Every sign-in is made for the
+// rsauth ADR-017), in the same worker, which still holds the password. The response schemas
+// cover the fields the app reads. Every sign-in is made for the
 // server it goes to (`@web/sync/bind`).
 
+import { codeForServer } from "@rsauth/contracts";
 import { apiRoutes, errorResponseSchema } from "@taskies/contracts";
 import { isOpaqueError } from "@taskies/wasm/crypto";
 import { log } from "@web/logging";
@@ -319,6 +319,28 @@ export async function setupStatus(url: string, fetcher?: Fetch): Promise<Setup> 
 }
 
 const WRONG = "Wrong username or password.";
+const SIGN_IN_HELP =
+  "If you still can’t sign in, try a device you’ve used before, reset your password, or ask an administrator.";
+
+function passwordSignInFailure(caught: unknown): never {
+  if (caught instanceof AuthError && caught.code === "INVALID_CREDENTIALS") {
+    throw new AuthError(`${WRONG} ${SIGN_IN_HELP}`, caught.status, caught.code, caught.field);
+  }
+  throw caught;
+}
+
+async function mailedCode(url: string, typed: string): Promise<string> {
+  const code = await codeForServer(url, typed.trim());
+  if (!code) {
+    throw new AuthError(
+      "Enter the complete code from the email for this server.",
+      400,
+      "INVALID_CODE",
+      "code"
+    );
+  }
+  return code;
+}
 
 /** A server that does not take a sign-in made for its address. */
 function refusedAddress(url: string): string {
@@ -502,8 +524,10 @@ export async function signIn(
   const started = await first(flow, async () => {
     const options = { method: "POST", body, fetcher };
     return (await call(loginStartSchema, url, apiRoutes.opaqueLoginStart, options)).data;
-  });
-  const { message, exportKey, serverProof } = await second(flow, started.credentialResponse);
+  }).catch(passwordSignInFailure);
+  const { message, exportKey, serverProof } = await second(flow, started.credentialResponse).catch(
+    passwordSignInFailure
+  );
   const finish = { login: started.login, credentialFinalization: message, serverProof };
   const outcome = await first(flow, () =>
     finished(exportKey, async () => {
@@ -775,7 +799,8 @@ export async function emailVerify(
   body: { email: string; code: string } | { token: string },
   fetcher?: Fetch
 ): Promise<SignIn | MfaStep> {
-  const input = "token" in body ? body : { email: body.email.trim(), code: body.code.trim() };
+  const input =
+    "token" in body ? body : { email: body.email.trim(), code: await mailedCode(url, body.code) };
   return (
     await call(outcomeSchema, url, apiRoutes.emailVerify, { method: "POST", body: input, fetcher })
   ).data;
@@ -925,7 +950,8 @@ export async function resetPassword(
   body: { email: string; code: string } | { token: string },
   fetcher?: Fetch
 ): Promise<z.output<typeof enrollmentSchema>["data"]> {
-  const input = "token" in body ? body : { email: body.email.trim(), code: body.code.trim() };
+  const input =
+    "token" in body ? body : { email: body.email.trim(), code: await mailedCode(url, body.code) };
   const options = { method: "POST", body: input, fetcher };
   return (await call(enrollmentSchema, url, apiRoutes.passwordReset, options)).data;
 }
@@ -1050,25 +1076,25 @@ export type Registration = {
 /** A fresh second factor: a code (authenticator or recovery) or a security key's assertion. */
 export type Proof = { code: string } | { credential: Assertion };
 
-/** Mails a code to the account's own `email`, which confirms the person like the password does. */
+/** Mails a code to verify the new address, or to confirm the existing address. */
 export async function mailConfirmation(
   url: string,
   token: string,
   email: string,
   fetcher?: Fetch
 ): Promise<void> {
-  const options = { method: "POST", body: { email }, token, fetcher };
+  const options = { method: "POST", body: { email: email.trim() }, token, fetcher };
   await call(z.unknown(), url, apiRoutes.emailChange, options);
 }
 
-/** Confirms the person with the code of {@link mailConfirmation}. */
+/** Verifies the address with the code of {@link mailConfirmation}. */
 export async function confirmMailed(
   url: string,
   token: string,
   code: string,
   fetcher?: Fetch
 ): Promise<void> {
-  const options = { method: "POST", body: { code: code.trim() }, token, fetcher };
+  const options = { method: "POST", body: { code: await mailedCode(url, code) }, token, fetcher };
   await call(z.unknown(), url, apiRoutes.emailConfirm, options);
 }
 

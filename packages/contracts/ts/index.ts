@@ -19,13 +19,13 @@ import type { PairedTaskCreate } from "@contracts/generated/PairedTaskCreate";
 import type { PairedTaskNotes } from "@contracts/generated/PairedTaskNotes";
 import type { PairedTaskTitle } from "@contracts/generated/PairedTaskTitle";
 import type { PairedTimeSnapshot } from "@contracts/generated/PairedTimeSnapshot";
-import type { PlaintextSyncRequest } from "@contracts/generated/PlaintextSyncRequest";
 import type { PushChange } from "@contracts/generated/PushChange";
 import type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 import type { RecordVersion } from "@contracts/generated/RecordVersion";
 import type { RejectedChange } from "@contracts/generated/RejectedChange";
 import type { RestoreRequest } from "@contracts/generated/RestoreRequest";
 import type { RestoreResult } from "@contracts/generated/RestoreResult";
+import type { RetireProjectRequest } from "@contracts/generated/RetireProjectRequest";
 import type { RootResponse } from "@contracts/generated/RootResponse";
 import type { SharedList } from "@contracts/generated/SharedList";
 import type { SyncRecord } from "@contracts/generated/SyncRecord";
@@ -61,13 +61,13 @@ export type { PairedTaskNotes } from "@contracts/generated/PairedTaskNotes";
 export type { PairedTaskTitle } from "@contracts/generated/PairedTaskTitle";
 export type { PairedTimeRequest } from "@contracts/generated/PairedTimeRequest";
 export type { PairedTimeSnapshot } from "@contracts/generated/PairedTimeSnapshot";
-export type { PlaintextSyncRequest } from "@contracts/generated/PlaintextSyncRequest";
 export type { PushChange } from "@contracts/generated/PushChange";
 export type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 export type { RecordVersion } from "@contracts/generated/RecordVersion";
 export type { RejectedChange } from "@contracts/generated/RejectedChange";
 export type { RestoreRequest } from "@contracts/generated/RestoreRequest";
 export type { RestoreResult } from "@contracts/generated/RestoreResult";
+export type { RetireProjectRequest } from "@contracts/generated/RetireProjectRequest";
 export type { RootResponse } from "@contracts/generated/RootResponse";
 export type { SharedList } from "@contracts/generated/SharedList";
 export type { SyncRecord } from "@contracts/generated/SyncRecord";
@@ -179,7 +179,6 @@ export const apiRoutes = {
   passkeyFinish: "/api/auth/passkey/finish",
   sync: "/api/v1/sync",
   syncRetire: "/api/v1/sync/retire",
-  syncPlaintext: "/api/v1/sync/plaintext",
   syncStatus: "/api/v1/sync/status",
   pairedTime: "/api/v1/sync/paired-time",
   pairedLabel: "/api/v1/sync/paired-label",
@@ -331,11 +330,11 @@ export const syncRequestSchema = z.object({
   pairedDelete: pairedTaskDeleteSchema.optional(),
 }) satisfies z.ZodType<SyncRequest>;
 
-/** `POST /api/v1/sync/plaintext`: the sync of a device that turns encryption off. */
-export const plaintextSyncRequestSchema = z.object({
+/** `POST /api/v1/sync/retire`: atomically remove a verified source project. */
+export const retireProjectRequestSchema = z.object({
   cursor: seqSchema.optional(),
   push: z.array(pushChangeSchema).max(MAX_PUSH).optional(),
-}) satisfies z.ZodType<PlaintextSyncRequest>;
+}) satisfies z.ZodType<RetireProjectRequest>;
 
 export const acceptedChangeSchema = z.object({
   kind: z.string(),

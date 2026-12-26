@@ -17,8 +17,12 @@ pub enum Unlock<'a> {
 
 /// Opens the vault with the first slot of the matching kind that the secret unlocks, and
 /// returns the keys and that slot's id. rsauth checks the vault's seal with the key it opened,
-/// and that the epoch is not below `seen`, the highest this device stored.
-pub fn open(header: &Header, secret: &Unlock<'_>, seen: i64) -> BridgeResult<(Keys, String)> {
+/// and that the epoch is not below `seen` ([`rsauth::vault::Memory::seen`]).
+pub fn open(
+    header: &Header,
+    secret: &Unlock<'_>,
+    seen: Option<i64>,
+) -> BridgeResult<(Keys, String)> {
     let recovery;
     let (kind, secret) = match secret {
         Unlock::Passphrase(text) => (SlotKind::Passphrase, Secret::Passphrase(text)),
@@ -46,7 +50,7 @@ pub fn open(header: &Header, secret: &Unlock<'_>, seen: i64) -> BridgeResult<(Ke
     }
     let mut last = BridgeError::WrongSecret;
     for id in slots {
-        match rsauth::vault::unlock(header, id, &secret, Some(seen)) {
+        match rsauth::vault::unlock(header, id, &secret, seen) {
             Ok(keys) => return Ok((keys, id.to_owned())),
             Err(rsauth::vault::VaultError::WrongSecret) => {}
             Err(error) => last = error.into(),
@@ -64,7 +68,7 @@ pub async fn unlock(
     header: Header,
     export_key: Option<&[u8]>,
     typed: &str,
-    seen: i64,
+    seen: Option<i64>,
 ) -> BridgeResult<Keys> {
     let mut opened = None;
     if let Some(export_key) = export_key
@@ -106,7 +110,7 @@ pub async fn used(server: &impl Api, token: &str, slot: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rsauth::vault::{DataKey, Kid, new_id};
+    use rsauth::vault::{DataKey, Identity, Kid, new_id};
 
     fn source() -> impl FnMut(&mut [u8]) {
         let mut counter = 0u8;
@@ -126,14 +130,27 @@ mod tests {
         let slot = keys
             .recovery(&mut source, &id, "Recovery key", &recovery)
             .expect("slot");
-        let header = keys.create(vec![slot], 1).expect("vault").header();
+        let identity = Identity::generate(&mut source, "01890a5d-ac96-774b-bcce-b302099a8057")
+            .expect("identity");
+        let made = keys
+            .create(&mut source, &identity, vec![slot], None, 1)
+            .expect("vault");
+        let header = Header {
+            scheme: made.scheme,
+            kid: made.kid,
+            epoch: made.epoch,
+            seal: made.seal,
+            verifier: made.verifier,
+            slots: made.slots,
+        };
         (keys, recovery, header)
     }
 
     #[test]
     fn a_recovery_key_unlocks() {
         let (keys, recovery, header) = vault();
-        let (opened, _) = open(&header, &Unlock::Recovery(&recovery.format()), 0).expect("unlock");
+        let (opened, _) =
+            open(&header, &Unlock::Recovery(&recovery.format()), None).expect("unlock");
         assert_eq!(opened.key().bytes(), keys.key().bytes());
         assert_eq!(opened.kid().to_string(), header.kid);
     }
@@ -144,11 +161,11 @@ mod tests {
         let mut source = |bytes: &mut [u8]| bytes.fill(42);
         let other = RecoveryKey::generate(&mut source);
         assert!(matches!(
-            open(&header, &Unlock::Recovery(&other.format()), 0),
+            open(&header, &Unlock::Recovery(&other.format()), None),
             Err(BridgeError::WrongSecret)
         ));
         assert!(matches!(
-            open(&header, &Unlock::Passphrase("long enough passphrase"), 0),
+            open(&header, &Unlock::Passphrase("long enough passphrase"), None),
             Err(BridgeError::NoSlot(_))
         ));
     }

@@ -10,7 +10,7 @@ taskies-mcp: Taskies tools for AI clients, with end-to-end encryption.
 
 Usage:
   taskies-mcp [--profile NAME] login --server URL [--username NAME] [--token] [--recovery]
-  taskies-mcp [--profile NAME] unlock [--recovery] [--encryption-off]
+  taskies-mcp [--profile NAME] unlock [--recovery]
   taskies-mcp [--profile NAME] lock
   taskies-mcp [--profile NAME] logout
   taskies-mcp [--profile NAME] status
@@ -20,14 +20,13 @@ Usage:
                    [--origin ORIGIN]...
 
 login signs in with a password (or a pasted session token with --token) and unlocks the
-account's key vault with its encryption passphrase (or a recovery key with --recovery).
+account's key vault. While the server can open the account nothing more is asked; when only your
+devices can, it asks for the encryption passphrase (or a recovery key with --recovery).
 The session and the data key are kept in the system's secret store; set
-TASKIES_MCP_STORE=file to keep them in a private file instead. Once an account was
-unlocked here, a server that reports no encryption is refused until you confirm with
---encryption-off (after turning encryption off in the Taskies app).
+TASKIES_MCP_STORE=file to keep them in a private file instead.
 
 http serves the tools over HTTP at POST /mcp for many people, each signed in through
-this server's own OAuth sign-in page with their Taskies account (encrypted or not).
+this server's own OAuth sign-in page with their Taskies account.
 --url (TASKIES_MCP_URL) is the https:// address AI clients reach it at. It listens on
 127.0.0.1:3100 by default (TASKIES_MCP_LISTEN) and reaches the API at --server
 (TASKIES_MCP_SERVER). When that is an internal address, --app-url (TASKIES_MCP_APP_URL)
@@ -111,11 +110,10 @@ async fn run(args: Vec<String>) -> BridgeResult<()> {
                 username: value("--username"),
                 token: flag("--token"),
                 recovery: flag("--recovery"),
-                off: flag("--encryption-off"),
             };
             commands::login(&store, &profile, options).await
         }
-        "unlock" => commands::unlock(&store, flag("--recovery"), flag("--encryption-off")).await,
+        "unlock" => commands::unlock(&store, flag("--recovery")).await,
         "lock" => commands::lock(&store),
         "logout" => commands::logout(&store).await,
         "status" => commands::status(&store).await,

@@ -28,11 +28,11 @@ type Request =
 /** Account state is shared with Milestones and can change during a transfer. */
 type Accounts = {
   serialize<T>(id: string, job: (signal: AbortSignal) => Promise<T>): Promise<T>;
-  requirePlain(id: string, signal: AbortSignal, scheduled: boolean): Promise<void>;
+  requireOpen(id: string, signal: AbortSignal, scheduled: boolean): Promise<void>;
   identify(id: string, signal: AbortSignal): Promise<{ taskies: string; owner: string }>;
   ownership(id: string): (projectId: string) => boolean;
   eligible(id: string): boolean;
-  plain(id: string): boolean;
+  open(id: string): boolean;
   blocked(id: string): boolean;
 };
 
@@ -181,7 +181,7 @@ export class HabitsLinks {
   run(id: string, request?: Request, scheduled = false) {
     return this.accounts.serialize(id, async (signal) => {
       try {
-        await this.accounts.requirePlain(id, signal, scheduled);
+        await this.accounts.requireOpen(id, signal, scheduled);
         await this.transfer(id, signal, request);
       } catch (error) {
         if (signal.aborted) throw new Error("The link operation was canceled.");
@@ -255,7 +255,7 @@ export class HabitsLinks {
     const action = await this.action(id, link, request);
     if (action) await references(link, peer, token, action, signal, this.now());
     signal.throwIfAborted();
-    if (!this.accounts.plain(id) || !this.accounts.eligible(id)) throw inactive();
+    if (!this.accounts.open(id) || !this.accounts.eligible(id)) throw inactive();
     const owns = this.accounts.ownership(id);
     const add = action && "add" in action ? action.add : undefined;
     if (add && !owns(add.projectId)) throw different();

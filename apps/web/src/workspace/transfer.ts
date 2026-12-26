@@ -63,7 +63,7 @@ export function copyProject(
         ...row,
         id: mapped(projects, row.id),
         parentId: row.parentId ? mapped(projects, row.parentId) : null,
-        defaults: row.defaults ? defaults(row.defaults) : row.defaults,
+        ...(row.defaults ? { defaults: defaults(row.defaults) } : {}),
       })),
     },
     sections: {

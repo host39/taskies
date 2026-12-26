@@ -2,9 +2,9 @@
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { type Account, createProject } from "@taskies/wasm";
-import { createVault } from "@taskies/wasm/crypto";
 import { FakeKey, fakeApp, fakeBrowser } from "@test/authenticator";
 import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { testVault } from "@test/vault";
 import { Slots, UnlockDialog } from "@web/components/Accounts/Encryption";
 import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
@@ -46,11 +46,11 @@ beforeAll(async () => {
   await loadTestCrypto();
   const other = new MemoryStore();
   lockedSpace = await Workspace.open(other);
-  const vault = createVault("correct horse battery", 1).vault;
+  const vault = testVault().header;
   locked = await Sync.open(lockedSpace, other, {
     taskies: {
       run: async () => ({
-        state: { cursor: 3, vault: vault.kid, vaultEpoch: 1 },
+        state: { cursor: 3, vault: vault.kid },
         remote: {},
         meta: [],
         done: [],
@@ -83,7 +83,7 @@ function render(path: string, withSync = true, engine = sync, space = workspace)
   );
 }
 
-/** An account of this browser whose key the person chose to keep (`e2ee:` plus the account id). */
+/** An account whose adapter supplies its current vault key during sync. */
 async function keepKey(space: Workspace, id: string) {
   const account: Account = {
     id,
@@ -92,7 +92,7 @@ async function keepKey(space: Workspace, id: string) {
     url: "https://tasks.example.com",
     username: "",
     order: 0,
-    state: { cursor: 1, vault: "k1", vaultEpoch: 2 },
+    state: { cursor: 1, vault: "k1" },
     createdAt: 1,
     updatedAt: 1,
   };
@@ -101,14 +101,14 @@ async function keepKey(space: Workspace, id: string) {
     {
       accounts: { put: [account] },
       secrets: {
-        put: [
-          { id, secret: "token" },
-          { id: `e2ee:${id}`, secret: JSON.stringify({ kid: "k1", key: "secret" }) },
-        ],
+        put: [{ id, secret: "token" }],
       },
     }
   );
 }
+
+/** What a device remembers of an account that only its devices can open. */
+const PERSONAL = { kid: "k1", epoch: 2, verifier: "v", access: "only_my_devices" as const };
 
 describe("accounts", () => {
   test("settings list accounts by name and status; each opens its own page", () => {
@@ -367,24 +367,23 @@ describe("accounts", () => {
     }
   });
 
-  test("each Taskies account has an encryption section", () => {
+  test("each Taskies account says who can open it", () => {
     const html = detail();
-    expect(html).toContain("End-to-End Encryption");
-    expect(html).toMatch(/>Off<.*role="switch"[^>]*aria-checked="false"/);
+    expect(html).toContain("Who Can Open My Data");
+    expect(html).toContain("Only My Devices Can Open It");
+    expect(html).toContain("the server can open your data");
+    expect(html).toMatch(/role="switch"[^>]*aria-checked="false"/);
     expect(html).not.toContain("Change Passphrase");
   });
 
-  test("a locked account offers to unlock and shows nothing secret", () => {
+  test("a locked account offers to unlock or start over and shows nothing secret", () => {
     const html = detail(locked, lockedSpace);
     expect(html).toContain("Private server");
-    expect(html).toContain("On, locked on this device");
-    const apps = render("/settings/apps", true, locked, lockedSpace);
-    expect(apps).toContain("Linked apps are unavailable while end-to-end encryption is on.");
-    expect(apps).not.toContain("Connect Habits");
-    expect(html).toContain("Locked: enter your encryption passphrase.");
     expect(html).toContain("Unlock");
-    expect(html).not.toContain(">Turn off<");
-    expect(html).not.toContain(">Turn On<");
+    expect(html).toContain("Start Over");
+    expect(html).not.toContain("Change Passphrase");
+    const apps = render("/settings/apps", true, locked, lockedSpace);
+    expect(apps).not.toContain("Connect Habits");
   });
 
   test("an unlocked account lists its key vault's slots", async () => {
@@ -407,11 +406,13 @@ describe("accounts", () => {
       {
         taskies: {
           run: async () => ({
-            state: { cursor: 1, vault: "k1", vaultEpoch: 2 },
+            state: { cursor: 1, vault: "k1" },
             remote: {},
             meta: [],
             done: [],
             warnings: [],
+            key: { kid: "k1", key: "secret" },
+            memory: PERSONAL,
             vault: { scheme: "rsauth/v1", kid: "k1", epoch: 2, verifier: "v", seal: "s", slots },
           }),
         },
@@ -464,11 +465,13 @@ describe("accounts", () => {
       {
         taskies: {
           run: async () => ({
-            state: { cursor: 1, vault: "k1", vaultEpoch: 2 },
+            state: { cursor: 1, vault: "k1" },
             remote: {},
             meta: [],
             done: [],
             warnings: [],
+            key: { kid: "k1", key: "secret" },
+            memory: PERSONAL,
             vault: {
               scheme: "rsauth/v1",
               kid: "k1",
@@ -660,7 +663,7 @@ describe("accounts", () => {
     const store = new MemoryStore();
     const space = await Workspace.open(store);
     const engine = await Sync.open(space, store, {});
-    const header = createVault("correct horse battery", 1).vault;
+    const header = testVault().header;
     const account = await engine.addAccount(
       { kind: "taskies", name: "Vault server", url: "https://tasks.example.com", order: 0 },
       "token"
@@ -682,7 +685,7 @@ describe("accounts", () => {
       renderToString(
         <UiContext.Provider value={ui}>
           <SyncContext.Provider value={engine}>
-            <Slots account={account} header={{ ...header, epoch: 1 }} offered={offered} />
+            <Slots account={account} header={header} offered={offered} />
           </SyncContext.Provider>
         </UiContext.Provider>
       );

@@ -16,8 +16,8 @@ use js_sys::Error;
 use rsauth::vault::encoding::{decode, encode};
 use rsauth::vault::prf::{self, Credential, Setup, Target};
 use rsauth::vault::{
-    Header, Keys, RecoveryKey, RetiredKey, SaveSharing, Secret, Slot, SlotKind, Standing,
-    VaultError, check_rp_id,
+    Current, DeviceKey, Header, Identity, Keys, Memory, RecoveryKey, RetiredKey, Secret, Slot,
+    SlotKind, Standing, State, Trust, VaultError, check_rp_id,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -90,26 +90,22 @@ fn recovery_slot(keys: &Keys, id: &str, recovery: &RecoveryKey) -> Result<Slot, 
 struct Created {
     vault: rsauth::vault::NewVault,
     keys: Cached,
-    recovery: String,
 }
 
-/// Turns encryption on: a new data key, a vault with a passphrase slot and a recovery key slot
-/// (the `POST /auth/vault` body) sealed for the start epoch `start`, the key to cache, and the
-/// recovery key to show once.
+/// The vault of an account's first sign-in, made without asking anything: a new data key and
+/// sharing key, sealed to the server's public key `server` so the server can open the account
+/// (the `POST /auth/vault` body), for the start epoch `start`, and the key to cache.
 #[wasm_bindgen(js_name = createVault)]
-pub fn create_vault(passphrase: &str, start: f64) -> Result<JsValue, JsValue> {
+pub fn create_vault(account: &str, server: &str, start: f64) -> Result<JsValue, JsValue> {
     let start = first(start)?;
     let keys = Keys::generate(&mut system);
-    let recovery = RecoveryKey::generate(&mut system);
-    let slots = vec![
-        passphrase_slot(&keys, &new_id(), passphrase)?,
-        recovery_slot(&keys, &new_id(), &recovery)?,
-    ];
-    let vault = keys.create(slots, start).map_err(thrown)?;
+    let identity = Identity::generate(&mut system, account).map_err(thrown)?;
+    let vault = keys
+        .create(&mut system, &identity, Vec::new(), Some(server), start)
+        .map_err(thrown)?;
     write(&Created {
         vault,
         keys: cached(&keys)?,
-        recovery: recovery.format(),
     })
 }
 
@@ -263,12 +259,13 @@ fn wrap_password(
     })
 }
 
-/// Checks a pulled header with the cached key: the seal (`Forged`) and that its epoch is not
-/// below `seen`, the highest this device stored (`Rollback`).
+/// Checks a pulled header with the cached key: the seal (`Forged`) and, with `seen`
+/// (`Memory`'s, while only the person's devices can open the account), that its epoch is not
+/// older (`Rollback`).
 #[wasm_bindgen(js_name = checkVault)]
-pub fn check_vault(value: JsValue, held: JsValue, seen: f64) -> Result<(), JsValue> {
+pub fn check_vault(value: JsValue, held: JsValue, seen: Option<f64>) -> Result<(), JsValue> {
     keys(held)?
-        .current(&header(value)?, seen as i64)
+        .verify(&header(value)?, epoch(seen)?)
         .map_err(thrown)
 }
 
@@ -299,6 +296,17 @@ struct Edit {
     /// Slot ids to remove.
     #[serde(default)]
     remove: Vec<String>,
+    /// Lets the server open the account again (rsauth ADR-029).
+    #[serde(default)]
+    open_to_server: Option<Opening>,
+}
+
+/// The server's public key and the account, for a server slot.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Opening {
+    server: String,
+    account: String,
 }
 
 /// A new security key slot: the credential the browser made with [`security_key_options`], and
@@ -359,6 +367,11 @@ pub fn change_vault(
     for id in edit.remove {
         changes = changes.remove(id);
     }
+    if let Some(opening) = edit.open_to_server {
+        changes = changes
+            .open_to_server(&mut system, &opening.server, &opening.account)
+            .map_err(thrown)?;
+    }
     let (change, header) = changes.finish().map_err(thrown)?;
     write(&Edited {
         change,
@@ -367,43 +380,106 @@ pub fn change_vault(
     })
 }
 
-/// The `POST /auth/vault/disable` body, after checking `header`.
-#[wasm_bindgen(js_name = disableVault)]
-pub fn disable_vault(value: JsValue, held: JsValue, seen: Option<f64>) -> Result<JsValue, JsValue> {
-    write(
-        &keys(held)?
-            .disable(&header(value)?, epoch(seen)?)
-            .map_err(thrown)?,
-    )
+#[derive(Serialize)]
+struct Stood {
+    standing: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memory: Option<Memory>,
 }
 
-/// What the vault the device just read means for it: `off`, `ended`, `locked` or `unlocked`
-/// ([`rsauth::vault::standing`]). `held` is the key it keeps, if any, `seen` the highest epoch it
-/// stored (0 for none), `value` the vault, if any, and `retired` the account's retired keys.
-/// `turning_off` is true only while the person turns encryption off on this device.
-/// Throws `Rollback`, `Forged` or `Unproven`: the device must send nothing.
+fn memory(value: JsValue) -> Result<Memory, JsValue> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(Memory::new());
+    }
+    read(value)
+}
+
+/// What this device does with the account's records ([`rsauth::vault::standing`]): `create`,
+/// `ask_server`, `locked`, or `ready` with the memory to store before sending anything. `held`
+/// is the key it has, `value` the vault and `retired` the account's retired keys. Throws
+/// `Rollback`, `Forged`, `Unproven` or `StartedOver`: the device must send nothing.
 #[wasm_bindgen]
 pub fn standing(
     held: JsValue,
-    seen: f64,
+    remembered: JsValue,
     value: JsValue,
     retired: JsValue,
-    turning_off: bool,
-) -> Result<String, JsValue> {
+) -> Result<JsValue, JsValue> {
     let held = (!held.is_undefined()).then(|| keys(held)).transpose()?;
     let header = (!value.is_undefined()).then(|| header(value)).transpose()?;
     let retired: Vec<RetiredKey> = read(retired)?;
-    let seen = epoch(Some(seen))?.unwrap_or_default();
-    let (held, header) = (held.as_ref(), header.as_ref());
-    let standing =
-        rsauth::vault::standing(held, seen, header, &retired, turning_off).map_err(thrown)?;
-    Ok(match standing {
-        Standing::Off => "off",
-        Standing::Ended => "ended",
-        Standing::Locked => "locked",
-        Standing::Unlocked => "unlocked",
+    let remembered = memory(remembered)?;
+    let standing = rsauth::vault::standing(held.as_ref(), &remembered, header.as_ref(), &retired);
+    let (standing, memory) = match standing.map_err(thrown)? {
+        Standing::Create => ("create", None),
+        Standing::AskServer => ("ask_server", None),
+        Standing::Locked => ("locked", None),
+        Standing::Ready(memory) => ("ready", Some(memory)),
+    };
+    write(&Stood { standing, memory })
+}
+
+/// Where to keep what this device remembers of an account: the server's address and the
+/// username as the person typed it.
+#[wasm_bindgen(js_name = memoryPlace)]
+pub fn memory_place(server: &str, username: &str) -> String {
+    Memory::place(server, username)
+}
+
+/// A key pair made for one `POST /auth/vault/open`.
+#[wasm_bindgen(js_name = DeviceKey)]
+pub struct WasmDeviceKey(DeviceKey);
+
+impl Default for WasmDeviceKey {
+    fn default() -> Self {
+        Self::new()
     }
-    .to_owned())
+}
+
+#[wasm_bindgen(js_class = DeviceKey)]
+impl WasmDeviceKey {
+    /// A new pair.
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self(DeviceKey::generate(&mut system))
+    }
+
+    /// The body's `deviceKey`.
+    #[wasm_bindgen(js_name = publicKey)]
+    pub fn public_key(&self) -> String {
+        self.0.public().to_owned()
+    }
+
+    /// The key from the server's answer, checked against the vault. Throws `OnlyMyDevices` when
+    /// this device saw the account closed to the server.
+    pub fn open(
+        &self,
+        remembered: JsValue,
+        value: JsValue,
+        account: &str,
+        sealed: &str,
+    ) -> Result<JsValue, JsValue> {
+        let keys = self
+            .0
+            .open(&memory(remembered)?, &header(value)?, account, sealed)
+            .map_err(thrown)?;
+        write(&cached(&keys)?)
+    }
+}
+
+/// The `PUT /auth/vault/server` body that gives the server its copy again, after checking that
+/// `held` sealed `value` with a server slot in it.
+#[wasm_bindgen(js_name = repairServerKey)]
+pub fn repair_server_key(
+    value: JsValue,
+    held: JsValue,
+    server: &str,
+    account: &str,
+) -> Result<JsValue, JsValue> {
+    let repair = keys(held)?
+        .repair(&mut system, &header(value)?, server, account)
+        .map_err(thrown)?;
+    write(&repair)
 }
 
 /// A key made to replace the account's, with its slots, before the vault changes.
@@ -443,12 +519,31 @@ struct Rotated {
     rotation: rsauth::vault::Rotation,
     /// The header the server will store, to check the answer against.
     header: Header,
+    /// For the switch to "Only my devices": the new sharing key and trust, to use once the
+    /// server took the rotation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sharing: Option<NewSharing>,
+}
+
+#[derive(Serialize)]
+struct NewSharing {
+    identity: Zeroizing<String>,
+    trust: Trust,
+}
+
+/// The account's sharing state, which a new data key carries over.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Carried {
+    identity: Zeroizing<String>,
+    trust: Trust,
+    revision: i64,
 }
 
 /// The request that replaces the vault's key `held` with `replacement` ([`new_keys`]), after
 /// checking `value`. The old key goes along wrapped under the new one, so records that are not
-/// encrypted again yet still open. `sharing` is the account's sharing key sealed under the new key
-/// (`saveSharing`), when it has one.
+/// encrypted again yet still open. Who can open the account stays: give `server`, the server's
+/// public key, exactly while the server can.
 #[wasm_bindgen(js_name = rotateVault)]
 pub fn rotate_vault(
     value: JsValue,
@@ -456,15 +551,71 @@ pub fn rotate_vault(
     replacement: JsValue,
     seen: Option<f64>,
     sharing: JsValue,
+    server: Option<String>,
 ) -> Result<JsValue, JsValue> {
     let header = header(value)?;
-    let sharing: Option<SaveSharing> = read(sharing)?;
+    let carried: Carried = read(sharing)?;
+    let identity = Identity::import(&carried.identity).map_err(thrown)?;
     let old = keys(held)?;
     let Replacement { keys: new, slots } = read(replacement)?;
+    let current = Current {
+        keys: &old,
+        header: &header,
+        seen: epoch(seen)?,
+    };
+    let state = State {
+        identity: &identity,
+        trust: &carried.trust,
+        revision: carried.revision,
+    };
     let (rotation, header) = import(&new)?
-        .rotate(&mut system, &old, &header, slots, epoch(seen)?, sharing)
+        .rotate(&mut system, current, slots, state, server.as_deref())
         .map_err(thrown)?;
-    write(&Rotated { rotation, header })
+    write(&Rotated {
+        rotation,
+        header,
+        sharing: None,
+    })
+}
+
+/// The switch to "Only my devices can open it" (rsauth ADR-029): a rotation that also replaces
+/// the sharing key and drops the server's slot. `groups` are the groups the account manages; it
+/// opened each of them before, and renews each one next.
+#[wasm_bindgen(js_name = onlyMyDevices)]
+pub fn only_my_devices(
+    value: JsValue,
+    held: JsValue,
+    replacement: JsValue,
+    seen: Option<f64>,
+    sharing: JsValue,
+    groups: Vec<String>,
+) -> Result<JsValue, JsValue> {
+    let header = header(value)?;
+    let carried: Carried = read(sharing)?;
+    let identity = Identity::import(&carried.identity).map_err(thrown)?;
+    let old = keys(held)?;
+    let Replacement { keys: new, slots } = read(replacement)?;
+    let current = Current {
+        keys: &old,
+        header: &header,
+        seen: epoch(seen)?,
+    };
+    let state = State {
+        identity: &identity,
+        trust: &carried.trust,
+        revision: carried.revision,
+    };
+    let closing = import(&new)?
+        .only_my_devices(&mut system, current, slots, state, &groups)
+        .map_err(thrown)?;
+    write(&Rotated {
+        rotation: closing.rotation,
+        header: closing.header,
+        sharing: Some(NewSharing {
+            identity: closing.identity.export(),
+            trust: closing.trust,
+        }),
+    })
 }
 
 /// The security key slot of `key`, wrapped with the PRF output of its creation (or of the fresh

@@ -2,18 +2,16 @@
 //! delete, and the cleanup of files whose record is gone.
 //!
 //! The metadata is an ordinary synced record (`attachments`); a file can only be stored for a
-//! live record of the same user, and only with the size and SHA-256 that record names. So a
-//! user reaches only their own files, and the quota counts what is really stored.
+//! live encrypted record of the same user. The server sees the sealed file's size and may
+//! check its upload checksum, while its name and type stay inside the record.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
-use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use taskies_crypto::{is_sealed_file, sealed_size};
-use taskies_domain::Attachment;
 use taskies_domain::attachment::MAX_SIZE;
 use uuid::Uuid;
 
@@ -25,7 +23,7 @@ use crate::shared::errors::{DomainError, DomainResult};
 pub const TOO_LARGE: &str = "ATTACHMENT_TOO_LARGE";
 /// Rule code of an upload that would pass the user's quota (HTTP 507).
 pub const QUOTA_EXCEEDED: &str = "QUOTA_EXCEEDED";
-/// Code of a file whose size or SHA-256 differs from its record (HTTP 400).
+/// Code of an invalid sealed file, size, or upload checksum (HTTP 400).
 pub const CHECKSUM_MISMATCH: &str = "CHECKSUM_MISMATCH";
 
 pub struct AttachmentService {
@@ -41,8 +39,6 @@ pub struct AttachmentService {
 pub struct FileInfo {
     pub name: String,
     pub mime_type: String,
-    /// The size and SHA-256 the record names, `None` for encrypted records.
-    pub content: Option<(u64, String)>,
 }
 
 /// The largest file an upload may have: one of [`MAX_SIZE`], encrypted.
@@ -50,23 +46,14 @@ pub fn max_upload() -> u64 {
     sealed_size(MAX_SIZE)
 }
 
-impl FileInfo {
-    fn read(id: &str, data: Value) -> DomainResult<Self> {
-        if encrypted(&data) {
-            return Ok(Self {
-                name: format!("{id}.bin"),
-                mime_type: "application/octet-stream".to_owned(),
-                content: None,
-            });
-        }
-        let attachment = Attachment::deserialize(data)
-            .map_err(|error| DomainError::internal("core.attachments.record.invalid", error))?;
-        Ok(Self {
-            name: attachment.name,
-            mime_type: attachment.mime_type,
-            content: Some((attachment.size, attachment.sha256)),
-        })
+fn check_record(data: &Value) -> DomainResult<()> {
+    if encrypted(data) {
+        return Ok(());
     }
+    Err(DomainError::new(
+        "The attachment record must be encrypted.",
+        "ENCRYPTION_REQUIRED",
+    ))
 }
 
 /// What an upload stored.
@@ -119,7 +106,7 @@ impl Upload<'_> {
 
 fn wrong_size() -> DomainError {
     DomainError::new(
-        "The file size differs from its attachment.",
+        "The file size does not match the announced upload.",
         CHECKSUM_MISMATCH,
     )
 }
@@ -139,12 +126,15 @@ impl AttachmentService {
         let Some(data) = record.and_then(|record| record.data) else {
             return Err(DomainError::not_found("Attachment", id));
         };
-        FileInfo::read(id, data)
+        check_record(&data)?;
+        Ok(FileInfo {
+            name: format!("{id}.bin"),
+            mime_type: "application/octet-stream".to_owned(),
+        })
     }
 
-    /// Stores the file of a synced attachment record. The bytes must have the record's size and
-    /// SHA-256, or be encrypted when the record is, match `checksum` when the client sends one,
-    /// and fit the user's quota.
+    /// Stores a sealed file for a synced attachment record. It must match the upload checksum
+    /// when the client supplies one and fit the user's quota.
     pub async fn upload(
         &self,
         user: Uuid,
@@ -179,22 +169,13 @@ impl AttachmentService {
         if declared.is_some_and(|size| size > max_upload()) {
             return Err(too_large());
         }
-        let expected = self.record(user, id).await?.content.map(|(size, _)| size);
-        if expected.is_none() && declared.is_some_and(|size| size < sealed_size(0)) {
-            return Err(wrong_size());
-        }
-        if expected.is_some() && declared.is_some_and(|size| size > MAX_SIZE) {
-            return Err(too_large());
-        }
-        if expected
-            .zip(declared)
-            .is_some_and(|(size, announced)| size != announced)
-        {
+        self.record(user, id).await?;
+        if declared.is_some_and(|size| size < sealed_size(0)) {
             return Err(wrong_size());
         }
         let key = BlobKey::new(user, id);
         let used = self.usage(&key).await?;
-        let expected = expected.or(declared);
+        let expected = declared;
         check_quota(used, expected.unwrap_or_else(|| sealed_size(0)), self.quota)?;
         let staged = self.blobs.stage(&key).await?;
         Ok(Upload {
@@ -238,24 +219,12 @@ impl AttachmentService {
             .next()
             .and_then(|record| record.data)
             .ok_or_else(|| DomainError::not_found("Attachment", &id))?;
-        let attachment = FileInfo::read(&id, data)?;
-        match &attachment.content {
-            Some(_) if size > MAX_SIZE => return Err(too_large()),
-            Some((expected, _)) if *expected != size => {
-                return Err(DomainError::new(
-                    format!("The file has {size} bytes, but its attachment says {expected}."),
-                    CHECKSUM_MISMATCH,
-                ));
-            }
-            Some((_, expected)) if *expected != sha256 => return Err(mismatch()),
-            // An encrypted record's file must be encrypted too: never store plaintext next to it.
-            None if !is_sealed_file(&header, size) => {
-                return Err(DomainError::new(
-                    "The file of an encrypted attachment must be encrypted. Update the app and upload it again.",
-                    CHECKSUM_MISMATCH,
-                ));
-            }
-            _ => {}
+        check_record(&data)?;
+        if !is_sealed_file(&header, size) {
+            return Err(DomainError::new(
+                "The file of an encrypted attachment must be encrypted. Update the app and upload it again.",
+                CHECKSUM_MISMATCH,
+            ));
         }
         if checksum.is_some_and(|claimed| !claimed.trim().eq_ignore_ascii_case(&sha256)) {
             return Err(mismatch());
@@ -297,24 +266,61 @@ impl AttachmentService {
         let mut deleted = 0;
         for user in self.blobs.users().await? {
             deleted += self.blobs.clean_temporary(user).await?;
-            let live: HashSet<BlobKey> = self
-                .records
-                .ids(user, Kind::Attachments)
-                .await?
-                .iter()
-                .map(|id| BlobKey::new(user, id))
-                .collect();
-            for stored in self.blobs.list(user).await? {
-                if !live.contains(&stored.key)
-                    && now.saturating_sub(stored.modified) >= grace
-                    && self.blobs.delete(&stored.key).await?
-                {
-                    deleted += 1;
-                }
+            // The ordinary grace period includes the boundary millisecond.
+            let before = now.saturating_sub(grace).saturating_add(1);
+            match self.clean_before(user, before).await {
+                Ok(count) => deleted += count,
+                Err(error) if error.code() == "ACCOUNT_BUSY" => continue,
+                Err(error) => return Err(error),
             }
         }
         Ok(deleted)
     }
+
+    /// Remove only this account's unreferenced files written strictly before a vault reset.
+    pub async fn clean_before(&self, user: Uuid, before: i64) -> DomainResult<u64> {
+        // Read the live IDs before taking the upload reservation so even a pool with one
+        // connection can clean. A write in between invalidates this scan, including a restore
+        // or a device reusing an old ID in a new vault.
+        let seq = self.records.status(user).await?.seq;
+        let live = self
+            .records
+            .ids(user, Kind::Attachments)
+            .await?
+            .iter()
+            .map(|id| BlobKey::new(user, id))
+            .collect();
+        let mut reservation = self.records.begin(user).await?;
+        if !reservation.pull(seq, &[], 1).await?.is_empty() {
+            return Err(DomainError::business_rule(
+                "The account changed during cleanup. Try again later.",
+                "ACCOUNT_BUSY",
+            ));
+        }
+        let deleted = clean_files(self.blobs.as_ref(), user, before, &live).await?;
+        reservation.commit().await?;
+        Ok(deleted)
+    }
+}
+
+/// Reset cleanup never sweeps staging files. They follow their own storage policy.
+pub(crate) async fn clean_files(
+    store: &dyn BlobStore,
+    user: Uuid,
+    before: i64,
+    live: &HashSet<BlobKey>,
+) -> DomainResult<u64> {
+    let mut deleted = 0;
+    for file in store.list(user).await? {
+        if file.key.user == user
+            && file.modified < before
+            && !live.contains(&file.key)
+            && store.delete(&file.key).await?
+        {
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
 }
 
 /// The caller holds the account lock from measuring the store until publication.
@@ -336,7 +342,7 @@ pub(crate) fn check_quota(used: u64, size: u64, quota: u64) -> DomainResult<()> 
 
 fn mismatch() -> DomainError {
     DomainError::new(
-        "The file's SHA-256 does not match its attachment. Upload it again.",
+        "The file's SHA-256 does not match the upload checksum. Upload it again.",
         CHECKSUM_MISMATCH,
     )
 }

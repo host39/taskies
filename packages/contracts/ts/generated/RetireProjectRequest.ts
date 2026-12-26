@@ -2,15 +2,14 @@
 import type { PushChange } from "./PushChange";
 
 /**
- * `POST /api/v1/sync/plaintext` request: the sync of a device that is turning end-to-end
- * encryption off.
+ * `POST /api/v1/sync/retire` request: atomically remove a verified source project.
  */
-export type PlaintextSyncRequest = { 
+export type RetireProjectRequest = { 
 /**
  * As in `POST /api/v1/sync`.
  */
 cursor?: number, 
 /**
- * At most 500 changes, none of them encrypted.
+ * At most 500 deletions, each with its exact base revision.
  */
 push?: Array<PushChange>, };

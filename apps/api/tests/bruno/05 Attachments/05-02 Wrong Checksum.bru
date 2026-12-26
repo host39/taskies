@@ -6,17 +6,18 @@ meta {
 
 put {
   url: {{baseUrl}}/api/v1/attachments/bruno-file
-  body: text
+  body: file
   auth: none
 }
 
 headers {
   Authorization: Bearer {{token}}
   Content-Type: application/octet-stream
+  X-Content-SHA256: 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
 }
 
-body:text {
-  jello
+body:file {
+  file: @file(.run/fixtures/attachment.bin) @contentType(application/octet-stream)
 }
 
 assert {
@@ -27,5 +28,5 @@ assert {
 docs {
   **Endpoint:** `PUT /api/v1/attachments/{id}`
 
-  **This test verifies:** bytes that differ from the record's size or SHA-256 are refused and nothing is stored.
+  **This test verifies:** uploading a sealed file with the checksum of its original bytes fails and stores nothing.
 }

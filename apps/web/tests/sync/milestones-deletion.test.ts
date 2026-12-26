@@ -34,7 +34,6 @@ async function fixture(lost?: "taskies" | "milestones") {
     async run({ account, changes }) {
       return {
         state: {},
-        vault: null,
         warnings: [],
         done: changes.map(({ entry }) => entry.id),
         remote: local ? { tasks: localDeleted ? { delete: [local.id] } : { put: [local] } } : {},

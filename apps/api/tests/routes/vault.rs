@@ -151,7 +151,11 @@ async fn the_password_unlocks_and_a_change_rewraps_it() {
         keys.password(&mut random, &ids[1], "Password", &export_key)
             .expect("password slot"),
     ];
-    let body = serde_json::to_value(keys.create(slots, 1).expect("vault")).expect("json");
+    let identity = crate::helpers::testing::vault_identity(&app, &token, &mut random).await;
+    let request = keys
+        .create(&mut random, &identity, slots, None, 1)
+        .expect("vault");
+    let body = serde_json::to_value(request).expect("json");
     let created = call(&app, "POST", "/api/auth/vault", Some(&token), Some(body)).await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
 
@@ -219,7 +223,8 @@ async fn a_password_slot_is_never_the_only_slot() {
         .expect("password slot");
 
     // The client refuses to make such a vault.
-    let alone = keys.create(vec![password.clone()], 1);
+    let identity = crate::helpers::testing::vault_identity(&app, &token, &mut random).await;
+    let alone = keys.create(&mut random, &identity, vec![password.clone()], None, 1);
     assert!(matches!(alone, Err(VaultError::Invalid(message)) if message.contains("only slot")));
 
     // So does the server, when a change would leave the password alone.
@@ -228,7 +233,13 @@ async fn a_password_slot_is_never_the_only_slot() {
         .recovery(&mut random, &ids[1], "Recovery key", &recovery)
         .expect("recovery slot");
     let body = keys
-        .create(vec![other.clone(), password.clone()], 1)
+        .create(
+            &mut random,
+            &identity,
+            vec![other.clone(), password.clone()],
+            None,
+            1,
+        )
         .expect("vault");
     let created = call(
         &app,
@@ -250,6 +261,7 @@ async fn a_password_slot_is_never_the_only_slot() {
         add: Vec::new(),
         replace: Vec::new(),
         remove: vec![other.id],
+        server_key: None,
     };
     let response = patch(&app, &token, &forced).await;
     assert_eq!(

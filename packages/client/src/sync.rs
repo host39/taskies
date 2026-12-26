@@ -6,7 +6,7 @@
 //! API's services.
 
 use http::Method;
-use rsauth::vault::{Header, Keys, RetiredKey, Standing};
+use rsauth::vault::{Access, DeviceKey, Header, Identity, Keys, Memory, RetiredKey, Standing};
 use serde_json::{Value, json};
 use taskies_tools::rpc::{Call, Outcome};
 
@@ -24,7 +24,7 @@ pub async fn vault(server: &impl Api, token: &str) -> BridgeResult<Option<Header
     let answer = server
         .send(Method::GET, "api/auth/vault", Some(token), None)
         .await?;
-    if answer.status == 404 {
+    if answer.status == 404 && answer.code() == Some("VAULT_MISSING") {
         return Ok(None);
     }
     if !answer.ok() {
@@ -33,6 +33,56 @@ pub async fn vault(server: &impl Api, token: &str) -> BridgeResult<Option<Header
     serde_json::from_value(answer.body["data"].clone())
         .map(Some)
         .map_err(|_| BridgeError::Tampered)
+}
+
+/// Set up the first key and sharing identity at sign-in. Ordinary tool calls never
+/// create vaults. A device that remembers an absent vault must handle the reset first.
+pub async fn setup(server: &impl Api, token: &str, memory: &Memory) -> BridgeResult<()> {
+    if vault(server, token).await?.is_some() {
+        return Ok(());
+    }
+    if memory.access().is_some() {
+        return Err(BridgeError::StartedOver);
+    }
+    let get = async |path: &str| {
+        let answer = server.send(Method::GET, path, Some(token), None).await?;
+        if !answer.ok() {
+            return Err(answer.error());
+        }
+        Ok(answer.body)
+    };
+    let me = get("api/auth/me").await?;
+    let account = me["data"]["id"].as_str().ok_or(BridgeError::Tampered)?;
+    let public = get("api/auth/vault/server").await?;
+    let public = public["data"]["publicKey"]
+        .as_str()
+        .ok_or(BridgeError::Tampered)?;
+    let next = get("api/auth/vault/next").await?;
+    let epoch = next["data"]["epoch"]
+        .as_i64()
+        .ok_or(BridgeError::Tampered)?;
+    let body = {
+        let mut random = |bytes: &mut [u8]| server.fill(bytes);
+        let keys = Keys::generate(&mut random);
+        let identity = Identity::generate(&mut random, account)?;
+        let request = keys.create(
+            &mut random,
+            &identity,
+            Vec::new(),
+            Some(public),
+            epoch.max(1),
+        )?;
+        serde_json::to_value(request).map_err(|error| BridgeError::Internal(error.to_string()))?
+    };
+    let answer = server
+        .send(Method::POST, "api/auth/vault", Some(token), Some(&body))
+        .await?;
+    // Two devices may sign in together. Both read back and follow the winning vault.
+    if answer.ok() || (answer.status == 409 && answer.code() == Some("VAULT_EXISTS")) {
+        Ok(())
+    } else {
+        Err(answer.error())
+    }
 }
 
 /// The keys the account replaced or gave up.
@@ -46,15 +96,13 @@ pub async fn retired(server: &impl Api, token: &str) -> BridgeResult<Vec<Retired
     serde_json::from_value(answer.body["items"].clone()).map_err(|_| BridgeError::Tampered)
 }
 
-/// What the account's vault means to a device that holds `held` and saw epoch `seen` (rsauth's
-/// `standing`). Only a device that held the key can prove its end: `VaultError::Unproven`
-/// comes back as [`BridgeError::KeyChanged`]. No client of this crate turns encryption off, so a
-/// signed end is [`Standing::Ended`].
+/// What the account's vault means to a device that holds `held` and remembers `memory`
+/// (rsauth's `standing`).
 pub async fn standing(
     server: &impl Api,
     token: &str,
     held: Option<&Keys>,
-    seen: i64,
+    memory: &Memory,
     header: Option<&Header>,
 ) -> BridgeResult<Standing> {
     let current = |keys: &Keys| header.is_some_and(|header| header.kid == keys.kid().to_string());
@@ -62,19 +110,93 @@ pub async fn standing(
         Some(keys) if !current(keys) => retired(server, token).await?,
         _ => Vec::new(),
     };
-    Ok(rsauth::vault::standing(
-        held, seen, header, &retired, false,
-    )?)
+    Ok(rsauth::vault::standing(held, memory, header, &retired)?)
+}
+
+/// The account's key as far as a device can have it without asking the person: the one it holds,
+/// or, while the account lets the server open it, the server's copy. Returns the key and what to
+/// remember of the vault. [`BridgeError::Locked`] when the person has to unlock,
+/// [`BridgeError::KeyChanged`] when the held key is no longer the account's and only the person
+/// can give the new one.
+pub async fn follow(
+    server: &impl Api,
+    token: &str,
+    held: Option<Keys>,
+    memory: &Memory,
+) -> BridgeResult<(Keys, Memory)> {
+    let header = vault(server, token).await?;
+    match standing(server, token, held.as_ref(), memory, header.as_ref()).await? {
+        Standing::Create => Err(BridgeError::NotSetUp),
+        Standing::Ready(memory) => Ok((held.ok_or(BridgeError::Locked)?, memory)),
+        Standing::AskServer => {
+            let header = header.ok_or(BridgeError::Tampered)?;
+            let keys = from_server(server, token, memory, &header).await?;
+            match standing(server, token, Some(&keys), memory, Some(&header)).await? {
+                Standing::Ready(memory) => Ok((keys, memory)),
+                _ => Err(BridgeError::Tampered),
+            }
+        }
+        Standing::Locked if held.is_some() => Err(BridgeError::KeyChanged),
+        Standing::Locked => Err(BridgeError::Locked),
+    }
+}
+
+/// The server's copy of the data key, sealed to a key made for this one request.
+async fn from_server(
+    server: &impl Api,
+    token: &str,
+    memory: &Memory,
+    header: &Header,
+) -> BridgeResult<Keys> {
+    let mut random = |bytes: &mut [u8]| server.fill(bytes);
+    let device = DeviceKey::generate(&mut random);
+    let body = json!({ "deviceKey": device.public() });
+    let answer = server
+        .send(
+            Method::POST,
+            "api/auth/vault/open",
+            Some(token),
+            Some(&body),
+        )
+        .await?;
+    if !answer.ok() {
+        return Err(match answer.code() {
+            Some("VAULT_CLOSED") => BridgeError::Locked,
+            Some("SERVER_KEY_LOST") => BridgeError::Refused(
+                "The server lost its copy of the key. Open Taskies on an unlocked device to restore it.".into()
+            ),
+            _ => answer.error(),
+        });
+    }
+    let sealed = answer.body["data"]["sealed"]
+        .as_str()
+        .ok_or(BridgeError::Tampered)?;
+    let me = server
+        .send(Method::GET, "api/auth/me", Some(token), None)
+        .await?;
+    if !me.ok() {
+        return Err(me.error());
+    }
+    let account = me.body["data"]["id"]
+        .as_str()
+        .ok_or(BridgeError::Tampered)?;
+    Ok(device.open(memory, header, account, sealed)?)
 }
 
 /// A cache under the account's current key, which also opens what earlier keys sealed.
-pub async fn sealed(server: &impl Api, token: &str, keys: Keys) -> BridgeResult<Cache> {
+pub async fn sealed(
+    server: &impl Api,
+    token: &str,
+    keys: Keys,
+    memory: &Memory,
+) -> BridgeResult<Cache> {
     let older = taskies_crypto::older(&keys, &retired(server, token).await?);
-    Ok(Cache::sealed(keys, older))
+    let access = memory.access().unwrap_or(Access::OnlyMyDevices);
+    Ok(Cache::sealed(keys, older, access))
 }
 
 /// Runs `call` on the cached records after pulling what is new, and pushes its writes. The
-/// caller checks the vault first: the cache's key decides whether writes are sealed.
+/// caller checks the vault first so every write uses the current key.
 pub async fn run(
     server: &impl Api,
     token: &str,
