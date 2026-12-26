@@ -149,6 +149,170 @@ const local = () =>
   );
 
 describe("CalDAV adapter", () => {
+  for (const duplicate of [false, true]) {
+    test(`a calendar pull guards the task identity when another calendar has ${duplicate ? "the same UID" : "a different UID"}`, async () => {
+      const stored = account();
+      readState(stored.state).calendars.push({
+        name: "Home",
+        projectId: "home",
+        state: newSyncState("/cal/home/"),
+      });
+      const before = snapshot();
+      before.projects.push({
+        ...createProject({ name: "Home", order: 2 }, "home", 1),
+        account: stored.id,
+      });
+      const store = new MemoryStore();
+      await store.write(
+        { projects: { put: before.projects } },
+        {
+          accounts: { put: [stored] },
+          secrets: { put: [{ id: stored.id, secret: "app-password" }] },
+        }
+      );
+      const workspace = await Workspace.open(store);
+      const other = (xml: string) =>
+        multistatus(
+          xml
+            .replaceAll("/cal/tasks/", "/cal/home/")
+            .replaceAll("remote-1.ics", "another.ics")
+            .replace("UID:remote-1", duplicate ? "UID:remote-1" : "UID:remote-2")
+            .replace("Call the plumber", "Buy milk")
+            .replace('"e1"', '"home1"')
+        );
+      const { fetcher, calls } = davServer([
+        on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+        on("REPORT", "/cal/tasks/", () => multistatus(REPORT), "sync-collection"),
+        on("REPORT", "/cal/tasks/", () => multistatus(MULTIGET), "calendar-multiget"),
+        on("PROPFIND", "/cal/home/", () => other(PROPS)),
+        on("REPORT", "/cal/home/", () => other(REPORT), "sync-collection"),
+        on("REPORT", "/cal/home/", () => other(MULTIGET), "calendar-multiget"),
+        on("DELETE", "/cal/tasks/remote-1.ics", () => new Response(null, { status: 204 })),
+        on(
+          "PUT",
+          "/cal/home/another.ics",
+          () => new Response(null, { status: 204, headers: { etag: '"home2"' } })
+        ),
+      ]);
+      const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter(fetcher) });
+      await sync.run(stored.id, true);
+      const pulled = (await store.load()).tasks;
+      if (duplicate) {
+        expect(pulled).toEqual([]);
+        expect(sync.getState().status[stored.id]?.message).toMatch(/Chores.*Home/);
+        const device = await store.loadDevice();
+        expect(
+          readState(device.accounts[0].state).calendars.map(
+            ({ state }) => Object.values(state.items)[0].taskId
+          )
+        ).toEqual(["remote-1", "remote-1"]);
+        return;
+      }
+      const home = pulled.find((task) => task.projectId === "home");
+      if (!home) throw new Error("Home task missing");
+      await workspace.updateTask(home.id, { title: "Buy milk and eggs" });
+      const queued = (await store.loadDevice()).outbox.length;
+      await sync.run(stored.id, true);
+      expect({
+        pulled: pulled.map((task) => task.title).sort(),
+        queued,
+        status: sync.getState().status[stored.id]?.status,
+        warning: sync.getState().status[stored.id]?.message,
+        writes: calls
+          .filter((call) => ["PUT", "DELETE"].includes(call.method))
+          .map((call) => [call.method, new URL(call.url).pathname, call.headers.get("if-match")]),
+        remaining: (await store.loadDevice()).outbox.length,
+      }).toEqual({
+        pulled: ["Buy milk", "Call the plumber"],
+        queued: 1,
+        status: "synced",
+        warning: undefined,
+        writes: [["PUT", "/cal/home/another.ics", '"home1"']],
+        remaining: 0,
+      });
+    });
+  }
+  for (const action of ["edit", "delete", "new list"]) {
+    test(`a duplicate UID holds a queued ${action} but not a different task`, async () => {
+      const stored = account();
+      const calendars = readState(stored.state).calendars;
+      const [first] = calendars;
+      first.state.syncToken = "t2";
+      first.state.items["/cal/tasks/remote-1.ics"] = {
+        taskId: "remote-1",
+        etag: '"e1"',
+        ics: VTODO,
+      };
+      const second = newSyncState("/cal/home/");
+      if (action !== "new list") {
+        second.syncToken = "t2";
+        second.items["/cal/home/another.ics"] = {
+          taskId: "remote-1",
+          etag: '"home1"',
+          ics: VTODO.replace("Call the plumber", "Buy milk"),
+        };
+      }
+      calendars.push({ name: "Home", projectId: "home", state: second });
+      const edited = { ...local(), projectId: "home", id: "remote-1", title: "Local edit" };
+      const deleted = action === "delete";
+      const blocked = outgoing(deleted ? null : edited, edited.id);
+      const run = input([blocked, outgoing(local())], deleted ? [local()] : [edited, local()]);
+      run.account = stored;
+      run.snapshot.projects.push({
+        ...createProject({ name: "Home", order: 2 }, "home", 1),
+        account: stored.id,
+      });
+      const other = (xml: string) =>
+        multistatus(
+          xml
+            .replaceAll("/cal/tasks/", "/cal/home/")
+            .replaceAll("remote-1.ics", "another.ics")
+            .replace("Call the plumber", "Buy milk")
+        );
+      const { fetcher, calls } = davServer([
+        on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+        on("PROPFIND", "/cal/home/", () => other(PROPS)),
+        on("REPORT", "/cal/home/", () => other(REPORT), "sync-collection"),
+        on("REPORT", "/cal/home/", () => other(MULTIGET), "calendar-multiget"),
+        on("DELETE", "/cal/tasks/remote-1.ics", () => new Response(null, { status: 204 })),
+        on("PUT", "/cal/tasks/local-1.ics", () => new Response(null, { status: 201 })),
+      ]);
+      const output = await new CaldavAdapter(fetcher).run(run);
+      expect(
+        calls
+          .filter((call) => ["PUT", "DELETE"].includes(call.method))
+          .map((call) => new URL(call.url).pathname)
+      ).toEqual(["/cal/tasks/local-1.ics"]);
+      expect(output.done).toEqual([outgoing(local()).entry.id]);
+      expect(output.warnings.join(" ")).toMatch(/Chores.*Home/);
+      expect(output.remote.tasks?.put ?? []).toEqual([]);
+      expect(output.remote.tasks?.delete ?? []).toEqual([]);
+
+      // The edited resource vanishes. Its tombstone must not settle the outbox
+      // or make the other calendar's task the new target of an edit or delete.
+      const gone = `<d:multistatus xmlns:d="DAV:">
+        <d:response><d:href>/cal/home/another.ics</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>
+        <d:sync-token>t3</d:sync-token>
+      </d:multistatus>`;
+      const after = davServer([
+        on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+        on("PROPFIND", "/cal/home/", () => other(PROPS.replace("t2", "t3"))),
+        on("REPORT", "/cal/home/", () => multistatus(gone), "sync-collection"),
+        on("REPORT", "/cal/tasks/", () => multistatus(MULTIGET), "calendar-multiget"),
+      ]);
+      run.account = { ...stored, state: output.state };
+      run.changes = [blocked];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const retry = await new CaldavAdapter(after.fetcher).run(run);
+        expect(retry.done).toEqual([]);
+        expect(retry.warnings.join(" ")).toContain("stays queued");
+        expect(retry.remote.tasks).toBeUndefined();
+        run.account = { ...stored, state: retry.state };
+      }
+      expect(after.calls.filter(({ method }) => ["PUT", "DELETE"].includes(method))).toEqual([]);
+    });
+  }
+
   test("a forbidden entry retries independently of its list marker and the other lists", async () => {
     const stored = account();
     const calendars = readState(stored.state).calendars;
