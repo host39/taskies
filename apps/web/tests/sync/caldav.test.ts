@@ -105,6 +105,15 @@ function on(method: string, path: string, answer: (call: Call) => Response, matc
       : undefined;
 }
 
+// The live Sync engine reserves a wire UID for a new task before it writes anything.
+const newTaskPut = /^\/cal\/tasks\/([a-f0-9-]{36})\.ics$/;
+const createRemoteTask: Route = ({ method, url, headers, body }) => {
+  const uid = newTaskPut.exec(new URL(url).pathname)?.[1];
+  if (method !== "PUT" || !uid || headers.get("if-none-match") !== "*") return;
+  expect(body).toContain(`UID:${uid}\r\n`);
+  return new Response(null, { status: 201, headers: { etag: '"created"' } });
+};
+
 const account = (): Account => ({
   id: "c1",
   kind: "caldav",
@@ -157,8 +166,82 @@ const local = () =>
   );
 
 describe("CalDAV adapter", () => {
+  for (const fault of [
+    "",
+    "source unavailable",
+    "withheld",
+    "source still exists",
+    "target occupied",
+  ]) {
+    test(`an unsent reservation moves only after proving the source and target empty (${fault})`, async () => {
+      const restored = account();
+      const state = readState(restored.state);
+      state.calendars.push({ name: "Home", projectId: "home", state: newSyncState("/cal/home/") });
+      for (const c of state.calendars) c.state.syncToken = "t2";
+      const task = { ...local(), projectId: "home" };
+      state.reserved = {
+        version: 1,
+        entries: [{ id: task.id, projectId: "work", uid: "reserved" }],
+      };
+      const run = input([outgoing(task)], [task]);
+      run.account = { ...restored, state };
+      run.snapshot.projects.push({
+        ...createProject({ name: "Home", order: 2 }, "home", 1),
+        account: restored.id,
+      });
+      const { fetcher, calls } = davServer([
+        on("PROPFIND", "/cal/tasks/", () =>
+          fault === "source unavailable" ? new Response(null, { status: 503 }) : multistatus(PROPS)
+        ),
+        on("PROPFIND", "/cal/home/", () => multistatus(PROPS.replace("/cal/tasks/", "/cal/home/"))),
+        on(
+          "GET",
+          "/cal/tasks/reserved.ics",
+          () =>
+            new Response(null, {
+              status: fault === "source still exists" ? 200 : fault === "withheld" ? 403 : 404,
+            })
+        ),
+        on(
+          "GET",
+          "/cal/home/reserved.ics",
+          () => new Response(null, { status: fault === "target occupied" ? 200 : 404 })
+        ),
+        on(
+          "PUT",
+          "/cal/home/reserved.ics",
+          () => new Response(null, { status: 201, headers: { etag: '"one"' } })
+        ),
+      ]);
+      const adapter = new CaldavAdapter(fetcher);
+      const first = await adapter.run(run, () => true);
+      const writes = () => calls.filter((c) => ["DELETE", "PUT"].includes(c.method));
+      expect(writes()).toEqual([]);
+      expect(first.done).toEqual([]);
+      expect(readState(first.state).reserved?.entries).toEqual([
+        { id: task.id, projectId: fault ? "work" : "home", uid: "reserved" },
+      ]);
+      if (fault) {
+        expect(first.warnings.length).toBeGreaterThan(0);
+        expect(first.followUp).toBe(false);
+        return;
+      }
+      expect(first.followUp).toBe(true);
+      const second = await adapter.run(
+        { ...run, account: { ...run.account, state: first.state } },
+        () => true
+      );
+      expect(second.done).toEqual([outgoing(task).entry.id]);
+      expect(writes()).toHaveLength(1);
+      expect(writes()[0].body).toContain("UID:reserved");
+      expect(readState(second.state).calendars[1]?.identities?.bindings).toMatchObject([
+        { uid: "reserved", id: task.id },
+      ]);
+    });
+  }
+
   for (const duplicate of [false, true]) {
-    test(`a calendar pull guards the task identity when another calendar has ${duplicate ? "the same UID" : "a different UID"}`, async () => {
+    test(`same-account tasks survive reopening, edit and delete when another calendar has ${duplicate ? "the same UID" : "a different UID"}`, async () => {
       const stored = account();
       readState(stored.state).calendars.push({
         name: "Home",
@@ -178,7 +261,6 @@ describe("CalDAV adapter", () => {
           secrets: { put: [{ id: stored.id, secret: "app-password" }] },
         }
       );
-      const workspace = await Workspace.open(store);
       const other = (xml: string) =>
         multistatus(
           xml
@@ -195,49 +277,60 @@ describe("CalDAV adapter", () => {
         on("PROPFIND", "/cal/home/", () => other(PROPS)),
         on("REPORT", "/cal/home/", () => other(REPORT), "sync-collection"),
         on("REPORT", "/cal/home/", () => other(MULTIGET), "calendar-multiget"),
-        on("DELETE", "/cal/tasks/remote-1.ics", () => new Response(null, { status: 204 })),
+        on("DELETE", "/cal/home/another.ics", () => new Response(null, { status: 204 })),
         on(
           "PUT",
           "/cal/home/another.ics",
           () => new Response(null, { status: 204, headers: { etag: '"home2"' } })
         ),
       ]);
-      const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter(fetcher) });
-      await sync.run(stored.id, true);
+      const adapter = new CaldavAdapter(fetcher);
+      const first = await Workspace.open(store);
+      const initialSync = await Sync.open(first, store, { caldav: adapter });
+      await initialSync.run(stored.id, true);
       const pulled = (await store.load()).tasks;
-      if (duplicate) {
-        expect(pulled).toEqual([]);
-        expect(sync.getState().status[stored.id]?.message).toMatch(/Chores.*Home/);
-        const device = await store.loadDevice();
-        expect(
-          readState(device.accounts[0].state).calendars.map(
-            ({ state }) => Object.values(state.items)[0].taskId
-          )
-        ).toEqual(["remote-1", "remote-1"]);
-        return;
-      }
-      const home = pulled.find((task) => task.projectId === "home");
-      if (!home) throw new Error("Home task missing");
-      await workspace.updateTask(home.id, { title: "Buy milk and eggs" });
-      const queued = (await store.loadDevice()).outbox.length;
+      expect(pulled.map(({ projectId, title }) => [projectId, title]).sort()).toEqual([
+        ["home", "Buy milk"],
+        ["work", "Call the plumber"],
+      ]);
+      expect(new Set(pulled.map(({ id }) => id)).size).toBe(2);
+
+      const workspace = await Workspace.open(store);
+      const sync = await Sync.open(workspace, store, { caldav: adapter });
       await sync.run(stored.id, true);
-      expect({
-        pulled: pulled.map((task) => task.title).sort(),
-        queued,
-        status: sync.getState().status[stored.id]?.status,
-        warning: sync.getState().status[stored.id]?.message,
-        writes: calls
-          .filter((call) => ["PUT", "DELETE"].includes(call.method))
-          .map((call) => [call.method, new URL(call.url).pathname, call.headers.get("if-match")]),
-        remaining: (await store.loadDevice()).outbox.length,
-      }).toEqual({
-        pulled: ["Buy milk", "Call the plumber"],
-        queued: 1,
-        status: "synced",
-        warning: undefined,
-        writes: [["PUT", "/cal/home/another.ics", '"home1"']],
-        remaining: 0,
-      });
+      expect(
+        workspace
+          .snapshot()
+          .tasks.map(({ id }) => id)
+          .sort()
+      ).toEqual(pulled.map(({ id }) => id).sort());
+      const home = pulled.find(({ projectId }) => projectId === "home");
+      if (!home) throw new Error("Home task missing");
+      const rename = "Buy milk and eggs";
+      await workspace.updateTask(home.id, { title: rename });
+      expect((await store.loadDevice()).outbox).toHaveLength(1);
+      await sync.run(stored.id, true);
+      expect(sync.getState().status[stored.id]?.message).toBeUndefined();
+      expect(workspace.task(home.id)?.title).toBe(rename);
+      expect((await store.loadDevice()).outbox).toEqual([]);
+      await workspace.deleteTask(home.id);
+      await sync.run(stored.id, true);
+
+      const mutations = calls.filter(({ method }) => method === "PUT" || method === "DELETE");
+      expect(
+        mutations.map(({ method, url, headers }) => [
+          method,
+          new URL(url).pathname,
+          headers.get("if-match"),
+        ])
+      ).toEqual([
+        ["PUT", "/cal/home/another.ics", '"home1"'],
+        ["DELETE", "/cal/home/another.ics", '"home2"'],
+      ]);
+      expect(mutations[0]?.body).toContain(`UID:${duplicate ? "remote-1" : "remote-2"}\r\n`);
+      expect(mutations[0]?.body).toContain(`SUMMARY:${rename}`);
+      expect((await store.load()).tasks.map(({ title }) => title)).toEqual(["Call the plumber"]);
+      expect((await store.loadDevice()).outbox).toEqual([]);
     });
   }
   for (const action of ["edit", "delete", "new list"]) {
@@ -387,7 +480,7 @@ describe("CalDAV adapter", () => {
       on("PROPFIND", "/cal/home/", () => other(PROPS)),
       on("REPORT", "/cal/home/", () => other(REPORT), "sync-collection"),
       on("REPORT", "/cal/home/", () => other(MULTIGET), "calendar-multiget"),
-      on("PUT", "/cal/tasks/local-1.ics", () => new Response(null, { status: 201 })),
+      createRemoteTask,
       on("PUT", href, () => new Response(null, { status: 204 })),
     ]);
     const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter(fetcher) });
@@ -397,8 +490,11 @@ describe("CalDAV adapter", () => {
         status: "synced",
         message: expect.stringMatching(/Chores.*blocked\.ics/),
       });
-      expect(workspace.task("remote-1")?.title).toBe("Call the plumber");
-      expect(workspace.task("other")?.projectId).toBe("home");
+      const imported = workspace
+        .snapshot()
+        .tasks.filter(({ title }) => title === "Call the plumber");
+      expect(imported.map(({ projectId }) => projectId).sort()).toEqual(["home", "work"]);
+      expect(new Set(imported.map(({ id }) => id)).size).toBe(2);
       expect(workspace.task(blocked.id)?.title).toBe(blocked.title);
       const device = await store.loadDevice();
       const calendar = readState(device.accounts[0]?.state).calendars[0];
@@ -415,7 +511,7 @@ describe("CalDAV adapter", () => {
     }
     expect(
       calls.filter(({ method }) => method === "PUT").map((call) => new URL(call.url).pathname)
-    ).toEqual(["/cal/tasks/local-1.ics"]);
+    ).toEqual([expect.stringMatching(newTaskPut)]);
     readable = true;
     await sync.run(stored.id, true);
     expect(sync.getState().status[stored.id]?.message).toBeUndefined();
@@ -433,6 +529,20 @@ describe("CalDAV adapter", () => {
         .find(({ method, url }) => method === "PUT" && url.endsWith(href))
         ?.headers.get("if-match")
     ).toBe('"e1"');
+  });
+
+  test("rejects two live hrefs with one UID inside the same calendar", async () => {
+    const duplicate = (xml: string) => {
+      const row = xml.slice(xml.indexOf("<d:response>"), xml.indexOf("</d:response>") + 13);
+      return multistatus(xml.replace(row, row + row.replace("remote-1.ics", "other.ics")));
+    };
+    const { fetcher, calls } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      on("REPORT", "/cal/tasks/", () => duplicate(REPORT), "sync-collection"),
+      on("REPORT", "/cal/tasks/", () => duplicate(MULTIGET), "calendar-multiget"),
+    ]);
+    await expect(new CaldavAdapter(fetcher).run(input([]), () => true)).rejects.toThrow("same UID");
+    expect(calls.filter(({ method }) => ["PUT", "DELETE"].includes(method))).toEqual([]);
   });
 
   test.each([[503], [403, 403], [403, 404]])(
@@ -606,7 +716,7 @@ describe("CalDAV adapter", () => {
           ),
         "calendar-multiget"
       ),
-      on("PUT", "/cal/tasks/local-1.ics", () => new Response(null, { status: 201 })),
+      createRemoteTask,
     ]);
     const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter(fetcher) });
     await sync.runAll(true);
@@ -614,7 +724,12 @@ describe("CalDAV adapter", () => {
     expect(sync.getState().status[healthy.id]?.status).toBe("synced");
     expect((await store.load()).tasks).toEqual(before.tasks);
     const failed = await store.loadDevice();
-    expect(failed.accounts.find(({ id }) => id === stored.id)?.state).toEqual(stored.state);
+    const failedState = readState(failed.accounts.find(({ id }) => id === stored.id)?.state);
+    expect(failedState.calendars).toEqual(readState(stored.state).calendars);
+    const reservation = failedState.reserved?.entries[0];
+    expect(failedState.reserved?.entries).toEqual([
+      { id: pending.id, projectId: pending.projectId, uid: expect.any(String) },
+    ]);
     expect(failed.outbox).toEqual([outgoing(pending).entry]);
     expect(calls.some(({ method }) => method === "PUT")).toBe(false);
 
@@ -628,6 +743,10 @@ describe("CalDAV adapter", () => {
         .syncToken
     ).toBe("t2");
     expect(retried.outbox).toEqual([]);
+    const writes = calls.filter(({ method }) => method === "PUT" || method === "DELETE");
+    expect(writes.map(({ method, url }) => [method, new URL(url).pathname])).toEqual([
+      ["PUT", `/cal/tasks/${reservation?.uid}.ics`],
+    ]);
     expect(
       calls.filter(({ body }) => body?.includes("<d:sync-token>t1</d:sync-token>"))
     ).toHaveLength(2);
@@ -1579,7 +1698,14 @@ describe("CalDAV moves between two calendars", () => {
 
   async function fixture(reverse: boolean, fault = "") {
     const stored = lists(reverse);
-    const moved = { ...local(), id: "remote-1", projectId: "home", title: "Changed during move" };
+    // Replay interrupted transfers with both legacy and separately mapped IDs.
+    const id = reverse ? "workspace-1" : "remote-1";
+    if (reverse) {
+      const from = readState(stored.state).calendars.find((c) => c.projectId === "work");
+      if (!from) throw new Error("Missing source");
+      from.identities = { version: 1, bindings: [{ href: source, id, uid: "remote-1" }] };
+    }
+    const moved = { ...local(), id, projectId: "home", title: "Changed during move" };
     const delayed = fault === "delayed listing";
     const resource =
       delayed || fault === "alarm loss"
@@ -1614,7 +1740,7 @@ describe("CalDAV moves between two calendars", () => {
       {
         accounts: { put: [stored] },
         secrets: { put: [{ id: stored.id, secret: "fixture" }] },
-        outbox: { put: [outgoing(moved).entry] },
+        outbox: { put: [{ ...outgoing(moved).entry, sourceList: "work" }] },
       }
     );
     let destination: { path: string; body: string; etag: string } | undefined;
@@ -1950,4 +2076,278 @@ describe("CalDAV moves between two calendars", () => {
       if (fault.startsWith("lost")) expect(puts).toHaveLength(1);
     });
   }
+});
+
+describe("CalDAV account identities", () => {
+  for (const scenario of ["sequential", "parallel"]) {
+    test(`CalDAV keeps both account resources after reopening: ${scenario}`, async () => {
+      const first = account();
+      const second: Account = {
+        ...account(),
+        id: "c2",
+        order: 1,
+        url: "https://other.example.com/dav",
+        state: {
+          calendars: [{ projectId: "home", name: "Home", state: newSyncState("/cal/tasks/") }],
+        },
+      };
+      const before = snapshot();
+      before.projects.push({
+        ...createProject({ name: "Home", order: 2 }, "home", 1),
+        account: second.id,
+      });
+      const store = new MemoryStore();
+      await store.write(
+        { projects: { put: before.projects } },
+        {
+          accounts: { put: [first, second] },
+          secrets: { put: [first, second].map(({ id }) => ({ id, secret: "fixture" })) },
+        }
+      );
+      const { calls, fetcher } = davServer([
+        on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+        on("REPORT", "/cal/tasks/", () => multistatus(REPORT), "sync-collection"),
+        on(
+          "REPORT",
+          "/cal/tasks/",
+          ({ url }) =>
+            multistatus(
+              url.startsWith("https://other.")
+                ? MULTIGET.replace("Call the plumber", "Buy milk")
+                : MULTIGET
+            ),
+          "calendar-multiget"
+        ),
+        on("DELETE", "/cal/tasks/remote-1.ics", () => new Response(null, { status: 204 })),
+        on(
+          "PUT",
+          "/cal/tasks/remote-1.ics",
+          () => new Response(null, { status: 204, headers: { etag: '"e2"' } })
+        ),
+      ]);
+      const open = async () => {
+        const workspace = await Workspace.open(store);
+        const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter(fetcher) });
+        return { workspace, sync };
+      };
+      const session = await open();
+      if (scenario === "parallel") await session.sync.runAll(true);
+      else {
+        await session.sync.run(first.id, true);
+        await session.sync.run(second.id, true);
+      }
+      const summary = async () =>
+        (await store.load()).tasks.map(({ title, projectId }) => [projectId, title]).sort();
+      const initial = await summary();
+      const ids = (await store.load()).tasks.map((task) => task.id).sort();
+      const warnings = Object.values(session.sync.getState().status)
+        .map((s) => s.message)
+        .filter(Boolean);
+      const states = (await store.loadDevice()).accounts.map(
+        (a) => readState(a.state).calendars[0].state
+      );
+      const { workspace, sync } = await open();
+      await sync.runAll(true);
+      const reopened = await summary();
+      expect((await store.load()).tasks.map((task) => task.id).sort()).toEqual(ids);
+      const home = workspace.getState().tasks.find((t) => t.projectId === "home");
+      if (home) {
+        await workspace.updateTask(home.id, { title: "Buy milk and eggs" });
+        await sync.runAll(true);
+      }
+      const expected = [
+        ["home", "Buy milk"],
+        ["work", "Call the plumber"],
+      ];
+      expect({
+        initial,
+        warnings,
+        reopened,
+        ids: new Set(workspace.getState().tasks.map((t) => t.id)).size,
+        tokens: states.map((s) => s.syncToken),
+        reports: calls.filter((c) => c.body?.includes("sync-collection")).length,
+        writes: calls
+          .filter((c) => ["PUT", "DELETE"].includes(c.method))
+          .map((c) => [
+            c.method,
+            c.url,
+            c.body?.includes("UID:remote-1\r\n"),
+            c.headers.get("if-match"),
+          ]),
+        queue: (await store.loadDevice()).outbox.length,
+      }).toEqual({
+        initial: expected,
+        warnings: [],
+        reopened: expected,
+        ids: 2,
+        tokens: ["t2", "t2"],
+        reports: 2,
+        writes: [["PUT", "https://other.example.com/cal/tasks/remote-1.ics", true, '"e1"']],
+        queue: 0,
+      });
+      if (!home) throw new Error("Home task missing");
+      await workspace.deleteTask(home.id);
+      await sync.runAll(true);
+      expect(
+        calls
+          .filter((call) => call.method === "DELETE")
+          .map((call) => [call.url, call.headers.get("if-match")])
+      ).toEqual([["https://other.example.com/cal/tasks/remote-1.ics", '"e2"']]);
+      expect(await summary()).toEqual([["work", "Call the plumber"]]);
+      expect((await store.loadDevice()).outbox).toEqual([]);
+    });
+  }
+  for (const cached of [false, true])
+    test(`an Inbox task with the wire UID keeps its reminders and identity (cached=${cached})`, async () => {
+      const stored = account();
+      const task = createTask(
+        {
+          title: "Private",
+          projectId: "inbox",
+          order: 1,
+          due: null,
+          reminders: [{ kind: "atDue" }],
+          notes: "",
+        },
+        "remote-1",
+        1
+      );
+      if (cached) {
+        const state = readState(stored.state).calendars[0].state;
+        state.syncToken = "t2";
+        state.items["/cal/tasks/remote-1.ics"] = { etag: '"e1"', taskId: "remote-1", ics: VTODO };
+      }
+      const before = snapshot([task]);
+      const store = new MemoryStore();
+      await store.write(
+        { projects: { put: before.projects }, tasks: { put: [task] } },
+        { accounts: { put: [stored] }, secrets: { put: [{ id: stored.id, secret: "fixture" }] } }
+      );
+      const { fetcher } = davServer([
+        on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+        on("REPORT", "/cal/tasks/", () => multistatus(REPORT), "sync-collection"),
+        on("REPORT", "/cal/tasks/", () => multistatus(MULTIGET), "calendar-multiget"),
+      ]);
+      const workspace = await Workspace.open(store);
+      const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter(fetcher) });
+      await sync.run(stored.id, true);
+      expect(workspace.task(task.id)).toEqual(task);
+      expect(workspace.getState().tasks.find((t) => t.projectId === "work")).toMatchObject({
+        title: "Call the plumber",
+      });
+    });
+  function familyReport(body: string, later: boolean, arrived: boolean): string {
+    const row = body.slice(body.indexOf("<d:response>"), body.indexOf("</d:response>") + 13);
+    const child = row
+      .replaceAll("remote-1", "child")
+      .replace("SUMMARY:Call the plumber", "SUMMARY:Child\r\nRELATED-TO:remote-1");
+    return body
+      .replace(
+        row,
+        (arrived ? "" : child) + (later ? "" : row.replace("Call the plumber", "Buy milk"))
+      )
+      .replace("t2", arrived ? "t3" : "t2");
+  }
+
+  for (const mode of ["fresh", "legacy", "later"])
+    test(`a CalDAV child resolves its parent only within its own account and calendar (${mode})`, async () => {
+      const first = account();
+      const second: Account = {
+        ...account(),
+        id: "c2",
+        order: 1,
+        url: "https://other.example.com/dav",
+        state: {
+          calendars: [{ projectId: "home", name: "Home", state: newSyncState("/cal/tasks/") }],
+        },
+      };
+      const before = snapshot();
+      before.projects.push({
+        ...createProject({ name: "Home", order: 2 }, "home", 1),
+        account: second.id,
+      });
+      if (mode === "legacy") {
+        const state = readState(second.state).calendars[0].state;
+        state.syncToken = "t2";
+        state.items["/cal/tasks/remote-1.ics"] = {
+          etag: '"e1"',
+          taskId: "remote-1",
+          ics: VTODO.replace("Call the plumber", "Buy milk"),
+        };
+        state.items["/cal/tasks/child.ics"] = {
+          etag: '"e1"',
+          taskId: "child",
+          ics: VTODO.replace("remote-1", "child").replace(
+            "Call the plumber",
+            "Child\r\nRELATED-TO:remote-1"
+          ),
+        };
+        before.tasks.push({
+          ...createTask(
+            { title: "Child", projectId: "home", order: 1, due: null, notes: "" },
+            "child",
+            1
+          ),
+          parentId: "remote-1",
+        });
+      }
+      let later = mode === "later";
+      let arrived = false;
+      const store = new MemoryStore();
+      await store.write(
+        { projects: { put: before.projects }, tasks: { put: before.tasks } },
+        {
+          accounts: { put: [first, second] },
+          secrets: { put: [first, second].map(({ id }) => ({ id, secret: "fixture" })) },
+        }
+      );
+      const report =
+        (body: string) =>
+        ({ url }: Call) =>
+          multistatus(url.startsWith("https://other.") ? familyReport(body, later, arrived) : body);
+      const { fetcher, calls } = davServer([
+        on(
+          "PUT",
+          "/cal/tasks/child.ics",
+          () => new Response(null, { status: 204, headers: { etag: '"e3"' } })
+        ),
+        on("PROPFIND", "/cal/tasks/", () =>
+          multistatus(PROPS.replace("t2", arrived ? "t3" : "t2"))
+        ),
+        on("REPORT", "/cal/tasks/", report(REPORT), "sync-collection"),
+        on("REPORT", "/cal/tasks/", report(MULTIGET), "calendar-multiget"),
+      ]);
+      const workspace = await Workspace.open(store);
+      const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter(fetcher) });
+      await sync.run(first.id, true);
+      await sync.run(second.id, true);
+      if (later) {
+        const child = workspace.snapshot().tasks.find((t) => t.title === "Child");
+        if (!child) throw new Error("Missing child");
+        expect(child.parentId).toBeNull();
+        await workspace.updateTask(child.id, { notes: "pre-parent" });
+        await sync.run(second.id, true);
+        expect(calls.find((c) => c.method === "PUT")?.body).toContain("RELATED-TO:remote-1");
+        later = false;
+        arrived = true;
+        await sync.run(second.id, true);
+      }
+      const tasks = (await store.load()).tasks;
+      const child = tasks.find((t) => t.title === "Child");
+      const parent = tasks.find((t) => t.id === child?.parentId);
+      expect({ child: child?.projectId, parent: parent?.projectId, title: parent?.title }).toEqual({
+        child: "home",
+        parent: "home",
+        title: "Buy milk",
+      });
+
+      if (!child) throw new Error("Missing child");
+      if (mode === "legacy") expect(child.id).toBe("child");
+      await workspace.updateTask(child.id, { title: "Edited child" });
+      await sync.runAll(true);
+      const put = calls.filter((call) => call.method === "PUT").at(-1);
+      expect(put?.body).toContain("UID:child");
+      expect(put?.body).toContain("RELATED-TO:remote-1");
+      expect((await store.loadDevice()).outbox).toEqual([]);
+    });
 });
