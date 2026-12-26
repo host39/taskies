@@ -37,17 +37,21 @@ import {
   principalBody,
   principalHref,
   proppatchBody,
+  readTask,
   refusedProperties,
   resolveConflict,
   type SyncState,
   syncBody,
   taskCalendars,
+  writeTask,
 } from "@taskies/wasm/caldav";
+import { newId } from "@web/ids";
 import { log } from "@web/logging";
 import { type Change, syncKey } from "@web/store/types";
 import { basic, DavClient, DavHttpError } from "@web/sync/dav";
 import {
   type Adapter,
+  type CurrentChange,
   chunks,
   type Fetch,
   type Outgoing,
@@ -84,7 +88,12 @@ export type Calendar = {
  * canonical href), where new calendars are made. Accounts added before `home` was kept find it
  * again when they first need it.
  */
-export type CaldavState = { home?: string; calendars: Calendar[]; ambiguous?: string[] };
+export type CaldavState = {
+  moves?: CalendarMove[];
+  home?: string;
+  calendars: Calendar[];
+  ambiguous?: string[];
+};
 
 /** What discovery finds: the calendar home set and its task calendars. */
 export type Discovery = { home: string; calendars: Collection[] };
@@ -102,6 +111,7 @@ export function readState(state: unknown): CaldavState {
   const calendars = Array.isArray(read?.calendars) ? read.calendars : [];
   const result: CaldavState = { calendars };
   if (typeof read?.home === "string") result.home = read.home;
+  if (Array.isArray(read?.moves)) result.moves = read.moves;
   if (Array.isArray(read?.ambiguous)) result.ambiguous = read.ambiguous;
   return result;
 }
@@ -265,14 +275,103 @@ function held(kind: string, data: unknown, waiting: Set<string>): boolean {
   return kind === "tasks" && project !== undefined && waiting.has(project);
 }
 
+// The outbox version ties a persisted move to one local intent. The random
+// destination href is reserved before the first PUT and reused after a crash.
+type CalendarMove = {
+  id: string;
+  version: number;
+  from: string;
+  to: string;
+  source: string;
+  etag: string;
+  destination: string;
+  body: string;
+  confirmed?: string;
+};
+
+function filePrefix(calendar: Calendar): string {
+  return calendar.state.href.replace(/\/?$/, "/");
+}
+
+function moveHref(calendar: Calendar, href: string): boolean {
+  const prefix = filePrefix(calendar);
+  return (
+    href.startsWith(prefix) &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.ics$/.test(
+      href.slice(prefix.length)
+    )
+  );
+}
+
+function reservedCopy(calendar: Calendar, href: string, move: CalendarMove): boolean {
+  const item = calendar.state.items[href];
+  return (
+    move?.to === calendar.projectId &&
+    move.destination === href &&
+    moveHref(calendar, href) &&
+    item.taskId === move.id &&
+    typeof move.body === "string" &&
+    // XML normalizes CRLF in calendar-data. GET verification still uses exact bytes.
+    item.ics.replaceAll("\r\n", "\n") === move.body.replaceAll("\r\n", "\n")
+  );
+}
+
+function validIntent(move: CalendarMove, calendars: Calendar[], pending: Outgoing[]): boolean {
+  const source = calendars.find((row) => row.projectId === move?.from);
+  const item = source?.state.items[move?.source];
+  const change = pending.find((row) => row.entry.record === move?.id);
+  return (
+    !!source &&
+    typeof move?.source === "string" &&
+    move.from !== move.to &&
+    move.source.startsWith(filePrefix(source)) &&
+    !!item &&
+    item.taskId === move.id &&
+    item.etag === move.etag &&
+    STRONG_ETAG.test(move.etag) &&
+    (move.confirmed === undefined || STRONG_ETAG.test(move.confirmed)) &&
+    change?.entry.version === move.version &&
+    (change?.data as Task | null)?.projectId === move.to
+  );
+}
+
+function moveCandidates(
+  start: CaldavState,
+  calendars: Calendar[],
+  pending: Outgoing[],
+  projects: Project[]
+): Set<string> {
+  const moving = new Set<string>();
+  for (const move of start.moves ?? []) {
+    if (typeof move?.id === "string") moving.add(move.id);
+  }
+  const targets = new Map(
+    pending.flatMap(({ entry, data }) =>
+      data ? [[entry.record, (data as Task).projectId] as const] : []
+    )
+  );
+  const members = new Set(projects.map((project) => project.id));
+  for (const calendar of [...start.calendars, ...calendars]) {
+    for (const { taskId } of Object.values(calendar.state.items)) {
+      const target = targets.get(taskId);
+      if (target && target !== calendar.projectId && members.has(target)) moving.add(taskId);
+    }
+  }
+  return moving;
+}
+
 // A UID identifies a resource within a calendar. Until task IDs can represent
 // both resources, never infer a move, deletion or conflict winner from a collision.
-function duplicateTasks(calendars: Calendar[], warnings?: string[]): Set<string> {
+function duplicateTasks(
+  calendars: Calendar[],
+  moves: CalendarMove[],
+  warnings?: string[]
+): Set<string> {
   const owners = new Map<string, Calendar>();
   const duplicates = new Set<string>();
   for (const calendar of calendars) {
-    for (const { taskId } of Object.values(calendar.state.items)) {
-      if (!taskId) continue;
+    for (const [href, { taskId }] of Object.entries(calendar.state.items)) {
+      if (!taskId || moves.some((move) => reservedCopy(calendar, href, move))) continue;
       const other = owners.get(taskId);
       if (other && other !== calendar) {
         duplicates.add(taskId);
@@ -315,8 +414,9 @@ function guardCollisions(
   pending: Outgoing[],
   warnings: string[]
 ) {
-  const blocked = duplicateTasks([...calendars.values()], warnings);
-  const previous = duplicateTasks(start.calendars);
+  const intents = (start.moves ?? []).filter((move) => validIntent(move, start.calendars, pending));
+  const blocked = duplicateTasks([...calendars.values()], intents, warnings);
+  const previous = duplicateTasks(start.calendars, intents);
   for (const id of start.ambiguous ?? []) previous.add(id);
   const ambiguous = new Set(blocked);
   if (!previous.size) return { blocked, ambiguous };
@@ -440,7 +540,10 @@ type PushContext = {
 export class CaldavAdapter implements Adapter {
   constructor(private readonly fetcher: Fetch = (input, init) => fetch(input, init)) {}
 
-  async run({ account, secret, changes, snapshot, now }: RunInput): Promise<RunOutput> {
+  async run(
+    { account, secret, changes, snapshot, now }: RunInput,
+    current?: CurrentChange
+  ): Promise<RunOutput> {
     if (!secret) throw new SyncError("Enter the app password to sync.", "signedOut");
     await loadCaldav();
     const client = createClient(this.fetcher, account.url, account.username, secret);
@@ -468,6 +571,7 @@ export class CaldavAdapter implements Adapter {
     const failed = (error: unknown, mapped: Calendar, member?: Project) => {
       if (error instanceof SyncError && error.status !== "error") throw error;
       failures.push(noteListFailure(mapped.name, error, warnings));
+      ready.delete(mapped);
       calendars.set(mapped, mapped);
       for (const { entry } of uploads(pending, mapped.state, member?.id ?? null))
         deferred.add(entry.id);
@@ -515,13 +619,24 @@ export class CaldavAdapter implements Adapter {
     const { blocked, ambiguous } = guardCollisions(start, calendars, ready, pending, warnings);
     for (const id of blocked) deferred.add(syncKey(account.id, "tasks", id));
 
+    const moving = moveCandidates(
+      start,
+      [...calendars.values()],
+      pending,
+      snapshot.projects.filter((p) => p.account === account.id)
+    );
+    for (const id of moving) blocked.add(id);
     const writeCalendar = async (mapped: Calendar, { member, context, settled }: ReadCalendar) => {
       const calendar = calendars.get(mapped);
       if (!calendar) return;
       try {
         const outgoing = uploads(
           pending.filter(
-            ({ entry }) => !done.has(entry.id) && !settled.has(entry.id) && !deferred.has(entry.id)
+            ({ entry }) =>
+              !moving.has(entry.record) &&
+              !done.has(entry.id) &&
+              !settled.has(entry.id) &&
+              !deferred.has(entry.id)
           ),
           calendar.state,
           member?.id ?? null
@@ -552,13 +667,172 @@ export class CaldavAdapter implements Adapter {
     }
     const state = readState({ home, calendars: [...calendars.values()] });
     if (ambiguous.size) state.ambiguous = [...ambiguous];
+    let followUp = false;
+    const moves: CalendarMove[] = [];
+    const advanceMove = async (id: string) => {
+      const previous = start.moves?.find((move) => move?.id === id);
+      const change = pending.find(({ entry }) => entry.record === id);
+      const key = syncKey(account.id, "tasks", id);
+      if (!change || deferred.has(key)) {
+        if (previous) moves.push(previous);
+        return;
+      }
+      done.delete(key);
+      try {
+        const move = await this.move(client, change, previous, calendars, ready, current);
+        if (move) {
+          moves.push(move);
+          followUp = true;
+        } else done.add(key);
+      } catch (error) {
+        if (error instanceof SyncError && error.status !== "error") throw error;
+        if (previous) moves.push(previous);
+        warnings.push("A calendar task could not be moved safely. Its change stays queued.");
+      }
+    };
+    for (const id of moving) await advanceMove(id);
+    if (moves.length) state.moves = moves;
     return {
       state,
+      followUp,
       remote,
       meta: [],
       done: [...done].filter((id) => !deferred.has(id)),
       warnings,
     };
+  }
+
+  private async move(
+    client: Client,
+    { entry, data }: Outgoing,
+    previous: CalendarMove | undefined,
+    calendars: Map<Calendar, Calendar>,
+    ready: Map<Calendar, ReadCalendar>,
+    current: CurrentChange | undefined
+  ): Promise<CalendarMove | undefined> {
+    const task = data as Task | null;
+    const source = [...calendars.keys()].find((row) =>
+      previous
+        ? row.projectId === previous.from
+        : row.projectId !== task?.projectId &&
+          Object.values(row.state.items).some((item) => item.taskId === entry.record)
+    );
+    const target = [...calendars.keys()].find((row) => row.projectId === task?.projectId);
+    const destination = target && ready.get(target);
+    if (
+      !task ||
+      !source ||
+      !target ||
+      target === source ||
+      !ready.get(source)?.member ||
+      !destination?.member ||
+      !current?.(entry)
+    )
+      throw new Error("Move unavailable");
+    const from = calendars.get(source);
+    const to = calendars.get(target);
+    if (!from || !to || from.state.href === to.state.href) throw new Error("Missing calendar");
+    const mapping = destination.context.mapping();
+    if (!previous) {
+      return this.reserveMove(client, source, target, task, entry.version, mapping);
+    }
+    const move = previous;
+    const original = from.state.items[move.source];
+
+    if (
+      move.version !== entry.version ||
+      move.to !== task.projectId ||
+      !move.source.startsWith(filePrefix(from)) ||
+      !/^[^/]+$/.test(move.source.slice(filePrefix(from).length)) ||
+      !moveHref(to, move.destination) ||
+      (move.confirmed !== undefined && !STRONG_ETAG.test(move.confirmed)) ||
+      !STRONG_ETAG.test(move.etag) ||
+      readTask(move.body, mapping).task.id !== task.id ||
+      writeTask(move.body, task, mapping) !== move.body ||
+      (original && (original.taskId !== task.id || original.etag !== move.etag))
+    )
+      throw new Error("Move changed");
+    // A move owns only its exact reserved destination. Revalidate the server
+    // copy after the confirmation commits, then check the current local version
+    // immediately before the conditional DELETE.
+    const copy = await this.copyMove(client, move);
+    if (!move.confirmed) return { ...move, confirmed: copy };
+    if (!current(entry)) throw new Error("Newer edit");
+    await this.retireMove(client, move, !!original);
+    const items = { ...from.state.items };
+    delete items[move.source];
+    from.state = { ...from.state, items };
+    to.state = {
+      ...to.state,
+      items: {
+        ...to.state.items,
+        [move.destination]: { taskId: move.id, ics: move.body, etag: copy },
+      },
+    };
+    return undefined;
+  }
+
+  private async retireMove(client: Client, move: CalendarMove, original: boolean): Promise<void> {
+    if (original) {
+      const response = await client.send("DELETE", move.source, {
+        headers: { "if-match": move.etag },
+      });
+      if (![200, 204, 404].includes(response.status)) throw new Error("Source not deleted");
+    } else if ((await client.send("GET", move.source)).status !== 404)
+      throw new Error("Unknown source");
+  }
+
+  private async reserveMove(
+    client: Client,
+    source: Calendar,
+    target: Calendar,
+    task: Task,
+    version: number,
+    mapping: Mapping
+  ): Promise<CalendarMove> {
+    const known = Object.entries(source.state.items).find(([, item]) => item.taskId === task.id);
+    if (!known || !STRONG_ETAG.test(known[1].etag)) throw new Error("Missing source revision");
+    const [href, item] = known;
+    // A server can reorder properties on the first PUT. Preserve its actual wire
+    // representation, including properties and alarm components Taskies doesn't own.
+    const response = await client.send("GET", href);
+    if (response.status !== 200 || response.headers.get("etag") !== item.etag)
+      throw new Error("Source changed");
+    const wire = await response.text();
+    if (readTask(wire, mapping).task.id !== task.id) throw new Error("Source UID changed");
+    return {
+      id: task.id,
+      version,
+      from: source.projectId,
+      to: target.projectId,
+      source: href,
+      etag: item.etag,
+      destination: `${filePrefix(target)}${newId()}.ics`,
+      body: writeTask(wire, task, mapping),
+    };
+  }
+
+  private async copyMove(client: Client, move: CalendarMove): Promise<string> {
+    let copy = await client.send("GET", move.destination);
+    if (copy.status === 404 && !move.confirmed) {
+      const written = await client.send("PUT", move.destination, {
+        headers: { "if-none-match": "*" },
+        body: move.body,
+        type: "text/calendar; charset=utf-8",
+      });
+      if (!written.ok) throw new Error("Destination not created");
+      copy = await client.send("GET", move.destination);
+    }
+    const etag = copy.headers.get("etag");
+    if (
+      copy.status !== 200 ||
+      !etag ||
+      !STRONG_ETAG.test(etag) ||
+      (move.confirmed && etag !== move.confirmed) ||
+      (await copy.text()) !== move.body
+    )
+      throw new Error("Unverified destination");
+    return etag;
   }
 
   /**

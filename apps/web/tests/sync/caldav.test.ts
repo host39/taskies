@@ -1345,3 +1345,217 @@ describe("CalDAV reminder ownership before any sharing choice", () => {
     );
   }
 });
+describe("CalDAV moves between two calendars", () => {
+  const source = "/cal/tasks/remote-1.ics";
+  const home = "/cal/home/";
+  const original = VTODO.replace("END:VTODO", "X-KEEP:opaque\r\nEND:VTODO");
+  function lists(reverse = false, fresh = false) {
+    const stored = account();
+    const calendars = readState(stored.state).calendars;
+    const first = calendars[0].state;
+    const second = newSyncState(home);
+    if (!fresh) {
+      first.syncToken = second.syncToken = "t2";
+      first.items[source] = { taskId: "remote-1", etag: '"e1"', ics: original };
+    }
+    calendars.push({ name: "Home", projectId: "home", state: second });
+    if (reverse) calendars.reverse();
+    return stored;
+  }
+
+  async function fixture(reverse: boolean, fault = "") {
+    const stored = lists(reverse);
+    const moved = { ...local(), id: "remote-1", projectId: "home", title: "Changed during move" };
+    const before = snapshot([moved]);
+    before.projects.push({
+      ...createProject({ name: "Home", order: 2 }, "home", 1),
+      account: stored.id,
+    });
+    const store = new MemoryStore();
+    await store.write(
+      { projects: { put: before.projects }, tasks: { put: before.tasks } },
+      {
+        accounts: { put: [stored] },
+        secrets: { put: [{ id: stored.id, secret: "fixture" }] },
+        outbox: { put: [outgoing(moved).entry] },
+      }
+    );
+    let destination: { path: string; body: string } | undefined;
+    let removed = false;
+    let message: string | undefined;
+    const homeReply = (body: string) => multistatus(body.replace("t2", destination ? "h3" : "t2"));
+    const upload: Route = ({ url, method, body }) => {
+      const path = new URL(url).pathname;
+      if (method !== "PUT" || !path.startsWith(home)) return;
+      if (fault === "refused") return new Response(null, { status: 403 });
+      if (fault === "interrupted") throw new Error("offline");
+      if (fault === "occupied" || destination) return new Response(null, { status: 412 });
+      destination = { path, body: body ?? "" };
+      if (fault === "lost put") throw new Error("lost response");
+      return new Response(null, { status: 201, headers: { etag: '"h1"' } });
+    };
+    const readCopy: Route = ({ url, method }) => {
+      if (method !== "GET" || !destination || destination.path !== new URL(url).pathname) return;
+      const body =
+        fault === "other body"
+          ? destination.body.replace("Changed during move", "Another task")
+          : destination.body;
+      return new Response(body, { headers: { etag: fault === "weak" ? 'W/"h1"' : '"h1"' } });
+    };
+    const xml = (body: string) => body.replaceAll("\r", "&#13;");
+    const { calls, fetcher } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      on("PROPFIND", home, () => homeReply(PROPS.replace("/cal/tasks/", home))),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () =>
+          multistatus(
+            removed
+              ? '<d:multistatus xmlns:d="DAV:"><d:sync-token>t2</d:sync-token></d:multistatus>'
+              : REPORT
+          ),
+        "sync-collection"
+      ),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () => multistatus(MULTIGET.replace(VTODO, xml(original))),
+        "calendar-multiget"
+      ),
+      on(
+        "REPORT",
+        home,
+        () => homeReply(REPORT.replace(source, destination?.path ?? "").replace('"e1"', '"h1"')),
+        "sync-collection"
+      ),
+      on(
+        "REPORT",
+        home,
+        () =>
+          multistatus(
+            MULTIGET.replace(source, destination?.path ?? "")
+              .replace('"e1"', '"h1"')
+              .replace(VTODO, xml(destination?.body ?? ""))
+          ),
+        "calendar-multiget"
+      ),
+      on("GET", source, () =>
+        removed
+          ? new Response(null, { status: 404 })
+          : new Response(original, { headers: { etag: '"e1"' } })
+      ),
+      on("DELETE", source, () => {
+        if (fault === "changed source") return new Response(null, { status: 412 });
+        removed = true;
+        if (fault === "lost delete") throw new Error("lost response");
+        return new Response(null, { status: 204 });
+      }),
+      upload,
+      readCopy,
+    ]);
+    async function run() {
+      const workspace = await Workspace.open(store);
+      let reads = 0;
+      const transport = async (url: string, init?: RequestInit) => {
+        const response = await fetcher(url, init);
+        if (
+          fault === "local edit" &&
+          init?.method === "GET" &&
+          destination?.path === new URL(url).pathname &&
+          ++reads === 2
+        ) {
+          await workspace.updateTask(moved.id, { title: "Newer local edit" });
+        }
+        return response;
+      };
+      const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter(transport) });
+      await sync.run(stored.id, true);
+      message = sync.getState().status[stored.id]?.message;
+      return (await store.loadDevice()).outbox;
+    }
+    return {
+      run,
+      calls,
+      fetcher,
+      before,
+      store,
+      message: () => message,
+      title: async () => (await store.load()).tasks[0].title,
+      removed: () => removed,
+      destination: () => destination,
+      repair: () => {
+        fault = "";
+      },
+    };
+  }
+
+  for (const reverse of [false, true]) {
+    test(`confirms the destination first in either list order (reverse=${reverse})`, async () => {
+      const server = await fixture(reverse);
+      const outbox = await server.run();
+      const writes = server.calls.filter(({ method }) => ["PUT", "DELETE"].includes(method));
+      expect(writes.map(({ method }) => method)).toEqual(["PUT", "DELETE"]);
+      expect(writes[0].headers.get("if-none-match")).toBe("*");
+      expect(writes[1].headers.get("if-match")).toBe('"e1"');
+      expect(server.destination()?.body).toContain("X-KEEP:opaque");
+      expect(outbox).toEqual([]);
+      const read = await new CaldavAdapter(server.fetcher).run({
+        ...input([]),
+        account: lists(false, true),
+        snapshot: { ...server.before, tasks: [] },
+      });
+      expect(read.remote.tasks?.put).toMatchObject([
+        { id: "remote-1", projectId: "home", title: "Changed during move" },
+      ]);
+    });
+  }
+
+  test("a malformed move marker cannot excuse a duplicate UID after a lost PUT", async () => {
+    const server = await fixture(false, "lost put");
+    expect(await server.run()).toHaveLength(1);
+    const [stored] = (await server.store.loadDevice()).accounts;
+    const [move] = readState(stored.state).moves ?? [];
+    if (!move) throw new Error("Missing persisted intent");
+    move.version += 1;
+    await server.store.write({}, { accounts: { put: [stored] } });
+    expect(await server.run()).toHaveLength(1);
+    expect(server.message()).toContain("same UID");
+    expect(server.removed()).toBe(false);
+  });
+
+  test("an edit during final destination verification cancels source deletion", async () => {
+    const server = await fixture(false, "local edit");
+    expect(await server.run()).toHaveLength(1);
+    expect(server.removed()).toBe(false);
+    expect(await server.title()).toBe("Newer local edit");
+    expect(await server.run()).toHaveLength(1);
+    expect(await server.title()).toBe("Newer local edit");
+  });
+
+  for (const fault of ["occupied", "weak", "other body"]) {
+    test(`retains source and local task on ${fault} destination`, async () => {
+      const server = await fixture(true, fault);
+      expect(await server.run()).toHaveLength(1);
+      expect(await server.run()).toHaveLength(1);
+      expect(server.removed()).toBe(false);
+      expect(await server.title()).toBe("Changed during move");
+    });
+  }
+
+  for (const fault of ["refused", "interrupted", "lost put", "lost delete", "changed source"]) {
+    test(`a move stays queued across a restart after ${fault}`, async () => {
+      const server = await fixture(false, fault);
+      expect(await server.run()).toHaveLength(1);
+      expect(server.removed()).toBe(fault === "lost delete");
+      if (["refused", "interrupted", "lost put"].includes(fault))
+        expect(server.calls.some(({ method }) => method === "DELETE")).toBe(false);
+      server.repair();
+      expect(await server.run()).toEqual([]);
+      expect(server.removed()).toBe(true);
+      const puts = server.calls.filter(({ method }) => method === "PUT");
+      expect(new Set(puts.map((call) => call.url)).size).toBe(1);
+      if (fault.startsWith("lost")) expect(puts).toHaveLength(1);
+    });
+  }
+});

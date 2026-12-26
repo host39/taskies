@@ -268,6 +268,55 @@ function newTask(project: string, id: string, title: string, extra: Partial<Task
     for (const made of places) await made.remove();
   });
 
+  test("moves a task to a second calendar and verifies it from a fresh reader", async () => {
+    const { home } = await discover(URL_, USER, PASSWORD);
+    const store = new MemoryStore();
+    const workspace = await Workspace.open(store);
+    const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter() });
+    const account = await sync.addAccount(
+      { kind: "caldav", name: USER, url: URL_, username: USER, order: 0 },
+      PASSWORD,
+      startState([], home)
+    );
+    const from = await workspace.addProject({ name: "Source", account: account.id });
+    const to = await workspace.addProject({ name: "Target", account: account.id });
+    const task = await workspace.addTask({
+      projectId: from.id,
+      title: "Move this task",
+      notes: "Original notes",
+    });
+    const state = () => readState(sync.account(account.id)?.state);
+    try {
+      await sync.runAccount(account.id, true);
+      expect(state().calendars).toHaveLength(2);
+      await workspace.moveTask(task.id, { projectId: to.id });
+      await sync.runAccount(account.id, true);
+      expect(sync.getState().status[account.id]?.message).toBeUndefined();
+      expect((await store.loadDevice()).outbox).toEqual([]);
+      const fresh = state().calendars.map((c) => ({
+        ...c,
+        state: { href: c.state.href, items: {} },
+      }));
+      const read = await new CaldavAdapter().run({
+        account: { ...account, state: { home, calendars: fresh } },
+        secret: PASSWORD,
+        changes: [],
+        meta: new Map(),
+        now: tick(),
+        snapshot: { ...workspace.snapshot(), tasks: [] },
+      });
+      expect(read.warnings).toEqual([]);
+      expect(read.remote.tasks?.put).toMatchObject([
+        { id: task.id, projectId: to.id, title: task.title, notes: task.notes },
+      ]);
+      expect(
+        readState(read.state).calendars.find((c) => c.projectId === from.id)?.state.items
+      ).toEqual({});
+    } finally {
+      for (const calendar of state().calendars) await dav("DELETE", calendar.state.href);
+    }
+  });
+
   test("discovers the principal, the home set and the task calendars", async () => {
     const found = await discover(URL_, USER, PASSWORD);
     expect(found.home).toMatch(/^\//);

@@ -63,6 +63,8 @@ export type RunInput = {
 };
 
 export type RunOutput = {
+  /** Continue a multi-step operation only after this state commits. */
+  followUp?: boolean;
   /** The account's new `state`. */
   state: unknown;
   /** Records to store or delete on the device. */
@@ -89,8 +91,11 @@ export type RunOutput = {
   secret?: string;
 };
 
+/** Recheck a queued change immediately before retiring its original. */
+export type CurrentChange = (entry: OutboxEntry) => boolean;
+
 export interface Adapter {
-  run(input: RunInput): Promise<RunOutput>;
+  run(input: RunInput, current?: CurrentChange): Promise<RunOutput>;
   /** Remove a verified original only if every source revision is still current. */
   retire?(input: RunInput): Promise<boolean>;
   /** Attachment files, for backends that store them (Taskies); CalDAV keeps them local. */
