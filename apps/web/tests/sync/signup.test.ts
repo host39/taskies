@@ -150,7 +150,7 @@ describe("password recovery", () => {
     expect(calls[1]?.body).toEqual({ token: LINK });
   });
 
-  const ENDED = { passkeysEnded: 1, signInEmail: "jane@example.com" };
+  const ENDED = { passkeysEnded: 1, signInEmail: "jane@example.com", contentNeedsKey: true };
 
   function enrolling() {
     const answer = Buffer.concat([POINT, POINT]).toString("base64url");

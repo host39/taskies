@@ -2,21 +2,25 @@
 //! (`docs/env.md`, "Authentication"): the wiring only, since rsauth tests the rules. Mail goes to
 //! the fakes' mailer and links open the web app's pages.
 
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 
 use axum::Router;
 use axum::http::StatusCode;
-use rsauth::base64url::encode;
+use rsauth::base64url::{decode, encode};
+use rsauth::opaque::Registration;
 use rsauth::testing::{FakeMailer, FakeOpaque, FakeVerifier, Fakes};
+use rsauth::vault::{Access, Keys, Memory, OsRandom, RecoveryKey, new_id};
 use rsauth::{Mail, Purpose, bind_to_server, code_for_server};
 use serde_json::{Value, json};
+use taskies_client::{BridgeError, sync, vault};
 
 use crate::helpers::testing::{
-    ADMIN_MAIL, PASSWORD, PUBLIC_URL, call, get, opaque_proof, opaque_sign_up, recovery_app,
-    sign_up, signin_app,
+    ADMIN_MAIL, PASSWORD, PUBLIC_URL, call, get, opaque_login_start, opaque_proof, opaque_sign_up,
+    reach, recovery_app, sign_up, signin_app, vault_identity,
 };
 
 const ADDRESS: &str = "jane@example.com";
+const NEW_PASSWORD: &str = "a new and longer password";
 
 fn code(mail: &Mail) -> String {
     code_for_server(PUBLIC_URL, mail.code()).expect("server-bound code")
@@ -184,23 +188,21 @@ async fn approves_a_signup_request_from_the_mailed_link() {
     assert_eq!(again.body["code"], "INVALID_CODE");
 }
 
-#[tokio::test]
-async fn mails_a_recovery_link_to_the_web_page() {
-    let (app, fakes) = recovery_app().await;
-    let session = opaque_sign_up(&app, "root", PASSWORD).await;
+/// A password account whose recovery address has completed the ordinary verification flow.
+async fn confirm_recovery_address(app: &Router, fakes: &Fakes, session: &str) {
     let path = "/api/auth/email/change";
     let body = json!({ "email": ADDRESS });
-    let refused = call(&app, "POST", path, Some(&session), Some(body.clone())).await;
+    let refused = call(app, "POST", path, Some(session), Some(body.clone())).await;
     assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{}", refused.body);
     assert_eq!(refused.body["code"], "REAUTH_REQUIRED");
 
     // Confirm the password on the session that will change the recovery address.
-    let proof = opaque_proof(&app, "root", PASSWORD).await;
+    let proof = opaque_proof(app, "root", PASSWORD).await;
     let confirmed = call(
-        &app,
+        app,
         "POST",
         "/api/auth/opaque/confirm",
-        Some(&session),
+        Some(session),
         Some(proof),
     )
     .await;
@@ -212,13 +214,20 @@ async fn mails_a_recovery_link_to_the_web_page() {
     );
 
     // Recovery mails only an address the account confirmed.
-    let response = call(&app, "POST", path, Some(&session), Some(body)).await;
+    let response = call(app, "POST", path, Some(session), Some(body)).await;
     assert_eq!(response.status, StatusCode::ACCEPTED, "{}", response.body);
-    let sent = mail(&fakes, ADDRESS, Purpose::Change).await;
+    let sent = mail(fakes, ADDRESS, Purpose::Change).await;
     let body = json!({ "code": code(&sent) });
     let path = "/api/auth/email/confirm";
-    let response = call(&app, "POST", path, Some(&session), Some(body)).await;
+    let response = call(app, "POST", path, Some(session), Some(body)).await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+}
+
+#[tokio::test]
+async fn mails_a_recovery_link_to_the_web_page() {
+    let (app, fakes) = recovery_app().await;
+    let session = opaque_sign_up(&app, "root", PASSWORD).await;
+    confirm_recovery_address(&app, &fakes, &session).await;
 
     let body = json!({ "email": ADDRESS });
     let response = call(&app, "POST", "/api/auth/password/forgot", None, Some(body)).await;
@@ -235,6 +244,217 @@ async fn mails_a_recovery_link_to_the_web_page() {
     // Every session ends.
     let me = call(&app, "GET", "/api/auth/me", Some(&session), None).await;
     assert_eq!(me.status, StatusCode::UNAUTHORIZED);
+}
+
+async fn enroll_recovered_password(app: &Router, enrollment: &Value) -> Value {
+    let (registration, request) = Registration::start(NEW_PASSWORD).expect("start OPAQUE");
+    let start = call(
+        app,
+        "POST",
+        "/api/auth/opaque/enroll/start",
+        None,
+        Some(json!({ "enrollment": enrollment, "registrationRequest": encode(&request) })),
+    )
+    .await;
+    assert_eq!(start.status, StatusCode::OK);
+    let response = start.body["data"]["registrationResponse"]
+        .as_str()
+        .and_then(decode)
+        .expect("registration response");
+    let registered = registration
+        .finish(NEW_PASSWORD, &response)
+        .expect("finish OPAQUE");
+    let finish = call(
+        app,
+        "POST",
+        "/api/auth/opaque/enroll/finish",
+        None,
+        Some(json!({
+            "registration": start.body["data"]["registration"],
+            "registrationRecord": encode(&registered.upload),
+        })),
+    )
+    .await;
+    assert_eq!(finish.status, StatusCode::OK);
+    finish.body["data"].clone()
+}
+
+async fn sign_in_after_recovery(app: &Router, password: &str) -> String {
+    let proof = opaque_proof(app, "root", password).await;
+    let signed = call(
+        app,
+        "POST",
+        "/api/auth/opaque/login/finish",
+        None,
+        Some(proof),
+    )
+    .await;
+    assert_eq!(signed.status, StatusCode::OK);
+    signed.body["data"]["token"]
+        .as_str()
+        .expect("session")
+        .to_owned()
+}
+
+async fn device_only_vault(app: &Router, session: &str, recovery: &RecoveryKey) -> Keys {
+    let keys = Keys::generate(&mut OsRandom);
+    let identity = vault_identity(app, session, &mut OsRandom).await;
+    let id = new_id(&mut OsRandom);
+    let slot = keys
+        .recovery(&mut OsRandom, &id, "Recovery key", recovery)
+        .expect("slot");
+    let header = keys
+        .create(&mut OsRandom, &identity, vec![slot], None, 1)
+        .expect("vault");
+    let response = call(
+        app,
+        "POST",
+        "/api/auth/vault",
+        Some(session),
+        Some(json!(header)),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CREATED);
+    keys
+}
+
+async fn seed_recovery_record(app: &Router, session: &str, keys: &Keys) -> Value {
+    let label =
+        json!({ "id": "before-reset", "name": "Before reset", "createdAt": 1, "updatedAt": 1 });
+    let sealed = taskies_crypto::seal(keys, &mut OsRandom, "labels", "before-reset", &label)
+        .expect("seal fixture record");
+    let pushed = call(app, "POST", "/api/v1/sync", Some(session), Some(json!({
+        "cursor": 0,
+        "push": [{ "kind": "labels", "id": "before-reset", "data": sealed, "updatedAt": 1, "base": null }],
+    }))).await;
+    assert_eq!(pushed.status, StatusCode::OK);
+    assert_eq!(pushed.body["accepted"][0]["id"], "before-reset");
+    label
+}
+
+async fn redeem_recovery(
+    app: &Router,
+    fakes: &Fakes,
+    session: &str,
+    only_my_devices: bool,
+) -> Value {
+    let forgot = "/api/auth/password/forgot";
+    let unknown = call(
+        app,
+        "POST",
+        forgot,
+        None,
+        Some(json!({ "email": "unknown@example.com" })),
+    )
+    .await;
+    let accepted = call(app, "POST", forgot, None, Some(json!({ "email": ADDRESS }))).await;
+    assert_eq!(unknown.status, StatusCode::ACCEPTED);
+    assert_eq!(accepted.status, unknown.status);
+    assert_eq!(accepted.body["data"], unknown.body["data"]);
+    let sent = mail(fakes, ADDRESS, Purpose::Recover).await;
+    // Same-server code in the managed case, the mailed link in the device-only case.
+    let credential = if only_my_devices {
+        json!({ "token": token(sent.link().expect("recovery link")) })
+    } else {
+        json!({ "email": ADDRESS, "code": code(&sent) })
+    };
+    let reset = "/api/auth/password/reset";
+    let redeemed = call(app, "POST", reset, None, Some(credential.clone())).await;
+    assert_eq!(redeemed.status, StatusCode::OK);
+    let expired = call(app, "GET", "/api/auth/me", Some(session), None).await;
+    assert_eq!(expired.status, StatusCode::UNAUTHORIZED);
+    let replayed = call(app, "POST", reset, None, Some(credential)).await;
+    assert_eq!(replayed.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(replayed.body["code"], "INVALID_CODE");
+    redeemed.body["data"]["enrollment"].clone()
+}
+
+async fn replace_recovered_password(app: &Router, enrollment: &Value, only_my_devices: bool) {
+    // An interrupted enrollment leaves the password usable until the change completes.
+    let interrupted = sign_in_after_recovery(app, PASSWORD).await;
+    let set = enroll_recovered_password(app, enrollment).await;
+    assert_eq!(set["signInEmail"], ADDRESS);
+    assert_eq!(
+        set["contentNeedsKey"].as_bool().unwrap_or(false),
+        only_my_devices
+    );
+    let revoked = call(app, "GET", "/api/auth/me", Some(&interrupted), None).await;
+    assert_eq!(revoked.status, StatusCode::UNAUTHORIZED);
+    let (old, _, response) = opaque_login_start(app, "root", PASSWORD).await;
+    assert!(old.finish(PASSWORD, &response).is_err());
+}
+
+async fn assert_recovery_record(app: &Router, session: &str, keys: &Keys, expected: &Value) {
+    let pulled = call(app, "POST", "/api/v1/sync", Some(session), Some(json!({}))).await;
+    assert_eq!(pulled.status, StatusCode::OK);
+    assert_eq!(pulled.body["pull"][0]["id"], "before-reset");
+    let envelope = taskies_crypto::parse(&pulled.body["pull"][0]["data"]).expect("sealed fixture");
+    assert_eq!(
+        taskies_crypto::open(keys, "labels", "before-reset", &envelope).expect("open fixture"),
+        *expected
+    );
+}
+
+async fn recovery_keeps_sync_data(recovery: Option<RecoveryKey>) {
+    let (app, fakes) = recovery_app().await;
+    let session = opaque_sign_up(&app, "root", PASSWORD).await;
+    confirm_recovery_address(&app, &fakes, &session).await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener");
+    let server = reach(listener.local_addr().expect("local address"));
+    let service = app
+        .clone()
+        .into_make_service_with_connect_info::<SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, service).await });
+    let keys = if let Some(recovery) = &recovery {
+        device_only_vault(&app, &session, recovery).await
+    } else {
+        sync::setup(&server, &session, &Memory::default())
+            .await
+            .expect("first sign-in");
+        sync::follow(&server, &session, None, &Memory::default())
+            .await
+            .expect("open server vault")
+            .0
+    };
+
+    let label = seed_recovery_record(&app, &session, &keys).await;
+    drop(keys);
+
+    let only_my_devices = recovery.is_some();
+    let enrollment = redeem_recovery(&app, &fakes, &session, only_my_devices).await;
+    replace_recovered_password(&app, &enrollment, only_my_devices).await;
+
+    let fresh = sign_in_after_recovery(&app, NEW_PASSWORD).await;
+    let opened = sync::follow(&server, &fresh, None, &Memory::default()).await;
+    let keys = if let Some(recovery) = recovery {
+        assert!(matches!(opened, Err(BridgeError::Locked)));
+        let header = sync::vault(&server, &fresh)
+            .await
+            .expect("read vault")
+            .expect("vault");
+        assert_eq!(header.access(), Access::OnlyMyDevices);
+        vault::unlock(&server, &fresh, header, None, &recovery.format(), None)
+            .await
+            .expect("unlock with existing recovery key")
+    } else {
+        opened
+            .expect("fresh device opens data through the server")
+            .0
+    };
+    assert_recovery_record(&app, &fresh, &keys, &label).await;
+}
+
+#[tokio::test]
+async fn password_reset_code_preserves_server_openable_sync_data() {
+    recovery_keeps_sync_data(None).await;
+}
+
+#[tokio::test]
+async fn password_reset_link_preserves_device_only_sync_data() {
+    recovery_keeps_sync_data(Some(RecoveryKey::generate(&mut OsRandom))).await;
 }
 
 #[tokio::test]
