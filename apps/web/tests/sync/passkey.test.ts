@@ -17,6 +17,7 @@ import { autofillSupported, registerKey } from "@web/sync/webauthn";
 
 const SERVER = "https://tasks.example.com";
 const CHALLENGE = "Y2hhbGxlbmdl";
+const NOW = Date.parse("2027-01-01T00:00:00Z");
 
 const SESSION = {
   data: {
@@ -114,20 +115,22 @@ describe("passkey sign-in", () => {
     const waiting = passkeySignIn(
       SERVER,
       { mediation: "conditional", signal: controller.signal },
-      fetcher
-    );
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(browser.calls[0]?.mediation).toBe("conditional");
-    controller.abort();
-    const error = await waiting.catch((caught: unknown) => caught);
-    expect((error as Error).name).toBe("Cancelled");
+      fetcher,
+      () => NOW
+    ).catch((caught: unknown) => caught);
+    try {
+      await expect.poll(() => browser?.calls[0]?.mediation).toBe("conditional");
+    } finally {
+      controller.abort();
+      await waiting;
+    }
+    await expect(waiting).resolves.toMatchObject({ name: "Cancelled" });
     expect(calls.map((call) => call.path)).toEqual(["/api/auth/passkey/begin"]);
   });
 
   test("the autofill starts a new ceremony before the old one ends", async () => {
     browser = fakeBrowser(new FakeKey("blue"), { conditional: true });
     browser.hold = true;
-    const now = Date.parse("2027-01-01T00:00:00Z");
     // The first ceremony is already within its last 30 seconds; the second has 5 minutes.
     const { calls, fetcher } = server(
       begun("ceremony-1", "2027-01-01T00:00:10Z"),
@@ -138,15 +141,17 @@ describe("passkey sign-in", () => {
       SERVER,
       { mediation: "conditional", signal: controller.signal },
       fetcher,
-      () => now
-    );
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(calls.map((call) => call.path)).toEqual([
-      "/api/auth/passkey/begin",
-      "/api/auth/passkey/begin",
-    ]);
-    controller.abort();
-    expect(((await waiting.catch((caught: unknown) => caught)) as Error).name).toBe("Cancelled");
+      () => NOW
+    ).catch((caught: unknown) => caught);
+    try {
+      await expect
+        .poll(() => calls.map((call) => call.path))
+        .toEqual(["/api/auth/passkey/begin", "/api/auth/passkey/begin"]);
+    } finally {
+      controller.abort();
+      await waiting;
+    }
+    await expect(waiting).resolves.toMatchObject({ name: "Cancelled" });
   });
 
   test("a refused passkey and a rate limit show the server's answer", async () => {
