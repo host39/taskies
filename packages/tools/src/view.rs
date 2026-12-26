@@ -13,7 +13,7 @@ fn due_text(due: Due) -> String {
 }
 
 /// The stored task plus the names its ids stand for.
-pub fn task(task: &Task, data: &Data) -> Value {
+pub(crate) fn task(task: &Task, data: &Data) -> Value {
     let mut value = serde_json::to_value(task).unwrap_or(Value::Null);
     if let Value::Object(map) = &mut value {
         map.insert(
@@ -32,7 +32,7 @@ pub fn task(task: &Task, data: &Data) -> Value {
     value
 }
 
-pub fn line(task: &Task, data: &Data) -> String {
+pub(crate) fn line(task: &Task, data: &Data) -> String {
     let mut notes = Vec::new();
     if let Some(due) = task.due {
         notes.push(format!("due {}", due_text(due)));
@@ -63,7 +63,7 @@ pub fn line(task: &Task, data: &Data) -> String {
 }
 
 /// A list of tasks as text and `{ "tasks": [...] }`.
-pub fn list(heading: &str, tasks: &[&Task], data: &Data) -> (String, Value) {
+pub(crate) fn list(heading: &str, tasks: &[&Task], data: &Data) -> (String, Value) {
     let mut text = format!("{heading}: {}", tasks.len());
     for found in tasks {
         text.push('\n');

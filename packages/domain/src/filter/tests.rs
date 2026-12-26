@@ -223,9 +223,7 @@ fn creation_and_change_dates_use_the_offset() {
     // 2026-12-03 23:30 UTC, which is 2026-12-04 00:30 at UTC+01:00.
     let stamp = 1_796_340_600_000;
     assert_eq!(
-        crate::filter::context::epoch_days(date(2026, 12, 3)) * 86_400_000
-            + 23 * 3_600_000
-            + 1_800_000,
+        context::epoch_days(date(2026, 12, 3)) * 86_400_000 + 23 * 3_600_000 + 1_800_000,
         stamp
     );
     let mut created = task("t", "inbox");
@@ -270,7 +268,7 @@ fn rich() -> Data {
         });
     });
     add("deep", "deep", &|t| {
-        t.labels = vec!["l-errand".to_owned(), "l-home".to_owned()]
+        t.labels = vec!["l-errand".to_owned(), "l-home".to_owned()];
     });
     add("stuff", "stuff", &|t| t.priority = 1);
     add("inbox", "inbox", &|t| {

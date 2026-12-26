@@ -823,7 +823,7 @@ async fn a_sign_in_for_another_address_is_refused() {
     let server = reach(listen(&app).await).opened_at("https://elsewhere.example.com");
     let server = server.expect("an address");
     let refused = taskies_client::signin::password(&server, "alice", PASSWORD, None, "test").await;
-    let refused = refused.err().expect("refused").to_string();
+    let refused = refused.expect_err("refused").to_string();
     assert!(
         refused.contains("https://elsewhere.example.com"),
         "{refused}"
@@ -2016,6 +2016,8 @@ async fn hosted_account_opening_cost() {
     use std::io::Write;
     use std::time::Instant;
 
+    const BATCH: usize = taskies_client::records::BATCH;
+
     fn memory(field: &str) -> Option<usize> {
         std::fs::read_to_string("/proc/self/status")
             .ok()?
@@ -2044,7 +2046,6 @@ async fn hosted_account_opening_cost() {
     let cache = sync::sealed(&server, &token, keys, &memory_state)
         .await
         .expect("cache");
-    const BATCH: usize = taskies_client::records::BATCH;
     let measure = std::env::var_os("TASKIES_MCP_MEASURE").is_some();
     let records = if measure { 10_000 } else { 1_000 };
     for offset in (0..records).step_by(BATCH) {

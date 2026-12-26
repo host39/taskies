@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::shared::errors::{DomainError, DomainResult};
 
 /// Minutes in a day: [`Settings::minute`] is below it.
-pub const DAY_MINUTES: u16 = 24 * 60;
+pub(super) const DAY_MINUTES: u16 = 24 * 60;
 
 /// How often scheduled backups run.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

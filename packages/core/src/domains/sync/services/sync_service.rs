@@ -2,6 +2,7 @@
 //! status, and reset.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -95,6 +96,15 @@ impl<T> Synced<T> {
 pub struct SyncService {
     pub(super) records: Arc<dyn RecordRepository>,
     vaults: Option<Arc<dyn Vaults>>,
+}
+
+impl fmt::Debug for SyncService {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SyncService")
+            .field("has_vaults", &self.vaults.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl SyncService {

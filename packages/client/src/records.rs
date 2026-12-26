@@ -4,6 +4,8 @@
 //! key, a retired key or the corresponding list's group key. Only validated records reach
 //! the tools. Every write is sealed before it leaves the client.
 
+use std::fmt;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rsauth::vault::{Access, Envelope, Group, Keys, Random, VaultError};
@@ -159,7 +161,7 @@ impl Sealer {
     }
 }
 
-fn internal(error: impl std::fmt::Display) -> BridgeError {
+fn internal(error: impl fmt::Display) -> BridgeError {
     BridgeError::Internal(error.to_string())
 }
 
@@ -170,6 +172,15 @@ pub struct Bindings {
     lists: Lists,
     pinned: BTreeSet<String>,
     sharing: Option<Seen>,
+}
+
+impl fmt::Debug for Bindings {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Bindings")
+            .field("pinned", &self.pinned.len())
+            .finish_non_exhaustive()
+    }
 }
 
 pub struct Cache {
@@ -185,6 +196,16 @@ pub struct Cache {
     waiting: BTreeMap<(String, String), (String, Value)>,
     /// The sharing key this device opened last.
     pub sharing: Option<Seen>,
+}
+
+impl fmt::Debug for Cache {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Cache")
+            .field("cursor", &self.cursor)
+            .field("records", &self.records.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// How a push went.
@@ -301,11 +322,7 @@ impl Cache {
                 self.pinned.contains(list) || records.contains_key(&project(list))
             });
         }
-        for item in response["pull"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-        {
+        for item in response["pull"].as_array().into_iter().flatten() {
             self.store(item);
         }
         if let Some(cursor) = response["cursor"].as_i64() {
@@ -367,11 +384,7 @@ impl Cache {
     /// write takes the server's copy, and the pulled records are stored.
     pub fn settle(&mut self, puts: &[Put], response: &Value) -> BridgeResult<Pushed> {
         let mut pushed = Pushed::default();
-        for accepted in response["accepted"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-        {
+        for accepted in response["accepted"].as_array().into_iter().flatten() {
             let (Some(kind), Some(id), Some(seq)) = (
                 accepted["kind"].as_str(),
                 accepted["id"].as_str(),
@@ -394,11 +407,7 @@ impl Cache {
                 }
             }
         }
-        for rejected in response["rejected"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-        {
+        for rejected in response["rejected"].as_array().into_iter().flatten() {
             let kind = rejected["kind"].as_str().unwrap_or("record");
             let id = rejected["id"].as_str().unwrap_or("");
             let reason = rejected["message"]

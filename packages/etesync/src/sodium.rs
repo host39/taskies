@@ -3,6 +3,8 @@
 //! `crypto_kdf`), XChaCha20-Poly1305 (`crypto_aead_xchacha20poly1305_ietf`), ISO/IEC 7816-4
 //! padding (`sodium_pad`), and URL-safe Base64 without padding.
 
+use std::fmt;
+
 use argon2::{Algorithm, Argon2, Params, Version};
 use blake2::digest::consts::U32;
 use blake2::digest::{FixedOutput, Mac, Update};
@@ -62,6 +64,12 @@ pub fn hash(message: &[u8], key: Option<&[u8]>) -> Result<[u8; 32], EtesyncError
 pub enum Hasher {
     Keyed(Box<Blake2bMac<U32>>),
     Plain(Box<Blake2b<U32>>),
+}
+
+impl fmt::Debug for Hasher {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Hasher").finish_non_exhaustive()
+    }
 }
 
 impl Hasher {

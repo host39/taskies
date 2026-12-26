@@ -1,3 +1,4 @@
+use std::fmt;
 use std::sync::Arc;
 
 use rsauth::RsAuth;
@@ -17,4 +18,13 @@ pub struct AppState {
     pub sharing: Arc<SharingService>,
     pub attachments: Arc<AttachmentService>,
     pub backups: Arc<BackupService>,
+}
+
+impl fmt::Debug for AppState {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AppState")
+            .field("environment", &self.config.environment)
+            .finish_non_exhaustive()
+    }
 }

@@ -1012,7 +1012,7 @@ pub fn create_account(input: JsValue, id: String, now: f64) -> Result<JsValue, J
 /// Rejects an invalid plaintext sync record before it reaches local storage.
 #[wasm_bindgen(js_name = checkSyncRecord)]
 pub fn check_sync_record(kind: JsValue, data: JsValue, id: Option<String>) -> Result<(), JsError> {
-    let kind: sync::Kind = read(kind)?;
+    let kind: Kind = read(kind)?;
     let data = read(data)?;
     match id {
         Some(id) => kind.check_incoming(&id, &data),

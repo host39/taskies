@@ -5,6 +5,8 @@
 //! (`apps/api/src/lib.rs`). Handlers behind the guard take a [`Caller`], so they never name
 //! rsauth types; every other use of rsauth stays in the composition root.
 
+use std::fmt;
+
 use axum::extract::FromRequestParts;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
@@ -36,6 +38,12 @@ impl<S: Send + Sync> FromRequestParts<S> for Caller {
 
 /// The caller's session token, for a route that reads its body itself and checks it again.
 pub struct Session(String);
+
+impl fmt::Debug for Session {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Session").finish_non_exhaustive()
+    }
+}
 
 impl Session {
     /// Fails once the session has ended. Call it when the body has arrived, before a change.

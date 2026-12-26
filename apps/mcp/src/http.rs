@@ -13,6 +13,7 @@
 //! initialize-based protocol versions allow, so there is no GET stream: other methods get `405`.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -96,6 +97,17 @@ pub struct Options {
     pub origins: Vec<String>,
     /// Reverse proxies allowed to report the original visitor's address.
     pub proxies: Vec<IpRange>,
+}
+
+impl fmt::Debug for Options {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Options")
+            .field("plain", &self.plain)
+            .field("origins", &self.origins.len())
+            .field("proxies", &self.proxies.len())
+            .finish_non_exhaustive()
+    }
 }
 
 struct Hosted {

@@ -3,6 +3,8 @@
 //! (context `Acct`), which opens each collection's key (`Col`), from which every item's key is
 //! derived (`ColItem`).
 
+use std::fmt;
+
 use ed25519_dalek::{Signer, SigningKey};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroize;
@@ -26,6 +28,12 @@ pub struct Keys {
     pub seed: [u8; KEY_SIZE],
     derivation: [u8; KEY_SIZE],
     deterministic: [u8; KEY_SIZE],
+}
+
+impl fmt::Debug for Keys {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Keys").finish_non_exhaustive()
+    }
 }
 
 impl Drop for Keys {

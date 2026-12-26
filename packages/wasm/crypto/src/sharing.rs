@@ -19,6 +19,10 @@ use crate::vault::{cached, epoch, keys};
 use crate::{invalid, read, system, thrown, write};
 
 /// True when a record's data claims to be encrypted for the members of a shared list.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = isShared)]
 pub fn is_shared(data: JsValue) -> bool {
     read::<Value>(data).is_ok_and(|value| taskies_crypto::claims_shared(&value))
@@ -33,6 +37,10 @@ fn part(name: &str) -> Result<Part, JsValue> {
 }
 
 /// Encrypts one part (`shared` or `own`) of record `kind` / `id` of a shared list.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = sealPart)]
 pub fn seal_part(
     held: JsValue,
@@ -49,6 +57,10 @@ pub fn seal_part(
 
 /// Decrypts one part of record `kind` / `id` of a shared list. Throws `OtherKey`, `Damaged` or
 /// `Invalid`.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = openPart)]
 pub fn open_part(
     held: JsValue,
@@ -67,6 +79,10 @@ fn identity(text: &str) -> Result<Identity, JsValue> {
 }
 
 /// A new sharing key for the account with the server's id `account`.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = generateIdentity)]
 pub fn generate_identity(account: &str) -> Result<String, JsValue> {
     let identity = Identity::generate(&mut system, account).map_err(thrown)?;
@@ -74,12 +90,20 @@ pub fn generate_identity(account: &str) -> Result<String, JsValue> {
 }
 
 /// The public half of a sharing key.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = publicKey)]
 pub fn public_key(own: &str) -> Result<JsValue, JsValue> {
     write(&identity(own)?.public())
 }
 
 /// The six groups of five digits two people compare.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = keyCode)]
 pub fn key_code(account: &str, key: JsValue) -> Result<String, JsValue> {
     let key: PublicKey = read(key)?;
@@ -92,6 +116,10 @@ fn whole(value: f64) -> Result<i64, JsValue> {
 
 /// The `PUT /auth/sharing` body, sealed under the account's data key. It holds a proof, so keep it
 /// out of logs.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = saveSharing)]
 pub fn save_sharing(
     own: &str,
@@ -121,6 +149,10 @@ fn access(value: &str) -> Result<Access, JsValue> {
 
 /// The sharing key and trust of `account`, at least at revision `seen`. Throws `OtherKey`,
 /// `Rollback` or `Damaged`.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = openSharing)]
 pub fn open_sharing(
     sharing: JsValue,
@@ -138,6 +170,10 @@ pub fn open_sharing(
 }
 
 /// A new sharing key in place of `own`, and the trust that keeps the old one.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = replaceIdentity)]
 pub fn replace_identity(trust: JsValue, own: &str) -> Result<JsValue, JsValue> {
     let mut trust: Trust = read(trust)?;
@@ -149,6 +185,10 @@ pub fn replace_identity(trust: JsValue, own: &str) -> Result<JsValue, JsValue> {
 }
 
 /// What is known about `key`: `new`, `accepted`, `verified` or `changed`.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen]
 pub fn familiarity(trust: JsValue, account: &str, key: JsValue) -> Result<String, JsValue> {
     let trust: Trust = read(trust)?;
@@ -164,6 +204,10 @@ pub fn familiarity(trust: JsValue, account: &str, key: JsValue) -> Result<String
 }
 
 /// `trust` with `key` accepted as `account`'s.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = acceptKey)]
 pub fn accept_key(
     trust: JsValue,
@@ -186,6 +230,10 @@ struct Changed {
 
 /// A new group with the caller's account alone in it, and the request that creates it. That holds
 /// the proof of the account's data key `held`, so keep it out of logs.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = createGroup)]
 pub fn create_group(
     own: &str,
@@ -225,6 +273,10 @@ struct OpenedGroup {
 /// A group from the server's answer after checking its headers. Throws `Untrusted` or
 /// `KeyChanged` with the manager's `account`, and `Forged`, `Rollback` or `Unproven` when the
 /// server cannot be trusted with it.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = openGroup)]
 pub fn open_group(
     own: &str,
@@ -247,6 +299,10 @@ fn group(value: JsValue) -> Result<Group, JsValue> {
 }
 
 /// The proof of the account's data key that deletes a group. Keep it out of logs.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = vaultProof)]
 pub fn vault_proof(held: JsValue) -> Result<String, JsValue> {
     Ok(keys(held)?.proof())
@@ -254,6 +310,10 @@ pub fn vault_proof(held: JsValue) -> Result<String, JsValue> {
 
 /// The group with `seats` as its members, and the request that changes it, which holds the proof
 /// of the account's data key `held`. It gets a new key when somebody is gone, or with `renew`.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = changeGroup)]
 pub fn change_group(
     current: JsValue,
@@ -284,6 +344,10 @@ pub fn change_group(
 }
 
 /// The key of a group, or its earlier one with the id `kid`. Throws `OtherKey`.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = groupKeys)]
 pub fn group_keys(current: JsValue, kid: Option<String>) -> Result<JsValue, JsValue> {
     let group = group(current)?;
@@ -296,6 +360,10 @@ pub fn group_keys(current: JsValue, kid: Option<String>) -> Result<JsValue, JsVa
 
 /// Whether the group still lists an earlier key of this account: its manager renews it before
 /// anything is written to it.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
 #[wasm_bindgen(js_name = needsRenewal)]
 pub fn needs_renewal(current: JsValue, own: &str) -> Result<bool, JsValue> {
     group(current)?

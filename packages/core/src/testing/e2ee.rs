@@ -6,7 +6,7 @@ use taskies_crypto::VaultStatus;
 pub use taskies_crypto::testing::{envelope, file, group_kid, kid, shared, status};
 
 /// A vault port with one answer for every user, which a test can change.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct FixedVault(std::sync::Mutex<Option<String>>);
 
 impl FixedVault {

@@ -19,20 +19,20 @@ const EXPIRES: Duration = Duration::from_secs(5 * 60);
 const PAGE: usize = 1000;
 
 /// Signs the requests of one bucket.
-pub struct Requests {
+pub(super) struct Requests {
     bucket: Bucket,
     credentials: Credentials,
 }
 
 /// One page of a listing and the token of the next, if any.
 #[derive(Debug, Eq, PartialEq)]
-pub struct Page<T> {
+pub(super) struct Page<T> {
     pub items: Vec<T>,
     pub next: Option<String>,
 }
 
 /// The object name of a file: `<user id>/<key name>`.
-pub fn object(key: &BlobKey) -> String {
+pub(super) fn object(key: &BlobKey) -> String {
     format!("{}/{}", key.user.hyphenated(), key.name())
 }
 
@@ -42,7 +42,7 @@ fn prefix(user: Uuid) -> String {
 
 impl Requests {
     /// Fails with the name of the variable that is wrong.
-    pub fn new(config: &S3Config) -> Result<Self, &'static str> {
+    pub(super) fn new(config: &S3Config) -> Result<Self, &'static str> {
         let endpoint = Url::parse(&config.endpoint).map_err(|_| "S3_ENDPOINT")?;
         if !matches!(endpoint.scheme(), "http" | "https") || endpoint.host_str().is_none() {
             return Err("S3_ENDPOINT");
@@ -69,7 +69,7 @@ impl Requests {
     }
 
     /// `PUT` the file.
-    pub fn put(&self, key: &BlobKey, time: &Timestamp) -> Url {
+    pub(super) fn put(&self, key: &BlobKey, time: &Timestamp) -> Url {
         let name = object(key);
         self.bucket
             .put_object(Some(&self.credentials), &name)
@@ -77,7 +77,7 @@ impl Requests {
     }
 
     /// `GET` the file.
-    pub fn get(&self, key: &BlobKey, time: &Timestamp) -> Url {
+    pub(super) fn get(&self, key: &BlobKey, time: &Timestamp) -> Url {
         let name = object(key);
         self.bucket
             .get_object(Some(&self.credentials), &name)
@@ -85,7 +85,7 @@ impl Requests {
     }
 
     /// `HEAD` the file (S3 answers a delete with `204` whether or not it existed).
-    pub fn head(&self, key: &BlobKey, time: &Timestamp) -> Url {
+    pub(super) fn head(&self, key: &BlobKey, time: &Timestamp) -> Url {
         let name = object(key);
         self.bucket
             .head_object(Some(&self.credentials), &name)
@@ -93,7 +93,7 @@ impl Requests {
     }
 
     /// `DELETE` the file.
-    pub fn delete(&self, key: &BlobKey, time: &Timestamp) -> Url {
+    pub(super) fn delete(&self, key: &BlobKey, time: &Timestamp) -> Url {
         let name = object(key);
         self.bucket
             .delete_object(Some(&self.credentials), &name)
@@ -101,14 +101,14 @@ impl Requests {
     }
 
     /// `GET` one page of the user's files.
-    pub fn list(&self, user: Uuid, token: Option<&str>, time: &Timestamp) -> Url {
+    pub(super) fn list(&self, user: Uuid, token: Option<&str>, time: &Timestamp) -> Url {
         let mut action = self.listing(token);
         action.with_prefix(prefix(user));
         action.sign_with_time(EXPIRES, time)
     }
 
     /// `GET` one page of the user folders (`<user id>/` prefixes).
-    pub fn users(&self, token: Option<&str>, time: &Timestamp) -> Url {
+    pub(super) fn users(&self, token: Option<&str>, time: &Timestamp) -> Url {
         let mut action = self.listing(token);
         action.with_delimiter("/");
         action.sign_with_time(EXPIRES, time)
@@ -116,7 +116,7 @@ impl Requests {
 
     /// `PUT` the bucket itself (tests against a scratch MinIO only).
     #[cfg(test)]
-    pub fn create_bucket(&self, time: &Timestamp) -> Url {
+    pub(super) fn create_bucket(&self, time: &Timestamp) -> Url {
         self.bucket
             .create_bucket(&self.credentials)
             .sign_with_time(EXPIRES, time)
@@ -134,7 +134,7 @@ impl Requests {
 
 /// The files of a [`Requests::list`] page. Objects whose name [`BlobKey::parse`] refuses (an
 /// operator's files, unfinished uploads of other tools) are left out.
-pub fn files(user: Uuid, xml: &str) -> Result<Page<Stored>, String> {
+pub(super) fn files(user: Uuid, xml: &str) -> Result<Page<Stored>, String> {
     let listing = ListObjectsV2::parse_response(xml).map_err(|error| error.to_string())?;
     let prefix = prefix(user);
     let items = listing
@@ -146,7 +146,7 @@ pub fn files(user: Uuid, xml: &str) -> Result<Page<Stored>, String> {
                 .last_modified
                 .as_deref()
                 .and_then(|value| value.parse::<Timestamp>().ok())
-                .map_or(0, |time| time.as_millisecond());
+                .map_or(0, Timestamp::as_millisecond);
             Some(Stored {
                 key,
                 size: content.size.unwrap_or(0),
@@ -162,7 +162,7 @@ pub fn files(user: Uuid, xml: &str) -> Result<Page<Stored>, String> {
 
 /// The users of a [`Requests::users`] page: prefixes that are exactly a hyphenated UUID and
 /// `/`.
-pub fn users(xml: &str) -> Result<Page<Uuid>, String> {
+pub(super) fn users(xml: &str) -> Result<Page<Uuid>, String> {
     let listing = ListObjectsV2::parse_response(xml).map_err(|error| error.to_string())?;
     let items = listing
         .common_prefixes
@@ -181,10 +181,9 @@ pub fn users(xml: &str) -> Result<Page<Uuid>, String> {
 
 /// The `<Code>` of an S3 error body (`NoSuchBucket`, `SignatureDoesNotMatch`), which names the
 /// problem without echoing the request.
-pub fn error_code(xml: &str) -> Option<&str> {
-    let start = xml.find("<Code>")? + "<Code>".len();
-    let length = xml[start..].find("</Code>")?;
-    let code = &xml[start..start + length];
+pub(super) fn error_code(xml: &str) -> Option<&str> {
+    let (_, after_opening) = xml.split_once("<Code>")?;
+    let (code, _) = after_opening.split_once("</Code>")?;
     (!code.is_empty() && code.len() <= 64 && code.bytes().all(|byte| byte.is_ascii_alphanumeric()))
         .then_some(code)
 }

@@ -14,9 +14,9 @@ use crate::model::{Task, Timestamp};
 /// A filter with names and dates resolved.
 enum Plan<'a> {
     All,
-    And(Vec<Plan<'a>>),
-    Or(Vec<Plan<'a>>),
-    Not(Box<Plan<'a>>),
+    And(Vec<Self>),
+    Or(Vec<Self>),
+    Not(Box<Self>),
     /// Due from the first date through the second, inclusive.
     Between(Date, Date),
     Before(Date),

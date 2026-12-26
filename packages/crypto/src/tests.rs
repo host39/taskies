@@ -43,7 +43,7 @@ fn an_envelope_holds_nothing_else() {
     let keys = Keys::generate(&mut random);
     let envelope = seal(&keys, &mut random, "tasks", "t1", &json!({})).expect("sealed");
     let data = serde_json::to_value(&envelope).expect("json");
-    let broken = |field: &str, value: serde_json::Value| {
+    let broken = |field: &str, value: Value| {
         let mut data = data.clone();
         data[field] = value;
         parse(&data).is_err()

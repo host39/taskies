@@ -71,6 +71,15 @@ pub struct Blob {
     pub body: BlobStream,
 }
 
+impl fmt::Debug for Blob {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Blob")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A stored file as a listing shows it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Stored {

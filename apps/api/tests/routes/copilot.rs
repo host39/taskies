@@ -365,7 +365,7 @@ async fn encrypt(plugin: &Plugin, token: &str) -> String {
     )
     .await;
     assert_eq!(answer.status, 201, "{}", answer.body);
-    recovery.format().to_string()
+    recovery.format().clone()
 }
 
 #[tokio::test]

@@ -31,7 +31,10 @@ struct Permit {
 
 impl Limits {
     fn enter(&self, user: Uuid, answer: bool, upload: bool) -> Option<Permit> {
-        let mut accounts = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        let mut accounts = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let usage = accounts.entry(user).or_default();
         if usage.active >= 3 || (answer && usage.answering) || (upload && usage.uploading) {
             return None;
@@ -54,7 +57,7 @@ impl Drop for Permit {
             .limits
             .0
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(usage) = accounts.get_mut(&self.user) {
             usage.active -= 1;
             usage.answering &= !self.answer;

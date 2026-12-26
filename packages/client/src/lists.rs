@@ -2,6 +2,8 @@
 //! account's sharing key and the groups of the lists it reads. It accepts no keys, invites nobody
 //! and changes no group: a person does that in an app, where they can compare codes.
 
+use std::fmt;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use http::Method;
@@ -33,6 +35,17 @@ pub struct Lists {
     mine: BTreeSet<String>,
     /// Lists of others, by what the server said when each one came.
     joined: BTreeMap<String, String>,
+}
+
+impl fmt::Debug for Lists {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Lists")
+            .field("groups", &self.groups.len())
+            .field("owned", &self.own.len())
+            .field("joined", &self.joined.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Lists {

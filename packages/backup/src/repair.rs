@@ -96,14 +96,14 @@ fn follow_parents(tasks: &mut [Task]) -> usize {
         .collect();
     let mut moved = 0;
     for task in tasks.iter_mut() {
-        let mut root = task.parent_id.clone();
+        let mut root = task.parent_id.as_deref();
         let mut place = None;
         while let Some(id) = root {
-            let Some((parent, project, section)) = places.get(&id) else {
+            let Some((parent, project, section)) = places.get(id) else {
                 break;
             };
             place = Some((project.clone(), section.clone()));
-            root = parent.clone();
+            root = parent.as_deref();
         }
         if let Some((project, section)) = place
             && (task.project_id != project || task.section_id != section)

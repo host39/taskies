@@ -2,6 +2,7 @@
 //! the schema, build rsauth and the services, and build the app.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,6 +41,15 @@ pub struct ApiContext {
     pub attachments: Arc<AttachmentService>,
     /// Server backups, for the scheduler and the cleanup job.
     pub backups: Arc<BackupService>,
+}
+
+impl fmt::Debug for ApiContext {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ApiContext")
+            .field("environment", &self.config.environment)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Installs rustls's aws-lc-rs provider, with the hybrid post-quantum key exchange
@@ -157,6 +167,10 @@ impl ApiContext {
         let backups = Arc::clone(&self.backups);
         tokio::spawn(async move {
             let mut hourly = tokio::time::interval(CLEAN_INTERVAL);
+            #[expect(
+                clippy::default_trait_access,
+                reason = "The vault trait determines the timestamp type without a direct jiff dependency"
+            )]
             let mut since = Default::default();
             loop {
                 hourly.tick().await;
@@ -225,10 +239,10 @@ impl ApiContext {
                         for (user, result) in results {
                             match result {
                                 Ok(snapshot) => {
-                                    tracing::info!(user_id = %user, backup = %snapshot.id, "api.backups.scheduled")
+                                    tracing::info!(user_id = %user, backup = %snapshot.id, "api.backups.scheduled");
                                 }
                                 Err(error) => {
-                                    tracing::error!(user_id = %user, error = %error, "api.backups.scheduled-failed")
+                                    tracing::error!(user_id = %user, error = %error, "api.backups.scheduled-failed");
                                 }
                             }
                         }

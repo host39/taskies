@@ -55,12 +55,12 @@ pub fn fold(value: &str) -> String {
 }
 
 /// The folded words of a search.
-pub fn words(query: &str) -> Vec<String> {
+pub(super) fn words(query: &str) -> Vec<String> {
     fold(query).split_whitespace().map(str::to_owned).collect()
 }
 
 /// True when the task's title, notes or label names contain every word (each folded).
-pub fn contains(task: &Task, words: &[String], context: &Context) -> bool {
+pub(super) fn contains(task: &Task, words: &[String], context: &Context) -> bool {
     let mut haystack = fold(&task.title);
     let mut missing: Vec<&String> = words
         .iter()

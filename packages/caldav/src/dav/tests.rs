@@ -34,7 +34,7 @@ const HOME: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   </response>
 </multistatus>"#;
 
-const CALENDARS: &str = r##"<?xml version="1.0"?>
+const CALENDARS: &str = r#"<?xml version="1.0"?>
 <d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:x1="http://apple.com/ns/ical/">
   <d:response>
     <d:href>/remote.php/dav/calendars/alex/</d:href>
@@ -80,7 +80,7 @@ const CALENDARS: &str = r##"<?xml version="1.0"?>
       <d:status>HTTP/1.1 404 Not Found</d:status>
     </d:propstat>
   </d:response>
-</d:multistatus>"##;
+</d:multistatus>"#;
 
 // Radicale's sync-collection answer: a changed resource, a removed one, the new token.
 const SYNC: &str = r#"<?xml version='1.0' encoding='utf-8'?>

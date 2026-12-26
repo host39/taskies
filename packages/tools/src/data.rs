@@ -10,7 +10,7 @@ use crate::error::ToolError;
 use crate::record::Record;
 
 /// The records of one user. Records that do not parse are skipped.
-pub struct Data {
+pub(crate) struct Data {
     pub projects: Vec<Project>,
     pub joined_projects: Vec<String>,
     pub sections: Vec<Section>,
@@ -25,7 +25,7 @@ pub struct Data {
 }
 
 impl Data {
-    pub fn parse(records: &[Record]) -> Self {
+    pub(crate) fn parse(records: &[Record]) -> Self {
         let mut data = Self {
             projects: Vec::new(),
             joined_projects: Vec::new(),
@@ -71,11 +71,11 @@ impl Data {
         data
     }
 
-    pub fn project(&self, id: &str) -> Option<&Project> {
+    pub(crate) fn project(&self, id: &str) -> Option<&Project> {
         self.projects.iter().find(|project| project.id == id)
     }
 
-    pub fn task(&self, id: &str) -> Result<&Task, ToolError> {
+    pub(crate) fn task(&self, id: &str) -> Result<&Task, ToolError> {
         self.tasks
             .iter()
             .find(|task| task.id == id)
@@ -83,7 +83,7 @@ impl Data {
     }
 
     /// The time entries and attachments of `tasks` as `(kind, id)`: deleted with them.
-    pub fn owned(&self, tasks: &[String]) -> Vec<(&'static str, String)> {
+    pub(crate) fn owned(&self, tasks: &[String]) -> Vec<(&'static str, String)> {
         let entries = self
             .entries
             .iter()
@@ -97,7 +97,7 @@ impl Data {
         entries.chain(files).collect()
     }
 
-    pub fn catalog(&self) -> Catalog<'_> {
+    pub(crate) fn catalog(&self) -> Catalog<'_> {
         Catalog {
             projects: &self.projects,
             sections: &self.sections,

@@ -5,7 +5,7 @@ use taskies_domain::{Project, Section};
 
 fn list(id: &str, name: &str) -> Project {
     let mut project = Project::inbox(id.to_owned(), 1);
-    project.name = name.to_owned();
+    name.clone_into(&mut project.name);
     project.inbox = false;
     project
 }

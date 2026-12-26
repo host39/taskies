@@ -1,5 +1,7 @@
 //! The account's key vault (rsauth ADR-007): unlocking it on this device.
 
+use std::fmt;
+
 use http::Method;
 use rsauth::vault::{Header, Keys, RecoveryKey, Secret, SlotKind};
 use zeroize::Zeroizing;
@@ -13,6 +15,16 @@ pub enum Unlock<'a> {
     Recovery(&'a str),
     /// The OPAQUE export key of the sign-in that just finished (rsauth ADR-016).
     Password(&'a [u8]),
+}
+
+impl fmt::Debug for Unlock<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Passphrase(_) => formatter.write_str("Passphrase(..)"),
+            Self::Recovery(_) => formatter.write_str("Recovery(..)"),
+            Self::Password(_) => formatter.write_str("Password(..)"),
+        }
+    }
 }
 
 /// Opens the vault with the first slot of the matching kind that the secret unlocks, and

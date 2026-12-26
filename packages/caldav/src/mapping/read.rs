@@ -138,20 +138,19 @@ fn labels(todo: &Component, mapping: &Mapping) -> (Vec<String>, Vec<Label>) {
             .iter()
             .chain(made.iter())
             .find(|label| label_key(&label.name) == key);
-        let id = match known {
-            Some(label) => label.id.clone(),
-            None => {
-                let new = NewLabel {
-                    name: label_name(&name),
-                    ..NewLabel::default()
-                };
-                let Ok(label) = new.create(label_id(&key), mapping.now) else {
-                    continue;
-                };
-                let id = label.id.clone();
-                made.push(label);
-                id
-            }
+        let id = if let Some(label) = known {
+            label.id.clone()
+        } else {
+            let new = NewLabel {
+                name: label_name(&name),
+                ..NewLabel::default()
+            };
+            let Ok(label) = new.create(label_id(&key), mapping.now) else {
+                continue;
+            };
+            let id = label.id.clone();
+            made.push(label);
+            id
         };
         if !ids.contains(&id) {
             ids.push(id);

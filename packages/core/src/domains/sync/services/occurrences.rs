@@ -3,6 +3,7 @@
 use jiff::{Timestamp, civil::DateTime};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::fmt;
 use taskies_domain::model::{Due, LinkApp, Recurrence, Task};
 use uuid::Uuid;
 
@@ -40,15 +41,44 @@ pub enum OccurrenceAction {
     Undo(Uuid),
 }
 
+impl fmt::Debug for OccurrenceAction {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Complete(_) => formatter.write_str("Complete(..)"),
+            Self::Undo(_) => formatter.write_str("Undo(..)"),
+        }
+    }
+}
+
 pub struct OccurrenceEdit {
     pub id: Uuid,
     pub base: i64,
     pub action: OccurrenceAction,
 }
 
+impl fmt::Debug for OccurrenceEdit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OccurrenceEdit")
+            .field("base", &self.base)
+            .field("action", &self.action)
+            .finish_non_exhaustive()
+    }
+}
+
 pub struct OccurrenceResult {
     pub seq: i64,
     pub summary: Option<OccurrenceSummary>,
+}
+
+impl fmt::Debug for OccurrenceResult {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OccurrenceResult")
+            .field("seq", &self.seq)
+            .field("has_summary", &self.summary.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl SyncService {
@@ -194,15 +224,12 @@ fn complete(
         last_completed_at: previous.and_then(|previous| previous.last_completed_at),
         total: previous.map_or(0, |previous| previous.total),
     };
-    let next_occurrence = match task.roll(now, local) {
-        Some(next) => {
-            *task = next;
-            task.due
-        }
-        None => {
-            task.complete(now);
-            None
-        }
+    let next_occurrence = if let Some(next) = task.roll(now, local) {
+        *task = next;
+        task.due
+    } else {
+        task.complete(now);
+        None
     };
     Ok(Receipt {
         summary: OccurrenceSummary {

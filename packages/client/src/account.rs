@@ -82,6 +82,15 @@ pub async fn check(server: &impl Api, profile: &mut Profile) -> BridgeResult<(Ke
 #[derive(Default)]
 pub struct Account(Option<Held>);
 
+impl std::fmt::Debug for Account {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Account")
+            .field("loaded", &self.0.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 struct Held {
     server: String,
     token: String,

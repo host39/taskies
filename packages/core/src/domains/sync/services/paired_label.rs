@@ -1,5 +1,6 @@
 use jiff::Timestamp;
 use serde_json::{Value, json};
+use std::fmt;
 use taskies_domain::model::{Label, Link, LinkApp, Task};
 use uuid::Uuid;
 
@@ -16,6 +17,16 @@ pub struct PairedLabelEdit {
     pub remote_label: String,
     pub linked: bool,
     pub verify_assignment: bool,
+}
+
+impl fmt::Debug for PairedLabelEdit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairedLabelEdit")
+            .field("base", &self.base)
+            .field("task_base", &self.task_base)
+            .finish_non_exhaustive()
+    }
 }
 
 fn unavailable() -> DomainError {

@@ -5,28 +5,28 @@ use serde_bytes::ByteBuf;
 
 use crate::error::EtesyncError;
 
-pub fn encode<T: Serialize>(value: &T) -> Vec<u8> {
+pub(super) fn encode<T: Serialize>(value: &T) -> Vec<u8> {
     rmp_serde::to_vec_named(value).unwrap_or_default()
 }
 
-pub fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, EtesyncError> {
+pub(super) fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, EtesyncError> {
     rmp_serde::from_slice(bytes).map_err(|error| EtesyncError::format(error.to_string()))
 }
 
 #[derive(Serialize)]
-pub struct ChallengeIn<'a> {
+pub(super) struct ChallengeIn<'a> {
     pub username: &'a str,
 }
 
 #[derive(Deserialize)]
-pub struct ChallengeOut {
+pub(super) struct ChallengeOut {
     pub challenge: ByteBuf,
     pub salt: ByteBuf,
     pub version: u8,
 }
 
 #[derive(Serialize)]
-pub struct LoginResponse<'a> {
+pub(super) struct LoginResponse<'a> {
     pub username: &'a str,
     #[serde(with = "serde_bytes")]
     pub challenge: &'a [u8],
@@ -35,7 +35,7 @@ pub struct LoginResponse<'a> {
 }
 
 #[derive(Serialize)]
-pub struct Login<'a> {
+pub(super) struct Login<'a> {
     #[serde(with = "serde_bytes")]
     pub response: &'a [u8],
     #[serde(with = "serde_bytes")]
@@ -44,26 +44,26 @@ pub struct Login<'a> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UserOut {
+pub(super) struct UserOut {
     pub username: String,
     pub encrypted_content: ByteBuf,
 }
 
 #[derive(Deserialize)]
-pub struct LoginOut {
+pub(super) struct LoginOut {
     pub token: String,
     pub user: UserOut,
 }
 
 #[derive(Serialize)]
-pub struct User<'a> {
+pub(super) struct User<'a> {
     pub username: &'a str,
     pub email: &'a str,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Signup<'a> {
+pub(super) struct Signup<'a> {
     pub user: User<'a>,
     #[serde(with = "serde_bytes")]
     pub salt: &'a [u8],
@@ -77,7 +77,7 @@ pub struct Signup<'a> {
 
 /// One revision of an item: its MAC (`uid`), encrypted metadata, and content chunks.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-pub struct Revision {
+pub(super) struct Revision {
     pub uid: String,
     pub meta: ByteBuf,
     pub deleted: bool,
@@ -86,7 +86,7 @@ pub struct Revision {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Item {
+pub(super) struct Item {
     pub uid: String,
     pub version: u8,
     #[serde(default)]
@@ -99,7 +99,7 @@ pub struct Item {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CollectionOut {
+pub(super) struct CollectionOut {
     #[serde(default)]
     pub collection_type: Option<ByteBuf>,
     pub collection_key: ByteBuf,
@@ -109,7 +109,7 @@ pub struct CollectionOut {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CollectionIn<'a> {
+pub(super) struct CollectionIn<'a> {
     #[serde(with = "serde_bytes")]
     pub collection_type: &'a [u8],
     #[serde(with = "serde_bytes")]
@@ -118,13 +118,13 @@ pub struct CollectionIn<'a> {
 }
 
 #[derive(Deserialize)]
-pub struct Removed {
+pub(super) struct Removed {
     pub uid: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CollectionList {
+pub(super) struct CollectionList {
     pub data: Vec<CollectionOut>,
     #[serde(default)]
     pub stoken: Option<String>,
@@ -135,12 +135,12 @@ pub struct CollectionList {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ListMulti {
+pub(super) struct ListMulti {
     pub collection_types: Vec<ByteBuf>,
 }
 
 #[derive(Deserialize)]
-pub struct ItemList {
+pub(super) struct ItemList {
     pub data: Vec<Item>,
     #[serde(default)]
     pub stoken: Option<String>,
@@ -148,14 +148,14 @@ pub struct ItemList {
 }
 
 #[derive(Serialize)]
-pub struct Batch<'a> {
+pub(super) struct Batch<'a> {
     pub items: Vec<&'a Item>,
     pub deps: Option<()>,
 }
 
 /// An item's metadata (`ItemMetadata`), the same for collections and items.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-pub struct Meta {
+pub(super) struct Meta {
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

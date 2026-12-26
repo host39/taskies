@@ -56,8 +56,7 @@ impl When {
         let shifted = |local: DateTime, source: &TimeZone| match user {
             Some(user) => local
                 .to_zoned_datetime(source.clone())
-                .map(|zoned| zoned.with_time_zone(user.clone()).datetime())
-                .unwrap_or(local),
+                .map_or(local, |zoned| zoned.with_time_zone(user.clone()).datetime()),
             None => local,
         };
         let local = match self {
@@ -126,16 +125,14 @@ pub fn vtimezone(tzid: &str, source: &TimeZone, around: DateTime) -> Component {
     let mut component = Component::new("VTIMEZONE").push(Property::new("TZID", tzid));
     let anchor = around
         .to_zoned_datetime(source.clone())
-        .map(|zoned| zoned.timestamp())
-        .unwrap_or(Timestamp::UNIX_EPOCH);
+        .map_or(Timestamp::UNIX_EPOCH, |zoned| zoned.timestamp());
     let start = anchor
         .checked_sub(SignedDuration::from_hours(366 * 24))
         .unwrap_or(anchor);
     let end = anchor
         .to_zoned_datetime(TimeZone::UTC)
         .checked_add(5.years())
-        .map(|zoned| zoned.timestamp())
-        .unwrap_or(anchor);
+        .map_or(anchor, |zoned| zoned.timestamp());
     for transition in source.following(start) {
         let at = transition.timestamp();
         if at > end {

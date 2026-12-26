@@ -13,11 +13,11 @@ pub enum Filter {
     /// Every task (still subject to the completed rule, see `crate::filter`).
     All,
     /// Every filter matches (`a & b`). An empty list matches every task.
-    And { filters: Vec<Filter> },
+    And { filters: Vec<Self> },
     /// At least one filter matches (`a | b`). An empty list matches nothing.
-    Or { filters: Vec<Filter> },
+    Or { filters: Vec<Self> },
     /// The filter does not match (`!a`).
-    Not { filter: Box<Filter> },
+    Not { filter: Box<Self> },
     /// Due today.
     Today,
     /// Due tomorrow.

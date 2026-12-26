@@ -7,6 +7,7 @@
 //! operator of the HTTP transport allows it for a private network (`Server::internal`). Errors never
 //! carry the token.
 
+use std::fmt;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -47,6 +48,12 @@ pub struct Server {
     /// The origin people open Taskies at, which a sign-in is made for.
     app: String,
     client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+}
+
+impl fmt::Debug for Server {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Server").finish_non_exhaustive()
+    }
 }
 
 impl Server {
@@ -353,7 +360,7 @@ mod tests {
                 .get_ref()
                 .1
                 .negotiated_key_exchange_group()
-                .map(|group| group.name());
+                .map(SupportedKxGroup::name);
             let mut request = Vec::new();
             let mut buffer = [0; 1024];
             while !request.windows(4).any(|window| window == b"\r\n\r\n") {

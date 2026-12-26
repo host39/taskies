@@ -311,7 +311,7 @@ fn first_rings_show_in_the_editor() {
         time: Some(time(17, 0, 0, 0)),
     };
     let start = Due::day(date(2026, 12, 3));
-    let first = |reminder: Reminder| super::first(&reminder, Some(&start), Some(&due), &options);
+    let first = |reminder: Reminder| first(&reminder, Some(&start), Some(&due), &options);
     assert_eq!(first(Reminder::AtStart), Some(at(3, 9, 0)));
     assert_eq!(first(Reminder::AtDue), Some(at(4, 17, 0)));
     assert_eq!(

@@ -5,8 +5,8 @@
 //! (SigV4 presigned URLs) and sent over hyper; every request has a time limit, and a download
 //! fails when no bytes arrive for [`IDLE_TIMEOUT`].
 
-use std::io;
 use std::time::Duration;
+use std::{fmt, io};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -35,6 +35,12 @@ const ERROR_LIMIT: usize = 16 * 1024;
 pub struct S3Blobs {
     requests: Requests,
     transport: Transport,
+}
+
+impl fmt::Debug for S3Blobs {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("S3Blobs").finish_non_exhaustive()
+    }
 }
 
 impl S3Blobs {

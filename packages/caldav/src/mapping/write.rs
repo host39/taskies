@@ -13,7 +13,7 @@ use crate::mapping::fields::{
 use crate::mapping::{Mapping, label_key, master};
 
 /// `PRODID` of calendar objects Taskies creates.
-pub const PRODID: &str = "-//Taskies//Taskies//EN";
+const PRODID: &str = "-//Taskies//Taskies//EN";
 
 /// Merges `task` into the calendar object it was read from (`ics`), or makes a new one.
 ///
@@ -30,13 +30,10 @@ pub fn write(ics: Option<&str>, task: &Task, mapping: &Mapping) -> Result<String
             .push(Property::new("PRODID", PRODID)),
     };
     let fresh = ics.is_none();
-    let index = match master(&calendar) {
-        Some(index) => index,
-        None => {
-            calendar.components.push(Component::new("VTODO"));
-            calendar.components.len() - 1
-        }
-    };
+    let index = master(&calendar).unwrap_or_else(|| {
+        calendar.components.push(Component::new("VTODO"));
+        calendar.components.len() - 1
+    });
     let user = mapping.time_zone();
     let mut edit = Edit {
         todo: &mut calendar.components[index],
@@ -189,20 +186,19 @@ impl Edit<'_> {
             let due = due?;
             (!timed || due.time.is_some()).then_some(found.rule)
         };
-        match (wanted, text) {
-            (Some(wanted), Some(text)) => self.set(
+        if let (Some(wanted), Some(text)) = (wanted, text) {
+            self.set(
                 |property| property.is("RRULE"),
                 Some(Property::new("RRULE", text)),
                 |found| followed(found[0]).as_deref() == Some(wanted.rule.as_str()),
-            ),
+            );
+        } else {
             // No supported recurrence: remove a rule Taskies follows, keep one it cannot.
-            _ => {
-                let Some(existing) = self.todo.property("RRULE") else {
-                    return;
-                };
-                if followed(existing).is_some() {
-                    self.set(|property| property.is("RRULE"), None, |_| false);
-                }
+            let Some(existing) = self.todo.property("RRULE") else {
+                return;
+            };
+            if followed(existing).is_some() {
+                self.set(|property| property.is("RRULE"), None, |_| false);
             }
         }
     }
