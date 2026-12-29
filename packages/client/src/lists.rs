@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use http::Method;
 use rsauth::vault::{
-    Access, Caller, GroupPage, GroupState, Identity, KeyRing, Keys, Sharing, Trust, VaultError,
+    Access, Caller, GroupPage, GroupState, HeldGroup, Identity, KeyRing, Keys, Sharing, Trust,
+    VaultError,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -77,7 +78,7 @@ impl Lists {
             .map(|open| {
                 // Pending invitations have no complete record history yet.
                 let mut before = open.ring.before_records();
-                before.retain(|id, _| open.ring.group(id).is_some_and(|group| group.accepted()));
+                before.retain(|id, _| open.ring.group(id).is_some_and(HeldGroup::accepted));
                 before
             })
             .unwrap_or_default()

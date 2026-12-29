@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use taskies_client::{Answer, Api, BridgeError, BridgeResult, records, records::Cache};
 
-pub mod support;
+mod support;
 
 fn task(id: &str) -> Value {
     json!({"id":id, "title":"Milk", "projectId":"home", "createdAt":1, "updatedAt":2})
@@ -52,12 +52,12 @@ fn invalid_tasks() -> [Value; 5] {
 #[test]
 fn encrypted_list_checks_the_same_rows_before_replacing_valid_data() {
     use rsauth::vault::{Access, Keys};
+    use taskies_crypto::{Part, Shared};
     let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
     let keys = Keys::generate(&mut random);
     let mut server = support::Server::new(keys.clone());
     let group = server.create(true);
     let group_id = group.id.clone();
-    use taskies_crypto::{Part, Shared};
     let mut own = task("bread");
     own["projectId"] = json!("private");
     own["labels"] = json!(["mine"]);

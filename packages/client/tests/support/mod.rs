@@ -12,31 +12,31 @@ use serde_json::{Value, json};
 
 use crate::{Answer, Api, BridgeError, BridgeResult, records::Cache};
 
-pub const ACCOUNT: &str = "01890a5d-ac96-774b-bcce-b302099a8057";
+const ACCOUNT: &str = "01890a5d-ac96-774b-bcce-b302099a8057";
 
-pub fn random(bytes: &mut [u8]) {
+pub(crate) fn random(bytes: &mut [u8]) {
     getrandom::fill(bytes).expect("random");
 }
 
-pub struct Group {
-    pub id: String,
-    pub keys: Keys,
+pub(crate) struct Group {
+    pub(crate) id: String,
+    pub(crate) keys: Keys,
 }
 
-pub struct Server {
-    pub identity: Identity,
-    pub keys: Keys,
-    pub trust: Trust,
-    pub page: GroupPage,
-    pub calls: AtomicUsize,
-    pub fail: AtomicBool,
-    pub pull: Mutex<Value>,
-    pub first: Mutex<Option<GroupPage>>,
+pub(crate) struct Server {
+    pub(crate) identity: Identity,
+    pub(crate) keys: Keys,
+    pub(crate) trust: Trust,
+    pub(crate) page: GroupPage,
+    pub(crate) calls: AtomicUsize,
+    pub(crate) fail: AtomicBool,
+    pub(crate) pull: Mutex<Value>,
+    pub(crate) first: Mutex<Option<GroupPage>>,
     ring: KeyRing,
 }
 
 impl Server {
-    pub fn new(keys: Keys) -> Self {
+    pub(crate) fn new(keys: Keys) -> Self {
         Self {
             identity: Identity::generate(&mut random, ACCOUNT).expect("identity"),
             page: GroupPage {
@@ -58,7 +58,7 @@ impl Server {
         }
     }
 
-    pub fn create(&mut self, shared: bool) -> Group {
+    pub(crate) fn create(&mut self, shared: bool) -> Group {
         let group = new_id(&mut random);
         let mut operations = vec![Operation::Create {
             group: group.clone(),
@@ -74,7 +74,7 @@ impl Server {
         self.plan(&operations)
     }
 
-    pub fn plan(&mut self, operations: &[Operation]) -> Group {
+    pub(crate) fn plan(&mut self, operations: &[Operation]) -> Group {
         let caller = Caller {
             identity: &self.identity,
             keys: &self.keys,
@@ -120,7 +120,7 @@ impl Server {
         Group { id, keys }
     }
 
-    pub fn read(&self, cache: &mut Cache) -> BridgeResult<()> {
+    pub(crate) fn read(&self, cache: &mut Cache) -> BridgeResult<()> {
         cache
             .read_keys(self, "token")
             .now_or_never()

@@ -2,7 +2,7 @@ use serde_json::json;
 use taskies_client::{Answer, Api, BridgeError, BridgeResult, records, records::Cache};
 use taskies_tools::Put;
 
-pub mod support;
+mod support;
 
 #[test]
 fn moves_and_deletes_keep_the_joined_list_the_tool_read() {
@@ -39,6 +39,8 @@ fn moves_and_deletes_keep_the_joined_list_the_tool_read() {
         ),
     ];
     let mut rows = cache.changes(&rows, &mut random).expect("seal");
+    let first = taskies_crypto::parse_shared(&rows[0]["data"]).expect("shared");
+    assert_eq!(first.shared.kid, group.keys.kid().to_string());
     for (seq, row) in (1..).zip(&mut rows) {
         row["seq"] = json!(seq);
     }
