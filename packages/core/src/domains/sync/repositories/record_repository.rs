@@ -35,6 +35,11 @@ pub trait RecordRepository: Send + Sync {
     /// user can access and stay current until the transaction ends.
     async fn begin_shared(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction>;
 
+    /// Hold the named groups before locking only this owner for a Milestones job.
+    /// The job must confirm both the key ID and private status (epoch zero) before
+    /// using a list key. Sharing can change the epoch while keeping the same key.
+    async fn begin_job(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction>;
+
     async fn status(&self, user: Uuid) -> DomainResult<Status>;
 
     /// Deletes every record of the user, tombstones included, and returns how many.

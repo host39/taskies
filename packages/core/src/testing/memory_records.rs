@@ -189,6 +189,10 @@ impl RecordRepository for MemoryRecords {
         Ok((self.begin(user).await?, keys))
     }
 
+    async fn begin_job(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction> {
+        self.begin_shared(user, groups).await
+    }
+
     async fn status(&self, user: Uuid) -> DomainResult<Status> {
         let state = self.lock();
         let mut status = Status::default();

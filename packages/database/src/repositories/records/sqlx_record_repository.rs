@@ -8,7 +8,7 @@ use std::{fmt, sync::Arc};
 use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::{Acquire, PgConnection, Postgres, Transaction};
-use taskies_core::domains::sync::repositories::{RetiredKey, SharedTransaction};
+use taskies_core::domains::sync::repositories::{RetiredKey, SharedTransaction, VaultStatus};
 use taskies_core::{
     DomainError, DomainResult, Kind, PULL_BYTES, QUOTA_EXCEEDED, RawData, Record, RecordRepository,
     RecordTransaction, Role, Share, Status, Write,
@@ -61,17 +61,24 @@ impl SqlxRecordRepository {
     async fn start(
         &self,
         user: Uuid,
+        groups: &[String],
+        users: &[Uuid],
         key: &'static str,
-    ) -> DomainResult<Transaction<'static, Postgres>> {
+    ) -> DomainResult<(Transaction<'static, Postgres>, HashMap<String, VaultStatus>)> {
         let mut transaction = self
             .pool
             .begin()
             .await
             .map_err(|error| DomainError::internal(key, error))?;
-        lock_users(&mut transaction, &[user])
+        // Group changes and record writes must take these locks in the same order.
+        let held = match &self.group_keys {
+            Some(port) if !groups.is_empty() => port.hold(&mut transaction, user, groups).await?,
+            _ => HashMap::new(),
+        };
+        lock_users(&mut transaction, users)
             .await
             .map_err(|error| lock_error(key, error))?;
-        Ok(transaction)
+        Ok((transaction, held))
     }
 }
 
@@ -181,12 +188,22 @@ fn to_records(rows: Vec<RecordRow>) -> DomainResult<Vec<Record>> {
 #[async_trait]
 impl RecordRepository for SqlxRecordRepository {
     async fn begin(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
-        let transaction = self.start(user, "database.records.begin.failed").await?;
-        Ok(Box::new(SqlxRecordTransaction {
-            transaction,
-            user,
-            quota: self.quota,
-        }))
+        let (transaction, _) = self.begin_job(user, &[]).await?;
+        Ok(transaction)
+    }
+
+    async fn begin_job(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction> {
+        let (transaction, held) = self
+            .start(user, groups, &[user], "database.records.begin.failed")
+            .await?;
+        Ok((
+            Box::new(SqlxRecordTransaction {
+                transaction,
+                user,
+                quota: self.quota,
+            }),
+            held,
+        ))
     }
 
     async fn begin_shared(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction> {
@@ -197,18 +214,11 @@ impl RecordRepository for SqlxRecordRepository {
         let mut known = owners(&mut connection, user).await.map_err(failed)?;
         drop(connection);
         loop {
-            let mut transaction = self.pool.begin().await.map_err(failed)?;
-            let group_keys = match &self.group_keys {
-                Some(port) if !groups.is_empty() => {
-                    port.hold(&mut transaction, user, groups).await?
-                }
-                _ => HashMap::new(),
-            };
             let mut users = known.clone();
             users.push(user);
-            lock_users(&mut transaction, &users)
-                .await
-                .map_err(|error| lock_error("database.records.begin.failed", error))?;
+            let (mut transaction, group_keys) = self
+                .start(user, groups, &users, "database.records.begin.failed")
+                .await?;
             let current = owners(&mut transaction, user).await.map_err(failed)?;
             if current.iter().all(|owner| known.contains(owner)) {
                 return Ok((
@@ -249,7 +259,7 @@ impl RecordRepository for SqlxRecordRepository {
 
     async fn clear(&self, user: Uuid) -> DomainResult<u64> {
         let key = "database.records.clear.failed";
-        let mut transaction = self.start(user, key).await?;
+        let (mut transaction, _) = self.start(user, &[], &[user], key).await?;
         let deleted = sqlx::query("DELETE FROM records WHERE user_id = $1")
             .bind(user)
             .execute(&mut *transaction)
