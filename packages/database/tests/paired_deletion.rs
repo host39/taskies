@@ -2,7 +2,9 @@ mod support;
 
 use std::sync::Arc;
 
-use rsauth::vault::{Current, Identity, Keys, OsRandom, RecoveryKey, State, Trust, new_id};
+use rsauth::vault::{
+    Current, Identity, KeyRing, Keys, OsRandom, RecoveryKey, State, Trust, new_id,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use taskies_core::domains::sync::repositories::{VaultJob, Vaults};
@@ -520,6 +522,7 @@ async fn managed_rotation_retains_verified_occurrence_and_deletion_history(
             trust: &Trust::new(),
             revision: 0,
         },
+        &KeyRing::new(),
         None,
     )?;
     sqlx::query(

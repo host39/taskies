@@ -13,12 +13,14 @@ import {
   type VaultKeys,
 } from "@taskies/wasm/crypto";
 import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { FakeSharing } from "@test/sharing";
 import { serverPublicKey, testVault, USER } from "@test/vault";
 import { emptySnapshot, syncKey } from "@web/store/types";
+import { Groups, SharingRoutes } from "@web/sync/groups";
 import { same, TaskiesAdapter } from "@web/sync/taskies";
 import { type Outgoing, type RunInput, SyncError, UnprovenError } from "@web/sync/types";
 
-let vault: { header: VaultHeader; keys: VaultKeys };
+let vault: ReturnType<typeof testVault>;
 /** Another key, which the account does not use. */
 let old: { header: VaultHeader; keys: VaultKeys };
 
@@ -46,6 +48,7 @@ type Call = { url: string; init: RequestInit; body: { cursor?: number; push?: un
 /** The key vault routes of a fake server: the header it holds, and what creating one answers. */
 type FakeVault = {
   header?: VaultHeader;
+  sharing?: FakeSharing;
   retired?: RetiredKey[];
   create?: (body: NewVault) => Response;
   /** Whether the server still holds a copy of the key. */
@@ -75,6 +78,14 @@ function keyRoutes(vault: FakeVault, url: string, init: RequestInit): Response {
   }
   if (method === "POST" && vault.create) return vault.create(body as NewVault);
   return denied();
+}
+
+function authAnswer(vault: FakeVault, url: URL, init: RequestInit): Response {
+  if (url.pathname.startsWith("/api/auth/vault")) return keyRoutes(vault, url.href, init);
+  if (url.pathname === "/api/auth/me") return json({ data: { id: USER } });
+  if (!url.pathname.startsWith("/api/auth/sharing") || !vault.sharing) return denied();
+  const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
+  return vault.sharing.answer(url, init.method ?? "GET", body, vault.header);
 }
 
 type Row = { kind: string; id: string; data: unknown };
@@ -121,9 +132,8 @@ function withVault(keys: FakeVault, ...responses: (Response | Error)[]) {
   const calls: Call[] = [];
   const raw: Call["body"][] = [];
   const fetcher = async (url: string, init: RequestInit = {}) => {
-    if (new URL(url).pathname.startsWith("/api/auth/vault")) return keyRoutes(keys, url, init);
-    if (url.endsWith("/api/auth/me")) return json({ data: { id: USER } });
-    if (new URL(url).pathname.startsWith("/api/auth/")) return denied();
+    const target = new URL(url);
+    if (target.pathname.startsWith("/api/auth/")) return authAnswer(keys, target, init);
     const body: Call["body"] = JSON.parse(String(init.body));
     raw.push(body);
     calls.push({ url, init, body: sent(body) });
@@ -344,6 +354,22 @@ describe("Taskies adapter", () => {
   });
 
   test("list members see valid shared rows and a named warning", async () => {
+    const owner = new FakeSharing(crypto.randomUUID());
+    const ownedVault = testVault(1, owner.user);
+    expect(owner.save(ownedVault.sharing, ownedVault.header)).toBeUndefined();
+    owner.people.set(USER, { publicKey: vault.sharing.publicKey, open: true });
+    const routes = new SharingRoutes(async (url, init) => {
+      const target = new URL(url);
+      if (target.pathname === "/api/auth/me") return json({ data: { id: owner.user } });
+      const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
+      return owner.answer(target, init?.method ?? "GET", body, ownedVault.header);
+    });
+    const groups = await Groups.load(routes, input([]), ownedVault.keys, "server");
+    const group = await groups.create();
+    await groups.admit(group, USER);
+    const key = groups.writing(group);
+    groups.free();
+    const sharing = owner.member(USER, vault.sharing, vault.header);
     const project = { id: "home", name: "Groceries", createdAt: 1, updatedAt: 1 };
     const task = {
       id: "milk",
@@ -369,15 +395,15 @@ describe("Taskies adapter", () => {
       { ...task, id: "other" },
       { ...task, id: "last", title: "Bread" },
     ];
-    const group = "groceries-group";
     const record = (kind: string, id: string, body: object, seq: number) => ({
       kind,
       id,
       seq,
       updatedAt: seq,
-      data: { list: project.id, group, shared: sealPart(old.keys, "shared", kind, id, body) },
+      data: { list: project.id, group, shared: sealPart(key, "shared", kind, id, body) },
     });
-    const { adapter } = server(
+    const { adapter } = withVault(
+      { header: vault.header, sharing },
       sync({
         cursor: 48,
         shares: [{ id: project.id, role: "editor", owner: "other", group }],
@@ -389,9 +415,6 @@ describe("Taskies adapter", () => {
         ],
       })
     );
-    // Only key lookup is stubbed. The adapter opens real shared envelopes.
-    adapter.groups = async () =>
-      ({ keys: async () => old.keys }) as unknown as Awaited<ReturnType<typeof adapter.groups>>;
     const output = await adapter.run(input([]));
     const tasks = output.remote.tasks?.put ?? [];
     expect(tasks.map(({ title }) => title)).toEqual(["Milk", "Bread"]);

@@ -12,6 +12,7 @@ import type {
   VaultOwnSlot,
 } from "@rsauth/contracts";
 import type { SharingState, SharingUpdate, VaultHeader } from "@taskies/wasm/crypto";
+import { USER } from "./vault";
 
 type Signed = { header: string; signature: string };
 type Positioned<T> = { value: T; position: number };
@@ -36,14 +37,25 @@ function refusal(status: number, code: string): Response {
 }
 
 export class FakeSharing {
-  /** The account's id. */
-  readonly user = "01890a5d-ac96-774b-bcce-b302099a8057";
   state: SharingState | undefined;
   people = new Map<string, { publicKey: SharingPublicKey; open: boolean }>();
   history = crypto.randomUUID();
   position = 0;
   private batched = new Map<string, BatchGroup>();
   private gone = new Map<string, number>();
+
+  constructor(readonly user = USER) {}
+
+  member(user: string, sharing: SharingUpdate, vault: VaultHeader): FakeSharing {
+    const member = new FakeSharing(user);
+    member.history = this.history;
+    member.position = this.position;
+    member.batched = new Map([...this.batched].filter(([, group]) => group.grants.has(user)));
+    if (this.state) member.people.set(this.user, { publicKey: this.state.publicKey, open: true });
+    const failure = member.save(sharing, vault);
+    if (failure) throw new Error("Could not set up the member's sharing state");
+    return member;
+  }
 
   /** Stores a sharing key over the revision it names. */
   save(
