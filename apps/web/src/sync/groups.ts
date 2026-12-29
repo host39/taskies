@@ -447,6 +447,9 @@ export class Groups {
       await this.readNow();
       this.lists.accept(id, key, verified);
       await this.keepTrust();
+      if ([...this.problems.values()].some((problem) => problem.account === id)) {
+        await this.readNow();
+      }
     });
   }
 

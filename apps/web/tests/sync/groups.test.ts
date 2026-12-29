@@ -1,8 +1,14 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
-import { type Access, createVault, newKeys, type VaultHeader } from "@taskies/wasm/crypto";
+import {
+  type Access,
+  createVault,
+  newKeys,
+  sealPart,
+  type VaultHeader,
+} from "@taskies/wasm/crypto";
 import { loadTestCrypto } from "@test/domain";
 import { FakeSharing } from "@test/sharing";
-import { serverPublicKey } from "@test/vault";
+import { serverPublicKey, testVault } from "@test/vault";
 import { Groups, SharingRoutes, type SharingSeen } from "@web/sync/groups";
 import { readState, TaskiesAdapter } from "@web/sync/taskies";
 import type { VaultInput } from "@web/sync/types";
@@ -86,6 +92,38 @@ function listRequests(requests: string[]): string[] {
 }
 
 describe("the shared-list ring", () => {
+  test("accepting the owner immediately opens only their invitation", async () => {
+    const { groups, server } = await account();
+    const member = crypto.randomUUID();
+    const vault = testVault(1, member);
+    server.people.set(member, { publicKey: vault.sharing.publicKey, open: false });
+    const group = await groups.create();
+    await groups.admit(group, member);
+    const list = crypto.randomUUID();
+    const shared = sealPart(groups.writing(group), "shared", "projects", list, {
+      id: list,
+      name: "Groceries",
+    });
+    const invitation = { owner: server.user, list, project: { list, group, shared } };
+
+    const peer = server.member(member, vault.sharing, vault.header);
+    const routes = new SharingRoutes(async (url, init) => {
+      const target = new URL(url);
+      if (target.pathname === "/api/auth/me") return Response.json({ data: { id: member } });
+      const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
+      return peer.answer(target, init?.method ?? "GET", body, vault.header);
+    });
+    const reader = await Groups.load(routes, input, vault.keys, "only_my_devices");
+    await reader.read();
+    await expect(reader.invited(invitation)).rejects.toMatchObject({ person: server.user });
+
+    await verify(reader, server.user);
+    await expect(reader.invited({ ...invitation, owner: member })).rejects.toThrow(
+      "cannot be read"
+    );
+    expect(await reader.invited(invitation)).toBe("Groceries");
+  });
+
   test("a stored ring needs one small request", async () => {
     const { groups, load, keys, server, pages, requests } = await account();
     const id = await groups.create();
