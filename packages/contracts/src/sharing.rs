@@ -68,14 +68,13 @@ pub struct FoundPerson {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InviteMemberRequest {
-    /// The id returned by the recipient lookup.
-    #[schema(value_type = String)]
-    #[cfg_attr(test, ts(type = "string"))]
-    pub id: Uuid,
     /// A username or a verified email address.
     pub account: String,
     /// `editor` or `viewer`.
     pub role: String,
+    #[schema(value_type = String)]
+    #[cfg_attr(test, ts(type = "string"))]
+    pub id: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Object)]
     #[cfg_attr(test, ts(type = "unknown"))]

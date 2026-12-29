@@ -5,14 +5,10 @@
  */
 export type InviteMemberRequest = { 
 /**
- * The id returned by the recipient lookup.
- */
-id: string, 
-/**
  * A username or a verified email address.
  */
 account: string, 
 /**
  * `editor` or `viewer`.
  */
-role: string, keys?: unknown, };
+role: string, id: string, keys?: unknown, };
