@@ -7,7 +7,7 @@ use std::{
     future::Future,
 };
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use taskies_crypto::{HeldGroup, Keys, OsRandom, Part, Shared, VaultStatus};
 use taskies_domain::sync::{self, Parts};
 use uuid::Uuid;
@@ -161,7 +161,7 @@ fn decode_record(
             };
             fields
         }
-        None => Default::default(),
+        None => Map::new(),
     };
     let binding = own.remove("group");
     if kind == Kind::Projects
