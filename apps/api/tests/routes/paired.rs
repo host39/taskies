@@ -325,3 +325,124 @@ async fn an_envelope_with_another_task_inside_cannot_be_edited() {
     assert!(refused.status.is_client_error(), "{}", refused.body);
     assert_eq!(account.post(SYNC, json!({})).await, before);
 }
+
+/// Register a private list key against the same managed vault the job will open.
+async fn private_list(account: &Account) -> (String, Keys) {
+    use rsauth::vault::{Caller, KeyRing, Operation, People, Planned, Sharing, new_id};
+
+    let get = async |path: &str| {
+        let response = call(&account.app, "GET", path, Some(&account.token), None).await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+        response.body
+    };
+    let me = get("/api/auth/me").await;
+    let owner = me["data"]["id"].as_str().expect("owner");
+    let sharing: Sharing =
+        serde_json::from_value(get("/api/auth/sharing").await["data"].clone()).expect("sharing");
+    let (identity, mut trust) = sharing
+        .open(&account.keys, owner, 0, Access::Server)
+        .expect("identity");
+    let caller = Caller {
+        identity: &identity,
+        keys: &account.keys,
+        access: Access::Server,
+    };
+    let group = new_id(&mut OsRandom);
+    let operation = Operation::Create {
+        group: group.clone(),
+        parent: None,
+    };
+    let mut ring = KeyRing::new();
+    let planned = ring
+        .plan(
+            &mut OsRandom,
+            caller,
+            (&trust, sharing.revision),
+            &[operation],
+            &People::new(),
+        )
+        .expect("create list key");
+    let Planned::Ready(plan) = planned else {
+        panic!("expected private list")
+    };
+    let saved = account
+        .post("/api/auth/sharing/changes", json!(plan.request()))
+        .await;
+    let receipt = serde_json::from_value(saved["data"].clone()).expect("group change");
+    ring.done(&mut trust, *plan, &receipt);
+    let held = ring.group(&group).expect("committed list");
+    assert!(held.header().is_none());
+    (group, held.keys().clone())
+}
+
+#[tokio::test]
+async fn a_task_in_a_list_of_its_own_key_is_completed() {
+    use taskies_crypto::{Part, Shared, open_part, parse_shared, seal_part};
+    use taskies_domain::sync::{Kind, split};
+
+    let account = Account::managed().await;
+    let (group, keys) = private_list(&account).await;
+    let row = |kind: Kind, id: &str, data: Value| {
+        let mut parts = split(kind, &data).expect("list record");
+        if kind == Kind::Projects {
+            parts.own.insert("group".into(), json!(group));
+        }
+        let kind = kind.as_str();
+        let data = Shared {
+            list: "training".into(),
+            group: group.clone(),
+            shared: seal_part(&keys, &mut OsRandom, Part::Shared, kind, id, &parts.shared)
+                .expect("list part"),
+            own: Some(
+                seal_part(
+                    &account.keys,
+                    &mut OsRandom,
+                    Part::Own,
+                    kind,
+                    id,
+                    &Value::Object(parts.own),
+                )
+                .expect("owner part"),
+            ),
+        };
+        json!({"kind":kind,"id":id,"data":data,"updatedAt":20})
+    };
+    let links = json!([{"app":"milestones","server":SERVER,"id":REMOTE}]);
+    let project = row(
+        Kind::Projects,
+        "training",
+        json!({"id":"training","name":"Training","createdAt":20,"updatedAt":20}),
+    );
+    let task = row(
+        Kind::Tasks,
+        "cycle",
+        json!({"id":"cycle","projectId":"training","title":"Cycle","links":links,"createdAt":20,"updatedAt":20}),
+    );
+    let seed = account.post(SYNC, json!({"push":[project,task]})).await;
+    assert_eq!(seed["rejected"], json!([]));
+    let base = sequence(&seed, "cycle");
+    let mut edit = target("cycle");
+    edit["base"] = json!(base);
+    edit["done"] = json!(true);
+    let saved = account.post(SYNC, json!({"pairedCompletion":edit})).await;
+    assert!(sequence(&saved, "cycle") > base);
+    let page = account.post(SYNC, json!({"cursor":base})).await;
+    let updated = &page["pull"][0];
+    assert_eq!(updated["seq"], sequence(&saved, "cycle"));
+    let record = parse_shared(&updated["data"]).expect("list envelope");
+    assert_eq!(record.list, "training");
+    assert_eq!(record.group, group);
+    let view =
+        open_part(&keys, Part::Shared, "tasks", "cycle", &record.shared).expect("completed task");
+    assert!(view["completedAt"].is_i64());
+    assert!(view["links"].is_null() || view["links"] == json!([]));
+    let own = open_part(
+        &account.keys,
+        Part::Own,
+        "tasks",
+        "cycle",
+        &record.own.expect("owner part"),
+    )
+    .expect("private fields");
+    assert_eq!(own["links"], links);
+}
