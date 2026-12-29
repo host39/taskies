@@ -1,19 +1,65 @@
 //! The routes of shared lists. What each role may do is checked in `taskies_core::testing::sharing`.
 
+use std::sync::Arc;
+
 use axum::Router;
 use axum::http::StatusCode;
-use rsauth::vault::{Access, Caller, Group, Identity, Keys, OsRandom, Seat, Trust, new_id};
+use rsauth::opaque::generate_setup;
+use rsauth::vault::{
+    Access, Caller, GroupPage, Identity, KeyRing, Keys, Operation, OsRandom, People, Planned,
+    Trust, new_id,
+};
+use rsauth::{AuthConfig, RsAuth, Signups};
 use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use taskies_core::Ports;
+use taskies_core::testing::MemoryBlobs;
 use taskies_crypto::{Part, Shared, open_part, parse_shared, seal_part};
+use taskies_database::operations::migrate;
+use taskies_database::{SqlxBackupRepository, SqlxRecordRepository, SqlxShareRepository};
 
-use crate::helpers::testing::{TestResponse, app, call, create_vault, sign_up};
+use crate::helpers::testing::{
+    PASSWORD, PUBLIC_URL, SETUP, TestResponse, app, call, config, create_vault, opaque_sign_up,
+    sign_up,
+};
+use crate::helpers::vaults::AuthVaults;
+use crate::{AppDependencies, backup_service, create_app};
 
 const GROUPS: &str = "/api/auth/sharing/groups";
+const CHANGES: &str = "/api/auth/sharing/changes";
+const PEOPLE: &str = "/api/v1/lists/home/people";
 const MEMBERS: &str = "/api/v1/lists/home/members";
 const INVITATIONS: &str = "/api/v1/invitations";
 
 async fn invite(app: &Router, token: &str, account: &str, role: &str) -> TestResponse {
-    let body = json!({ "account": account, "role": role });
+    let person = find(app, token, account).await;
+    if person.status != StatusCode::OK {
+        return person;
+    }
+    invite_with_keys(app, token, account, role, &person.body["id"], Value::Null).await
+}
+
+async fn find(app: &Router, token: &str, account: &str) -> TestResponse {
+    call(
+        app,
+        "POST",
+        PEOPLE,
+        Some(token),
+        Some(json!({ "account": account })),
+    )
+    .await
+}
+
+async fn invite_with_keys(
+    app: &Router,
+    token: &str,
+    account: &str,
+    role: &str,
+    id: &Value,
+    keys: Value,
+) -> TestResponse {
+    let body = json!({ "id": id, "account": account, "role": role, "keys": keys });
     call(app, "POST", MEMBERS, Some(token), Some(body)).await
 }
 
@@ -28,19 +74,26 @@ async fn sync(app: &Router, token: &str, push: Value) -> Value {
     answer.body
 }
 
+struct Group {
+    id: String,
+    keys: Keys,
+}
+
 struct List {
     group: Group,
     owner: Identity,
     member: Identity,
+    member_keys: Keys,
+    owner_keys: Keys,
     project: Value,
 }
 
 fn sealed(group: &Group, kind: &str, id: &str, data: &Value) -> Value {
     let shared =
-        seal_part(group.keys(), &mut OsRandom, Part::Shared, kind, id, data).expect("sealed");
+        seal_part(&group.keys, &mut OsRandom, Part::Shared, kind, id, data).expect("sealed");
     json!(Shared {
         list: "home".to_owned(),
-        group: group.header().group.clone(),
+        group: group.id.clone(),
         shared,
         own: None,
     })
@@ -49,39 +102,140 @@ fn sealed(group: &Group, kind: &str, id: &str, data: &Value) -> Value {
 fn opened(group: &Group, kind: &str, id: &str, data: &Value) -> Value {
     let record = parse_shared(data).expect("shared record");
     assert_eq!(record.list, "home");
-    assert_eq!(record.group, group.header().group);
-    open_part(group.keys(), Part::Shared, kind, id, &record.shared).expect("opened")
+    assert_eq!(record.group, group.id);
+    open_part(&group.keys, Part::Shared, kind, id, &record.shared).expect("opened")
 }
 
-/// An owner with an encrypted list, one group invitation and an unrelated account.
+async fn read_groups(
+    app: &Router,
+    token: &str,
+    caller: Caller<'_>,
+    trust: &mut Trust,
+) -> (KeyRing, i64) {
+    let mut ring = KeyRing::new();
+    let mut round = ring.begin(caller.access, trust);
+    loop {
+        let path = format!("{GROUPS}?{}", round.query());
+        let fetched = get(app, token, &path).await;
+        assert_eq!(fetched.status, StatusCode::OK, "{}", fetched.body);
+        let page: GroupPage = serde_json::from_value(fetched.body["data"].clone()).expect("page");
+        if !round.add(caller.keys, page).expect("group page") {
+            break;
+        }
+    }
+    let revision = round.revision();
+    let retry = ring.apply(caller, trust, round).expect("group round");
+    assert!(retry.is_empty(), "groups needing retry: {retry:?}");
+    (ring, revision)
+}
+
+async fn postgres_app(pool: PgPool) -> Router {
+    crate::helpers::bootstrap::install_tls();
+    let db = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .expect("single connection pool");
+    migrate::prepare(&db, true)
+        .await
+        .expect("migrate sharing database");
+    let settings = AuthConfig::builder()
+        .public_url(PUBLIC_URL)
+        .setup_token(SETUP)
+        .opaque_setup(&generate_setup())
+        .registration(Signups::Open)
+        .build()
+        .expect("valid auth config");
+    let auth = RsAuth::builder()
+        .pool(db.clone())
+        .config(settings)
+        .build()
+        .await
+        .expect("built");
+    let config = config();
+    let records = Arc::new(SqlxRecordRepository::new(db.clone()));
+    let blobs = Arc::new(MemoryBlobs::default());
+    let backups = Arc::new(backup_service(
+        &config,
+        Ports {
+            records: records.clone(),
+            blobs: blobs.clone(),
+            files: Arc::new(MemoryBlobs::default()),
+            repository: Arc::new(SqlxBackupRepository::new(db.clone())),
+            vaults: Arc::new(AuthVaults::new(auth.clone())),
+        },
+    ));
+    create_app(AppDependencies {
+        config,
+        db: db.clone(),
+        auth,
+        records,
+        shares: Arc::new(SqlxShareRepository::new(db)),
+        blobs,
+        backups,
+    })
+}
+
 async fn accounts() -> (Router, [String; 3], List) {
     let app = app().await;
-    let owner = sign_up(&app, "olive").await;
-    let member = sign_up(&app, "Mara").await;
-    let stranger = sign_up(&app, "zoe").await;
+    let users = [
+        sign_up(&app, "olive").await,
+        sign_up(&app, "Mara").await,
+        sign_up(&app, "zoe").await,
+    ];
+    encrypted_list(app, users).await
+}
+
+/// An owner with an encrypted list and two other accounts.
+async fn encrypted_list(
+    app: Router,
+    [owner, member, stranger]: [String; 3],
+) -> (Router, [String; 3], List) {
     let keys = Keys::generate(&mut OsRandom);
     let olive = create_vault(&app, &owner, &keys).await;
-    let mara = create_vault(&app, &member, &Keys::generate(&mut OsRandom)).await;
+    let member_keys = Keys::generate(&mut OsRandom);
+    let mara = create_vault(&app, &member, &member_keys).await;
     let mut trust = Trust::new();
     trust
         .accept(mara.account(), &mara.public(), true)
         .expect("trusted member");
-    let seat = |identity: &Identity, manager| Seat {
-        account: identity.account().to_owned(),
-        key: identity.public(),
-        manager,
-    };
     let caller = Caller {
         identity: &olive,
         keys: &keys,
         access: Access::OnlyMyDevices,
     };
+    let (ring, revision) = read_groups(&app, &owner, caller, &mut trust).await;
     let id = new_id(&mut OsRandom);
-    let seats = [seat(&olive, true), seat(&mara, false)];
-    let (group, change) =
-        Group::create(&mut OsRandom, caller, &mut trust, &id, &seats).expect("group");
-    let created = call(&app, "POST", GROUPS, Some(&owner), Some(json!(change))).await;
-    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let operations = [Operation::Create {
+        group: id.clone(),
+        parent: None,
+    }];
+    let people = People::default();
+    let planned = ring
+        .plan(
+            &mut OsRandom,
+            caller,
+            (&trust, revision),
+            &operations,
+            &people,
+        )
+        .expect("plan to share the group");
+    let Planned::Ready(plan) = planned else {
+        panic!("expected a group change");
+    };
+    let created = call(
+        &app,
+        "POST",
+        CHANGES,
+        Some(&owner),
+        Some(json!(plan.request())),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+    let group = Group {
+        keys: plan.group(&id).expect("planned group").keys().clone(),
+        id,
+    };
 
     let data = json!({ "id": "home", "name": "Home", "createdAt": 1, "updatedAt": 1 });
     let project = sealed(&group, "projects", "home", &data);
@@ -94,36 +248,50 @@ async fn accounts() -> (Router, [String; 3], List) {
         group,
         owner: olive,
         member: mara,
+        member_keys,
+        owner_keys: keys,
         project,
     };
     (app, [owner, member, stranger], list)
 }
 
-async fn accept_group(app: &Router, member: &str, list: &List) -> Group {
-    let id = &list.group.header().group;
-    let path = format!("{GROUPS}/{id}");
-    let accepted = call(app, "POST", &format!("{path}/accept"), Some(member), None).await;
-    assert_eq!(accepted.status, StatusCode::NO_CONTENT, "{}", accepted.body);
-    let fetched = get(app, member, &path).await;
-    assert_eq!(fetched.status, StatusCode::OK, "{}", fetched.body);
-    let state = serde_json::from_value(fetched.body["data"].clone()).expect("group state");
+async fn open_group(app: &Router, member: &str, list: &List) -> Group {
+    let id = &list.group.id;
     let mut trust = Trust::new();
     trust
         .accept(list.owner.account(), &list.owner.public(), true)
         .expect("trusted owner");
-    list.member
-        .open_group(&mut trust, id, &state, Access::OnlyMyDevices)
-        .expect("opened group")
+    let caller = Caller {
+        identity: &list.member,
+        keys: &list.member_keys,
+        access: Access::OnlyMyDevices,
+    };
+    let (ring, _) = read_groups(app, member, caller, &mut trust).await;
+    let group = ring.group(id).expect("opened group");
+    Group {
+        id: id.clone(),
+        keys: group.keys().clone(),
+    }
 }
 
-#[tokio::test]
-async fn a_list_is_shared_from_invitation_to_leaving() {
-    let (app, [owner, member, _], list) = accounts().await;
-    let group = &list.group.header().group;
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
+    let app = postgres_app(pool).await;
+    let users = [
+        opaque_sign_up(&app, "olive", PASSWORD).await,
+        opaque_sign_up(&app, "Mara", PASSWORD).await,
+        opaque_sign_up(&app, "zoe", PASSWORD).await,
+    ];
+    let (app, [owner, member, _], list) = encrypted_list(app, users).await;
+    let group = &list.group.id;
     let invited = invite(&app, &owner, " mara ", "editor").await;
     assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
-    let mara = invited.body["id"].clone();
-    assert_eq!(invited.body["name"], "mara", "what the owner typed");
+    let mara = invited.body["member"]["id"].clone();
+    assert_eq!(
+        invited.body["member"]["name"], "mara",
+        "what the owner typed"
+    );
 
     let members = get(&app, &owner, MEMBERS).await.body;
     assert_eq!(members["total"], 2);
@@ -148,11 +316,52 @@ async fn a_list_is_shared_from_invitation_to_leaving() {
     let pending = call(&app, "POST", &accept, Some(&member), None).await;
     assert_eq!(pending.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(pending.body["code"], "KEY_NOT_ACCEPTED");
-    let joined = accept_group(&app, &member, &list).await;
+    // Withdraw the keyless invitation, then save the group change with the new invitation.
+    let remove = format!("{MEMBERS}/{}/remove", mara.as_str().expect("member id"));
+    let withdrawn = call(&app, "POST", &remove, Some(&owner), Some(json!({}))).await;
+    assert_eq!(withdrawn.status, StatusCode::OK, "{}", withdrawn.body);
+    let caller = Caller {
+        identity: &list.owner,
+        keys: &list.owner_keys,
+        access: Access::OnlyMyDevices,
+    };
+    let mut trust = Trust::new();
+    trust
+        .accept(list.member.account(), &list.member.public(), true)
+        .expect("trusted member");
+    let (ring, revision) = read_groups(&app, &owner, caller, &mut trust).await;
+    let operations = [Operation::Share {
+        group: group.clone(),
+        people: vec![list.member.account().to_owned()],
+        inside: vec![],
+    }];
+    let people = People::from([(list.member.account().to_owned(), Some(list.member.public()))]);
+    let Planned::Ready(plan) = ring
+        .plan(
+            &mut OsRandom,
+            caller,
+            (&trust, revision),
+            &operations,
+            &people,
+        )
+        .expect("plan invitation")
+    else {
+        panic!("expected invitation plan");
+    };
+    let keys = json!(plan.request());
+    let invited = invite_with_keys(&app, &owner, "mara", "editor", &mara, keys.clone()).await;
+    assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
+    assert!(invited.body["keys"]["position"].is_i64());
+
+    let invitations = get(&app, &member, INVITATIONS).await.body;
+    let invitation = &invitations["items"][0];
+    let id = invitation["id"].as_str().expect("id");
+    let accept = format!("{INVITATIONS}/{id}/accept");
+    let accepted = call(&app, "POST", &accept, Some(&member), None).await;
+    assert_eq!(accepted.status, StatusCode::NO_CONTENT, "{}", accepted.body);
+    let joined = open_group(&app, &member, &list).await;
     let project = opened(&joined, "projects", "home", &invitation["project"]);
     assert_eq!(project["name"], "Home");
-    let accepted = call(&app, "POST", &accept, Some(&member), None).await;
-    assert_eq!(accepted.status, StatusCode::NO_CONTENT);
 
     // A task the member adds reaches the owner.
     let task = json!({ "id": "milk", "projectId": "home", "title": "Milk", "createdAt": 2, "updatedAt": 2 });
@@ -191,13 +400,66 @@ async fn a_list_is_shared_from_invitation_to_leaving() {
     assert_eq!(own.status, StatusCode::FORBIDDEN);
     let changed = call(&app, "PATCH", &you, Some(&owner), Some(role)).await;
     assert_eq!(changed.status, StatusCode::NO_CONTENT);
-    let left = call(&app, "DELETE", &you, Some(&member), None).await;
-    assert_eq!(left.status, StatusCode::NO_CONTENT);
+    let left = call(
+        &app,
+        "POST",
+        &format!("{you}/remove"),
+        Some(&member),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(left.status, StatusCode::OK);
     assert_eq!(
         get(&app, &member, MEMBERS).await.status,
         StatusCode::NOT_FOUND
     );
     assert_eq!(sync(&app, &member, json!([])).await["shares"], json!([]));
+
+    // A stale group request cannot recreate the membership.
+    let conflict = invite_with_keys(&app, &owner, "mara", "editor", &mara, keys).await;
+    assert_eq!(conflict.status, StatusCode::CONFLICT, "{}", conflict.body);
+    assert_eq!(conflict.body["code"], "SHARING_CONFLICT");
+    assert_eq!(get(&app, &member, INVITATIONS).await.body["total"], 0);
+
+    // A keyless departure leaves the group usable until the owner sends a key change.
+    let invited = invite(&app, &owner, "mara", "editor").await;
+    assert_eq!(invited.status, StatusCode::CREATED);
+    let (ring, revision) = read_groups(&app, &owner, caller, &mut trust).await;
+    let current = ring.group(group).expect("current group");
+    let previous_kid = current.keys().kid().clone();
+    assert_eq!(current.members().len(), 2);
+    let operations = [Operation::Remove {
+        group: group.clone(),
+        people: vec![list.member.account().to_owned()],
+    }];
+    let Planned::Ready(plan) = ring
+        .plan(
+            &mut OsRandom,
+            caller,
+            (&trust, revision),
+            &operations,
+            &People::default(),
+        )
+        .expect("plan removal")
+    else {
+        panic!("expected removal plan");
+    };
+    let removed = call(
+        &app,
+        "POST",
+        &remove,
+        Some(&owner),
+        Some(json!({ "keys": plan.request() })),
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert!(removed.body["keys"]["position"].is_i64());
+    assert_eq!(get(&app, &member, INVITATIONS).await.body["total"], 0);
+
+    let (ring, _) = read_groups(&app, &owner, caller, &mut trust).await;
+    let current = ring.group(group).expect("rotated group");
+    assert_eq!(current.members().len(), 1);
+    assert_ne!(current.keys().kid(), &previous_kid);
 }
 
 #[tokio::test]
@@ -207,7 +469,7 @@ async fn an_owner_cannot_try_out_many_accounts() {
         let missing = invite(&app, &owner, "nobody", "editor").await;
         assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let refused = invite(&app, &owner, "mara", "editor").await;
+    let refused = find(&app, &owner, "mara").await;
     assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(refused.body["code"], "INVITE_RATE_LIMITED");
 }

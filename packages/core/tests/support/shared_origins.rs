@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use crate::domains::sharing::{NewMember, Role, list_of};
+use crate::domains::sharing::{KeyStep, NewMember, Role, list_of};
 use crate::domains::sync::{Change, Kind};
 use crate::testing::sharing::{Device, World, at, list, refusal, sealed, task};
 
@@ -20,11 +20,14 @@ impl World {
                     invited_as: "editor".to_owned(),
                 };
                 self.sharing
-                    .invite(owner, name, member)
+                    .invite(owner, name, member, KeyStep::none())
                     .await
                     .expect("invite");
                 let open = self.sharing.invitations(user).await.expect("open");
-                self.sharing.accept(user, open[0].id).await.expect("join");
+                self.sharing
+                    .accept(user, open[0].id, KeyStep::none())
+                    .await
+                    .expect("join");
             }
             let mut editor = Device::new(user);
             editor.sync(self, Vec::new()).await;

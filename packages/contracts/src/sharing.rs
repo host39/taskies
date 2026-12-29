@@ -1,8 +1,11 @@
 //! Lists shared between accounts (`docs/sync.md`, "Shared Lists").
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 /// A shared list in a sync answer: one the caller joined, or one of their own with other people
 /// in it or invited to it, or encrypted for a group.
@@ -44,15 +47,94 @@ pub struct ListMember {
     pub you: bool,
 }
 
-/// `POST /api/v1/lists/{listId}/members` body.
+/// Looks up the recipient before inviting them.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FindPersonRequest {
+    pub account: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct FoundPerson {
+    pub id: String,
+    pub name: String,
+}
+
+/// `POST /api/v1/lists/{listId}/members` body.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InviteMemberRequest {
+    /// The id returned by the recipient lookup.
+    #[schema(value_type = String, format = Uuid)]
+    #[cfg_attr(test, ts(type = "string"))]
+    pub id: Uuid,
     /// A username or a verified email address.
     pub account: String,
     /// `editor` or `viewer`.
     pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Object)]
+    #[cfg_attr(test, ts(type = "unknown"))]
+    pub keys: Option<Value>,
+}
+
+impl fmt::Debug for InviteMemberRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("InviteMemberRequest")
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct InvitedMember {
+    pub member: ListMember,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<SavedKeys>,
+}
+
+/// `POST /api/v1/lists/{listId}/members/{accountId}/remove` body.
+#[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoveMemberRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Object)]
+    #[cfg_attr(test, ts(type = "unknown"))]
+    pub keys: Option<Value>,
+}
+
+impl fmt::Debug for RemoveMemberRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RemoveMemberRequest")
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedMember {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<SavedKeys>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct SavedKeys {
+    pub history: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub position: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<i64>,
 }
 
 /// `PATCH /api/v1/lists/{listId}/members/{accountId}` body.

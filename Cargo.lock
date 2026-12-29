@@ -3927,6 +3927,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sqlx",
  "taskies-backup",
  "taskies-client",
  "taskies-contracts",
@@ -4034,6 +4035,7 @@ dependencies = [
  "serde_json",
  "ts-rs",
  "utoipa",
+ "uuid",
 ]
 
 [[package]]

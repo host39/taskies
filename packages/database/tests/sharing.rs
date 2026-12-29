@@ -2,13 +2,19 @@
 //! a database can get wrong.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use async_trait::async_trait;
 
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+use taskies_core::domains::sharing::KeyStep;
 use taskies_core::testing::sharing::World;
 use taskies_core::{
-    Change, Kind, NewMember, RecordRepository, Role, ShareRepository, SyncService, Write,
+    Change, DomainError, DomainResult, Kind, NewMember, RecordRepository, Role, ShareRepository,
+    SyncService, Write,
 };
+use taskies_database::repositories::groups::GroupStep;
 use taskies_database::{SqlxRecordRepository, SqlxShareRepository};
 use uuid::Uuid;
 
@@ -45,9 +51,17 @@ async fn share(pool: &PgPool, owner: Uuid, list: &str, member: Uuid) {
         role: Role::Editor,
         invited_as: "member".to_owned(),
     };
-    assert!(shares.invite(owner, list, &new).await.expect("invited"));
+    assert!(
+        shares
+            .invite(owner, list, &new, KeyStep::none())
+            .await
+            .expect("invited")
+    );
     let open = shares.invitations(member).await.expect("open");
-    shares.accept(member, open[0].id).await.expect("joined");
+    shares
+        .accept(member, open[0].id, KeyStep::none())
+        .await
+        .expect("joined");
     let address: String = sqlx::query_scalar("SELECT invited_as FROM list_members WHERE id = $1")
         .bind(open[0].id)
         .fetch_one(pool)
@@ -205,4 +219,137 @@ async fn shared_writes_require_the_original_list(pool: PgPool) {
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn encrypted_shared_writes_require_the_original_list(pool: PgPool) {
     world(pool).await.checks_origins(true).await;
+}
+
+/// Records a transaction-local side effect without depending on RSAuth's storage schema.
+struct ProbeStep {
+    calls: Arc<AtomicUsize>,
+    fail: bool,
+}
+
+#[async_trait]
+impl GroupStep for ProbeStep {
+    async fn run(self: Box<Self>, connection: &mut PgConnection) -> DomainResult<()> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        sqlx::query("INSERT INTO key_changes DEFAULT VALUES")
+            .execute(connection)
+            .await
+            .expect("write key change probe");
+        if self.fail {
+            return Err(DomainError::business_rule(
+                "Key change refused.",
+                "KEYS_REFUSED",
+            ));
+        }
+        Ok(())
+    }
+}
+
+async fn key_probe(pool: &PgPool) -> Arc<AtomicUsize> {
+    sqlx::query("CREATE TABLE key_changes (id bigint GENERATED ALWAYS AS IDENTITY)")
+        .execute(pool)
+        .await
+        .expect("create transaction probe");
+    Arc::new(AtomicUsize::new(0))
+}
+
+async fn saved_key_changes(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM key_changes")
+        .fetch_one(pool)
+        .await
+        .expect("count committed key changes")
+}
+
+fn key_step(calls: &Arc<AtomicUsize>, fail: bool) -> KeyStep {
+    let step: Box<dyn GroupStep> = Box::new(ProbeStep {
+        calls: Arc::clone(calls),
+        fail,
+    });
+    KeyStep::new(step)
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_failed_key_change_leaves_no_member(pool: PgPool) {
+    let [owner, existing, candidate, _] = accounts(&pool).await;
+    share(&pool, owner, "one", existing).await;
+    let calls = key_probe(&pool).await;
+    let shares = SqlxShareRepository::new(pool.clone());
+    let member = NewMember {
+        user: candidate,
+        role: Role::Editor,
+        invited_as: "candidate".to_owned(),
+    };
+
+    shares
+        .invite(owner, "one", &member, key_step(&calls, true))
+        .await
+        .expect_err("the key change was refused");
+
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert!(
+        shares
+            .invitations(candidate)
+            .await
+            .expect("open")
+            .is_empty()
+    );
+    assert_eq!(saved_key_changes(&pool).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_member_who_is_gone_leaves_the_key_alone(pool: PgPool) {
+    let [owner, member, ..] = accounts(&pool).await;
+    share(&pool, owner, "one", member).await;
+    let calls = key_probe(&pool).await;
+    let shares = SqlxShareRepository::new(pool.clone());
+
+    assert!(
+        shares
+            .remove(owner, "one", member, key_step(&calls, false))
+            .await
+            .expect("removed")
+    );
+    assert!(
+        !shares
+            .remove(owner, "one", member, key_step(&calls, false))
+            .await
+            .expect("already removed")
+    );
+
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    assert_eq!(saved_key_changes(&pool).await, 1);
+}
+
+struct SignalStep(tokio::sync::oneshot::Sender<()>);
+
+#[async_trait]
+impl GroupStep for SignalStep {
+    async fn run(self: Box<Self>, _: &mut PgConnection) -> DomainResult<()> {
+        self.0.send(()).expect("test waits for the key step");
+        Ok(())
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn the_key_step_runs_before_the_account_lock(pool: PgPool) {
+    let [owner, member, ..] = accounts(&pool).await;
+    share(&pool, owner, "one", member).await;
+    let records = SqlxRecordRepository::new(pool.clone());
+    let sync = records.begin(owner).await.expect("hold owner lock");
+    let shares = SqlxShareRepository::new(pool);
+    let (entered, waiting) = tokio::sync::oneshot::channel();
+    let step: Box<dyn GroupStep> = Box::new(SignalStep(entered));
+    let removal = tokio::spawn(async move {
+        shares.remove(owner, "one", member, KeyStep::new(step)).await
+    });
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+        .await
+        .expect("key step while owner lock is held")
+        .expect("key step ran");
+    sync.commit().await.expect("release owner lock");
+    assert!(removal.await.expect("joined").expect("removed"));
 }

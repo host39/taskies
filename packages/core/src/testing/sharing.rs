@@ -11,7 +11,7 @@ use taskies_crypto::VaultStatus;
 use taskies_domain::model::Task;
 use uuid::Uuid;
 
-use crate::domains::sharing::{Member, NewMember, Role, ShareRepository, SharingService};
+use crate::domains::sharing::{KeyStep, Member, NewMember, Role, ShareRepository, SharingService};
 use crate::domains::sync::{
     Change, Kind, Reason, RecordRepository, SyncService, Synced, Vaults, Write,
 };
@@ -279,7 +279,9 @@ impl World {
             role,
             invited_as: "someone".to_owned(),
         };
-        self.sharing.invite(self.owner, "home", member).await
+        self.sharing
+            .invite(self.owner, "home", member, KeyStep::none())
+            .await
     }
 
     /// The stranger shares the list `club`, with a task named like the owner's `milk`.
@@ -295,16 +297,25 @@ impl World {
             role: Role::Editor,
             invited_as: "someone".to_owned(),
         };
-        let invited = self.sharing.invite(self.stranger, "club", member).await;
+        let invited = self
+            .sharing
+            .invite(self.stranger, "club", member, KeyStep::none())
+            .await;
         invited.expect("invited");
         let open = self.sharing.invitations(user).await.expect("invitations");
-        self.sharing.accept(user, open[0].id).await.expect("joined");
+        self.sharing
+            .accept(user, open[0].id, KeyStep::none())
+            .await
+            .expect("joined");
     }
 
     async fn join(&self, user: Uuid, role: Role) {
         self.invite(user, role).await.expect("invited");
         let open = self.sharing.invitations(user).await.expect("invitations");
-        self.sharing.accept(user, open[0].id).await.expect("joined");
+        self.sharing
+            .accept(user, open[0].id, KeyStep::none())
+            .await
+            .expect("joined");
     }
 
     /// The owner, an editor and a viewer of `home`, each with a synced device.
@@ -366,15 +377,21 @@ impl World {
                 .is_empty()
         );
         assert_eq!(
-            code(sharing.accept(stranger, open[0].id).await),
+            code(sharing.accept(stranger, open[0].id, KeyStep::none()).await),
             "NOT_FOUND"
         );
         assert_eq!(
             code(sharing.decline(stranger, open[0].id).await),
             "NOT_FOUND"
         );
-        sharing.accept(editor, open[0].id).await.expect("accepted");
-        assert_eq!(code(sharing.accept(editor, open[0].id).await), "NOT_FOUND");
+        sharing
+            .accept(editor, open[0].id, KeyStep::none())
+            .await
+            .expect("accepted");
+        assert_eq!(
+            code(sharing.accept(editor, open[0].id, KeyStep::none()).await),
+            "NOT_FOUND"
+        );
         assert_eq!(code(sharing.decline(editor, open[0].id).await), "NOT_FOUND");
     }
 
@@ -426,19 +443,22 @@ impl World {
                 code(sharing.check_invite(member, "home").await),
                 "FORBIDDEN"
             );
-            assert_eq!(code(sharing.invite(member, "home", new).await), "FORBIDDEN");
+            assert_eq!(
+                code(sharing.invite(member, "home", new, KeyStep::none()).await),
+                "FORBIDDEN"
+            );
             for user in [owner, editor, viewer, stranger] {
                 let change = sharing.set_role(member, "home", user, Role::Editor).await;
                 assert_eq!(code(change), "FORBIDDEN");
             }
             assert_eq!(
-                code(sharing.remove(member, "home", owner).await),
+                code(sharing.remove(member, "home", owner, KeyStep::none()).await),
                 "OWNER_STAYS"
             );
             let other = if member == editor { viewer } else { editor };
             for user in [other, stranger] {
                 assert_eq!(
-                    code(sharing.remove(member, "home", user).await),
+                    code(sharing.remove(member, "home", user, KeyStep::none()).await),
                     "FORBIDDEN"
                 );
             }
@@ -459,7 +479,11 @@ impl World {
         );
         for user in [owner, editor, stranger] {
             assert_eq!(
-                code(sharing.remove(stranger, "home", user).await),
+                code(
+                    sharing
+                        .remove(stranger, "home", user, KeyStep::none())
+                        .await
+                ),
                 "NOT_FOUND"
             );
             let change = sharing.set_role(stranger, "home", user, Role::Viewer).await;
@@ -483,7 +507,7 @@ impl World {
         let grant = sharing.set_role(owner, "home", editor, Role::Owner).await;
         assert_eq!(code(grant), "VALIDATION");
         assert_eq!(
-            code(sharing.remove(owner, "home", owner).await),
+            code(sharing.remove(owner, "home", owner, KeyStep::none()).await),
             "OWNER_STAYS"
         );
     }
@@ -499,7 +523,7 @@ impl World {
             ..
         } = *self;
         sharing
-            .remove(owner, "home", stranger)
+            .remove(owner, "home", stranger, KeyStep::none())
             .await
             .expect("withdrawn");
         assert!(
@@ -510,10 +534,13 @@ impl World {
                 .is_empty()
         );
         sharing
-            .remove(owner, "home", editor)
+            .remove(owner, "home", editor, KeyStep::none())
             .await
             .expect("removed");
-        sharing.remove(viewer, "home", viewer).await.expect("left");
+        sharing
+            .remove(viewer, "home", viewer, KeyStep::none())
+            .await
+            .expect("left");
         assert_eq!(
             code(sharing.members(viewer, "home").await.map(drop)),
             "NOT_FOUND"
@@ -527,7 +554,7 @@ impl World {
             .await
             .expect("declined");
         assert_eq!(
-            code(sharing.accept(stranger, open[0].id).await),
+            code(sharing.accept(stranger, open[0].id, KeyStep::none()).await),
             "NOT_FOUND"
         );
     }
@@ -718,7 +745,11 @@ impl World {
             .expect("invited");
         let open = self.sharing.invitations(self.stranger).await.expect("open");
         assert_eq!(
-            code(self.sharing.accept(self.stranger, open[0].id).await),
+            code(
+                self.sharing
+                    .accept(self.stranger, open[0].id, KeyStep::none())
+                    .await
+            ),
             "LIST_EXISTS"
         );
     }
@@ -770,7 +801,7 @@ impl World {
     pub async fn checks_leaving(&self) {
         let [mut owner, mut editor, mut viewer] = self.shared().await;
         self.sharing
-            .remove(self.owner, "home", self.editor)
+            .remove(self.owner, "home", self.editor, KeyStep::none())
             .await
             .expect("removed");
         // Edits made offline before learning about it are refused, new tasks included.
@@ -865,10 +896,14 @@ impl World {
         let open = sharing.invitations(self.editor).await.expect("open");
         assert_eq!((open.len(), open[0].list.as_str()), (1, "home"));
         assert!(open[0].project.get("own").is_none());
-        let early = sharing.accept(self.editor, open[0].id).await;
+        let early = sharing
+            .accept(self.editor, open[0].id, KeyStep::none())
+            .await;
         assert_eq!(code(early), "KEY_NOT_ACCEPTED");
         self.enter(self.editor, "g");
-        let joined = sharing.accept(self.editor, open[0].id).await;
+        let joined = sharing
+            .accept(self.editor, open[0].id, KeyStep::none())
+            .await;
         joined.expect("joined");
     }
 

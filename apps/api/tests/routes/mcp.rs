@@ -303,12 +303,21 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
         shared.body
     );
 
+    let person = call(
+        &app,
+        "POST",
+        "/api/v1/lists/a-shared/people",
+        Some(&owner),
+        Some(json!({ "account": "member" })),
+    )
+    .await;
+    assert_eq!(person.status, StatusCode::OK, "{}", person.body);
     let invite = call(
         &app,
         "POST",
         "/api/v1/lists/a-shared/members",
         Some(&owner),
-        Some(json!({ "account": "member", "role": "editor" })),
+        Some(json!({ "id": person.body["id"], "account": "member", "role": "editor" })),
     )
     .await;
     assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
