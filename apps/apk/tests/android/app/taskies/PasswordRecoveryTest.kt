@@ -113,11 +113,13 @@ class PasswordRecoveryTest {
     app.evaluate("document.querySelector(${JSONObject.quote("$quickAdd form")}).requestSubmit()")
     app.until("the original task form to close", "!document.querySelector(${JSONObject.quote(quickAdd)})")
     app.until("the original task to appear in its project", "Boolean($originalTask)")
-    checkpoint("upload")
+    checkpoint("upload-drawer")
     openDrawer()
-    tap(menu, "open the sidebar menu")
-    tapNamed("[role=menuitem]", "Sync Now")
-    openAccountSettings()
+    checkpoint("upload-sync")
+    menuItem("Sync Now")
+    checkpoint("upload-account")
+    menuItem("Accounts")
+    waitForAccountList()
     waitForSync()
   }
 
@@ -165,7 +167,7 @@ class PasswordRecoveryTest {
     checkpoint("restored-task")
     openDrawer()
     tapNamed("nav[aria-label=Main] a[href^='/projects/'] span.truncate", project)
-    app.tap(originalTask, "open the synced original task")
+    activate(originalTask, "open the synced original task")
     app.until("the original task description on a fresh install", """
       document.querySelector('textarea[aria-label=Description]')?.value === ${JSONObject.quote(fixture.notes)}
     """)
@@ -200,21 +202,43 @@ class PasswordRecoveryTest {
 
   private fun openAccountSettings() {
     openDrawer()
-    tap(menu, "sidebar menu")
-    tapNamed("[role=menuitem]", "Settings")
+    menuItem("Settings")
+    app.until("the Settings index", "location.pathname === '/settings'")
     tap("nav[aria-label=Settings] a[href='/settings/accounts']", "account settings")
+    waitForAccountList()
+  }
+
+  private fun menuItem(title: String) {
+    tap(menu, "open More Options")
+    val panel = """[role=menu][aria-label="More Options"]:popover-open"""
+    app.until("the More Options menu to settle", """
+      (() => {
+        const menu = document.querySelector(${JSONObject.quote(panel)});
+        return menu && !menu.getAnimations().some(animation =>
+          animation.pending || animation.playState === 'running');
+      })()
+    """)
+    tapNamed("$panel [role=menuitem]", title)
   }
 
   private fun openDrawer() {
+    app.evaluate("document.activeElement?.blur()")
     val browse = "nav[aria-label=Phone] button[aria-controls=sidebar]"
     if (app.evaluate("document.querySelector('$browse')?.getAttribute('aria-expanded') === 'true'") != "true") {
-      tap(browse, "open Browse")
+      tap("$browse[aria-expanded=false]", "open Browse")
     }
     app.until("the Browse drawer to settle", """
       (() => {
         const drawer = document.getElementById('sidebar');
         return drawer && !drawer.inert && Math.abs(drawer.getBoundingClientRect().left) < 1;
       })()
+    """)
+  }
+
+  private fun waitForAccountList() {
+    app.until("the Accounts and Sync list", """
+      location.pathname === '/settings/accounts' && !location.search &&
+        document.querySelector('main h1')?.textContent.trim() === 'Accounts and Sync'
     """)
   }
 
@@ -234,10 +258,27 @@ class PasswordRecoveryTest {
       (node.querySelector('.pref-label') ?? node).textContent.trim() === ${JSONObject.quote(title)})
   """
 
-  private fun tapNamed(selector: String, title: String) = app.tap(named(selector, title), title)
+  private fun tapNamed(selector: String, title: String) = activate(named(selector, title), title)
 
   private fun tap(selector: String, description: String) =
-    app.tap("document.querySelector(${JSONObject.quote(selector)})", description)
+    activate("document.querySelector(${JSONObject.quote(selector)})", description)
+
+  private fun activate(expression: String, label: String) {
+    // Open the installed app's real controls without sending coordinates that can
+    // change while Android's input method is closing.
+    app.until("activate $label", """
+      (() => {
+        const node = ($expression);
+        if (!node || node.disabled || node.closest('[inert]') || !node.getClientRects().length) return false;
+        node.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        const rect = node.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        if (!node.contains(hit)) return false;
+        node.click();
+        return true;
+      })()
+    """)
+  }
 
   private fun submit(button: String, description: String) {
     // Exercise the real form's validation and handler without depending on IME motion.
