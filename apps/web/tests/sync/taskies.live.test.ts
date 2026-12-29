@@ -203,6 +203,8 @@ function file(size: number): ArrayBuffer {
   return Uint8Array.from({ length: size }, (_, index) => (index * 31 + (index >> 8)) % 256).buffer;
 }
 
+const FIXED_REMINDER = { kind: "atDateTime", at: "2027-01-03T08:30:00" } as const;
+
 /** A project that uses every kind of record, with an attachment. */
 async function fill(device: Device) {
   const { workspace } = device;
@@ -226,7 +228,7 @@ async function fill(device: Device) {
   });
   await workspace.updateTask(parent.id, {
     estimateMinutes: 45,
-    reminders: [{ kind: "beforeDue", minutes: 30 }],
+    reminders: [{ kind: "beforeDue", minutes: 30 }, FIXED_REMINDER],
   });
   await workspace.addTask({ projectId: project.id, parentId: parent.id, title: "Compare fares" });
   await workspace.addTask({ projectId: child.id, title: "Boots" });
@@ -253,6 +255,7 @@ async function sharing(role: "editor" | "viewer") {
     projectId: list.id,
     title: "Milk",
     labels: [label.id],
+    reminders: [FIXED_REMINDER],
   });
   await owner.synced();
   await owner.sync.encryptList(owner.account, list.id);
@@ -323,6 +326,7 @@ async function sealed(names: string[]) {
   test("a shared list is the same for its owner and an editor", async () => {
     const { owner, member, list, milk, people, joined } = await sharing("editor");
     expect(member.task(milk.id)).toMatchObject({ title: "Milk", labels: [] });
+    expect(member.task(milk.id)?.reminders ?? []).toEqual([]);
     const eggs = await member.workspace.addTask({ projectId: list.id, title: "Eggs" });
     const brown = await member.workspace.addTask({
       projectId: list.id,
@@ -336,7 +340,11 @@ async function sealed(names: string[]) {
     await owner.synced();
     expect(owner.task(eggs.id)?.title).toBe("Eggs");
     expect(owner.task(brown.id)?.parentId).toBe(eggs.id);
-    expect(owner.task(milk.id)).toMatchObject({ title: "Oat milk", labels: milk.labels });
+    expect(owner.task(milk.id)).toMatchObject({
+      title: "Oat milk",
+      labels: milk.labels,
+      reminders: [FIXED_REMINDER],
+    });
 
     // A task moved out of the list leaves the other device; one moved in arrives.
     const own = await member.workspace.addProject({ name: "Own", account: member.account });

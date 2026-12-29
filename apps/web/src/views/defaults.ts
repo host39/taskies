@@ -9,6 +9,7 @@ import type {
   TaskDefaults,
   TimeDefault,
 } from "@taskies/wasm";
+import { shortDate, shortTime } from "@web/views/dates";
 
 export type DueKind = DueDefault["kind"];
 export type StartKind = StartDefault["kind"];
@@ -92,6 +93,11 @@ export function describeReminder(reminder: Reminder): string {
       return "When due";
     case "overdue":
       return "When overdue";
+    case "atDateTime": {
+      const date = reminder.at.slice(0, 10);
+      const time = reminder.at.slice(11);
+      return `${shortDate(date)} ${time.endsWith(":00") ? shortTime(time) : time}`;
+    }
     case "beforeDue": {
       const { amount, unit } = splitMinutes(reminder.minutes);
       const name = UNITS.find((item) => item.value === unit) ?? UNITS[0];
@@ -110,7 +116,9 @@ export function describeMode(mode: ReminderMode): string {
 
 /** Whether two reminders are the same entry. */
 export function sameReminder(a: Reminder, b: Reminder): boolean {
-  return a.kind === b.kind && (a.kind !== "beforeDue" || a.minutes === (b as typeof a).minutes);
+  if (a.kind === "beforeDue") return b.kind === "beforeDue" && a.minutes === b.minutes;
+  if (a.kind === "atDateTime") return b.kind === "atDateTime" && a.at === b.at;
+  return a.kind === b.kind;
 }
 
 /**

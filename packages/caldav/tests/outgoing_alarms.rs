@@ -1,8 +1,8 @@
 //! Exercise the same mapping used by the sync planner and conditional retries.
 
 use taskies_caldav::mapping::display_reminders;
-use taskies_caldav::{Mapping, read, write};
-use taskies_domain::{Reminder, ReminderMode};
+use taskies_caldav::{DavRequest, DavResponse, Mapping, SyncState, read, resolve, write};
+use taskies_domain::{Reminder, ReminderMode, Task};
 
 const BEFORE: Reminder = Reminder::BeforeDue { minutes: 15 };
 const TIMED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:desk\r\nSUMMARY:Pick up\r\nDTSTART:20261215T090000Z\r\nDUE:20261215T120000Z\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
@@ -123,4 +123,60 @@ fn an_all_day_due_date_retires_only_the_local_timed_alarm() {
     assert!(all_day.contains("X-TASKIES-REMINDER:START"));
     assert!(!all_day.contains("X-TASKIES-REMINDER:BEFORE-15"));
     assert!(all_day.contains("X-KEEP;P=a:folded"));
+}
+
+#[test]
+fn absolute_alarms_remain_opaque_and_fixed_times_private_after_a_conflict() {
+    let absolute = "BEGIN:VALARM\r\nTRIGGER;VALUE=DATE-TIME:20261214T153000Z\r\nACTION:DISPLAY\r\nDESCRIPTION:Server\r\nEND:VALARM\r\n";
+    let source = TIMED.replace("END:VTODO", &format!("{absolute}END:VTODO"));
+    let fixed = Reminder::AtDateTime {
+        at: "2026-12-15T10:30:00".parse().expect("local"),
+    };
+    let mapping = edits(&[fixed]);
+    let mut local = read(&source, &mapping, None).expect("task").task;
+    local.reminders = vec![fixed, Reminder::Overdue];
+    local.reminder_mode = ReminderMode::FiveTimes;
+    assert_eq!(
+        write(Some(&source), &local, &mapping).expect("private"),
+        source
+    );
+    assert!(
+        !write(None, &local, &mapping)
+            .expect("new")
+            .contains("VALARM")
+    );
+    local.title = "Local edit".into();
+    let request = DavRequest {
+        task_id: local.id.clone(),
+        href: "/desk.ics".into(),
+        ..DavRequest::default()
+    };
+    let latest = DavResponse {
+        etag: Some("new".into()),
+        data: Some(source.replace("Pick up", "Server edit")),
+        ..DavResponse::default()
+    };
+    let conflict = |task: &Task| {
+        resolve(
+            SyncState::default(),
+            &request,
+            Some(&latest),
+            Some(task),
+            &mapping,
+        )
+        .expect("conflict")
+    };
+    let remote = conflict(&local).task.expect("server wins");
+    assert_eq!(remote.reminders, local.reminders);
+    assert_eq!(remote.reminder_mode, local.reminder_mode);
+    local.updated_at += 1;
+    let body = conflict(&local)
+        .retry
+        .expect("local wins")
+        .body
+        .expect("PUT");
+    assert!(body.contains("SUMMARY:Local edit"));
+    assert!(body.contains(absolute));
+    assert_eq!(body.matches("BEGIN:VALARM").count(), 1);
+    assert!(display_reminders(&body, "desk").is_empty());
 }

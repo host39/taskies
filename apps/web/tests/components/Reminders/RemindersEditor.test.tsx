@@ -5,6 +5,7 @@ import type { Reminder } from "@taskies/wasm";
 import { loadTestDomain } from "@test/domain";
 import {
   addBefore,
+  ReminderList,
   RemindersEditor,
   ringText,
   toggled,
@@ -51,6 +52,33 @@ describe("reminders editor", () => {
     );
     expect(ringText({ kind: "atStart" }, null, today)).toBe("Needs a start date");
     expect(ringText({ kind: "beforeDue", minutes: 60 }, null, today)).toBe("Needs a due date");
+  });
+
+  test("keeps two fixed times distinct and offers the controls only on tasks", async () => {
+    const first = { kind: "atDateTime", at: "2026-12-05T13:00:00" } as const;
+    const second = { kind: "atDateTime", at: "2026-12-06T15:00:00" } as const;
+    expect(toggled([first], second)).toEqual([first, second]);
+    const workspace = await Workspace.open(new MemoryStore());
+    const task = await workspace.addTask({ title: "No due date", reminders: [first, second] });
+    expect(task.due).toBeNull();
+    expect(task.reminders).toEqual([first, second]);
+    const render = (dates?: { start: null; due: null }) =>
+      renderToString(
+        <WorkspaceContext.Provider value={workspace}>
+          <UiContext.Provider value={UI}>
+            <ReminderList
+              reminders={dates ? (task.reminders ?? []) : []}
+              dates={dates}
+              onChange={() => undefined}
+            />
+          </UiContext.Provider>
+        </WorkspaceContext.Provider>
+      );
+    const editor = render({ start: null, due: null });
+    expect(editor).toContain("Add Date and Time");
+    expect(editor).toContain('aria-label="Edit Reminder for Sat 5 Dec 2026 13:00"');
+    expect(editor).toContain('aria-label="Remove Reminder for Sun 6 Dec 2026 15:00"');
+    expect(render()).not.toContain("Add Date and Time");
   });
 
   test("shows the reminders, when each rings, and the ring mode", async () => {

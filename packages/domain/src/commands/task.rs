@@ -1,3 +1,4 @@
+use jiff::SignedDuration;
 use jiff::civil::{Date, DateTime};
 use serde::{Deserialize, Serialize};
 
@@ -173,6 +174,14 @@ pub(crate) fn clean_reminders(reminders: Vec<Reminder>) -> Result<Vec<Reminder>,
             return Err(DomainError::invalid(
                 "reminders",
                 format!("a reminder before due must be 1 to {MAX_BEFORE} minutes before"),
+            ));
+        }
+        if let Reminder::AtDateTime { at } = reminder
+            && (at.year() < 1 || at.subsec_nanosecond() != 0)
+        {
+            return Err(DomainError::invalid(
+                "reminders",
+                "expected a local reminder time in YYYY-MM-DDTHH:MM:SS",
             ));
         }
         if !kept.contains(&reminder) {
@@ -358,6 +367,18 @@ impl Task {
         rolled.start = self
             .start
             .map(|start| crate::recurrence::shift(start, due, next, rule.frequency.is_timed()));
+        // Preserve the actual distance to the due time, including short months and
+        // repeats based on completion. All-day dates move by whole days.
+        let local = |value: Due| value.date.to_datetime(value.time.unwrap_or_default());
+        let delta = local(due).duration_until(local(next));
+        for reminder in &mut rolled.reminders {
+            if let Reminder::AtDateTime { at } = reminder
+                && let Ok(moved) = at.checked_add(SignedDuration::from_secs(delta.as_secs()))
+                && moved.year() > 0
+            {
+                *at = moved;
+            }
+        }
         rolled.due = Some(next);
         rolled.completed_at = None;
         rolled.updated_at = now;

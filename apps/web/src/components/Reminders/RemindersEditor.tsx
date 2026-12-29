@@ -1,9 +1,16 @@
 import { type Due, firstRings, type Reminder, type ReminderMode } from "@taskies/wasm";
+import { DateTimeReminders } from "@web/components/Reminders/DateTimeReminders";
 import { RingNote, useRingAccess } from "@web/components/Reminders/RingAccess";
 import { useUi } from "@web/components/Shell/ui";
 import { useReminders } from "@web/reminders/hooks";
 import { dueLabel } from "@web/views/dates";
-import { MODE_CHOICES, sameReminder, splitMinutes, UNITS } from "@web/views/defaults";
+import {
+  describeReminder,
+  MODE_CHOICES,
+  sameReminder,
+  splitMinutes,
+  UNITS,
+} from "@web/views/defaults";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type ReactNode, useId, useState } from "react";
 import { LuPlus, LuX } from "react-icons/lu";
@@ -19,6 +26,7 @@ const MAX_MINUTES = 43200;
 
 /** A reminder in words: "When due", "2 hours before due". */
 export function reminderText(reminder: Reminder): string {
+  if (reminder.kind === "atDateTime") return describeReminder(reminder);
   if (reminder.kind !== "beforeDue") {
     return FIXED.find((item) => item.kind === reminder.kind)?.label ?? reminder.kind;
   }
@@ -33,7 +41,9 @@ export function reminderText(reminder: Reminder): string {
  */
 export function ringText(reminder: Reminder, at: string | null, today: string): string {
   if (at === null) return reminder.kind === "atStart" ? "Needs a start date" : "Needs a due date";
-  const label = dueLabel({ date: at.slice(0, 10), time: at.slice(11) }, today);
+  const time = at.slice(11);
+  const label = dueLabel({ date: at.slice(0, 10), time }, today);
+  if (reminder.kind === "atDateTime" && !time.endsWith(":00")) return `${label}:${time.slice(-2)}`;
   return reminder.kind === "overdue" ? `Daily from ${label}` : label;
 }
 
@@ -154,6 +164,7 @@ export function ReminderList({
           ))}
       </div>
       <AddBefore onAdd={(minutes) => change(addBefore(reminders, minutes))} />
+      {dates && <DateTimeReminders reminders={reminders} onChange={change} />}
       {reminders.length > 0 && <RingNote access={access} mode={mode} browser={browser} />}
     </div>
   );
