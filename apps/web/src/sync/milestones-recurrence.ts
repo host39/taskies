@@ -1,5 +1,6 @@
 import type { SyncRecord } from "@taskies/contracts";
 import type { Task } from "@taskies/wasm";
+import { LinkIssue } from "@web/sync/link-status";
 import type { MilestonesPair } from "@web/sync/milestones-pairing";
 import type { PeerPush } from "@web/sync/peer";
 import { z } from "zod";
@@ -41,7 +42,7 @@ export function recurrencePush(
   accepted: NonNullable<Occurrence["summary"]>
 ): PeerPush {
   if (!row.data || typeof row.data !== "object" || Array.isArray(row.data))
-    throw new Error("This Milestones task is unavailable.");
+    throw new LinkIssue("This Milestones task is unavailable.");
   return {
     kind: "tasks",
     id: pair.remoteId,

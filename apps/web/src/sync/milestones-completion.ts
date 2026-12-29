@@ -1,5 +1,6 @@
 import type { SyncRecord } from "@taskies/contracts";
 import type { Task } from "@taskies/wasm";
+import { LinkIssue } from "@web/sync/link-status";
 import type { MilestonesPair } from "@web/sync/milestones-pairing";
 import type { PeerPush } from "@web/sync/peer";
 import { z } from "zod";
@@ -47,12 +48,12 @@ export function decideCompletion(
     return { kind: "local", done: remoteDone };
   if (source === "taskies" || (!source && state?.agreed === remoteDone))
     return { kind: "remote", pending: { base: sequence, localAt } };
-  throw new Error("Choose which app’s completion status to keep.");
+  throw new LinkIssue("Choose which app’s completion status to keep.");
 }
 
 function resume(pending: PendingCompletion, localAt: number | null, sequence: number): Decision {
   if (sequence === pending.base && localAt === pending.localAt) return { kind: "remote", pending };
-  throw new Error("Completion changed during sync. Choose which app’s status to keep.");
+  throw new LinkIssue("Completion changed during sync. Choose which app’s status to keep.");
 }
 
 export function completionPush(
@@ -66,7 +67,7 @@ export function completionPush(
     typeof row.data !== "object" ||
     Array.isArray(row.data)
   )
-    throw new Error("The Milestones task changed during completion sync.");
+    throw new LinkIssue("The Milestones task changed during completion sync.");
   return {
     kind: "tasks",
     id: pair.remoteId,

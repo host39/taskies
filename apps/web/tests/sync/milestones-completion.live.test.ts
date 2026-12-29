@@ -265,6 +265,7 @@ test("scheduled completion does not retry an incoming write at a newer Taskies r
     expect(service.outgoing).toHaveLength(1);
     expect(workspace.task(task.id)).toMatchObject({ completedAt: null, notes: "Newer local edit" });
     expect(sync.links.milestonesView(id, task.id)?.completionChoice).toBe(true);
+    expect(sync.links.milestonesStatus(id)?.message).toContain("Choose which app");
   } finally {
     sync.stop();
   }

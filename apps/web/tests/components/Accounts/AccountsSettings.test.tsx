@@ -303,6 +303,70 @@ describe("accounts", () => {
     expect(html).not.toContain(">Local</button>");
   });
 
+  test("expired Milestones links show recovery without stale details or sync actions", async () => {
+    const store = new MemoryStore();
+    const local = await Workspace.open(store);
+    const seed = await Sync.open(local, store, {});
+    const { id } = await seed.addAccount(
+      { kind: "taskies", name: "Team", url: "https://tasks.example.com", order: 0 },
+      "account"
+    );
+    const project = await local.addProject({ name: "Work", account: id });
+    await local.applyRemote(
+      {},
+      {
+        secrets: {
+          put: [
+            {
+              id: milestonesPairPrefix + id,
+              secret: JSON.stringify({
+                version: 1,
+                binding: {
+                  taskies: "https://tasks.example.com",
+                  server: "https://plan.example.com",
+                  owner: "owner",
+                  userId: "planner",
+                  token: null,
+                },
+                pairs: [],
+                project: {
+                  localProjectId: project.id,
+                  remoteProjectId: "01934567-89ab-7cde-8fab-123456789ab1",
+                  remoteTitle: "Stale title",
+                },
+              }),
+            },
+          ],
+        },
+      }
+    );
+    seed.stop();
+    const space = await Workspace.open(store);
+    const engine = await Sync.open(space, store, {
+      taskies: {
+        run: async ({ account }) => ({
+          state: account.state,
+          memory: milestonesVault(),
+          remote: {},
+          meta: [],
+          done: [],
+          warnings: [],
+        }),
+      },
+    });
+    try {
+      await engine.run(id, true);
+      const html = render("/settings/apps", true, engine, space);
+      expect(html).toContain("Sign In to Milestones Again");
+      expect(html).toContain("https://plan.example.com");
+      expect(html).not.toContain("Choose What to Link");
+      expect(html).not.toContain("Stale title");
+      expect(render("/inbox", true, engine, space)).toContain("Sign in to Milestones again.");
+    } finally {
+      engine.stop();
+    }
+  });
+
   test("paired project status displays both project identities and the last confirmed sync", async () => {
     const store = new MemoryStore();
     const local = await Workspace.open(store);

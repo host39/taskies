@@ -228,6 +228,7 @@ test("keeps a link, syncs another pair independently, and unlinks only that pair
     await resumed.sync.runAll(true);
     expect(rows.get(firstId)?.title).toBe("Walk");
     expect(rows.get(secondId)?.title).toBe("Cycle indoors");
+    expect(resumed.sync.links.milestonesStatus(id)?.status).toBe("error");
     expect(writes[1]).toMatchObject({ id: secondId, titleFor: { server: taskies, id: second.id } });
 
     await resumed.sync.links.refreshMilestones(id, true, second.id);
