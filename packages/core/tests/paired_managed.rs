@@ -283,6 +283,19 @@ impl List {
             .seq
     }
 
+    async fn account_parent(&self, project: &str) -> i64 {
+        let child = self.change(Kind::Tasks, "child", &task("child", Some("leaf")));
+        let mut parent = task("leaf", None);
+        parent["projectId"] = json!(project);
+        self.seed(vec![push("tasks", "leaf", &parent), child])
+            .await
+            .accepted
+            .iter()
+            .find(|row| row.id == "leaf")
+            .expect("parent")
+            .seq
+    }
+
     async fn refused(&self, base: i64) {
         let before = self.records.snapshot(self.owner).await.expect("snapshot");
         assert!(matches!(
@@ -381,6 +394,38 @@ async fn only_children_in_the_same_list_prevent_completion() {
     let child = list.change(Kind::Tasks, "child", &task("child", Some("leaf")));
     let base = list.leaf(vec![child]).await;
     list.refused(base).await;
+}
+
+#[tokio::test]
+async fn a_child_still_under_the_account_key_blocks_completion_of_a_private_list_parent() {
+    let list = List::new(false);
+    let child = push("tasks", "child", &task("child", Some("leaf")));
+    let base = list.leaf(vec![child]).await;
+    list.refused(base).await;
+}
+
+#[tokio::test]
+async fn a_private_list_child_blocks_completion_of_a_parent_still_under_the_account_key() {
+    let list = List::new(false);
+    let base = list.account_parent("work").await;
+    list.refused(base).await;
+}
+
+#[tokio::test]
+async fn a_private_list_child_does_not_block_an_account_task_in_another_project() {
+    let list = List::new(false);
+    let base = list.account_parent("elsewhere").await;
+    let completed = list
+        .service
+        .update_paired_completion(list.owner, complete("leaf", base))
+        .await
+        .expect("complete unrelated task");
+    assert!(
+        completed
+            .accepted
+            .iter()
+            .any(|row| row.id == "leaf" && row.seq > base)
+    );
 }
 
 #[tokio::test]
