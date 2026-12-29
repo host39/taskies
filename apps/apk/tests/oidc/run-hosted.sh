@@ -37,9 +37,9 @@ kill -0 "$emulator_pid"
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
 adb shell wm dismiss-keyguard
-# Tablet layout keeps both the account details and the account navigation visible.
-adb shell wm density 160
-adb shell wm size 1200x1600
+# Exercise the supported phone navigation in the installed app.
+adb shell wm density 320
+adb shell wm size 720x1560
 adb install "${apps[0]}"
 adb install -t "${tests[0]}"
 for port in 16580 16581 16582 16583; do
@@ -71,7 +71,8 @@ for name in one two; do
 done
 
 result="$work/instrumentation.log"
-if ! timeout 360 adb shell am instrument -w -r -e class app.taskies.OidcTest -e taskiesOidcBrowser "$browser" \
+if ! timeout 360 adb shell am instrument -w -r -e waitForActivitiesToComplete false \
+  -e class app.taskies.OidcTest -e taskiesOidcBrowser "$browser" \
   app.taskies.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' >"$result"; then
   echo "Android instrumentation failed or timed out." >&2
   exit 1
