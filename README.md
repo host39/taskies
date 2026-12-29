@@ -54,6 +54,7 @@ Set `AUTH_PUBLIC_URL` in `api.env` to the address the apps reach the API at. The
 
 <table align="center">
   <tr><th>Need</th><th>Read</th></tr>
+  <tr><td>Product idea and architecture</td><td><a href="docs/IDEA.md">docs/IDEA.md</a>, <a href="docs/ARCHITECTURE.md">docs/ARCHITECTURE.md</a></td></tr>
   <tr><td>Development setup and code layout</td><td><a href="docs/dev.md">docs/dev.md</a></td></tr>
   <tr><td>Settings</td><td><a href="docs/env.md">docs/env.md</a></td></tr>
   <tr><td>Data on the server and what encryption covers</td><td><a href="docs/server-data.md">docs/server-data.md</a></td></tr>
