@@ -41,6 +41,7 @@ class Accounts implements Adapter {
   };
 
   beforeRetire?: () => Promise<void>;
+  beforeRun?: (input: RunInput) => Promise<void>;
   async retire(input: RunInput) {
     await this.beforeRetire?.();
     const rows = this.rows.get(input.account.name);
@@ -54,7 +55,9 @@ class Accounts implements Adapter {
     return true;
   }
 
-  async run({ account, changes, meta }: RunInput) {
+  async run(input: RunInput) {
+    await this.beforeRun?.(input);
+    const { account, changes, meta } = input;
     const rows = this.rows.get(account.name) ?? new Map<string, RecordRow>();
     this.rows.set(account.name, rows);
     const output: RunOutput = { state: {}, remote: {}, meta: [], done: [], warnings: [] };
@@ -91,7 +94,7 @@ async function device(server: Accounts, prefix: string, store = new MemoryStore(
   let n = 0;
   const id = () => `${prefix}-${++n}`;
   const workspace = await Workspace.open(store, Date.now, id);
-  const sync = await Sync.open(workspace, store, { taskies: server }, { id });
+  const sync = await Sync.open(workspace, store, { taskies: server, caldav: server }, { id });
   const account = async (name: string) =>
     sync.getState().accounts.find((row) => row.name === name) ??
     (await sync.addAccount(
@@ -137,6 +140,216 @@ async function setup() {
   const moved = await workspace.moveToAccount(root.id, destination);
   return { server, one, two, root, child, task, file, moved };
 }
+
+async function queueOtherAccount({ sync, workspace }: Awaited<ReturnType<typeof device>>) {
+  const account = await sync.addAccount(
+    {
+      kind: "caldav",
+      name: "Calendar",
+      order: 0,
+      url: "https://calendar.example.org",
+      username: "calendar",
+    },
+    "calendar-secret"
+  );
+  const project = await workspace.addProject({ name: "Personal", account: account.id });
+  const task = await workspace.addTask({ projectId: project.id, title: "Independent task" });
+  return { account, task };
+}
+
+function pause() {
+  let entered!: () => void;
+  let resume!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  return {
+    started,
+    resume,
+    wait: () => {
+      entered();
+      return released;
+    },
+  };
+}
+
+function completesBeforeNextTurn(work: Promise<unknown>): Promise<boolean> {
+  return Promise.race([
+    work.then(() => true),
+    new Promise<boolean>((resolve) => setImmediate(() => resolve(false))),
+  ]);
+}
+
+test("another account syncs while a project move waits for retirement", async () => {
+  const { server, one, root, moved } = await setup();
+  const { account, task } = await queueOtherAccount(one);
+  const retirement = pause();
+  server.beforeRetire = retirement.wait;
+  const transfer = one.sync.runAccount(one.destination, true);
+  await retirement.started;
+  const source = one.sync.runAccount(one.source, true);
+  const healthy = one.sync.runAccount(account.id, true);
+  try {
+    expect(await completesBeforeNextTurn(healthy)).toBe(true);
+    expect(await completesBeforeNextTurn(source)).toBe(false);
+    expect(one.sync.getState().status[account.id]?.status).toBe("synced");
+    expect(server.rows.get(account.name)?.get(`tasks:${task.id}`)?.data).toMatchObject({
+      title: task.title,
+    });
+    expect(one.sync.pending(account.id)).toBe(0);
+    expect(server.rows.get("first")?.get(`projects:${root.id}`)?.data).toBeTruthy();
+    const saved = await one.store.loadDevice();
+    expect(saved.meta.some(({ move }) => move?.destination === one.destination)).toBe(true);
+    expect(saved.secrets).toContainEqual({ id: account.id, secret: "calendar-secret" });
+  } finally {
+    retirement.resume();
+    await Promise.all([transfer, healthy, source]);
+  }
+  expect(one.workspace.project(root.id)).toBeUndefined();
+  expect(one.workspace.project(moved)?.account).toBe(one.destination);
+});
+
+test("a slow unrelated account does not stop a verified project move", async () => {
+  const { server, one, root, moved } = await setup();
+  const { account, task } = await queueOtherAccount(one);
+  const calendar = pause();
+  server.beforeRun = async ({ account: running }) => {
+    if (running.id === account.id) await calendar.wait();
+  };
+  const slow = one.sync.runAccount(account.id, true);
+  await calendar.started;
+  const transfer = one.sync.runAccount(one.destination, true);
+  try {
+    await transfer;
+    expect(one.workspace.project(root.id)).toBeUndefined();
+    expect(one.workspace.project(moved)?.account).toBe(one.destination);
+    expect(one.sync.pending(account.id)).toBeGreaterThan(0);
+    expect((await one.store.loadDevice()).meta.some(({ move }) => move)).toBe(false);
+  } finally {
+    calendar.resume();
+    await Promise.all([transfer, slow]);
+  }
+  expect(server.rows.get(account.name)?.get(`tasks:${task.id}`)?.data).toMatchObject({
+    title: task.title,
+  });
+});
+
+test("an unavailable source does not block a later saved move to the same destination", async () => {
+  const { server, one, root, moved } = await setup();
+  const archive = await one.sync.addAccount(
+    { kind: "taskies", name: "archive", order: 0, url: "https://archive.example.org" },
+    "archive-secret"
+  );
+  const { meta } = await one.store.loadDevice();
+  const ready = meta.find(({ move }) => move?.destination === one.destination);
+  if (!ready?.move) throw new Error("Move marker was not saved");
+  const waiting = {
+    ...ready,
+    id: `${archive.id}|moves|waiting`,
+    move: { ...ready.move, source: archive.id },
+  };
+  await one.store.write({}, { meta: { delete: [ready.id], put: [waiting, ready] } });
+
+  const reopened = await device(server, "reopened", one.store);
+  await reopened.sync.runAccount(one.source, true);
+  await reopened.sync.runAccount(one.destination, true);
+
+  expect(reopened.workspace.project(root.id)).toBeUndefined();
+  expect(reopened.workspace.project(moved)?.account).toBe(one.destination);
+  expect((await one.store.loadDevice()).meta.filter(({ move }) => move)).toEqual([waiting]);
+});
+
+async function changeCalendarTask(server: Accounts, one: Awaited<ReturnType<typeof device>>) {
+  const { account, task } = await queueOtherAccount(one);
+  await one.sync.runAccount(account.id, true);
+  server.rows.get(account.name)?.set(`tasks:${task.id}`, {
+    kind: "tasks",
+    id: task.id,
+    data: { ...task, notes: "Changed independently", updatedAt: task.updatedAt + 1 },
+    seq: ++server.revision,
+  });
+  return { account, task };
+}
+
+test("an unrelated pull during verification keeps both copies until the next sync", async () => {
+  const { server, one, root, moved } = await setup();
+  const { account, task } = await changeCalendarTask(server, one);
+  const verification = pause();
+  const download = server.files.download;
+  server.files.download = async (input) => {
+    await verification.wait();
+    return download(input);
+  };
+  const transfer = one.sync.runAccount(one.destination, true);
+  await verification.started;
+  const pull = one.sync.runAccount(account.id, true);
+  try {
+    expect(await completesBeforeNextTurn(pull)).toBe(true);
+    expect(one.workspace.task(task.id)?.notes).toBe("Changed independently");
+  } finally {
+    verification.resume();
+    await Promise.all([transfer, pull]);
+    server.files.download = download;
+  }
+  expect(one.workspace.project(root.id)?.account).toBe(one.source);
+  expect(one.workspace.project(moved)?.account).toBe(one.destination);
+  expect(server.rows.get("first")?.get(`projects:${root.id}`)?.data).toBeTruthy();
+  expect((await one.store.loadDevice()).meta.some(({ move }) => move)).toBe(true);
+
+  await one.sync.runAccount(one.destination, true);
+  expect(one.workspace.project(root.id)).toBeUndefined();
+  expect(one.workspace.project(moved)?.account).toBe(one.destination);
+  expect(one.workspace.task(task.id)?.notes).toBe("Changed independently");
+  expect((await one.store.loadDevice()).meta.some(({ move }) => move)).toBe(false);
+});
+
+test("a failed move commit preserves an unrelated pull and retries after reopening", async () => {
+  const { server, one, root, moved } = await setup();
+  const { account, task } = await changeCalendarTask(server, one);
+  const { meta, secrets } = await one.store.loadDevice();
+  const marker = meta.find(({ move }) => move?.destination === one.destination);
+  if (!marker) throw new Error("Move marker was not saved");
+  const moveWrite = pause();
+  const write = one.store.write.bind(one.store);
+  one.store.write = async (change, device) => {
+    if (device?.meta?.delete?.includes(marker.id)) {
+      await moveWrite.wait();
+      throw new Error("Could not commit move");
+    }
+    await write(change, device);
+  };
+  let calendarRead = false;
+  server.beforeRun = async ({ account: running }) => {
+    if (running.id === account.id) calendarRead = true;
+  };
+  const transfer = one.sync.runAccount(one.destination, true);
+  await moveWrite.started;
+  const pull = one.sync.runAccount(account.id, true);
+  try {
+    expect(await completesBeforeNextTurn(pull)).toBe(false);
+    expect(calendarRead).toBe(true);
+  } finally {
+    moveWrite.resume();
+    await Promise.all([transfer, pull]);
+    one.store.write = write;
+  }
+  expect(one.workspace.project(root.id)?.account).toBe(one.source);
+  expect(one.workspace.task(task.id)?.notes).toBe("Changed independently");
+  const saved = await one.store.loadDevice();
+  expect(saved.meta).toContainEqual(marker);
+  expect(saved.outbox).toEqual([]);
+  expect(saved.secrets).toEqual(secrets);
+
+  const reopened = await device(server, "reopened", one.store);
+  await reopened.sync.runAll();
+  expect(reopened.workspace.project(root.id)).toBeUndefined();
+  expect(reopened.workspace.project(moved)?.account).toBe(one.destination);
+  expect(reopened.workspace.task(task.id)?.notes).toBe("Changed independently");
+  expect((await one.store.loadDevice()).meta.some(({ move }) => move)).toBe(false);
+});
 
 test("a moved project without task defaults still matches its encrypted copy", async () => {
   await loadTestCrypto();
