@@ -17,7 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build.workspace = true
 
 [dependencies]
-# `tauri::generate_context!` reads the plugin configuration (the deep link) with serde_json.
+# The Android deep-link plugin receives its scheme at runtime.
 serde_json.workspace = true
 taskies-native.workspace = true
 tauri.workspace = true
