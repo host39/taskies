@@ -40,11 +40,11 @@ async function fixture() {
 test("today's and overdue tasks notify once after the chosen time and after reopening", async () => {
   const { workspace, store, notices, check, makeSummary } = await fixture();
   await workspace.setDailySummaryTime("09:00:00");
-  await workspace.addTask({ title: "Send the draft", due: { date: "2026-12-10" } });
-  await workspace.addTask({ title: "Water the plants", due: { date: "2026-12-09" } });
-  const done = await workspace.addTask({ title: "Archive notes", due: { date: "2026-12-10" } });
+  await workspace.addTask({ title: "Send the draft", due: { date: "2026-12-10", time: null } });
+  await workspace.addTask({ title: "Water the plants", due: { date: "2026-12-09", time: null } });
+  const done = await workspace.addTask({ title: "Archive notes", due: { date: "2026-12-10", time: null } });
   await workspace.toggleTask(done.id);
-  await workspace.addTask({ title: "Tomorrow", due: { date: "2026-12-11" } });
+  await workspace.addTask({ title: "Tomorrow", due: { date: "2026-12-11", time: null } });
   const original = workspace.getState().tasks;
 
   await check(10, 8, 59);
@@ -66,8 +66,8 @@ test("quiet hours can defer yesterday's summary, reclassifying tasks on delivery
   const { workspace, notices, check } = await fixture();
   await workspace.setDailySummaryTime("23:00:00");
   await workspace.setQuietHours({ start: "22:00:00", end: "07:00:00" });
-  await workspace.addTask({ title: "Workshop", due: { date: "2026-12-11" } });
-  await workspace.addTask({ title: "Prepare materials", due: { date: "2026-12-10" } });
+  await workspace.addTask({ title: "Workshop", due: { date: "2026-12-11", time: null } });
+  await workspace.addTask({ title: "Prepare materials", due: { date: "2026-12-10", time: null } });
   await check(10, 23);
   await check(11, 6, 59);
   expect(notices).toEqual([]);
@@ -78,7 +78,7 @@ test("quiet hours can defer yesterday's summary, reclassifying tasks on delivery
 test("notification permission denial does not consume the summary and disabling stops it", async () => {
   const { workspace, store, notices, check, allow } = await fixture();
   await workspace.setDailySummaryTime("09:00:00");
-  await workspace.addTask({ title: "Post the letter", due: { date: "2026-12-10" } });
+  await workspace.addTask({ title: "Post the letter", due: { date: "2026-12-10", time: null } });
   allow(false);
   await check(10, 9);
   expect((await store.loadDevice()).meta).toEqual([]);
