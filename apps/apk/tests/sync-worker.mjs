@@ -56,9 +56,22 @@ assert.equal(olderKeys(keys, retired)[0].kid, first.kid);
 const status = standing(keys, null, header, retired);
 assert.equal(status.standing, "ready");
 assert.equal(status.memory.access, "only_my_devices");
+const groupPage = {
+  history: crypto.randomUUID(),
+  kid: header.kid,
+  position: 0,
+  revision: state.revision,
+  more: false,
+  groups: [],
+  gone: [],
+};
 const reopened = ListKeys.open(keys, account, "only_my_devices", state, 0);
 try {
   assert.equal(reopened.revision(), state.revision);
+  assert.equal(new URLSearchParams(reopened.begin()).get("since"), "0");
+  assert.equal(reopened.add(groupPage), undefined);
+  assert.deepEqual(reopened.apply(), []);
+  assert.deepEqual(reopened.retry([]), []);
 } finally {
   reopened.free();
 }
@@ -131,6 +144,7 @@ await writeFile(
     header,
     retired,
     sharing: state,
+    groupPage,
     garden,
     water,
     preview: { attachment, file: file.toString("base64"), text },
