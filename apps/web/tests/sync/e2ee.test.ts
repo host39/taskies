@@ -1648,6 +1648,58 @@ describe("a server that lies", () => {
     return { server, laptop };
   }
 
+  test("only my devices recovers a missing task after confirmation and unlock", async () => {
+    const { server, laptop } = await sharedList();
+    const { sync, workspace, id } = laptop;
+    const list = await workspace.addProject({ name: "Mine", account: id });
+    await sync.run(id);
+    const group = readState(sync.account(id)?.state).groups?.shared;
+    if (!group) throw new Error("Missing shared list group");
+    const [peer] = server.sharePeople;
+    const people = async () =>
+      (await sync.groups(id)).group(group)?.people.map(({ account }) => account);
+    expect(await people()).toContain(peer);
+    const backup = structuredClone({
+      records: server.records,
+      seq: server.seq,
+      sharing: server.sharing,
+    });
+
+    // The backup still includes somebody the owner removed afterwards.
+    server.sharePeople = [];
+    await sync.run(id);
+    expect(await people()).not.toContain(peer);
+    const task = await workspace.addTask({ title: "After the backup", projectId: list.id });
+    await sync.run(id);
+    expect(sync.pending(id)).toBe(0);
+    expect(server.record("tasks", task.id)?.data).toBeTruthy();
+
+    server.records = backup.records;
+    server.seq = backup.seq;
+    Object.assign(server.sharing, backup.sharing);
+    server.sharing.history = crypto.randomUUID();
+    server.sharePeople = [peer];
+    server.pushes = [];
+    await sync.run(id);
+    expect(sync.getState().status[id]).toMatchObject({ unproven: true, databaseRestored: true });
+    expect(workspace.task(task.id)?.title).toBe(task.title);
+    expect(server.record("tasks", task.id)).toBeUndefined();
+    expect(server.pushes).toEqual([]);
+
+    await sync.confirmEnded(id);
+    expect(status(laptop)).toBe("locked");
+    expect(server.pushes).toEqual([]);
+    await sync.unlock(id, PASSPHRASE);
+    await sync.run(id);
+    expect(status(laptop)).toBe("synced");
+    expect(await people()).toContain(peer);
+    expect(server.record("tasks", task.id)?.data).toBeTruthy();
+    expect(server.pushes.filter((row) => row.kind === "tasks" && row.id === task.id)).toHaveLength(
+      1
+    );
+    expect(sync.pending(id)).toBe(0);
+  }, 40_000);
+
   async function rotateSharedList() {
     const { server, laptop } = await sharedList();
     const task = await laptop.workspace.addTask({ title: "Original title", projectId: "shared" });
