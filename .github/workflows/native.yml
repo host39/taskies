@@ -48,6 +48,10 @@ on:
         description: Verify a scheduled Taskies reminder in the installed Linux app
         type: boolean
         default: false
+      installed_linux_recovery:
+        description: Recover a synced account in the installed Linux app using an email code
+        type: boolean
+        default: false
       installed_davx5_roundtrip:
         description: Verify a task round trip through installed DAVx⁵ providers
         type: boolean
@@ -165,6 +169,10 @@ jobs:
       - name: Verify OIDC callbacks in the installed .deb
         if: github.event_name == 'workflow_dispatch' && inputs.installed_linux_oidc
         run: bash apps/dca/tests/installed/run-oidc.sh
+
+      - name: Recover an account by email in the installed .deb
+        if: github.event_name == 'workflow_dispatch' && inputs.installed_linux_recovery
+        run: bash apps/dca/tests/installed/run-recovery.sh
 
       - name: Verify encrypted attachments in the installed .deb
         if: github.event_name == 'workflow_dispatch' && inputs.installed_linux_encrypted_attachment
