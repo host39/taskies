@@ -37,3 +37,17 @@ This case keeps the device offline and uses the installed notification's Snooze 
 Use a separate fresh Android 15 installation with the same reminder permissions. Run `bash apps/apk/tests/manual/offline-reminder-timezone.sh emulator-5554 periodic`. The test registers Taskies' daily reminder work without an activity or an account and waits for its first automatic run with the emulator offline. It checks the saved reminder schedule against Android's pending timers. One task has a specific reminder date and time and no due date. The test waits for Android to post that task's real notification and checks that its timer is consumed while the other timers remain armed. It also checks that normal account sync still requires a connection and compares the stored task rows before refresh and after delivery.
 
 This checks the recurring work configuration and the first scheduled run. An eight-day unattended emulator run is separate from this check.
+
+## Quiet Hours
+
+Use a fresh disposable Android 15 installation with both reminder permissions. Run
+`bash apps/apk/tests/manual/offline-reminder-timezone.sh emulator-5554 quiet` or select
+`installed_reminder_quiet_hours` in the native workflow. The test takes about a minute
+on the device's real clock.
+
+The fixture saves Quiet Hours and two reminders for one task in SQLite. The production
+worker reads the workspace offline and asks Android to arm both timers for the end of Quiet
+Hours. The test checks that both original deadlines pass without a notification, that only
+the later reminder posts at the boundary, and that replaying a delivery leaves it unchanged.
+The task row, including its notes and reminder settings, and the Quiet Hours row must
+match their original contents.
