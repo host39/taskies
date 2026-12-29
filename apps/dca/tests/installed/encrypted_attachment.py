@@ -54,7 +54,7 @@ def connect(driver, url, username, password, setup_token=None):
     wait_for("the synced managed Taskies account", connected, timeout=60)
 
 
-def add_project(driver, title):
+def add_project(driver, title, account=ACCOUNT):
     driver.click(SIDEBAR + ' button[aria-label="Add Project"]')
     name = 'input[aria-label="Project name"]'
     source = f'form:has({name}) select[aria-label="Account"]'
@@ -63,7 +63,7 @@ def add_project(driver, title):
         "const option = [...(select?.options ?? [])].find(item => item.text === arguments[1]); "
         "if (!option) return false; select.value = option.value; "
         "select.dispatchEvent(new Event('change', {bubbles:true})); return true;",
-        source, ACCOUNT,
+        source, account,
     ))
     driver.type(name, title + "\ue007")
     wait_for("the new synced project", lambda: driver.run(

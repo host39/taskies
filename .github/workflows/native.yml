@@ -64,6 +64,10 @@ on:
         description: Run the installed Android encrypted attachment preview
         type: boolean
         default: false
+      installed_linux_oidc:
+        description: Verify two OIDC accounts and browser callbacks in the installed Linux package
+        type: boolean
+        default: false
       installed_linux_encrypted_attachment:
         description: Verify encrypted remote attachments in the installed Linux app
         type: boolean
@@ -157,6 +161,10 @@ jobs:
       - name: Build the .deb and the AppImage
         if: github.event_name != 'pull_request'
         run: make desktop
+
+      - name: Verify OIDC callbacks in the installed .deb
+        if: github.event_name == 'workflow_dispatch' && inputs.installed_linux_oidc
+        run: bash apps/dca/tests/installed/run-oidc.sh
 
       - name: Verify encrypted attachments in the installed .deb
         if: github.event_name == 'workflow_dispatch' && inputs.installed_linux_encrypted_attachment

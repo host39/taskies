@@ -1,4 +1,6 @@
-# Installed Linux Attachment Smoke Test
+# Installed Linux Smoke Tests
+
+## Local Attachments
 
 Run the [native workflow](../../../../.github/workflows/native.yml) manually with **Test attachment preview and handoff in the installed Linux package** enabled. The Linux job builds and uploads the `.deb` and AppImage in its `linux` artifact, then installs and tests the same `.deb` in WebKitGTK.
 
@@ -26,3 +28,17 @@ The opt-in `installed_linux_webdav_attachment` run uses the same packaged app an
 ```bash
 gh workflow run native.yml --ref BRANCH -f installed_linux_webdav_attachment=true
 ```
+
+## OpenID Connect
+
+Run the [native workflow](../../../../.github/workflows/native.yml) on a reviewed branch with `installed_linux_oidc` enabled. The check installs that run's Linux package on a disposable Ubuntu runner. To run it on a fresh machine with Docker, Rust and Google Chrome, build the package with `make desktop` and run the following command from the repository root.
+
+```bash
+bash apps/dca/tests/installed/run-oidc.sh
+```
+
+The check uses loopback ports 16580–16583 for two Taskies APIs and two Dex issuers. Each issuer has its own public client and uses Dex's built-in `mockCallback` connector for the fictional user Kilgore Trout. Dex issues signed ID tokens and requires PKCE with S256. The private desktop profile opens Chrome in headless mode through the system URL handler. Chrome follows the redirect to the installed app's own random loopback port.
+
+The test checks the displayed provider address, the issuer and client opened by the app, and the identity and server shown after each sign-in. It signs out of the first account and signs back in. It then creates one project per account and checks that each ID reached only its own disposable database. The test removes the profiles, providers and PostgreSQL container on exit.
+
+The [Authelia acceptance tests](../../../api/tests/authelia/README.md) cover the web flow. Installed Authelia and Android deep links require separate runs.
