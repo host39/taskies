@@ -1,0 +1,247 @@
+package app.taskies
+
+import android.os.SystemClock
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Drives the installed debug app against the disposable API and Mailpit in recovery/run-hosted.sh. */
+@RunWith(AndroidJUnit4::class)
+class PasswordRecoveryTest {
+  private val instrumentation = InstrumentationRegistry.getInstrumentation()
+  private val context = instrumentation.targetContext
+  private val app = ForegroundTask("password-recovery")
+  private val server = "http://127.0.0.1:16584"
+  private val mailbox = "http://127.0.0.1:16585/api/v1"
+  private val account = "Recovery Fixture"
+  private val project = "Garden"
+  private val task = "Prune roses"
+  private val menu = "nav[aria-label=\"Main\"] button[aria-label=\"More Options\"]"
+  private val code = "input[autocomplete=\"one-time-code\"]:enabled"
+  private val signInPassword = "main input[autocomplete=\"current-password\"]"
+
+  private data class Fixture(
+    val setup: String,
+    val username: String,
+    val password: String,
+    val replacement: String,
+    val notes: String,
+  ) {
+    val email = "$username@example.test"
+  }
+
+  @Test
+  fun verifyAddressAndPublishTask() = inInstalledApp { fixture ->
+    chooseServer()
+    fill("main input[autocomplete^=username]", fixture.username)
+    fill("main input[autocomplete=new-password]", fixture.password)
+    fill("main input[id$='-setup']", fixture.setup)
+    tapNamed("main form button[type=submit]", "Create Account")
+    waitForSync()
+
+    tapNamed("main button.pref-row", account)
+    tapNamed("main button.pref-row", "Add Email Address")
+    val emailDialog = "dialog[open][aria-label=\"Add Email Address\"]"
+    fill("$emailDialog input[type=email]", fixture.email)
+    tapNamed("$emailDialog button", "Send Verification Code")
+    val password = "dialog[open] input[autocomplete=current-password]"
+    app.until("password confirmation or email verification", """
+      Boolean(document.querySelector(${JSONObject.quote(password)}) ||
+        document.querySelector(${JSONObject.quote("$emailDialog $code")}))
+    """)
+    if (app.evaluate("Boolean(document.querySelector(${JSONObject.quote(password)}))") == "true") {
+      fill(password, fixture.password)
+      tapNamed("dialog[open]:has(input[type=password]) button", "Continue")
+    }
+    fill("$emailDialog $code", readCode(fixture, recovery = false))
+    tapNamed("$emailDialog button", "Verify Email Address")
+    app.until("the verified email address in Settings", """
+      [...document.querySelectorAll('button.pref-row .pref-summary')].some(row =>
+        row.textContent.trim() === ${JSONObject.quote(fixture.email)})
+    """)
+
+    openDrawer()
+    tap("nav[aria-label=\"Main\"] button[aria-label=\"Add Project\"]", "add project")
+    val projectName = "input[aria-label=\"Project name\"]"
+    fill(projectName, project)
+    app.until("choose the synced account for the new project", """
+      (() => {
+        const form = document.querySelector(${JSONObject.quote(projectName)})?.form;
+        const select = form?.querySelector('select[aria-label="Account"]');
+        const option = [...(select?.options ?? [])].find(item => item.text === '$account');
+        if (!option) return false;
+        select.value = option.value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()
+    """)
+    app.evaluate("document.querySelector(${JSONObject.quote(projectName)}).form.requestSubmit()")
+    app.until("the new project to open", "document.querySelector('main h1')?.textContent.trim() === '$project'")
+    tap("main button.add-row", "add task in the new project")
+    val quickAdd = "dialog[open][aria-label=\"Quick Add\"]"
+    fill("$quickAdd input[aria-label=\"Task name\"]", task)
+    fill("$quickAdd textarea[aria-label=Description]", fixture.notes)
+    tap("$quickAdd button[type=submit]", "save the original task")
+    app.until("the original task to appear", "Boolean($originalTask)")
+    openDrawer()
+    tap(menu, "open the sidebar menu")
+    tapNamed("[role=menuitem]", "Sync Now")
+    openAccountSettings()
+    waitForSync()
+  }
+
+  @Test
+  fun recoverByCodeAndReadOriginalTask() = inInstalledApp { fixture ->
+    chooseServer()
+    tapNamed("main button", "Forgot password?")
+    fill("form[aria-label=\"Recover Your Password\"] input[type=email]", fixture.email)
+    tapNamed("main button", "Send Recovery Email")
+    app.until("the selected server beside the recovery code", """
+      (() => {
+        const field = document.querySelector(${JSONObject.quote("main $code")});
+        return field?.labels?.[0]?.textContent.trim() === 'Recovery Code' &&
+          field.form.innerText.includes('$server');
+      })()
+    """)
+    fill("main $code", readCode(fixture, recovery = true))
+    tapNamed("main button[type=submit]", "Continue")
+    val newPassword = "form[aria-label=\"Choose a New Password\"]"
+    fill("$newPassword input[id$='-password']", fixture.replacement)
+    fill("$newPassword input[id$='-confirm']", fixture.replacement)
+    tap("$newPassword button[type=submit]", "change password")
+    app.until("managed-vault recovery success", """
+      [...document.querySelectorAll('main [role=status]')].some(node =>
+        node.innerText.includes('Password changed. Sign in with it.') &&
+        node.innerText.includes('Your encrypted data stays in place.'))
+    """)
+    tapNamed("main [role=status] button", "Sign In")
+    app.until("the recovered username in the sign-in form", """
+      document.querySelector('main input[autocomplete^=username]')?.value === ${JSONObject.quote(fixture.username)}
+    """)
+    fill(signInPassword, fixture.password)
+    tapNamed("main form button[type=submit]", "Sign In")
+    app.until("the previous password to be rejected", """
+      document.querySelector('main form [role=alert]')?.textContent.includes('Wrong username or password.')
+    """)
+    fill(signInPassword, fixture.replacement)
+    tapNamed("main form button[type=submit]", "Sign In")
+    waitForSync()
+    openDrawer()
+    tapNamed("nav[aria-label=Main] a[href^='/projects/'] span.truncate", project)
+    app.tap(originalTask, "open the synced original task")
+    app.until("the original task description on a fresh install", """
+      document.querySelector('textarea[aria-label=Description]')?.value === ${JSONObject.quote(fixture.notes)}
+    """)
+  }
+
+  private fun inInstalledApp(exercise: (Fixture) -> Unit) {
+    val file = File(context.dataDir, "recovery-fixture")
+    val values = file.readLines()
+    check(values.size == 5 && file.delete()) { "The disposable recovery fixture was not staged" }
+    val fixture = Fixture(values[0], values[1], values[2], values[3], values[4])
+    val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
+    instrumentation.startActivitySync(intent)
+    // The launcher removes the fresh install after AndroidJUnitRunner has reported its result.
+    app.until("the phone layout", "innerWidth < 768 && Boolean(document.querySelector('nav[aria-label=Phone]'))")
+    exercise(fixture)
+  }
+
+  private fun chooseServer() {
+    openAccountSettings()
+    tapNamed("main button.pref-row", "Taskies Server")
+    fill("main input[type=url][id$='-url']", server)
+    fill("main input[id$='-name']", account)
+    tapNamed("main form button[type=submit]", "Next")
+  }
+
+  private fun openAccountSettings() {
+    openDrawer()
+    tap(menu, "sidebar menu")
+    tapNamed("[role=menuitem]", "Settings")
+    tap("nav[aria-label=Settings] a[href='/settings/accounts']", "account settings")
+  }
+
+  private fun openDrawer() {
+    val browse = "nav[aria-label=Phone] button[aria-controls=sidebar]"
+    if (app.evaluate("document.querySelector('$browse')?.getAttribute('aria-expanded') === 'true'") != "true") {
+      tap(browse, "open Browse")
+    }
+    app.until("the Browse drawer to settle", """
+      (() => {
+        const drawer = document.getElementById('sidebar');
+        return drawer && !drawer.inert && Math.abs(drawer.getBoundingClientRect().left) < 1;
+      })()
+    """)
+  }
+
+  private fun waitForSync() {
+    app.until("the managed Taskies account to sync", """
+      (${named("main button.pref-row", account)})?.querySelector('.pref-summary')?.textContent.trim() === 'Synced · Taskies'
+    """)
+  }
+
+  private val originalTask = """
+    [...document.querySelectorAll('main button[data-open-task]')].find(button =>
+      button.querySelector(':scope > span > span:first-child')?.textContent.trim() === '$task')
+  """
+
+  private fun named(selector: String, title: String): String = """
+    [...document.querySelectorAll(${JSONObject.quote(selector)})].find(node =>
+      (node.querySelector('.pref-label') ?? node).textContent.trim() === ${JSONObject.quote(title)})
+  """
+
+  private fun tapNamed(selector: String, title: String) = app.tap(named(selector, title), title)
+
+  private fun tap(selector: String, description: String) =
+    app.tap("document.querySelector(${JSONObject.quote(selector)})", description)
+
+  private fun fill(selector: String, value: String) {
+    app.until("enter the requested form field", """
+      (() => {
+        const field = document.querySelector(${JSONObject.quote(selector)});
+        if (!field || field.disabled || !field.getClientRects().length) return false;
+        const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, ${JSONObject.quote(value)});
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()
+    """)
+  }
+
+  private fun mailboxJson(path: String): JSONObject {
+    val connection = URI.create("$mailbox/$path").toURL().openConnection() as HttpURLConnection
+    try {
+      connection.connectTimeout = 2_000
+      connection.readTimeout = 2_000
+      check(connection.responseCode == 200) { "The disposable mailbox was unavailable" }
+      return connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+    } finally {
+      connection.disconnect()
+    }
+  }
+
+  private fun readCode(fixture: Fixture, recovery: Boolean): String {
+    val deadline = SystemClock.elapsedRealtime() + 30_000
+    while (SystemClock.elapsedRealtime() < deadline) {
+      val messages = mailboxJson("messages").optJSONArray("messages") ?: JSONArray()
+      for (index in 0 until messages.length()) {
+        val message = messages.getJSONObject(index)
+        if (message.getJSONArray("To").optJSONObject(0)?.optString("Address") != fixture.email) continue
+        val id = message.getString("ID")
+        check(id.matches(Regex("[A-Za-z0-9_-]+"))) { "The disposable mailbox returned an invalid message ID" }
+        val lines = mailboxJson("message/$id").getString("Text").lines()
+        val isRecovery = lines.any { it.startsWith("$server/auth/recover?") }
+        val code = lines.getOrNull(2)?.trim()
+        if (isRecovery == recovery && !code.isNullOrEmpty()) return code
+      }
+      SystemClock.sleep(150)
+    }
+    throw AssertionError("The matching verification or recovery email did not arrive")
+  }
+}

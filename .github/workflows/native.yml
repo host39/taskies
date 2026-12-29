@@ -68,6 +68,10 @@ on:
         description: Verify OIDC browser callbacks on two servers in the installed Android debug app
         type: boolean
         default: false
+      installed_android_recovery:
+        description: Verify emailed password recovery and retained tasks in the installed Android app
+        type: boolean
+        default: false
       installed_android_encrypted_attachment:
         description: Run the installed Android encrypted attachment preview
         type: boolean
@@ -388,6 +392,7 @@ jobs:
           REMINDER_TIMEZONE: ${{ inputs.installed_reminder_timezone }}
           TEST_ENCRYPTED_ATTACHMENT: ${{ inputs.installed_android_encrypted_attachment }}
           TEST_ATTACHMENT_HANDOFF: ${{ inputs.installed_android_attachment_handoff }}
+          TEST_ACCOUNT_RECOVERY: ${{ inputs.installed_android_recovery }}
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -469,7 +474,7 @@ jobs:
           }
 
           run_device_suite background \
-            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CompactTimerTest,app.taskies.AttachmentPreviewTest,app.taskies.AttachmentHandoffTest,app.taskies.ExactAlarmPromptTest,app.taskies.ReminderBackgroundAccessTest,app.taskies.OidcTest
+            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CompactTimerTest,app.taskies.AttachmentPreviewTest,app.taskies.AttachmentHandoffTest,app.taskies.ExactAlarmPromptTest,app.taskies.ReminderBackgroundAccessTest,app.taskies.OidcTest,app.taskies.PasswordRecoveryTest
           # Each foreground fixture starts with a fresh process, store and phone viewport.
           for test_class in CompactTimerTest AttachmentPreviewTest ReminderBackgroundAccessTest; do
             # Connected tests usually uninstall the APK. Clear its data only if it remains.
@@ -519,6 +524,15 @@ jobs:
             run_device_suite EncryptedAttachmentPreview \
               '-Pandroid.testInstrumentationRunnerArguments.class=app.taskies.SyncWorkerTest#opensRemoteEncryptedAttachmentInTaskDetails' \
               -Pandroid.testInstrumentationRunnerArguments.taskiesEncryptedPreview=true
+          fi
+          if [[ "$TEST_ACCOUNT_RECOVERY" == true ]]; then
+            for package in app.taskies.test app.taskies; do
+              if [[ "$(adb shell pm path "$package" | tr -d '\r')" == package:* ]]; then
+                adb uninstall "$package"
+              fi
+            done
+            if ! bash "$GITHUB_WORKSPACE/apps/apk/tests/recovery/run-hosted.sh" \
+              "${app_apks[0]}" "${test_apks[0]}"; then status=1; fi
           fi
           if [[ "$REMINDER_REBOOT" == 'true' ]]; then
             cd "$GITHUB_WORKSPACE"
