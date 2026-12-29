@@ -64,6 +64,10 @@ on:
         description: Verify PNG handoff and staging cleanup on an Android emulator
         type: boolean
         default: false
+      installed_android_oidc:
+        description: Verify OIDC browser callbacks on two servers in the installed Android debug app
+        type: boolean
+        default: false
       installed_android_encrypted_attachment:
         description: Run the installed Android encrypted attachment preview
         type: boolean
@@ -465,7 +469,7 @@ jobs:
           }
 
           run_device_suite background \
-            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CompactTimerTest,app.taskies.AttachmentPreviewTest,app.taskies.AttachmentHandoffTest,app.taskies.ExactAlarmPromptTest,app.taskies.ReminderBackgroundAccessTest
+            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CompactTimerTest,app.taskies.AttachmentPreviewTest,app.taskies.AttachmentHandoffTest,app.taskies.ExactAlarmPromptTest,app.taskies.ReminderBackgroundAccessTest,app.taskies.OidcTest
           # Each foreground fixture starts with a fresh process, store and phone viewport.
           for test_class in CompactTimerTest AttachmentPreviewTest ReminderBackgroundAccessTest; do
             # Connected tests usually uninstall the APK. Clear its data only if it remains.
@@ -665,6 +669,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Keep the x86-64 OIDC test packages
+        if: github.event_name == 'workflow_dispatch' && inputs.installed_android_oidc
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-oidc
+          path: |
+            apps/apk/gen/android/app/build/outputs/apk/x86_64/debug/*-debug.apk
+            apps/apk/gen/android/app/build/outputs/apk/androidTest/x86_64/debug/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Keep the unsigned APK for signing
         if: github.event_name == 'release'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -673,6 +688,35 @@ jobs:
           path: taskies-android-arm64-unsigned.apk
           if-no-files-found: error
           retention-days: 7
+
+  installed-android-oidc:
+    name: Installed Android OIDC callbacks
+    if: github.event_name == 'workflow_dispatch' && inputs.installed_android_oidc
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: android-oidc
+          path: ${{ runner.temp }}/taskies-oidc
+
+      - name: Verify the browser and app handoff on a disposable emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-taskies-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          bash apps/apk/tests/oidc/run-hosted.sh "$RUNNER_TEMP/taskies-oidc"
 
   installed-android-upgrade:
     name: Installed Android upgrade with a disposable key
