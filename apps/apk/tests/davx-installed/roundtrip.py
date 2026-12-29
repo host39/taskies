@@ -220,6 +220,16 @@ class Android:
     def sync(self):
         self.tap_label("Synchronize now")
 
+    def check_denied_permission(self, provider, account):
+        granted = PERMISSIONS[provider]
+        try:
+            for permission in granted:
+                self.shell("pm", "revoke", TASKIES, permission)
+            self.instrument("refusesToReadAfterProviderPermissionIsRevoked", provider, account)
+        finally:
+            for permission in granted:
+                self.shell("pm", "grant", TASKIES, permission)
+
     def instrument(self, method, provider, account):
         output = self.shell(
             "am", "instrument", "-w", "-e", "taskiesDavxFixture", "1",
@@ -372,6 +382,9 @@ def main():
         device.sync()
         url, contents, etag = calendar.find_written()
         (args.evidence / "outbound-fixture.ics").write_bytes(contents)
+        before_denial = sorted(calendar.tasks())
+        device.check_denied_permission(args.provider, account)
+        assert sorted(calendar.tasks()) == before_denial, "Provider denial changed the CalDAV collection."
         calendar.edit_independently(url, contents, etag)
         device.sync()
         device.instrument("importsIndependentEditAndDeletesFromProvider", args.provider, account)
@@ -380,7 +393,7 @@ def main():
         remaining = calendar.tasks()
         assert len(remaining) == 1, "The server did not keep only its original seed task."
         assert f"UID:taskies-seed-{args.provider}".encode() in remaining[0][1].splitlines()
-        print(f"Installed {args.provider} bridged create, independent edit, retry and deletion.")
+        print(f"Installed {args.provider} bridged create, permission denial, independent edit, retry and deletion.")
     except (AssertionError, subprocess.SubprocessError):
         try:
             device.capture("roundtrip-failure")
