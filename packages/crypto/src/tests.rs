@@ -1,6 +1,6 @@
 use rsauth::vault::{
-    Current, FILE_HEADER_BYTES, Header, Identity, Keys, RecoveryKey, SEALED_CHUNK_BYTES, Slot,
-    State, Trust,
+    Current, FILE_HEADER_BYTES, Header, Identity, KeyRing, Keys, RecoveryKey, SEALED_CHUNK_BYTES,
+    Slot, State, Trust,
 };
 use serde_json::json;
 
@@ -147,6 +147,7 @@ fn a_new_key_leads_to_every_key_it_replaced() {
                     trust: &trust,
                     revision: header.epoch,
                 },
+                &KeyRing::new(),
                 None,
             )
             .expect("rotated");
