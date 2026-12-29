@@ -5,6 +5,7 @@
 import type { Account, Attachment } from "@taskies/wasm";
 import type {
   Access,
+  Envelope,
   Memory,
   NewVault,
   RetiredKey,
@@ -22,7 +23,7 @@ export type Status = "synced" | "syncing" | "offline" | "error" | "signedOut" | 
 /** An account's data key for end-to-end encryption (`docs/e2ee.md`), held after unlock. */
 export type DataKey = VaultKeys;
 
-/** How many records and files were written back in the current form, of how many. */
+/** How many records were written back in the current form, of how many. */
 export type Progress = { done: number; total: number };
 
 export type AccountStatus = {
@@ -33,10 +34,12 @@ export type AccountStatus = {
   message?: string;
   /** A page that explains the failure (CalDAV CORS). */
   help?: string;
-  /** Records and files being encrypted or decrypted again, while a run does that. */
+  /** Records being encrypted or decrypted again, while a run does that. */
   progress?: Progress;
   /** The server says that the account's key ended: ask the person (`UnprovenError`). */
   unproven?: boolean;
+  /** The reported vault ended without a replacement. */
+  startedOver?: boolean;
   /** When the last run finished without error, in milliseconds. */
   syncedAt?: number;
 };
@@ -58,10 +61,12 @@ export type RunInput = {
   changes: Outgoing[];
   /** Last seen `seq` by outbox key (`account|kind|id`). */
   meta: ReadonlyMap<string, number>;
+  /** Previously confirmed sealed attachment records, by outbox key (Taskies only). */
+  attachmentRecords?: ReadonlyMap<string, Envelope>;
   /** The device's data now (read-only). */
   snapshot: Snapshot;
   now: number;
-  /** Told while records and files are encrypted again. */
+  /** Told while records are encrypted again. */
   progress?: (progress: Progress) => void;
 };
 
@@ -78,6 +83,8 @@ export type RunOutput = {
   done: string[];
   /** Acknowledged writes, distinct from refused changes that also leave the queue. */
   accepted?: ReadonlySet<string>;
+  /** Attachment records confirmed at a new sequence with the same file (Taskies only). */
+  unchangedAttachments?: ReadonlySet<string>;
   /** Tasks whose edit won over a deletion this device had not seen (Taskies only). */
   revived?: string[];
   /** Changes the backend refused, shown with the account. */
@@ -148,7 +155,12 @@ export interface Vault {
  * Where an attachment's file goes or comes from. With `key`, an upload is encrypted, and a
  * download that is encrypted is decrypted.
  */
-export type FileInput = { account: Account; secret: string | undefined; key?: DataKey };
+export type FileInput = {
+  account: Account;
+  secret: string | undefined;
+  key?: DataKey;
+  attachmentRecord?: Envelope;
+};
 
 export interface Files {
   /**
@@ -175,7 +187,10 @@ export class SyncError extends Error {
 
 /** The account's key ended by what the server says, and nobody ended it here. */
 export class UnprovenError extends SyncError {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly startedOver = false
+  ) {
     super(message, "error");
     this.name = "UnprovenError";
   }

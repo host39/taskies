@@ -65,11 +65,17 @@ impl Sealer {
             return self.open_shared(kind, id, &taskies_crypto::parse_shared(data)?);
         }
         let envelope = taskies_crypto::parse(data)?;
-        let opened = self.any(|keys| taskies_crypto::open(keys, kind, id, &envelope))?;
+        let mut opened = self.any(|keys| taskies_crypto::open(keys, kind, id, &envelope))?;
         let parsed = Kind::parse(kind).ok_or(Closed::Refused("unknown kind"))?;
         parsed
             .check_incoming(id, &opened)
             .map_err(|_| Closed::Invalid)?;
+        if parsed == Kind::Attachments
+            && let Some(data) = opened.as_object_mut()
+        {
+            // The tools use attachment metadata and never open the file.
+            data.remove("key");
+        }
         if parsed == Kind::Projects {
             self.lists.set_own(id, None);
         } else if let Some(list) = list_of(parsed, &opened) {

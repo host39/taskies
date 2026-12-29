@@ -44,6 +44,16 @@ export function isEnvelope(data: unknown): data is Envelope {
   return typeof data === "object" && data !== null && wasm.isEnvelope(data);
 }
 
+/** Generates a key to keep inside an encrypted attachment record. */
+export function newFileKey(): string {
+  return wasm.newFileKey();
+}
+
+/** Reads the key inside an opened attachment record for the streaming file functions. */
+export function importFileKey(text: string): VaultKeys {
+  return wasm.importFileKey(text);
+}
+
 /** Encrypts a record's data. */
 export function sealRecord(keys: VaultKeys, kind: string, id: string, data: unknown): Envelope {
   return wasm.sealRecord(keys, kind, id, data);

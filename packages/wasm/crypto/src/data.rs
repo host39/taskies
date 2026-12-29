@@ -2,7 +2,7 @@
 //! `docs/e2ee.md`). Keys cross as `{ kid, key }`. Files are sealed and opened one chunk at a
 //! time, so the app never holds a whole one here.
 
-use rsauth::vault::{FILE_CHUNK_BYTES, FILE_HEADER_BYTES, RetiredKey, SEALED_CHUNK_BYTES};
+use rsauth::vault::{FILE_CHUNK_BYTES, FILE_HEADER_BYTES, Keys, RetiredKey, SEALED_CHUNK_BYTES};
 use serde_json::Value;
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
@@ -61,6 +61,27 @@ pub fn older_keys(held: JsValue, retired: JsValue) -> Result<JsValue, JsValue> {
         .map(cached)
         .collect::<Result<Vec<_>, _>>()?;
     write(&older)
+}
+
+/// Generates a key to keep inside an encrypted attachment record.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
+#[wasm_bindgen(js_name = newFileKey)]
+pub fn new_file_key() -> String {
+    Keys::generate(&mut system).export().to_string()
+}
+
+/// Reads an attachment record's exported file key for the streaming file functions.
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
+#[wasm_bindgen(js_name = importFileKey)]
+pub fn import_file_key(text: &str) -> Result<JsValue, JsValue> {
+    let keys = Keys::import(text).map_err(thrown)?;
+    write(&cached(&keys)?)
 }
 
 /// Bytes in front of the first chunk of an encrypted file.

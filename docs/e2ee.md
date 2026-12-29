@@ -85,7 +85,7 @@ Record IDs, versions, timestamps, key IDs, sizes, sharing membership and tombsto
 
 ## Server Rules
 
-The API requires the account's vault and accepts a deletion or a sealed record with the appropriate account or list key ID. The device checks record contents when it opens them. Sync keeps sequence and conflict handling independent of the encrypted payload. Attachments are also sealed on the device. Their storage size and checksum describe the sealed file.
+The API requires the account's vault and accepts a deletion or a sealed record with the appropriate account or list key ID. The device checks record contents when it opens them. Sync keeps sequence and conflict handling independent of the encrypted payload. New attachment files are sealed on the device with a fresh key for each file. Only the encrypted attachment record contains that key. The device syncs the record before uploading the file. The storage size and checksum describe the sealed file. Older attachments still open with their original account key. All devices that sync the account need a version that supports per-file keys to open new attachments.
 
 An authorized server job can open data only while the account permits server access. The server and device use the same domain rules on opened data. This access policy also applies to work done by an app connector. Server-side Milestones link edits are tracked in [#347](https://github.com/host39/taskies/issues/347).
 
@@ -103,7 +103,7 @@ Changing **Who Can Open My Data** changes vault access, with key rotation when m
 
 ### Replacing the Key
 
-For **Only My Devices**, replace the data key after losing an unlocked device or exposing a passphrase. The account receives a new sharing key. An unlocked device can resume rewriting records and files after an interruption. Add password and security-key unlock methods again as needed.
+For **Only My Devices**, replace the data key after losing an unlocked device or exposing a passphrase. The account receives a new sharing key. An unlocked device can resume rewriting records after an interruption. The attachment files stay as they are. Add password and security-key unlock methods again as needed.
 
 ## Recovery and Loss
 
