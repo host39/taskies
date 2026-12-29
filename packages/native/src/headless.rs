@@ -14,7 +14,7 @@ use tauri_plugin_http::reqwest::header::{HeaderMap, HeaderName, HeaderValue, ORI
 use tauri_plugin_http::reqwest::redirect::Policy;
 use tauri_plugin_http::reqwest::{Client, Method, Url};
 
-use crate::store::{Change, KINDS, Store, StoreError};
+use crate::store::{Change, KINDS, Rows, Store, StoreError};
 
 /// The origin of the page, the same as in the app's window.
 pub const PAGE: &str = "http://tauri.localhost";
@@ -25,8 +25,10 @@ const IDLE: Duration = Duration::from_secs(60);
 const REDIRECTS: usize = 10;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Write {
     change: Change,
+    expected_tasks: Option<Rows>,
 }
 
 #[derive(Deserialize)]
@@ -103,8 +105,16 @@ impl Headless {
             "store_load" => json(&self.store.load(&KINDS).map_err(text)?),
             "store_load_device" => json(&self.store.device().map_err(text)?),
             "store_write" => {
-                let Write { change } = parse(args)?;
-                json(&self.store.write(change).map_err(text)?)
+                let Write {
+                    change,
+                    expected_tasks,
+                } = parse(args)?;
+                json(
+                    &self
+                        .store
+                        .write_if_tasks_match(change, expected_tasks.as_ref())
+                        .map_err(text)?,
+                )
             }
             "blob_get" => {
                 let Blob { id } = parse(args)?;

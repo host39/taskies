@@ -2,6 +2,7 @@
 // Desktop apps seal secret rows. All other data stays in its original JSON, so the
 // task rules stay in the domain this app runs as WebAssembly.
 
+import type { Task } from "@taskies/wasm";
 import {
   type BlobRow,
   type Change,
@@ -12,6 +13,7 @@ import {
   emptyDevice,
   emptySnapshot,
   KINDS,
+  type Rows,
   type Snapshot,
   type Store,
 } from "@web/store/types";
@@ -51,10 +53,14 @@ export class NativeStore implements Store {
     return device;
   }
 
-  async write(change: Change, device: DeviceChange = {}): Promise<void> {
+  async write(
+    change: Change,
+    device: DeviceChange = {},
+    expectedTasks?: Rows<Task>
+  ): Promise<void> {
     const parts = { ...change, ...device };
     if (!Object.keys(parts).length) return;
-    await this.invoke("store_write", { change: parts });
+    await this.invoke("store_write", { change: parts, expectedTasks });
   }
 
   async getBlob(id: string): Promise<Blob | undefined> {
