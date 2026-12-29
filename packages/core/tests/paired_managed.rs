@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use taskies_core::domains::sync::services::{
-    PairedCompletionEdit, PairedDeletionTarget, PairedTimeTarget,
+    PairedCompletionEdit, PairedDeletionTarget, PairedTaskCreate, PairedTimeTarget,
 };
 use taskies_core::testing::{
     MemoryRecords,
@@ -191,65 +191,199 @@ async fn a_valid_envelope_for_another_task_cannot_authorize_a_paired_write() {
     assert_eq!(records.snapshot(owner).await.expect("unchanged"), before);
 }
 
+struct List {
+    owner: Uuid,
+    group: String,
+    vault: Arc<FixedVault>,
+    records: Arc<MemoryRecords>,
+    service: SyncService,
+}
+
+impl List {
+    fn new(shared: bool) -> Self {
+        let owner = Uuid::new_v4();
+        let group = Uuid::new_v4().to_string();
+        let vault = FixedVault::managed_list(owner, &group, shared);
+        Self::with_vault(owner, group, vault)
+    }
+
+    fn waiting_for_renewal() -> (Self, FixedVault) {
+        let owner = Uuid::new_v4();
+        let group = Uuid::new_v4().to_string();
+        let (due, renewed) = FixedVault::rotated_list(owner, &group);
+        (Self::with_vault(owner, group, due), renewed)
+    }
+
+    fn with_vault(owner: Uuid, group: String, vault: FixedVault) -> Self {
+        let vault = Arc::new(vault);
+        let records = Arc::new(MemoryRecords::default().with_group_keys(vault.clone()));
+        let service = SyncService::new(records.clone()).vaults(vault.clone());
+        Self {
+            owner,
+            group,
+            vault,
+            records,
+            service,
+        }
+    }
+
+    fn change(&self, kind: Kind, id: &str, data: &Value) -> Change {
+        Change {
+            kind: kind.as_str().into(),
+            id: id.into(),
+            updated_at: 20,
+            base: None,
+            source_list: None,
+            data: Some(self.vault.list_record(&self.group, kind, id, data)),
+        }
+    }
+
+    async fn seed(&self, tasks: Vec<Change>) -> taskies_core::Synced {
+        let list = json!({"id":"work","name":"Work","createdAt":20,"updatedAt":20});
+        let mut batch = vec![self.change(Kind::Projects, "work", &list)];
+        batch.extend(tasks);
+        let saved = self
+            .service
+            .sync(self.owner, 0, batch)
+            .await
+            .expect("seed list");
+        assert!(saved.rejected.is_empty());
+        saved
+    }
+
+    async fn leaf(&self, mut others: Vec<Change>) -> i64 {
+        others.push(self.change(Kind::Tasks, "leaf", &task("leaf", None)));
+        self.seed(others)
+            .await
+            .accepted
+            .iter()
+            .find(|row| row.id == "leaf")
+            .expect("task")
+            .seq
+    }
+
+    async fn refused(&self, base: i64) {
+        let before = self.records.snapshot(self.owner).await.expect("snapshot");
+        assert!(matches!(
+            self.service.update_paired_completion(self.owner, complete("leaf", base)).await,
+            Err(DomainError::BusinessRule { rule_code,.. }) if rule_code == "COMPLETION_SYNC_UNAVAILABLE"
+        ));
+        assert_eq!(
+            self.records.snapshot(self.owner).await.expect("unchanged"),
+            before
+        );
+    }
+
+    async fn completed(&self, base: i64) {
+        self.service
+            .update_paired_completion(self.owner, complete("leaf", base))
+            .await
+            .expect("complete");
+        assert!(self.read("leaf", base).await["completedAt"].is_i64());
+    }
+
+    async fn read(&self, id: &str, base: i64) -> Value {
+        use taskies_crypto::{Part, open_part, parse_shared, testing::keys};
+
+        let row = self
+            .records
+            .find(self.owner, Kind::Tasks, id)
+            .await
+            .expect("read")
+            .expect("stored task");
+        assert!(row.seq > base);
+        let record = parse_shared(&row.data.expect("live task")).expect("list envelope");
+        assert_eq!(record.list, "work");
+        assert_eq!(record.group, self.group);
+        let current = self.vault.list_keys(&self.group);
+        assert_eq!(record.shared.kid, current.kid().to_string());
+        let view = open_part(current, Part::Shared, "tasks", id, &record.shared).expect("task");
+        assert!(view["links"].is_null() || view["links"] == json!([]));
+        let own = open_part(
+            &keys(),
+            Part::Own,
+            "tasks",
+            id,
+            &record.own.expect("own fields"),
+        )
+        .expect("owner");
+        assert_eq!(own["links"], task(id, None)["links"]);
+        view
+    }
+}
+
 #[tokio::test]
 async fn a_task_in_a_list_of_its_own_key_is_completed() {
-    use taskies_crypto::{Part, open_part, parse_shared, testing::keys};
+    let list = List::new(false);
+    let base = list.leaf(vec![]).await;
+    list.completed(base).await;
+}
 
-    let owner = Uuid::new_v4();
-    let group = Uuid::new_v4().to_string();
-    let vault = Arc::new(FixedVault::managed_list(owner, &group, false));
-    let records = Arc::new(MemoryRecords::default().with_group_keys(vault.clone()));
-    let service = SyncService::new(records.clone()).vaults(vault.clone());
-    let change = |kind: Kind, id: &str, data: &Value| Change {
-        kind: kind.as_str().into(),
-        id: id.into(),
-        updated_at: 20,
-        base: None,
-        source_list: None,
-        data: Some(vault.list_record(&group, kind, id, data)),
+#[tokio::test]
+async fn an_imported_task_uses_the_private_list_key_and_keeps_its_link_private() {
+    let list = List::new(false);
+    list.seed(vec![]).await;
+    let create = PairedTaskCreate {
+        project_id: "work".into(),
+        title: "Travel".into(),
+        server: SERVER.into(),
+        peer_user_id: Uuid::new_v4().to_string(),
+        remote_id: REMOTE.into(),
     };
-    let list = json!({"id":"work","name":"Work","createdAt":20,"updatedAt":20});
-    let linked = task("leaf", None);
-    let batch = vec![
-        change(Kind::Projects, "work", &list),
-        change(Kind::Tasks, "leaf", &linked),
-    ];
-    let saved = service
-        .sync(owner, 0, batch)
+    let saved = list
+        .service
+        .create_paired_task(list.owner, create)
         .await
-        .expect("seed private list");
-    assert!(saved.rejected.is_empty());
-    let base = saved
-        .accepted
-        .iter()
-        .find(|row| row.id == "leaf")
-        .expect("task")
-        .seq;
-    service
-        .update_paired_completion(owner, complete("leaf", base))
-        .await
-        .expect("complete");
-    let row = records
-        .find(owner, Kind::Tasks, "leaf")
-        .await
-        .expect("read")
-        .expect("stored task");
-    assert!(row.seq > base);
-    let record = parse_shared(&row.data.expect("live task")).expect("list envelope");
-    assert_eq!(record.list, "work");
-    assert_eq!(record.group, group);
-    let current = vault.list_keys(&group);
-    assert_eq!(record.shared.kid, current.kid().to_string());
-    let view = open_part(current, Part::Shared, "tasks", "leaf", &record.shared).expect("task");
-    assert!(view["completedAt"].is_i64());
-    assert!(view["links"].is_null() || view["links"] == json!([]));
-    let own = open_part(
-        &keys(),
-        Part::Own,
-        "tasks",
-        "leaf",
-        &record.own.expect("own fields"),
-    )
-    .expect("owner");
-    assert_eq!(own["links"], linked["links"]);
+        .expect("create");
+    assert_eq!(saved.accepted.len(), 1);
+    let task = list.read(&saved.accepted[0].id, 0).await;
+    assert_eq!(task["title"], "Travel");
+    assert_eq!(task["projectId"], "work");
+}
+
+#[tokio::test]
+async fn a_shared_list_is_unavailable_even_to_its_owner() {
+    let list = List::new(true);
+    let base = list.leaf(vec![]).await;
+    list.refused(base).await;
+}
+
+#[tokio::test]
+async fn only_children_in_the_same_list_prevent_completion() {
+    let list = List::new(false);
+    let mut outside = task("outside", Some("leaf"));
+    outside["projectId"] = json!("elsewhere");
+    let base = list.leaf(vec![push("tasks", "outside", &outside)]).await;
+    list.completed(base).await;
+
+    let list = List::new(false);
+    let child = list.change(Kind::Tasks, "child", &task("child", Some("leaf")));
+    let base = list.leaf(vec![child]).await;
+    list.refused(base).await;
+}
+
+#[tokio::test]
+async fn a_private_list_awaiting_key_renewal_cannot_be_written() {
+    let (list, _) = List::waiting_for_renewal();
+    let base = list.leaf(vec![]).await;
+    list.refused(base).await;
+}
+
+#[tokio::test]
+async fn a_task_under_an_earlier_list_key_is_saved_under_the_renewed_key() {
+    let (mut list, renewed) = List::waiting_for_renewal();
+    let base = list.leaf(vec![]).await;
+    assert_ne!(
+        list.vault.list_keys(&list.group).kid(),
+        renewed.list_keys(&list.group).kid()
+    );
+    list.vault = Arc::new(renewed);
+    list.records = Arc::new(
+        list.records
+            .as_ref()
+            .clone()
+            .with_group_keys(list.vault.clone()),
+    );
+    list.service = SyncService::new(list.records.clone()).vaults(list.vault.clone());
+    list.completed(base).await;
 }

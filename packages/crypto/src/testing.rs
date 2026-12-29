@@ -79,18 +79,22 @@ fn source() -> impl FnMut(&mut [u8]) {
 /// A newly committed list under the managed fixture's account key.
 #[cfg(feature = "server")]
 pub fn list_ring(owner: &str, group: &str, shared: bool) -> vault::KeyRing {
+    create_list(owner, group, shared, &keys())
+}
+
+#[cfg(feature = "server")]
+fn create_list(owner: &str, group: &str, shared: bool, account: &Keys) -> vault::KeyRing {
     use rsauth::vault::{
         Access, Caller, Changed, Identity, KeyRing, Operation, OsRandom, People, Planned, Trust,
         new_id,
     };
 
-    let keys = keys();
     let identity = Identity::generate(&mut OsRandom, owner).expect("identity");
     let mut trust = Trust::new();
     let mut ring = KeyRing::new();
     let caller = Caller {
         identity: &identity,
-        keys: &keys,
+        keys: account,
         access: Access::Server,
     };
     let mut operations = vec![Operation::Create {
@@ -123,4 +127,69 @@ pub fn list_ring(owner: &str, group: &str, shared: bool) -> vault::KeyRing {
     };
     ring.done(&mut trust, *plan, &receipt);
     ring
+}
+
+/// The same private list after an account rotation, before and after the device renews it.
+#[cfg(feature = "server")]
+pub fn rotated_list(owner: &str, group: &str) -> (vault::KeyRing, vault::KeyRing) {
+    use rsauth::vault::{
+        Access, Caller, Changed, GroupState, Identity, KeyRing, Operation, OsRandom, OwnSlot,
+        People, Planned, Trust, new_id,
+    };
+
+    let old = create_list(owner, group, false, &Keys::generate(&mut OsRandom));
+    let current = keys();
+    let slot = old
+        .reseal(&mut OsRandom, &current)
+        .expect("reseal")
+        .pop()
+        .expect("one list");
+    let state = GroupState {
+        id: slot.id,
+        own: Some(OwnSlot {
+            kid: slot.kid,
+            sealed: slot.sealed,
+            parent: slot.parent,
+        }),
+        headers: vec![],
+        grant: None,
+        slot: None,
+        past: vec![],
+        accepted: true,
+        members: vec![],
+    };
+    let identity = Identity::generate(&mut OsRandom, owner).expect("identity");
+    let caller = Caller {
+        identity: &identity,
+        keys: &current,
+        access: Access::Server,
+    };
+    let mut trust = Trust::new();
+    let mut ring = KeyRing::new();
+    let refused = ring
+        .retry(caller, &mut trust, vec![(group.to_owned(), Some(state))])
+        .expect("open resealed slot");
+    assert!(refused.is_empty());
+    assert!(ring.writing(&current, group).is_none());
+    let due = ring.clone();
+    let renew = Operation::Renew {
+        group: group.to_owned(),
+    };
+    let Planned::Ready(plan) = ring
+        .plan(&mut OsRandom, caller, (&trust, 1), &[renew], &People::new())
+        .expect("renew")
+    else {
+        panic!("expected renewal")
+    };
+    ring.done(
+        &mut trust,
+        *plan,
+        &Changed {
+            history: new_id(&mut OsRandom),
+            position: 2,
+            revision: None,
+        },
+    );
+    assert!(ring.writing(&current, group).is_some());
+    (due, ring)
 }

@@ -39,6 +39,15 @@ impl FixedVault {
         }
     }
 
+    pub fn rotated_list(owner: Uuid, group: &str) -> (Self, Self) {
+        let managed = |ring| Self {
+            list: Some((owner, ring)),
+            ..Self::managed()
+        };
+        let (due, renewed) = taskies_crypto::testing::rotated_list(&owner.to_string(), group);
+        (managed(due), managed(renewed))
+    }
+
     pub fn set(&self, kid: Option<String>) {
         *self.current.lock().expect("vault lock") = kid;
     }
