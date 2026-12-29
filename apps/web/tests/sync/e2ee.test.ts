@@ -1786,11 +1786,16 @@ describe("a server that lies", () => {
     await sync.run(id);
     expect(status(laptop)).toBe("synced");
     expect(await people()).toContain(peer);
+    const review = readState(sync.account(id)?.state).restoreReview;
+    expect(review?.find(({ list }) => list === "shared")?.members).toContain(peer);
     expect(server.record("tasks", task.id)?.data).toBeTruthy();
     expect(server.pushes.filter((row) => row.kind === "tasks" && row.id === task.id)).toHaveLength(
       1
     );
     expect(sync.pending(id)).toBe(0);
+    await sync.dismissRestoreReview(id);
+    await sync.run(id);
+    expect(readState(sync.account(id)?.state).restoreReview).toBeUndefined();
   }, 40_000);
 
   async function rotateSharedList() {

@@ -153,7 +153,7 @@ Rules, applied in one transaction per request:
 - **Project transfers.** `POST /api/v1/sync/retire` takes the last verified cursor and a single batch of tombstones with exact bases. The source server checks the caller’s own records inside one transaction. Any new child, changed revision or shared project leaves all rows untouched. Projects exceeding the single batch limit (500 rows) keep both copies. WebDAV verifies the document revision under its folder lock and writes the tombstones in one conditional replacement.
 - **Encryption** ([Server Rules](./e2ee.md#server-rules)). Non-deleted records must use a sealed account or shared-list envelope under an allowed key. The API checks the envelope and routes by its metadata. The receiving client verifies and opens the stored content.
 - **Conflicts.** `updatedAt` is when the record was changed on the device, also for a deletion made offline and pushed later. When `base` equals the stored `seq`, or the record does not exist, the change is accepted. Otherwise someone else wrote the record since this device saw it: the change with the later `updatedAt` wins, and on a tie the server's copy wins. A losing push is answered in `rejected` with the server's copy, which the device then stores.
-- **Create If Missing.** A live change with `base: 0` requests creation only if there is no server row. An existing live record or tombstone wins regardless of `updatedAt`. A zero base is unavailable for deletions and changes with `sourceList`.
+- **Create If Missing.** A live change with `base: 0` requests creation only if there is no server row. An existing live record or tombstone wins regardless of `updatedAt`. This mode creates the caller's own records. Use a positive base or `null` for deletions and changes with `sourceList`.
 - An accepted change gets a new `seq`.
 
 Response:
@@ -415,6 +415,8 @@ The web test suite exercises the sync engine against a simulated Android provide
 ## Retention and Recovery
 
 What happens to records and files when something goes wrong, per backend. The live suites below check it with whole records, and with file bytes where the backend stores files. Restores, several accounts and restarts are the engine's work, the same for every backend, and are checked against the Taskies API.
+
+Run `bash apps/web/tests/support/taskies-server.sh --restore` to exercise PostgreSQL backup recovery using a disposable database. The test distinguishes missing records from surviving edits, tombstones, and records of joined lists.
 
 | Situation | Taskies API | CalDAV | EteSync | WebDAV |
 | --- | --- | --- | --- | --- |

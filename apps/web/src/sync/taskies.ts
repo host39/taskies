@@ -73,6 +73,11 @@ import {
 } from "@web/sync/groups";
 import { accountRequest } from "@web/sync/request";
 import {
+  joinedRestoreRecords,
+  missingAfterRestore,
+  type RestoreCandidate,
+} from "@web/sync/taskies-restore";
+import {
   type Adapter,
   chunks,
   type DataKey,
@@ -112,6 +117,9 @@ export type TaskiesState = {
   sharing?: SharingSeen;
   ring?: string;
   restored?: boolean;
+  databaseRestore?: string[];
+  databaseRestoreFiles?: string[];
+  restoreReview?: RestoreReview[];
 };
 
 /** A shared list as the server describes it. */
@@ -119,6 +127,12 @@ export type Share = z.infer<typeof shareSchema>;
 
 const shareSchema = sharedListSchema.omit({ id: true });
 const groupsSchema = z.record(z.string(), z.string());
+const restoreReviewSchema = z.object({
+  list: z.string(),
+  name: z.string(),
+  members: z.array(z.string()),
+});
+export type RestoreReview = z.infer<typeof restoreReviewSchema>;
 
 const CONTENT = new Set<string>(KINDS);
 
@@ -140,7 +154,24 @@ export function readState(state: unknown): TaskiesState {
   if (sharing) result.sharing = sharing;
   if (typeof value.ring === "string" && value.ring) result.ring = value.ring;
   if (value.restored === true) result.restored = true;
+  const databaseRestore = z.array(z.string()).safeParse(value.databaseRestore).data;
+  if (databaseRestore) result.databaseRestore = databaseRestore;
+  const databaseRestoreFiles = z.array(z.string()).safeParse(value.databaseRestoreFiles).data;
+  if (databaseRestoreFiles?.length) result.databaseRestoreFiles = databaseRestoreFiles;
+  const restoreReview = z.array(restoreReviewSchema).safeParse(value.restoreReview).data;
+  if (restoreReview) result.restoreReview = restoreReview;
   return result;
+}
+
+export function joinedLists(state: TaskiesState): string[] {
+  return [
+    ...new Set([
+      ...Object.keys(state.joined ?? {}),
+      ...Object.entries(state.shares ?? {}).flatMap(([id, share]) =>
+        share.role === "owner" ? [] : [id]
+      ),
+    ]),
+  ];
 }
 
 /** True once a run has read the account's vault. */
@@ -364,6 +395,8 @@ function fileKeyText(key: unknown): string {
 
 class Run {
   readonly remote: Change = {};
+  readonly observed = new Map<string, boolean>();
+  readonly readable = new Set<string>();
   /** New `seq` by outbox key. */
   readonly seqs = new Map<string, number>();
   readonly done: string[] = [];
@@ -398,6 +431,7 @@ class Run {
   private readonly deletedAttachments = new Set<string>();
   private retiredAttachments?: Promise<RetiredKey[]>;
   private readonly unchangedAttachments = new Set<string>();
+  readonly restoredAttachments = new Set<string>();
   /** A record could not be written back: the next run looks again. */
   incomplete = false;
   followUp = false;
@@ -448,7 +482,11 @@ class Run {
    * a leftover: somebody without the current key made it, so it is refused.
    */
   get settled(): boolean {
-    return this.target !== undefined && this.state.form === this.target.kid;
+    return (
+      this.target !== undefined &&
+      this.state.form === this.target.kid &&
+      !this.state.databaseRestore
+    );
   }
 
   /** Every key this device can open records with. */
@@ -612,7 +650,10 @@ class Run {
   }
 
   private restoring(list: string): boolean {
-    return this.state.restored === true && !this.joined(list);
+    return (
+      this.state.databaseRestore !== undefined ||
+      (this.state.restored === true && !this.joined(list))
+    );
   }
 
   private local(kind: Kind, id: string): object | undefined {
@@ -732,6 +773,12 @@ class Run {
   /** Adds one sync response. */
   async absorb(response: SyncResponse, batch: readonly PushChange[]): Promise<void> {
     if (response.shares) {
+      if (this.state.databaseRestore) {
+        const external = response.shares.flatMap(({ id, role }) => (role === "owner" ? [] : [id]));
+        const known = new Set([...this.state.databaseRestore, ...external]);
+        if (known.size !== this.state.databaseRestore.length)
+          this.state.databaseRestore = [...known];
+      }
       this.state.shares = Object.fromEntries(
         response.shares
           .filter(({ id }) => id !== INBOX)
@@ -745,7 +792,7 @@ class Run {
     );
     for (const accepted of response.accepted) {
       const row = sent.get(syncKey(this.account, accepted.kind as Kind, accepted.id));
-      if (row) this.accept(accepted, row.data);
+      if (row) this.accept(accepted, row.data, row.base === 0);
     }
     for (const rejected of response.rejected) {
       if (sent.has(syncKey(this.account, rejected.kind as Kind, rejected.id)))
@@ -760,10 +807,17 @@ class Run {
     if (!this.stopped) this.state.cursor = response.cursor;
   }
 
-  private accept(accepted: SyncResponse["accepted"][number], data: PushChange["data"]): void {
+  private accept(
+    accepted: SyncResponse["accepted"][number],
+    data: PushChange["data"],
+    restored: boolean
+  ): void {
     const key = syncKey(this.account, accepted.kind as Kind, accepted.id);
+    this.observe(key, data);
+    if (this.state.databaseRestore && data !== null) this.readable.add(key);
     if (accepted.kind === "attachments") {
       this.noteAttachment(key, accepted.id, data);
+      if (restored) this.restoredAttachments.add(accepted.id);
     }
     // A copy pulled earlier in this run is older than the change the server just took, unless
     // that copy is what this run wrote back.
@@ -782,6 +836,7 @@ class Run {
 
   private async reject(rejected: SyncResponse["rejected"][number]): Promise<void> {
     const key = syncKey(this.account, rejected.kind as Kind, rejected.id);
+    if (rejected.current) this.observe(key, rejected.current.data);
     if (rejected.reason !== "conflict" || !rejected.current) {
       if (this.repaired.has(key)) this.incomplete = true;
       // Refused because the vault changed since this run read it: the change goes out again, in
@@ -826,6 +881,7 @@ class Run {
       return undefined;
     }
     const key = syncKey(this.account, kind, id);
+    if (this.state.databaseRestore && record !== null) this.readable.add(key);
     this.staged.set(key, record);
     if (kind === "projects" && typeof record?.name === "string")
       this.listNames.set(id, record.name);
@@ -882,13 +938,42 @@ class Run {
   /** A pulled record, decrypted, into the run's remote changes. */
   private async store(record: SyncRecord): Promise<void> {
     const kind = record.kind as Kind;
+    const key = syncKey(this.account, kind, record.id);
+    this.observe(key, record.data);
     const opened = await this.adopt(kind, record.id, record.data, record.seq, record.updatedAt);
     if (!opened) return;
-    const key = syncKey(this.account, kind, record.id);
     this.seqs.set(key, record.seq);
     // An accepted change comes back in a later page while `more` is true: no-op.
     if (this.pushed.has(key) && same(this.pushed.get(key), opened.data)) return;
     remoteRow(this.remote, kind, record.id, opened.data);
+  }
+
+  private observe(key: string, data: unknown): void {
+    if (!this.state.databaseRestore) return;
+    this.observed.set(key, data !== null);
+    this.readable.delete(key);
+  }
+
+  restoredAttachment(id: string): Attachment | undefined {
+    return (
+      (this.staged.get(syncKey(this.account, "attachments", id)) as Attachment | null) ?? undefined
+    );
+  }
+
+  reviewRestoredMembers(): void {
+    if (this.memory?.access !== "only_my_devices" || this.state.restoreReview) return;
+    const lists = { ...this.state.groups, ...this.state.joined };
+    this.state.restoreReview = Object.entries(lists).flatMap(([list, id]) => {
+      const group = this.groups?.group(id);
+      if (!group?.accepted || group.private) return [];
+      return [
+        {
+          list,
+          name: this.listNames.get(list) ?? list,
+          members: group.people.map(({ account }) => account),
+        },
+      ];
+    });
   }
 
   /**
@@ -999,6 +1084,9 @@ class Run {
       done,
       accepted: this.accepted,
       unchangedAttachments: this.unchangedAttachments,
+      ...(this.restoredAttachments.size
+        ? { restoredAttachments: [...this.restoredAttachments] }
+        : {}),
       revived: this.revived,
       warnings: this.warnings,
       ...(this.formChanged ? { formChanged: true } : {}),
@@ -1049,7 +1137,8 @@ export class TaskiesAdapter implements Adapter {
     if (run.locked) return run.output();
     const owned = state.groups;
     run.groups?.beforeRecords(Object.values(owned ?? {}));
-    if (state.restored || (state.vault && state.form !== state.vault)) this.reread(run);
+    if (state.databaseRestore || state.restored || (state.vault && state.form !== state.vault))
+      this.reread(run);
     await this.exchange(input, run, await this.changes(input, run));
     while (run.regrouped && !run.locked) {
       // Records this run saw before it knew the group may be in another form.
@@ -1057,13 +1146,21 @@ export class TaskiesAdapter implements Adapter {
       await this.exchange(input, run, []);
     }
     if (!run.locked) await this.repair(input, run);
+    if (state.databaseRestore && !run.locked && !run.incomplete && !run.formChanged) {
+      run.reviewRestoredMembers();
+    }
     if (!run.locked) await this.settle(run);
+    if (state.databaseRestore && run.target && !run.incomplete && !run.formChanged) {
+      await this.recoverMissing(input, run, state.databaseRestore);
+    }
     run.incomplete ||= this.groupRewritePending(run, owned);
     if (!run.locked && !run.incomplete && !run.formChanged) {
       const unread = new Set(state.unread);
       const readable = this.readableLists(state, run.groups);
       run.groups?.afterRecords(readable.filter((id) => !unread.has(id)));
       delete state.restored;
+      delete state.databaseRestore;
+      if (!state.restoreReview?.length) delete state.restoreReview;
       state.form = state.vault;
     }
     if (run.groups) {
@@ -1155,7 +1252,7 @@ export class TaskiesAdapter implements Adapter {
       }
       if (isVaultError(error, "OtherKey")) throw new GroupError(OTHER_SHARING_KEY);
       if (isVaultError(error, "Restored") || isVaultError(error, "Rollback")) {
-        throw new UnprovenError(OLDER_SERVER);
+        throw new UnprovenError(OLDER_SERVER, false, isVaultError(error, "Restored"));
       }
       throw error;
     }
@@ -1216,11 +1313,17 @@ export class TaskiesAdapter implements Adapter {
       }
     } catch (error) {
       if (isVaultError(error, "Restored") || isVaultError(error, "Rollback")) {
-        if (run.memory?.access !== "server") throw new UnprovenError(OLDER_SERVER);
+        const restored = isVaultError(error, "Restored");
+        if (run.memory?.access !== "server") throw new UnprovenError(OLDER_SERVER, false, restored);
+        if (restored)
+          state.databaseRestore = [
+            ...new Set([...(state.databaseRestore ?? []), ...joinedLists(state)]),
+          ];
         this.forget(input.account.id);
         delete state.ring;
         delete state.sharing;
         this.reread(run);
+        if (restored) await this.readVault(input, run, true);
         run.groups = await opened();
       } else if (isVaultError(error, "OtherKey")) {
         throw new GroupError(OTHER_SHARING_KEY);
@@ -1239,6 +1342,126 @@ export class TaskiesAdapter implements Adapter {
     if (unread.length !== state.unread.length) this.reread(run);
     if (unread.length) state.unread = unread;
     else delete state.unread;
+  }
+
+  private async recoverMissing(
+    input: RunInput,
+    run: Run,
+    previouslyJoined: string[]
+  ): Promise<void> {
+    const joined = new Set([...previouslyJoined, ...joinedLists(run.state)]);
+    const levels = missingAfterRestore(input, joined, run.observed, run.readable);
+    const prepared = new Set(run.state.databaseRestoreFiles);
+    const files = new Set(prepared);
+    let exclusions = run.state.databaseRestore;
+    let external = joinedRestoreRecords(input, joined);
+    await this.resumeRestoreFiles(input, run, files, levels);
+    for (const candidates of levels) {
+      for (const batch of chunks(candidates, MAX_PUSH)) {
+        const staged: { candidate: RestoreCandidate; change: PushChange }[] = [];
+        for (const candidate of batch) {
+          const change = await this.restoreChange(input, run, candidate, prepared, files);
+          if (change) staged.push({ candidate, change });
+        }
+        if (exclusions !== run.state.databaseRestore) {
+          exclusions = run.state.databaseRestore;
+          external = joinedRestoreRecords(input, new Set(exclusions));
+        }
+        const push = staged.flatMap(({ candidate: { kind, row, dependencies }, change }) => {
+          const key = syncKey(run.account, kind, row.id);
+          if (
+            external.has(key) ||
+            dependencies.some((id) => external.has(id)) ||
+            input.stillRestorable?.(kind, row) === false
+          )
+            return [];
+          run.pushed.set(key, row);
+          return [change];
+        });
+        if (push.length) await this.exchange(input, run, push);
+        if (run.locked || run.formChanged) break;
+      }
+      if (run.locked || run.formChanged) break;
+    }
+    for (const id of run.restoredAttachments) files.delete(id);
+    if (files.size) {
+      run.state.databaseRestoreFiles = [...files];
+      run.incomplete = true;
+    } else delete run.state.databaseRestoreFiles;
+  }
+
+  private async resumeRestoreFiles(
+    input: RunInput,
+    run: Run,
+    files: Set<string>,
+    levels: RestoreCandidate[][]
+  ): Promise<void> {
+    if (!files.size) return;
+    const missing = new Set(
+      levels.flat().flatMap(({ kind, row }) => (kind === "attachments" ? [row.id] : []))
+    );
+    const local = new Map(input.snapshot.attachments.map((row) => [row.id, row]));
+    for (const id of files) {
+      if (missing.has(id)) continue;
+      const attachment = local.get(id);
+      const current = run.restoredAttachment(id);
+      const key = syncKey(run.account, "attachments", id);
+      if (
+        attachment &&
+        current &&
+        run.readable.has(key) &&
+        run.readable.has(syncKey(run.account, "tasks", current.taskId)) &&
+        attachment.taskId === current.taskId &&
+        attachment.size === current.size &&
+        attachment.sha256 === current.sha256
+      ) {
+        if (input.stillRestorable?.("attachments", attachment) === false) {
+          files.delete(id);
+          continue;
+        }
+        if (!(await input.restoreFileAvailable?.(attachment))) continue;
+        run.restoredAttachments.add(id);
+      } else if (!run.readable.has(key) && run.observed.get(key) === true) {
+        continue;
+      }
+      files.delete(id);
+    }
+  }
+
+  private async restoreChange(
+    input: RunInput,
+    run: Run,
+    { kind, row, dependencies }: RestoreCandidate,
+    prepared: ReadonlySet<string>,
+    files: Set<string>
+  ): Promise<PushChange | undefined> {
+    if (
+      dependencies.some((id) => !run.readable.has(id)) ||
+      input.stillRestorable?.(kind, row) === false
+    )
+      return;
+    if (kind === "attachments") {
+      if (!(await input.restoreFileAvailable?.(row as Attachment))) {
+        run.warn(
+          "Some attachment records were kept locally because their file bytes could not be uploaded."
+        );
+        run.incomplete = true;
+        return;
+      }
+      if (!prepared.has(row.id)) {
+        // Commit the upload intent before the server can accept the restored record.
+        files.add(row.id);
+        run.followUp = true;
+        return;
+      }
+    }
+    const data = await run.outgoing(kind, row.id, row, true);
+    if (!data) {
+      run.incomplete = true;
+      return;
+    }
+    const updatedAt = typeof row.updatedAt === "number" ? row.updatedAt : input.now;
+    return { kind, id: row.id, data, base: 0, updatedAt };
   }
 
   /**
@@ -1296,7 +1519,9 @@ export class TaskiesAdapter implements Adapter {
     let header = await this.vault.get(input);
     // The key may have been replaced since this device saw every record under it.
     let retired =
-      header && run.key && (header.kid !== run.key.kid || state.form !== header.kid || again)
+      header &&
+      run.key &&
+      (header.kid !== run.key.kid || state.form !== header.kid || state.databaseRestore || again)
         ? await this.vault.retired(input)
         : [];
     let key = run.key;

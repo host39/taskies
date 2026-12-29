@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use serde_json::json;
 use taskies_core::testing::MemoryRecords;
-use taskies_core::{Change, SyncService};
+use taskies_core::testing::e2ee::FixedVault;
+use taskies_core::{Change, NewMember, Role, SharingService, SyncService};
 use uuid::Uuid;
 
 fn task(id: &str, title: &str, updated_at: i64) -> Change {
@@ -113,4 +114,62 @@ async fn restore_origin_cannot_delete_or_move_a_row() {
             .all(|change| change.message.as_deref()
                 == Some("A zero base can only create a missing record."))
     );
+}
+
+#[tokio::test]
+async fn restoration_cannot_create_rows_in_a_joined_list() {
+    let records = Arc::new(MemoryRecords::default());
+    let service = SyncService::new(records.clone());
+    let sharing = SharingService::new(records, Arc::new(FixedVault::default()));
+    let owner = Uuid::new_v4();
+    let editor = Uuid::new_v4();
+    let project = Change {
+        kind: "projects".into(),
+        id: "work".into(),
+        data: Some(json!({"id":"work","name":"Work","createdAt":1,"updatedAt":1})),
+        updated_at: 1,
+        base: None,
+        source_list: None,
+    };
+    service
+        .sync(owner, 0, vec![project])
+        .await
+        .expect("project");
+    sharing
+        .invite(
+            owner,
+            "work",
+            NewMember {
+                user: editor,
+                role: Role::Editor,
+                invited_as: "Editor".into(),
+            },
+        )
+        .await
+        .expect("invite editor");
+    let invitation = sharing
+        .invitations(editor)
+        .await
+        .expect("invitations")
+        .remove(0);
+    sharing.accept(editor, invitation.id).await.expect("join");
+
+    let conditional = Change {
+        base: Some(0),
+        ..task("new", "Private copy", 10)
+    };
+    let refused = service
+        .sync(editor, 0, vec![conditional])
+        .await
+        .expect("restore reply");
+    assert!(refused.accepted.is_empty());
+    assert_eq!(
+        refused.rejected[0].message.as_deref(),
+        Some("Only records you own can be restored.")
+    );
+    let edited = service
+        .sync(editor, refused.cursor, vec![task("new", "New task", 10)])
+        .await
+        .expect("ordinary editor write");
+    assert_eq!(edited.accepted[0].id, "new");
 }
