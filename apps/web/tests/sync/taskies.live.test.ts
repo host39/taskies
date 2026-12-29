@@ -264,14 +264,17 @@ async function sharing(role: "editor" | "viewer") {
   if (!group) throw new Error("The shared list has no group.");
   const people = new Sharing(SERVER, ownerToken);
   const own = new Sharing(SERVER, memberToken);
-  const invited = await people.invite(list.id, { account: name, role });
+  const { id } = await people.find(list.id, name);
   const ownerGroups = await owner.sync.groups(owner.account);
-  await ownerGroups.admit(group, invited.id);
+  await ownerGroups.give(
+    group,
+    id,
+    async (keys) => (await people.invite(list.id, { id, account: name, role, keys })).keys
+  );
   const [invitation] = await own.invitations();
   expect(invitation).toMatchObject({ list: list.id, role });
   const memberGroups = await member.sync.groups(member.account);
   expect(await memberGroups.invited(invitation)).toBe("Home");
-  await memberGroups.join(group);
   await own.accept(invitation.id);
   await member.synced();
   const [, joined] = await people.members(list.id);
@@ -300,21 +303,26 @@ async function sealed(
     const { id: task } = await owner.workspace.addTask({ projectId: list, title: `${title} task` });
     await owner.synced();
     await owner.sync.encryptList(owner.account, list);
-    const joining = await people.invite(list, { account: name, role: "editor" });
+    const { id } = await people.find(list, name);
     const group = groupOf(owner.row, list) as string;
     const keys = await owner.sync.groups(owner.account);
-    const person = await keys.person(joining.id);
-    if (person) await keys.accept(person, true);
-    await keys.admit(group, joining.id);
+    const person = await keys.person(id);
+    if (!person) throw new Error("Missing sharing account");
+    await keys.accept(person, true);
+    await keys.give(
+      group,
+      id,
+      async (change) =>
+        (await people.invite(list, { id, account: name, role: "editor", keys: change })).keys
+    );
     const [invitation] = await own.invitations();
     const reader = await member.sync.groups(member.account);
     const inviter = await reader.person(invitation.owner);
     if (inviter) await reader.accept(inviter, true);
-    const other = { ...invitation, owner: joining.id };
+    const other = { ...invitation, owner: id };
     await expect(reader.invited(other)).rejects.toThrow("cannot be read");
     expect(await reader.invited(invitation)).toBe(title);
     await beforeJoin?.(owner, member, task, group);
-    await reader.join(group);
     await own.accept(invitation.id);
     lists.push({ list, group, task });
   }
@@ -691,7 +699,8 @@ async function sealed(
     await owner.synced();
     await closeToServer(member);
 
-    const joining = await people.invite(list, { account: name, role: "editor" });
+    const { id } = await people.find(list, name);
+    const { member: joining } = await people.invite(list, { id, account: name, role: "editor" });
     const keys = await owner.sync.groups(owner.account);
     const person = await keys.person(joining.id);
     expect(person?.familiarity).toBe("changed");
@@ -707,7 +716,6 @@ async function sealed(
     const inviter = await reader.person(invitation.owner);
     if (inviter) await reader.accept(inviter, true);
     expect(await reader.invited(invitation)).toBe("Home");
-    await reader.join(group);
     await own.accept(invitation.id);
     await member.synced();
     expect(member.task(task)?.title).toBe("Home task");
