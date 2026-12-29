@@ -431,8 +431,19 @@ const task = (projectId: string, id: string, title: string): Task =>
     const token = readSecret(affected.secret)?.token;
     expect(token).toBeTruthy();
     let lose = false;
+    // The disposable Etebase server uses SQLite. Let both accounts sync, but send
+    // their writes one at a time so a SQLite lock cannot replace the lost-response case.
+    let writes = Promise.resolve();
     const fetcher: Fetch = async (input, init) => {
-      const response = await fetch(input, init);
+      const write =
+        init?.method === "POST" && /\/collection\/(?:[^/]+\/item\/transaction\/)?$/.test(input);
+      const pending = write ? writes.then(() => fetch(input, init)) : fetch(input, init);
+      if (write)
+        writes = pending.then(
+          () => undefined,
+          () => undefined
+        );
+      const response = await pending;
       if (
         !lose ||
         !response.ok ||
