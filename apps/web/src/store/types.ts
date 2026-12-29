@@ -18,6 +18,8 @@ import type {
   ViewOptions,
 } from "@taskies/wasm";
 
+import type { Envelope } from "@taskies/wasm/crypto";
+
 /** Display options of one list (`today`, `project:<id>`, `label:<id>`, `filter:<id>`). */
 export type ViewSetting = { id: string; order: number; options: ViewOptions };
 
@@ -138,6 +140,8 @@ export type StoredSnooze = Snooze & {
 export type SyncMeta = {
   id: string;
   seq: number;
+  /** The sealed Taskies attachment record at this sequence, kept for file reads and retries. */
+  attachmentRecord?: Envelope;
   move?: ProjectMove;
   desktopSnoozes?: StoredSnooze[];
   summaryDay?: string;
