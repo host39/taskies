@@ -1,7 +1,9 @@
 //! Encrypted records for tests (`docs/e2ee.md`), from the crate that owns the format, and a vault
 //! port to go with them.
 
-use taskies_crypto::VaultStatus;
+use taskies_crypto::{KeyRing, VaultStatus};
+
+use crate::domains::sync::repositories::{OpenAccount, VaultJob};
 
 pub use taskies_crypto::testing::{envelope, file, group_kid, kid, shared, status};
 
@@ -24,10 +26,15 @@ impl crate::domains::sync::Vaults for FixedVault {
     async fn with_milestones(
         &self,
         _user: uuid::Uuid,
-        job: crate::domains::sync::repositories::VaultJob<'_>,
+        _groups: &[String],
+        job: VaultJob<'_>,
     ) -> crate::DomainResult<()> {
         if self.1 && *self.0.lock().expect("vault lock") == Some(kid()) {
-            job(taskies_crypto::testing::keys()).await?;
+            job(OpenAccount {
+                keys: taskies_crypto::testing::keys(),
+                ring: KeyRing::new(),
+            })
+            .await?;
         }
         Ok(())
     }

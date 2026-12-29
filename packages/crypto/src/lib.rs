@@ -17,7 +17,7 @@ mod tests;
 
 #[cfg(feature = "server")]
 pub use rsauth::vault::OsRandom;
-pub use rsauth::vault::{Keys, RetiredKey, sealed_size};
+pub use rsauth::vault::{HeldGroup, KeyRing, Keys, RetiredKey, sealed_size};
 pub use rsauth::{Refusal, VaultStatus, admit};
 
 /// The label of every encrypted record.
