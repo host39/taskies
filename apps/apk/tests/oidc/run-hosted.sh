@@ -50,8 +50,15 @@ resolve() {
   adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW \
     -c android.intent.category.BROWSABLE -d "$1" | tr -d '\r' | tail -1
 }
-# Resolve only. The installed browser must deliver the actual provider answer to Taskies.
-[[ $(resolve app.taskies:/oidc) == app.taskies/* ]] || { echo "Missing Taskies deep link"; exit 1; }
+# The installed browser must deliver the actual provider answer to the sole link handler.
+callback_handlers=$(adb shell cmd package query-activities --components -a android.intent.action.VIEW \
+  -c android.intent.category.BROWSABLE -d app.taskies:/oidc | tr -d '\r')
+if [[ "$callback_handlers" != app.taskies/.MainActivity &&
+      "$callback_handlers" != app.taskies/app.taskies.MainActivity ]]; then
+  echo "Expected MainActivity to be the only Taskies sign-in link handler." >&2
+  printf '%s\n' "$callback_handlers" >&2
+  exit 1
+fi
 handler=$(resolve http://127.0.0.1:16581/)
 browser=${handler%%/*}
 if [[ "$handler" != */* || ! "$browser" =~ ^[a-zA-Z0-9_.]+$ || "$browser" == android ]]; then

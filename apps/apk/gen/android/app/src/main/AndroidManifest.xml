@@ -65,6 +65,14 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- Only MainActivity receives the sign-in callback. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="org.chromium.arc.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="app.taskies" />
+            </intent-filter>
         </activity>
 
         <!-- Reminders (docs/reminders.md): rings, the buttons on them, the lock screen alarm,

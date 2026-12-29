@@ -23,7 +23,16 @@ use taskies_native::{commands, keys};
 
 /// The app's configuration and the web build.
 fn context() -> tauri::Context {
-    tauri::generate_context!()
+    let mut context = tauri::generate_context!();
+    if cfg!(target_os = "android") {
+        // Tauri's build-time config adds the filter to every activity with a closing tag.
+        // The manifest owns registration, while the plugin still needs the scheme at runtime.
+        context.config_mut().plugins.0.insert(
+            "deep-link".to_owned(),
+            serde_json::json!({"mobile": [{"scheme": ["app.taskies"], "appLink": false}]}),
+        );
+    }
+    context
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

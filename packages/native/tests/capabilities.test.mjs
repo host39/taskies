@@ -72,3 +72,17 @@ test("Android shares only the attachment cache and WebView camera pictures", () 
     '<cache-path name="opened_attachments" path="opened-attachments/" />',
   ]);
 });
+
+test("Android routes sign-in links only to the main activity", () => {
+  const manifest = read("apps/apk/gen/android/app/src/main/AndroidManifest.xml");
+  const handlers = Array.from(manifest.matchAll(/<activity\s+([^>]*?[^/])>([\s\S]*?)<\/activity>/g))
+    .filter(([, , body]) => body.includes('android:scheme="app.taskies"'))
+    .map(([, attributes, body]) => {
+      assert.match(body, /android:name="android\.intent\.action\.VIEW"/);
+      assert.match(body, /android:name="android\.intent\.category\.BROWSABLE"/);
+      assert.match(body, /android:name="android\.intent\.category\.DEFAULT"/);
+      return attributes.match(/android:name="([^"]+)"/)?.[1];
+    });
+  assert.deepEqual(handlers, [".MainActivity"]);
+  assert.equal(config("apps/apk/tauri.conf.json").plugins?.["deep-link"], undefined);
+});
