@@ -1,19 +1,29 @@
 // Self-signup with approval and password recovery: the API calls, what they send, and what the
 // recovery keeps in storage.
 
+import type { EnrollmentResponse } from "@rsauth/contracts";
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { loadTestCrypto } from "@test/domain";
 import { adminClient } from "@web/sync/admin";
 import {
   AuthError,
   decideSignup,
+  endedNote,
   enroll,
   forgotPassword,
   requestSignup,
   resetPassword,
   reviewSignup,
 } from "@web/sync/auth";
-import { forget, RECOVERY_KEY, recover, remember, waiting } from "@web/sync/recovery";
+import {
+  finishRecovery,
+  forget,
+  RECOVERY_KEY,
+  type RecoveryEnrollment,
+  recover,
+  remember,
+  waiting,
+} from "@web/sync/recovery";
 
 const SERVER = "https://auth.example";
 const PASSWORD = "correct horse battery";
@@ -134,29 +144,97 @@ describe("signup decision", () => {
 
 describe("password recovery", () => {
   test("forgot posts the trimmed address and returns the code's lifetime", async () => {
-    const { calls, fetcher } = server(json({ data: { expiresInSecs: 600 } }));
+    const { calls, fetcher } = server(json({ data: { expiresInSecs: 600 } }, 202));
     expect(await forgotPassword(SERVER, " jane@example.com ", fetcher)).toBe(600);
     expect(calls[0]?.url).toBe(`${SERVER}/api/auth/password/forgot`);
     expect(calls[0]?.body).toEqual({ email: "jane@example.com" });
   });
 
-  const RESET = { data: { enrollment: "enroll-1", expiresAt: "x", user: USER } };
+  const ENDED = { passkeysEnded: 1, signInEmail: "jane@example.com", contentNeedsKey: true };
+  const EXPIRES = "2026-12-01T10:00:00Z";
+  const RESET = {
+    data: {
+      enrollment: "enroll-1",
+      expiresAt: EXPIRES,
+      user: {
+        ...USER,
+        id: "00000000-0000-4000-8000-000000000001",
+        role: "user",
+        disabled: false,
+        createdAt: EXPIRES,
+        updatedAt: EXPIRES,
+      },
+      ...ENDED,
+    } satisfies EnrollmentResponse,
+  };
 
   test("reset sends the code with its address, or the token alone", async () => {
     const { calls, fetcher } = server(json(RESET), json(RESET));
     await resetPassword(SERVER, { email: " jane@example.com ", code: " ABCD-EFGH-E35D " }, fetcher);
-    await resetPassword(SERVER, { token: LINK }, fetcher);
+    expect(await resetPassword(SERVER, { token: LINK }, fetcher)).toEqual(RESET.data);
     expect(calls[0]?.url).toBe(`${SERVER}/api/auth/password/reset`);
     expect(calls[0]?.body).toEqual({ email: "jane@example.com", code: "ABCDEFGH" });
     expect(calls[1]?.body).toEqual({ token: LINK });
+    expect(calls[1]?.init.redirect).toBe("error");
   });
 
-  const ENDED = { passkeysEnded: 1, signInEmail: "jane@example.com", contentNeedsKey: true };
+  test("rejects malformed input before sending a request", async () => {
+    const { calls, fetcher } = server();
+    await expect(forgotPassword(SERVER, "not-an-address", fetcher)).rejects.toMatchObject({
+      name: "AuthError",
+      status: 400,
+      code: "VALIDATION_ERROR",
+      field: "email",
+    });
+    await expect(resetPassword(SERVER, { token: "" }, fetcher)).rejects.toMatchObject({
+      name: "AuthError",
+      status: 400,
+      code: "VALIDATION_ERROR",
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  test("keeps recovery throttling and invalid server replies as typed errors", async () => {
+    const { fetcher } = server(
+      json(
+        { error: "Try again later.", code: "RATE_LIMITED", details: { retryAfterSecs: 30 } },
+        429
+      ),
+      json({ data: { expiresInSecs: "600" } }, 202)
+    );
+    await expect(forgotPassword(SERVER, "jane@example.com", fetcher)).rejects.toMatchObject({
+      status: 429,
+      code: "RATE_LIMITED",
+      wait: 30,
+    });
+    await expect(forgotPassword(SERVER, "jane@example.com", fetcher)).rejects.toMatchObject({
+      name: "AuthError",
+      status: 202,
+      message: "This does not look like a Taskies server.",
+    });
+  });
+
+  test("a code bound to another server stays on the device", async () => {
+    const { calls, fetcher } = server();
+    await expect(
+      resetPassword(
+        "https://other.example",
+        { email: "jane@example.com", code: "ABCD-EFGH-E35D" },
+        fetcher
+      )
+    ).rejects.toMatchObject({ code: "INVALID_CODE", field: "code" });
+    expect(calls).toHaveLength(0);
+  });
 
   function enrolling() {
     const answer = Buffer.concat([POINT, POINT]).toString("base64url");
     return json({
-      data: { registration: "reg-1", registrationResponse: answer, username: "jane" },
+      data: {
+        registration: "reg-1",
+        registrationResponse: answer,
+        username: "jane",
+        expiresAt: EXPIRES,
+      },
     });
   }
 
@@ -239,21 +317,44 @@ describe("password recovery", () => {
     expect(calls).toHaveLength(0);
   });
 
-  test("recover redeems the token once and keeps the enrollment for a retry", async () => {
-    const held: { enrollment?: string } = {};
+  test("code recovery reports both revocations once and shows the current access state", async () => {
+    const { fetcher } = server(
+      json(RESET),
+      enrolling(),
+      json({ data: { passkeysEnded: 2, contentNeedsKey: false } })
+    );
+    const redeemed = await resetPassword(
+      SERVER,
+      { email: "jane@example.com", code: "ABCD-EFGH-E35D" },
+      fetcher
+    );
+    const set = await finishRecovery(SERVER, redeemed, PASSWORD, fetcher);
+    expect(set).toEqual({ username: "jane", passkeysEnded: 3, contentNeedsKey: false });
+    expect(endedNote(set)).toBe(
+      "Passkeys no longer sign in: add them again under Two-step sign-in."
+    );
+  });
+
+  test("link recovery keeps the enrollment and its revocations through a retry", async () => {
+    const held: { redeemed?: RecoveryEnrollment } = {};
     const first = server(json(RESET), json({ error: "down" }, 500));
     const failed = await recover(SERVER, LINK, PASSWORD, held, first.fetcher).catch((c) => c);
     expect(failed).toBeInstanceOf(AuthError);
-    expect(held.enrollment).toBe("enroll-1");
-    const second = server(enrolling(), json({ data: ENDED }));
-    expect(await recover(SERVER, LINK, PASSWORD, held, second.fetcher)).toEqual({
+    expect(held.redeemed).toMatchObject({ enrollment: "enroll-1", passkeysEnded: 1 });
+    const second = server(enrolling(), json({ data: { ...ENDED, passkeysEnded: 0 } }));
+    const set = await recover(SERVER, LINK, PASSWORD, held, second.fetcher);
+    expect(set).toEqual({
       ...ENDED,
       username: "jane",
     });
+    expect(endedNote(set)).toBe(
+      "Passkeys no longer sign in: add them again under Two-step sign-in. Codes mailed to jane@example.com can still sign in."
+    );
     expect(second.calls.map((call) => call.url)).toEqual([
       `${SERVER}/api/auth/opaque/enroll/start`,
       `${SERVER}/api/auth/opaque/enroll/finish`,
     ]);
+    expect(held.redeemed).toBeUndefined();
   });
 });
 

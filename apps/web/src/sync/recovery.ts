@@ -3,7 +3,8 @@
 // so the server and the address the recovery is for wait in localStorage: never the code or the
 // link's token. Without a stored request, only an explicit same-origin web link is eligible.
 
-import { enroll, type PasswordSet, resetPassword } from "@web/sync/auth";
+import type { EnrollmentResponse } from "@rsauth/contracts";
+import { enroll, resetPassword } from "@web/sync/auth";
 import { type KeyStore, recall } from "@web/sync/signin";
 import type { Fetch } from "@web/sync/types";
 import { z } from "zod";
@@ -44,6 +45,19 @@ export function forget(storage: KeyStore): void {
   storage.removeItem(RECOVERY_KEY);
 }
 
+export type RecoveryEnrollment = Pick<EnrollmentResponse, "enrollment" | "passkeysEnded">;
+
+export async function finishRecovery(
+  server: string,
+  redeemed: RecoveryEnrollment,
+  password: string,
+  fetcher?: Fetch
+) {
+  const set = await enroll(server, redeemed.enrollment, password, fetcher);
+  // The two counts come from separate revocations. The finish reports current access.
+  return { ...set, passkeysEnded: redeemed.passkeysEnded + set.passkeysEnded };
+}
+
 /**
  * Redeems the link's token and sets the new password in one go: every session of the account
  * ends. The token works once, so the enrollment it returns is kept in `held`: when setting the
@@ -54,11 +68,11 @@ export async function recover(
   server: string,
   token: string,
   password: string,
-  held: { enrollment?: string },
+  held: { redeemed?: RecoveryEnrollment },
   fetcher?: Fetch
-): Promise<PasswordSet & { username: string }> {
-  if (!held.enrollment) {
-    held.enrollment = (await resetPassword(server, { token }, fetcher)).enrollment;
-  }
-  return enroll(server, held.enrollment, password, fetcher);
+) {
+  held.redeemed ??= await resetPassword(server, { token }, fetcher);
+  const set = await finishRecovery(server, held.redeemed, password, fetcher);
+  delete held.redeemed;
+  return set;
 }
