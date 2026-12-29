@@ -26,7 +26,7 @@ Confirm the target URL, repository ID, owner, default branch, visibility, permis
 
 The layout, the layers and the commands for each language are in [code quality](../code-quality/SKILL.md). Another stack than Rust keeps the same folders and layers.
 
-Use the [RustInit starter and generator instructions](https://github.com/atb00ker/template-rust-init/blob/main/README.md#bootstrapping-a-new-project) for a new Rust application. Inspect the current generator and its exclusions. Generate in a fresh sibling directory, using the options that match the approved scope and existing Git setup.
+Use the [Rust template starter and generator instructions](https://github.com/atb00ker/template-rust-init/blob/main/README.md#bootstrapping-a-new-project) for a new Rust application. Inspect the current generator and its exclusions. Generate in a fresh sibling directory, using the options that match the approved scope and existing Git setup.
 
 Review the diff and import only in-scope files. Apply [platform scope](../ship-change/PLATFORMS.md) before adding native shells. Keep Git internals, real environment files, credentials, build caches and temporary design files out of the import. Preserve the target's license and history.
 
@@ -36,4 +36,4 @@ Confirm names, IDs, paths, imports, ports, database names, lockfiles and generat
 
 Verify a transfer against the repository ID, expected history, live default branch and current access. Update active URLs, dependency sources and lockfiles as needed. Preserve release pins and private Git identity settings.
 
-Keep reusable tooling in RustInit and operating preferences in the local development skills. For authorized upstream work, record scope, origin and applicability in `docs/template/changes.md`. Apply reviewed changes individually to authorized consumers and verify each project's checks.
+Keep reusable tooling in the Rust template and operating preferences in DotMCP. For authorized upstream work, record scope, origin and applicability in `docs/template/changes.md`. Apply reviewed changes individually to authorized consumers and verify each project's checks.

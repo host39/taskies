@@ -1,6 +1,6 @@
 ---
 name: build-tickets
-description: Build the open GitHub issues of a repository in order through one roadmap issue, until every unblocked ticket is merged or reported as blocked. Also the home of the rules for choosing, planning and delegating delivery work.
+description: Build the open GitHub issues of a repository in order, until every unblocked ticket is merged or reported as blocked. Also the home of the rules for choosing, planning and delegating delivery work.
 ---
 
 # Build Tickets
@@ -37,9 +37,11 @@ Autonomous mode is the owner's permission to merge your own tickets. It covers n
 6. If nothing can be built, say why and stop. If tickets are missing for a step of the roadmap, say so and let [create tickets](../create-tickets/SKILL.md) file them.
 7. The queue is fixed when the build starts. A ticket that is filed later joins it only when it is Critical or High, when a ticket in the queue cannot be finished without it, or when the owner adds it. All others wait for the next build, so that this one can end.
 
-## Keep One Roadmap Issue
+## Use the Roadmap Issue When Available
 
-Look for an open roadmap issue first and reuse it. Otherwise create one, named "Roadmap". It is a list and never a piece of work, so nobody picks it up, and its first line says so.
+Reuse the existing open roadmap issue if there is one. Create a single issue named "Roadmap" only when running Build Tickets as part of initial project setup. For an established project with no open roadmap issue, build from the existing GitHub issues in dependency order. A routine build, a fresh agent session, or a closed roadmap issue does not trigger creation.
+
+When using a roadmap issue, start it with a line that says it tracks the order of work and is not an implementation ticket.
 
 ```markdown
 > This issue only tracks the order of work. Do not implement it.
@@ -61,8 +63,8 @@ Look for an open roadmap issue first and reuse it. Otherwise create one, named "
 - Order the list by [platform scope](../ship-change/PLATFORMS.md), from the back end to the desktop. Leave out what the project does not have. Inside a part, order by dependency, then by the owner's priority, then by severity, then by the roadmap.
 - What the owner names as first goes before the order of the parts. Critical and High findings do too, in a first part named "Fix First". No ticket comes before one that it depends on.
 - macOS and Windows join the list after the owner has approved them and their work tickets exist.
-- Tick a ticket when its result is verified on the default branch, and add the pull request to its line. That is the checkpoint after each merge.
-- The roadmap issue is the only list of tickets. Keep no second one in a file or a comment. A [checkpoint](CHECKPOINT.md) holds only the steps inside one ticket and stands on that ticket.
+- After verifying the result on the default branch, tick the ticket and add the pull request to its line if a roadmap issue is in use. Otherwise, track the result on the work issue and its pull request.
+- When a roadmap issue is in use, keep the ordered list there. Otherwise, use the existing GitHub issue queue without creating a separate tracker. A [checkpoint](CHECKPOINT.md) holds only the steps inside one ticket and stands on that ticket.
 
 ## Plan a Ticket
 
@@ -79,7 +81,7 @@ Look for an open roadmap issue first and reuse it. Otherwise create one, named "
 4. Let the formatters and linters fix what they can. Then run the [local checks](../run-checks/SKILL.md).
 5. Open the pull request by [ship a change](../ship-change/SKILL.md), with `Closes #<number>` when it fulfills the whole ticket. When a part stays open, write down what is left and keep the ticket open.
 6. Get the pull request [reviewed](../review-project/SKILL.md) by an agent that did not write it, and fix the findings. The second and the third round look only at the open findings and the lines that changed since. When a finding of Medium or above is still open after the third round, do not merge. Label the ticket `human-blocked`, say what is open and go on with the next one. After the owner has decided, or a person asked for changes, the rounds start again at one and look only at that.
-7. Merge it when the [mode](#know-the-mode) allows it. Verify the result on the default branch and tick the roadmap. When it does not hold there, open the ticket again and fix that first.
+7. Merge it when the [mode](#know-the-mode) allows it. Verify the result on the default branch and update the roadmap issue if one is in use. When it does not hold there, open the ticket again and fix that first.
 8. Before the next ticket, read its new comments, labels and pull requests and compare it with the merged code.
 
 When a ticket turns out to be wrong or too big, say so in a comment. Split it when the parts are clear. Ask the owner when the outcome itself is in question. Work that you discover on the way becomes a new ticket in the [ticket format](../create-tickets/TICKET.md), unless the current one cannot be finished without it. Check first that no issue or pull request covers it.

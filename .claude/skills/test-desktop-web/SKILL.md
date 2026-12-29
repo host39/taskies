@@ -19,6 +19,12 @@ Follow .claude/skills/test-desktop-web/SKILL.md for <REPOSITORY_URL>, then test 
 - Inventory screens from routing, navigation, settings and role-based entry points. Include nested settings, deep links, dialogs, sidebars and hidden or conditional actions. For each item record the role, fixture, expected result and outcome.
 - Use empty, ordinary and dense data. Include long and multilingual text, rich or multiline notes, optional fields, nested records, edge dates and supported file types. Choose combinations that cross ownership, lifecycle and storage boundaries. Add focused combinations around prior regressions.
 
+## Plan Meaningful Combinations
+
+- Use the screen inventory as a coverage matrix. For each distinct screen and role, list its reachable controls, relevant data and UI states, the scenarios chosen, the expected result and the evidence. Cover every reachable control at least once in a role and state where it applies.
+- Combine conditions when they can change what is visible, what an action does or whether the result persists. Pair relevant roles and permissions, empty and dense fixtures, linked controls, supported themes and layouts, and request outcomes. Include applicable sequences such as filter then sort then paginate, edit then fail then retry, open a dialog then cancel or submit, and change a record then reload or sync. Try the opposite order when it can change the outcome.
+- Prioritize combinations around critical flows, conditional controls, shared components that behave differently across screens and past regressions. Use representative values where behavior is equivalent. Record important untested combinations and why they were skipped.
+
 ## Use Source Review to Find What to Exercise
 
 - Read route definitions, shared layouts and components. Look for route loaders, Suspense fallbacks or framework equivalents, error boundaries, empty states and conditional rendering. Map them to screens and the conditions that make them visible.
@@ -62,6 +68,7 @@ Fix issues within scope and walk the flow again in the browser. Compare similar 
 
 ## Close the Pass
 
-- Capture useful screenshots of important screens, visual defects and their fixes. Include the route, viewport, state and build in the notes. Record short clips or traces for transitions when still images miss the behavior. Redact private data and credentials before sharing.
+- Capture a screenshot of every in-scope screen in a representative settled state. Also capture distinct dialogs, overlays, and applicable loading, empty, error and recovery states where the layout or feedback changes. Record the route, viewport, theme, state and build. Use short clips or traces for transitions when still images miss the behavior.
+- Inspect the captures as a set. Compare related screens and their state variants against the app's design and shared components. Check visual hierarchy, spacing, alignment, typography, labels, contrast, overflow and whether loading and error feedback feel consistent. For a visual fix capture the same scenario before and after, then recheck neighboring screens that share the component. Redact private data and credentials before sharing.
 - Record each check as passed, failed, blocked or not run. Give defects a minimal reproduction, expected and actual results, build, environment and evidence. Use the existing tracker when authorized. Identify which flows used a real backend or a mock.
 - Start [mobile screen testing](../test-mobile-screens/SKILL.md) after the scoped desktop checks pass. Complete the main workflows and settings before declaring the desktop pass complete. Keep unresolved failures and coverage gaps visible. Report data preservation for the cases and fixtures actually verified.
