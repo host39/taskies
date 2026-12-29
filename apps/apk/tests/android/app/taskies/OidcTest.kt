@@ -34,7 +34,8 @@ class OidcTest {
     val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
     instrumentation.startActivitySync(intent)
     // The launcher disposes of the emulator after AndroidJUnitRunner reports the result.
-    app.until("the phone layout", "innerWidth < 768 && Boolean($browse)")
+    app.until("Today on the phone", "location.pathname === '/today' && innerWidth < 768 && Boolean($browse)")
+    app.until("network access before sign-in", "navigator.onLine")
     settings()
     connect(first)
     backToAccountList()
@@ -57,11 +58,22 @@ class OidcTest {
 
   private fun row(name: String) = named("main button.pref-row", name)
 
-  private fun openDrawer() {
-    if (app.evaluate("($browse)?.getAttribute('aria-expanded') === 'true'") != "true") {
-      app.tap(browse, "open Browse")
-    }
-    app.until("the Browse drawer to settle", """
+  private fun openDrawer(action: String) {
+    // Navigation closes the previous drawer after the route changes. Hit-test and activate
+    // Browse in one WebView turn so a change to the phone's bottom inset cannot move the target.
+    app.until("closed, reachable Browse before $action", """
+      (() => {
+        const button = $browse;
+        if (!button || button.disabled || button.getAttribute('aria-expanded') !== 'false') return false;
+        const rect = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        if (!button.contains(hit)) return false;
+        button.click();
+        return true;
+      })()
+    """)
+    app.until("Browse to expand before $action", "($browse)?.getAttribute('aria-expanded') === 'true'")
+    app.until("the Browse drawer to settle before $action", """
       (() => {
         const drawer = document.getElementById('sidebar');
         return drawer && !drawer.inert && Math.abs(drawer.getBoundingClientRect().left) < 1;
@@ -70,9 +82,8 @@ class OidcTest {
   }
 
   private fun menuItem(title: String) {
-    openDrawer()
-    app.tap(menu, "open More Options")
-    app.until("the More Options menu to settle", """
+    app.tap(menu, "open More Options for $title")
+    app.until("the More Options menu to settle before $title", """
       (() => {
         const panel = document.querySelector('[role=menu][aria-label="More Options"]:popover-open');
         return panel && !panel.getAnimations().some(animation =>
@@ -83,6 +94,7 @@ class OidcTest {
   }
 
   private fun settings() {
+    openDrawer("Settings")
     menuItem("Settings")
     app.until("the Settings index", "location.pathname === '/settings' && Boolean($accounts)")
     app.tap(accounts, "open Accounts and Sync")
@@ -176,7 +188,7 @@ class OidcTest {
 
   private fun publish(account: Account) {
     val title = "Project ${account.name}"
-    openDrawer()
+    openDrawer("adding $title")
     app.tap("""document.querySelector('nav[aria-label="Main"] button[aria-label="Add Project"]')""", "add project")
     val name = """input[aria-label="Project name"]"""
     input(name, title)
@@ -196,7 +208,9 @@ class OidcTest {
       document.querySelector('main h1')?.textContent.trim() === '$title' && location.pathname.startsWith('/projects/')
         ? decodeURIComponent(location.pathname.slice('/projects/'.length)) : null
     """)
+    openDrawer("syncing $title")
     menuItem("Sync Now")
+    // Sync Now closes the menu and leaves the drawer open on the project.
     menuItem("Accounts")
     waitForAccountList()
     app.until("synced ${account.name} project", synced(account))
