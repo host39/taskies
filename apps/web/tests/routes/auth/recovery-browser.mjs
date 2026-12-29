@@ -12,6 +12,9 @@ const token = "disposable-browser-recovery-proof";
 const password = "disposable browser fixture password";
 const reset = "/api/auth/password/reset";
 const requests = [];
+const setupRequests = [];
+const passwordForm = `document.querySelector('form[aria-label="Choose a New Password"]')`;
+let setup = "enabled";
 const types = {
   ".html": "text/html",
   ".js": "text/javascript",
@@ -25,13 +28,18 @@ const server = createServer(async (request, response) => {
     const { pathname } = new URL(request.url, "http://127.0.0.1");
     response.setHeader("Cache-Control", "no-store");
     if (pathname === "/api/auth/setup" && request.method === "GET") {
+      setupRequests.push(request.url);
+      if (setup === "unavailable") {
+        response.writeHead(503).end();
+        return;
+      }
       response.writeHead(200, { "Content-Type": "application/json" }).end(
         JSON.stringify({
           data: {
             needsSetup: false,
             registration: "off",
             methods: ["password"],
-            passwordRecovery: true,
+            passwordRecovery: setup === "enabled",
           },
         })
       );
@@ -71,9 +79,133 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 try {
   await withPage(verify);
   await withPage(verifyResize);
+  await withPage(verifySetupModes);
+  await withPage(verifyForeignSender);
 } finally {
   server.closeAllConnections();
   server.close();
+}
+
+function link(sender) {
+  const url = new URL("/auth/recover", origin);
+  url.searchParams.set("server", sender);
+  url.hash = new URLSearchParams({ token });
+  return url.href;
+}
+
+async function alert(page, message) {
+  await check(message, () =>
+    page(
+      `document.querySelector('[role="alert"]')?.textContent.includes(${JSON.stringify(message)})`
+    )
+  );
+  assert.equal(await page(`Boolean(${passwordForm})`), false);
+  assert.equal(await page("location.href"), `${origin}/auth/recover`);
+}
+
+function button(label) {
+  return `[...document.querySelectorAll('button')].find(
+    button => button.textContent.trim() === ${JSON.stringify(label)}
+  )`;
+}
+
+async function click(page, label) {
+  const control = button(label);
+  await check(label, () => page(`Boolean((${control})?.matches(':enabled'))`));
+  await page(`${control}.click()`);
+}
+
+async function type(page, send, selector, text) {
+  const field = `document.querySelector(${JSON.stringify(selector)})`;
+  await check(selector, () => page(`Boolean(${field})`));
+  assert(await page(`${field}.focus(); document.activeElement === ${field}`));
+  await send("Input.insertText", { text });
+}
+
+async function openAccount(page, send) {
+  await send("Page.navigate", { url: `${origin}/settings/accounts?add=taskies` });
+  await type(page, send, 'input[type="url"]', origin);
+  await click(page, "Next");
+}
+
+async function verifySetupModes({ page, send }) {
+  const before = setupRequests.length;
+  const resets = requests.length;
+  setup = "disabled";
+  try {
+    await send("Page.navigate", { url: link(origin) });
+    await alert(page, "Password recovery is unavailable on this server.");
+    assert.equal(
+      await page(`document.querySelector('a[href="/settings/accounts"]')?.textContent.trim()`),
+      "Go to settings"
+    );
+
+    setup = "unavailable";
+    await send("Page.navigate", { url: link(origin) });
+    await alert(page, "Could not check password recovery on this server.");
+    setup = "enabled";
+    await click(page, "Try Again");
+    await check("the password form after retry", () => page(`Boolean(${passwordForm})`));
+
+    const checks = setupRequests.slice(before);
+    assert.equal(checks.length, 3);
+    assert(
+      checks.every((url) => url === "/api/auth/setup"),
+      "Setup must not receive the proof"
+    );
+    assert.equal(requests.length, resets, "Checking availability must not redeem the proof");
+    assert(
+      await page(`![localStorage, sessionStorage].some(storage =>
+        JSON.stringify(storage).includes(${JSON.stringify(token)}))`),
+      "The recovery proof must stay out of browser storage"
+    );
+
+    setup = "disabled";
+    await openAccount(page, send);
+    await check("the password sign-in form", () =>
+      page(`Boolean(document.querySelector('input[autocomplete="current-password"]'))`)
+    );
+    assert.equal(await page(`Boolean(${button("Forgot password?")})`), false);
+    process.stdout.write("Recovery honors disabled mail and retries an unavailable setup check.\n");
+  } finally {
+    setup = "enabled";
+  }
+}
+
+async function verifyForeignSender({ page, send }) {
+  let observed = 0;
+  const other = createServer((_request, reply) => {
+    observed++;
+    reply.writeHead(403).end();
+  });
+  other.listen(0, "127.0.0.1");
+  await once(other, "listening");
+  const before = setupRequests.length;
+  const resets = requests.length;
+  const foreign = `http://127.0.0.1:${other.address().port}`;
+  try {
+    await send("Page.navigate", { url: link(foreign) });
+    await alert(page, "This browser did not ask for this link");
+
+    const waiting = {
+      server: origin,
+      email: "fixture@example.test",
+      expiresAt: Date.now() + 60_000,
+    };
+    await page(
+      `localStorage.setItem("taskies.password-recovery", ${JSON.stringify(JSON.stringify(waiting))})`
+    );
+    await send("Page.navigate", { url: link(foreign) });
+    await alert(page, "This link is for a different server.");
+
+    assert.equal(observed, 0, "A foreign sender must never become a request destination");
+    assert.equal(setupRequests.length, before, "A mismatched link must not start a setup check");
+    assert.equal(requests.length, resets, "A mismatched link must never redeem its proof");
+    process.stdout.write("Mismatched recovery links left both loopback servers untouched.\n");
+  } finally {
+    other.closeAllConnections();
+    other.close();
+  }
 }
 
 async function verifyResize({ page, send }) {
@@ -84,27 +216,12 @@ async function verifyResize({ page, send }) {
       deviceScaleFactor: 1,
       mobile: false,
     });
-  const click = async (label) => {
-    const button = `[...document.querySelectorAll("button")].find(
-      button => button.textContent.trim() === ${JSON.stringify(label)} && !button.disabled
-    )`;
-    await check(label, () => page(`Boolean(${button})`));
-    await page(`${button}.click()`);
-  };
-  const type = async (selector, text) => {
-    const field = `document.querySelector(${JSON.stringify(selector)})`;
-    await check(selector, () => page(`Boolean(${field})`));
-    assert(await page(`${field}.focus(); document.activeElement === ${field}`));
-    await send("Input.insertText", { text });
-  };
   await width(1280);
-  await send("Page.navigate", { url: `${origin}/settings/accounts?add=taskies` });
-  await type('input[type="url"]', origin);
-  await click("Next");
-  await click("Forgot password?");
+  await openAccount(page, send);
+  await click(page, "Forgot password?");
   const address = "resize@example.test";
   const field = 'input[type="email"]';
-  await type(field, address);
+  await type(page, send, field, address);
   const value = `document.querySelector(${JSON.stringify(field)})?.value`;
   assert.equal(await page(value), address);
   for (const viewport of [390, 1280]) {
@@ -130,7 +247,7 @@ async function verify({ page, send }) {
     `localStorage.setItem("taskies.password-recovery", ${JSON.stringify(JSON.stringify(waiting))})`
   );
   await send("Page.navigate", { url: `${origin}/auth/recover#token=${token}` });
-  const form = `document.querySelector('form[aria-label="Choose a New Password"]')`;
+  const form = passwordForm;
   await check("the recovery form", () => page(`Boolean(${form})`));
   assert.equal(await page("location.href"), `${origin}/auth/recover`);
   assert.equal(requests.length, 0, "Opening the link must not request a password reset");
