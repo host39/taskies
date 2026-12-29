@@ -9,7 +9,10 @@ import type { BackupPreview } from "@contracts/generated/BackupPreview";
 import type { BackupSettings } from "@contracts/generated/BackupSettings";
 import type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 import type { ErrorResponse } from "@contracts/generated/ErrorResponse";
+import type { FindPersonRequest } from "@contracts/generated/FindPersonRequest";
+import type { FoundPerson } from "@contracts/generated/FoundPerson";
 import type { HealthResponse } from "@contracts/generated/HealthResponse";
+import type { InvitedMember } from "@contracts/generated/InvitedMember";
 import type { InviteMemberRequest } from "@contracts/generated/InviteMemberRequest";
 import type { ListInvitation } from "@contracts/generated/ListInvitation";
 import type { ListMember } from "@contracts/generated/ListMember";
@@ -23,10 +26,13 @@ import type { PushChange } from "@contracts/generated/PushChange";
 import type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 import type { RecordVersion } from "@contracts/generated/RecordVersion";
 import type { RejectedChange } from "@contracts/generated/RejectedChange";
+import type { RemovedMember } from "@contracts/generated/RemovedMember";
+import type { RemoveMemberRequest } from "@contracts/generated/RemoveMemberRequest";
 import type { RestoreRequest } from "@contracts/generated/RestoreRequest";
 import type { RestoreResult } from "@contracts/generated/RestoreResult";
 import type { RetireProjectRequest } from "@contracts/generated/RetireProjectRequest";
 import type { RootResponse } from "@contracts/generated/RootResponse";
+import type { SavedKeys } from "@contracts/generated/SavedKeys";
 import type { SharedList } from "@contracts/generated/SharedList";
 import type { SyncRecord } from "@contracts/generated/SyncRecord";
 import type { SyncRequest } from "@contracts/generated/SyncRequest";
@@ -48,7 +54,10 @@ export type { BackupSettings } from "@contracts/generated/BackupSettings";
 export type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 export type { DetailsResponse } from "@contracts/generated/DetailsResponse";
 export type { ErrorResponse } from "@contracts/generated/ErrorResponse";
+export type { FindPersonRequest } from "@contracts/generated/FindPersonRequest";
+export type { FoundPerson } from "@contracts/generated/FoundPerson";
 export type { HealthResponse } from "@contracts/generated/HealthResponse";
+export type { InvitedMember } from "@contracts/generated/InvitedMember";
 export type { InviteMemberRequest } from "@contracts/generated/InviteMemberRequest";
 export type { ListInvitation } from "@contracts/generated/ListInvitation";
 export type { ListMember } from "@contracts/generated/ListMember";
@@ -65,10 +74,13 @@ export type { PushChange } from "@contracts/generated/PushChange";
 export type { ReadyResponse } from "@contracts/generated/ReadyResponse";
 export type { RecordVersion } from "@contracts/generated/RecordVersion";
 export type { RejectedChange } from "@contracts/generated/RejectedChange";
+export type { RemovedMember } from "@contracts/generated/RemovedMember";
+export type { RemoveMemberRequest } from "@contracts/generated/RemoveMemberRequest";
 export type { RestoreRequest } from "@contracts/generated/RestoreRequest";
 export type { RestoreResult } from "@contracts/generated/RestoreResult";
 export type { RetireProjectRequest } from "@contracts/generated/RetireProjectRequest";
 export type { RootResponse } from "@contracts/generated/RootResponse";
+export type { SavedKeys } from "@contracts/generated/SavedKeys";
 export type { SharedList } from "@contracts/generated/SharedList";
 export type { SyncRecord } from "@contracts/generated/SyncRecord";
 export type { SyncRequest } from "@contracts/generated/SyncRequest";
@@ -400,10 +412,40 @@ export const listInvitationSchema = z.object({
   role: listRoleSchema,
 }) satisfies z.ZodType<ListInvitation>;
 
+export const findPersonRequestSchema = z.object({
+  account: z.string(),
+}) satisfies z.ZodType<FindPersonRequest>;
+
+export const foundPersonSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+}) satisfies z.ZodType<FoundPerson>;
+
 export const inviteMemberRequestSchema = z.object({
+  id: z.string(),
   account: z.string(),
   role: listRoleSchema,
+  keys: z.unknown().optional(),
 }) satisfies z.ZodType<InviteMemberRequest>;
+
+export const savedKeysSchema = z.object({
+  history: z.string(),
+  position: seqSchema,
+  revision: seqSchema.optional(),
+}) satisfies z.ZodType<SavedKeys>;
+
+export const invitedMemberSchema = z.object({
+  member: listMemberSchema,
+  keys: savedKeysSchema.optional(),
+}) satisfies z.ZodType<InvitedMember>;
+
+export const removeMemberRequestSchema = z.object({
+  keys: z.unknown().optional(),
+}) satisfies z.ZodType<RemoveMemberRequest>;
+
+export const removedMemberSchema = z.object({
+  keys: savedKeysSchema.optional(),
+}) satisfies z.ZodType<RemovedMember>;
 
 export const memberRoleRequestSchema = z.object({
   role: listRoleSchema,
