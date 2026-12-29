@@ -139,6 +139,25 @@ test("a retry that commits after its deadline rings the saved snooze without shi
   expect(rings[2]?.alarm).toMatchObject({ taskId: task.id, at: until, reason: { kind: "snooze" } });
 });
 
+test("quiet hours keep an expired desktop snooze retry until it can ring", async () => {
+  const { store, workspace, task, reminders, rings, check } = await reminderFixture();
+  store.blocked = true;
+  await expect(reminders.handle(task.id, "snooze", pressed)).rejects.toThrow("refused the snooze");
+  await check(pressed + 16 * 60_000);
+
+  await workspace.setQuietHours({ start: "10:05:00", end: "10:30:00" });
+  store.blocked = false;
+  await check(pressed + 20 * 60_000);
+  expect(rings.map(({ alarm }) => alarm.reason.kind)).toEqual(["due", "due"]);
+
+  await check(pressed + 30 * 60_000);
+  expect(rings[2]?.alarm).toMatchObject({
+    taskId: task.id,
+    at: "2026-12-10T10:30:00",
+    reason: { kind: "snooze" },
+  });
+});
+
 test("a pending action for an older occurrence cannot defer the next one", async () => {
   const { store, workspace, task, reminders, check, rings } = await reminderFixture();
   store.blocked = true;

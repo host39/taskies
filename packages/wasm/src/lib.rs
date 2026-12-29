@@ -266,6 +266,20 @@ pub fn next_occurrence(due: JsValue, recurrence: JsValue, local: &str) -> Result
     write(&recurrence::next(due, &recurrence, local).map_err(reject)?)
 }
 
+/// End of the current quiet window, or null when reminders may ring.
+#[wasm_bindgen(js_name = quietUntil)]
+pub fn quiet_until(local: &str, options: JsValue) -> Result<JsValue, JsError> {
+    let options: ReminderOptions = read(options)?;
+    write(&options.quiet_until(parse_local(local)?))
+}
+
+/// Local quiet windows for projection onto the device clock.
+#[wasm_bindgen(js_name = quietWindows)]
+pub fn quiet_windows(after: &str, until: &str, options: JsValue) -> Result<JsValue, JsError> {
+    let options: ReminderOptions = read(options)?;
+    write(&options.quiet_windows(parse_local(after)?, parse_local(until)?))
+}
+
 /// The alarms that ring in `(after, until]` (local `YYYY-MM-DDTHH:MM:SS`), one per task.
 #[wasm_bindgen(js_name = dueAlarms)]
 pub fn due_alarms(

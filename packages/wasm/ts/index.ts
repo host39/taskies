@@ -46,6 +46,8 @@ import type { Preset } from "#generated/Preset";
 import type { Project } from "#generated/Project";
 import type { ProjectPatch } from "#generated/ProjectPatch";
 import type { QuickAdd } from "#generated/QuickAdd";
+import type { QuietHours } from "#generated/QuietHours";
+import type { QuietWindow } from "#generated/QuietWindow";
 import type { RecordKind } from "#generated/RecordKind";
 import type { Recurrence } from "#generated/Recurrence";
 import type { Reminder } from "#generated/Reminder";
@@ -125,6 +127,8 @@ export type {
   Project,
   ProjectPatch,
   QuickAdd,
+  QuietHours,
+  QuietWindow,
   RecordKind,
   Recurrence,
   Reminder,
@@ -306,6 +310,20 @@ export function setRecurrence(
 /** The next due date after a completion at `local`, or `null` when the series ends. */
 export function nextOccurrence(due: Due, recurrence: Recurrence, local: string): Due | null {
   return wasm.nextOccurrence(due, recurrence, local) ?? null;
+}
+
+/** Local end of quiet hours, or null when reminders may ring. */
+export function quietUntil(local: string, options: ReminderOptions = {}): string | null {
+  return wasm.quietUntil(local, options) ?? null;
+}
+
+/** Full local quiet windows intersecting the given range, including the current window. */
+export function quietWindows(
+  after: string,
+  until: string,
+  options: ReminderOptions = {}
+): QuietWindow[] {
+  return wasm.quietWindows(after, until, options);
 }
 
 /**

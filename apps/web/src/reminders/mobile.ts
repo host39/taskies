@@ -153,7 +153,13 @@ export async function scheduleAndroidReminders(
   const after = localDateTime(now);
   const until = localDateTime(new Date(now.getTime() + DAYS * 86_400_000));
   const active = tasks.filter((task) => task.completedAt === null && task.reminders?.length);
-  const upcoming = upcomingAlarms(active, [], after, until, options, LIMIT);
+  const { quietHours, ...timing } = options;
+  const upcoming = upcomingAlarms(active, [], after, until, timing, LIMIT);
+  // Raw recent times let Android recognize reminders it postponed and distinguish them
+  // from edits or deletions. The history does not take slots from the future schedule.
+  const yesterday = new Date(Date.parse(`${after}Z`) - 86_400_000).toISOString().slice(0, 19);
+  const maxRecent = active.reduce((total, task) => total + (task.reminders?.length ?? 0), 0);
+  const recent = upcomingAlarms(active, [], yesterday, after, timing, maxRecent);
   const byId = new Map(active.map((task) => [task.id, task]));
   const memory = local();
   const stored = storedSnoozes(memory);
@@ -166,6 +172,8 @@ export async function scheduleAndroidReminders(
     alarms: JSON.stringify([...toScheduled(upcoming, byId), ...snoozes]),
     taskIds: [...byId.keys()],
     occurrences: JSON.stringify(occurrences),
+    quietHours: quietHours ? JSON.stringify(quietHours) : undefined,
+    recentAlarms: JSON.stringify(toScheduled(recent, byId)),
   });
   const sent = new Set(snoozes.map((snooze) => snooze.taskId));
   forgetStoredSnoozes(

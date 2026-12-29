@@ -31,6 +31,7 @@ tracing.workspace = true
 android-native-keyring-store.workspace = true
 jni.workspace = true
 jni-keyring.workspace = true
+taskies-domain = { path = "../../packages/domain" }
 
 # The workspace lints, except `unsafe_code`: deny instead of forbid, so the JNI entry points
 # Android's background workers call (`src/background.rs`, `src/sync.rs`) can allow it.

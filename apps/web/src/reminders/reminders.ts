@@ -10,6 +10,7 @@ import {
   type Alarm,
   dueAlarms,
   nextAlarm,
+  quietUntil,
   type ReminderOptions,
   snoozeTask,
   type Task,
@@ -17,6 +18,7 @@ import {
 import { log } from "@web/logging";
 import { calendarDelivery } from "@web/reminders/calendar";
 import type { DesktopSnoozes } from "@web/reminders/desktop";
+import { isQuiet, reminderOptions } from "@web/reminders/options";
 import type { Sound } from "@web/reminders/siren";
 import type { StoredSnooze } from "@web/store/types";
 import type { Sync } from "@web/sync/engine";
@@ -155,7 +157,13 @@ type Ringing = {
 /** A repeat belongs to one occurrence, even when completing it keeps the task open. */
 function stillDue(ringing: Ringing, task: Task, options: ReminderOptions): boolean {
   const { alarm, task: original } = ringing;
-  if (task === original && options.time === ringing.options.time) return true;
+  if (
+    task === original &&
+    options.time === ringing.options.time &&
+    options.quietHours?.start === ringing.options.quietHours?.start &&
+    options.quietHours?.end === ringing.options.quietHours?.end
+  )
+    return true;
   if (task.createdAt !== original.createdAt || !task.reminders?.length) return false;
   // Fired snoozes have already been pruned. Keep repeating only for the same dates.
   if (alarm.reason.kind === "snooze") {
@@ -250,8 +258,7 @@ export class Reminders {
   }
 
   options(): ReminderOptions {
-    const time = this.workspace.settings().reminderTime;
-    return time ? { time } : {};
+    return reminderOptions(this.workspace.settings());
   }
 
   /** The next time any task rings, as a local `YYYY-MM-DDTHH:MM:SS`, or `null` this week. */
@@ -262,40 +269,64 @@ export class Reminders {
 
   /** Rings what fell due since the last check, and repeats rings that are not handled. */
   async check(): Promise<void> {
-    let retried: PendingSnooze[] = [];
-    if (this.desktopSnoozes) {
-      const checking = this.checking;
-      await this.desktopSnoozes.load();
-      retried = await this.savePendingSnoozes().catch((error: unknown) => {
-        log("warn", "web.reminders.snooze.retry.failed", { error: String(error) });
-        return [];
-      });
-      if (checking !== this.checking) return;
-    }
+    if (this.waitThroughQuietHours()) return;
+    const checking = this.checking;
+    const retried = this.desktopSnoozes ? await this.retryDesktopSnoozes(this.desktopSnoozes) : [];
+    if (checking !== this.checking) return;
     const now = this.clock();
     const until = localDateTime(new Date(now));
     const after = this.read(LAST) ?? until;
+    const check = ++this.checking;
+    if (this.waitThroughQuietHours(now)) return;
     if (until <= after && !retried.length) {
-      this.write(LAST, until);
+      // A repeated local hour maps to its first occurrence. Keep the prior cursor until the
+      // clock catches up, so alarms delivered after quiet hours don't ring again in the fold.
+      if (!this.isRepeatedQuietHour(now, until)) this.write(LAST, until);
       return;
     }
-    const check = ++this.checking;
     const calendar = this.sync?.getState().accounts.some((account) => account.kind === "caldav")
       ? await this.allowed()
       : false;
-    if (check !== this.checking) return;
+    if (check !== this.checking || this.waitThroughQuietHours()) return;
     this.write(LAST, until);
     const options = this.options();
-    const alarms = dueAlarms(this.tasks(calendar), this.snoozes(), after, until, options);
-    this.includeExpiredRetries(alarms, retried, after, until, calendar);
+    // During a clock transition the resolved window may differ from its civil times.
+    // The device check above has already established whether this check can deliver.
+    const timing = quietUntil(until, options) === null ? options : { time: options.time };
+    const alarms = dueAlarms(this.tasks(calendar), this.snoozes(), after, until, timing);
+    this.includeExpiredRetries(alarms, retried, after, until, calendar, timing);
     this.prune(until);
+    this.queueAlarms(alarms, after, calendar, options);
+    for (const [taskId, ringing] of this.ringing) {
+      await this.ring(taskId, ringing, now, calendar);
+    }
+  }
+
+  private queueAlarms(
+    alarms: Alarm[],
+    after: string,
+    calendar: boolean,
+    options: ReminderOptions
+  ): void {
     for (const alarm of alarms) {
       const task = this.task(alarm.taskId, calendar);
       if (task) this.ringing.set(alarm.taskId, { count: 0, last: 0, alarm, after, task, options });
     }
-    for (const [taskId, ringing] of this.ringing) {
-      await this.ring(taskId, ringing, now, calendar);
-    }
+  }
+
+  private async retryDesktopSnoozes(desktop: DesktopSnoozes): Promise<PendingSnooze[]> {
+    await desktop.load();
+    if (this.waitThroughQuietHours()) return [];
+    return this.savePendingSnoozes().catch((error: unknown) => {
+      log("warn", "web.reminders.snooze.retry.failed", { error: String(error) });
+      return [];
+    });
+  }
+
+  private isRepeatedQuietHour(now: number, local: string): boolean {
+    return (
+      Boolean(this.options().quietHours) && Date.parse(local) < Math.floor(now / 1_000) * 1_000
+    );
   }
 
   /** A retry can commit after its deadline. Ring only that task from the missed window. */
@@ -304,23 +335,36 @@ export class Reminders {
     retried: PendingSnooze[],
     after: string,
     until: string,
-    calendar: boolean
+    calendar: boolean,
+    timing: ReminderOptions
   ): void {
     for (const { snooze, pressed } of retried) {
       if (snooze.until > after || snooze.until > until || !this.activeSnooze(snooze)) continue;
       const task = this.task(snooze.taskId, calendar);
       if (!task?.reminders?.length) continue;
-      const [alarm] = dueAlarms([task], [snooze], pressed, snooze.until, this.options());
+      const [alarm] = dueAlarms([task], [snooze], pressed, until, timing);
       if (alarm && !alarms.some(({ taskId }) => taskId === task.id)) alarms.push(alarm);
     }
+  }
+
+  /** Keep deferred alarms and snoozes pending while the device is quiet. */
+  private waitThroughQuietHours(now = this.clock()): boolean {
+    if (!isQuiet(now, this.options())) return false;
+    for (const taskId of this.ringing.keys()) this.sound?.stop(taskId);
+    return true;
   }
 
   private active(taskId: string, ringing: Ringing, calendar = true): Task | undefined {
     // A dismissal, shutdown or newer alarm can overtake an asynchronous notification.
     if (this.ringing.get(taskId) !== ringing) return;
     const task = this.task(taskId, calendar);
-    if (!task || task.completedAt !== null || !stillDue(ringing, task, this.options())) {
+    const options = this.options();
+    if (!task || task.completedAt !== null || !stillDue(ringing, task, options)) {
       this.drop(taskId);
+      return;
+    }
+    if (isQuiet(this.clock(), options)) {
+      this.sound?.stop(taskId);
       return;
     }
     return task;

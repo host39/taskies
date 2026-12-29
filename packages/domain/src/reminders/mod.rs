@@ -16,6 +16,9 @@
 //! - Completed tasks never ring. A recurring task rings for its current occurrence; completing
 //!   it moves the dates, and the reminders with them.
 
+mod quiet;
+pub use quiet::{QuietHours, QuietWindow};
+
 #[cfg(test)]
 mod tests;
 
@@ -41,6 +44,13 @@ pub struct Options {
     #[cfg_attr(feature = "ts", ts(type = "string", optional))]
     #[serde(default = "default_time")]
     pub time: Time,
+    #[serde(
+        default,
+        deserialize_with = "quiet::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub quiet_hours: Option<QuietHours>,
 }
 
 fn default_time() -> Time {
@@ -49,7 +59,10 @@ fn default_time() -> Time {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { time: DEFAULT_TIME }
+        Self {
+            time: DEFAULT_TIME,
+            quiet_hours: None,
+        }
     }
 }
 
@@ -116,6 +129,15 @@ pub fn first(
     due: Option<&Due>,
     options: &Options,
 ) -> Option<DateTime> {
+    scheduled(reminder, start, due, options).map(|at| options.delivery(at))
+}
+
+fn scheduled(
+    reminder: &Reminder,
+    start: Option<&Due>,
+    due: Option<&Due>,
+    options: &Options,
+) -> Option<DateTime> {
     match (reminder, start, due) {
         (Reminder::AtDateTime { at }, _, _) => Some(*at),
         (Reminder::AtStart, Some(start), _) => Some(ring(start, options)),
@@ -145,7 +167,7 @@ fn candidates(task: &Task, until: DateTime, options: &Options) -> Vec<(DateTime,
         };
         let at = match (reminder, &task.due) {
             (Reminder::Overdue, Some(due)) => overdue(due, until, options),
-            _ => first(reminder, task.start.as_ref(), task.due.as_ref(), options),
+            _ => scheduled(reminder, task.start.as_ref(), task.due.as_ref(), options),
         };
         found.extend(at.map(|at| (at, reason)));
     }
@@ -160,6 +182,11 @@ pub fn due(
     until: DateTime,
     options: &Options,
 ) -> Vec<Alarm> {
+    // The caller holds its last check while quiet. Rewinding it would replay alarms
+    // already delivered before quiet hours were enabled.
+    if options.quiet_until(until).is_some() {
+        return Vec::new();
+    }
     let mut alarms: Vec<Alarm> = tasks
         .iter()
         .filter(|task| !task.is_completed())
@@ -177,7 +204,7 @@ pub fn due(
                 .max_by_key(|(at, reason)| (*at, *reason == Reason::DateTime))
                 .map(|(at, reason)| Alarm {
                     task_id: task.id.clone(),
-                    at,
+                    at: options.delivery(at),
                     reason,
                     mode: task.reminder_mode,
                 })
@@ -195,7 +222,8 @@ pub fn next(
     horizon: i64,
     options: &Options,
 ) -> Option<DateTime> {
-    let until = after.checked_add(horizon.days()).ok()?;
+    let until = options.cursor(after.checked_add(horizon.days()).ok()?);
+    let after = options.cursor(after);
     let mut earliest: Option<DateTime> = None;
     for task in tasks.iter().filter(|task| !task.is_completed()) {
         let snooze = snoozes.iter().find(|snooze| snooze.task_id == task.id);
@@ -207,7 +235,7 @@ pub fn next(
             earliest = Some(earliest.map_or(at, |current| current.min(at)));
         }
     }
-    earliest
+    earliest.map(|at| options.delivery(at))
 }
 
 /// A task's alarm times after `after`: fixed ones, and the next "when overdue" ring.
@@ -240,6 +268,8 @@ pub fn upcoming(
     options: &Options,
     limit: usize,
 ) -> Vec<Alarm> {
+    let after = options.cursor(after);
+    let until = options.cursor(until);
     let mut alarms = Vec::new();
     for task in tasks.iter().filter(|task| !task.is_completed()) {
         let alarm = |at: DateTime, reason: Reason| Alarm {
@@ -254,7 +284,7 @@ pub fn upcoming(
                 if snooze.until <= until {
                     alarms.push(alarm(snooze.until, Reason::Snooze));
                 }
-                snooze.until
+                options.delivery(snooze.until)
             }
             _ => after,
         };
@@ -294,6 +324,20 @@ pub fn upcoming(
         }
         true
     });
+    if options.quiet_hours.is_some() {
+        // Preserve the latest reason when several alarms move to the same delivery time.
+        for alarm in &mut alarms {
+            alarm.at = options.delivery(alarm.at);
+        }
+        alarms.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.task_id.cmp(&b.task_id)));
+        alarms.dedup_by(|later, first| {
+            if later.task_id != first.task_id || later.at != first.at {
+                return false;
+            }
+            first.reason = later.reason;
+            true
+        });
+    }
     alarms.truncate(limit);
     alarms
 }

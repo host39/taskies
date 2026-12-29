@@ -951,6 +951,17 @@ export class Workspace {
     });
   }
 
+  /** Sets when notifications are postponed, or clears the policy. */
+  async setQuietHours(quietHours: Settings["quietHours"]): Promise<void> {
+    if (quietHours && quietHours.start === quietHours.end) {
+      throw new Error("Choose different times for the start and end of quiet hours.");
+    }
+    const { quietHours: _previous, ...settings } = this.settings();
+    await this.commit("Setting saved", {
+      settings: { put: [{ ...settings, ...(quietHours && { quietHours }) }] },
+    });
+  }
+
   /** Sets the global task defaults. New tasks use them; existing tasks stay as they are. */
   async setDefaults(defaults: TaskDefaults): Promise<void> {
     const clean = cleanDefaults(defaults);
