@@ -96,6 +96,15 @@ describe("sign-in screen", () => {
     expect(html).not.toContain("Setup Token");
   });
 
+  test("offers password recovery only for an existing password sign-in with recovery enabled", () => {
+    const enabled = { ...ALL, passwordRecovery: true };
+    expect(signIn(enabled)).toContain("Forgot password?");
+    expect(signIn(ALL)).not.toContain("Forgot password?");
+    expect(signIn({ ...enabled, needsSetup: true })).not.toContain("Forgot password?");
+    expect(signIn({ ...enabled, methods: ["email"] })).not.toContain("Forgot password?");
+    expect(signIn({ ...enabled, methods: ["oidc"] })).not.toContain("Forgot password?");
+  });
+
   test("signs in to a linked app with its methods and never sets it up", () => {
     const linked = (initial: Setup) =>
       render(
