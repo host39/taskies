@@ -204,7 +204,7 @@ fn encode(
     let Some(keys) = keys else {
         return Ok(data.clone());
     };
-    let envelope = taskies_crypto::seal(keys, &mut taskies_crypto::OsRandom, kind, id, data)
+    let envelope = taskies_crypto::seal(keys, &mut OsRandom, kind, id, data)
         .map_err(|_| encrypted_account(code))?;
     Ok(json!(envelope))
 }
