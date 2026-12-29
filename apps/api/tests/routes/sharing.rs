@@ -5,11 +5,12 @@ use std::sync::Arc;
 use axum::Router;
 use axum::http::StatusCode;
 use rsauth::opaque::generate_setup;
+use rsauth::testing::Fakes;
 use rsauth::vault::{
     Access, Caller, GroupPage, Identity, KeyRing, Keys, Operation, OsRandom, People, Planned,
     Trust, new_id,
 };
-use rsauth::{AuthConfig, RsAuth, Signups};
+use rsauth::{AuthConfig, EncryptionConfig, RsAuth, Signups};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -143,6 +144,7 @@ async fn postgres_app(pool: PgPool) -> Router {
         .public_url(PUBLIC_URL)
         .setup_token(SETUP)
         .opaque_setup(generate_setup())
+        .encryption(EncryptionConfig::new(Fakes::ENCRYPTION_KEY).expect("valid test key"))
         .registration(Signups::Open)
         .build()
         .expect("valid auth config");
