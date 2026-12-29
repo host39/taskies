@@ -94,8 +94,19 @@ class PasswordRecoveryTest {
     val quickAdd = "dialog[open][aria-label=\"Quick Add\"]"
     fill("$quickAdd input[aria-label=\"Task name\"]", task)
     fill("$quickAdd textarea[aria-label=Description]", fixture.notes)
-    tap("$quickAdd button[type=submit]", "save the original task")
-    app.until("the original task to appear", "Boolean($originalTask)")
+    app.until("the original task form to be ready to submit", """
+      (() => {
+        const dialog = document.querySelector(${JSONObject.quote(quickAdd)});
+        const form = dialog?.querySelector('form');
+        return form?.querySelector('input[aria-label="Task name"]')?.value === '$task' &&
+          form.querySelector('textarea[aria-label=Description]')?.value === ${JSONObject.quote(fixture.notes)} &&
+          Boolean(form.querySelector('button[type=submit]:enabled'));
+      })()
+    """)
+    // Use the form's normal submit event without treating phone IME movement as part of recovery.
+    app.evaluate("document.querySelector(${JSONObject.quote("$quickAdd form")}).requestSubmit()")
+    app.until("the original task form to close", "!document.querySelector(${JSONObject.quote(quickAdd)})")
+    app.until("the original task to appear in its project", "Boolean($originalTask)")
     checkpoint("upload")
     openDrawer()
     tap(menu, "open the sidebar menu")
