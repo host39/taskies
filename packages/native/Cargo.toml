@@ -25,6 +25,7 @@ license = "PolyForm-Noncommercial-1.0.0"
 taskies-native = { path = "." }
 # The backup format of the web app, for scheduled backups outside the web view (`src/backups`).
 taskies-backup = { path = "../backup" }
+taskies-crypto = { path = "../crypto", features = ["server"] }
 
 # Android calls the background backup and sync runs through JNI (`apps/apk/src/background.rs`,
 # `apps/apk/src/sync.rs`).
@@ -93,6 +94,7 @@ tracing-subscriber.workspace = true
 # The system's secret store for encryption keys (`src/keys.rs`).
 [target.'cfg(not(target_os = "android"))'.dependencies]
 keyring = "4.2.0"
+taskies-crypto.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-native-keyring-store.workspace = true

@@ -201,7 +201,7 @@ jobs:
             exit 1
           fi
           deb="${packages[0]}"
-          sudo apt-get install -y --no-install-recommends "$deb" webkit2gtk-driver xvfb xauth xdg-utils dbus libglib2.0-bin
+          sudo apt-get install -y --no-install-recommends "$deb" webkit2gtk-driver xvfb xauth xdg-utils dbus gnome-keyring libglib2.0-bin
           package=$(dpkg-deb --field "$deb" Package)
           dpkg-query -L "$package" | grep -Fx /usr/bin/taskies
           test -x /usr/bin/taskies

@@ -67,6 +67,7 @@ import { log } from "@web/logging";
 import {
   type Change,
   type DeviceChange,
+  deviceSnapshot,
   INBOX,
   isEmpty,
   KINDS,
@@ -1072,7 +1073,7 @@ export class Workspace {
 
   /** The device's connected accounts, including their cached sharing metadata. */
   async deviceAccounts() {
-    return (await this.store.loadDevice()).accounts;
+    return (await deviceSnapshot(this.store)).device.accounts;
   }
 
   /** Device-only credentials and integration state. */

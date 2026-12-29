@@ -287,6 +287,15 @@ export class Links {
   complete(taskId: string, now: number, all: boolean) {
     const task = this.workspace.task(taskId);
     if (!task?.links?.length) return;
+    // A locked device has the task's reference but cannot load the private Habits binding.
+    // Falling through to ordinary completion would skip the mark and advance the recurrence.
+    if (task.links.some((ref) => ref.app === "habits")) {
+      const id = projectAccounts(this.workspace.snapshot().projects).get(task.projectId);
+      if (id && this.sync.account(id)?.kind === "taskies") {
+        const status = this.sync.getState().status[id];
+        if (status?.credentialsLocked) throw new Error(status.message);
+      }
+    }
     return this.habits.complete(task, now, all) ?? this.completeOccurrence(task, now);
   }
 

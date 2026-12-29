@@ -20,6 +20,8 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -184,6 +186,57 @@ class SyncWorkerTest {
     }
     val staged = File(context.cacheDir, "opened-attachments")
     assertFalse("An in-app preview should not stage a file for system handoff", staged.walkTopDown().any { it.isFile })
+  }
+
+  private fun record(kind: String, id: String): String? =
+    SQLiteDatabase.openDatabase(File(data, STORE).path, null, SQLiteDatabase.OPEN_READONLY).use { store ->
+      store.rawQuery("SELECT value FROM records WHERE kind=? AND id=?", arrayOf(kind, id)).use { rows ->
+        if (rows.moveToFirst()) rows.getString(0) else null
+      }
+    }
+
+  @Test
+  fun keepsPrivateCredentials() {
+    val update = """{"change":{"secrets":{"put":[{"id":"server","secret":"renewed"}]}}}"""
+    for (expected in listOf("token", "renewed")) {
+      assertEquals("ready", SyncNative.open(data))
+      val response = SyncNative.invoke("store_load_device", "{}")
+      assertTrue(response.startsWith("+"))
+      val device = JSONObject(response.substring(1))
+      assertFalse(device.getBoolean("credentialsLocked"))
+      assertEquals(expected, device.getJSONArray("secrets").getJSONObject(0).getString("secret"))
+      if (expected == "token") assertEquals("+null", SyncNative.invoke("store_write", update))
+      SyncNative.close()
+      assertEquals("""{"id":"server","secret":"renewed"}""", record("secrets", "server"))
+      assertNull(record("device", "secret-key"))
+    }
+  }
+
+  @Test
+  fun refusesMarkedCredentials() {
+    // Even a readable old row must stay inaccessible if a protected store marker exists.
+    SQLiteDatabase.openDatabase(File(data, STORE).path, null, SQLiteDatabase.OPEN_READWRITE).use { store ->
+      store.execSQL("INSERT INTO records VALUES('device','secret-key','protected')")
+    }
+    assertEquals("ready", SyncNative.open(data))
+    val response = SyncNative.invoke("store_load_device", "{}")
+    assertTrue(response.startsWith("+"))
+    val device = JSONObject(response.substring(1))
+    assertTrue(device.getBoolean("credentialsLocked"))
+    assertTrue(device.getString("credentialsMessage").contains("This Android version"))
+    assertFalse(device.has("secrets"))
+    assertEquals("server", device.getJSONArray("accounts").getJSONObject(0).getString("id"))
+    val replace = """{"change":{"secrets":{"put":[{"id":"server","secret":"renewed"}]}}}"""
+    val remove = """{"change":{"accounts":{"delete":["server"]},"secrets":{"delete":["server"]}}}"""
+    val local = """{"change":{"tasks":{"put":[{"id":"local"}]}}}"""
+    assertTrue(SyncNative.invoke("store_write", replace).startsWith("-"))
+    assertTrue(SyncNative.invoke("store_write", remove).startsWith("-"))
+    assertEquals("+null", SyncNative.invoke("store_write", local))
+    SyncNative.close()
+    assertEquals("""{"id":"server","secret":"token"}""", record("secrets", "server"))
+    assertEquals("protected", record("device", "secret-key"))
+    assertNotNull(record("accounts", "server"))
+    assertNotNull(record("tasks", "local"))
   }
 
   @Test

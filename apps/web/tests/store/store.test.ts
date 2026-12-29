@@ -2,12 +2,15 @@
 
 import "fake-indexeddb/auto";
 import { afterEach, beforeAll, describe, expect, test } from "@rstest/core";
-import { createInbox, createTask, type Task } from "@taskies/wasm";
+import { createInbox, createProject, createTask, type Task } from "@taskies/wasm";
 import { loadTestDomain } from "@test/domain";
 import { IndexedDbStore, UnsupportedStoreVersion, VERSION } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
 import { type Invoke, NativeStore } from "@web/store/native";
 import { DEVICE_KINDS, emptyDevice, emptySnapshot, KINDS, type Store } from "@web/store/types";
+import { davxState } from "@web/sync/davx";
+import { Sync } from "@web/sync/engine";
+import { NativeKeys } from "@web/sync/keys";
 import { Workspace } from "@web/workspace/workspace";
 
 beforeAll(loadTestDomain);
@@ -270,3 +273,117 @@ test("refuses a different IndexedDB version without changing its records", async
     await deleteDB(name);
   }
 });
+
+test("a locked native credential store keeps local edits and the outbox until reopening", async () => {
+  const app = fakeApp();
+  let locked = false;
+  const store = new NativeStore(async <T>(command: string, args?: Parameters<Invoke>[1]) => {
+    if (command === "store_load_device" && locked) {
+      const device = await app<Record<string, unknown>>(command);
+      return { ...device, secrets: undefined, credentialsLocked: true } as T;
+    }
+    return app<T>(command, args);
+  });
+  const first = await Workspace.open(store);
+  const seed = await Sync.open(first, store, {});
+  const account = await seed.addAccount(
+    {
+      kind: "caldav",
+      name: "Personal",
+      username: "test",
+      url: "https://personal.example",
+      order: 0,
+    },
+    "saved"
+  );
+  const project = await first.addProject({ account: account.id, name: "Training" });
+  seed.stop();
+
+  locked = true;
+  const workspace = await Workspace.open(store);
+  let requests = 0;
+  const sync = await Sync.open(workspace, store, {
+    caldav: {
+      async run() {
+        requests++;
+        throw new Error("No request expected");
+      },
+    },
+  });
+  try {
+    expect((await workspace.deviceAccounts())[0].id).toBe(account.id);
+    await expect(workspace.deviceSecrets()).rejects.toThrow("Unlock the secret store");
+    const before = sync.pending(account.id);
+    await workspace.addTask({ projectId: project.id, title: "Offline edit" });
+    await sync.runAll(true);
+    expect(sync.pending(account.id)).toBe(before + 1);
+    expect(requests).toBe(0);
+    expect(sync.getState().status[account.id]).toMatchObject({
+      status: "locked",
+      credentialsLocked: true,
+    });
+    await expect(sync.setSecret(account.id, "replacement")).rejects.toThrow("Unlock");
+    await expect(sync.removeAccount(account.id, false)).rejects.toThrow("Unlock");
+  } finally {
+    sync.stop();
+  }
+  locked = false;
+  const reopened = await Workspace.open(store);
+  const resumed = await Sync.open(reopened, store, {});
+  try {
+    expect(resumed.secret(account.id)).toBe("saved");
+    expect(resumed.pending(account.id)).toBeGreaterThan(0);
+    expect(reopened.snapshot().tasks.map((task) => task.title)).toContain("Offline edit");
+  } finally {
+    resumed.stop();
+  }
+});
+
+for (const keep of [true, false]) {
+  test(`removing DAVx⁵ with a locked native store never touches credentials (keep=${keep})`, async () => {
+    const app = fakeApp();
+    const commands: string[] = [];
+    const writes: FakeChange[] = [];
+    const invoke: Invoke = async <T>(command: string, args?: Parameters<Invoke>[1]) => {
+      commands.push(command);
+      if (command === "store_load_device") {
+        const device = await app<Record<string, unknown>>(command);
+        return { ...device, secrets: undefined, credentialsLocked: true } as T;
+      }
+      if (command === "store_write") writes.push((args as { change: FakeChange }).change);
+      return app<T>(command, args);
+    };
+    const store = new NativeStore(invoke);
+    const workspace = await Workspace.open(store);
+    const sync = await Sync.open(workspace, store, {}, { keys: new NativeKeys(invoke) });
+    try {
+      const list = { id: "list", account: "Work", name: "Trips", writable: true };
+      const project = createProject({ name: list.name, order: 0 }, "project", 1);
+      const account = await sync.addAccount(
+        { kind: "davx", name: list.name, url: "", username: list.account, order: 0 },
+        undefined,
+        davxState("opentasks", list, project.id),
+        { projects: { put: [project] } }
+      );
+      const task = await workspace.addTask({ projectId: project.id, title: "Book tickets" });
+      expect(sync.pending(account.id)).toBeGreaterThan(0);
+
+      commands.length = writes.length = 0;
+      await sync.removeAccount(account.id, keep);
+      expect(commands).toEqual(["store_write"]);
+      expect(writes[0]).not.toHaveProperty("secrets");
+      expect(sync.account(account.id)).toBeUndefined();
+      expect(sync.pending(account.id)).toBe(0);
+      const saved = await store.load();
+      expect(saved.tasks).toEqual(keep ? [task] : []);
+      expect(saved.projects.find((row) => row.id === project.id)).toEqual(
+        keep ? project : undefined
+      );
+      const device = await app<ReturnType<typeof emptyDevice>>("store_load_device");
+      expect(device.accounts).toEqual([]);
+      expect(device.outbox).toEqual([]);
+    } finally {
+      sync.stop();
+    }
+  });
+}

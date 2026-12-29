@@ -2,7 +2,7 @@
 
 Use the Linux package built with managed Taskies sync and the installed profile harness in
 `attachments.py`. Install the package and its existing WebKitGTK test tools, including
-`webkit2gtk-driver`, `xvfb`, `xauth`, `xdg-utils` and `dbus`.
+`webkit2gtk-driver`, `xvfb`, `xauth`, `xdg-utils`, `dbus`, `gnome-keyring` and `libglib2.0-bin`.
 
 Start a local PostgreSQL server with the credentials in `apps/api/.env.sample`, or supply
 the matching `DB_*` environment variables. From the repository root, use the existing

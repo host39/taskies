@@ -1,6 +1,8 @@
 """Private desktop handler. Let Chrome follow the provider back to the installed app."""
 
 from pathlib import Path
+import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -23,19 +25,26 @@ def browse(profile, address):
     receipt = profile / "browser.log"
     with tempfile.TemporaryDirectory(prefix="browser-", dir=profile) as directory, subprocess.Popen([
         "google-chrome", "--headless", "--no-first-run", "--disable-background-networking",
+        "--password-store=basic",
         f"--user-data-dir={directory}", address,
-    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as chrome:
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True) as chrome:
         try:
             receipt.write_text(f"{url.netloc} {query['client_id'][0]}")
             deadline = time.monotonic() + 70
             while receipt.exists() and chrome.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.1)
         finally:
-            chrome.terminate()
-            try:
-                chrome.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                chrome.kill()
+            # Chromium can leave subprocesses writing this profile after its parent exits.
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(chrome.pid, sig)
+                except ProcessLookupError:
+                    break
+                if sig == signal.SIGTERM:
+                    try:
+                        chrome.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        pass
 
 
 if __name__ == "__main__":

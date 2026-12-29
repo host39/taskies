@@ -259,6 +259,12 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
   };
   const identity = sync?.identityName(account.id);
   const leave = async () => sync?.signOutAccount(account.id);
+  if (status?.credentialsLocked)
+    return (
+      <PrefGroup title={account.name}>
+        <PrefItem title="Device Credentials Locked" summary={status.message} />
+      </PrefGroup>
+    );
 
   return (
     <div className="flex flex-col gap-3">
