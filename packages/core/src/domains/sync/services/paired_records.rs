@@ -147,19 +147,24 @@ fn decode_record(
     let keys = group.key(&record.shared.kid).map_err(|_| refusal())?;
     let shared = taskies_crypto::open_part(&keys, Part::Shared, kind.as_str(), id, &record.shared)
         .map_err(|_| refusal())?;
-    let own = match &record.own {
+    let mut own = match &record.own {
         Some(envelope) => {
-            let Value::Object(mut fields) =
+            let Value::Object(fields) =
                 taskies_crypto::open_part(&account.keys, Part::Own, kind.as_str(), id, envelope)
                     .map_err(|_| refusal())?
             else {
                 return Err(refusal());
             };
-            fields.remove("group");
             fields
         }
         None => Default::default(),
     };
+    let binding = own.remove("group");
+    if kind == Kind::Projects
+        && binding.as_ref().and_then(Value::as_str) != Some(record.group.as_str())
+    {
+        return Err(refusal());
+    }
     sync::join_incoming(kind, id, &record.list, Parts { shared, own }).map_err(|_| refusal())
 }
 
@@ -413,7 +418,10 @@ impl PairedTransaction {
             .ring
             .writing(&account.keys, group)
             .ok_or_else(refusal)?;
-        let Parts { shared, own } = sync::split(row.kind, data).ok_or_else(refusal)?;
+        let Parts { shared, mut own } = sync::split(row.kind, data).ok_or_else(refusal)?;
+        if row.kind == Kind::Projects {
+            own.insert("group".to_owned(), json!(group));
+        }
         let shared =
             taskies_crypto::seal_part(key, &mut OsRandom, Part::Shared, kind, &row.id, &shared)
                 .map_err(|_| refusal())?;
