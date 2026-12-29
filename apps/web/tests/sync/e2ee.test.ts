@@ -1604,6 +1604,89 @@ describe("a server that lies", () => {
     expect(sync.pending(id)).toBe(0);
   });
 
+  async function restoreWithAttachment() {
+    const server = new Server();
+    const keys = testKeys();
+    const laptop = await device(server, keys);
+    const { workspace, sync, id } = laptop;
+    const list = await workspace.addProject({ name: "Owned", account: id });
+    await sync.run(id);
+    const backup = structuredClone({ records: server.records, seq: server.seq });
+
+    const parent = await workspace.addTask({ title: "Parent", projectId: list.id });
+    const child = await workspace.addTask({
+      title: "Child",
+      projectId: list.id,
+      parentId: parent.id,
+    });
+    const file = await workspace.addAttachment(child.id, {
+      name: "retained.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("retained bytes").buffer,
+    });
+    await sync.run(id);
+    expect(sync.pending(id)).toBe(0);
+    expect(server.uploadedFiles).toBe(1);
+    expect(server.files.has(file.id)).toBe(true);
+
+    server.records = backup.records;
+    server.seq = backup.seq;
+    server.sharing.history = crypto.randomUUID();
+    server.files.clear();
+    server.pushes = [];
+    return { server, laptop, keys, parent, child, file };
+  }
+
+  test("a restored file resumes after losing the record receipt and restarting", async () => {
+    const { server, laptop, keys, parent, child, file } = await restoreWithAttachment();
+    const { sync, id } = laptop;
+    server.dropAttachmentResponse = true;
+    await sync.run(id);
+    expect(status(laptop)).toBe("offline");
+    expect(server.files.has(file.id)).toBe(false);
+    expect(
+      server.pushes.filter((row) => row.kind === "tasks" || row.kind === "attachments")
+    ).toMatchObject([
+      { id: parent.id, base: 0 },
+      { id: child.id, base: 0 },
+      { id: file.id, base: 0 },
+    ]);
+    const confirmed = server.record("attachments", file.id);
+    expect(confirmed?.data).toBeTruthy();
+    expect(readState(sync.account(id)?.state)).toMatchObject({ databaseRestoreFiles: [file.id] });
+
+    sync.stop();
+    const reopened = await restart(laptop, server, keys);
+    expect(status(reopened)).toBe("synced");
+    expect(server.record("attachments", file.id)).toEqual(confirmed);
+    expect(server.uploadedFiles).toBe(2);
+    expect(await (await reopened.sync.download(file.id, { cache: false }))?.text()).toBe(
+      "retained bytes"
+    );
+    expect(readState(reopened.sync.account(id)?.state)).not.toHaveProperty("databaseRestoreFiles");
+    await reopened.sync.run(id);
+    expect(server.uploadedFiles).toBe(2);
+  });
+
+  test("a restored attachment waits until its local file is available", async () => {
+    const { server, laptop, file } = await restoreWithAttachment();
+    const { workspace, store, sync, id } = laptop;
+    const bytes = await workspace.blob(file.id);
+    if (!bytes) throw new Error("Missing test file");
+    await store.deleteBlobs([file.id]);
+    await sync.run(id);
+    expect(server.record("attachments", file.id)).toBeUndefined();
+    expect(workspace.snapshot().attachments).toContainEqual(file);
+    expect(server.uploadedFiles).toBe(1);
+
+    await store.putBlob({ id: file.id, bytes });
+    await sync.run(id);
+    expect(status(laptop)).toBe("synced");
+    expect(server.record("attachments", file.id)?.data).toBeTruthy();
+    expect(server.uploadedFiles).toBe(2);
+    expect(await (await sync.download(file.id, { cache: false }))?.text()).toBe("retained bytes");
+  });
+
   test("an older server state stops an account that only its devices can open", async () => {
     const server = new Server();
     const laptop = await device(server);
