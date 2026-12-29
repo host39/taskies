@@ -24,7 +24,7 @@ export function initials(name: string): string {
 }
 
 /** The foot of the sidebar: who syncs and since when, and a menu for the rest of the app. */
-export function SidebarFooter() {
+export function SidebarFooter({ onCloseDrawer }: { onCloseDrawer: () => void }) {
   const sync = useSync();
   const { accounts, status } = useSyncState();
   const { showHelp } = useUi();
@@ -70,7 +70,10 @@ export function SidebarFooter() {
                 {
                   label: "Accounts",
                   icon: LuCloud,
-                  onSelect: () => navigate(settingsPath("accounts")),
+                  onSelect: () => {
+                    navigate(settingsPath("accounts"));
+                    onCloseDrawer();
+                  },
                 },
               ]
             : []),

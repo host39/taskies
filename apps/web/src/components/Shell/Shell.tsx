@@ -109,11 +109,13 @@ export function Shell({ notices }: { notices: Notices }) {
     if (main.current) main.current.scrollTop = 0;
   }, [location.pathname]);
 
-  // On a phone the sidebar is a drawer: close it after moving to another page.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on every navigation
-  useEffect(() => {
+  const closeDrawer = useCallback(() => {
     if (!wide()) setSidebar(false);
-  }, [location.pathname]);
+  }, []);
+
+  // On a phone the sidebar is a drawer: close it after moving to another page.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run when the pathname changes
+  useEffect(closeDrawer, [closeDrawer, location.pathname]);
 
   const run = useCallback(
     async (action: () => Promise<unknown>) => {
@@ -280,7 +282,7 @@ export function Shell({ notices }: { notices: Notices }) {
               }`}
               inert={!sidebar}
             >
-              <Sidebar onHide={() => setSidebar(false)} />
+              <Sidebar onHide={() => setSidebar(false)} onCloseDrawer={closeDrawer} />
             </aside>
             <div className="relative flex min-w-0 flex-1 flex-col pt-[var(--safe-top)] md:pt-0">
               {!sidebar && (
