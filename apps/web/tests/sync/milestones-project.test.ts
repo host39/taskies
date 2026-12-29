@@ -75,9 +75,9 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
   let invalidPreview = false;
   const reads: string[] = [];
   const writes: PeerPush[] = [];
-  function projectPreview() {
+  function projectPreview(cursor: number) {
     return Response.json({
-      cursor: 3,
+      cursor: remoteSeq,
       accepted: [],
       rejected: [],
       more: false,
@@ -99,29 +99,31 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
         {
           kind: "tasks",
           id: subtaskId,
-          seq: 3,
+          seq: remoteSeq,
           updatedAt: 1,
           data: { ...remote, projectId: invalidPreview ? otherProjectId : remote.projectId },
         },
-      ],
+      ].filter((row) => row.seq > cursor),
     });
   }
   function exchange(init: RequestInit) {
     const {
       taskId,
       projectId: scope,
+      cursor,
       push,
     } = JSON.parse(String(init.body)) as {
       projectId?: string;
+      cursor: number;
       taskId?: string;
       push: PeerPush[];
     };
     expect(new Headers(init.headers).get("authorization")).toBe("Bearer peer");
-    if (scope && !taskId) {
-      expect(scope).toBe(projectId);
+    if (!taskId) {
+      expect(scope ?? projectId).toBe(projectId);
       expect(push).toEqual([]);
-      reads.push(scope);
-      return projectPreview();
+      reads.push(scope ?? "account");
+      return projectPreview(cursor);
     }
     expect(taskId).toBe(subtaskId);
     if (scope) {
@@ -222,6 +224,7 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
     await sync.links.syncMilestonesTitle(id);
     await workspace.updateTask(local.id, { title: "Standalone edit" });
     await sync.runAll(true);
+    expect(reads.at(-2)).toBe("account");
     expect(writes).toHaveLength(2);
     expect(sync.links.milestonesProjectView(id)?.lastTaskSyncAt).toBe(1_000);
 
@@ -234,6 +237,7 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
     time = 3_000;
     await workspace.updateTask(local.id, { title: "Admitted edit" });
     await sync.runAll(true);
+    expect(reads.at(-2)).toBe(projectId);
     expect(writes).toHaveLength(3);
     expect(sync.links.milestonesProjectView(id)?.lastTaskSyncAt).toBe(3_000);
     const observer = await open();

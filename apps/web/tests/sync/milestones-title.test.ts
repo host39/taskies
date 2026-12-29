@@ -74,14 +74,17 @@ function fixture({ loseResponse = false } = {}) {
     });
   }
   function peerChange(init: RequestInit) {
-    const { push }: { push: PeerPush[] } = JSON.parse(String(init.body));
+    const { push, cursor }: { push: PeerPush[]; cursor: number } = JSON.parse(String(init.body));
     if (push.length === 0) {
       return Response.json({
         cursor: remoteSeq,
         accepted: [],
         rejected: [],
         more: false,
-        pull: [{ kind: "tasks", id: remoteId, seq: remoteSeq, updatedAt: 10, data: remote }],
+        pull:
+          cursor === remoteSeq
+            ? []
+            : [{ kind: "tasks", id: remoteId, seq: remoteSeq, updatedAt: 10, data: remote }],
       });
     }
     const [change] = push;

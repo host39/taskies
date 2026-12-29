@@ -121,15 +121,22 @@ function fixture() {
   }
 
   function milestonesCompletion(init: RequestInit) {
-    const { taskId, push } = JSON.parse(String(init.body)) as { taskId: string; push: PeerPush[] };
-    expect(taskId).toBe(remoteId);
+    const { taskId, push, cursor } = JSON.parse(String(init.body)) as {
+      taskId?: string;
+      push: PeerPush[];
+      cursor: number;
+    };
+    if (taskId || push.length) expect(taskId).toBe(remoteId);
     if (!push.length)
       return Response.json({
         cursor: remoteSeq,
         accepted: [],
         rejected: [],
         more: false,
-        pull: [{ kind: "tasks", id: remoteId, seq: remoteSeq, updatedAt: 10, data: remote }],
+        pull:
+          cursor === remoteSeq
+            ? []
+            : [{ kind: "tasks", id: remoteId, seq: remoteSeq, updatedAt: 10, data: remote }],
       });
     const [change] = push;
     expect(change.base).toBe(remoteSeq);
