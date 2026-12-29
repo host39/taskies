@@ -7,7 +7,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import org.json.JSONObject
 import org.json.JSONTokener
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -20,6 +19,7 @@ class OidcTest {
   // Use only the WebView touch and wait helpers. Launch through the app's normal launcher.
   private val app = ForegroundTask("oidc")
   private val accounts = """document.querySelector('nav[aria-label="Settings"] a[href="/settings/accounts"]')"""
+  private val browse = """document.querySelector('nav[aria-label="Phone"] button[aria-controls="sidebar"]')"""
   private val menu = """document.querySelector('nav[aria-label="Main"] button[aria-label="More Options"]')"""
   private data class Account(val name: String, val port: Int) {
     val server = "http://127.0.0.1:$port"
@@ -28,29 +28,27 @@ class OidcTest {
 
   @Test
   fun returnsToTheSelectedAccountAndKeepsBothServersInSync() {
-    assumeTrue(browser.isNotEmpty())
+    check(browser.isNotEmpty()) { "The hosted fixture must supply the default Android browser." }
     val first = Account("one", 16580)
     val second = Account("two", 16582)
     val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
-    val activity = instrumentation.startActivitySync(intent)
-    try {
-      settings()
-      connect(first)
-      app.tap(accounts, "all accounts")
-      app.tap(row("Add Account"), "add another account")
-      connect(second)
-      app.tap(accounts, "all accounts")
-      details(first)
-      app.tap(row("Sign Out"), "sign out of the first account")
-      app.tap(row("Sign In"), "reconnect the first account")
-      signIn(first)
-      details(first)
-      publish(first)
-      details(second)
-      publish(second)
-    } finally {
-      instrumentation.runOnMainSync { activity.finish() }
-    }
+    instrumentation.startActivitySync(intent)
+    // The launcher disposes of the emulator after AndroidJUnitRunner reports the result.
+    app.until("the phone layout", "innerWidth < 768 && Boolean($browse)")
+    settings()
+    connect(first)
+    backToAccountList()
+    app.tap(row("Add Account"), "add another account")
+    connect(second)
+    backToAccountList()
+    details(first)
+    app.tap(row("Sign Out"), "sign out of the first account")
+    app.tap(row("Sign In"), "reconnect the first account")
+    signIn(first)
+    details(first)
+    publish(first)
+    details(second)
+    publish(second)
   }
 
   private fun named(selector: String, title: String) =
@@ -59,10 +57,48 @@ class OidcTest {
 
   private fun row(name: String) = named("main button.pref-row", name)
 
+  private fun openDrawer() {
+    if (app.evaluate("($browse)?.getAttribute('aria-expanded') === 'true'") != "true") {
+      app.tap(browse, "open Browse")
+    }
+    app.until("the Browse drawer to settle", """
+      (() => {
+        const drawer = document.getElementById('sidebar');
+        return drawer && !drawer.inert && Math.abs(drawer.getBoundingClientRect().left) < 1;
+      })()
+    """)
+  }
+
+  private fun menuItem(title: String) {
+    openDrawer()
+    app.tap(menu, "open More Options")
+    app.until("the More Options menu to settle", """
+      (() => {
+        const panel = document.querySelector('[role=menu][aria-label="More Options"]:popover-open');
+        return panel && !panel.getAnimations().some(animation =>
+          animation.pending || animation.playState === 'running');
+      })()
+    """)
+    app.tap(named("[role=menu][aria-label=\"More Options\"] [role=menuitem]", title), title)
+  }
+
   private fun settings() {
-    app.tap(menu, "sidebar menu")
-    app.tap(named("[role=menuitem]", "Settings"), "settings")
-    app.tap(accounts, "accounts")
+    menuItem("Settings")
+    app.until("the Settings index", "location.pathname === '/settings' && Boolean($accounts)")
+    app.tap(accounts, "open Accounts and Sync")
+    waitForAccountList()
+  }
+
+  private fun backToAccountList() {
+    app.tap("""document.querySelector('main header a[aria-label="Back"]')""", "back to Accounts and Sync")
+    waitForAccountList()
+  }
+
+  private fun waitForAccountList() {
+    app.until("the Accounts and Sync list", """
+      location.pathname === '/settings/accounts' && !location.search &&
+        document.querySelector('main h1')?.textContent.trim() === 'Accounts and Sync'
+    """)
   }
 
   private fun input(selector: String, value: String) {
@@ -113,7 +149,9 @@ class OidcTest {
 
   /** Some browsers require a tap on the API's return page or confirmation before opening an app. */
   private fun browserAction(root: AccessibilityNodeInfo): Boolean {
-    val choices = mutableListOf("Use without an account", "No thanks", "Not now", "Open Taskies")
+    val choices = mutableListOf(
+      "Use without an account", "Continue without an account", "No thanks", "Not now", "Open Taskies",
+    )
     if (root.findAccessibilityNodeInfosByText("Taskies").isNotEmpty()) choices.add("Open")
     for (choice in choices) {
       val node = root.findAccessibilityNodeInfosByText(choice).firstOrNull {
@@ -138,6 +176,7 @@ class OidcTest {
 
   private fun publish(account: Account) {
     val title = "Project ${account.name}"
+    openDrawer()
     app.tap("""document.querySelector('nav[aria-label="Main"] button[aria-label="Add Project"]')""", "add project")
     val name = """input[aria-label="Project name"]"""
     input(name, title)
@@ -157,9 +196,9 @@ class OidcTest {
       document.querySelector('main h1')?.textContent.trim() === '$title' && location.pathname.startsWith('/projects/')
         ? decodeURIComponent(location.pathname.slice('/projects/'.length)) : null
     """)
-    app.tap(menu, "sidebar menu")
-    app.tap(named("[role=menuitem]", "Sync Now"), "publish project")
-    settings()
+    menuItem("Sync Now")
+    menuItem("Accounts")
+    waitForAccountList()
     app.until("synced ${account.name} project", synced(account))
     File(context.filesDir, "project-${account.name}").writeText(JSONTokener(project).nextValue() as String)
   }
