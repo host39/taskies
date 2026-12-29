@@ -5,7 +5,7 @@ description: Review Taskies-specific security boundaries when changing or review
 
 # Taskies Security Review
 
-Use the [DotMCP security review](https://github.com/atb00ker/dotmcp/blob/main/development/skills/security-check/SKILL.md) for scope, severity and follow-up. Read the [external records rule](../../rules/external-records.md) when changing sync or tools. Review the current code paths and verify the intended safeguards with disposable accounts, local fixtures and existing regression tests. Keep live credentials and account data out of fixtures and reports.
+Use the [security review](../security-check/SKILL.md) for scope, severity and follow-up. Read the [external records rule](../../rules/external-records.md) when changing sync or tools. Review the current code paths and verify the intended safeguards with disposable accounts, local fixtures and existing regression tests. Keep live credentials and account data out of fixtures and reports.
 
 ## Sync and Sharing
 
