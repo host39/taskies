@@ -1,10 +1,11 @@
 //! Storage port for synced records. Every method is scoped to one user.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use async_trait::async_trait;
 use serde_json::Value;
 pub use taskies_crypto::RetiredKey;
+use taskies_crypto::VaultStatus;
 use uuid::Uuid;
 
 use crate::domains::sharing::Share;
@@ -19,6 +20,9 @@ pub struct Status {
     pub counts: BTreeMap<Kind, i64>,
 }
 
+/// A record transaction and the accepted group keys it holds stable until it finishes.
+pub type SharedTransaction = (Box<dyn RecordTransaction>, HashMap<String, VaultStatus>);
+
 #[async_trait]
 pub trait RecordRepository: Send + Sync {
     /// Starts the transaction of one sync request. Sync requests of the same user run one at a
@@ -27,8 +31,9 @@ pub trait RecordRepository: Send + Sync {
 
     /// Like [`RecordRepository::begin`], for a sync request that also reaches the lists others
     /// share with the user. It holds the locks of their owners as well, so `seq` grows in commit
-    /// order over everything the user can see.
-    async fn begin_shared(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>>;
+    /// order over everything the user can see. The returned keys belong to the named groups the
+    /// user can access and stay current until the transaction ends.
+    async fn begin_shared(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction>;
 
     async fn status(&self, user: Uuid) -> DomainResult<Status>;
 

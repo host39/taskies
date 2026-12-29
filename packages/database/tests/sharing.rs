@@ -1,6 +1,7 @@
 //! Sharing a list on `PostgreSQL`: the checks of `taskies_core::testing::sharing`, and what only
 //! a database can get wrong.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -9,12 +10,13 @@ use async_trait::async_trait;
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use taskies_core::domains::sharing::KeyStep;
-use taskies_core::testing::sharing::World;
+use taskies_core::domains::sync::repositories::VaultStatus;
+use taskies_core::testing::sharing::{SomeVaults, World, group_memberships};
 use taskies_core::{
     Change, DomainError, DomainResult, Kind, NewMember, RecordRepository, Role, ShareRepository,
     SyncService, Write,
 };
-use taskies_database::repositories::groups::GroupStep;
+use taskies_database::repositories::groups::{GroupKeys, GroupStep};
 use taskies_database::{SqlxRecordRepository, SqlxShareRepository};
 use uuid::Uuid;
 
@@ -24,10 +26,27 @@ async fn accounts(pool: &PgPool) -> [Uuid; 4] {
     support::accounts(pool).await
 }
 
+struct FixtureKeys(Arc<SomeVaults>);
+
+#[async_trait]
+impl GroupKeys for FixtureKeys {
+    async fn hold(
+        &self,
+        _: &mut PgConnection,
+        user: Uuid,
+        groups: &[String],
+    ) -> DomainResult<HashMap<String, VaultStatus>> {
+        group_memberships(self.0.as_ref(), user, groups).await
+    }
+}
+
 async fn world(pool: PgPool) -> World {
     let users = accounts(&pool).await;
     let shares = Arc::new(SqlxShareRepository::new(pool.clone()));
-    World::new(Arc::new(SqlxRecordRepository::new(pool)), shares, users).await
+    let vaults = Arc::new(SomeVaults::default());
+    let records =
+        SqlxRecordRepository::new(pool).with_group_keys(Arc::new(FixtureKeys(vaults.clone())));
+    World::new(Arc::new(records), shares, vaults, users).await
 }
 
 /// `owner` shares the list `list` with `member`, who joined.
@@ -343,7 +362,9 @@ async fn the_key_step_runs_before_the_account_lock(pool: PgPool) {
     let (entered, waiting) = tokio::sync::oneshot::channel();
     let step: Box<dyn GroupStep> = Box::new(SignalStep(entered));
     let removal = tokio::spawn(async move {
-        shares.remove(owner, "one", member, KeyStep::new(step)).await
+        shares
+            .remove(owner, "one", member, KeyStep::new(step))
+            .await
     });
 
     tokio::time::timeout(std::time::Duration::from_secs(5), waiting)

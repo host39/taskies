@@ -85,10 +85,11 @@ impl ApiContext {
             builder = builder.mailer(Arc::new(SmtpMailer::start(&smtp).await?));
         }
         let auth = builder.build().await?;
-        let records = Arc::new(SqlxRecordRepository::with_record_quota(
-            db.clone(),
-            config.record_quota,
-        ));
+        let vaults = Arc::new(AuthVaults::new(auth.clone()));
+        let records = Arc::new(
+            SqlxRecordRepository::with_record_quota(db.clone(), config.record_quota)
+                .with_group_keys(vaults.clone()),
+        );
         let blobs: Arc<dyn BlobStore> = match &config.attachments.storage {
             StorageConfig::Local(dir) => Arc::new(LocalBlobs::new(dir.clone())),
             StorageConfig::S3(s3) => {
@@ -116,7 +117,7 @@ impl ApiContext {
                 blobs: blobs.clone(),
                 files: Arc::new(LocalBlobs::new(config.backups.dir.clone())),
                 repository: Arc::new(SqlxBackupRepository::new(db.clone())),
-                vaults: Arc::new(AuthVaults::new(auth.clone())),
+                vaults,
             },
         ));
         let web = env.get("TASKIES_WEB_DIR").map(Web::load).transpose()?;

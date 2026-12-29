@@ -3,27 +3,38 @@
 //! `records_seq` sequence.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{fmt, sync::Arc};
 
 use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::{Acquire, PgConnection, Postgres, Transaction};
-use taskies_core::domains::sync::repositories::RetiredKey;
+use taskies_core::domains::sync::repositories::{RetiredKey, SharedTransaction};
 use taskies_core::{
     DomainError, DomainResult, Kind, PULL_BYTES, QUOTA_EXCEEDED, RawData, Record, RecordRepository,
     RecordTransaction, Role, Share, Status, Write,
 };
 use uuid::Uuid;
 
+use crate::repositories::groups::GroupKeys;
 use crate::types::DbPool;
 
 /// The first key of the two-key advisory locks that serialize one user's sync requests
 /// (`"task"` in ASCII). Two-key locks never collide with single-key ones such as rsauth's.
 const LOCK_CLASS: i32 = 0x7461_736b;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SqlxRecordRepository {
     pool: DbPool,
     quota: i64,
+    group_keys: Option<Arc<dyn GroupKeys>>,
+}
+
+impl fmt::Debug for SqlxRecordRepository {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SqlxRecordRepository")
+            .finish_non_exhaustive()
+    }
 }
 
 impl SqlxRecordRepository {
@@ -35,7 +46,16 @@ impl SqlxRecordRepository {
 
     /// Storage budget per owner, independent of the attachment quota.
     pub fn with_record_quota(pool: DbPool, quota: i64) -> Self {
-        Self { pool, quota }
+        Self {
+            pool,
+            quota,
+            group_keys: None,
+        }
+    }
+
+    pub fn with_group_keys(mut self, group_keys: Arc<dyn GroupKeys>) -> Self {
+        self.group_keys = Some(group_keys);
+        self
     }
 
     async fn start(
@@ -169,7 +189,7 @@ impl RecordRepository for SqlxRecordRepository {
         }))
     }
 
-    async fn begin_shared(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
+    async fn begin_shared(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction> {
         let failed = |error| DomainError::internal("database.records.begin.failed", error);
         // Joining a list takes the user's lock, so the owners read under it are final. They are
         // needed before it, though, to take every lock in one order.
@@ -178,6 +198,12 @@ impl RecordRepository for SqlxRecordRepository {
         drop(connection);
         loop {
             let mut transaction = self.pool.begin().await.map_err(failed)?;
+            let group_keys = match &self.group_keys {
+                Some(port) if !groups.is_empty() => {
+                    port.hold(&mut transaction, user, groups).await?
+                }
+                _ => HashMap::new(),
+            };
             let mut users = known.clone();
             users.push(user);
             lock_users(&mut transaction, &users)
@@ -185,11 +211,14 @@ impl RecordRepository for SqlxRecordRepository {
                 .map_err(|error| lock_error("database.records.begin.failed", error))?;
             let current = owners(&mut transaction, user).await.map_err(failed)?;
             if current.iter().all(|owner| known.contains(owner)) {
-                return Ok(Box::new(SqlxRecordTransaction {
-                    transaction,
-                    user,
-                    quota: self.quota,
-                }));
+                return Ok((
+                    Box::new(SqlxRecordTransaction {
+                        transaction,
+                        user,
+                        quota: self.quota,
+                    }),
+                    group_keys,
+                ));
             }
             known = current;
         }

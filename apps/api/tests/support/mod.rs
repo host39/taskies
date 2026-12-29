@@ -327,7 +327,8 @@ pub(crate) async fn app_with(config: AppConfig) -> Router {
 
 fn app_on(config: AppConfig, auth: RsAuth) -> Router {
     let db = taskies_database::create_pool(&config.db);
-    let records = Arc::new(MemoryRecords::default());
+    let vaults = Arc::new(AuthVaults::new(auth.clone()));
+    let records = Arc::new(MemoryRecords::default().with_group_keys(vaults.clone()));
     let blobs = Arc::new(MemoryBlobs::default());
     let backups = Arc::new(backup_service(
         &config,
@@ -336,7 +337,7 @@ fn app_on(config: AppConfig, auth: RsAuth) -> Router {
             blobs: blobs.clone(),
             files: Arc::new(MemoryBlobs::default()),
             repository: Arc::new(records.backups.clone()),
-            vaults: Arc::new(AuthVaults::new(auth.clone())),
+            vaults,
         },
     ));
     create_app(AppDependencies {

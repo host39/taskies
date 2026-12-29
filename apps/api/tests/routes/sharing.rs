@@ -153,7 +153,8 @@ async fn postgres_app(pool: PgPool) -> Router {
         .await
         .expect("built");
     let config = config();
-    let records = Arc::new(SqlxRecordRepository::new(db.clone()));
+    let vaults = Arc::new(AuthVaults::new(auth.clone()));
+    let records = Arc::new(SqlxRecordRepository::new(db.clone()).with_group_keys(vaults.clone()));
     let blobs = Arc::new(MemoryBlobs::default());
     let backups = Arc::new(backup_service(
         &config,
@@ -162,7 +163,7 @@ async fn postgres_app(pool: PgPool) -> Router {
             blobs: blobs.clone(),
             files: Arc::new(MemoryBlobs::default()),
             repository: Arc::new(SqlxBackupRepository::new(db.clone())),
-            vaults: Arc::new(AuthVaults::new(auth.clone())),
+            vaults,
         },
     ));
     create_app(AppDependencies {
@@ -460,6 +461,36 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
     let current = ring.group(group).expect("rotated group");
     assert_eq!(current.members().len(), 1);
     assert_ne!(current.keys().kid(), &previous_kid);
+
+    let rotated = Group {
+        id: group.clone(),
+        keys: current.keys().clone(),
+    };
+    let absent = Group {
+        id: new_id(&mut OsRandom),
+        keys: current.keys().clone(),
+    };
+    let push = [("stale", &joined), ("absent", &absent), ("fresh", &rotated)].map(|(id, group)| {
+        let data = json!({
+            "id": id, "projectId": "home", "title": id, "createdAt": 3, "updatedAt": 3
+        });
+        json!({
+            "kind": "tasks", "id": id, "updatedAt": 3,
+            "data": sealed(group, "tasks", id, &data),
+        })
+    });
+    let synced = sync(&app, &owner, json!(push)).await;
+    assert_eq!(synced["accepted"][0]["id"], "fresh", "{synced}");
+    let rejected = synced["rejected"].as_array().expect("rejected records");
+    assert_eq!(rejected.len(), 2);
+    for id in ["stale", "absent"] {
+        assert!(
+            rejected.iter().any(|record| {
+                record["id"] == id && record["code"] == "ENCRYPTION_KEY_REPLACED"
+            }),
+            "{synced}"
+        );
+    }
 }
 
 #[tokio::test]

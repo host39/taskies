@@ -1,7 +1,7 @@
 //! What sharing a list promises (`docs/sync.md`, "Shared Lists"), checked against any storage:
 //! the in-memory fakes here and `PostgreSQL` in `taskies-database`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -23,7 +23,7 @@ mod shared_origins;
 
 /// Accounts with encryption on, and the groups they are in.
 #[derive(Default)]
-struct SomeVaults(Mutex<HashSet<Uuid>>, Mutex<HashSet<(Uuid, String)>>);
+pub struct SomeVaults(Mutex<HashSet<Uuid>>, Mutex<HashSet<(Uuid, String)>>);
 
 #[async_trait]
 impl Vaults for SomeVaults {
@@ -37,6 +37,21 @@ impl Vaults for SomeVaults {
         let inside = groups.contains(&(user, group.to_owned()));
         Ok(inside.then(|| e2ee::status(&e2ee::group_kid())))
     }
+}
+
+/// Group lookup for in-memory test vaults that are never rotated concurrently.
+pub async fn group_memberships(
+    vaults: &dyn Vaults,
+    user: Uuid,
+    groups: &[String],
+) -> DomainResult<HashMap<String, VaultStatus>> {
+    let mut found = HashMap::new();
+    for group in groups {
+        if let Some(status) = vaults.group(user, group).await? {
+            found.insert(group.clone(), status);
+        }
+    }
+    Ok(found)
 }
 
 /// Four accounts of one server. The owner has two lists, `home` (with a section, a task and its
@@ -232,9 +247,9 @@ impl World {
     pub async fn new(
         records: Arc<dyn RecordRepository>,
         shares: Arc<dyn ShareRepository>,
+        vaults: Arc<SomeVaults>,
         [owner, editor, viewer, stranger]: [Uuid; 4],
     ) -> Self {
-        let vaults = Arc::new(SomeVaults::default());
         let world = Self {
             records: Arc::clone(&records),
             sync: SyncService::new(records),

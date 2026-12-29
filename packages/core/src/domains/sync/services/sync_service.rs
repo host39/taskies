@@ -174,7 +174,7 @@ impl SyncService {
                 "Send only project deletions with exact revisions.",
             ));
         }
-        let mut transaction = self.records.begin_shared(user).await?;
+        let (mut transaction, _) = self.records.begin_shared(user, &[]).await?;
         let shares = transaction.shares().await?;
         let keys: Vec<_> = valid
             .iter()
@@ -265,12 +265,15 @@ impl SyncService {
         mut rejected: Vec<Rejected>,
         account: Option<taskies_crypto::Keys>,
     ) -> DomainResult<Synced<RawData>> {
-        // Read before the transaction: the vault lives in rsauth's tables, and one that changes
-        // during this request is seen by the next one. A record that slips in under the form of
-        // a moment ago is sent again by the first device that pulls it.
+        // RSAuth cannot hold the account vault on this connection yet. Group keys are read and
+        // held by the record transaction.
         let vault = self.vault(user).await?;
-        let groups = self.groups(user, &valid).await?;
-        let mut transaction = self.records.begin_shared(user).await?;
+        let named_groups: HashSet<&str> = valid
+            .iter()
+            .filter_map(|(_, change)| group_of(change.data.as_ref()?))
+            .collect();
+        let named_groups: Vec<_> = named_groups.into_iter().map(str::to_owned).collect();
+        let (mut transaction, groups) = self.records.begin_shared(user, &named_groups).await?;
         let shares = transaction.shares().await?;
         let keys: Vec<(Kind, String)> = valid
             .iter()
@@ -415,28 +418,6 @@ impl SyncService {
             more,
             shares: Some(shares),
         })
-    }
-
-    /// The current keys of the groups that `push` names, as far as the user is in them.
-    async fn groups(
-        &self,
-        user: Uuid,
-        push: &[(Kind, Change)],
-    ) -> DomainResult<HashMap<String, VaultStatus>> {
-        let mut found = HashMap::new();
-        let Some(vaults) = &self.vaults else {
-            return Ok(found);
-        };
-        let named: HashSet<&str> = push
-            .iter()
-            .filter_map(|(_, change)| group_of(change.data.as_ref()?))
-            .collect();
-        for group in named {
-            if let Some(status) = vaults.group(user, group).await? {
-                found.insert(group.to_owned(), status);
-            }
-        }
-        Ok(found)
     }
 
     /// Every live record of the user (deletions left out), read in one transaction.

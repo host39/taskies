@@ -3,6 +3,7 @@
 //! are in `memory_shares`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
@@ -12,11 +13,13 @@ use uuid::Uuid;
 
 use crate::domains::backups::BackupRepository;
 use crate::domains::sharing::{Role, Share, group_of, list_of};
+use crate::domains::sync::repositories::SharedTransaction;
 use crate::domains::sync::{
-    Kind, RawData, Record, RecordRepository, RecordTransaction, Status, Write,
+    Kind, RawData, Record, RecordRepository, RecordTransaction, Status, Vaults, Write,
 };
 use crate::shared::errors::DomainResult;
 use crate::testing::MemoryBackups;
+use crate::testing::sharing::group_memberships;
 
 type Key = (Uuid, Kind, String);
 
@@ -136,13 +139,27 @@ impl State {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct MemoryRecords {
     pub backups: MemoryBackups,
     state: Arc<Mutex<State>>,
+    group_keys: Option<Arc<dyn Vaults>>,
+}
+
+impl fmt::Debug for MemoryRecords {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MemoryRecords")
+            .finish_non_exhaustive()
+    }
 }
 
 impl MemoryRecords {
+    pub fn with_group_keys(mut self, vaults: Arc<dyn Vaults>) -> Self {
+        self.group_keys = Some(vaults);
+        self
+    }
+
     /// Rows of every user, tombstones included.
     pub fn count(&self) -> usize {
         self.lock().rows.len()
@@ -164,8 +181,12 @@ impl RecordRepository for MemoryRecords {
         }))
     }
 
-    async fn begin_shared(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
-        self.begin(user).await
+    async fn begin_shared(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction> {
+        let keys = match &self.group_keys {
+            Some(vaults) => group_memberships(vaults.as_ref(), user, groups).await?,
+            None => Default::default(),
+        };
+        Ok((self.begin(user).await?, keys))
     }
 
     async fn status(&self, user: Uuid) -> DomainResult<Status> {
