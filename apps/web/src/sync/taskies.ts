@@ -5,7 +5,7 @@
 // rsauth's `standing` says what it means: make the vault (a first sign-in), take the key from the
 // server (while the account lets the server open it), locked (only the person can open it here, so
 // nothing is sent) or ready. When ready it encrypts what it pushes and decrypts what it pulls; a
-// readable record is never stored or sent. A record or file under a key that was replaced is
+// readable record is never sent. A record under a key that was replaced is
 // written back under the current one, whichever device finds it; after the key changed, a run
 // reads the account from the start to find them all.
 //
@@ -29,13 +29,15 @@ import {
   type Access,
   createVault,
   deviceKey,
+  type Envelope,
   fileProbeBytes,
+  importFileKey,
   isEnvelope,
-  isSealedFile,
   isShared,
   isVaultError,
   loadCrypto,
   type Memory,
+  newFileKey,
   olderKeys,
   openFile,
   openPart,
@@ -281,24 +283,29 @@ class TaskiesFiles implements Files {
     return (await this.open(input, id))?.blob();
   }
 
-  /** The start of a file on the server and its size, enough to tell its key (`opensFile`). */
-  async probe(input: FileInput, id: string): Promise<Probe | undefined> {
-    const response = await this.open(input, id);
-    if (!response) return undefined;
-    const size = Number(response.headers.get("content-length") ?? Number.NaN);
-    if (!response.body || !Number.isSafeInteger(size)) return probe(await response.blob());
-    const head = new Uint8Array(Math.min(size, fileProbeBytes()));
-    const reader = response.body.getReader();
-    let filled = 0;
-    while (filled < head.length) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const part = value.subarray(0, head.length - filled);
-      head.set(part, filled);
-      filled += part.length;
+  /** Opens the synced record before using its file key. A legacy record has no file key. */
+  private async fileKey(
+    input: FileInput,
+    attachment: Attachment,
+    key: DataKey
+  ): Promise<DataKey | undefined> {
+    if (!input.attachmentRecord) return undefined;
+    const envelope = input.attachmentRecord;
+    const holder =
+      key.kid === envelope.kid
+        ? key
+        : olderKeys(key, await this.vault.retired(input)).find(({ kid }) => kid === envelope.kid);
+    try {
+      if (!holder) throw new Error(UNREADABLE);
+      const record = openRecord(holder, "attachments", attachment.id, envelope) as Attachment & {
+        key?: unknown;
+      };
+      if (record.sha256 !== attachment.sha256 || record.size !== attachment.size)
+        throw new Error(UNREADABLE);
+      return record.key === undefined ? undefined : importFileKey(fileKeyText(record.key));
+    } catch {
+      throw new SyncError(UNREADABLE, "error");
     }
-    await reader.cancel().catch(() => undefined);
-    return { head: head.subarray(0, filled), size };
   }
 
   async upload(input: FileInput & { attachment: Attachment; file: Blob }): Promise<boolean> {
@@ -306,7 +313,8 @@ class TaskiesFiles implements Files {
     if (!key) throw new SyncError(LOCKED, "locked");
     // Encrypted before it leaves the device. Its chunks carry their own checks.
     await loadCrypto();
-    return this.put(input, attachment.id, await sealFile(key, attachment.id, file));
+    const fileKey = await this.fileKey(input, attachment, key);
+    return this.put(input, attachment.id, await sealFile(fileKey ?? key, attachment.id, file));
   }
 
   async download(input: FileInput & { attachment: Attachment }): Promise<Blob> {
@@ -315,9 +323,9 @@ class TaskiesFiles implements Files {
     if (!file) throw new SyncError("The server does not have this file yet.", "error");
     if (!key) throw new SyncError(LOCKED, "locked");
     await loadCrypto();
-    const { head, size } = await probe(file);
-    const opens = (keys: DataKey) => opensFile(keys, attachment.id, head, size);
-    const owner = opens(key) ? key : olderKeys(key, await this.vault.retired(input)).find(opens);
+    const owner =
+      (await this.fileKey(input, attachment, key)) ??
+      (await this.legacyKey(input, attachment, key, file));
     try {
       const opened = owner && (await openFile(owner, attachment.id, file));
       // Whoever has a replaced key can make such a file, but not its record.
@@ -326,6 +334,11 @@ class TaskiesFiles implements Files {
       // A later chunk was changed or cut off.
     }
     throw new SyncError(UNREADABLE, "error");
+  }
+  private async legacyKey(input: FileInput, attachment: Attachment, key: DataKey, file: Blob) {
+    const { head, size } = await probe(file);
+    const opens = (keys: DataKey) => opensFile(keys, attachment.id, head, size);
+    return opens(key) ? key : olderKeys(key, await this.vault.retired(input)).find(opens);
   }
 }
 
@@ -344,6 +357,12 @@ type Opened = { data: unknown; current: boolean };
 type Repair = { kind: Kind; id: string; data: unknown; updatedAt: number; base: number };
 
 /** One run's work and results. */
+/** Keeps errors about malformed file keys independent of their contents. */
+function fileKeyText(key: unknown): string {
+  if (typeof key !== "string") throw new Error(UNREADABLE);
+  return key;
+}
+
 class Run {
   readonly remote: Change = {};
   /** New `seq` by outbox key. */
@@ -375,13 +394,14 @@ class Run {
   readonly repairs = new Map<string, Repair>();
   /** Outbox keys of records this run wrote back. */
   private readonly repaired = new Set<string>();
-  /** Attachments whose file may be in another form, by id. */
-  readonly files = new Map<string, Attachment>();
-  /** A record or file could not be written back: the next run looks again. */
+  /** Confirmed sealed attachments, including any changes from this run. */
+  private readonly attachments = new Map<string, Envelope>();
+  private readonly deletedAttachments = new Set<string>();
+  private retiredAttachments?: Promise<RetiredKey[]>;
+  private readonly unchangedAttachments = new Set<string>();
+  /** A record could not be written back: the next run looks again. */
   incomplete = false;
   followUp = false;
-  /** The run reads the whole account, so every file is looked at. */
-  reading = false;
   /** Another list of the account turned out to have a group: its records are looked at again. */
   regrouped = false;
   /** A record was refused because its group is not the one of its list. */
@@ -404,7 +424,9 @@ class Run {
     readonly account: string,
     readonly state: TaskiesState,
     public key: DataKey | undefined,
-    private readonly snapshot: RunInput["snapshot"]
+    private readonly snapshot: RunInput["snapshot"],
+    private readonly attachmentRecords: RunInput["attachmentRecords"],
+    private readonly readRetired: () => Promise<RetiredKey[]>
   ) {
     const own = snapshot.projects.filter((project) => project.account === account);
     this.present = new Set(own.map(({ id }) => id));
@@ -457,6 +479,11 @@ class Run {
       return this.damaged(kind);
     }
     try {
+      if (kind === "attachments") {
+        const { key: fileKey, ...metadata } = opened as Record<string, unknown>;
+        if (fileKey !== undefined) importFileKey(fileKeyText(fileKey));
+        opened = metadata;
+      }
       checkSyncRecord(kind, opened, id);
     } catch {
       const { projectId } = (opened ?? {}) as { projectId?: unknown };
@@ -592,6 +619,10 @@ class Run {
   private local(kind: Kind, id: string): object | undefined {
     const key = syncKey(this.account, kind, id);
     if (this.staged.has(key)) return this.staged.get(key) ?? undefined;
+    return this.original(kind, id);
+  }
+
+  private original(kind: Kind, id: string): object | undefined {
     let copies = this.copies.get(kind);
     if (!copies) {
       copies = new Map(this.snapshot[kind].map((row) => [row.id, row]));
@@ -710,10 +741,12 @@ class Run {
       for (const list of this.mine) this.claim(list);
       this.pin();
     }
-    const sent = new Set(batch.map(({ kind, id }) => syncKey(this.account, kind as Kind, id)));
+    const sent = new Map(
+      batch.map((row) => [syncKey(this.account, row.kind as Kind, row.id), row])
+    );
     for (const accepted of response.accepted) {
-      if (sent.has(syncKey(this.account, accepted.kind as Kind, accepted.id)))
-        this.accept(accepted);
+      const row = sent.get(syncKey(this.account, accepted.kind as Kind, accepted.id));
+      if (row) this.accept(accepted, row.data);
     }
     for (const rejected of response.rejected) {
       if (sent.has(syncKey(this.account, rejected.kind as Kind, rejected.id)))
@@ -728,8 +761,11 @@ class Run {
     if (!this.stopped) this.state.cursor = response.cursor;
   }
 
-  private accept(accepted: SyncResponse["accepted"][number]): void {
+  private accept(accepted: SyncResponse["accepted"][number], data: PushChange["data"]): void {
     const key = syncKey(this.account, accepted.kind as Kind, accepted.id);
+    if (accepted.kind === "attachments") {
+      this.noteAttachment(key, accepted.id, data);
+    }
     // A copy pulled earlier in this run is older than the change the server just took, unless
     // that copy is what this run wrote back.
     if (!this.repaired.has(key)) {
@@ -772,7 +808,7 @@ class Run {
     this.done.push(key);
   }
 
-  /** Opens a record of the server, and notes when it or its file is in another form. */
+  /** Opens a record from the server and notes when it is in another form. */
   private async adopt(kind: Kind, id: string, data: unknown, seq: number, updatedAt: number) {
     if (!KINDS.includes(kind) || isRemoteInbox(kind, id)) return undefined;
     const opened = await this.open(kind, id, data);
@@ -796,11 +832,52 @@ class Run {
       this.listNames.set(id, record.name);
     if (opened.current) this.repairs.delete(key);
     else this.repairs.set(key, { kind, id, data: opened.data, updatedAt, base: seq });
-    if (kind === "attachments") {
-      if (opened.data === null) this.files.delete(id);
-      else if (this.reading || !opened.current) this.files.set(id, opened.data as Attachment);
-    }
+    if (kind === "attachments") this.noteAttachment(key, id, data);
     return opened;
+  }
+
+  /** Keeps the last sealed attachment through deletion so Undo can open its existing file. */
+  private knownAttachment(key: string): Envelope | undefined {
+    return this.attachments.get(key) ?? this.attachmentRecords?.get(key);
+  }
+
+  /** Lets a pending upload follow another device's rewrite of the same file. */
+  private noteAttachment(key: string, id: string, data: unknown): void {
+    this.unchangedAttachments.delete(id);
+    if (data === null) {
+      this.deletedAttachments.add(id);
+      const record = this.knownAttachment(key);
+      if (record) this.attachments.set(key, record);
+      return;
+    }
+    if (!isEnvelope(data)) return;
+    this.attachments.set(key, data);
+    if (this.deletedAttachments.has(id)) return;
+    const previous = this.attachmentRecords?.get(key);
+    const open = (record: Envelope) => {
+      const holder = this.keys.find(({ kid }) => kid === record.kid);
+      return holder
+        ? (openRecord(holder, "attachments", id, record) as Attachment & { key?: string })
+        : undefined;
+    };
+    try {
+      const after = open(data);
+      if (!after) return;
+      // An upgraded device has the old record's sequence and local row but no sealed cache.
+      const before = previous
+        ? open(previous)
+        : (this.original("attachments", id) as Attachment | undefined);
+      if (
+        before &&
+        ("key" in before ? before.key : undefined) === after.key &&
+        before.size === after.size &&
+        before.sha256 === after.sha256
+      ) {
+        this.unchangedAttachments.add(id);
+      }
+    } catch {
+      // The previous copy is unavailable. Its upload approval cannot carry to this revision.
+    }
   }
 
   /** A pulled record, decrypted, into the run's remote changes. */
@@ -819,13 +896,22 @@ class Run {
    * What to send for a record's data: an envelope. `undefined` when it must not go out: the key
    * of its list cannot be used now.
    */
-  async outgoing(kind: Kind, id: string, data: unknown): Promise<PushChange["data"] | undefined> {
+  async outgoing(
+    kind: Kind,
+    id: string,
+    data: unknown,
+    isNew = false
+  ): Promise<PushChange["data"] | undefined> {
     if (this.locked) throw new SyncError(LOCKED, "locked");
     const key = this.target;
     if (data === null) return null;
     const list = listOf(kind, data as object);
     const group = this.groupOf(list);
     if (!key) throw new SyncError(LOCKED, "locked");
+    if (kind === "attachments") {
+      const { key: _, ...metadata } = data as Attachment & { key?: unknown };
+      data = await this.withFileKey(id, metadata, key, isNew);
+    }
     if (!list || !group) return sealRecord(key, kind, id, data) as PushChange["data"];
     let held: DataKey;
     try {
@@ -850,6 +936,31 @@ class Run {
       sealed.own = sealPart(key, "own", kind, id, mine);
     }
     return sealed as PushChange["data"];
+  }
+
+  /** Reuses the confirmed file key across record changes and account-key replacements. */
+  private async withFileKey(
+    id: string,
+    data: Attachment,
+    key: DataKey,
+    isNew: boolean
+  ): Promise<Attachment & { key?: string }> {
+    const record = syncKey(this.account, "attachments", id);
+    const sealed = this.knownAttachment(record);
+    if (!sealed) return isNew ? { ...data, key: newFileKey() } : data;
+    let holder = this.keys.find(({ kid }) => kid === sealed.kid);
+    if (!holder) {
+      // Tombstones can outlive a completed rotation. Use retired keys only for this local copy.
+      this.retiredAttachments ??= this.readRetired();
+      holder = olderKeys(key, await this.retiredAttachments).find(({ kid }) => kid === sealed.kid);
+    }
+    if (!holder) throw new SyncError(UNREADABLE, "error");
+    const saved = openRecord(holder, "attachments", id, sealed) as Attachment & { key?: string };
+    if (saved.key === undefined) return data;
+    if (saved.sha256 !== data.sha256 || saved.size !== data.size) {
+      throw new SyncError("A replacement file needs a new attachment.", "error");
+    }
+    return { ...data, key: saved.key };
   }
 
   /** The changes that write the noted records back in the current form. */
@@ -878,13 +989,17 @@ class Run {
       done.push(...this.invalid.keys());
       for (const message of this.invalid.values()) this.warn(message);
     }
-    const meta: SyncMeta[] = [...this.seqs].map(([id, seq]) => ({ id, seq }));
+    const meta: SyncMeta[] = [...this.seqs].map(([id, seq]) => {
+      const attachmentRecord = this.attachments.get(id);
+      return attachmentRecord ? { id, seq, attachmentRecord } : { id, seq };
+    });
     return {
       state: { ...this.state },
       remote: this.remote,
       meta,
       done,
       accepted: this.accepted,
+      unchangedAttachments: this.unchangedAttachments,
       revived: this.revived,
       warnings: this.warnings,
       ...(this.formChanged ? { formChanged: true } : {}),
@@ -918,7 +1033,14 @@ export class TaskiesAdapter implements Adapter {
   async run(input: RunInput): Promise<RunOutput> {
     const { account, secret, key } = input;
     if (!secret) throw new SyncError("Sign in to sync this account.", "signedOut");
-    const run = new Run(account.id, readState(account.state), key, input.snapshot);
+    const run = new Run(
+      account.id,
+      readState(account.state),
+      key,
+      input.snapshot,
+      input.attachmentRecords,
+      () => this.vault.retired(input)
+    );
     await this.readVault(input, run);
     // Never push plaintext, never store what cannot be read: wait for the person.
     if (run.locked) return run.output();
@@ -927,7 +1049,7 @@ export class TaskiesAdapter implements Adapter {
     await this.readListKeys(input, run);
     if (run.locked) return run.output();
     const owned = state.groups;
-    run.groups?.beforeRecords();
+    run.groups?.beforeRecords(Object.values(owned ?? {}));
     if (state.restored || (state.vault && state.form !== state.vault)) this.reread(run);
     await this.exchange(input, run, await this.changes(input, run));
     while (run.regrouped && !run.locked) {
@@ -983,7 +1105,6 @@ export class TaskiesAdapter implements Adapter {
   }
 
   private reread(run: Run): void {
-    run.reading = true;
     run.regrouped = false;
     run.misplaced = false;
     run.state.cursor = 0;
@@ -1185,7 +1306,7 @@ export class TaskiesAdapter implements Adapter {
         return standing(key, memory, header, retired);
       } catch (error) {
         if (isVaultError(error, "Unproven")) throw new UnprovenError(UNPROVEN);
-        if (isVaultError(error, "StartedOver")) throw new UnprovenError(STARTED_OVER);
+        if (isVaultError(error, "StartedOver")) throw new UnprovenError(STARTED_OVER, true);
         throw new SyncError(FORGED, "error");
       }
     };
@@ -1294,7 +1415,8 @@ export class TaskiesAdapter implements Adapter {
   private async changes({ changes, meta }: RunInput, run: Run): Promise<PushChange[]> {
     const push: PushChange[] = [];
     for (const { entry, data } of changes) {
-      const sent = await run.outgoing(entry.kind, entry.record, data);
+      const base = meta.get(entry.id) ?? null;
+      const sent = await run.outgoing(entry.kind, entry.record, data, base === null);
       if (sent === undefined) {
         // Without encryption the account leaves the list, and this device loses it with this run.
         if (!run.target) run.done.push(entry.id);
@@ -1307,16 +1429,16 @@ export class TaskiesAdapter implements Adapter {
         id: entry.record,
         data: sent,
         updatedAt,
-        base: meta.get(entry.id) ?? null,
+        base,
         sourceList: entry.sourceList,
       });
     }
     return push;
   }
 
-  /** Writes back the records, then the files, that the run found in another form. */
+  /** Writes back the records that the run found in another form. */
   private async repair(input: RunInput, run: Run): Promise<void> {
-    const total = run.repairs.size + run.files.size;
+    const total = run.repairs.size;
     let done = 0;
     const step = (count: number) => {
       done = Math.min(total, done + count);
@@ -1333,44 +1455,6 @@ export class TaskiesAdapter implements Adapter {
         step(batch.length);
       }
     }
-    if (run.formChanged) return;
-    for (const attachment of run.files.values()) {
-      try {
-        await this.repairFile(input, run, attachment);
-      } catch (error) {
-        if (error instanceof SyncError && error.status !== "error") throw error;
-        run.incomplete = true;
-        run.warn(`The file ${attachment.name} could not be written back yet.`);
-      }
-      step(1);
-    }
-    run.files.clear();
-  }
-
-  /** Uploads an attachment's file again when it is not in the current form. */
-  private async repairFile(input: RunInput, run: Run, attachment: Attachment): Promise<void> {
-    const { account, secret } = input;
-    const { id } = attachment;
-    const target = run.target;
-    const files: FileInput = { account, secret, key: target };
-    const probed = await this.files.probe(files, id);
-    if (!probed) return;
-    await loadCrypto();
-    const { head, size } = probed;
-    const owner = run.keys.find((key) => opensFile(key, id, head, size));
-    if (owner !== undefined && owner === target) return;
-    if (!owner) {
-      run.warn(
-        isSealedFile(head, size)
-          ? `The file ${attachment.name} is encrypted with a key this device does not have.`
-          : `The file ${attachment.name} does not match its attachment.`
-      );
-      return;
-    }
-    const stored = await this.files.get(files, id);
-    if (!stored) return;
-    const file = await openFile(owner, id, stored);
-    await this.files.upload({ ...files, attachment, file });
   }
 
   async retire(input: RunInput): Promise<boolean> {

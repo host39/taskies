@@ -1,6 +1,7 @@
 package app.taskies
 
 import android.app.NotificationManager
+import android.os.ParcelFileDescriptor.AutoCloseInputStream
 import android.provider.Settings
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -55,11 +56,31 @@ class ReminderNotificationSettingsTest {
           assertEquals(channel, observed.get())
           assertNotNull("$label must work before the first notification", notifications.getNotificationChannel(channel))
           app.shell("input keyevent KEYCODE_BACK")
-          app.until("return to General settings", "!document.hidden && location.pathname === '/settings/general'")
+          try {
+            app.until("return to General settings", "!document.hidden && location.pathname === '/settings/general'")
+          } catch (failure: AssertionError) {
+            throw AssertionError("Could not return from $label. ${returnState(app)}", failure)
+          }
         }
       } finally {
         monitor.removeIntentCallback(callback)
       }
     }
+  }
+
+  private fun returnState(app: ForegroundTask): String {
+    val component = Regex("""\b[\w.]+/[\w.\x24]+""")
+    val resumed = runCatching {
+      val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+      AutoCloseInputStream(automation.executeShellCommand("dumpsys activity activities"))
+        .bufferedReader().useLines { lines ->
+          lines.filter { it.contains("topResumedActivity=") || it.contains("mResumedActivity:") }
+            .firstNotNullOfOrNull { component.find(it)?.value }
+        }
+    }.getOrNull() ?: "unavailable"
+    val web = runCatching {
+      app.evaluate("({ path: location.pathname, hidden: document.hidden })")
+    }.getOrNull() ?: "unavailable"
+    return "Resumed activity: $resumed. WebView: $web"
   }
 }

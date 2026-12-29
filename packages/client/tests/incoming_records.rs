@@ -115,3 +115,34 @@ fn encrypted_list_checks_the_same_rows_before_replacing_valid_data() {
     assert_eq!(milk["labels"], json!([]));
     assert_eq!(received[2].id, "second");
 }
+
+#[test]
+fn attachment_metadata_in_the_cache_contains_no_file_key() {
+    use rsauth::vault::{Access, Keys};
+
+    let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
+    let keys = Keys::generate(&mut random);
+    let mut cache = Cache::sealed(keys.clone(), vec![], Access::Server);
+    let attachment = json!({
+        "id": "a1",
+        "taskId": "t1",
+        "name": "notes.txt",
+        "mimeType": "text/plain",
+        "size": 1,
+        "sha256": "a".repeat(64),
+        "createdAt": 1,
+        "updatedAt": 1
+    });
+    let mut keyed = attachment.clone();
+    keyed["key"] = json!(Keys::generate(&mut random).export().as_str());
+    let sealed =
+        taskies_crypto::seal(&keys, &mut random, "attachments", "a1", &keyed).expect("seal");
+    cache
+        .pull(&json!({ "cursor": 1, "pull": [
+            { "kind": "attachments", "id": "a1", "data": sealed, "seq": 1 }
+        ] }))
+        .expect("pull");
+
+    assert_eq!(cache.take_skipped(), 0);
+    assert_eq!(cache.records()[0].data, Some(attachment));
+}
