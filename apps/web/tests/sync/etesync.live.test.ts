@@ -2,6 +2,7 @@
 // They run only when ETESYNC_TEST_URL is set (`make test-etesync`; CI runs the
 // `etesync/test-server` image). Each test signs up a user of its own, so a server can be reused.
 
+import "fake-indexeddb/auto";
 import { beforeAll, describe, expect, rstest, test } from "@rstest/core";
 import {
   type Account,
@@ -13,6 +14,7 @@ import {
 } from "@taskies/wasm";
 import { mainKey, newSalt, readLogin, signupBody } from "@taskies/wasm/etesync";
 import { loadTestCaldav, loadTestDomain, loadTestEtesync } from "@test/domain";
+import { IndexedDbStore } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
 import { emptySnapshot, type Kind, type Snapshot, syncKey } from "@web/store/types";
 import {
@@ -23,7 +25,7 @@ import {
   startState,
 } from "@web/sync/caldav";
 import { Sync } from "@web/sync/engine";
-import { connect, EtesyncAdapter, readState } from "@web/sync/etesync";
+import { connect, EtesyncAdapter, readSecret, readState } from "@web/sync/etesync";
 import type { Fetch, Outgoing, RunOutput } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -422,28 +424,103 @@ const task = (projectId: string, id: string, title: string): Task =>
     expect(two.snapshot.tasks[0]).toMatchObject({ title: "Mow", notes: "Edges too", priority: 2 });
   });
 
-  test("an upload whose answer was lost is retried without a duplicate", async () => {
-    const { username } = await signup();
-    const secret = JSON.stringify(await connect(URL_, username, PASSWORD));
+  test("a lost upload response survives IndexedDB reopen without interrupting another account", async () => {
+    const affected = await signup();
+    const sibling = await signup();
+    const database = `etesync-retry-${affected.username}`;
+    const token = readSecret(affected.secret)?.token;
+    expect(token).toBeTruthy();
     let lose = false;
-    const one = new Device(username, secret, async (input, init) => {
+    const fetcher: Fetch = async (input, init) => {
       const response = await fetch(input, init);
-      if (!lose || !String(input).includes("/item/transaction/")) return response;
+      if (
+        !lose ||
+        !response.ok ||
+        !input.includes("/item/transaction/") ||
+        new Headers(init?.headers).get("authorization") !== `Token ${token}`
+      )
+        return response;
       lose = false;
+      await response.body?.cancel();
       throw new TypeError("Failed to fetch");
-    });
-    const garden = project("Garden");
-    await one.sync([["projects", garden.id, garden]]);
-    const mow = task(garden.id, "t1", "Mow");
-    lose = true;
-    await expect(one.sync([["tasks", "t1", mow]])).rejects.toThrow();
-    // The outbox still holds the task: the next run, after a restart, sends it again.
-    one.state = JSON.parse(JSON.stringify(one.state));
-    await one.sync([["tasks", "t1", mow]]);
-    const two = new Device(username, JSON.stringify(await connect(URL_, username, PASSWORD)));
-    await two.sync();
-    expect(two.snapshot.tasks.map((row) => [row.id, row.title])).toEqual([["t1", "Mow"]]);
-  });
+    };
+    async function open() {
+      const store = await IndexedDbStore.open(database);
+      const workspace = await Workspace.open(store, tick);
+      const engine = await Sync.open(workspace, store, { etesync: new EtesyncAdapter(fetcher) });
+      return {
+        store,
+        workspace,
+        engine,
+        close() {
+          engine.stop();
+          store.close();
+        },
+      };
+    }
+
+    let device = await open();
+    try {
+      const account = await device.engine.addAccount(
+        { kind: "etesync", name: "Garden", url: URL_, username: affected.username, order: 0 },
+        affected.secret
+      );
+      const other = await device.engine.addAccount(
+        { kind: "etesync", name: "Home", url: URL_, username: sibling.username, order: 1 },
+        sibling.secret
+      );
+      const garden = await device.workspace.addProject({ name: "Garden", account: account.id });
+      const home = await device.workspace.addProject({ name: "Home", account: other.id });
+      await device.engine.runAll(true);
+      expect((await device.store.loadDevice()).outbox).toEqual([]);
+
+      const mow = await device.workspace.addTask({
+        projectId: garden.id,
+        title: "Mow",
+        notes: "Keep the edges",
+        due: { date: "2026-12-20", time: "15:30:00" },
+      });
+      const clean = await device.workspace.addTask({
+        projectId: home.id,
+        title: "Clean",
+        notes: "Use the soft brush",
+      });
+      lose = true;
+      await device.engine.runAll(true);
+      expect(lose).toBe(false);
+      expect(device.engine.getState().status[account.id]?.status).toBe("error");
+      expect(device.engine.getState().status[other.id]?.status).toBe("synced");
+
+      const otherReader = new Device(sibling.username, sibling.secret);
+      await otherReader.sync();
+      expect(otherReader.snapshot.tasks).toMatchObject([{ id: clean.id, notes: clean.notes }]);
+
+      const queued = (await device.store.loadDevice()).outbox;
+      expect(queued).toMatchObject([{ account: account.id, record: mow.id }]);
+      device.close();
+      device = await open();
+      const reopened = await device.store.loadDevice();
+      expect(reopened.outbox).toEqual(queued);
+      expect(
+        reopened.secrets.some(({ id, secret }) => id === account.id && secret === affected.secret)
+      ).toBe(true);
+      expect(
+        reopened.secrets.some(({ id, secret }) => id === other.id && secret === sibling.secret)
+      ).toBe(true);
+      expect(device.workspace.task(mow.id)).toEqual(mow);
+
+      await device.engine.runAll(true);
+      expect(device.engine.getState().status[account.id]?.status).toBe("synced");
+      expect((await device.store.loadDevice()).outbox).toEqual([]);
+      const reader = new Device(affected.username, affected.secret);
+      await reader.sync();
+      expect(reader.snapshot.tasks).toMatchObject([
+        { id: mow.id, title: mow.title, notes: mow.notes, due: mow.due },
+      ]);
+    } finally {
+      device.close();
+    }
+  }, 90_000);
 
   test("an expired session signs in again with the stored main key", async () => {
     const { username } = await signup();

@@ -1,6 +1,9 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
+import "fake-indexeddb/auto";
 import { loadTestCaldav, loadTestDomain } from "@test/domain";
+import { IndexedDbStore } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
+import type { Store } from "@web/store/types";
 import { CaldavAdapter, calendarProjects, discover, readState, startState } from "@web/sync/caldav";
 import { Sync } from "@web/sync/engine";
 import type { Fetch } from "@web/sync/types";
@@ -31,8 +34,11 @@ async function folder(run: (url: string, request: Fetch) => Promise<void>) {
   }
 }
 
-async function device(url: string, adapter = new WebdavAdapter()) {
-  const store = new MemoryStore();
+async function device(
+  url: string,
+  adapter = new WebdavAdapter(),
+  store: Store = new MemoryStore()
+) {
   const workspace = await Workspace.open(store);
   const sync = await Sync.open(workspace, store, {
     webdav: adapter,
@@ -51,10 +57,23 @@ async function device(url: string, adapter = new WebdavAdapter()) {
 describe.skipIf(!base)("WebDAV with a real server", () => {
   beforeAll(loadTestDomain);
 
-  test.skipIf(!caldav.every(Boolean))("syncs CalDAV and WebDAV in one workspace", async () => {
+  test.skipIf(!caldav.every(Boolean))("isolates a lost WebDAV reply", async () => {
     await loadTestCaldav();
     await folder(async (url) => {
-      const writer = await device(url);
+      const database = `mixed-webdav-${crypto.randomUUID()}`;
+      const writerStore = await IndexedDbStore.open(database);
+      let loseResponse = false;
+      let documentWrites = 0;
+      const adapter = new WebdavAdapter(async (path, init) => {
+        const response = await fetch(path, init);
+        if (init?.method !== "PUT" || !path.endsWith("taskies-sync-v1.json")) return response;
+        documentWrites++;
+        if (!loseResponse) return response;
+        expect(response.ok).toBe(true);
+        loseResponse = false;
+        throw new TypeError("Failed to fetch");
+      });
+      const writer = await device(url, adapter, writerStore);
       const [caldavUrl, caldavUser, caldavPassword] = caldav;
       const input = {
         kind: "caldav",
@@ -80,8 +99,14 @@ describe.skipIf(!base)("WebDAV with a real server", () => {
         });
         const calendarFields = { title: "Book a room", notes: "Use the upstairs room" };
         const fileFields = { title: "Send the agenda", notes: "Include the room number" };
-        await writer.workspace.addTask({ projectId: calendar.id, ...calendarFields });
-        await writer.workspace.addTask({ projectId: files.id, ...fileFields });
+        const meeting = await writer.workspace.addTask({
+          projectId: calendar.id,
+          ...calendarFields,
+        });
+        const agenda = await writer.workspace.addTask({ projectId: files.id, ...fileFields });
+        const local = await writer.workspace.addTask({
+          title: "Keep private notes on this device",
+        });
         await writer.engine.runAll(true);
         expect(writer.engine.getState().status[calendarAccount.id]?.status).toBe("synced");
         expect(writer.engine.getState().status[writer.account.id]?.status).toBe("synced");
@@ -91,6 +116,26 @@ describe.skipIf(!base)("WebDAV with a real server", () => {
         expect(webdavReader.workspace.project(files.id)?.account).toBe(webdavReader.account.id);
         expect(webdavReader.workspace.snapshot().tasks).toMatchObject([
           { projectId: files.id, ...fileFields },
+        ]);
+
+        const calendarEdit = { ...calendarFields, notes: "The CalDAV edit reached the server" };
+        const fileEdit = {
+          ...fileFields,
+          notes: "The WebDAV server saved this before losing its response",
+        };
+        await writer.workspace.updateTask(meeting.id, { notes: calendarEdit.notes });
+        await writer.workspace.updateTask(agenda.id, { notes: fileEdit.notes });
+        const writesBefore = documentWrites;
+        loseResponse = true;
+        await writer.engine.runAll(true);
+        expect(loseResponse).toBe(false);
+        expect(documentWrites).toBe(writesBefore + 1);
+        expect(writer.engine.pending(writer.account.id)).toBe(1);
+        expect(writer.engine.getState().status[writer.account.id]?.status).not.toBe("synced");
+        expect(writer.engine.pending(calendarAccount.id)).toBe(0);
+        expect(writer.engine.getState().status[calendarAccount.id]?.status).toBe("synced");
+        expect((await device(url)).workspace.snapshot().tasks).toMatchObject([
+          { id: agenda.id, ...fileEdit },
         ]);
 
         const href = readState(writer.engine.account(calendarAccount.id)?.state).calendars.find(
@@ -116,10 +161,38 @@ describe.skipIf(!base)("WebDAV with a real server", () => {
         );
         expect(reader.getState().status[calendarReader.id]?.status).toBe("synced");
         expect(workspace.snapshot().tasks).toMatchObject([
-          { projectId: picked.project.id, ...calendarFields },
+          { projectId: picked.project.id, ...calendarEdit },
         ]);
         expect(workspace.project(picked.project.id)?.account).toBe(calendarReader.id);
+
+        writer.engine.stop();
+        writerStore.close();
+        const reopenedStore = await IndexedDbStore.open(database);
+        try {
+          const reopened = await Workspace.open(reopenedStore);
+          const resumed = await Sync.open(reopened, reopenedStore, {
+            webdav: adapter,
+            caldav: new CaldavAdapter(),
+          });
+          expect(resumed.pending(writer.account.id)).toBe(1);
+          expect(resumed.pending(calendarAccount.id)).toBe(0);
+          expect(resumed.secret(writer.account.id) === password).toBe(true);
+          expect(resumed.secret(calendarAccount.id) === caldavPassword).toBe(true);
+          expect(reopened.task(agenda.id)).toMatchObject(fileEdit);
+          expect(reopened.task(meeting.id)).toMatchObject(calendarEdit);
+          expect(reopened.task(local.id)).toEqual(local);
+          await resumed.runAll(true);
+          expect(resumed.getState().status[writer.account.id]?.status).toBe("synced");
+          expect(resumed.getState().status[calendarAccount.id]?.status).toBe("synced");
+          expect((await reopenedStore.loadDevice()).outbox).toHaveLength(0);
+          expect(documentWrites).toBe(writesBefore + 1);
+          expect(reopened.snapshot().tasks).toHaveLength(3);
+          resumed.stop();
+        } finally {
+          reopenedStore.close();
+        }
       } finally {
+        writerStore.close();
         const saved = readState(writer.engine.account(calendarAccount.id)?.state).calendars.find(
           (item) => item.projectId === calendar.id
         );
