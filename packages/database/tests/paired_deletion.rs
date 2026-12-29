@@ -6,15 +6,20 @@ use rsauth::vault::{
     Current, Identity, KeyRing, Keys, OsRandom, RecoveryKey, State, Trust, new_id,
 };
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+use std::collections::HashMap;
 use taskies_core::domains::sync::repositories::{OpenAccount, VaultJob, Vaults};
 use taskies_core::domains::sync::services::{
     OccurrenceAction, OccurrenceEdit, PairedDeletionTarget, PairedTimeTarget,
 };
 use taskies_core::testing::e2ee::{FixedVault, envelope, kid, status};
-use taskies_core::{Change, DomainError, DomainResult, RecordRepository, SyncService, Synced};
+use taskies_core::testing::sharing::GroupLookup;
+use taskies_core::{
+    Change, DomainError, DomainResult, Kind, RecordRepository, SyncService, Synced,
+};
 use taskies_crypto::{VaultStatus, open, parse, seal, testing::keys};
 use taskies_database::SqlxRecordRepository;
+use taskies_database::repositories::groups::GroupKeys;
 use uuid::Uuid;
 
 const SERVER: &str = "https://plan.example.org";
@@ -94,6 +99,94 @@ fn target(id: &str) -> PairedDeletionTarget {
         server: SERVER.into(),
         remote_id: REMOTE.into(),
     }
+}
+
+struct ListKey(Arc<FixedVault>);
+
+#[async_trait::async_trait]
+impl GroupKeys for ListKey {
+    async fn hold(
+        &self,
+        _connection: &mut PgConnection,
+        owner: Uuid,
+        groups: &[String],
+    ) -> DomainResult<HashMap<String, VaultStatus>> {
+        let mut keys = HashMap::new();
+        for group in groups {
+            if let Some(state) = self.0.group(owner, group).await? {
+                keys.insert(group.clone(), state);
+            }
+        }
+        Ok(keys)
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
+async fn private_list_deletion_proves_only_the_task_without_children(
+    pool: PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (owner, _, _) = managed(&pool).await?;
+    let group = Uuid::new_v4().to_string();
+    let vault = Arc::new(FixedVault::managed_list(owner, &group, false));
+    let records = SqlxRecordRepository::new(pool).with_group_keys(Arc::new(ListKey(vault.clone())));
+    let service = SyncService::new(Arc::new(records)).vaults(vault.clone());
+    let change = |kind: Kind, id: &str, data: Value| Change {
+        kind: kind.as_str().into(),
+        id: id.into(),
+        updated_at: 20,
+        base: None,
+        source_list: None,
+        data: Some(vault.list_record(&group, kind, id, &data)),
+    };
+    let create = |id: &str, parent: Option<&str>| {
+        change(
+            Kind::Tasks,
+            id,
+            json!({
+                "id": id, "projectId": "work", "title": id, "parentId": parent,
+                "createdAt": 20, "updatedAt": 20,
+                "links": [{"app": "milestones", "server": SERVER, "id": REMOTE}]
+            }),
+        )
+    };
+    let saved = service
+        .sync(
+            owner,
+            0,
+            vec![
+                change(
+                    Kind::Projects,
+                    "work",
+                    json!({"id": "work", "name": "Work", "createdAt": 20, "updatedAt": 20}),
+                ),
+                create("root", None),
+                create("leaf", Some("root")),
+                create("parent", None),
+            ],
+        )
+        .await?;
+    assert_eq!(saved.accepted.len(), 4);
+    let deleted = service
+        .sync(
+            owner,
+            0,
+            vec![
+                delete(&saved, "leaf"),
+                delete(&saved, "parent"),
+                create("child", Some("parent")),
+            ],
+        )
+        .await?;
+    assert_eq!(deleted.accepted.len(), 3);
+    let leaf = service.paired_deletion_state(owner, target("leaf")).await?;
+    assert_eq!(leaf.pull[0].seq, seq(&deleted, "leaf"));
+    assert!(leaf.pull[0].data.is_none());
+    let parent = service
+        .paired_deletion_state(owner, target("parent"))
+        .await?;
+    assert!(parent.pull.is_empty());
+    Ok(())
 }
 
 #[sqlx::test(migrations = false)]
