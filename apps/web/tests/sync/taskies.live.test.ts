@@ -391,7 +391,9 @@ async function sealed(
     });
     await owner.synced();
     const [people, own] = [new Sharing(SERVER, ownerToken), new Sharing(SERVER, memberToken)];
-    const invite = () => people.invite(list.id, { account: name, role: "editor" });
+    const { id } = await people.find(list.id, name);
+    const invite = async () =>
+      (await people.invite(list.id, { id, account: name, role: "editor" })).member;
     await expect(invite()).rejects.toThrow();
 
     // The list gets a key of its own. The invitation says nothing until the member has it.
@@ -406,7 +408,7 @@ async function sealed(
     const theirs = await member.sync.groups(member.account);
     const person = await keys.person(joining.id);
     expect(person).toMatchObject({ code: theirs.code, familiarity: "new" });
-    if (!person) return;
+    if (!person) throw new Error("Missing sharing account");
     await keys.accept(person, true);
     await keys.admit(group, joining.id);
     expect(await keys.lacking(group, [joining.id])).toEqual([]);
@@ -420,7 +422,6 @@ async function sealed(
     expect(inviter?.code).toBe(keys.code);
     if (inviter) await reader.accept(inviter, true);
     expect(await reader.invited(invitation)).toBe("Home");
-    await reader.join(group);
     await own.accept(invitation.id);
     await member.synced();
     expect(member.task(milk.id)).toMatchObject({ title: "Milk", labels: [] });
@@ -468,11 +469,16 @@ async function sealed(
     await second.synced();
     expect(second.records()).toEqual(owner.records());
 
-    // Removing the member changes the key; what comes after is sealed with the new one.
-    await people.remove(list.id, joining.id);
-    await owner.synced();
+    const before = await owner.sync.groups(owner.account);
+    const oldKey = before.writing(group).kid;
+    await before.take(
+      group,
+      joining.id,
+      async (keys) => (await people.remove(list.id, joining.id, keys)).keys
+    );
     const after = await owner.sync.groups(owner.account);
     expect(after.group(group)?.people).toHaveLength(1);
+    expect(after.writing(group).kid).not.toBe(oldKey);
     await owner.workspace.updateTask(milk.id, { title: "Soy milk" });
     await owner.synced();
     await member.synced();
