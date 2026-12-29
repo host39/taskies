@@ -49,11 +49,6 @@ export type Notices = {
 };
 
 const NOTICE_KEY = "taskies.notice.best-effort";
-const DESKTOP = "(min-width: 768px)";
-
-function wide(): boolean {
-  return globalThis.matchMedia?.(DESKTOP).matches ?? true;
-}
 
 function seen(): boolean {
   try {
@@ -71,6 +66,22 @@ function stepTask(direction: 1 | -1): void {
   rows[next]?.focus();
 }
 
+function useSidebarVisibility(phone: boolean, pathname: string) {
+  const [sidebar, setSidebar] = useState(true);
+  const [drawer, setDrawer] = useState(false);
+  const closeDrawer = useCallback(() => setDrawer(false), []);
+
+  // Navigation and resizing close the phone drawer without resetting the desktop sidebar.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run on page and breakpoint changes
+  useEffect(closeDrawer, [closeDrawer, pathname, phone]);
+
+  return {
+    sidebar: phone ? drawer : sidebar,
+    setSidebar: phone ? setDrawer : setSidebar,
+    closeDrawer,
+  };
+}
+
 /** The app's frame: sidebar, the page, the task panel, dialogs, and toasts. */
 export function Shell({ notices }: { notices: Notices }) {
   const workspace = useWorkspace();
@@ -83,7 +94,7 @@ export function Shell({ notices }: { notices: Notices }) {
   const labelMatch = useMatch(path.label);
   const assistantMatch = useMatch(path.assistant);
   const settingsMatch = useMatch(`${path.settings}/*`);
-  const [sidebar, setSidebar] = useState(wide);
+  const { sidebar, setSidebar, closeDrawer } = useSidebarVisibility(phone, location.pathname);
   const [searching, setSearching] = useState<SearchStart | null>(null);
   const details = useRef<ViewDetails | undefined>(undefined);
   const [taskId, setTaskId] = useState<string | null>(null);
@@ -108,14 +119,6 @@ export function Shell({ notices }: { notices: Notices }) {
   useLayoutEffect(() => {
     if (main.current) main.current.scrollTop = 0;
   }, [location.pathname]);
-
-  const closeDrawer = useCallback(() => {
-    if (!wide()) setSidebar(false);
-  }, []);
-
-  // On a phone the sidebar is a drawer: close it after moving to another page.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run when the pathname changes
-  useEffect(closeDrawer, [closeDrawer, location.pathname]);
 
   const run = useCallback(
     async (action: () => Promise<unknown>) => {
@@ -212,29 +215,27 @@ export function Shell({ notices }: { notices: Notices }) {
 
   // The Android back button closes the top overlay, then the drawer, then goes back a screen.
   const drawer = useRef(sidebar);
-  drawer.current = sidebar && !wide();
+  drawer.current = phone && sidebar;
   useEffect(
     () =>
       startBack({
         drawer: () => drawer.current,
-        closeDrawer: () => setSidebar(false),
+        closeDrawer,
         back: () => navigate(-1),
         home: () => navigate(path.today, { replace: true }),
       }),
-    [navigate]
+    [closeDrawer, navigate]
   );
 
   // Escape closes the drawer (dialogs close themselves).
   useEffect(() => {
-    if (!sidebar) return;
+    if (!phone || !sidebar) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !wide() && !document.querySelector("dialog[open]")) {
-        setSidebar(false);
-      }
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) closeDrawer();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [sidebar]);
+  }, [closeDrawer, phone, sidebar]);
 
   // A link to the helper's page opens the dialog on a wide screen.
   useEffect(() => {
