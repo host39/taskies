@@ -63,6 +63,12 @@ mkdir -p apps/web/scripts
 touch apps/web/scripts/precompress.mjs
 commit
 expect push "$(git rev-parse HEAD^)" 'true true false true'
+mkdir -p apps/web/tests/{scripts,support}
+for check in scripts/first-open.mjs support/browser.mjs; do
+  touch "apps/web/tests/$check"
+  commit
+  expect push "$(git rev-parse HEAD^)" "true true false true"
+done
 touch 'new notes.md'
 commit
 expect push "$(git rev-parse HEAD^)" 'false false true false'

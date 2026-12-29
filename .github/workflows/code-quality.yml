@@ -457,6 +457,8 @@ jobs:
           docker run --rm --read-only --network host --env-file apps/api/.env.local taskies-api:ci migrate
 
       - name: Verify the web app, sign-in and readiness inside the container
+        env:
+          CHROME_BIN: google-chrome
         run: bash scripts/test-container.sh taskies-api:ci
 
   # Keep the existing required status and require the image whenever it is in scope.

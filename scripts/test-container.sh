@@ -83,6 +83,10 @@ test "$identity_sum" = "$gzip_sum"
 etag=$(curl -fsSI "$base/" | tr -d '\r' | sed -n 's/^[Ee][Tt][Aa][Gg]: //p')
 test -n "$etag"
 test "$(curl -fsS -o /dev/null -w '%{http_code}' -H "If-None-Match: $etag" "$base/")" = 304
+if [[ -n "${CHROME_BIN:-}" ]]; then
+  stage="Verify the first-open transfer in Chrome"
+  node apps/web/tests/scripts/first-open.mjs "$base"
+fi
 # Register the first administrator, then sign in through the normal OPAQUE client.
 stage="Register the first administrator and sign in over OPAQUE"
 "$client" "$base" "$AUTH_SETUP_TOKEN" "$public" >/dev/null
