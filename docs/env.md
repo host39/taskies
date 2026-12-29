@@ -253,7 +253,9 @@ The API can check only which machine a connection comes from, so the deployment 
 - **The proxy removes `Remote-User` and `Remote-Name` from every request** and sets them only from the portal's answer.
 - **The web app and the API share a host**, so the browser's portal cookie goes along with the exchange. Guard the web app and `/api/auth/forward/*`; leave the other `/api` paths to the API's own session check, or the apps, sync and AI clients meet the portal's login page.
 
-With Caddy (Authelia's [proxy guides](https://www.authelia.com/integration/proxies/introduction/) have the portal's side). The `route` block matters: it runs the lines in this order, while Caddy's default order would remove the headers after the portal set them.
+For a combined deployment or another proxy, see [Taskies With Authelia](./authelia.md) for Docker Compose, Traefik, and nginx examples. Authelia's [proxy guides](https://www.authelia.com/integration/proxies/introduction/) cover the portal's side.
+
+When Caddy serves a separate web bundle, use a `route` block to run the directives in order. In Caddy's default order, header removal would run after the portal sets the identity.
 
 ```caddyfile
 tasks.example.com {
@@ -261,18 +263,24 @@ tasks.example.com {
     # Never pass identity headers that a client wrote.
     request_header -Remote-User
     request_header -Remote-Name
+    request_header -Remote-Email
+    request_header -Remote-Groups
 
-    @web not path /api/* /health /health/*
+    @web not path /api /api/* /health /health/* /.well-known/assetlinks.json
     forward_auth @web authelia:9091 {
       uri /api/authz/forward-auth
+      header_up -Authorization
+      header_up -Proxy-Authorization
     }
     @exchange path /api/auth/forward/*
     forward_auth @exchange authelia:9091 {
       uri /api/authz/forward-auth
+      header_up -Authorization
+      header_up -Proxy-Authorization
       copy_headers Remote-User Remote-Name
     }
 
-    @api path /api/* /health /health/*
+    @api path /api /api/* /health /health/* /.well-known/assetlinks.json
     reverse_proxy @api api:3000
     root * /srv/web
     try_files {path} /index.html
