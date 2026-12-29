@@ -42,3 +42,15 @@ The check uses loopback ports 16580–16583 for two Taskies APIs and two Dex iss
 The test checks the displayed provider address, the issuer and client opened by the app, and the identity and server shown after each sign-in. It signs out of the first account and signs back in. It then creates one project per account and checks that each ID reached only its own disposable database. The test removes the profiles, providers and PostgreSQL container on exit.
 
 The [Authelia acceptance tests](../../../api/tests/authelia/README.md) cover the web flow. Installed Authelia and Android deep links require separate runs.
+
+## Password Recovery by Email Code
+
+On a disposable Ubuntu runner with Docker, Rust and the desktop build prerequisites, run `make desktop` and then run the following command from the repository root. The script installs the built `.deb` and WebKitGTK driver. Use a machine with no existing Taskies installation and loopback port 16584 free.
+
+```bash
+bash apps/dca/tests/installed/run-recovery.sh
+```
+
+The check starts Taskies with password and email sign-in, a disposable PostgreSQL database and a Mailpit inbox. The first profile verifies an email address and syncs a project and task with notes. The second profile recovers the account by code, checks the guidance for server-managed encryption and verifies that the old password fails. A third profile signs in with the new password and reads the original project, task and notes. The check removes the profiles, API state and containers on exit.
+
+The [live web recovery suite](../../../web/tests/support/recovery.md) also covers links, two-factor sign-in and device-only vaults.
