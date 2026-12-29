@@ -1,11 +1,17 @@
-use serde::{Deserialize, Serialize};
+use jiff::civil::DateTime;
+use serde::{Deserialize, Deserializer, Serialize, de};
 
-/// When a task reminds the user. Stored as plain data for now;
-/// the reminders step (#7) schedules them.
+/// When a task reminds the user.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum Reminder {
+    /// A floating local time independent of the task's dates.
+    #[serde(deserialize_with = "fixed_time")]
+    AtDateTime {
+        #[cfg_attr(feature = "ts", ts(type = "string"))]
+        at: DateTime,
+    },
     /// At the start date (and time).
     AtStart,
     /// At the due date and time (at the default reminder time for an all-day task).
@@ -14,6 +20,21 @@ pub enum Reminder {
     BeforeDue { minutes: u32 },
     /// Repeatedly while the task is overdue.
     Overdue,
+}
+
+// Jiff also accepts offsets and normalizes leap seconds. Require the exact local
+// representation so an incoming reminder never silently changes its meaning.
+fn fixed_time<'de, D: Deserializer<'de>>(input: D) -> Result<DateTime, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Fixed {
+        at: String,
+    }
+    let Fixed { at } = Fixed::deserialize(input)?;
+    at.parse::<DateTime>()
+        .ok()
+        .filter(|value| at.len() == 19 && value.year() > 0 && value.to_string() == at)
+        .ok_or_else(|| de::Error::custom("expected a local reminder time in YYYY-MM-DDTHH:MM:SS"))
 }
 
 /// How a reminder rings.

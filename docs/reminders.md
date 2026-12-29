@@ -10,12 +10,15 @@ The rules live in the domain (`packages/domain/src/reminders`), and the apps onl
 | --- | --- |
 | At start | At the start date's time, or at the reminder time for an all-day start |
 | When due | At the due time, or at the reminder time for an all-day task |
+| Date and time | At the exact local date and time you choose, even if the task has no start or due date |
 | Before due | That many minutes before the due time (up to 30 days) |
 | When overdue | At the reminder time on each day after the due date, until the task is completed or moved |
 
 - The reminder time is a setting (Settings, Reminders), 09:00 unless changed. It is synced with the other settings.
 - Completed tasks never ring. A recurring task rings for its current date. Completing it from a notification moves it to its next date.
 - Times are floating wall-clock times like due dates: a task due at 09:00 rings at 09:00 wherever the device is.
+- You can add several date-and-time reminders to a task. Editing the start or due date leaves them in place. Completing a recurring task shifts them by the change from its old due date and time to the next occurrence.
+- Update Taskies servers and connected clients before using date-and-time reminders. Older versions can reject tasks carrying that reminder type.
 - When the app was closed through several alarms, the task rings once, for the latest, when the app next checks. A first start rings nothing from before it.
 
 ## Ring Modes
@@ -55,5 +58,5 @@ The desktop app can start on login (Settings, Reminders). It then starts in the 
 
 - The desktop app and browser check every 30 seconds, so a reminder may ring up to half a minute late. Android recovery after shutdown covers reminders and snoozes already saved by the app. Android controls when boot recovery runs and whether notifications and alarm permissions allow delivery.
 - The browser rings only while a Taskies tab is open.
-- [CalDAV](sync.md#mapping-choices) shares reminders at a timed start, at a timed due date or a whole number of minutes before it. Taskies writes these when you upload a new task or change that reminder. Editing the title alone leaves existing private reminders on this device. All-day reminder times, overdue repeats and sound modes stay local.
+- [CalDAV](sync.md#mapping-choices) shares reminders at a timed start, at a timed due date or a whole number of minutes before it. Taskies writes these when you upload a new task or change that reminder. Editing the title alone leaves existing private reminders on this device. All-day and explicit date-and-time reminders, overdue repeats and sound modes stay local to Taskies in CalDAV.
 - Taskies can also ring supported relative display alarms from a calendar. An imported alarm stays separate from your own reminders. To remove an alarm set by another app, edit it in that app.

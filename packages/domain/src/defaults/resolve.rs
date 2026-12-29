@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::NewTask;
 use crate::defaults::model::{RepeatDefault, StartDefault, TaskDefaults, TimeDefault, plus};
-use crate::model::{Due, Label, Project, Recurrence, Section};
+use crate::model::{Due, Label, Project, Recurrence, Reminder, Section};
 
 /// What the view a task is added from implies: Today and a calendar day set the date, a label
 /// page adds the label, a project or section page puts it there.
@@ -95,7 +95,7 @@ pub struct Typed {
     pub recurrence: Option<Option<Recurrence>>,
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reminders: Option<Vec<crate::model::Reminder>>,
+    pub reminders: Option<Vec<Reminder>>,
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reminder_mode: Option<crate::model::ReminderMode>,
@@ -326,7 +326,12 @@ pub fn resolve(layers: &Layers, catalog: Catalog<'_>, today: Date) -> NewTask {
         reminders: typed
             .reminders
             .clone()
-            .or_else(|| pick(&levels, |level| level.reminders.clone()))
+            .or_else(|| {
+                pick(&levels, |level| level.reminders.clone()).map(|mut defaults| {
+                    defaults.retain(|r| !matches!(r, Reminder::AtDateTime { .. }));
+                    defaults
+                })
+            })
             .unwrap_or_default(),
         reminder_mode: typed
             .reminder_mode

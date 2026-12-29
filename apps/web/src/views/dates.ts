@@ -25,7 +25,10 @@ export function localDateTime(date: Date): string {
 /** The parts of a `YYYY-MM-DD` date, read at local noon so no time zone shifts the day. */
 function parse(date: string): Date {
   const [year = 0, month = 1, day = 1] = date.split("-").map(Number);
-  return new Date(year, month - 1, day, 12);
+  const result = new Date(0);
+  result.setHours(12, 0, 0, 0);
+  result.setFullYear(year, month - 1, day);
+  return result;
 }
 
 /** `date` moved by `days` (negative goes back). */
@@ -40,11 +43,11 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((parse(to).getTime() - parse(from).getTime()) / 86_400_000);
 }
 
-/** "Mon 7 Dec", with the year when it is not `today`'s. */
-export function shortDate(date: string, today: string): string {
+/** "Mon 7 Dec", with the year when no reference date is supplied or the years differ. */
+export function shortDate(date: string, today?: string): string {
   const day = parse(date);
   const text = `${WEEKDAYS[day.getDay()]} ${day.getDate()} ${MONTHS[day.getMonth()]}`;
-  return date.slice(0, 4) === today.slice(0, 4) ? text : `${text} ${day.getFullYear()}`;
+  return date.slice(0, 4) === today?.slice(0, 4) ? text : `${text} ${day.getFullYear()}`;
 }
 
 /** The undo label after a recurring task moved to its next date: "Rescheduled to Mon 7 Dec". */

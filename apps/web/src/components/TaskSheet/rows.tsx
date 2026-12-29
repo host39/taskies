@@ -276,7 +276,9 @@ export function RemindersRow({
                 key={reminderText(reminder)}
                 className="flex flex-wrap justify-between gap-x-3 max-md:justify-end"
               >
-                <span>{reminderText(reminder)}</span>
+                <span>
+                  {reminder.kind === "atDateTime" ? "Date and Time" : reminderText(reminder)}
+                </span>
                 <span className="text-muted">{rings(reminder)}</span>
               </li>
             ))}

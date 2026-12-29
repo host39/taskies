@@ -41,11 +41,12 @@ pub fn tools() -> Vec<Tool> {
     let color = json!({ "type": "string", "description": "A color name from the app's palette, such as `red` or `blue`." });
     let reminders = json!({
         "type": "array",
-        "description": "Replaces the task's reminders. Each is `{\"kind\": \"atStart\"}`, `{\"kind\": \"atDue\"}`, `{\"kind\": \"overdue\"}` or `{\"kind\": \"beforeDue\", \"minutes\": 30}`.",
+        "description": "Replaces the task's reminders. Each is `{\"kind\": \"atStart\"}`, `{\"kind\": \"atDue\"}`, `{\"kind\": \"overdue\"}`, `{\"kind\": \"beforeDue\", \"minutes\": 30}` or `{\"kind\": \"atDateTime\", \"at\": \"2027-01-03T08:30:00\"}` (local time).",
         "items": {
             "type": "object",
             "properties": {
-                "kind": { "enum": ["atStart", "atDue", "beforeDue", "overdue"] },
+                "kind": { "enum": ["atStart", "atDue", "beforeDue", "overdue", "atDateTime"] },
+                "at": { "type": "string", "description": "Required for atDateTime only. YYYY-MM-DDTHH:MM:SS, without a time zone." },
                 "minutes": { "type": "integer", "minimum": 1, "maximum": 43200 }
             },
             "required": ["kind"],

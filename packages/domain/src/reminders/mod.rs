@@ -69,6 +69,7 @@ pub struct Snooze {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "AlarmReason"))]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum Reason {
+    DateTime,
     Start,
     Due,
     BeforeDue { minutes: u32 },
@@ -116,6 +117,7 @@ pub fn first(
     options: &Options,
 ) -> Option<DateTime> {
     match (reminder, start, due) {
+        (Reminder::AtDateTime { at }, _, _) => Some(*at),
         (Reminder::AtStart, Some(start), _) => Some(ring(start, options)),
         (Reminder::AtDue, _, Some(due)) => Some(ring(due, options)),
         (Reminder::BeforeDue { minutes }, _, Some(due)) => ring(due, options)
@@ -135,6 +137,7 @@ fn candidates(task: &Task, until: DateTime, options: &Options) -> Vec<(DateTime,
     let mut found = Vec::new();
     for reminder in &task.reminders {
         let reason = match reminder {
+            Reminder::AtDateTime { .. } => Reason::DateTime,
             Reminder::AtStart => Reason::Start,
             Reminder::AtDue => Reason::Due,
             Reminder::BeforeDue { minutes } => Reason::BeforeDue { minutes: *minutes },
@@ -171,7 +174,7 @@ pub fn due(
             found
                 .into_iter()
                 .filter(|(at, _)| *at > after && *at <= until)
-                .max_by_key(|(at, _)| *at)
+                .max_by_key(|(at, reason)| (*at, *reason == Reason::DateTime))
                 .map(|(at, reason)| Alarm {
                     task_id: task.id.clone(),
                     at,
@@ -281,6 +284,16 @@ pub fn upcoming(
         }
     }
     alarms.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.task_id.cmp(&b.task_id)));
+    // As in due(), a fixed time wins ties. Coalesce before applying the device limit.
+    alarms.dedup_by(|later, first| {
+        if later.at != first.at || later.task_id != first.task_id {
+            return false;
+        }
+        if later.reason == Reason::DateTime {
+            first.reason = later.reason;
+        }
+        true
+    });
     alarms.truncate(limit);
     alarms
 }

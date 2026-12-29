@@ -141,6 +141,8 @@ export function describe(alarm: Alarm, task: Task): string {
       return time ? `Due at ${time}` : "Due soon";
     case "overdue":
       return "Overdue";
+    case "dateTime":
+      return "Scheduled reminder";
     case "snooze":
       return "Snoozed reminder";
   }

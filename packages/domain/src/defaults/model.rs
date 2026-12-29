@@ -187,6 +187,15 @@ impl TaskDefaults {
             ));
         }
         if let Some(reminders) = next.reminders {
+            if reminders
+                .iter()
+                .any(|r| matches!(r, Reminder::AtDateTime { .. }))
+            {
+                return Err(DomainError::invalid(
+                    "reminders",
+                    "a specific date and time belongs to one task",
+                ));
+            }
             next.reminders = Some(clean_reminders(reminders)?);
         }
         if let Some(labels) = next.labels {
