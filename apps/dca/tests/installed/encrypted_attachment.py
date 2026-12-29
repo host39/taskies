@@ -21,15 +21,19 @@ SIDEBAR = 'nav[aria-label="Main"]'
 ATTACHMENTS = 'section[aria-label="Attachments"]'
 
 
-def connect(driver, url, username, password, setup_token=None):
+def choose_server(driver, url, account):
     driver.click(SIDEBAR + ' button[aria-label="More Options"]')
     driver.click_named('[role="menuitem"]', "Settings")
     driver.click(SETTINGS + ' a[href="/settings/accounts"]')
     driver.click_named(ACCOUNT_ROW, "Taskies Server")
     server_form = 'form:has(input[type="url"][id$="-url"])'
     driver.type(server_form + ' input[type="url"]', url)
-    driver.type(server_form + ' input[id$="-name"]', ACCOUNT)
+    driver.type(server_form + ' input[id$="-name"]', account)
     driver.click_named(server_form + ' button[type="submit"]', "Next")
+
+
+def connect(driver, url, username, password, setup_token=None, account=ACCOUNT):
+    choose_server(driver, url, account)
     form = 'form:has(input[type="password"])'
     driver.type(form + ' input[autocomplete^="username"]', username)
     driver.type(form + ' input[type="password"]', password)
@@ -45,7 +49,7 @@ def connect(driver, url, username, password, setup_token=None):
             "node.querySelector('.pref-label')?.textContent.trim() === arguments[2]); "
             "return error ? {error: error.textContent.trim()} : "
             "{summary: row?.querySelector('.pref-summary')?.textContent.trim()};",
-            form, ACCOUNT_ROW, ACCOUNT,
+            form, ACCOUNT_ROW, account,
         )
         if state.get("error"):
             raise RuntimeError(f"Connecting the disposable Taskies account failed: {state['error']}")
