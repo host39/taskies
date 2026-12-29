@@ -15,9 +15,9 @@ import type { Column } from "#generated/Column";
 import type { Columns } from "#generated/Columns";
 import type { Completion } from "#generated/Completion";
 import type { Context } from "#generated/Context";
+import type { DailySummary } from "#generated/DailySummary";
 import type { DateRange } from "#generated/DateRange";
 import type { DateRef } from "#generated/DateRef";
-import type { DailySummary } from "#generated/DailySummary";
 import type { Due } from "#generated/Due";
 import type { DueDefault } from "#generated/DueDefault";
 import type { EntryPatch } from "#generated/EntryPatch";
@@ -98,9 +98,9 @@ export type {
   Columns,
   Completion,
   Context,
+  DailySummary,
   DateRange,
   DateRef,
-  DailySummary,
   Due,
   DueDefault,
   EntryPatch,

@@ -42,7 +42,10 @@ test("today's and overdue tasks notify once after the chosen time and after reop
   await workspace.setDailySummaryTime("09:00:00");
   await workspace.addTask({ title: "Send the draft", due: { date: "2026-12-10", time: null } });
   await workspace.addTask({ title: "Water the plants", due: { date: "2026-12-09", time: null } });
-  const done = await workspace.addTask({ title: "Archive notes", due: { date: "2026-12-10", time: null } });
+  const done = await workspace.addTask({
+    title: "Archive notes",
+    due: { date: "2026-12-10", time: null },
+  });
   await workspace.toggleTask(done.id);
   await workspace.addTask({ title: "Tomorrow", due: { date: "2026-12-11", time: null } });
   const original = workspace.getState().tasks;
