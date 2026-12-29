@@ -122,6 +122,9 @@ impl Change {
         if self.base.is_some_and(|base| base < 0) {
             return Err("The base cannot be negative.".to_owned());
         }
+        if self.base == Some(0) && (self.data.is_none() || self.source_list.is_some()) {
+            return Err("A zero base can only create a missing record.".to_owned());
+        }
         let Some(data) = &self.data else {
             return Ok(kind);
         };
@@ -208,12 +211,12 @@ pub enum Verdict {
     Conflict,
 }
 
-/// The conflict rule: a change is accepted when the record does not exist or the device saw its
-/// latest version (`base` equals the stored `seq`). Otherwise the later `updated_at` wins, and
-/// on a tie the stored copy wins.
+/// A zero `base` requires the record to be absent, including any tombstone. Other changes
+/// accept an exact `base` or a later `updated_at` than the stored copy.
 pub fn judge(change: &Change, stored: Option<&Record>) -> Verdict {
     match stored {
         None => Verdict::Accept,
+        Some(_) if change.base == Some(0) => Verdict::Conflict,
         Some(record) if change.base == Some(record.seq) => Verdict::Accept,
         Some(record) if change.updated_at > record.updated_at => Verdict::Accept,
         Some(_) => Verdict::Conflict,
