@@ -196,7 +196,7 @@ async fn get<T: DeserializeOwned + Send>(
 #[cfg(test)]
 mod tests {
     use futures_util::FutureExt;
-    use rsauth::vault::{Caller, DataKey, Kid, Seat};
+    use rsauth::vault::{Caller, DataKey, Kid, Person, Seat, SignedHeader};
     use serde_json::json;
     use taskies_crypto::{Part, Shared};
 
@@ -293,12 +293,24 @@ mod tests {
             &[seat],
         )
         .expect("group");
-        let state = json!({
-            "headers": [{ "header": change.header, "signature": change.signature }],
-            "grant": change.grants[0].sealed,
-            "past": [],
-            "members": [ACCOUNT],
-        });
+        let state = GroupState {
+            id: GROUP.into(),
+            own: None,
+            headers: vec![SignedHeader {
+                header: change.header,
+                signature: change.signature,
+            }],
+            grant: change.grants.into_iter().next().map(|grant| grant.sealed),
+            slot: None,
+            past: Vec::new(),
+            accepted: true,
+            members: vec![Person {
+                account: ACCOUNT.into(),
+                accepted: true,
+                open: false,
+                signing: identity.public().signing,
+            }],
+        };
         let task = json!({ "id": "task", "projectId": "list", "title": "Milk", "createdAt": 1, "updatedAt": 1 });
         let shared = taskies_crypto::seal_part(
             group.keys(),
@@ -314,7 +326,10 @@ mod tests {
             shared: shared.expect("sealed"),
             own: None,
         };
-        (state, serde_json::to_value(data).expect("json"))
+        (
+            serde_json::to_value(state).expect("group state"),
+            serde_json::to_value(data).expect("json"),
+        )
     }
 
     /// Whether a cache with the account's second key reads `task` on `server`, in a list that
