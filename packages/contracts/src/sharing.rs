@@ -69,7 +69,7 @@ pub struct FoundPerson {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InviteMemberRequest {
     /// The id returned by the recipient lookup.
-    #[schema(value_type = String, format = Uuid)]
+    #[schema(value_type = String)]
     #[cfg_attr(test, ts(type = "string"))]
     pub id: Uuid,
     /// A username or a verified email address.
