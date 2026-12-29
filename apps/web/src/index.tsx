@@ -18,6 +18,7 @@ import { log } from "@web/logging";
 import { isAndroid, isNative, startNative } from "@web/native";
 import { startPwa } from "@web/pwa/release";
 import { BrowserNotifier } from "@web/reminders/browser";
+import { DesktopSnoozes } from "@web/reminders/desktop";
 import { type Platform, RemindersContext, type RemindersValue } from "@web/reminders/hooks";
 import { MobileNotifier, MobileSchedule } from "@web/reminders/mobile";
 import { NativeNotifier } from "@web/reminders/native";
@@ -125,7 +126,8 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
       undefined,
       undefined,
       foreground.sound,
-      foreground.sync
+      foreground.sync,
+      platform === "desktop" ? await DesktopSnoozes.open(store) : undefined
     ),
     notifier,
     platform,

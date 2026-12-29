@@ -36,7 +36,7 @@ The desktop app and the browser beep with Web Audio (no sound file), and on Linu
 
 ## Snooze
 
-Snooze waits 15 minutes. Android saves the absolute retry time on the phone. If the phone restarts after the retry is due, Android can ring the missed snooze when the device unlocks. While a snooze is ahead, the task's other alarms are quiet, and when it ends the task rings once. Snoozes and the time of the last check stay on the device (`localStorage`): a snooze on the laptop does not quiet the phone, and every device with Taskies open rings.
+Snooze waits 15 minutes. Android saves the absolute retry time on the phone. If the phone restarts after the retry is due, Android can ring the missed snooze when the device unlocks. While a snooze is ahead, the task's other alarms are quiet, and when it ends the task rings once. Snoozes and the time of the last check stay on the device. Desktop stores snoozes in its local database and retries a failed save with the original deadline. A snooze on the laptop does not quiet the phone.
 
 ## Where Notifications Appear
 
