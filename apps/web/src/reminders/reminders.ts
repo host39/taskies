@@ -310,7 +310,7 @@ export class Reminders {
     calendar: boolean
   ): void {
     for (const { snooze, pressed } of retried) {
-      if (snooze.until > after || snooze.until > until) continue;
+      if (snooze.until > after || snooze.until > until || !this.activeSnooze(snooze)) continue;
       const task = this.task(snooze.taskId, calendar);
       if (!task?.reminders?.length) continue;
       const [alarm] = dueAlarms([task], [snooze], pressed, snooze.until, this.options());
