@@ -22,7 +22,7 @@ Include `scripts/` only when it rebuilds the assets. The README describes the co
 
 ## README Header
 
-Follow the [RustInit example](https://github.com/atb00ker/template-rust-init). Center the icon, project title and badges, then give the description.
+Follow the [Rust template example](https://github.com/atb00ker/template-rust-init). Center the icon, project title and badges, then give the description.
 
 ```html
 <!-- markdownlint-disable MD033 MD041 -->

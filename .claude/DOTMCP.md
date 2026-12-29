@@ -1,14 +1,37 @@
 # Local Development Skills
 
-This copy of DotMCP (`atb00ker/dotmcp`) uses commit `d7aae17738a85e35b455fc9698ccc5363b2be291a08d927bb002e62424b38262` from 2026-12-28. Taskies imported the files on 2026-12-29.
+A copy of release 1 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `3bdf54492cc77fd48c45d952d6395f9c6b3881585dafb394c44fb4c6e234ec4c`.
 
-## Maintenance Proposal
+Do not edit the files listed here. Change them in DotMCP, which refreshes this copy. Skills that are not listed belong to this repository.
 
-The owner has not confirmed this proposal. DotMCP stays the only place where skills are edited, and this copy is refreshed from it.
+## Versions
 
-## Scope
-
-The copy includes 16 development skills, both model routing skills, the working agreement and five shared references. It omits the security audit skill and references to it, the decoded words and their introduction in Voice Input, and links to pages outside the selected source files. Paths and references use this checkout.
+| Item | Version |
+| --- | --- |
+| `development/CLAUDE.md` | 1 |
+| `development/hooks/README.md` | 1 |
+| `development/performance/BASELINE.md` | 1 |
+| `development/projects/host39/LOGOS.md` | 1 |
+| `development/skills/bootstrap-project` | 1 |
+| `development/skills/brand-kit-workflow` | 1 |
+| `development/skills/build-tickets` | 1 |
+| `development/skills/code-quality` | 1 |
+| `development/skills/create-tickets` | 1 |
+| `development/skills/dependency-updates` | 1 |
+| `development/skills/homelab-deploy` | 1 |
+| `development/skills/product-ui` | 1 |
+| `development/skills/review-accessibility` | 1 |
+| `development/skills/review-project` | 1 |
+| `development/skills/run-checks` | 1 |
+| `development/skills/security-check` | 1 |
+| `development/skills/shape-idea` | 1 |
+| `development/skills/ship-change` | 1 |
+| `development/skills/test-desktop-web` | 1 |
+| `development/skills/test-mobile-screens` | 1 |
+| `shared/MODELS.md` | 1 |
+| `shared/WRITING.md` | 1 |
+| `shared/skills/claude-model-routing` | 1 |
+| `shared/skills/codex-model-routing` | 1 |
 
 ## Copied Files
 

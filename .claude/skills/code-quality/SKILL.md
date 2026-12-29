@@ -31,7 +31,7 @@ Each file names the exact format, lint, type and test commands, the rules that a
 | Tauri 2 | [TAURI](stacks/TAURI.md), and RUST for the language | [Rust](examples/RUST.md) |
 | Go | [GO](stacks/GO.md) | [Go](examples/GO.md) |
 
-For Markdown use the repository's Markdownlint script, and for shell scripts `shellcheck`. To add a language, add one file in [stacks](stacks), one in [examples](examples) where code helps, and a line to this table.
+For Markdown use the repository's Markdownlint script, and for shell scripts `shellcheck`. To add a language, add one file in stacks, one in examples where code helps, and a line to this table.
 
 ## Let Tools Decide
 

@@ -56,7 +56,7 @@ Confirm what each tool actually scanned. A clean run covers only those files. Fo
 
 ## Review by Area
 
-Tools find known patterns. Access rules, isolation and design flaws need reading. Choose the areas the scope touches from the [area checks](CHECKS.md) and record a result for each one reviewed. They cover the OWASP Top 10 and similar lists, as [standards](STANDARDS.md) shows. They found defects behind passing tests.
+Tools find known patterns. Access rules, isolation and design flaws need reading. Choose the areas the scope touches from the [area checks](CHECKS.md) and record a result for each one reviewed. They cover the OWASP Top 10 and similar lists, as [standards](STANDARDS.md) shows.
 
 | Area | Covers |
 | --- | --- |
