@@ -1198,7 +1198,7 @@ export class TaskiesAdapter implements Adapter {
         return standing(key, memory, header, retired);
       } catch (error) {
         if (isVaultError(error, "Unproven")) throw new UnprovenError(UNPROVEN);
-        if (isVaultError(error, "StartedOver")) throw new UnprovenError(STARTED_OVER);
+        if (isVaultError(error, "StartedOver")) throw new UnprovenError(STARTED_OVER, true);
         throw new SyncError(FORGED, "error");
       }
     };

@@ -1030,6 +1030,7 @@ export class Sync {
         help: error.help,
         progress: undefined,
         unproven: error instanceof UnprovenError,
+        startedOver: error instanceof UnprovenError && error.startedOver,
       });
       return;
     }
@@ -1997,11 +1998,22 @@ export class Sync {
   private async keep(
     account: Account,
     state: TaskiesState,
-    key: DataKey | undefined
+    key: DataKey | undefined,
+    forgetMeta: string[] = []
   ): Promise<Account> {
     const next: Account = { ...account, state, updatedAt: this.now() };
     if (key) await this.hold(next, key);
-    await this.workspace.applyRemote({}, { accounts: { put: [next] } });
+    await this.workspace.applyRemote(
+      {},
+      {
+        accounts: { put: [next] },
+        ...(forgetMeta.length ? { meta: { delete: forgetMeta } } : {}),
+      }
+    );
+    for (const id of forgetMeta) {
+      this.meta.delete(id);
+      this.attachmentRecords.delete(id);
+    }
     this.replaceAccount(next);
     return next;
   }
@@ -2111,16 +2123,23 @@ export class Sync {
     } catch (error) {
       throw await this.vaultProblem(account, input, error);
     }
-    await this.forgetVault(account);
+    await this.forgetVault(account, true);
   }
 
   /** Forgets the key and what was remembered of the vault, and syncs from the start. */
-  private async forgetVault(account: Account): Promise<void> {
+  private async forgetVault(account: Account, startedOver: boolean): Promise<void> {
     await this.drop(account);
     await this.recall(account, null);
     this.headers.delete(account.id);
     const { shares } = readState(account.state);
-    await this.saveKeys(account, { cursor: 0, ...(shares ? { shares } : {}) }, undefined);
+    const state = { cursor: 0, ...(shares ? { shares } : {}) };
+    const id = account.id;
+    const prefixes = [syncKey(id, "attachments", ""), blobKey(id, ""), uploadKey(id, "")];
+    const forget = startedOver
+      ? [...this.meta.keys()].filter((key) => prefixes.some((prefix) => key.startsWith(prefix)))
+      : [];
+    const next = await this.keep(account, state, undefined, forget);
+    await this.run(next.id, true);
   }
 
   /**
@@ -2130,8 +2149,9 @@ export class Sync {
   async confirmEnded(id: string): Promise<void> {
     await this.idle(id);
     const account = this.taskies(id);
-    if (!this.state.status[id]?.unproven) return;
-    await this.forgetVault(account);
+    const status = this.state.status[id];
+    if (!status?.unproven) return;
+    await this.forgetVault(account, status.startedOver === true);
   }
 
   /**
