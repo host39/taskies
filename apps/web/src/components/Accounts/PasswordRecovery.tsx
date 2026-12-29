@@ -1,8 +1,8 @@
 import { CodeServer, describe, Failure, Field } from "@web/components/Accounts/Field";
 import { useNow } from "@web/components/Time/useNow";
-import { AuthError, endedNote, enroll, forgotPassword, resetPassword } from "@web/sync/auth";
+import { AuthError, endedNote, forgotPassword, resetPassword } from "@web/sync/auth";
 import { masked } from "@web/sync/email";
-import { forget, remember } from "@web/sync/recovery";
+import { finishRecovery, forget, type RecoveryEnrollment, remember } from "@web/sync/recovery";
 import { browserStore } from "@web/sync/signin";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
@@ -17,7 +17,7 @@ const RESEND_DELAY = 30_000;
 type Step =
   | { step: "email" }
   | { step: "code"; email: string; sentAt: number; expiresAt: number }
-  | { step: "password"; enrollment: string }
+  | { step: "password"; redeemed: RecoveryEnrollment }
   | { step: "done"; username: string; note: string; contentNeedsKey: boolean };
 
 type PasswordRecoveryProps = {
@@ -107,17 +107,17 @@ export function PasswordRecovery({ url, onBack, initial }: PasswordRecoveryProps
         }}
         onVerify={(code) =>
           attempt(async () => {
-            const reset = await resetPassword(url, { email, code });
+            const redeemed = await resetPassword(url, { email, code });
             const storage = browserStore("local");
             if (storage) forget(storage);
-            setState({ step: "password", enrollment: reset.enrollment });
+            setState({ step: "password", redeemed });
           })
         }
       />
     );
   }
   if (state.step === "password") {
-    const { enrollment } = state;
+    const { redeemed } = state;
     return (
       <NewPassword
         {...status}
@@ -125,7 +125,7 @@ export function PasswordRecovery({ url, onBack, initial }: PasswordRecoveryProps
         onCancel={() => onBack()}
         onSubmit={(password) =>
           attempt(async () => {
-            const set = await enroll(url, enrollment, password);
+            const set = await finishRecovery(url, redeemed, password);
             setState({
               step: "done",
               username: set.username,

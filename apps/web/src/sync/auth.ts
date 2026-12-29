@@ -12,7 +12,17 @@
 // cover the fields the app reads. Every sign-in is made for the
 // server it goes to (`@web/sync/bind`).
 
-import { codeForServer, passwordSetBodySchema, setupStatusResponseSchema } from "@rsauth/contracts";
+import {
+  codeForServer,
+  emailStartBodySchema,
+  enrollmentBodySchema,
+  opaqueEnrollStartBodySchema,
+  passwordSetBodySchema,
+  type RecoveryPost,
+  redeemPasswordRecovery,
+  setupStatusResponseSchema,
+  startPasswordRecovery,
+} from "@rsauth/contracts";
 import { apiRoutes, errorResponseSchema } from "@taskies/contracts";
 import { isOpaqueError } from "@taskies/wasm/crypto";
 import { log } from "@web/logging";
@@ -122,11 +132,6 @@ const registerStartSchema = z.object({
   data: z.object({ registration: z.string().min(1), registrationResponse: z.string().min(1) }),
 });
 
-/** The answer to a recovery code or link: the enrollment that sets the new password. */
-const enrollmentSchema = z.object({
-  data: z.object({ enrollment: z.string().min(1), expiresAt: z.string(), user: userSchema }),
-});
-
 /** The answer to the OPAQUE password change start: one login and one registration response. */
 const changeStartSchema = z.object({
   data: z.object({
@@ -141,15 +146,6 @@ const meSchema = z.object({
   data: userSchema.extend({
     /** The confirmed address, which mailed codes sign in with. */
     email: z.string().optional(),
-  }),
-});
-
-/** The answer to the OPAQUE enrollment start. */
-const enrollStartSchema = z.object({
-  data: z.object({
-    registration: z.string().min(1),
-    registrationResponse: z.string().min(1),
-    username: z.string(),
   }),
 });
 
@@ -955,9 +951,13 @@ export async function decideSignup(
  * address; returns how long the code works, in seconds.
  */
 export async function forgotPassword(url: string, email: string, fetcher?: Fetch): Promise<number> {
-  const body = { email: email.trim() };
-  return (await call(startSchema, url, apiRoutes.passwordForgot, { method: "POST", body, fetcher }))
-    .data.expiresInSecs;
+  const post = recoveryPost(emailStartBodySchema, url, fetcher);
+  try {
+    return (await startPasswordRecovery(post, email)).expiresInSecs;
+  } catch (caught) {
+    if (!(caught instanceof z.ZodError)) throw caught;
+    throw new AuthError("Enter a valid email address.", 400, "VALIDATION_ERROR", "email");
+  }
 }
 
 /**
@@ -969,15 +969,22 @@ export async function resetPassword(
   url: string,
   body: { email: string; code: string } | { token: string },
   fetcher?: Fetch
-): Promise<z.output<typeof enrollmentSchema>["data"]> {
+) {
   const input =
-    "token" in body ? body : { email: body.email.trim(), code: await mailedCode(url, body.code) };
-  const options = { method: "POST", body: input, fetcher };
-  return (
-    await call(enrollmentSchema, url, apiRoutes.passwordReset, options).catch((caught) =>
-      passwordResetFailure(caught, url, fetcher, "self")
-    )
-  ).data;
+    "token" in body ? body : { email: body.email, code: await mailedCode(url, body.code) };
+  const post = recoveryPost(enrollmentBodySchema, url, fetcher);
+  try {
+    return await redeemPasswordRecovery(post, input);
+  } catch (caught) {
+    if (caught instanceof z.ZodError) {
+      throw new AuthError("Check the recovery details from your email.", 400, "VALIDATION_ERROR");
+    }
+    return passwordResetFailure(caught, url, fetcher, "self");
+  }
+}
+
+function recoveryPost(schema: z.ZodType, url: string, fetcher?: Fetch): RecoveryPost {
+  return (route, body) => call(schema, url, `/api${route}`, { method: "POST", body, fetcher });
 }
 
 /**
@@ -996,7 +1003,8 @@ export async function enroll(
   const body = { enrollment, registrationRequest: flow.request };
   const started = await first(flow, async () => {
     const options = { method: "POST", body, fetcher };
-    return (await call(enrollStartSchema, url, apiRoutes.opaqueEnrollStart, options)).data;
+    return (await call(opaqueEnrollStartBodySchema, url, apiRoutes.opaqueEnrollStart, options))
+      .data;
   });
   const { message, exportKey } = await second(flow, started.registrationResponse);
   exportKey.fill(0);
