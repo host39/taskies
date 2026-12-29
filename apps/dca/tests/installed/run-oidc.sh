@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Run only on a disposable Linux host with the desktop .deb built from this checkout.
+set -euo pipefail
+
+command -v google-chrome
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo build --locked -p taskies-api \
+  --bin server --no-default-features --features oidc,smtp
+api=$(realpath "${CARGO_TARGET_DIR:-target}/debug/server")
+source apps/dca/tests/installed/install-server.sh
+
+# Two distinct public clients. Dex accepts the app's ephemeral loopback port (RFC 8252).
+dex=dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+umask 077
+work=$(mktemp -d)
+providers=()
+servers=()
+cleanup() {
+  local pid
+  for pid in "${servers[@]}"; do kill "$pid" 2>/dev/null || true; done
+  for pid in "${servers[@]}"; do wait "$pid" 2>/dev/null || true; done
+  docker rm -fv "$database" "${providers[@]}" >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+start_account() {
+  local name="$1" port="$2" provider="$3" folder="$work/$1"
+  mkdir -p "$folder/attachments"
+  cat >"$folder/dex.yaml" <<EOF
+issuer: http://127.0.0.1:$provider
+storage: {type: memory}
+web: {http: "0.0.0.0:5556"}
+oauth2:
+  skipApprovalScreen: true
+  responseTypes: [code]
+  pkce: {enforce: true, codeChallengeMethodsSupported: [S256]}
+staticClients:
+  - {id: taskies-$name, name: Taskies $name, public: true}
+connectors:
+  - {type: mockCallback, id: $name, name: $name}
+EOF
+  chmod 644 "$folder/dex.yaml"
+  local container server
+  container=$(docker run --detach --rm --log-driver none --publish "127.0.0.1:$provider:5556" \
+    --mount "type=bind,source=$folder/dex.yaml,target=/etc/dex/fixture.yaml,readonly" \
+    --entrypoint /usr/local/bin/dex "$dex" serve /etc/dex/fixture.yaml)
+  providers+=("$container")
+  curl -fsS --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 \
+    "http://127.0.0.1:$provider/.well-known/openid-configuration" >/dev/null
+
+  docker exec "$database" createdb -U "$DB_USER" "taskies_$name"
+  openssl rand -hex 24 >"$folder/setup"
+  env -i PATH="$PATH" HOME="$folder" ENVIRONMENT=local HOST=127.0.0.1 PORT="$port" LOG_LEVEL=error \
+    AUTH_METHODS=oidc AUTH_PUBLIC_URL="http://127.0.0.1:$port" AUTH_SETUP_TOKEN="$(<"$folder/setup")" \
+    AUTH_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr '+/' '-_')" \
+    AUTH_OIDC_ISSUER="http://127.0.0.1:$provider" AUTH_OIDC_CLIENT_ID="taskies-$name" \
+    AUTH_OIDC_NAME="Dex $name" AUTH_OIDC_NEW_ACCOUNTS=active CORS_ALLOWED_ORIGINS=http://127.0.0.1:5487 \
+    DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_USER="$DB_USER" DB_PASSWORD="$DB_PASSWORD" \
+    DB_NAME="taskies_$name" ATTACHMENTS_DIR="$folder/attachments" "$api" >"$folder/server.log" 2>&1 &
+  server=$!
+  servers+=("$server")
+  curl -fsS --retry 30 --retry-all-errors --retry-delay 1 --max-time 3 \
+    "http://127.0.0.1:$port/health/ready" >/dev/null
+  kill -0 "$server"
+}
+
+start_account one 16580 16581
+start_account two 16582 16583
+xvfb-run -a -s '-screen 0 1280x900x24' \
+  python3 apps/dca/tests/installed/oidc.py /usr/bin/taskies "$database" "$work"

@@ -329,7 +329,7 @@ def detach_document_portal(runtime):
 
 
 @contextmanager
-def installed_profile(binary, observe=True):
+def installed_profile(binary, observe=True, *, prepare=None):
     with tempfile.TemporaryDirectory(prefix="taskies-installed-") as temporary:
         profile = Path(temporary)
         # Select the GLib MIME path even on a runner with Xvfb and no desktop shell.
@@ -346,6 +346,8 @@ def installed_profile(binary, observe=True):
         runtime.mkdir(mode=0o700)
         environment["XDG_RUNTIME_DIR"] = str(runtime)
         environment["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+        if prepare:
+            prepare(profile, environment)
         receipt = mime_handler(profile, environment) if observe else None
         try:
             with launch(binary, environment) as driver:
