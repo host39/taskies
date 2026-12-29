@@ -1,6 +1,6 @@
 # Local Development Skills
 
-A copy of release 3 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `1a9ac2ad921a5078472b0be5618edecec2e5715483b97fdc3778f9bae4572d97`.
+A copy of release 4 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `c39fdf05ae3579776a33f5c97c088a0366a0679745f462c7462ea72b89275c22`.
 
 Do not edit the files listed here. Change them in DotMCP, which refreshes this copy. Skills that are not listed belong to this repository.
 
@@ -8,7 +8,7 @@ Do not edit the files listed here. Change them in DotMCP, which refreshes this c
 
 | Item | Version |
 | --- | --- |
-| `development/CLAUDE.md` | 2 |
+| `development/CLAUDE.md` | 3 |
 | `development/hooks/README.md` | 1 |
 | `development/performance/BASELINE.md` | 1 |
 | `development/projects/host39/LOGOS.md` | 1 |
@@ -20,7 +20,7 @@ Do not edit the files listed here. Change them in DotMCP, which refreshes this c
 | `development/skills/dependency-updates` | 1 |
 | `development/skills/homelab-deploy` | 1 |
 | `development/skills/product-ui` | 1 |
-| `development/skills/read-github` | 1 |
+| `development/skills/read-github` | 2 |
 | `development/skills/review-accessibility` | 1 |
 | `development/skills/review-project` | 2 |
 | `development/skills/run-checks` | 1 |
