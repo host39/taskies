@@ -656,7 +656,12 @@ describe("key vault", () => {
   test("starting over deletes what was stored; other devices ask before they follow", async () => {
     const server = new Server();
     const laptop = await device(server);
-    await laptop.workspace.addTask({ title: "Lost", projectId: "shared" });
+    const task = await laptop.workspace.addTask({ title: "Lost", projectId: "shared" });
+    const attachment = await laptop.workspace.addAttachment(task.id, {
+      name: "lost.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("locally available").buffer,
+    });
     await enable(laptop);
     const phone = await device(server);
     const kid = server.vault?.kid;
@@ -667,10 +672,16 @@ describe("key vault", () => {
 
     await laptop.sync.run(laptop.id);
     expect(unproven(laptop)).toBe(true);
+    const record = syncKey(laptop.id, "attachments", attachment.id);
+    const loadMeta = async () =>
+      (await laptop.store.loadDevice()).meta.find(({ id }) => id === record);
+    expect((await loadMeta())?.attachmentRecord).toBeDefined();
     // The fake cannot hand over the new key, so the laptop stays locked after it confirms.
     server.closed = true;
     await laptop.sync.confirmEnded(laptop.id);
     expect(status(laptop)).toBe("locked");
+    expect(await loadMeta()).toBeUndefined();
+    expect(await (await laptop.workspace.blob(attachment.id))?.text()).toBe("locally available");
     expect(laptop.sync.encryption(laptop.id).unlocked).toBe(false);
   }, 20_000);
 
@@ -1274,6 +1285,43 @@ describe("replacing the key", () => {
     expect(await (await phone.sync.download(attachment.id))?.text()).toBe("keep this file");
     expect(server.files.get(attachment.id)).toEqual(stored);
     expect(server.uploadedFiles).toBe(1);
+  }, 20_000);
+
+  test("starting over lets an undone attachment upload from its local file with a fresh key", async () => {
+    const server = new Server();
+    const keys = testKeys();
+    const laptop = await device(server, keys);
+    await enable(laptop);
+    const task = await laptop.workspace.addTask({ title: "Keep locally", projectId: "shared" });
+    const attachment = await laptop.workspace.addAttachment(task.id, {
+      name: "redo.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("local copy").buffer,
+    });
+    await laptop.sync.run(laptop.id);
+    const fileKey = () => {
+      const record = server.record("attachments", attachment.id)?.data;
+      if (!isEnvelope(record)) throw new Error("Missing attachment");
+      return (openRecord(keys.read(), "attachments", attachment.id, record) as { key: string }).key;
+    };
+    const first = fileKey();
+    expect(first).toBeDefined();
+    await laptop.workspace.deleteAttachment(attachment.id);
+    await laptop.sync.run(laptop.id);
+
+    await laptop.sync.startOver(laptop.id);
+    await laptop.workspace.undo();
+    await laptop.workspace.updateTask(task.id, { title: "Restore on the server" });
+    await laptop.sync.run(laptop.id);
+
+    expect(status(laptop)).toBe("synced");
+    expect(server.files.get(attachment.id)).toBeDefined();
+    expect(fileKey()).toBeDefined();
+    expect(fileKey()).not.toEqual(first);
+    expect(server.uploadedFiles).toBe(2);
+    expect(await (await laptop.sync.download(attachment.id, { cache: false }))?.text()).toBe(
+      "local copy"
+    );
   }, 20_000);
 
   test("a legacy attachment opens after rotation without being uploaded again", async () => {

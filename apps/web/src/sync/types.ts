@@ -38,6 +38,8 @@ export type AccountStatus = {
   progress?: Progress;
   /** The server says that the account's key ended: ask the person (`UnprovenError`). */
   unproven?: boolean;
+  /** The reported vault ended without a replacement. */
+  startedOver?: boolean;
   /** When the last run finished without error, in milliseconds. */
   syncedAt?: number;
 };
@@ -185,7 +187,10 @@ export class SyncError extends Error {
 
 /** The account's key ended by what the server says, and nobody ended it here. */
 export class UnprovenError extends SyncError {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly startedOver = false
+  ) {
     super(message, "error");
     this.name = "UnprovenError";
   }
