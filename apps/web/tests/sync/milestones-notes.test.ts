@@ -214,6 +214,7 @@ test("notes keep both drafts after a divergence and preserve oversized text at s
     server.editRemote("Remote draft");
     await sync.runAll(true);
     expect(sync.links.milestonesView(id)?.notes?.choice).toBe(true);
+    expect(sync.links.milestonesStatus(id)?.message).toContain("Choose which app");
     expect(server.writes()).toBe(0);
     expect(workspace.task(task.id)?.notes).toBe("Local draft");
     expect(server.remote.notes).toBe("Remote draft");

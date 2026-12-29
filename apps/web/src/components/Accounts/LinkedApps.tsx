@@ -20,7 +20,7 @@ import { LuLink, LuLock, LuPause, LuPlay, LuRefreshCw, LuUnlink } from "react-ic
 
 type Link = NonNullable<ReturnType<Sync["links"]["view"]>>;
 
-export function LinkStatus({ status }: Pick<Link, "status">) {
+export function LinkStatus({ app, status }: Pick<Link, "status"> & { app: PeerApp }) {
   return (
     <span className="inline-flex items-center gap-2">
       {status === "paused" ? (
@@ -28,7 +28,7 @@ export function LinkStatus({ status }: Pick<Link, "status">) {
       ) : (
         <span aria-hidden className="sync-dot" data-status={status} />
       )}
-      Habits · {status === "paused" ? "Paused" : STATUS_LABEL[status]}
+      {PEERS[app].name} · {status === "paused" ? "Paused" : STATUS_LABEL[status]}
     </span>
   );
 }
@@ -50,14 +50,12 @@ export function LinkedApps({
   if (!sync) return null;
   const { id } = account;
   const { links } = sync;
-  const milestones = links.milestonesAccount(id);
   const link = links.view(id);
   const blocked = !signedIn
     ? "Sign in to Taskies to use linked apps."
     : state?.status[id]?.status === "locked"
       ? "Open Your Taskies Account to Use Linked Apps."
       : null;
-  const milestonesBlocked = blocked ?? links.milestonesUnavailable(id);
   const again = link?.status === "signedOut";
   return (
     <PrefGroup title={title}>
@@ -67,15 +65,11 @@ export function LinkedApps({
         <>
           {link && (
             <PrefItem
-              title={<LinkStatus status={link.status} />}
+              title={<LinkStatus app="habits" status={link.status} />}
               summary={
                 <>
                   <span className="block break-all">{link.server}</span>
-                  {link.message && (
-                    <span className="block text-overdue wrap-anywhere" role="status">
-                      {link.message}
-                    </span>
-                  )}
+                  <LinkWarning message={link.message} />
                 </>
               }
             />
@@ -87,21 +81,11 @@ export function LinkedApps({
           {link && !again && <Habits id={id} links={links} link={link} />}
         </>
       )}
-      {milestonesBlocked ? (
-        <PrefItem
-          title="Milestones"
-          icon={<LuLock aria-hidden size={24} />}
-          summary={milestonesBlocked}
-        />
-      ) : (
-        <Milestones key={id} account={account} links={links} />
-      )}
-      {milestonesBlocked && milestones?.linked && (
-        <PrefButton
-          title="Forget Milestones on This Device"
-          onClick={() => void run(() => links.forgetMilestones(id))}
-        />
-      )}
+      <MilestonesSettings
+        account={account}
+        links={links}
+        blocked={blocked ?? links.milestonesUnavailable(id)}
+      />
       {link && (
         <Disconnect
           localOnly={!!blocked || again || link.status === "paused"}
@@ -109,6 +93,64 @@ export function LinkedApps({
         />
       )}
     </PrefGroup>
+  );
+}
+
+function LinkWarning({ message }: { message?: string }) {
+  return message ? (
+    <span className="block text-overdue wrap-anywhere" role="status">
+      {message}
+    </span>
+  ) : null;
+}
+
+function MilestonesSettings({
+  account,
+  links,
+  blocked,
+}: {
+  account: Account;
+  links: Sync["links"];
+  blocked?: string;
+}) {
+  const { run } = useUi();
+  const { id } = account;
+  const connection = links.milestonesAccount(id);
+  const state = links.milestonesStatus(id);
+  const expired = state?.status === "signedOut";
+  return (
+    <>
+      {blocked ? (
+        <PrefItem title="Milestones" icon={<LuLock aria-hidden size={24} />} summary={blocked} />
+      ) : (
+        <>
+          {state && (
+            <PrefItem
+              title={<LinkStatus app="milestones" status={state.status} />}
+              summary={
+                expired && (
+                  <>
+                    <span className="block break-all">{connection?.server}</span>
+                    <LinkWarning message={state.message} />
+                  </>
+                )
+              }
+            />
+          )}
+          {expired ? (
+            <Connect account={account} app="milestones" server={connection?.server} />
+          ) : (
+            <Milestones key={id} account={account} links={links} />
+          )}
+        </>
+      )}
+      {(blocked || expired) && connection?.linked && (
+        <PrefButton
+          title="Forget Milestones on This Device"
+          onClick={() => void run(() => links.forgetMilestones(id))}
+        />
+      )}
+    </>
   );
 }
 
@@ -232,7 +274,10 @@ function Milestones({ account, links }: { account: Account; links: Sync["links"]
   const { projects } = useWorkspaceState();
   const pairs = links.milestonesViews(id);
   const project = links.milestonesProjectView(id);
-  const paired = pairs.find((pair) => pair.localId === focusedId) ?? pairs[0];
+  const paired =
+    pairs.find((pair) => pair.localId === focusedId) ??
+    pairs.find((pair) => pair.warning) ??
+    pairs[0];
   const connection = links.milestonesAccount(id);
   const showPreview = async (load: () => Promise<MilestonesPreview>, scoped: boolean) => {
     setPreview(undefined);
@@ -257,7 +302,9 @@ function Milestones({ account, links }: { account: Account; links: Sync["links"]
             label="Linked Task"
             options={pairs.map((pair) => ({
               id: pair.localId,
-              title: pair.title ?? "Milestones Task Link",
+              title: [pair.title ?? "Milestones Task Link", pair.warning && "Needs Attention"]
+                .filter(Boolean)
+                .join(" · "),
             }))}
             value={paired.localId}
             select={setFocusedId}
@@ -683,6 +730,7 @@ function MilestonesConnection({
         summary={
           <>
             <span className="block break-all">{pairing.server}</span>
+            <LinkWarning message={pairing.warning} />
             {pairing.detail?.notes && (
               <span className="block whitespace-pre-wrap">{pairing.detail.notes}</span>
             )}

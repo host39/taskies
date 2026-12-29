@@ -244,3 +244,103 @@ test("a pending title write keeps its base and requires a new choice after a sta
     base: 3,
   });
 });
+
+test("an expired Milestones session stays signed out without losing a waiting title", async () => {
+  const server = fixture();
+  const { id } = await server.seed(true);
+  let requests = 0;
+  rstest.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    if (url.startsWith(milestones)) requests++;
+    if (
+      url === milestones + apiRoutes.me &&
+      new Headers(init.headers).get("authorization") === "Bearer peer"
+    )
+      return new Response(null, { status: 401 });
+    return server.fetch(url, init);
+  });
+  server.editLocal("Cycle");
+  const { sync, workspace } = await server.open();
+  await sync.runAll(true);
+  const stopped = requests;
+  await sync.runAll(true);
+  expect(requests).toBe(stopped);
+  expect(sync.links.milestonesStatus(id)).toMatchObject({
+    status: "signedOut",
+    message: "Sign in to Milestones again.",
+  });
+  expect(sync.getState().status[id].status).toBe("synced");
+  const saved = (await workspace.deviceSecrets()).find(
+    (entry) => entry.id === milestonesPairPrefix + id
+  );
+  expect(saved?.secret).not.toContain('"peer"');
+  sync.stop();
+  const restarted = await server.open();
+  await restarted.sync.runAll(true);
+  expect(restarted.sync.links.milestonesStatus(id)?.status).toBe("signedOut");
+  expect(requests).toBe(stopped);
+  expect(server.remote.title).toBe("Exercise");
+  await restarted.sync.links.connect(id, "milestones", milestones, "new-session");
+  expect(server.remote.title).toBe("Cycle");
+  await restarted.sync.runAll(true);
+  expect(restarted.sync.links.milestonesStatus(id)?.status).toBe("synced");
+  expect(server.remote.title).toBe("Cycle");
+  expect(server.writes()).toBe(1);
+  restarted.sync.stop();
+});
+
+test("a refusal is visible until a successful retry and a choice stays visible until resolved", async () => {
+  const server = fixture();
+  const { id } = await server.seed(true);
+  let denied = true;
+  rstest.stubGlobal("fetch", (url: string, init: RequestInit) =>
+    denied && url === milestones + apiRoutes.sync
+      ? new Response("private response", { status: 403 })
+      : server.fetch(url, init)
+  );
+  const { sync } = await server.open();
+  await sync.runAll(true);
+  const warning = sync.links.milestonesStatus(id);
+  expect(warning?.status).toBe("error");
+  expect(warning?.message).toContain("does not allow");
+  sync.stop();
+  const next = await server.open();
+  expect(next.sync.links.milestonesStatus(id)).toEqual(warning);
+  denied = false;
+  await next.sync.runAll(true);
+  expect(next.sync.links.milestonesStatus(id)?.status).toBe("synced");
+  server.editLocal("Bike");
+  server.editRemote("Walk");
+  await next.sync.runAll(true);
+  expect(next.sync.links.milestonesStatus(id)?.status).toBe("error");
+  expect(next.sync.links.milestonesStatus(id)?.message).toContain("Choose which app");
+  await next.sync.links.syncMilestonesTitle(id, "taskies");
+  expect(server.remote.title).toBe("Bike");
+  expect(next.sync.links.milestonesStatus(id)?.status).toBe("synced");
+  next.sync.stop();
+});
+
+test("an expired Taskies session does not sign out the Milestones account", async () => {
+  const server = fixture();
+  const { id, task } = await server.seed(true);
+  server.editRemote("Cycle");
+  let denied = true;
+  rstest.stubGlobal("fetch", (url: string, init: RequestInit) =>
+    denied && url === taskies + apiRoutes.sync
+      ? new Response(null, { status: 401 })
+      : server.fetch(url, init)
+  );
+  const { sync, workspace } = await server.open();
+  try {
+    await sync.runAll(true);
+    expect(sync.links.milestonesStatus(id)).toMatchObject({
+      status: "error",
+      message: "Sign in to Taskies again.",
+    });
+    denied = false;
+    await sync.runAll(true);
+    expect(sync.links.milestonesStatus(id)?.status).toBe("synced");
+    expect(workspace.task(task.id)?.title).toBe("Cycle");
+  } finally {
+    sync.stop();
+  }
+});

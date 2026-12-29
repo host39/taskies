@@ -8,6 +8,7 @@ import { HabitsLinks, habitsPrefix } from "@web/sync/habits-links";
 import { different, inactive, sameAccount, signOut } from "@web/sync/link-account";
 import { LinkLock, waitForAccount } from "@web/sync/link-lock";
 import { restore } from "@web/sync/link-state";
+import { LinkIssue, linkStatus } from "@web/sync/link-status";
 import {
   type CompletionSource,
   completionPush,
@@ -25,6 +26,7 @@ import {
   type MilestonesBinding,
   type MilestonesDetails,
   type MilestonesLinkState,
+  type MilestonesOperation,
   type MilestonesPair,
   milestoneCreationId,
   milestonesPairPrefix,
@@ -82,6 +84,14 @@ function notesUnsupported(taskies: string, milestones?: string) {
     return unsupportedNotes;
 }
 
+function expiredMilestones(error: unknown) {
+  return error instanceof PeerError && error.status === 401 && error.app === "milestones";
+}
+
+function warningText(warnings: MilestonesPair["warnings"]) {
+  if (warnings) return [...new Set(Object.values(warnings))].join(" ");
+}
+
 function milestoneProjectId(data: unknown) {
   const projection = z.object({ projectId: z.string() }).safeParse(data);
   return projection.data?.projectId;
@@ -94,8 +104,6 @@ export class Links {
   /** Milestones sign-ins that link nothing yet. They stay in memory. */
   private readonly sessions = new Map<string, MilestonesBinding>();
   private readonly milestoneDetails = new Map<string, Map<string, MilestonesDetails>>();
-  private readonly timeWarnings = new Map<string, string>();
-  private readonly deletionWarnings = new Map<string, string>();
   private readonly queue = new Map<string, Promise<unknown>>();
   private readonly controllers = new Map<string, AbortController>();
   private stopped = false;
@@ -197,6 +205,17 @@ export class Links {
 
   view(id: string) {
     return this.habits.view(id, this.queue.has(id));
+  }
+
+  milestonesStatus(id: string) {
+    const link = this.milestones.get(id);
+    if (!link || this.blocked.has(id)) return;
+    const failed = link.pairs.find((pair) => pair.warnings);
+    return linkStatus(
+      link.binding.token,
+      this.queue.has(id),
+      link.binding.token ? warningText(failed?.warnings) : "Sign in to Milestones again."
+    );
   }
 
   private eligible(id: string) {
@@ -365,14 +384,31 @@ export class Links {
     const pair = this.milestonesPair(id, localId);
     const task = pair && this.milestonesTask(id, pair.localId);
     const token = this.sync.secret(id);
-    if (!pair || pair.pending || !task || !recurringLink(task) || !token) return;
+    if (!pair?.token || pair.pending || !task || !recurringLink(task) || !token) return;
+    return this.transfer(
+      id,
+      signal,
+      () => this.sendRecurrence(id, pair, signal, token),
+      "recurrence",
+      localId
+    );
+  }
+
+  private async sendRecurrence(
+    id: string,
+    pair: MilestonesPair,
+    signal: AbortSignal,
+    token: string
+  ) {
     const peer = new Peer(pair.server, signal, undefined, "milestones");
     const capability = await this.verifyMilestones(id, pair, peer, signal);
-    if (!capability.recurrenceWrites) return;
+    if (!capability.recurrenceWrites)
+      throw new PeerError("This Milestones server does not allow recurrence sync.", 403);
     const { summary } = await new Peer(pair.taskies, signal).occurrence(token, pair.localId);
     if (!summary || summary.version <= (pair.recurrenceVersion ?? 0)) return;
     const row = await this.readMilestonesPairTask(id, peer, pair);
-    if (!row || !reciprocalChange(pair, row).detail || linkedToHabits(row.data)) return;
+    if (!row || !reciprocalChange(pair, row).detail || linkedToHabits(row.data))
+      throw new PeerError("Check both task links before syncing recurrence.");
     const response = await peer.exchange(
       pair.token,
       0,
@@ -417,14 +453,16 @@ export class Links {
    */
   async connect(id: string, app: PeerApp, address: string, token: string) {
     const server = peerBase(address);
+    let resumed = false;
     try {
       if (app === "milestones") this.requireMilestonesAccess(id);
       if (app === "habits") await this.habits.run(id, { server, token });
-      else await this.signInMilestones(id, server, token);
+      else resumed = (await this.signInMilestones(id, server, token)) === true;
     } catch (error) {
       await signOut(server, token, app);
       throw error;
     }
+    if (resumed) await this.scheduled(id);
   }
 
   private signInMilestones(id: string, server: string, token: string) {
@@ -450,6 +488,7 @@ export class Links {
       }
       const pairs = current.pairs.map((pair) => ({ ...pair, token }));
       await this.persistMilestones(id, { ...current, binding, pairs }, []);
+      if (!current.binding.token) return true;
       await signOut(server, current.binding.token, "milestones");
     });
   }
@@ -470,12 +509,82 @@ export class Links {
     await signOut(session.server, session.token, "milestones");
   }
 
+  /** Save a failure under its own task and operation. A successful notes
+   * transfer, for example, must not dismiss a pending title choice. */
+  private async reportMilestones(
+    id: string,
+    localId: string | undefined,
+    field: MilestonesOperation,
+    message?: string
+  ) {
+    const pair = this.milestonesPair(id, localId);
+    if (!pair || pair.warnings?.[field] === message) return;
+    const warnings = { ...pair.warnings };
+    if (message) warnings[field] = message;
+    else delete warnings[field];
+    await this.commitMilestones(id, {
+      ...pair,
+      warnings: Object.keys(warnings).length ? warnings : undefined,
+    });
+  }
+
+  private async transfer<T>(
+    id: string,
+    signal: AbortSignal,
+    job: (signal: AbortSignal) => Promise<T>,
+    field?: MilestonesOperation,
+    localId?: string
+  ) {
+    if (this.milestones.get(id)?.binding.token === "")
+      throw new PeerError("Sign in to Milestones again.", 401);
+    let result: T;
+    try {
+      result = await job(signal);
+    } catch (error) {
+      if (!signal.aborted && this.open.has(id) && !this.milestonesUnavailable(id))
+        await this.transferFailed(id, error, field, localId);
+      throw error;
+    }
+    if (field && !signal.aborted) await this.reportMilestones(id, localId, field);
+    return result;
+  }
+
+  private async transferFailed(
+    id: string,
+    error: unknown,
+    field?: MilestonesOperation,
+    localId?: string
+  ) {
+    const current = this.milestones.get(id);
+    if (!current?.binding.token) return;
+    if (expiredMilestones(error)) {
+      this.milestoneDetails.delete(id);
+      const binding = { ...current.binding, token: "" };
+      const pairs = current.pairs.map((pair) => ({ ...pair, token: "" }));
+      await this.persistMilestones(id, { ...current, binding, pairs }, []);
+    } else if (field) {
+      const message =
+        error instanceof LinkIssue ? error.message : "Could not sync with Milestones. Try again.";
+      await this.reportMilestones(id, localId, field, message);
+    }
+  }
+
+  private milestonesJob<T>(
+    id: string,
+    target: { field: MilestonesOperation; localId?: string } | undefined,
+    job: (signal: AbortSignal) => Promise<T>
+  ) {
+    return this.serialize(id, (signal) =>
+      this.transfer(id, signal, job, target?.field, target?.localId)
+    );
+  }
+
   /** Runs `job` with the account's Milestones session, and forgets one that has ended. */
   private withMilestones<T>(
     id: string,
     job: (binding: MilestonesBinding, peer: Peer, signal: AbortSignal) => Promise<T>
   ) {
-    return this.serialize(id, async (signal) => {
+    return this.milestonesJob(id, undefined, async (signal) => {
       await this.requireOpen(id, signal, false);
       const binding = this.milestones.get(id)?.binding ?? this.sessions.get(id);
       if (!binding) throw new PeerError("Sign in to Milestones first.", 401);
@@ -486,8 +595,7 @@ export class Links {
           signal
         );
       } catch (error) {
-        if (error instanceof PeerError && error.status === 401 && this.sessions.delete(id))
-          this.notify();
+        if (expiredMilestones(error) && this.sessions.delete(id)) this.notify();
         throw error;
       }
     });
@@ -560,7 +668,7 @@ export class Links {
   }
 
   previewMilestonesProject(id: string) {
-    return this.serialize(id, async (signal) => {
+    return this.milestonesJob(id, undefined, async (signal) => {
       await this.requireOpen(id, signal, false);
       const link = this.milestones.get(id);
       if (!link?.project || !this.ownership(id)(link.project.localProjectId))
@@ -627,7 +735,7 @@ export class Links {
   }
 
   setMilestonesProjectAdmission(id: string, localId: string, admitted: boolean) {
-    return this.serialize(id, async (signal) => {
+    return this.milestonesJob(id, undefined, async (signal) => {
       const pair = this.milestonesPair(id, localId);
       if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
       if (!admitted && !pair.admitted) return;
@@ -650,7 +758,7 @@ export class Links {
         admitted: admitted ? true : undefined,
         deletion: undefined,
       });
-      this.setDeletionWarning(id, localId);
+      await this.reportMilestones(id, localId, "deletion");
     });
   }
 
@@ -694,8 +802,9 @@ export class Links {
         task?.projectId === this.milestones.get(id)?.project?.localProjectId,
       deletionEnabled: !pair.admitted && !!pair.deletion,
       timeEnabled: !!pair.time,
-      timeWarning: this.timeWarnings.get(JSON.stringify([id, pair.localId])),
-      deletionWarning: this.deletionWarnings.get(JSON.stringify([id, pair.localId])),
+      warning: warningText(pair.warnings),
+      timeWarning: pair.warnings?.time,
+      deletionWarning: pair.warnings?.deletion,
       title: task?.title ?? detail?.title ?? pair.creation?.title ?? pair.outbound?.title,
       pending: pair.pending,
       detail,
@@ -860,7 +969,7 @@ export class Links {
   }
 
   refreshMilestones(id: string, remove = false, localId?: string) {
-    return this.serialize(id, async (signal) => {
+    return this.milestonesJob(id, undefined, async (signal) => {
       await this.requireOpen(id, signal, false);
       const pair = this.milestonesPair(id, localId);
       if (!pair) return;
@@ -886,7 +995,7 @@ export class Links {
   }
 
   reviewMilestonesDeletion(id: string, localId: string) {
-    return this.serialize(id, async (signal) => {
+    return this.milestonesJob(id, undefined, async (signal) => {
       await this.requireOpen(id, signal, false);
       const pair = this.milestonesPair(id, localId);
       if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
@@ -901,7 +1010,7 @@ export class Links {
         ...pair,
         deletion: { taskies: taskies.seq, milestones: milestones.seq },
       });
-      this.setDeletionWarning(id, localId);
+      await this.reportMilestones(id, localId, "deletion");
     });
   }
 
@@ -910,7 +1019,7 @@ export class Links {
       const pair = this.milestonesPair(id, localId);
       if (!pair) return;
       await this.commitMilestones(id, { ...pair, deletion: undefined });
-      this.setDeletionWarning(id, localId);
+      await this.reportMilestones(id, localId, "deletion");
     });
   }
 
@@ -942,17 +1051,14 @@ export class Links {
 
   private async reconcileMilestonesDeletion(id: string, pair: MilestonesPair, signal: AbortSignal) {
     if (!pair.deletion || pair.pending || pair.admitted) return false;
-    try {
-      return await this.applyMilestonesDeletion(id, pair, pair.deletion, signal);
-    } catch (error) {
-      if (!signal.aborted)
-        this.setDeletionWarning(
-          id,
-          pair.localId,
-          error instanceof Error ? error.message : "Could not verify the paired deletion."
-        );
-      throw error;
-    }
+    const reviewed = pair.deletion;
+    return this.transfer(
+      id,
+      signal,
+      () => this.applyMilestonesDeletion(id, pair, reviewed, signal),
+      "deletion",
+      pair.localId
+    );
   }
 
   private async applyMilestonesDeletion(
@@ -967,7 +1073,6 @@ export class Links {
       signal
     );
     const direction = deletionDirection(reviewed, states);
-    this.setDeletionWarning(id, pair.localId);
     if (direction === "live") return false;
     if (direction === "taskies") {
       this.requireNoPendingTaskEdit(id, pair.localId);
@@ -1001,14 +1106,6 @@ export class Links {
     await this.commitMilestones(id, undefined, { removeLocalId: pair.localId });
     if (!this.milestones.has(id)) await peer.logout(pair.token).catch(() => undefined);
     return true;
-  }
-
-  private setDeletionWarning(id: string, localId: string, message?: string) {
-    const key = JSON.stringify([id, localId]);
-    if (message === this.deletionWarnings.get(key)) return;
-    if (message) this.deletionWarnings.set(key, message);
-    else this.deletionWarnings.delete(key);
-    this.notify();
   }
 
   forgetMilestones(id: string, localId?: string) {
@@ -1309,15 +1406,13 @@ export class Links {
     for (const { localId } of previous) {
       if (retained.has(localId)) continue;
       this.milestoneDetails.get(id)?.delete(localId);
-      this.deletionWarnings.delete(JSON.stringify([id, localId]));
-      this.timeWarnings.delete(JSON.stringify([id, localId]));
     }
     if (!retained.size) this.milestoneDetails.delete(id);
     this.notify();
   }
 
   syncMilestonesTitle(id: string, source?: TitleSource, scheduled = false, localId?: string) {
-    return this.serialize(id, async (signal) => {
+    return this.milestonesJob(id, { field: "title", localId }, async (signal) => {
       const { pair, peer, task, row, detail, base } = await this.openMilestonesFieldPair(
         id,
         localId,
@@ -1416,7 +1511,7 @@ export class Links {
   async milestonesLabelChoices(id: string, localId: string) {
     await this.sync.run(id);
     await this.sync.idle(id);
-    return this.serialize(id, async (signal) => {
+    return this.milestonesJob(id, undefined, async (signal) => {
       return labelChoices(await this.openMilestonesLabels(id, localId, signal));
     });
   }
@@ -1430,48 +1525,29 @@ export class Links {
   ) {
     await this.sync.run(id);
     await this.sync.idle(id);
-    await this.serialize(id, async (signal) => {
+    await this.milestonesJob(id, undefined, async (signal) => {
       const labels = await this.openMilestonesLabels(id, localId, signal);
       await editLabel(labels, this.sync, id, signal, labelId, remoteId, action);
     });
   }
 
   syncMilestonesTime(id: string, localId: string, scheduled = false) {
-    return this.serialize(id, async (signal) => {
+    return this.milestonesJob(id, { field: "time", localId }, async (signal) => {
       if (!scheduled) await waitForAccount(this.sync.run(id, true), signal);
       await this.requireOpen(id, signal, scheduled);
       const pair = this.milestonesPair(id, localId);
       if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
       if (scheduled && !pair.time) return;
-      try {
-        await this.importMilestonesTime(id, pair, signal);
-        this.setTimeWarning(id, localId);
-      } catch (error) {
-        if (!signal.aborted) this.setTimeWarning(id, localId, error);
-        throw error;
-      }
+      await this.importMilestonesTime(id, pair, signal);
     });
-  }
-
-  private setTimeWarning(id: string, localId: string, error?: unknown) {
-    const key = JSON.stringify([id, localId]);
-    if (error === undefined) {
-      if (this.timeWarnings.delete(key)) this.notify();
-      return;
-    }
-    this.timeWarnings.set(
-      key,
-      error instanceof Error ? error.message : "Could not sync time entries."
-    );
-    this.notify();
   }
 
   stopMilestonesTime(id: string, localId: string) {
     return this.serialize(id, async () => {
       const pair = this.milestonesPair(id, localId);
       if (!pair?.time) return;
-      this.setTimeWarning(id, localId);
       await this.commitMilestones(id, { ...pair, time: undefined });
+      await this.reportMilestones(id, localId, "time");
     });
   }
 
@@ -1511,7 +1587,7 @@ export class Links {
   }
 
   syncMilestonesNotes(id: string, source?: TitleSource, scheduled = false, localId?: string) {
-    return this.serialize(id, async (signal) => {
+    return this.milestonesJob(id, { field: "notes", localId }, async (signal) => {
       const { pair, peer, task, row, detail, base } = await this.openMilestonesFieldPair(
         id,
         localId,
@@ -1558,7 +1634,7 @@ export class Links {
     scheduled = false,
     localId?: string
   ) {
-    return this.serialize(id, async (signal) => {
+    return this.milestonesJob(id, { field, localId }, async (signal) => {
       const { pair, peer, task, row, detail, base } = await this.openMilestonesFieldPair(
         id,
         localId,
@@ -1614,7 +1690,7 @@ export class Links {
     localId?: string,
     scheduled = false
   ) {
-    return this.serialize(id, async (signal) => {
+    return this.milestonesJob(id, { field: "completion", localId }, async (signal) => {
       const selected = await this.openMilestonesCompletion(id, localId, scheduled, signal);
       if (!selected) return;
       const { pair, peer, task, row, completedAt } = selected;
@@ -1663,7 +1739,8 @@ export class Links {
     if (scheduled && pair.completion?.agreed === undefined) return;
     const peer = new Peer(pair.server, signal, undefined, "milestones");
     const capability = await this.verifyMilestones(id, pair, peer, signal);
-    if (scheduled && !capability.leafCompletionWrites) return;
+    if (scheduled && !capability.leafCompletionWrites)
+      throw new PeerError("This Milestones server does not allow automatic completion sync.", 403);
     if (!capability.completionWrites)
       throw new PeerError("This Milestones server does not allow completion sync.", 403);
     const { task, row, detail } = await this.readMilestonesFieldPair(id, pair, peer);
@@ -1846,7 +1923,10 @@ export class Links {
   async scheduled(id: string) {
     if (this.queue.has(id) || !this.eligible(id) || this.stopped || !this.open.has(id)) return;
     const pairs = await this.serialize(id, async () => this.milestonesPairs(id)).catch(() => []);
-    for (const pair of pairs) await this.scheduleMilestonesPair(id, pair);
+    for (const pair of pairs) {
+      if (!this.milestones.get(id)?.binding.token || this.stopped) break;
+      await this.scheduleMilestonesPair(id, pair);
+    }
     const link = this.habits.get(id);
     if (link?.token && !link.paused) {
       await this.habits.run(id, undefined, true).catch(() => this.local(id));
@@ -1861,22 +1941,34 @@ export class Links {
       }).catch(() => true);
       if (handled) return;
     }
-    await this.serialize(id, (signal) =>
-      this.pushMilestonesRecurrence(id, pair.localId, signal)
-    ).catch(() => undefined);
+    for (const step of this.milestonesSteps(id, pair)) {
+      if (!this.milestones.get(id)?.binding.token || this.stopped || !this.open.has(id)) return;
+      try {
+        await step();
+      } catch (error) {
+        // The field's warning has been saved. Other fields can still sync unless the session ended.
+        if (expiredMilestones(error)) return;
+      }
+    }
+  }
+
+  private milestonesSteps(id: string, pair: MilestonesPair) {
+    const localId = pair.localId;
+    const steps: (() => Promise<void>)[] = [
+      () => this.serialize(id, (signal) => this.pushMilestonesRecurrence(id, localId, signal)),
+    ];
     if (pair.title?.agreed !== undefined)
-      await this.syncMilestonesTitle(id, undefined, true, pair.localId).catch(() => undefined);
-    if (pair.time) await this.syncMilestonesTime(id, pair.localId, true).catch(() => undefined);
+      steps.push(() => this.syncMilestonesTitle(id, undefined, true, localId));
+    if (pair.time) steps.push(() => this.syncMilestonesTime(id, localId, true));
     if (pair.notes?.agreed !== undefined)
-      await this.syncMilestonesNotes(id, undefined, true, pair.localId).catch(() => undefined);
+      steps.push(() => this.syncMilestonesNotes(id, undefined, true, localId));
     if (pair.completion?.agreed !== undefined)
-      await this.syncMilestonesCompletion(id, undefined, pair.localId, true).catch(() => undefined);
+      steps.push(() => this.syncMilestonesCompletion(id, undefined, localId, true));
     for (const field of ["schedule", "priority"] as const) {
       if (pair.planning?.[field]?.agreed !== undefined)
-        await this.syncMilestonesPlanning(id, field, undefined, true, pair.localId).catch(
-          () => undefined
-        );
+        steps.push(() => this.syncMilestonesPlanning(id, field, undefined, true, localId));
     }
+    return steps;
   }
 
   private async requireOpen(id: string, signal: AbortSignal, scheduled: boolean) {

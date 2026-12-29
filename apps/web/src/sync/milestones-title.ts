@@ -1,4 +1,5 @@
 import type { SyncRecord } from "@taskies/contracts";
+import { LinkIssue } from "@web/sync/link-status";
 import type { MilestonesPair } from "@web/sync/milestones-pairing";
 import type { PeerPush } from "@web/sync/peer";
 import { z } from "zod";
@@ -44,12 +45,14 @@ export function chooseLinkedText(
   if (!source && pending) {
     if (pending.value === values[pending.source] && pending.base === bases[other(pending.source)])
       return pending;
-    throw new Error(`The task ${field} changed during sync. Choose which app’s ${field} to keep.`);
+    throw new LinkIssue(
+      `The task ${field} changed during sync. Choose which app’s ${field} to keep.`
+    );
   }
   if (!source) {
     if (values.taskies === agreed) source = "milestones";
     else if (values.milestones === agreed) source = "taskies";
-    else throw new Error(`Choose which app’s task ${field} to keep.`);
+    else throw new LinkIssue(`Choose which app’s task ${field} to keep.`);
   }
   return { source, value: values[source], base: bases[other(source)] };
 }
@@ -65,7 +68,7 @@ export function titlePush(pair: MilestonesPair, row: SyncRecord, draft: TitleDra
     typeof row.data !== "object" ||
     Array.isArray(row.data)
   )
-    throw new Error("The Milestones task changed during title sync.");
+    throw new LinkIssue("The Milestones task changed during title sync.");
   return {
     kind: "tasks",
     id: pair.remoteId,

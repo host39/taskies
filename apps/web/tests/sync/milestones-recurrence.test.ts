@@ -164,7 +164,9 @@ test("recovers an accepted Exercise completion after restart and forwards its un
   expect(marked[1]).toEqual(marked[0]);
   expect(resumed.workspace.task(local.id)?.due).toEqual(after);
   expect(forwarded).toHaveLength(0);
+  expect(resumed.sync.links.milestonesStatus(id)?.status).toBe("error");
   await resumed.sync.runAll(true);
+  expect(resumed.sync.links.milestonesStatus(id)?.status).toBe("synced");
   expect(forwarded[0].data).toMatchObject({
     recurrenceSummary: { version: 1, total: 1, nextOccurrence: after.date },
   });

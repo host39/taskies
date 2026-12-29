@@ -33,7 +33,12 @@ export function AccountHeading({
   const navigate = useNavigate();
   const [renaming, setRenaming] = useState(false);
   const current = status?.status ?? "syncing";
-  const link = account.kind === "taskies" ? sync?.links.view(account.id) : undefined;
+  const links = account.kind === "taskies" ? sync?.links : undefined;
+  const habits = links?.view(account.id);
+  const milestones =
+    links && !links.milestonesUnavailable(account.id)
+      ? links.milestonesStatus(account.id)
+      : undefined;
 
   return (
     <div className="group mt-2 flex flex-wrap items-center gap-x-1">
@@ -69,11 +74,23 @@ export function AccountHeading({
           ]}
         />
       )}
-      {link && (
-        <span className="min-w-0 basis-full px-2 pb-1 pl-8 text-xs text-muted" title={link.message}>
-          <LinkStatus status={link.status} />
-          {link.message && <span className="block truncate text-overdue">{link.message}</span>}
-        </span>
+      {(
+        [
+          ["habits", habits],
+          ["milestones", milestones],
+        ] as const
+      ).map(
+        ([app, link]) =>
+          link && (
+            <span
+              key={app}
+              className="min-w-0 basis-full px-2 pb-1 pl-8 text-xs text-muted"
+              title={link.message}
+            >
+              <LinkStatus app={app} status={link.status} />
+              {link.message && <span className="block truncate text-overdue">{link.message}</span>}
+            </span>
+          )
       )}
       <RenameDialog open={renaming} account={account} onClose={() => setRenaming(false)} />
     </div>

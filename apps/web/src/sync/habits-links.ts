@@ -11,6 +11,7 @@ import {
   references,
   verifyBinding,
 } from "@web/sync/link-state";
+import { linkStatus } from "@web/sync/link-status";
 import { projectAccounts } from "@web/sync/outbox";
 import { Peer, PeerError } from "@web/sync/peer";
 import { localDateTime } from "@web/views/dates";
@@ -18,7 +19,6 @@ import type { Workspace } from "@web/workspace/workspace";
 
 export const habitsPrefix = "link:habits:";
 
-type Status = "synced" | "syncing" | "paused" | "error" | "signedOut";
 type Request =
   | { server: string; token: string }
   | { habitId: string; projectId: string }
@@ -61,15 +61,6 @@ export class HabitsLinks {
     const link = this.data.get(id);
     if (!link) return;
     const message = this.errors.get(id);
-    const status: Status = !link.token
-      ? "signedOut"
-      : link.paused
-        ? "paused"
-        : syncing
-          ? "syncing"
-          : message
-            ? "error"
-            : "synced";
     const history = new History(
       link.rows.filter((row) => row.kind === "habits"),
       []
@@ -80,7 +71,11 @@ export class HabitsLinks {
       const taskId = link.selected.find((item) => item.habitId === id)?.taskId;
       return archived && !taskId ? [] : [{ id, name, taskId }];
     });
-    return { server: link.server, status, message, habits };
+    return {
+      server: link.server,
+      ...linkStatus(link.token, syncing, message, link.paused),
+      habits,
+    };
   }
 
   async save(id: string, link?: Connection, tasks: Task[] = []) {

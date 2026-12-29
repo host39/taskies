@@ -4,6 +4,7 @@ import {
   type SyncRecord,
 } from "@taskies/contracts";
 import type { Task } from "@taskies/wasm";
+import { LinkIssue } from "@web/sync/link-status";
 import type { MilestonesPair } from "@web/sync/milestones-pairing";
 import { type TitleSource, titleSource } from "@web/sync/milestones-title";
 import type { PeerPush } from "@web/sync/peer";
@@ -117,12 +118,12 @@ export function choosePlanning(
       bases[other(pending.source)] === pending.base
     )
       return pending;
-    throw new Error("Planning changed during sync. Choose which app’s values to keep.");
+    throw new LinkIssue("Planning changed during sync. Choose which app’s values to keep.");
   }
   if (!source) {
     if (samePlanning(values.taskies, state?.agreed)) source = "milestones";
     else if (samePlanning(values.milestones, state?.agreed)) source = "taskies";
-    else throw new Error("Choose which app’s planning values to keep.");
+    else throw new LinkIssue("Choose which app’s planning values to keep.");
   }
   return { source, value: values[source], base: bases[other(source)] };
 }
@@ -150,7 +151,7 @@ export function planningPush(
     typeof row.data !== "object" ||
     Array.isArray(row.data)
   )
-    throw new Error("The Milestones task changed during planning sync.");
+    throw new LinkIssue("The Milestones task changed during planning sync.");
   return {
     kind: "tasks",
     id: pair.remoteId,

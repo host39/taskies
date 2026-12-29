@@ -21,7 +21,20 @@ const binding = z.object({
   token: z.string().min(1),
 });
 
+const operation = z.enum([
+  "title",
+  "notes",
+  "completion",
+  "schedule",
+  "priority",
+  "recurrence",
+  "time",
+  "deletion",
+]);
+export type MilestonesOperation = z.infer<typeof operation>;
+
 const fields = z.object({
+  warnings: z.partialRecord(operation, z.string().min(1)).optional(),
   localId: z.string().min(1),
   remoteId: z.uuidv7(),
   sequence: z.int().nonnegative(),
@@ -50,10 +63,12 @@ const projectPair = z.object({
   remoteTitle: z.string().min(1),
   lastTaskSyncAt: z.int().min(0).max(8_640_000_000_000_000).optional(),
 });
+const savedBinding = binding.extend({ token: binding.shape.token.nullable() });
 const collection = z
   .object({
     version: z.literal(1),
-    binding,
+    // A null credential keeps the verified identities and pending changes after expiry.
+    binding: savedBinding,
     pairs: z.array(fields),
     project: projectPair.optional(),
   })
@@ -88,9 +103,10 @@ export function restoreMilestonesLink(
 }
 
 function expandMilestonesLink(saved: z.infer<typeof collection>): MilestonesLinkState {
+  const binding = { ...saved.binding, token: saved.binding.token ?? "" };
   return {
-    binding: saved.binding,
-    pairs: saved.pairs.map((pair) => ({ ...saved.binding, ...pair })),
+    binding,
+    pairs: saved.pairs.map((pair) => ({ ...binding, ...pair })),
     project: saved.project,
   };
 }
@@ -98,7 +114,7 @@ function expandMilestonesLink(saved: z.infer<typeof collection>): MilestonesLink
 export function storeMilestonesLink(link: MilestonesLinkState) {
   return JSON.stringify({
     version: 1,
-    binding: binding.parse(link.binding),
+    binding: savedBinding.parse({ ...link.binding, token: link.binding.token || null }),
     pairs: link.pairs.map((pair) => fields.parse(pair)),
     project: link.project,
   });

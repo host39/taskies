@@ -1,4 +1,5 @@
 import type { SyncRecord } from "@taskies/contracts";
+import { LinkIssue } from "@web/sync/link-status";
 import type { MilestonesPair } from "@web/sync/milestones-pairing";
 import { titleSource } from "@web/sync/milestones-title";
 import type { PeerPush } from "@web/sync/peer";
@@ -29,7 +30,7 @@ export function notesPush(pair: MilestonesPair, row: SyncRecord, draft: NotesDra
     typeof row.data !== "object" ||
     Array.isArray(row.data)
   )
-    throw new Error("The Milestones task changed during notes sync.");
+    throw new LinkIssue("The Milestones task changed during notes sync.");
   return {
     kind: "tasks",
     id: pair.remoteId,

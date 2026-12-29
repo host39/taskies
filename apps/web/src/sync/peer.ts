@@ -16,16 +16,18 @@ import {
   syncRequestSchema,
   syncResponseSchema,
 } from "@taskies/contracts";
+import { LinkIssue } from "@web/sync/link-status";
 import type { PlanningField } from "@web/sync/milestones-planning";
 import { type OccurrenceEdit, occurrence } from "@web/sync/milestones-recurrence";
 import { accountRequest } from "@web/sync/request";
 import type { Fetch } from "@web/sync/types";
 import { z } from "zod";
 
-export class PeerError extends Error {
+export class PeerError extends LinkIssue {
   constructor(
     message: string,
-    readonly status = 0
+    readonly status = 0,
+    readonly app?: PeerApp
   ) {
     super(message);
     this.name = "PeerError";
@@ -230,7 +232,7 @@ export class Peer {
   }
 
   private failure(status: number): PeerError {
-    if (status === 401) return new PeerError(`Sign in to ${this.name} again.`, status);
+    if (status === 401) return new PeerError(`Sign in to ${this.name} again.`, status, this.app);
     if (status === 403)
       return new PeerError(`This ${this.name} server does not allow the link.`, status);
     return new PeerError(
