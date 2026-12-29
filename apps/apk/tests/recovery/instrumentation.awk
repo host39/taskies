@@ -1,6 +1,6 @@
 # Never echo runner output. Even assertion messages can contain private fixture values.
 BEGIN { step = "runner"; reason = "incomplete instrumentation" }
-/^INSTRUMENTATION_STATUS: recovery=(fixture|launch|server|registration|email-request|verification-mail|email-confirmation|project|task|upload|recovery-request|recovery-mail|password-reset|old-password|new-password|restored-task)$/ {
+/^INSTRUMENTATION_STATUS: recovery=(fixture|launch|server|registration|email-request|verification-form|verification-mail|email-confirmation|project|task|upload|recovery-request|recovery-mail|password-reset|old-password|new-password|restored-task)$/ {
   step = substr($0, index($0, "=") + 1)
 }
 /^INSTRUMENTATION_STATUS: stack=/ {

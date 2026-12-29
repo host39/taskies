@@ -52,7 +52,8 @@ class PasswordRecoveryTest {
     tapNamed("main button.pref-row", "Add Email Address")
     val emailDialog = "dialog[open][aria-label=\"Add Email Address\"]"
     fill("$emailDialog input[type=email]", fixture.email)
-    tapNamed("$emailDialog button", "Send Verification Code")
+    val emailSubmit = "$emailDialog button[type=submit]"
+    submit(named(emailSubmit, "Send Verification Code"), "send verification code")
     val password = "dialog[open] input[autocomplete=current-password]"
     app.until("password confirmation or email verification", """
       Boolean(document.querySelector(${JSONObject.quote(password)}) ||
@@ -60,12 +61,17 @@ class PasswordRecoveryTest {
     """)
     if (app.evaluate("Boolean(document.querySelector(${JSONObject.quote(password)}))") == "true") {
       fill(password, fixture.password)
-      tapNamed("dialog[open]:has(input[type=password]) button", "Continue")
+      val confirm = "dialog[open]:has(input[type=password]) button[type=submit]"
+      submit(named(confirm, "Continue"), "confirm the current password")
     }
+    checkpoint("verification-form")
+    app.until("the installed app to request the email verification code", """
+      Boolean(document.querySelector(${JSONObject.quote("$emailDialog $code")}))
+    """)
     checkpoint("verification-mail")
     fill("$emailDialog $code", readCode(fixture, recovery = false))
     checkpoint("email-confirmation")
-    tapNamed("$emailDialog button", "Verify Email Address")
+    submit(named(emailSubmit, "Verify Email Address"), "verify the email address")
     app.until("the verified email address in Settings", """
       [...document.querySelectorAll('button.pref-row .pref-summary')].some(row =>
         row.textContent.trim() === ${JSONObject.quote(fixture.email)})
