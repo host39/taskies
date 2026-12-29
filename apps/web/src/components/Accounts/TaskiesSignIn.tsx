@@ -281,7 +281,7 @@ function SignInForm({
           firstRun={firstRun}
           setupToken={setupToken}
           setupField={setupField}
-          recovery={setup?.passwordRecovery === true}
+          setup={setup}
           initialUsername={returning}
           passkeys={passkeys}
           onForgot={() => setRecovering(true)}
@@ -555,7 +555,7 @@ function PasswordSignIn({
   firstRun,
   setupToken,
   setupField,
-  recovery,
+  setup,
   initialUsername,
   passkeys,
   onForgot,
@@ -570,8 +570,7 @@ function PasswordSignIn({
   firstRun: boolean;
   setupToken: string;
   setupField: ReactNode;
-  /** The server mails recovery codes: "Forgot password?" is offered. */
-  recovery: boolean;
+  setup: Setup;
   initialUsername: string;
   /** The browser may offer passkeys in the username field's autofill. */
   passkeys: boolean;
@@ -612,7 +611,7 @@ function PasswordSignIn({
             displayName: displayName || username,
             setupToken,
           })
-        : await signIn(url, { username, password });
+        : await signIn(url, { username, password, setup });
       const { outcome, exportKey, next, rekey } = signed;
       if (isStep(outcome)) {
         // A rekey the sign-in asked for runs with the step's session (rsauth ADR-017).
@@ -675,7 +674,7 @@ function PasswordSignIn({
         />
       </Field>
       {creating && setupField}
-      {recovery && !creating && (
+      {setup.passwordRecovery && !creating && (
         <div className="flex justify-end">
           <button type="button" className={SIGN_IN_LINK} onClick={onForgot}>
             Forgot password?

@@ -34,6 +34,7 @@ import {
   removeEmail,
   removeKey,
   removeTotp,
+  setupStatus,
   signIn,
   signOut,
   startTotp,
@@ -180,6 +181,49 @@ describe("password sign-in", () => {
     expect(calls).toHaveLength(0);
   });
 
+  test("sign-in help advertises exactly the deployment's recovery methods", async () => {
+    for (const passwordRecovery of [false, true]) {
+      for (const administratorPasswordEnrollment of [false, true]) {
+        for (const administratorMfaReset of [false, true]) {
+          const capabilities = {
+            passwordRecovery,
+            administratorPasswordEnrollment,
+            administratorMfaReset,
+          };
+          const { calls, fetcher } = server(
+            json({
+              data: {
+                needsSetup: false,
+                registration: "off",
+                methods: ["password"],
+                ...capabilities,
+              },
+            }),
+            json({ error: "Invalid", code: "INVALID_CREDENTIALS" }, 401)
+          );
+          const setup = await setupStatus(SERVER, fetcher);
+          const failure = await signIn(
+            SERVER,
+            { username: "jane", password: PASSWORD, setup },
+            fetcher
+          ).catch((error: AuthError) => error);
+          if (!(failure instanceof AuthError)) throw new Error("Expected sign-in to fail");
+          expect(failure.message).toContain("Wrong username or password.");
+          expect(failure.message.includes("by email")).toBe(passwordRecovery);
+          expect(failure.message.includes("password setup link")).toBe(
+            administratorPasswordEnrollment
+          );
+          expect(failure.message.includes("two-step sign-in")).toBe(administratorMfaReset);
+          expect(failure.message.includes("administrator")).toBe(
+            administratorPasswordEnrollment || administratorMfaReset
+          );
+          expect(calls).toHaveLength(2);
+          expect(sent(calls)).not.toContain("administrator");
+        }
+      }
+    }
+  });
+
   test("a response the password does not open stops before the finish", async () => {
     // Evaluated element, masking nonce, masked response, server nonce, key share, MAC.
     const response = Buffer.alloc(320, 7);
@@ -199,9 +243,8 @@ describe("password sign-in", () => {
     );
     expect(error).toBeInstanceOf(AuthError);
     expect(calls).toHaveLength(1);
-    expect((error as Error).message).toContain(
-      "try a device you’ve used before, reset your password, or ask an administrator"
-    );
+    expect((error as Error).message).toContain("a device you’ve used before");
+    expect((error as Error).message).not.toMatch(/administrator|reset your password/i);
     expect(calls[0]?.url).toBe(`${SERVER}/api/auth/opaque/login/start`);
     expect(Object.keys(calls[0]?.body ?? {}).sort()).toEqual(["credentialRequest", "username"]);
     expect(sent(calls)).not.toContain(PASSWORD);
