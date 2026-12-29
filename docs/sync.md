@@ -38,7 +38,11 @@ A sync backend the user connects is an **account** (an "instance" in #4). Any nu
 | `order` | Position in the sidebar and settings |
 | `createdAt`, `updatedAt` | Timestamps in milliseconds |
 
-Credentials (a Taskies session token, a CalDAV password or app password, an EteSync session or a WebDAV password) are kept apart from the account, in the device's secret store: a `secrets` store kind keyed by account id in the web app (IndexedDB; a browser has no keychain, so sign-in tokens and app passwords stay in its storage for the site), the same `secrets` kind in the Tauri apps' SQLite file, in a folder only the person's account can read (the system keychain is planned). Accounts and secrets never leave the device: they are not synced and backups leave them out.
+Each account keeps its Taskies token, CalDAV or WebDAV password, or EteSync session in a separate `secrets` row. Account settings and secrets stay on the device and are excluded from backups. Browsers keep credentials in the site's IndexedDB storage.
+
+Desktop and Android seal every secret row with RSAuth, including linked app sessions and the app backup password. The system secret store protects a separate key for this installation. SQLite commits the sealed row together with its account, queued changes and sync position. The first time the key is available, the app verifies it and protects existing credentials in a single transaction.
+
+If the system store is locked or unavailable, you can still read and edit tasks. The device keeps queued edits. Unlock the system store and reopen Taskies to resume sync. An encrypted backup that cannot read its password fails without writing a file.
 
 A Taskies connection remembers the server and the signed-in user's stable ID separately from its sync position. Settings shows the verified display name. Signing in again checks that the new session belongs to that same person before replacing the token or starting sync. A legacy connection can establish its identity from a still-valid previous session or an existing verified linked account. If it can’t, its tasks, queued edits and sync position stay on the device. Use **Add Separate Account** to connect another person without giving them the existing connection.
 

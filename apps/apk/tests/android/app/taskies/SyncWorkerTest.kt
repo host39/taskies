@@ -187,6 +187,28 @@ class SyncWorkerTest {
   }
 
   @Test
+  fun migratesCredentialsAndReopensWithoutAnActivity() {
+    SyncNative.keys(context)
+    repeat(2) {
+      assertEquals("ready", SyncNative.open(data))
+      val response = SyncNative.invoke("store_load_device", "{}")
+      assertTrue(response.startsWith("+"))
+      val device = JSONObject(response.substring(1))
+      assertFalse(device.getBoolean("credentialsLocked"))
+      assertEquals("token", device.getJSONArray("secrets").getJSONObject(0).getString("secret"))
+      SyncNative.close()
+      SQLiteDatabase.openDatabase(File(data, STORE).path, null, SQLiteDatabase.OPEN_READONLY).use { store ->
+        store.rawQuery("SELECT value FROM records WHERE kind='secrets' AND id='server'", null).use { rows ->
+          assertTrue(rows.moveToFirst())
+          val stored = JSONObject(rows.getString(0))
+          assertTrue(stored.has("sealed"))
+          assertFalse(stored.has("secret"))
+        }
+      }
+    }
+  }
+
+  @Test
   fun keepsEncryptionKeysWithoutAnActivity() {
     SyncNative.keys(context)
     assertEquals("ready", SyncNative.open(data))

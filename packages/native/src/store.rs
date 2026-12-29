@@ -1,13 +1,16 @@
 //! The SQLite store of the Tauri apps: the web app's `Store` port (`apps/web/src/store/types.ts`)
 //! on a file in the app's data folder (`$XDG_DATA_HOME/app.taskies` on Linux).
 //!
-//! It keeps records as the JSON the web app wrote, keyed by kind and id, and never reads their
+//! Except for credentials, it stores the JSON the web app wrote, keyed by kind and id, and never reads its
 //! fields: the task rules stay in the domain that the web app runs as WebAssembly. Until 1.0.0 a schema
 //! change edits `SCHEMA` and raises `VERSION`: a file of another version is left as it is.
 
+#[path = "credentials.rs"]
+pub(crate) mod credentials;
+
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -45,6 +48,12 @@ const SCHEMA: &str = "CREATE TABLE records (
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    #[error("The device store could not finish this request. Try again.")]
+    Interrupted,
+    #[error(
+        "Unlock the secret store on this device and reopen Taskies. Your saved accounts have not changed."
+    )]
+    Credentials,
     #[error("SQLite failed: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("Unknown record kind `{0}`.")]
@@ -85,8 +94,17 @@ struct Id<'a> {
     id: std::borrow::Cow<'a, str>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRecords {
+    #[serde(flatten)]
+    rows: Records,
+    credentials_locked: bool,
+}
+
+#[derive(Clone)]
 pub struct Store {
-    connection: Mutex<Connection>,
+    connection: Arc<Mutex<Connection>>,
 }
 
 impl Store {
@@ -103,7 +121,7 @@ impl Store {
             return Err(StoreError::Version(version));
         }
         Ok(Self {
-            connection: Mutex::new(connection),
+            connection: Arc::new(Mutex::new(connection)),
         })
     }
 
@@ -129,7 +147,7 @@ impl Store {
             transaction.commit()?;
         }
         Ok(Self {
-            connection: Mutex::new(connection),
+            connection: Arc::new(Mutex::new(connection)),
         })
     }
 
@@ -141,16 +159,46 @@ impl Store {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Keep the workspace, outbox and account boundaries usable while the OS store is locked.
+    pub fn device(&self) -> Result<DeviceRecords, StoreError> {
+        match self.load(&DEVICE_KINDS) {
+            Ok(rows) => Ok(DeviceRecords {
+                rows,
+                credentials_locked: false,
+            }),
+            Err(StoreError::Credentials) => Ok(DeviceRecords {
+                rows: self.load(&["accounts", "outbox", "meta"])?,
+                credentials_locked: true,
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Every record of the given kinds, each kind present even when empty.
     pub fn load(&self, kinds: &[&str]) -> Result<Records, StoreError> {
-        let connection = self.lock();
+        let keys = if kinds.contains(&"secrets") {
+            self.credentials(false)?
+        } else {
+            None
+        };
+        let mut connection = self.lock();
+        let tx = connection.transaction()?;
         let mut statement =
-            connection.prepare_cached("SELECT value FROM records WHERE kind = ?1 ORDER BY id")?;
+            tx.prepare_cached("SELECT id,value FROM records WHERE kind = ?1 ORDER BY id")?;
         let mut records = Records::new();
         for kind in kinds {
             let rows = statement
-                .query_map([kind], |row| row.get::<_, String>(0))?
-                .map(|value| Ok(RawValue::from_string(value?)?))
+                .query_map([kind], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .map(|pair| {
+                    let (id, value) = pair?;
+                    if *kind == "secrets" {
+                        credentials::open(keys.as_ref(), &id, &value)
+                    } else {
+                        Ok(RawValue::from_string(value)?)
+                    }
+                })
                 .collect::<Result<Vec<_>, StoreError>>()?;
             records.insert((*kind).to_owned(), rows);
         }
@@ -159,6 +207,14 @@ impl Store {
 
     /// Applies every part in one transaction: either all of it is stored, or none.
     pub fn write(&self, change: Change) -> Result<(), StoreError> {
+        let keys = if change
+            .get("secrets")
+            .is_some_and(|rows| !rows.put.is_empty() || !rows.delete.is_empty())
+        {
+            self.credentials(true)?
+        } else {
+            None
+        };
         let mut connection = self.lock();
         let transaction = connection.transaction()?;
         {
@@ -176,8 +232,23 @@ impl Store {
                     delete.execute(params![kind, id])?;
                 }
                 for row in &rows.put {
-                    let Id { id } = serde_json::from_str(row.get())?;
-                    put.execute(params![kind, id, row.get()])?;
+                    let Id { id } = serde_json::from_str(row.get()).map_err(|error| {
+                        if kind == "secrets" {
+                            StoreError::Credentials
+                        } else {
+                            StoreError::Record(error)
+                        }
+                    })?;
+                    if kind == "secrets" {
+                        let sealed = credentials::seal(
+                            keys.as_ref().ok_or(StoreError::Credentials)?,
+                            &id,
+                            row.get(),
+                        )?;
+                        put.execute(params![kind, id, sealed])?;
+                    } else {
+                        put.execute(params![kind, id, row.get()])?;
+                    }
                 }
             }
         }

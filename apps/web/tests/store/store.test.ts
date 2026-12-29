@@ -8,6 +8,7 @@ import { IndexedDbStore, UnsupportedStoreVersion, VERSION } from "@web/store/ind
 import { MemoryStore } from "@web/store/memory";
 import { type Invoke, NativeStore } from "@web/store/native";
 import { DEVICE_KINDS, emptyDevice, emptySnapshot, KINDS, type Store } from "@web/store/types";
+import { Sync } from "@web/sync/engine";
 import { Workspace } from "@web/workspace/workspace";
 
 beforeAll(loadTestDomain);
@@ -268,5 +269,70 @@ test("refuses a different IndexedDB version without changing its records", async
     expect(await untouched.get("tasks", "existing")).toEqual(task("existing"));
     untouched.close();
     await deleteDB(name);
+  }
+});
+
+test("a locked native credential store keeps local edits and the outbox until reopening", async () => {
+  const app = fakeApp();
+  let locked = false;
+  const store = new NativeStore(async <T>(command: string, args?: Parameters<Invoke>[1]) => {
+    if (command === "store_load_device" && locked) {
+      const device = await app<Record<string, unknown>>(command);
+      return { ...device, secrets: undefined, credentialsLocked: true } as T;
+    }
+    return app<T>(command, args);
+  });
+  const first = await Workspace.open(store);
+  const seed = await Sync.open(first, store, {});
+  const account = await seed.addAccount(
+    {
+      kind: "caldav",
+      name: "Personal",
+      username: "test",
+      url: "https://personal.example",
+      order: 0,
+    },
+    "saved"
+  );
+  const project = await first.addProject({ account: account.id, name: "Training" });
+  seed.stop();
+
+  locked = true;
+  const workspace = await Workspace.open(store);
+  let requests = 0;
+  const sync = await Sync.open(workspace, store, {
+    caldav: {
+      async run() {
+        requests++;
+        throw new Error("No request expected");
+      },
+    },
+  });
+  try {
+    expect((await workspace.deviceAccounts())[0].id).toBe(account.id);
+    await expect(workspace.deviceSecrets()).rejects.toThrow("Unlock the secret store");
+    const before = sync.pending(account.id);
+    await workspace.addTask({ projectId: project.id, title: "Offline edit" });
+    await sync.runAll(true);
+    expect(sync.pending(account.id)).toBe(before + 1);
+    expect(requests).toBe(0);
+    expect(sync.getState().status[account.id]).toMatchObject({
+      status: "locked",
+      credentialsLocked: true,
+    });
+    await expect(sync.setSecret(account.id, "replacement")).rejects.toThrow("Unlock");
+    await expect(sync.removeAccount(account.id, false)).rejects.toThrow("Unlock");
+  } finally {
+    sync.stop();
+  }
+  locked = false;
+  const reopened = await Workspace.open(store);
+  const resumed = await Sync.open(reopened, store, {});
+  try {
+    expect(resumed.secret(account.id)).toBe("saved");
+    expect(resumed.pending(account.id)).toBeGreaterThan(0);
+    expect(reopened.snapshot().tasks.map((task) => task.title)).toContain("Offline edit");
+  } finally {
+    resumed.stop();
   }
 });

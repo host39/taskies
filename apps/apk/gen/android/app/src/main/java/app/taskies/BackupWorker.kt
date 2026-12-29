@@ -27,6 +27,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : Worker(context,
     if (foreground) return Result.success()
     return try {
       System.loadLibrary("taskies_apk")
+      SyncNative.keys(applicationContext)
       val outcome = BackupNative.run(applicationContext.dataDir.absolutePath, System.currentTimeMillis())
       if (outcome.startsWith("failed")) Log.w(TAG, "native.backups.background.failed $outcome")
       // A failure is kept for the settings page and retried at the next slot, not right away.

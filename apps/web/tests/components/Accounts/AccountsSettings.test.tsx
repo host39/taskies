@@ -11,6 +11,7 @@ import { RenameDialog } from "@web/components/Accounts/RenameDialog";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
 import { AppRouter } from "@web/routes";
 import { MemoryStore } from "@web/store/memory";
+import { CredentialsLocked } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
 import { SyncContext } from "@web/sync/hooks";
 import { milestonesPairPrefix } from "@web/sync/milestones-pairing";
@@ -775,4 +776,24 @@ describe("accounts", () => {
     expect(slots(true)).toContain(summary);
     expect(slots(false)).not.toContain(summary);
   });
+});
+
+test("a locked device offers no misleading reconnect or remove action", async () => {
+  const store = new MemoryStore();
+  const space = await Workspace.open(store);
+  await keepKey(space, "locked-device");
+  const rows = await store.loadDevice();
+  store.loadDevice = async () => {
+    throw new CredentialsLocked({ ...rows, secrets: [] });
+  };
+  const engine = await Sync.open(space, store, {});
+  try {
+    const page = detail(engine, space);
+    expect(page).toContain("Device Credentials Locked");
+    expect(page).toContain("Unlock the secret store");
+    expect(page).not.toContain("Sign In");
+    expect(page).not.toContain("Remove Vault server");
+  } finally {
+    engine.stop();
+  }
 });

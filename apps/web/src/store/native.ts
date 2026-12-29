@@ -1,10 +1,11 @@
 // The SQLite store of the Tauri apps (`packages/native`), behind the same `Store` port as IndexedDB.
-// The Rust side keeps each record as the JSON written here and never reads its fields, so the
+// Rust seals secret rows before storing them. All other data stays in its original JSON, so the
 // task rules stay in the domain this app runs as WebAssembly.
 
 import {
   type BlobRow,
   type Change,
+  CredentialsLocked,
   DEVICE_KINDS,
   type Device,
   type DeviceChange,
@@ -41,9 +42,12 @@ export class NativeStore implements Store {
   }
 
   async loadDevice(): Promise<Device> {
-    const records = await this.invoke<Records>("store_load_device");
+    const records = await this.invoke<Partial<Device> & { credentialsLocked?: boolean }>(
+      "store_load_device"
+    );
     const device = emptyDevice();
     for (const kind of DEVICE_KINDS) (device[kind] as unknown[]) = records[kind] ?? [];
+    if (records.credentialsLocked) throw new CredentialsLocked(device);
     return device;
   }
 

@@ -19,8 +19,8 @@ fn set(headless: Option<Arc<Headless>>) {
     *OPEN.lock().unwrap_or_else(PoisonError::into_inner) = headless;
 }
 
-/// `SyncNative.keys(context)`: opens the Android Keystore for encrypted accounts. Without it they
-/// stay locked and the other accounts sync.
+/// `SyncNative.keys(context)`: opens the Android Keystore for sync credentials, account keys
+/// and scheduled backup passwords when there is no activity.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_taskies_SyncNative_keys<'local>(

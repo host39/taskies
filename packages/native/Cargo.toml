@@ -25,6 +25,7 @@ license = "PolyForm-Noncommercial-1.0.0"
 taskies-native = { path = "." }
 # The backup format of the web app, for scheduled backups outside the web view (`src/backups`).
 taskies-backup = { path = "../backup" }
+taskies-crypto = { path = "../crypto", features = ["server"] }
 
 # Android calls the background backup and sync runs through JNI (`apps/apk/src/background.rs`,
 # `apps/apk/src/sync.rs`).
@@ -81,6 +82,7 @@ percent-encoding = "2.3.2"
 tempfile = "3.27.0"
 rusqlite.workspace = true
 taskies-backup.workspace = true
+taskies-crypto.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
