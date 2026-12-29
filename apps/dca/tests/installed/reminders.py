@@ -2,19 +2,26 @@
 """Exercise the installed Linux reminder actions through Dunst."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from datetime import datetime, timedelta
+import json
 import os
 from pathlib import Path
 import re
 import select
 import shutil
+import signal
+import sqlite3
 import subprocess
 import tempfile
 import uuid
 
 from attachments import ELEMENT, QUICK_ADD, detach_document_portal, launch, wait_for
 
-ACTION_KEYS = {"complete": "complete", "open": "default", "snooze": "snooze", "open-hidden": "default"}
+ACTION_KEYS = {
+    "complete": "complete", "open": "default", "snooze": "snooze", "open-hidden": "default",
+    "snooze-abrupt": "snooze", "snooze-legacy": "snooze",
+}
 
 
 @contextmanager
@@ -120,7 +127,7 @@ def input_value(driver, selector, value):
     )
 
 
-def add_reminder(driver, title):
+def add_reminder(driver, title, *, recurring=False):
     driver.click("main button.add-row")
     driver.type(QUICK_ADD + ' input[aria-label="Task name"]', title)
     driver.click(QUICK_ADD + ' button[type="submit"]')
@@ -157,18 +164,25 @@ def add_reminder(driver, title):
     input_value(driver, time_input, time)
     driver.click(dates + ' button[type="submit"]')
     wait_for("the due date to save", lambda: not driver.locate(dates))
+    if recurring:
+        driver.click('button[aria-label^="Repeat:"]')
+        driver.click_named('[role="menuitemradio"]', "Every day")
+        driver.element('button[aria-label="Repeat: Every day"]')
     driver.click('button[aria-label="Close Task Details"]')
-    print(f"Scheduled a normal Taskies reminder for {date} {time} UTC.", flush=True)
+    print(f"Scheduled a Taskies reminder for {date} {time} UTC.", flush=True)
 
 
-def snoozed_until(driver):
+def snoozed_until(driver, profile):
+    saved = desktop_snoozes(profile)
+    if saved and len(saved) == 1:
+        return driver.run("return Date.parse(arguments[0]);", saved[0]["until"])
     return driver.run(
         "const rows = JSON.parse(localStorage.getItem('taskies.reminders.snoozes') ?? '[]'); "
         "return rows.length === 1 ? Date.parse(rows[0].until) : null;"
     )
 
 
-def window_visible(client=None):
+def mapped_window():
     # A hidden GTK application can still have a tiny utility window with the same title.
     # Check the main window's configured minimum size and actual map state on this private X11 display.
     def info(*args):
@@ -185,15 +199,22 @@ def window_visible(client=None):
             raise RuntimeError("X11 did not report the Taskies window state")
         if "Map State: IsViewable" not in state:
             continue
-        if client is not None:
-            # The AppImage launcher can spawn a child in the same process group.
-            owner = subprocess.check_output(
-                ["xprop", "-id", match[1], "_NET_WM_PID"], text=True, timeout=5,
-            )
-            if os.getpgid(int(owner.split()[-1])) != client.pid:
-                raise RuntimeError("The visible Taskies window belongs to a different process")
-        return True
-    return False
+        return match[1]
+    return None
+
+
+def window_pid(window):
+    owner = subprocess.check_output(["xprop", "-id", window, "_NET_WM_PID"], text=True, timeout=5)
+    return int(owner.split()[-1])
+
+
+def window_visible(client=None):
+    window = mapped_window()
+    if window and client is not None:
+        # The AppImage launcher can spawn a child in the same process group.
+        if os.getpgid(window_pid(window)) != client.pid:
+            raise RuntimeError("The visible Taskies window belongs to a different process")
+    return bool(window)
 
 
 def invoke(action, environment, journal, title, client=None):
@@ -263,7 +284,7 @@ def exercise(binary, profile, action):
                 driver.element(checkbox)
                 assert not checked(driver), "Opening a reminder completed the task."
             elif action == "snooze":
-                deadline = wait_for("the notification action to save a snooze", lambda: snoozed_until(driver))
+                deadline = wait_for("the notification action to save a snooze", lambda: snoozed_until(driver, profile))
                 remaining = deadline - driver.run("return Date.now();")
                 assert 14 * 60_000 < remaining <= 15 * 60_000, "The snooze did not defer by 15 minutes."
                 assert not checked(driver), "Snoozing a reminder completed the task."
@@ -276,16 +297,127 @@ def exercise(binary, profile, action):
                 if action == "complete":
                     wait_for("completion to remain after reopening", lambda: checked(driver))
                 else:
-                    wait_for("the same snooze to remain after reopening", lambda: snoozed_until(driver) == deadline)
+                    wait_for("the same snooze to remain after reopening", lambda: snoozed_until(driver, profile) == deadline)
                     driver.element(checkbox)
                     assert not checked(driver), "Reopening after a snooze completed the task."
     print(f"Dunst displayed the packaged app's reminder and verified {action}.", flush=True)
 
 
+def read_sqlite_record(profile, query, args):
+    database = profile / "data" / "app.taskies" / "taskies.sqlite3"
+    if not database.is_file():
+        return None
+    try:
+        # The application owns the only writer. Seeing the row from a new reader proves commit.
+        with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            row = db.execute(query, args).fetchone()
+    except sqlite3.OperationalError as error:
+        if error.sqlite_errorcode in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            return None
+        raise
+    return json.loads(row[0]) if row else None
+
+
+def stored_record(profile, kind, key):
+    return read_sqlite_record(profile, "SELECT value FROM records WHERE kind = ? AND id = ?", (kind, key))
+
+
+def task_with_title(profile, title):
+    return read_sqlite_record(
+        profile, "SELECT value FROM records WHERE kind = 'tasks' AND json_extract(value, '$.title') = ?", (title,),
+    )
+
+
+def desktop_snoozes(profile):
+    row = stored_record(profile, "meta", "device-reminder-snoozes")
+    return row["desktopSnoozes"] if row is not None else None
+
+
+def next_reminder(driver, target):
+    driver.click('nav[aria-label="Main"] button[aria-label="More Options"]')
+    driver.click_named('[role="menuitem"]', "Settings")
+    driver.click('nav[aria-label="Settings"] a[href="/settings/general"]')
+    wait_for(f"Next Reminder to show the expected time ({target})", lambda: driver.run(
+        "const row = [...document.querySelectorAll('.pref-row')].find(item => "
+        "item.querySelector('.pref-label')?.textContent === 'Next Reminder'); "
+        "return row?.querySelector('.pref-summary')?.textContent === "
+        "new Date(arguments[0]).toLocaleString(undefined, {weekday:'short', month:'short', day:'numeric', "
+        "hour:'numeric', minute:'2-digit'});", target,
+    ))
+
+
+def stop_abruptly(driver):
+    window = wait_for("the visible Taskies window", mapped_window)
+    pid = window_pid(window)
+    descriptor = os.pidfd_open(pid)
+    try:
+        if os.getpgid(pid) != driver.process_group:
+            raise RuntimeError("Refusing to stop a process outside the disposable WebDriver group")
+        signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+        driver.session = ""
+        if not select.select([descriptor], [], [], 10)[0]:
+            raise RuntimeError("The disposable Taskies process did not exit after SIGKILL")
+    finally:
+        os.close(descriptor)
+
+
+def exercise_abrupt(binary, profile):
+    title = f"Water fixture {uuid.uuid4().hex[:8]}"
+    checkbox = f'input[aria-label="Complete {title}"]'
+    with notification_session(profile, "snooze-abrupt") as (environment, journal):
+        with launch(binary, environment, private_bus=False) as driver:
+            input_value(driver, 'main select[aria-label="Show"]', "all")
+            add_reminder(driver, title, recurring=True)
+            original = wait_for("the recurring task record", lambda: task_with_title(profile, title))
+            task_id = original["id"]
+            assert original["due"] and original["recurrence"]["rule"] == "FREQ=DAILY"
+            invoke("snooze-abrupt", environment, journal, title)
+            saved = wait_for("the acknowledged snooze in SQLite", lambda: desktop_snoozes(profile))
+            assert len(saved) == 1 and saved[0]["taskId"] == task_id
+            assert saved[0]["occurrence"] == original["due"], "Snooze lost the recurrence occurrence."
+            remaining = driver.run("return Date.parse(arguments[0]) - Date.now();", saved[0]["until"])
+            assert 14 * 60_000 < remaining <= 15 * 60_000, "The snooze deadline was not fifteen minutes away."
+            stop_abruptly(driver)
+        with launch(binary, environment, private_bus=False) as driver:
+            input_value(driver, 'main select[aria-label="Show"]', "all")
+            assert desktop_snoozes(profile) == saved, "The acknowledged snooze changed after abrupt exit."
+            next_reminder(driver, saved[0]["until"])
+            driver.click('nav[aria-label="Main"] a[href="/inbox"]')
+            driver.click(checkbox)
+            expected_date = (datetime.fromisoformat(original["due"]["date"]) + timedelta(days=1)).date().isoformat()
+            expected = {**original["due"], "date": expected_date}
+            wait_for("the same task to advance to the next occurrence", lambda: (
+                (current := stored_record(profile, "tasks", task_id))
+                and current["due"] == expected and current["completedAt"] is None
+            ))
+            next_reminder(driver, expected_date + "T" + expected["time"])
+            wait_for("the old occurrence's snooze to be removed", lambda: desktop_snoozes(profile) == [], timeout=65)
+    print("The same acknowledged SQLite snooze survived SIGKILL and did not defer the next occurrence.", flush=True)
+
+
+def exercise_legacy(binary, profile):
+    title = f"Legacy fixture {uuid.uuid4().hex[:8]}"
+    with notification_session(profile, "snooze-legacy") as (environment, _):
+        with launch(binary, environment, private_bus=False) as driver:
+            input_value(driver, 'main select[aria-label="Show"]', "all")
+            add_reminder(driver, title, recurring=True)
+            task = wait_for("the legacy task record", lambda: task_with_title(profile, title))
+            until = driver.run("return new Date(Date.now() + 15 * 60_000).toISOString().slice(0, 19);")
+            row = {"taskId": task["id"], "until": until, "occurrence": task["due"]}
+            driver.run("localStorage.setItem('taskies.reminders.snoozes', JSON.stringify([arguments[0]]));", row)
+            assert desktop_snoozes(profile) is None, "The legacy profile already had a migrated row."
+            tray_quit(environment)()
+        with launch(binary, environment, private_bus=False) as driver:
+            saved = wait_for("the migrated snooze in SQLite", lambda: desktop_snoozes(profile))
+            assert saved == [row], "Migration changed the existing deadline or occurrence."
+            next_reminder(driver, until)
+    print("An existing WebKit snooze migrated to SQLite with its original deadline and occurrence.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Installed Taskies binary or shipped AppImage")
-    parser.add_argument("--action", choices=ACTION_KEYS, help="Run one action instead of all four")
+    parser.add_argument("--action", choices=ACTION_KEYS, help="Run one action instead of the full reminder suite")
     args = parser.parse_args()
     binary = args.binary.resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -295,11 +427,17 @@ def main():
     for command in ("WebKitWebDriver", "dbus-daemon", "dbus-monitor", "gdbus", "dunst", "dunstctl"):
         if not shutil.which(command):
             parser.error(f"{command} is required")
-    if args.action in (None, "open-hidden") and not (shutil.which("xwininfo") and shutil.which("xprop")):
-        parser.error("xwininfo and xprop are required to verify the hidden window")
+    if args.action in (None, "open-hidden", "snooze-abrupt") and not (shutil.which("xwininfo") and shutil.which("xprop")):
+        parser.error("xwininfo and xprop are required to identify the installed app window")
     for action in (args.action,) if args.action else ACTION_KEYS:
         with tempfile.TemporaryDirectory(prefix="taskies-reminder-") as directory:
-            exercise(binary, Path(directory), action)
+            profile = Path(directory)
+            if action == "snooze-abrupt":
+                exercise_abrupt(binary, profile)
+            elif action == "snooze-legacy":
+                exercise_legacy(binary, profile)
+            else:
+                exercise(binary, profile, action)
 
 
 if __name__ == "__main__":

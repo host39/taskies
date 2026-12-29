@@ -229,7 +229,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.installed_linux_reminders
     needs: desktop
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -254,7 +254,7 @@ jobs:
           package=$(dpkg-deb --field "${packages[0]}" Package)
           dpkg-query -L "$package" | grep -Fx /usr/bin/taskies
 
-      - name: Complete, open and snooze scheduled reminders
+      - name: Verify installed reminder actions and snooze recovery
         run: |
           xvfb-run -a -s '-screen 0 1280x900x24' python3 apps/dca/tests/installed/reminders.py /usr/bin/taskies
 
