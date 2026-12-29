@@ -13,7 +13,7 @@ use taskies_domain::sync;
 use crate::domains::sharing::{group_of, list_of};
 use crate::domains::sync::repositories::OpenAccount;
 use crate::domains::sync::services::paired_records::{
-    PairedTransaction, decode_record, encode, scan,
+    PairedTransaction, decode_record, encode, scan, still_private,
 };
 use crate::domains::sync::services::sync_service::encrypted_account;
 use crate::{DomainError, DomainResult, Kind, Record, RecordTransaction, SyncService, Write};
@@ -91,12 +91,10 @@ impl SyncService {
             };
             if let Some(id) = group_of(data) {
                 let held = account.and_then(|account| account.ring.group(id));
-                if !held.is_some_and(|group| {
-                    group.header().is_none()
-                        && groups.get(id).is_some_and(|state| {
-                            state.epoch == 0 && state.kid.as_str() == group.keys().kid().to_string()
-                        })
-                }) {
+                if !held
+                    .zip(groups.get(id))
+                    .is_some_and(|(group, state)| still_private(group, state))
+                {
                     continue;
                 }
             }

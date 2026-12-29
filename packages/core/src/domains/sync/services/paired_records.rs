@@ -8,7 +8,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use taskies_crypto::{Keys, OsRandom, Part, Shared};
+use taskies_crypto::{HeldGroup, Keys, OsRandom, Part, Shared, VaultStatus};
 use taskies_domain::sync::{self, Parts};
 use uuid::Uuid;
 
@@ -89,12 +89,9 @@ impl SyncService {
                     }
                     let (mut raw, held) = self.records.begin_job(user, named).await?;
                     if let Some(account) = &account {
-                        // Sharing a private list can leave its key unchanged.
                         let current = account.ring.groups().all(|(id, group)| {
-                            held.get(id).is_some_and(|state| {
-                                state.epoch == 0
-                                    && state.kid.as_str() == group.keys().kid().to_string()
-                            })
+                            held.get(id)
+                                .is_some_and(|state| still_private(group, state))
                         });
                         if !current
                             || !raw
@@ -118,6 +115,13 @@ impl SyncService {
         }
         Err(encrypted_account(code))
     }
+}
+
+fn still_private(group: &HeldGroup, current: &VaultStatus) -> bool {
+    // The first share can keep the key, but only a private list has epoch zero.
+    group.header().is_none()
+        && current.epoch == 0
+        && current.kid.as_str() == group.keys().kid().to_string()
 }
 
 fn decode_record(
