@@ -112,6 +112,7 @@ def launch(binary, environment, *, private_bus=True):
         keyring = Path(__file__).with_name("keyring.sh")
         command = ["dbus-run-session", "--", "bash", str(keyring), *command]
     with subprocess.Popen(command, env=environment, start_new_session=True) as process:
+        driver.process_group = process.pid
         try:
             def ready():
                 if process.poll() is not None:
