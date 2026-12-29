@@ -37,6 +37,8 @@ The desktop app and the browser stop repeating an old alarm on their next check 
 
 The desktop app and the browser beep with Web Audio (no sound file), and on Linux the notification asks for the sound theme's alarm sound.
 
+Complete applies to the occurrence shown in the notification. If that occurrence has already moved, the button leaves the next one unchanged.
+
 ## Snooze
 
 Snooze waits 15 minutes. Android saves the absolute retry time on the phone. If the phone restarts after the retry is due, Android can ring the missed snooze when the device unlocks. While a snooze is ahead, the task's other alarms are quiet, and when it ends the task rings once. Snoozes and the time of the last check stay on the device. Desktop stores snoozes in its local database and retries a failed save with the original deadline. A snooze on the laptop does not quiet the phone.

@@ -183,7 +183,10 @@ export function toQueued(items: unknown): Queued[] {
   const actions = new Set<string>(["open", "complete", "snooze", "dismiss"]);
   return items.filter(
     (item): item is Queued =>
-      typeof item?.taskId === "string" && actions.has(item?.action) && typeof item?.at === "number"
+      typeof item?.taskId === "string" &&
+      actions.has(item?.action) &&
+      typeof item?.at === "number" &&
+      (item.occurrence === undefined || typeof item.occurrence === "string")
   );
 }
 
@@ -236,11 +239,14 @@ export class MobileNotifier implements Notifier {
       body: ring.body,
       channelId: CHANNEL,
       actionTypeId: ACTIONS,
-      extra: { taskId: ring.task.id },
+      extra: {
+        taskId: ring.task.id,
+        ...(ring.task.recurrence && ring.task.due && { occurrence: occurrence(ring.task.due) }),
+      },
     });
   }
 
-  listen(handler: (taskId: string, action: Action) => void): () => void {
+  listen(handler: (taskId: string, action: Action, occurrence?: string) => void): () => void {
     let stop: (() => void) | undefined;
     let stopped = false;
     plugin()
@@ -250,7 +256,8 @@ export class MobileNotifier implements Notifier {
           if (typeof taskId !== "string") return;
           const action: Action =
             event.actionId === "complete" || event.actionId === "snooze" ? event.actionId : "open";
-          handler(taskId, action);
+          const occurrence = event.notification?.extra?.occurrence;
+          handler(taskId, action, typeof occurrence === "string" ? occurrence : undefined);
         })
       )
       .then((listener) => {
@@ -299,9 +306,9 @@ export class MobileSchedule {
       },
     ]);
     this.stops.push(
-      this.notifier.listen((taskId, action) => {
+      this.notifier.listen((taskId, action, occurrence) => {
         const at = Date.now();
-        this.enqueue(() => this.reminders.handle(taskId, action, at, true))
+        this.enqueue(() => this.reminders.handle(taskId, action, at, true, occurrence))
           .then(() => this.soon())
           .catch((error: unknown) =>
             log("warn", "web.reminders.action.failed", { action, error: String(error) })

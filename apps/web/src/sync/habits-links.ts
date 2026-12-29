@@ -15,7 +15,7 @@ import { linkStatus } from "@web/sync/link-status";
 import { projectAccounts } from "@web/sync/outbox";
 import { Peer, PeerError } from "@web/sync/peer";
 import { localDateTime } from "@web/views/dates";
-import type { Workspace } from "@web/workspace/workspace";
+import type { CompletionTarget, Workspace } from "@web/workspace/workspace";
 
 export const habitsPrefix = "link:habits:";
 
@@ -113,7 +113,7 @@ export class HabitsLinks {
   }
 
   /** Return undefined synchronously for tasks that another link may handle. */
-  complete(task: Task, now: number, all: boolean) {
+  complete(task: Task, now: number, all: boolean, matches?: CompletionTarget) {
     const taskId = task.id;
     const owner = this.owner(task);
     if (!owner) return;
@@ -132,6 +132,7 @@ export class HabitsLinks {
         const event = await new History(link.rows, link.pending).mark(item.habitId, now);
         signal.throwIfAborted();
         const current = this.workspace.task(taskId);
+        if (matches && !matches(current)) return;
         if (!current || this.owner(current)?.item.habitId !== item.habitId) throw different();
         const complete = all ? completeAll : completeTree;
         const { changed } = complete(

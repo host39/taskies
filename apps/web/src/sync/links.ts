@@ -58,7 +58,7 @@ import { Peer, type PeerApp, PeerError, peerBase } from "@web/sync/peer";
 import { isJoined } from "@web/sync/shares";
 import { readState } from "@web/sync/taskies";
 import { localDateTime } from "@web/views/dates";
-import type { Workspace } from "@web/workspace/workspace";
+import type { CompletionTarget, Workspace } from "@web/workspace/workspace";
 import { z } from "zod";
 
 type MilestonesSelection = { admitToProject?: boolean } & (
@@ -284,7 +284,7 @@ export class Links {
     }
   }
 
-  complete(taskId: string, now: number, all: boolean) {
+  complete(taskId: string, now: number, all: boolean, matches?: CompletionTarget) {
     const task = this.workspace.task(taskId);
     if (!task?.links?.length) return;
     // A locked device has the task's reference but cannot load the private Habits binding.
@@ -296,7 +296,7 @@ export class Links {
         if (status?.credentialsLocked) throw new Error(status.message);
       }
     }
-    return this.habits.complete(task, now, all) ?? this.completeOccurrence(task, now);
+    return this.habits.complete(task, now, all, matches) ?? this.completeOccurrence(task, now);
   }
 
   private completeOccurrence(task: Task, now: number) {
@@ -376,8 +376,9 @@ export class Links {
     const current = this.milestonesTask(id, task.id);
     if (!current || current.due?.date !== task.due?.date || current.due?.time !== task.due?.time)
       throw new PeerError("The recurring task changed. Review its date before completing it.");
+    const expected = this.sync.taskSequence(id, task.id);
     const { seq } = await peer.occurrence(token, task.id);
-    if (seq !== this.sync.taskSequence(id, task.id))
+    if (seq !== expected || seq !== this.sync.taskSequence(id, task.id))
       throw new PeerError("The recurring task changed. Sync the account and try again.");
     const edit = { id: newId(), base: seq, ...action };
     const secret = JSON.stringify({ owner, task: task.id, edit });
