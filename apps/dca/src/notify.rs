@@ -81,6 +81,9 @@ fn show<R: Runtime>(
                 task_id: reminder.task_id.clone(),
                 action: action(key),
             };
+            if action.action == "open" {
+                taskies_native::show(&app);
+            }
             if let Err(error) = app.emit(EVENT, action) {
                 tracing::warn!(error = %error, "native.notify.emit.failed");
             }
