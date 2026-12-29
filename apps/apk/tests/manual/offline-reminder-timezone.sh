@@ -2,8 +2,8 @@
 set -euo pipefail
 
 mode=${2-clock}
-if [[ $# -lt 1 || $# -gt 2 || ! $1 =~ ^emulator-[0-9]+$ || ! $mode =~ ^(clock|foreground|periodic|quiet|summary)$ ]]; then
-  echo "Usage: bash $0 emulator-PORT [clock|foreground|periodic|quiet|summary] (disposable API 35 AVD)" >&2
+if [[ $# -lt 1 || $# -gt 2 || ! $1 =~ ^emulator-[0-9]+$ || ! $mode =~ ^(clock|foreground|periodic|quiet|summary|interval|snooze|grouping|stale)$ ]]; then
+  echo "Usage: bash $0 emulator-PORT [clock|foreground|periodic|quiet|summary|interval|snooze|grouping|stale] (disposable API 35 AVD)" >&2
   exit 2
 fi
 
@@ -32,6 +32,18 @@ elif [[ $mode == quiet ]]; then
 elif [[ $mode == summary ]]; then
   method=dailySummaryReadsEditedTaskAndPostsOnceOffline
   argument=dailySummaryReminder
+elif [[ $mode == interval ]]; then
+  method=compactIntervalRingsTwiceOfflineWithoutConsumingOrdinarySlots
+  argument=intervalReminder
+elif [[ $mode == snooze ]]; then
+  method=snoozeOptionsSurviveRestartOffline
+  argument=snoozeOptionsPhase
+elif [[ $mode == grouping ]]; then
+  method=groupedRemindersKeepIndividualActionsAndDismissal
+  argument=groupedReminders
+elif [[ $mode == stale ]]; then
+  method=schedulerRefreshClosesOnlyAuthoritativelyStaleNotices
+  argument=staleReminderNotices
 fi
 target="app.taskies.OfflineReminderTimezoneTest#$method"
 discover=$(timeout 30 adb -s "$serial" shell am instrument -w -r -e log true \
@@ -105,15 +117,27 @@ trap restore EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-status=0
-result=$(timeout 240 adb -s "$serial" shell am instrument -w -r \
-  -e "$argument" true -e class "$target" "$runner") || status=$?
-printf '%s\n' "$result"
-if (( status )); then
-  exit "$status"
+run_case() {
+  local result status=0
+  result=$(timeout 240 adb -s "$serial" shell am instrument -w -r \
+    -e "$argument" "$1" -e class "$target" "$runner") || status=$?
+  printf '%s\n' "$result"
+  if (( status )); then
+    exit "$status"
+  fi
+  if grep -Eq '^INSTRUMENTATION_STATUS_CODE: -(3|4)[[:space:]]*$' <<< "$result"; then
+    echo "The offline reminder test did not run" >&2
+    exit 1
+  fi
+  grep -Eq '^OK \(1 test\)[[:space:]]*$' <<< "$result"
+}
+
+if [[ $mode == snooze ]]; then
+  device input keyevent KEYCODE_WAKEUP
+  device wm dismiss-keyguard
+  run_case choose
+  device am force-stop app.taskies
+  run_case restart
+else
+  run_case true
 fi
-if grep -Eq '^INSTRUMENTATION_STATUS_CODE: -(3|4)[[:space:]]*$' <<< "$result"; then
-  echo "The offline reminder test did not run" >&2
-  exit 1
-fi
-grep -Eq '^OK \(1 test\)[[:space:]]*$' <<< "$result"

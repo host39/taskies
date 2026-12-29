@@ -54,14 +54,19 @@ describe("reminders editor", () => {
     expect(ringText({ kind: "beforeDue", minutes: 60 }, null, today)).toBe("Needs a due date");
   });
 
-  test("keeps two fixed times distinct and offers the controls only on tasks", async () => {
+  test("keeps fixed times and separate cadences distinct in the task editor", async () => {
     const first = { kind: "atDateTime", at: "2026-12-05T13:00:00" } as const;
     const second = { kind: "atDateTime", at: "2026-12-06T15:00:00" } as const;
+    const hourly = { kind: "interval", at: first.at, minutes: 60 } as const;
+    const daily = { kind: "interval", at: first.at, minutes: 1440 } as const;
+    const reminders = [first, second, hourly, daily];
     expect(toggled([first], second)).toEqual([first, second]);
+    expect(toggled([first, hourly], daily)).toEqual([first, hourly, daily]);
+    expect(toggled(reminders, hourly)).toEqual([first, second, daily]);
     const workspace = await Workspace.open(new MemoryStore());
-    const task = await workspace.addTask({ title: "No due date", reminders: [first, second] });
+    const task = await workspace.addTask({ title: "No due date", reminders });
     expect(task.due).toBeNull();
-    expect(task.reminders).toEqual([first, second]);
+    expect(task.reminders).toEqual(reminders);
     const render = (dates?: { start: null; due: null }) =>
       renderToString(
         <WorkspaceContext.Provider value={workspace}>
@@ -78,6 +83,12 @@ describe("reminders editor", () => {
     expect(editor).toContain("Add Date and Time");
     expect(editor).toContain('aria-label="Edit Reminder for Sat 5 Dec 2026 13:00"');
     expect(editor).toContain('aria-label="Remove Reminder for Sun 6 Dec 2026 15:00"');
+    expect(editor).toContain(
+      'aria-label="Edit Reminder for Every 1 hour from Sat 5 Dec 2026 13:00"'
+    );
+    expect(editor).toContain(
+      'aria-label="Remove Reminder for Every 1 day from Sat 5 Dec 2026 13:00"'
+    );
     expect(render()).not.toContain("Add Date and Time");
   });
 

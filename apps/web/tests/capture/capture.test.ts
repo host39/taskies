@@ -35,6 +35,17 @@ describe("addCaptured", () => {
     expect(milk?.projectId).toBe(call?.projectId);
   });
 
+  test("applies reminder defaults to a task captured from the tray", async () => {
+    await workspace.setDefaults({ reminders: [{ kind: "beforeDue", minutes: 15 }] });
+
+    await addCaptured(workspace, [{ text: "Take out the bins tomorrow", at: 0 }]);
+
+    expect(workspace.getState().tasks[0]).toMatchObject({
+      title: "Take out the bins",
+      reminders: [{ kind: "beforeDue", minutes: 15 }],
+    });
+  });
+
   test("uses shared membership to keep a typed name or section in the right list", async () => {
     await workspace.applyRemote(
       {

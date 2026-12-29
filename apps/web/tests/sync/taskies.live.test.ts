@@ -9,6 +9,7 @@ import type { Account, Task } from "@taskies/wasm";
 import { exportBackup, openBackup, planImport } from "@taskies/wasm/backup";
 import { isEnvelope, sealPart } from "@taskies/wasm/crypto";
 import { loadTestBackup, loadTestCaldav, loadTestCrypto, loadTestDomain } from "@test/domain";
+import { Reminders } from "@web/reminders/reminders";
 import { MemoryStore } from "@web/store/memory";
 import { KINDS } from "@web/store/types";
 import { register, wipe } from "@web/sync/auth";
@@ -1022,6 +1023,86 @@ async function sealed(names: string[]) {
     const fresh = await Device.open(token);
     await fresh.synced();
     expect(await fresh.bytes(id)).toEqual(new Uint8Array(file(3_000)));
+  });
+
+  test("synced completion stops only that task's reminders on the other device", async () => {
+    const { one, two, project } = await pair();
+    const due = { date: "2026-12-10", time: "10:00:00" };
+    const first = await one.workspace.addTask({
+      projectId: project.id,
+      title: "Check the greenhouse",
+      due,
+      reminders: [{ kind: "atDue" }],
+      reminderMode: "nonstop",
+    });
+    const second = await one.workspace.addTask({
+      projectId: project.id,
+      title: "Water the seedlings",
+      due,
+      reminders: [{ kind: "atDue" }],
+      reminderMode: "nonstop",
+    });
+    await one.synced();
+    await two.synced();
+
+    let at = new Date(2026, 11, 10, 9, 59).getTime();
+    const notifications: string[] = [];
+    const sounding = new Set<string>();
+    const memory = new Map<string, string>();
+    const reminders = new Reminders(
+      two.workspace,
+      {
+        permission: async () => "granted",
+        request: async () => "granted",
+        show: async ({ task }) => {
+          notifications.push(task.id);
+        },
+        listen: () => () => undefined,
+      },
+      () => at,
+      {
+        getItem: (key) => memory.get(key) ?? null,
+        setItem: (key, value) => {
+          memory.set(key, value);
+        },
+      },
+      {
+        start: (id) => {
+          sounding.add(id);
+        },
+        stop: (id) => {
+          sounding.delete(id);
+        },
+      },
+      two.sync
+    );
+    try {
+      await reminders.check();
+      at += 60_000;
+      await reminders.check();
+      expect(sounding).toEqual(new Set([first.id, second.id]));
+      expect(notifications.sort()).toEqual([first.id, second.id].sort());
+
+      await one.workspace.toggleTask(first.id);
+      await one.synced();
+      await two.synced();
+      expect(two.task(first.id)?.completedAt).toBe(one.task(first.id)?.completedAt);
+      expect(two.task(first.id)).toMatchObject({
+        title: first.title,
+        completedAt: expect.any(Number),
+      });
+      expect(two.task(second.id)?.completedAt).toBeNull();
+
+      notifications.length = 0;
+      at += 60_000;
+      await reminders.check();
+      expect(sounding).toEqual(new Set([second.id]));
+      expect(notifications).toEqual([second.id]);
+    } finally {
+      reminders.stop();
+      one.sync.stop();
+      two.sync.stop();
+    }
   });
 
   test("a recurring task completed on two devices keeps one task and one date", async () => {

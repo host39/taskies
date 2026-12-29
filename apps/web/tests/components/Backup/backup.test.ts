@@ -98,6 +98,37 @@ describe("backup import", () => {
     expect(second.change.tasks.put).toHaveLength(0);
   });
 
+  test("merging a backup preserves task reminders when the target has different defaults", async () => {
+    const { workspace: source } = await filled();
+    const due = { date: "2026-12-24", time: "09:00:00" };
+    await source.addTask({
+      title: "Reminder from backup",
+      due,
+      reminders: [{ kind: "beforeDue", minutes: 30 }],
+      reminderMode: "fiveTimes",
+    });
+    const bytes = exportBackup(source.snapshot(), { app: "test", now: 1 });
+    const { data } = openBackup(bytes);
+    const store = new MemoryStore();
+    const target = await Workspace.open(store);
+    await target.setDefaults({ reminders: [{ kind: "atDue" }], reminderMode: "nonstop" });
+
+    const plan = planImport(data, target.snapshot(), { mode: "merge", now: 2, inbox: INBOX });
+    await target.importBackup(plan.change);
+
+    const restored = await store.load();
+    for (const original of data.tasks) {
+      expect(restored.tasks.find((task) => task.id === original.id)).toMatchObject({
+        title: original.title,
+        due: original.due,
+        notes: original.notes,
+      });
+      const task = restored.tasks.find((task) => task.id === original.id);
+      expect(task?.reminders).toEqual(original.reminders);
+      expect(task?.reminderMode).toEqual(original.reminderMode);
+    }
+  });
+
   test("a failed write leaves the data as it was", async () => {
     const { workspace: source } = await filled();
     const store = new MemoryStore();

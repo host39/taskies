@@ -328,7 +328,9 @@ pub fn resolve(layers: &Layers, catalog: Catalog<'_>, today: Date) -> NewTask {
             .clone()
             .or_else(|| {
                 pick(&levels, |level| level.reminders.clone()).map(|mut defaults| {
-                    defaults.retain(|r| !matches!(r, Reminder::AtDateTime { .. }));
+                    defaults.retain(|r| {
+                        !matches!(r, Reminder::AtDateTime { .. } | Reminder::Interval { .. })
+                    });
                     defaults
                 })
             })

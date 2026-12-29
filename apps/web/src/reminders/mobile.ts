@@ -57,14 +57,26 @@ export type Scheduled = {
   mode: Alarm["mode"];
   snoozed?: boolean;
   legacySnooze?: boolean;
+  snoozeScopeKnown?: boolean;
   occurrence?: string;
 };
 
 /** An action pressed on an Android alarm, waiting for the app. */
-export type Queued = { taskId: string; action: Action; at: number; occurrence?: string };
+export type Queued = {
+  taskId: string;
+  action: Action;
+  at: number;
+  occurrence?: string;
+  deadline?: number;
+};
 
 /** An Android reminder’s current system access. */
-export type Access = { fullScreen: boolean; exact: boolean; backgroundRestricted?: boolean };
+export type Access = {
+  fullScreen: boolean;
+  exact: boolean;
+  backgroundRestricted?: boolean;
+  notificationChannels?: boolean;
+};
 
 export type AlarmPermission = "fullScreen" | "exact";
 
@@ -98,6 +110,13 @@ export async function openAlarmSettings(kind: AlarmPermission | "background"): P
 /** Opens the system page where the person turns Taskies' notifications back on. */
 export async function openNotificationSettings(): Promise<void> {
   await call("settings", { kind: "notifications" });
+}
+
+type NotificationChannel = "reminders" | "alarms" | "dailySummary";
+
+/** Opens the Android controls for a single notification type. */
+export async function openNotificationChannel(channel: NotificationChannel): Promise<void> {
+  await call("settings", { kind: "notificationChannel", channel });
 }
 
 /** The alarms for the Android plugin. */
@@ -142,8 +161,36 @@ export function toScheduledSnoozes(
     };
     const retry = scheduled(alarm, task);
     if (snooze.occurrence) retry.occurrence = occurrence(snooze.occurrence);
-    return [{ ...retry, at, snoozed: true, legacySnooze }];
+    return [
+      {
+        ...retry,
+        at,
+        snoozed: true,
+        legacySnooze,
+        ...(snooze.occurrence !== undefined && { snoozeScopeKnown: true }),
+      },
+    ];
   });
+}
+
+/** Interval rules are armed separately, so a dense cadence cannot starve task alarms. */
+function toIntervals(tasks: Task[]) {
+  return tasks.flatMap((task) =>
+    (task.reminders ?? []).flatMap((reminder) => {
+      if (reminder.kind !== "interval") return [];
+      return [
+        {
+          taskId: task.id,
+          occurrence: task.recurrence && task.due ? occurrence(task.due) : undefined,
+          at: reminder.at,
+          minutes: reminder.minutes,
+          title: task.title,
+          body: "Repeating reminder",
+          mode: task.reminderMode ?? "once",
+        },
+      ];
+    })
+  );
 }
 
 /** Projects the Android schedule from the workspace. Native retains absolute snooze times. */
@@ -157,12 +204,16 @@ export async function scheduleAndroidReminders(
   const until = localDateTime(new Date(now.getTime() + DAYS * 86_400_000));
   const active = tasks.filter((task) => task.completedAt === null && task.reminders?.length);
   const { quietHours, ...timing } = options;
-  const upcoming = upcomingAlarms(active, [], after, until, timing, LIMIT);
+  const ordinary = active.map((task) => ({
+    ...task,
+    reminders: task.reminders?.filter((reminder) => reminder.kind !== "interval"),
+  }));
+  const upcoming = upcomingAlarms(ordinary, [], after, until, timing, LIMIT);
   // Raw recent times let Android recognize reminders it postponed and distinguish them
   // from edits or deletions. The history does not take slots from the future schedule.
   const yesterday = new Date(Date.parse(`${after}Z`) - 86_400_000).toISOString().slice(0, 19);
-  const maxRecent = active.reduce((total, task) => total + (task.reminders?.length ?? 0), 0);
-  const recent = upcomingAlarms(active, [], yesterday, after, timing, maxRecent);
+  const maxRecent = ordinary.reduce((total, task) => total + (task.reminders?.length ?? 0), 0);
+  const recent = upcomingAlarms(ordinary, [], yesterday, after, timing, maxRecent);
   const byId = new Map(active.map((task) => [task.id, task]));
   const memory = local();
   const stored = storedSnoozes(memory);
@@ -177,6 +228,8 @@ export async function scheduleAndroidReminders(
     occurrences: JSON.stringify(occurrences),
     quietHours: quietHours ? JSON.stringify(quietHours) : undefined,
     recentAlarms: JSON.stringify(toScheduled(recent, byId)),
+    intervals: JSON.stringify(toIntervals(active)),
+    snoozeTime: options.time,
     summary: JSON.stringify(androidSummary(tasks, daily, options, now)),
   });
   const sent = new Set(snoozes.map((snooze) => snooze.taskId));
@@ -381,7 +434,17 @@ export class MobileSchedule {
         for (const item of toQueued(actions)) {
           // Opening went to the task already (the alarm opened the app at it).
           if (item.action === "open") continue;
-          await this.reminders.handle(item.taskId, item.action, item.at, true, item.occurrence);
+          // Native snoozes with a confirmed deadline are already durable. Only the
+          // old receipts without a deadline need the browser's fallback.
+          if (item.action === "snooze" && Number.isSafeInteger(item.deadline)) continue;
+          try {
+            await this.reminders.handle(item.taskId, item.action, item.at, true, item.occurrence);
+          } catch (error) {
+            log("warn", "web.reminders.action.failed", {
+              action: item.action,
+              error: String(error),
+            });
+          }
         }
       } catch (error) {
         log("warn", "web.reminders.pending.failed", { error: String(error) });

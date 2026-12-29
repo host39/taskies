@@ -85,6 +85,12 @@ export function splitMinutes(minutes: number): { amount: number; unit: number } 
   return { amount: minutes / unit.value, unit: unit.value };
 }
 
+export type ScheduledReminder = Extract<Reminder, { kind: "atDateTime" | "interval" }>;
+
+export function isScheduledReminder(reminder: Reminder): reminder is ScheduledReminder {
+  return reminder.kind === "atDateTime" || reminder.kind === "interval";
+}
+
 export function describeReminder(reminder: Reminder): string {
   switch (reminder.kind) {
     case "atStart":
@@ -93,10 +99,15 @@ export function describeReminder(reminder: Reminder): string {
       return "When due";
     case "overdue":
       return "When overdue";
-    case "atDateTime": {
+    case "atDateTime":
+    case "interval": {
       const date = reminder.at.slice(0, 10);
       const time = reminder.at.slice(11);
-      return `${shortDate(date)} ${time.endsWith(":00") ? shortTime(time) : time}`;
+      const label = `${shortDate(date)} ${time.endsWith(":00") ? shortTime(time) : time}`;
+      if (reminder.kind === "atDateTime") return label;
+      const { amount, unit } = splitMinutes(reminder.minutes);
+      const name = UNITS.find((item) => item.value === unit) ?? UNITS[0];
+      return `Every ${plural(amount, name.one, name.many)} from ${label}`;
     }
     case "beforeDue": {
       const { amount, unit } = splitMinutes(reminder.minutes);
@@ -118,6 +129,8 @@ export function describeMode(mode: ReminderMode): string {
 export function sameReminder(a: Reminder, b: Reminder): boolean {
   if (a.kind === "beforeDue") return b.kind === "beforeDue" && a.minutes === b.minutes;
   if (a.kind === "atDateTime") return b.kind === "atDateTime" && a.at === b.at;
+  if (a.kind === "interval")
+    return b.kind === "interval" && a.at === b.at && a.minutes === b.minutes;
   return a.kind === b.kind;
 }
 

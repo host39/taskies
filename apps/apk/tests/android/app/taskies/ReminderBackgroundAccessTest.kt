@@ -21,20 +21,32 @@ import org.junit.runner.RunWith
 @SdkSuppress(minSdkVersion = 35)
 class ReminderBackgroundAccessTest {
   @Test
-  fun settingsOffersAppInfoOnlyWhileAndroidRestrictsTaskies() {
+  fun reportsAndroidDeliveryAccessAndOffersAppInfoWhileRestricted() {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val policy = context.getSystemService(ActivityManager::class.java)
     val app = ForegroundTask("reminder-background-access")
     val appOp = "cmd appops set ${context.packageName} RUN_ANY_IN_BACKGROUND"
+    app.shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
+    app.shell("cmd appops set ${context.packageName} SCHEDULE_EXACT_ALARM allow")
+    assertTrue("The test needs exact alarm access", Alarms.exact(context))
     val title = "Check the reminder settings"
     val settings = """
       location.pathname === '/settings/general' &&
         Array.from(document.querySelectorAll('.pref-page h2')).some(heading => heading.textContent === 'Reminders')
     """
-    val hint = """
-      Array.from(document.querySelectorAll('button.pref-row')).find(row =>
-        row.querySelector('.pref-label')?.textContent === 'Check Background Access')
+    val delivery = """
+      Array.from(document.querySelectorAll('section.pref-group')).find(group =>
+        group.querySelector('h2')?.textContent === 'Delivery Status')
     """
+    fun row(label: String) = """
+      Array.from(($delivery)?.querySelectorAll('.pref-row') ?? []).find(row =>
+        row.querySelector('.pref-label')?.textContent === '$label')
+    """
+    val hint = row("Check Background Access")
+    val unrestricted = """
+      (${row("Background Access")})?.textContent.includes('Android reports no restriction.')
+    """
+    val lockScreenLabel = if (Alarms.fullScreen(context)) "Lock Screen Alarms" else "Show Alarms on the Lock Screen"
     val target = Uri.fromParts("package", context.packageName, null)
     val opened = AtomicBoolean()
     val callback = IntentCallback { intent ->
@@ -49,13 +61,22 @@ class ReminderBackgroundAccessTest {
         document.querySelector('dialog.task-sheet[open] textarea[aria-label="Task name"]')?.value === '$title'
       """)
       assertFalse("A fresh install must start without a background restriction", policy.isBackgroundRestricted)
+      app.evaluate("location.assign('/settings/general')")
+      app.until("the Android delivery status reflects current system access", """
+        ($settings) &&
+          (${row("Notifications")})?.textContent.includes('Allowed by Android.') &&
+          (${row("Exact Alarms")})?.textContent.includes('Allowed by Android.') &&
+          Boolean(${row(lockScreenLabel)}) &&
+          ($unrestricted)
+      """)
       monitor.addIntentCallback(callback)
       try {
         app.shell("$appOp ignore")
         awaitRestriction(policy, restricted = true)
-        app.evaluate("location.assign('/settings/general')")
-        app.until("General reminder settings to load", settings)
-        app.until("Android background restriction to appear in reminder settings", "Boolean($hint)")
+        app.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        app.until("Android background restriction replaces the unrestricted status", """
+          Boolean($hint) && !($unrestricted)
+        """)
         app.tap(hint, "open Android App Info for Taskies", minimumSize = 44)
         app.until("Android App Info sends the Taskies page to the background", "document.hidden")
         assertTrue("The button must request App Info for this package", opened.get())
@@ -66,7 +87,7 @@ class ReminderBackgroundAccessTest {
         awaitRestriction(policy, restricted = false)
         app.shell("input keyevent KEYCODE_BACK")
         app.until("the hint disappears after returning without the restriction", """
-          !document.hidden && ($settings) && !($hint)
+          !document.hidden && ($settings) && !($hint) && ($unrestricted)
         """)
         assertFalse(policy.isBackgroundRestricted)
       } finally {

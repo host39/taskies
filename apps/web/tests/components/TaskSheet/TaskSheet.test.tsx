@@ -51,7 +51,13 @@ function render(workspace: Workspace, node: ReactNode): string {
 /** Reads a draft against the workspace, as the sheet does on every change. */
 function read(workspace: Workspace, draft: Draft) {
   const { projects, sections, labels } = workspace.getState();
-  return readDraft(draft, {}, { projects, sections, labels, global: {} }, today, "09:00:00");
+  return readDraft(
+    draft,
+    {},
+    { projects, sections, labels, global: workspace.settings().defaults },
+    today,
+    "09:00:00"
+  );
 }
 
 describe("new task", () => {
@@ -91,6 +97,42 @@ describe("new task", () => {
     const task = await saveDraft(workspace, picked);
     expect(task.title).toBe("Call mom");
     expect(task.priority).toBe(3);
+  });
+
+  test("uses reminder defaults in Quick Add and keeps explicit choices in the editor", async () => {
+    const store = new MemoryStore();
+    const workspace = await Workspace.open(store);
+    const existing = await workspace.addTask({ title: "Existing task" });
+    await workspace.setDefaults({ reminders: [{ kind: "atDue" }], reminderMode: "fiveTimes" });
+
+    const draft = { text: "Call tomorrow", ignored: [], typed: {} };
+    const quickAdd = read(workspace, draft);
+    expect(quickAdd.fields.reminders).toEqual([{ kind: "atDue" }]);
+    const added = await saveDraft(workspace, quickAdd);
+
+    const reminder = { kind: "beforeDue", minutes: 30 } as const;
+    const picked = await saveDraft(
+      workspace,
+      read(workspace, {
+        ...draft,
+        typed: { reminders: [reminder], reminderMode: "once" },
+      })
+    );
+    const cleared = await saveDraft(
+      workspace,
+      read(workspace, { ...draft, typed: { reminders: [] } })
+    );
+
+    const { tasks } = await store.load();
+    expect(tasks.find((task) => task.id === added.id)).toMatchObject({
+      reminders: [{ kind: "atDue" }],
+      reminderMode: "fiveTimes",
+    });
+    const explicit = tasks.find((task) => task.id === picked.id);
+    expect(explicit?.reminders).toEqual([reminder]);
+    expect(explicit?.reminderMode ?? "once").toBe("once");
+    expect(tasks.find((task) => task.id === cleared.id)?.reminders ?? []).toEqual([]);
+    expect(tasks.find((task) => task.id === existing.id)).toEqual(existing);
   });
 
   test("shows its pills and writes nothing until Add Task", async () => {

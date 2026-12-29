@@ -3,4 +3,4 @@
 /**
  * Why an alarm rings, for its notification text.
  */
-export type AlarmReason = { "kind": "dateTime" } | { "kind": "start" } | { "kind": "due" } | { "kind": "beforeDue", minutes: number, } | { "kind": "overdue" } | { "kind": "snooze" };
+export type AlarmReason = { "kind": "dateTime" } | { "kind": "interval", at: string, minutes: number, } | { "kind": "start" } | { "kind": "due" } | { "kind": "beforeDue", minutes: number, } | { "kind": "overdue" } | { "kind": "snooze" };

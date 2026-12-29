@@ -12,21 +12,26 @@ import {
   nextAlarm,
   quietUntil,
   type ReminderOptions,
+  type SnoozeChoice,
   snoozeTask,
   type Task,
 } from "@taskies/wasm";
 import { log } from "@web/logging";
 import { calendarDelivery } from "@web/reminders/calendar";
 import type { DesktopSnoozes } from "@web/reminders/desktop";
-import { isQuiet, reminderOptions } from "@web/reminders/options";
+import { isQuiet, quietEnd, reminderOptions } from "@web/reminders/options";
 import type { Sound } from "@web/reminders/siren";
+import { snoozeDeadline } from "@web/reminders/snooze-options";
 import type { StoredSnooze } from "@web/store/types";
 import type { Sync } from "@web/sync/engine";
 import { dueDateTime, localDateTime } from "@web/views/dates";
 import type { Workspace } from "@web/workspace/workspace";
 
 /** What a person did with a notification. */
-export type Action = "open" | "complete" | "snooze" | "dismiss";
+export type Action = "open" | "complete" | "snooze" | "snooze-options" | "dismiss";
+
+/** The chooser stays tied to the occurrence shown by the notification. */
+export type SnoozeRequest = { taskId: string; occurrence?: string | null; notificationId?: string };
 
 /** How a notification asks to be shown. */
 export type Ring = {
@@ -45,7 +50,15 @@ export interface Notifier {
   request(): Promise<NotificationPermission>;
   show(ring: Ring): Promise<void>;
   /** Calls `handler` when a person acts on a notification. Returns an unsubscribe function. */
-  listen(handler: (taskId: string, action: Action, occurrence?: string) => void): () => void;
+  listen(
+    handler: (
+      taskId: string,
+      action: Action,
+      occurrence?: string | null,
+      notificationId?: string
+    ) => void
+  ): () => void;
+  acknowledgeSnooze?(notificationId: string): Promise<void>;
 }
 
 /** How long Snooze waits, in minutes. */
@@ -74,9 +87,11 @@ export const occurrence = dueDateTime;
 /** Match floating dates before delivery, including a queued Android action or a restart. */
 export function matchesSnooze(snooze: StoredSnooze, task: Task | undefined): boolean {
   const occurrence = snooze.occurrence;
-  if (!occurrence) return true;
+  if (occurrence === undefined) return true;
+  if (task?.completedAt !== null) return false;
+  if (occurrence === null) return task.recurrence === null;
   return (
-    task?.completedAt === null &&
+    task.recurrence !== null &&
     task.due !== null &&
     task.due.date === occurrence.date &&
     task.due.time === occurrence.time
@@ -112,6 +127,7 @@ export function forgetStoredSnoozes(memory: Memory | undefined, sent: StoredSnoo
       !previous ||
       previous.until !== snooze.until ||
       previous.deadline !== snooze.deadline ||
+      (previous.occurrence === null) !== (snooze.occurrence === null) ||
       previous.occurrence?.date !== snooze.occurrence?.date ||
       previous.occurrence?.time !== snooze.occurrence?.time
     );
@@ -138,12 +154,18 @@ export function describe(alarm: Alarm, task: Task): string {
       return "Overdue";
     case "dateTime":
       return "Scheduled reminder";
+    case "interval":
+      return "Repeating reminder";
     case "snooze":
       return "Snoozed reminder";
   }
 }
 
-type PendingSnooze = { snooze: StoredSnooze; pressed: string };
+type AbsoluteSnooze = StoredSnooze & { deadline: number };
+
+function hasDeadline(snooze: StoredSnooze): snooze is AbsoluteSnooze {
+  return Number.isSafeInteger(snooze.deadline);
+}
 
 type Ringing = {
   count: number;
@@ -165,6 +187,18 @@ function stillDue(ringing: Ringing, task: Task, options: ReminderOptions): boole
   )
     return true;
   if (task.createdAt !== original.createdAt || !task.reminders?.length) return false;
+  const { reason } = alarm;
+  if (reason.kind === "interval") {
+    return (
+      task.reminderMode === original.reminderMode &&
+      task.reminders.some(
+        (reminder) =>
+          reminder.kind === "interval" &&
+          reminder.at === reason.at &&
+          reminder.minutes === reason.minutes
+      )
+    );
+  }
   // Fired snoozes have already been pruned. Keep repeating only for the same dates.
   if (alarm.reason.kind === "snooze") {
     return (
@@ -192,8 +226,10 @@ export class Reminders {
   };
   private timer: ReturnType<typeof setInterval> | undefined;
   private ringing = new Map<string, Ringing>();
-  private pendingSnoozes = new Map<string, PendingSnooze>();
+  private pendingSnoozes = new Map<string, AbsoluteSnooze>();
   private openers = new Set<(taskId: string) => void>();
+  private snoozeListeners = new Set<(request: SnoozeRequest) => void>();
+  private snoozeRequest?: SnoozeRequest;
   private unlisten: (() => void) | undefined;
 
   constructor(
@@ -210,9 +246,10 @@ export class Reminders {
   start(): void {
     if (this.timer) return;
     if (!this.read(LAST)) this.write(LAST, localDateTime(new Date(this.clock())));
-    const stopActions = this.notifier.listen((taskId, action, occurrence) => {
-      this.handle(taskId, action, undefined, false, occurrence).catch((error: unknown) =>
-        log("warn", "web.reminders.action.failed", { action, error: String(error) })
+    const stopActions = this.notifier.listen((taskId, action, occurrence, notificationId) => {
+      this.handle(taskId, action, undefined, false, occurrence, notificationId).catch(
+        (error: unknown) =>
+          log("warn", "web.reminders.action.failed", { action, error: String(error) })
       );
     });
     // A successful pull can change only the account. Revalidate ongoing sounds after
@@ -257,49 +294,152 @@ export class Reminders {
     };
   }
 
+  onSnoozeOptions(listener: (request: SnoozeRequest) => void): () => void {
+    this.snoozeListeners.add(listener);
+    if (this.snoozeRequest) {
+      listener(this.snoozeRequest);
+      this.snoozeRequest = undefined;
+    }
+    return () => {
+      this.snoozeListeners.delete(listener);
+    };
+  }
+
+  private requestSnoozeOptions(request: SnoozeRequest): void {
+    if (!this.snoozeTaskFor(request)) return;
+    if (!this.snoozeListeners.size) this.snoozeRequest = request;
+    for (const listener of this.snoozeListeners) listener(request);
+  }
+
+  private resolveSnooze(choice: SnoozeChoice, now: number): number | undefined {
+    return snoozeDeadline(choice, now, this.options().time ?? "09:00:00");
+  }
+
+  private snoozeTaskFor(request: SnoozeRequest): Task | undefined {
+    const task = this.workspace.task(request.taskId);
+    if (!task?.reminders?.length || task.completedAt !== null) return;
+    const due = task.recurrence ? task.due : null;
+    if (due ? occurrence(due) === request.occurrence : !task.recurrence && !request.occurrence) {
+      return task;
+    }
+  }
+
+  /** Store the chosen instant before acknowledging the notification. */
+  async chooseSnooze(request: SnoozeRequest, choice: SnoozeChoice): Promise<void> {
+    const task = this.snoozeTaskFor(request);
+    if (!this.desktopSnoozes || !task) throw new Error("This reminder is no longer available.");
+    const now = this.clock();
+    const deadline = this.resolveSnooze(choice, now);
+    if (deadline === undefined) throw new Error("Choose a local time in the future.");
+
+    const snooze: StoredSnooze = {
+      taskId: task.id,
+      until: localDateTime(new Date(deadline)),
+      deadline,
+      occurrence: task.recurrence ? task.due : null,
+    };
+    const earlier = this.pendingSnoozes.get(task.id);
+    let accepted = false;
+    await this.desktopSnoozes.update((stored) => {
+      if (!this.snoozeTaskFor(request)) return stored;
+      accepted = true;
+      return [...stored.filter(({ taskId }) => taskId !== task.id), snooze];
+    });
+    if (!accepted || !this.snoozeTaskFor(request)) {
+      throw new Error("This reminder changed before it could be snoozed.");
+    }
+    if (this.pendingSnoozes.get(task.id) === earlier) this.pendingSnoozes.delete(task.id);
+    this.drop(task.id);
+    if (request.notificationId) {
+      await this.notifier
+        .acknowledgeSnooze?.(request.notificationId)
+        .catch((error: unknown) =>
+          log("warn", "web.reminders.snooze.acknowledgement.failed", { error: String(error) })
+        );
+    }
+  }
+
   options(): ReminderOptions {
     return reminderOptions(this.workspace.settings());
   }
 
   /** The next time any task rings, as a local `YYYY-MM-DDTHH:MM:SS`, or `null` this week. */
   next(): string | null {
-    const now = localDateTime(new Date(this.clock()));
-    return nextAlarm(this.tasks(), this.snoozes(), now, 7, this.options());
+    const timestamp = this.clock();
+    const now = localDateTime(new Date(timestamp));
+    const options = this.options();
+    const snoozes = this.snoozes();
+    const absolute = this.desktopSnoozes ? snoozes.filter(hasDeadline) : [];
+    const hidden = new Set(absolute.map(({ taskId }) => taskId));
+    const next = nextAlarm(
+      this.tasks().filter(({ id }) => !hidden.has(id)),
+      snoozes,
+      now,
+      7,
+      options
+    );
+    const currentQuietEnd = quietEnd(timestamp, options) ?? timestamp;
+    const horizon = timestamp + 7 * 86_400_000;
+    let instant = Infinity;
+    for (const { deadline } of absolute) {
+      const delivery = Math.max(quietEnd(deadline, options) ?? deadline, currentQuietEnd);
+      if (timestamp < delivery && delivery <= horizon) instant = Math.min(instant, delivery);
+    }
+    return instant < (next ? Date.parse(next) : Infinity) ? localDateTime(new Date(instant)) : next;
   }
 
   /** Rings what fell due since the last check, and repeats rings that are not handled. */
   async check(): Promise<void> {
     if (this.waitThroughQuietHours()) return;
     const checking = this.checking;
-    const retried = this.desktopSnoozes ? await this.retryDesktopSnoozes(this.desktopSnoozes) : [];
+    if (this.desktopSnoozes) await this.retryDesktopSnoozes(this.desktopSnoozes);
     if (checking !== this.checking) return;
     const now = this.clock();
     const until = localDateTime(new Date(now));
     const after = this.read(LAST) ?? until;
     const check = ++this.checking;
     if (this.waitThroughQuietHours(now)) return;
-    if (until <= after && !retried.length) {
-      // A repeated local hour maps to its first occurrence. Keep the prior cursor until the
-      // clock catches up, so alarms delivered after quiet hours don't ring again in the fold.
-      if (!this.isRepeatedQuietHour(now, until)) this.write(LAST, until);
+    // The local cursor stays at its first occurrence through a repeated hour. A saved
+    // instant can still fall due during the second occurrence.
+    const repeated = until <= after && this.isRepeatedLocalHour(now, until);
+    const absoluteDue = this.desktopSnoozes
+      ?.read()
+      .some((snooze) => hasDeadline(snooze) && snooze.deadline <= now && this.activeSnooze(snooze));
+    if (until <= after && !absoluteDue) {
+      if (!repeated) this.write(LAST, until);
       return;
     }
     const calendar = this.sync?.getState().accounts.some((account) => account.kind === "caldav")
       ? await this.allowed()
       : false;
     if (check !== this.checking || this.waitThroughQuietHours()) return;
-    this.write(LAST, until);
+    if (!repeated) this.write(LAST, until);
     const options = this.options();
-    // During a clock transition the resolved window may differ from its civil times.
-    // The device check above has already established whether this check can deliver.
-    const timing = quietUntil(until, options) === null ? options : { time: options.time };
-    const alarms = dueAlarms(this.tasks(calendar), this.snoozes(), after, until, timing);
-    this.includeExpiredRetries(alarms, retried, after, until, calendar, timing);
-    this.prune(until);
+    const alarms = this.scheduledAlarms(after, until, now, calendar, options);
+    this.prune(until, now);
     this.queueAlarms(alarms, after, calendar, options);
     for (const [taskId, ringing] of this.ringing) {
       await this.ring(taskId, ringing, now, calendar);
     }
+  }
+
+  private scheduledAlarms(
+    after: string,
+    until: string,
+    now: number,
+    calendar: boolean,
+    options: ReminderOptions
+  ): Alarm[] {
+    // During a clock transition the resolved window may differ from its civil times.
+    // The device check above has already established whether this check can deliver.
+    const timing = quietUntil(until, options) === null ? options : { time: options.time };
+    const snoozes = this.snoozes();
+    const absolute = this.desktopSnoozes ? snoozes.filter(hasDeadline) : [];
+    const absoluteIds = new Set(absolute.map(({ taskId }) => taskId));
+    const tasks = this.tasks(calendar).filter(({ id }) => !absoluteIds.has(id));
+    const alarms = dueAlarms(tasks, snoozes, after, until, timing);
+    this.includeAbsoluteSnoozes(alarms, absolute, now, calendar, options);
+    return alarms;
   }
 
   private queueAlarms(
@@ -309,41 +449,50 @@ export class Reminders {
     options: ReminderOptions
   ): void {
     for (const alarm of alarms) {
-      const task = this.task(alarm.taskId, calendar);
-      if (task) this.ringing.set(alarm.taskId, { count: 0, last: 0, alarm, after, task, options });
+      const taskId = alarm.taskId;
+      const task = this.task(taskId, calendar);
+      if (!task) continue;
+      const ringing = this.ringing.get(taskId);
+      // A new interval tick must not restart a five-times or continuous ring.
+      if (
+        alarm.reason.kind === "interval" &&
+        ringing?.alarm.mode !== "once" &&
+        ringing &&
+        stillDue(ringing, task, options)
+      )
+        continue;
+      this.ringing.set(taskId, { count: 0, last: 0, alarm, after, task, options });
     }
   }
 
-  private async retryDesktopSnoozes(desktop: DesktopSnoozes): Promise<PendingSnooze[]> {
+  private async retryDesktopSnoozes(desktop: DesktopSnoozes): Promise<void> {
     await desktop.load();
-    if (this.waitThroughQuietHours()) return [];
-    return this.savePendingSnoozes().catch((error: unknown) => {
-      log("warn", "web.reminders.snooze.retry.failed", { error: String(error) });
-      return [];
-    });
-  }
-
-  private isRepeatedQuietHour(now: number, local: string): boolean {
-    return (
-      Boolean(this.options().quietHours) && Date.parse(local) < Math.floor(now / 1_000) * 1_000
+    if (this.waitThroughQuietHours()) return;
+    await this.savePendingSnoozes().catch((error: unknown) =>
+      log("warn", "web.reminders.snooze.retry.failed", { error: String(error) })
     );
   }
 
-  /** A retry can commit after its deadline. Ring only that task from the missed window. */
-  private includeExpiredRetries(
+  private isRepeatedLocalHour(now: number, local: string): boolean {
+    return Date.parse(local) < Math.floor(now / 1_000) * 1_000;
+  }
+
+  private includeAbsoluteSnoozes(
     alarms: Alarm[],
-    retried: PendingSnooze[],
-    after: string,
-    until: string,
+    absolute: AbsoluteSnooze[],
+    now: number,
     calendar: boolean,
-    timing: ReminderOptions
+    options: ReminderOptions
   ): void {
-    for (const { snooze, pressed } of retried) {
-      if (snooze.until > after || snooze.until > until || !this.activeSnooze(snooze)) continue;
-      const task = this.task(snooze.taskId, calendar);
-      if (!task?.reminders?.length) continue;
-      const [alarm] = dueAlarms([task], [snooze], pressed, until, timing);
-      if (alarm && !alarms.some(({ taskId }) => taskId === task.id)) alarms.push(alarm);
+    for (const snooze of absolute) {
+      const { taskId, deadline } = snooze;
+      if (deadline > now) continue;
+      const task = this.task(taskId, calendar);
+      if (!task?.reminders?.length || !matchesSnooze(snooze, task)) continue;
+      const at = localDateTime(new Date(quietEnd(deadline, options) ?? deadline));
+      const prior = this.ringing.get(taskId)?.alarm;
+      if (prior?.reason.kind === "snooze" && prior.at === at) continue;
+      alarms.push({ taskId, at, reason: { kind: "snooze" }, mode: task.reminderMode ?? "once" });
     }
   }
 
@@ -417,23 +566,27 @@ export class Reminders {
     action: Action,
     at: number = this.clock(),
     keepDeadline = false,
-    queuedOccurrence?: string
+    queuedOccurrence?: string | null,
+    notificationId?: string
   ): Promise<void> {
+    if (action === "snooze-options") {
+      this.requestSnoozeOptions({ taskId, occurrence: queuedOccurrence, notificationId });
+      return;
+    }
     if (action === "complete") {
       const currentRing = this.ringing.get(taskId);
-      const completed = await this.workspace.completeReminder(taskId, queuedOccurrence);
+      const completed = await this.workspace.completeReminder(
+        taskId,
+        queuedOccurrence ?? undefined
+      );
       if (completed && this.ringing.get(taskId) === currentRing) this.drop(taskId);
       return;
     }
-    const task = this.workspace.task(taskId);
     if (action === "snooze" && this.desktopSnoozes) {
-      if (!task || task.completedAt !== null) return;
-      const snooze = this.makeSnooze(taskId, SNOOZE_MINUTES, at, false, queuedOccurrence);
-      if (!snooze) return;
-      this.pendingSnoozes.set(taskId, { snooze, pressed: localDateTime(new Date(at)) });
-      await this.savePendingSnoozes();
+      await this.snoozeDesktop(taskId, at, queuedOccurrence);
       return;
     }
+    const task = this.workspace.task(taskId);
     this.drop(taskId);
     if (!task) return;
     if (action === "snooze") {
@@ -443,13 +596,28 @@ export class Reminders {
     }
   }
 
+  private async snoozeDesktop(
+    taskId: string,
+    at: number,
+    occurrence?: string | null
+  ): Promise<void> {
+    const task = this.workspace.task(taskId);
+    if (!task || task.completedAt !== null) return;
+    const snooze = this.makeSnooze(taskId, SNOOZE_MINUTES, at, false, occurrence);
+    const deadline = this.resolveSnooze({ kind: "fifteenMinutes" }, at);
+    if (!snooze || deadline === undefined) return;
+    const until = localDateTime(new Date(deadline));
+    this.pendingSnoozes.set(taskId, { ...snooze, until, deadline });
+    await this.savePendingSnoozes();
+  }
+
   /** Snoozes from `at` in the browser or Android’s existing local storage. */
   private snooze(
     taskId: string,
     minutes: number,
     at: number = this.clock(),
     keepDeadline = false,
-    queuedOccurrence?: string
+    queuedOccurrence?: string | null
   ): void {
     const snooze = this.makeSnooze(taskId, minutes, at, keepDeadline, queuedOccurrence);
     if (!snooze) return;
@@ -462,17 +630,18 @@ export class Reminders {
     minutes: number,
     at: number,
     keepDeadline: boolean,
-    queuedOccurrence?: string
+    queuedOccurrence?: string | null
   ): StoredSnooze | undefined {
     const now = localDateTime(new Date(at));
     const snooze: StoredSnooze = { ...snoozeTask(taskId, now, minutes) };
     if (keepDeadline) snooze.deadline = at + minutes * 60_000;
     // Legacy Android actions have no occurrence. Never infer one from a later sync.
-    if (!keepDeadline || queuedOccurrence) {
+    if (!keepDeadline || queuedOccurrence !== undefined) {
       const task = this.workspace.task(taskId);
       const due = task?.recurrence ? task.due : null;
-      if (queuedOccurrence && (!due || occurrence(due) !== queuedOccurrence)) return;
-      if (due) snooze.occurrence = due;
+      const currentOccurrence = due ? occurrence(due) : null;
+      if (queuedOccurrence !== undefined && queuedOccurrence !== currentOccurrence) return;
+      snooze.occurrence = due;
     }
     return snooze;
   }
@@ -482,30 +651,24 @@ export class Reminders {
     return task?.completedAt === null && matchesSnooze(snooze, task);
   }
 
-  private async savePendingSnoozes(): Promise<PendingSnooze[]> {
+  private async savePendingSnoozes(): Promise<void> {
     const pending = new Map(this.pendingSnoozes);
-    if (!this.desktopSnoozes || !pending.size) return [];
-    const accepted: PendingSnooze[] = [];
+    if (!this.desktopSnoozes || !pending.size) return;
+    const accepted = new Map<string, AbsoluteSnooze>();
     await this.desktopSnoozes.update((stored) => {
-      for (const [taskId, action] of pending) {
-        if (this.pendingSnoozes.get(taskId) === action && this.activeSnooze(action.snooze)) {
-          accepted.push(action);
+      for (const [taskId, snooze] of pending) {
+        if (this.pendingSnoozes.get(taskId) === snooze && this.activeSnooze(snooze)) {
+          accepted.set(taskId, snooze);
         }
       }
-      if (!accepted.length) return stored;
-      const replaced = new Set(accepted.map(({ snooze }) => snooze.taskId));
-      return [
-        ...stored.filter((snooze) => !replaced.has(snooze.taskId)),
-        ...accepted.map(({ snooze }) => snooze),
-      ];
+      if (!accepted.size) return stored;
+      return [...stored.filter(({ taskId }) => !accepted.has(taskId)), ...accepted.values()];
     });
-    const valid = accepted.filter(({ snooze }) => this.activeSnooze(snooze));
-    for (const [taskId, action] of pending) {
-      if (this.pendingSnoozes.get(taskId) !== action) continue;
+    for (const [taskId, snooze] of pending) {
+      if (this.pendingSnoozes.get(taskId) !== snooze) continue;
       this.pendingSnoozes.delete(taskId);
-      if (valid.includes(action)) this.drop(taskId);
+      if (accepted.has(taskId) && this.activeSnooze(snooze)) this.drop(taskId);
     }
-    return valid;
   }
 
   snoozes(): StoredSnooze[] {
@@ -513,16 +676,20 @@ export class Reminders {
       return this.desktopSnoozes.read().filter((snooze) => this.activeSnooze(snooze));
     }
     return storedSnoozes(this.memory).filter(
-      (snooze) => !snooze?.occurrence || matchesSnooze(snooze, this.workspace.task(snooze.taskId))
+      (snooze) => snooze && matchesSnooze(snooze, this.workspace.task(snooze.taskId))
     );
   }
 
   /** Drops snoozes that rang and snoozes of tasks or occurrences that are gone. */
-  private prune(until: string): void {
+  private prune(until: string, now: number): void {
     if (this.desktopSnoozes) {
       this.desktopSnoozes
         .update((stored) => {
-          const kept = stored.filter((snooze) => snooze.until > until && this.activeSnooze(snooze));
+          const kept = stored.filter(
+            (snooze) =>
+              (hasDeadline(snooze) ? snooze.deadline > now : snooze.until > until) &&
+              this.activeSnooze(snooze)
+          );
           return kept.length === stored.length ? stored : kept;
         })
         .catch((error: unknown) =>

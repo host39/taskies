@@ -12,7 +12,7 @@ import { ProjectDialog } from "@web/components/TaskSheet/ProjectDialog";
 import { Row, RowButton } from "@web/components/TaskSheet/Row";
 import { colorHex } from "@web/views/colors";
 import { dueLabel } from "@web/views/dates";
-import { describeMode } from "@web/views/defaults";
+import { describeMode, describeReminder } from "@web/views/defaults";
 import { pickLabels } from "@web/views/labels";
 import { type Priority, toPriority } from "@web/views/priority";
 import { useWorkspaceState } from "@web/workspace/hooks";
@@ -273,7 +273,7 @@ export function RemindersRow({
           <ul className="flex flex-col gap-1">
             {reminders.map((reminder) => (
               <li
-                key={reminderText(reminder)}
+                key={describeReminder(reminder)}
                 className="flex flex-wrap justify-between gap-x-3 max-md:justify-end"
               >
                 <span>

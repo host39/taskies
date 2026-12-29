@@ -28,12 +28,13 @@ const MAX_MINUTES = 43200;
 /** A reminder in words: "When due", "2 hours before due". */
 export function reminderText(reminder: Reminder): string {
   if (reminder.kind === "atDateTime") return describeReminder(reminder);
-  if (reminder.kind !== "beforeDue") {
+  if (reminder.kind !== "beforeDue" && reminder.kind !== "interval") {
     return FIXED.find((item) => item.kind === reminder.kind)?.label ?? reminder.kind;
   }
   const { amount, unit } = splitMinutes(reminder.minutes);
   const name = UNITS.find((item) => item.value === unit) ?? UNITS[0];
-  return `${amount} ${amount === 1 ? name.one : name.many} before due`;
+  const duration = `${amount} ${amount === 1 ? name.one : name.many}`;
+  return reminder.kind === "interval" ? `Every ${duration}` : `${duration} before due`;
 }
 
 /**
@@ -44,7 +45,8 @@ export function ringText(reminder: Reminder, at: string | null, today: string): 
   if (at === null) return reminder.kind === "atStart" ? "Needs a start date" : "Needs a due date";
   const time = at.slice(11);
   const label = dueLabel({ date: at.slice(0, 10), time }, today);
-  if (reminder.kind === "atDateTime" && !time.endsWith(":00")) return `${label}:${time.slice(-2)}`;
+  const scheduled = reminder.kind === "atDateTime" || reminder.kind === "interval";
+  if (scheduled && !time.endsWith(":00")) return `${label}:${time.slice(-2)}`;
   return reminder.kind === "overdue" ? `Daily from ${label}` : label;
 }
 

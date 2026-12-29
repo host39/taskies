@@ -126,15 +126,19 @@ fn an_all_day_due_date_retires_only_the_local_timed_alarm() {
 }
 
 #[test]
-fn absolute_alarms_remain_opaque_and_fixed_times_private_after_a_conflict() {
+fn absolute_alarms_remain_opaque_and_scheduled_reminders_private_after_a_conflict() {
     let absolute = "BEGIN:VALARM\r\nTRIGGER;VALUE=DATE-TIME:20261214T153000Z\r\nACTION:DISPLAY\r\nDESCRIPTION:Server\r\nEND:VALARM\r\n";
     let source = TIMED.replace("END:VTODO", &format!("{absolute}END:VTODO"));
     let fixed = Reminder::AtDateTime {
         at: "2026-12-15T10:30:00".parse().expect("local"),
     };
-    let mapping = edits(&[fixed]);
+    let interval = Reminder::Interval {
+        at: "2026-12-15T10:30:00".parse().expect("local"),
+        minutes: 45,
+    };
+    let mapping = edits(&[fixed, interval]);
     let mut local = read(&source, &mapping, None).expect("task").task;
-    local.reminders = vec![fixed, Reminder::Overdue];
+    local.reminders = vec![fixed, interval, Reminder::Overdue];
     local.reminder_mode = ReminderMode::FiveTimes;
     assert_eq!(
         write(Some(&source), &local, &mapping).expect("private"),

@@ -1,6 +1,7 @@
 //! Tool names, descriptions and input JSON schemas.
 
 use serde_json::{Value, json};
+use taskies_domain::model::MAX_BEFORE;
 
 /// A tool as `tools/list` shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,18 +40,30 @@ pub fn tools() -> Vec<Tool> {
     let id = json!({ "type": "string", "description": "The task id." });
     let name = json!({ "type": "string" });
     let color = json!({ "type": "string", "description": "A color name from the app's palette, such as `red` or `blue`." });
+    let reminder_time = json!({
+        "type": "string",
+        "description": "Local date and time in YYYY-MM-DDTHH:MM:SS, without a time zone."
+    });
     let reminders = json!({
         "type": "array",
-        "description": "Replaces the task's reminders. Each is `{\"kind\": \"atStart\"}`, `{\"kind\": \"atDue\"}`, `{\"kind\": \"overdue\"}`, `{\"kind\": \"beforeDue\", \"minutes\": 30}` or `{\"kind\": \"atDateTime\", \"at\": \"2027-01-03T08:30:00\"}` (local time).",
+        "description": "Replaces the task's complete reminder list. Omit to keep existing reminders.",
         "items": {
-            "type": "object",
-            "properties": {
-                "kind": { "enum": ["atStart", "atDue", "beforeDue", "overdue", "atDateTime"] },
-                "at": { "type": "string", "description": "Required for atDateTime only. YYYY-MM-DDTHH:MM:SS, without a time zone." },
-                "minutes": { "type": "integer", "minimum": 1, "maximum": 43200 }
-            },
-            "required": ["kind"],
-            "additionalProperties": false
+            "anyOf": [
+                object(json!({ "kind": { "enum": ["atStart", "atDue", "overdue"] } }), &["kind"]),
+                object(json!({
+                    "kind": { "enum": ["beforeDue"] },
+                    "minutes": { "type": "integer", "minimum": 1, "maximum": MAX_BEFORE }
+                }), &["kind", "minutes"]),
+                object(json!({
+                    "kind": { "enum": ["atDateTime"] },
+                    "at": reminder_time
+                }), &["kind", "at"]),
+                object(json!({
+                    "kind": { "enum": ["interval"] },
+                    "at": reminder_time,
+                    "minutes": { "type": "integer", "minimum": 1, "maximum": u32::MAX }
+                }), &["kind", "at", "minutes"])
+            ]
         }
     });
     let mode = json!({ "enum": ["once", "fiveTimes", "nonstop"], "description": "How the reminders ring." });

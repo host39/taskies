@@ -15,7 +15,9 @@ use taskies_domain::defaults::{Catalog, Layers, TaskDefaults};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::habits::{self, HabitSchedule};
 use taskies_domain::quickadd::{self, Span};
-use taskies_domain::reminders::{self, Options as ReminderOptions, Snooze, SummarySchedule};
+use taskies_domain::reminders::{
+    self, Options as ReminderOptions, Snooze, SnoozeChoice, SummarySchedule,
+};
 use taskies_domain::sync::{self, Kind, Member, Members, NewAccount, Revival};
 use taskies_domain::time::{self, By, EntryPatch, NewEntry, Period};
 use taskies_domain::{
@@ -363,6 +365,20 @@ pub fn upcoming_alarms(
 }
 
 /// A snooze of `minutes` from the local time `now`.
+/// Calculate the civil or elapsed snooze target before applying the device time zone.
+#[wasm_bindgen(js_name = planSnooze)]
+pub fn plan_snooze(choice: JsValue, now: &str, time: &str) -> Result<JsValue, JsError> {
+    let choice: SnoozeChoice = read(choice)?;
+    let reminder_time = time
+        .parse()
+        .map_err(|error: jiff::Error| JsError::new(&error.to_string()))?;
+    write(&reminders::snooze_target(
+        choice,
+        parse_local(now)?,
+        reminder_time,
+    ))
+}
+
 #[wasm_bindgen(js_name = snoozeTask)]
 pub fn snooze_task(task_id: &str, now: &str, minutes: u32) -> Result<JsValue, JsError> {
     let snooze = reminders::snooze(task_id, parse_local(now)?, minutes)

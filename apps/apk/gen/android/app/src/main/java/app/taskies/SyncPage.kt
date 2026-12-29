@@ -119,7 +119,9 @@ class SyncPage @MainThread constructor(private val context: Context, private val
         (0 until tasks.length()).map(tasks::getString).toSet(),
         payload.optString("occurrences").takeIf { it.isNotEmpty() },
         quietHours,
-        payload.optString("recentAlarms").takeIf { it.isNotEmpty() }?.let { Alarm.list(it) }.orEmpty())
+        payload.optString("recentAlarms").takeIf { it.isNotEmpty() }?.let { Alarm.list(it) }.orEmpty(),
+        payload.optString("intervals").takeIf { it.isNotEmpty() },
+        payload.optString("snoozeTime").takeIf { it.isNotEmpty() })
       DailySummaries.update(context, payload.optString("summary").takeIf { it.isNotEmpty() }, quietHours)
       null
     }

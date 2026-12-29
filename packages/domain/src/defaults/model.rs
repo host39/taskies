@@ -189,7 +189,7 @@ impl TaskDefaults {
         if let Some(reminders) = next.reminders {
             if reminders
                 .iter()
-                .any(|r| matches!(r, Reminder::AtDateTime { .. }))
+                .any(|r| matches!(r, Reminder::AtDateTime { .. } | Reminder::Interval { .. }))
             {
                 return Err(DomainError::invalid(
                     "reminders",

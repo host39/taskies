@@ -141,3 +141,35 @@ test("the Android schedule keeps a matching snooze's exact deadline without tagg
   expect(legacy?.occurrence).toBeUndefined();
   expect(reminders.snoozes()).toEqual([]);
 });
+
+test("a rejected Android completion does not discard the next queued action", async () => {
+  const workspace = await Workspace.open(new MemoryStore());
+  const due = { date: localDate(new Date(Date.now() + 86_400_000)), time: "10:00:00" };
+  const parent = await workspace.addTask({
+    title: "Plan the trip",
+    due,
+    reminders: [{ kind: "atDue" }],
+  });
+  const child = await workspace.addTask({ title: "Choose the date", parentId: parent.id });
+  const other = await workspace.addTask({
+    title: "Charge the phone",
+    due,
+    reminders: [{ kind: "atDue" }],
+  });
+  const at = Date.now();
+  const { schedule, schedules } = bridge(workspace, [
+    { taskId: parent.id, action: "complete", at },
+    { taskId: other.id, action: "complete", at },
+  ]);
+
+  await schedule.drain();
+  expect(workspace.task(parent.id)?.completedAt).toBeNull();
+  expect(workspace.task(child.id)?.completedAt).toBeNull();
+  expect(workspace.task(other.id)).toMatchObject({
+    title: other.title,
+    completedAt: expect.any(Number),
+  });
+
+  await schedule.schedule();
+  expect(schedules.at(-1)?.taskIds).toEqual([parent.id]);
+});

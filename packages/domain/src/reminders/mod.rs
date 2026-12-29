@@ -9,6 +9,7 @@
 //!
 //! - **At start** and **at due** ring at the date's time, or at `Options::time` for an all-day
 //!   date. **Before due** rings `minutes` before that.
+//! - **Interval** repeats from its own local date and time until completion.
 //! - **When overdue** rings at `Options::time` on each day after the task fell due, until the
 //!   task is completed or moved.
 //! - A **snooze** rings once at its time, and while it is ahead, the task's other alarms are
@@ -16,13 +17,20 @@
 //! - Completed tasks never ring. A recurring task rings for its current occurrence; completing
 //!   it moves the dates, and the reminders with them.
 
+mod interval;
 mod quiet;
+mod snooze;
 mod summary;
+pub use interval::{IntervalTicks, interval_ticks};
 pub use quiet::{QuietHours, QuietWindow};
+pub use snooze::{SnoozeChoice, SnoozeTarget, snooze_target};
 pub use summary::{DailySummary, SummarySchedule};
 
 #[cfg(test)]
 mod tests;
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 use jiff::ToSpan;
 use jiff::civil::{DateTime, Time};
@@ -85,9 +93,16 @@ pub struct Snooze {
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum Reason {
     DateTime,
+    Interval {
+        #[cfg_attr(feature = "ts", ts(type = "string"))]
+        at: DateTime,
+        minutes: u32,
+    },
     Start,
     Due,
-    BeforeDue { minutes: u32 },
+    BeforeDue {
+        minutes: u32,
+    },
     Overdue,
     Snooze,
 }
@@ -111,18 +126,6 @@ fn ring(due: &Due, options: &Options) -> DateTime {
     due.date.to_datetime(due.time.unwrap_or(options.time))
 }
 
-/// The latest "when overdue" alarm at or before `until`: the reminder time on a day after the
-/// due date.
-fn overdue(due: &Due, until: DateTime, options: &Options) -> Option<DateTime> {
-    let day = if until.time() >= options.time {
-        until.date()
-    } else {
-        until.date().checked_sub(1.day()).ok()?
-    };
-    let at = day.to_datetime(options.time);
-    (day > due.date).then_some(at)
-}
-
 /// When `reminder` first rings on a task with these dates, for the editor to show; `None` while
 /// the date it needs is missing. "When overdue" first rings on the day after the due date.
 pub fn first(
@@ -142,6 +145,7 @@ fn scheduled(
 ) -> Option<DateTime> {
     match (reminder, start, due) {
         (Reminder::AtDateTime { at }, _, _) => Some(*at),
+        (Reminder::Interval { at, minutes }, _, _) if *minutes > 0 => Some(*at),
         (Reminder::AtStart, Some(start), _) => Some(ring(start, options)),
         (Reminder::AtDue, _, Some(due)) => Some(ring(due, options)),
         (Reminder::BeforeDue { minutes }, _, Some(due)) => ring(due, options)
@@ -156,24 +160,52 @@ fn scheduled(
     }
 }
 
-/// Every alarm of one task, latest last, ignoring snoozes.
-fn candidates(task: &Task, until: DateTime, options: &Options) -> Vec<(DateTime, Reason)> {
-    let mut found = Vec::new();
-    for reminder in &task.reminders {
-        let reason = match reminder {
+/// The nearest times around a cursor for each rule. Overdue is a daily local interval.
+fn candidates<'a>(
+    task: &'a Task,
+    cursor: DateTime,
+    options: &'a Options,
+) -> impl Iterator<Item = (IntervalTicks, Reason)> + 'a {
+    task.reminders.iter().filter_map(move |reminder| {
+        let at = scheduled(reminder, task.start.as_ref(), task.due.as_ref(), options)?;
+        let reason = match *reminder {
             Reminder::AtDateTime { .. } => Reason::DateTime,
+            Reminder::Interval { at, minutes } => Reason::Interval { at, minutes },
             Reminder::AtStart => Reason::Start,
             Reminder::AtDue => Reason::Due,
-            Reminder::BeforeDue { minutes } => Reason::BeforeDue { minutes: *minutes },
+            Reminder::BeforeDue { minutes } => Reason::BeforeDue { minutes },
             Reminder::Overdue => Reason::Overdue,
         };
-        let at = match (reminder, &task.due) {
-            (Reminder::Overdue, Some(due)) => overdue(due, until, options),
-            _ => scheduled(reminder, task.start.as_ref(), task.due.as_ref(), options),
+        let ticks = match *reminder {
+            Reminder::Interval { minutes, .. } => interval_ticks(at, minutes, cursor)?,
+            Reminder::Overdue => interval_ticks(at, 24 * 60, cursor)?,
+            _ => IntervalTicks {
+                latest: (at <= cursor).then_some(at),
+                next: (at > cursor).then_some(at),
+            },
         };
-        found.extend(at.map(|at| (at, reason)));
-    }
-    found
+        Some((ticks, reason))
+    })
+}
+
+/// A fixed time still wins a tie. Use the same winner for timers and catch-up.
+fn latest(task: &Task, until: DateTime, options: &Options) -> Option<(DateTime, Reason)> {
+    candidates(task, until, options)
+        .filter_map(|(ticks, reason)| Some((ticks.latest?, reason)))
+        .max_by_key(|(at, reason)| (*at, *reason == Reason::DateTime))
+}
+
+fn next_delivery(task: &Task, after: DateTime, options: &Options) -> Option<DateTime> {
+    candidates(task, after, options)
+        .filter_map(|(ticks, _)| ticks.next)
+        .min()
+        .map(|at| options.delivery(at))
+}
+
+fn pending<'a>(task: &Task, snoozes: &'a [Snooze], after: DateTime) -> Option<&'a Snooze> {
+    snoozes
+        .iter()
+        .find(|snooze| snooze.task_id == task.id && snooze.until > after)
 }
 
 /// The alarms that ring in `(after, until]`: at most one per task (its latest), in time order.
@@ -193,23 +225,16 @@ pub fn due(
         .iter()
         .filter(|task| !task.is_completed())
         .filter_map(|task| {
-            let snooze = snoozes.iter().find(|snooze| snooze.task_id == task.id);
-            let found = match snooze {
-                // Snoozed past the window: quiet until then.
-                Some(snooze) if snooze.until > until => return None,
-                Some(snooze) if snooze.until > after => vec![(snooze.until, Reason::Snooze)],
-                _ => candidates(task, until, options),
+            let (at, reason) = match pending(task, snoozes, after) {
+                Some(snooze) => (snooze.until, Reason::Snooze),
+                None => latest(task, until, options)?,
             };
-            found
-                .into_iter()
-                .filter(|(at, _)| *at > after && *at <= until)
-                .max_by_key(|(at, reason)| (*at, *reason == Reason::DateTime))
-                .map(|(at, reason)| Alarm {
-                    task_id: task.id.clone(),
-                    at: options.delivery(at),
-                    reason,
-                    mode: task.reminder_mode,
-                })
+            (at > after && at <= until).then(|| Alarm {
+                task_id: task.id.clone(),
+                at: options.delivery(at),
+                reason,
+                mode: task.reminder_mode,
+            })
         })
         .collect();
     alarms.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.task_id.cmp(&b.task_id)));
@@ -224,44 +249,14 @@ pub fn next(
     horizon: i64,
     options: &Options,
 ) -> Option<DateTime> {
-    let until = options.cursor(after.checked_add(horizon.days()).ok()?);
-    let after = options.cursor(after);
-    let mut earliest: Option<DateTime> = None;
-    for task in tasks.iter().filter(|task| !task.is_completed()) {
-        let snooze = snoozes.iter().find(|snooze| snooze.task_id == task.id);
-        let times: Vec<DateTime> = match snooze {
-            Some(snooze) if snooze.until > after => vec![snooze.until],
-            _ => ahead(task, after, options),
-        };
-        for at in times.into_iter().filter(|at| *at > after && *at <= until) {
-            earliest = Some(earliest.map_or(at, |current| current.min(at)));
-        }
-    }
-    earliest.map(|at| options.delivery(at))
+    let until = after.checked_add(horizon.days()).ok()?;
+    upcoming(tasks, snoozes, after, until, options, 1)
+        .first()
+        .map(|alarm| alarm.at)
 }
 
-/// A task's alarm times after `after`: fixed ones, and the next "when overdue" ring.
-fn ahead(task: &Task, after: DateTime, options: &Options) -> Vec<DateTime> {
-    let mut times: Vec<DateTime> = candidates(task, after, options)
-        .into_iter()
-        .filter(|(_, reason)| *reason != Reason::Overdue)
-        .map(|(at, _)| at)
-        .collect();
-    if let (true, Some(due)) = (task.reminders.contains(&Reminder::Overdue), &task.due) {
-        // The reminder time on the first day after the due date that is still ahead.
-        let first = due.date.checked_add(1.day()).ok();
-        let mut day = first.map_or(after.date(), |first| first.max(after.date()));
-        if day.to_datetime(options.time) <= after {
-            day = day.checked_add(1.day()).unwrap_or(day);
-        }
-        times.push(day.to_datetime(options.time));
-    }
-    times
-}
-
-/// Every alarm in `(after, until]`, in time order, at most `limit`: what a phone schedules ahead
-/// with the system, since the app does not run in the background there. "When overdue" rings on
-/// each day of the window; a snooze replaces the task's other alarms until it rings.
+/// Deliveries in (after, until], ordered by time and task ID. Keep just the next
+/// delivery per task, so even a one-minute interval costs one slot in the heap.
 pub fn upcoming(
     tasks: &[Task],
     snoozes: &[Snooze],
@@ -270,77 +265,47 @@ pub fn upcoming(
     options: &Options,
     limit: usize,
 ) -> Vec<Alarm> {
+    if limit == 0 || until <= after {
+        return Vec::new();
+    }
     let after = options.cursor(after);
-    let until = options.cursor(until);
+    let mut queue: BinaryHeap<_> = tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| !task.is_completed())
+        .filter_map(|(index, task)| {
+            let snooze = pending(task, snoozes, after);
+            let at = match snooze {
+                Some(snooze) => options.delivery(snooze.until),
+                None => next_delivery(task, after, options)?,
+            };
+            (at <= until).then_some(Reverse((at, task.id.as_str(), index, snooze.is_some())))
+        })
+        .collect();
     let mut alarms = Vec::new();
-    for task in tasks.iter().filter(|task| !task.is_completed()) {
-        let alarm = |at: DateTime, reason: Reason| Alarm {
-            task_id: task.id.clone(),
+    while let Some(Reverse((at, id, index, snoozed))) = queue.pop() {
+        let task = &tasks[index];
+        // Resolve at the end of Quiet Hours to coalesce every deferred tick.
+        let reason = if snoozed {
+            Reason::Snooze
+        } else if let Some((_, reason)) = latest(task, at, options) {
+            reason
+        } else {
+            continue;
+        };
+        alarms.push(Alarm {
+            task_id: id.to_owned(),
             at,
             reason,
             mode: task.reminder_mode,
-        };
-        let snooze = snoozes.iter().find(|snooze| snooze.task_id == task.id);
-        let quiet = match snooze {
-            Some(snooze) if snooze.until > after => {
-                if snooze.until <= until {
-                    alarms.push(alarm(snooze.until, Reason::Snooze));
-                }
-                options.delivery(snooze.until)
-            }
-            _ => after,
-        };
-        for (at, reason) in candidates(task, until, options) {
-            if reason != Reason::Overdue && at > quiet && at <= until {
-                alarms.push(alarm(at, reason));
-            }
-        }
-        if let (true, Some(due)) = (task.reminders.contains(&Reminder::Overdue), &task.due) {
-            let mut day = due.date.checked_add(1.day()).ok();
-            while let Some(current) = day {
-                let at = current.to_datetime(options.time);
-                if at > until {
-                    break;
-                }
-                if at > quiet {
-                    alarms.push(alarm(at, Reason::Overdue));
-                }
-                day = current.checked_add(1.day()).ok();
-                // Skip straight to the window: a task overdue for years still costs one step.
-                if let Some(next) = day
-                    && next < quiet.date()
-                {
-                    day = Some(quiet.date());
-                }
-            }
-        }
-    }
-    alarms.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.task_id.cmp(&b.task_id)));
-    // As in due(), a fixed time wins ties. Coalesce before applying the device limit.
-    alarms.dedup_by(|later, first| {
-        if later.at != first.at || later.task_id != first.task_id {
-            return false;
-        }
-        if later.reason == Reason::DateTime {
-            first.reason = later.reason;
-        }
-        true
-    });
-    if options.quiet_hours.is_some() {
-        // Preserve the latest reason when several alarms move to the same delivery time.
-        for alarm in &mut alarms {
-            alarm.at = options.delivery(alarm.at);
-        }
-        alarms.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.task_id.cmp(&b.task_id)));
-        alarms.dedup_by(|later, first| {
-            if later.task_id != first.task_id || later.at != first.at {
-                return false;
-            }
-            first.reason = later.reason;
-            true
         });
+        if alarms.len() == limit {
+            break;
+        }
+        if let Some(next) = next_delivery(task, at, options).filter(|next| *next <= until) {
+            queue.push(Reverse((next, id, index, false)));
+        }
     }
-    alarms.truncate(limit);
     alarms
 }
 
