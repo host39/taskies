@@ -125,7 +125,7 @@ test.skipIf(!live)(
       const local = await workspace.addTask({
         title: "Review Plan",
         notes: readExisting ? "Reader-only notes" : "Writer-only notes",
-        due: { date: today },
+        due: { date: today, time: null },
       });
       return { workspace, engine, local };
     }
@@ -170,7 +170,7 @@ test.skipIf(!live)(
         projectId: project.id,
         title: "Review Plan",
         notes: expected.get(account.name),
-        due: { date: today },
+        due: { date: today, time: null },
       });
     }
     await check(writer);
