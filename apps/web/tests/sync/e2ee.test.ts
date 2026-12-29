@@ -1196,39 +1196,84 @@ describe("replacing the key", () => {
     expect(server.uploadedFiles).toBe(1);
   });
 
-  test("a pending upload resumes after a restart and another device rotates the key", async () => {
-    const server = new Server();
-    const keys = testKeys();
-    const laptop = await device(server, keys);
-    await enable(laptop);
-    const task = await laptop.workspace.addTask({ title: "Pending file", projectId: "shared" });
-    const attachment = await laptop.workspace.addAttachment(task.id, {
-      name: "queued.txt",
-      type: "text/plain",
-      bytes: new TextEncoder().encode("queued file").buffer,
-    });
-    server.breaks = { path: "/api/v1/attachments", after: 0 };
-    await laptop.sync.run(laptop.id);
-    expect(status(laptop)).toBe("offline");
-    expect(server.record("attachments", attachment.id)).toBeDefined();
-    expect(server.uploadedFiles).toBe(0);
+  test.each(["keyed", "legacy"] as const)(
+    "a pending %s upload resumes after a restart and another device rotates the key",
+    async (form) => {
+      const server = new Server();
+      const keys = testKeys();
+      const laptop = await device(server, keys);
+      await enable(laptop);
+      const task = await laptop.workspace.addTask({ title: "Pending file", projectId: "shared" });
+      const attachment = await laptop.workspace.addAttachment(task.id, {
+        name: "queued.txt",
+        type: "text/plain",
+        bytes: new TextEncoder().encode("queued file").buffer,
+      });
+      server.breaks = { path: "/api/v1/attachments", after: 0 };
+      await laptop.sync.run(laptop.id);
+      expect(status(laptop)).toBe("offline");
+      expect(server.record("attachments", attachment.id)).toBeDefined();
+      expect(server.uploadedFiles).toBe(0);
 
+      if (form === "legacy") {
+        const record = server.record("attachments", attachment.id);
+        if (!record) throw new Error("Missing attachment");
+        record.data = sealRecord(keys.read(), "attachments", attachment.id, attachment);
+        const id = syncKey(laptop.id, "attachments", attachment.id);
+        const meta = (await laptop.store.loadDevice()).meta.find((row) => row.id === id);
+        if (!meta) throw new Error("Missing attachment sequence");
+        await laptop.workspace.applyRemote({}, { meta: { put: [{ id, seq: meta.seq }] } });
+      }
+
+      const phone = await device(server);
+      await phone.sync.unlock(phone.id, PASSPHRASE);
+      await replace(phone, NEW);
+      expect(server.uploadedFiles).toBe(0);
+
+      const workspace = await Workspace.open(laptop.store);
+      const sync = await Sync.open(
+        workspace,
+        laptop.store,
+        { taskies: new TaskiesAdapter(server.fetch) },
+        { keys }
+      );
+      await sync.unlock(laptop.id, NEW);
+      expect(server.uploadedFiles).toBe(1);
+
+      expect(await (await phone.sync.download(attachment.id))?.text()).toBe("queued file");
+    },
+    20_000
+  );
+
+  test("undo restores a synced attachment after rotation when its file is only on the server", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    await enable(laptop);
+    const task = await laptop.workspace.addTask({
+      title: "Attachment to keep",
+      projectId: "shared",
+    });
+    const attachment = await laptop.workspace.addAttachment(task.id, {
+      name: "keep.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("keep this file").buffer,
+    });
+    await laptop.sync.run(laptop.id);
+    const stored = server.files.get(attachment.id);
     const phone = await device(server);
     await phone.sync.unlock(phone.id, PASSPHRASE);
+    expect(await phone.workspace.blob(attachment.id)).toBeUndefined();
+
+    await phone.workspace.deleteAttachment(attachment.id);
+    await phone.sync.run(phone.id);
+    expect(server.record("attachments", attachment.id)?.data).toBeNull();
     await replace(phone, NEW);
-    expect(server.uploadedFiles).toBe(0);
+    await phone.workspace.undo();
+    await phone.sync.run(phone.id);
 
-    const workspace = await Workspace.open(laptop.store);
-    const sync = await Sync.open(
-      workspace,
-      laptop.store,
-      { taskies: new TaskiesAdapter(server.fetch) },
-      { keys }
-    );
-    await sync.unlock(laptop.id, NEW);
+    expect(await (await phone.sync.download(attachment.id))?.text()).toBe("keep this file");
+    expect(server.files.get(attachment.id)).toEqual(stored);
     expect(server.uploadedFiles).toBe(1);
-
-    expect(await (await phone.sync.download(attachment.id))?.text()).toBe("queued file");
   }, 20_000);
 
   test("a legacy attachment opens after rotation without being uploaded again", async () => {

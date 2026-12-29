@@ -140,7 +140,7 @@ export type StoredSnooze = Snooze & {
 export type SyncMeta = {
   id: string;
   seq: number;
-  /** The sealed Taskies attachment record at this sequence, kept for file reads and retries. */
+  /** The last sealed Taskies attachment record, retained through a tombstone for Undo. */
   attachmentRecord?: Envelope;
   move?: ProjectMove;
   desktopSnoozes?: StoredSnooze[];
