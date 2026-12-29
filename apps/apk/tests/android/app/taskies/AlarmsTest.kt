@@ -396,6 +396,39 @@ class AlarmsTest {
   }
 
   @Test
+  fun aQueuedOldCompleteDoesNotDiscardAQuietDeferredOccurrence() {
+    check(directory.mkdir())
+    val original = TimeZone.getDefault()
+    TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    val now = Instant.now()
+    val old = Alarm(-151, "walk", "Walk", "Due", now.minusSeconds(120).toEpochMilli(),
+      "once", occurrence = "2026-12-10")
+    val next = Alarm(-152, old.taskId, old.title, "Due", now.minusSeconds(30).toEpochMilli(),
+      "once", occurrence = "2026-12-11")
+    val options = hoursAround(now, start = -60, end = 1800)
+    val dates = JSONObject().put(next.taskId, next.occurrence).toString()
+    val tasks = setOf(next.taskId)
+    try {
+      Alarms.replace(context, listOf(old.markFired()))
+      Alarms.act(context, old, "complete")
+      Alarms.update(context, listOf(next), tasks, dates, options)
+      Alarms.update(context, emptyList(), tasks, dates, options, recentAlarms = listOf(next))
+
+      val deferred = Alarm.list(saved.readText()).single()
+      assertEquals(next.id, deferred.id)
+      assertEquals(next.at, deferred.at)
+      assertTrue(deferred.quietDeferred && !deferred.fired)
+      assertNotNull(fire(next.id))
+      assertEquals(old.occurrence, Alarms.take(context).getJSONObject(0).getString("occurrence"))
+    } finally {
+      TimeZone.setDefault(original)
+      Alarms.replace(context, emptyList())
+      listOf(old, next).forEach { fire(it.id)?.cancel() }
+      directory.deleteRecursively()
+    }
+  }
+
+  @Test
   fun reminderRefreshKeepsNativeDeadlineAndAdoptsOneWebSnooze() {
     check(directory.mkdir())
     val now = System.currentTimeMillis()
