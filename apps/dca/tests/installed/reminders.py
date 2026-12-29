@@ -77,6 +77,38 @@ def notification_session(profile, action):
         detach_document_portal(profile / "runtime")
 
 
+def tray_quit(environment):
+    """Resolve the installed app's Quit item on this fixture's private session bus."""
+    menu = "/org/ayatana/NotificationItem/tray_icon_tray_app_main/Menu"
+
+    def call(owner, path, method, *args, check=True):
+        return subprocess.run(
+            ["gdbus", "call", "--session", "--timeout", "2", "--dest", owner,
+             "--object-path", path, "--method", method, *args],
+            env=environment, text=True, capture_output=True, timeout=5, check=check,
+        ).stdout.strip()
+
+    def bus(method, *args):
+        return call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus." + method, *args)
+
+    def find():
+        for owner in re.findall(r"'(:\d+\.\d+)'", bus("ListNames")):
+            layout = call(owner, menu, "com.canonical.dbusmenu.GetLayout", "0", "1", "['label']", check=False)
+            item = re.search(r"\((\d+), \{'label': <'Quit'>\}", layout)
+            if item and "<'Show Taskies'>" in layout:
+                return owner, item[1]
+
+    owner, item = wait_for("the Taskies tray menu", find)
+
+    def quit_app():
+        # Closing the window hides Taskies. Killing the driver's process group can interrupt
+        # WebKit's localStorage transaction, so quit the app before WebDriver cleans up.
+        call(owner, menu, "com.canonical.dbusmenu.Event", item, "clicked", "<0>", "0")
+        wait_for("Taskies to quit", lambda: bus("NameHasOwner", owner) == "(false,)")
+
+    return quit_app
+
+
 def input_value(driver, selector, value):
     driver.element(selector)
     driver.run(
@@ -146,6 +178,7 @@ def exercise(binary, profile, action):
     with notification_session(profile, action) as (environment, journal):
         with launch(binary, environment, private_bus=False) as driver:
             input_value(driver, 'main select[aria-label="Show"]', "all")
+            quit_app = tray_quit(environment)
             add_reminder(driver, title)
             driver.element(checkbox)
             if checked(driver):
@@ -177,6 +210,7 @@ def exercise(binary, profile, action):
                 remaining = deadline - driver.run("return Date.now();")
                 assert 14 * 60_000 < remaining <= 15 * 60_000, "The snooze did not defer by 15 minutes."
                 assert not checked(driver), "Snoozing a reminder completed the task."
+            quit_app()
         if action != "open":
             with launch(binary, environment, private_bus=False) as driver:
                 input_value(driver, 'main select[aria-label="Show"]', "all")
@@ -199,7 +233,7 @@ def main():
         parser.error("provide an executable installed Taskies binary or AppImage")
     if not os.environ.get("DISPLAY"):
         parser.error("use a Linux X11 display, for example xvfb-run")
-    for command in ("WebKitWebDriver", "dbus-daemon", "dbus-monitor", "dunst", "dunstctl"):
+    for command in ("WebKitWebDriver", "dbus-daemon", "dbus-monitor", "gdbus", "dunst", "dunstctl"):
         if not shutil.which(command):
             parser.error(f"{command} is required")
     for action in (args.action,) if args.action else ACTION_KEYS:
