@@ -3,4 +3,4 @@
 /**
  * When a task reminds the user.
  */
-export type Reminder = { "kind": "atDateTime", at: string, } | { "kind": "atStart" } | { "kind": "atDue" } | { "kind": "beforeDue", minutes: number, } | { "kind": "overdue" };
+export type Reminder = { "kind": "atDateTime", at: string, } | { "kind": "interval", at: string, minutes: number, } | { "kind": "atStart" } | { "kind": "atDue" } | { "kind": "beforeDue", minutes: number, } | { "kind": "overdue" };

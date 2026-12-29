@@ -16,8 +16,12 @@ import android.media.RingtoneManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.AtomicFile
 import androidx.core.app.NotificationCompat
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.time.LocalDateTime
 import java.util.TimeZone
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,10 +52,40 @@ class Alarm(
   val occurrence: String? = null,
   /** Delivery was deferred while preserving this raw time. */
   val quietDeferred: Boolean = false,
+  val intervalTick: Boolean = false,
+  /** Outbox receipt, persisted with the absolute deadline until the web app reads it. */
+  val snoozePressedAt: Long? = null,
+  /** A null occurrence is a known one-off retry when this flag is set. */
+  val snoozeScopeKnown: Boolean = false,
 ) {
   /** Rings like an alarm rather than as a single notification. */
   val loud: Boolean
     get() = mode != "once"
+
+  internal data class Notice(
+    val id: Int, val at: Long, val taskId: String, val occurrence: String?, val intervalTick: Boolean,
+  ) {
+    fun matches(alarm: Alarm): Boolean =
+      id == alarm.id && at == alarm.at && taskId == alarm.taskId && occurrence == alarm.occurrence
+  }
+
+  internal fun notice(): Notice = Notice(id, at, taskId, occurrence, intervalTick)
+
+  internal fun markNotice(notification: Notification) {
+    notification.extras.putString(RING_TASK, taskId)
+    notification.extras.putString(RING_OCCURRENCE, occurrence)
+    notification.extras.putBoolean(RING_INTERVAL, intervalTick)
+  }
+
+  internal fun markSounding(notification: Notification) {
+    notification.flags = notification.flags or Notification.FLAG_INSISTENT
+    markNotice(notification)
+  }
+
+  internal fun matchesSounding(notification: Notification): Boolean =
+    notification.flags and Notification.FLAG_INSISTENT != 0 &&
+      notification.extras?.getString(RING_TASK) == taskId &&
+      notification.extras?.getString(RING_OCCURRENCE) == occurrence
 
   fun json(): JSONObject = JSONObject()
     .put("id", id)
@@ -65,16 +99,33 @@ class Alarm(
     .put("zone", zoneId)
     .put("occurrence", occurrence)
     .put("quietDeferred", true.takeIf { quietDeferred })
+    .put("intervalTick", true.takeIf { intervalTick })
+    .put("snoozePressedAt", snoozePressedAt)
+    .put("snoozeScopeKnown", true.takeIf { snoozeScopeKnown })
 
   /** The same alarm at another time (a snooze). */
-  fun snoozeAt(time: Long): Alarm =
-    Alarm(id, taskId, title, body, time, mode, snoozed = true, occurrence = occurrence)
+  fun snoozeAt(time: Long, pressedAt: Long? = null): Alarm =
+    Alarm(id, taskId, title, body, time, mode, snoozed = true, occurrence = occurrence,
+      intervalTick = intervalTick, snoozePressedAt = pressedAt,
+      snoozeScopeKnown = snoozeScopeKnown || pressedAt != null)
+
+  fun snoozeReceipt(): JSONObject? = snoozePressedAt?.let { pressed ->
+    JSONObject().put("taskId", taskId).put("action", "snooze").put("at", pressed)
+      .put("deadline", at).put("occurrence", occurrence)
+  }
+
+  fun clearSnoozeReceipt(): Alarm = if (snoozePressedAt == null) this else
+    Alarm(id, taskId, title, body, at, mode, snoozed, fired, legacySnooze, zoneId, occurrence,
+      quietDeferred, intervalTick, snoozeScopeKnown = snoozeScopeKnown)
 
   fun markFired(): Alarm =
-    Alarm(id, taskId, title, body, at, mode, snoozed, fired = true, zoneId = zoneId, occurrence = occurrence)
+    Alarm(id, taskId, title, body, at, mode, snoozed, fired = true, zoneId = zoneId,
+      occurrence = occurrence, intervalTick = intervalTick, snoozePressedAt = snoozePressedAt,
+      snoozeScopeKnown = snoozeScopeKnown)
 
   fun withQuietDelay(value: Boolean): Alarm = if (quietDeferred == value) this else
-    Alarm(id, taskId, title, body, at, mode, snoozed, fired, legacySnooze, zoneId, occurrence, value)
+    Alarm(id, taskId, title, body, at, mode, snoozed, fired, legacySnooze, zoneId, occurrence,
+      value, intervalTick, snoozePressedAt, snoozeScopeKnown)
 
   /** Keep the scheduled local time if the device changed zones while Taskies was asleep. */
   fun inZone(zone: TimeZone): Alarm {
@@ -88,10 +139,21 @@ class Alarm(
       }.timeInMillis
     }
     return Alarm(id, taskId, title, body, time, mode, fired = fired, zoneId = zone.id,
-      occurrence = occurrence, quietDeferred = quietDeferred)
+      occurrence = occurrence, quietDeferred = quietDeferred, intervalTick = intervalTick)
   }
 
   companion object {
+    private const val RING_TASK = "app.taskies.alarm.ringTask"
+    private const val RING_OCCURRENCE = "app.taskies.alarm.ringOccurrence"
+    private const val RING_INTERVAL = "app.taskies.alarm.ringInterval"
+
+    internal fun visibleNotice(id: Int, notification: Notification): Notice? {
+      val extras = notification.extras ?: return null
+      val taskId = extras.getString(RING_TASK)?.takeIf { it.isNotEmpty() } ?: return null
+      return Notice(id, notification.`when`, taskId, extras.getString(RING_OCCURRENCE),
+        extras.getBoolean(RING_INTERVAL))
+    }
+
     fun parse(item: JSONObject): Alarm = Alarm(
       id = item.getInt("id"),
       taskId = item.getString("taskId"),
@@ -106,6 +168,9 @@ class Alarm(
       zoneId = item.optString("zone").takeIf { it.isNotEmpty() },
       occurrence = item.optString("occurrence").takeIf { it.isNotEmpty() },
       quietDeferred = item.optBoolean("quietDeferred"),
+      intervalTick = item.optBoolean("intervalTick"),
+      snoozePressedAt = if (item.isNull("snoozePressedAt")) null else item.getLong("snoozePressedAt"),
+      snoozeScopeKnown = item.optBoolean("snoozeScopeKnown") || !item.isNull("snoozePressedAt"),
     )
 
     /** The alarms of a JSON array. */
@@ -131,9 +196,11 @@ object Alarms {
   const val ALARMS = "alarms"
 
   const val FIRE = "app.taskies.alarm.FIRE"
+  const val INTERVAL_WAKE = "app.taskies.alarm.INTERVAL_WAKE"
   const val QUIET = "app.taskies.alarm.QUIET"
   const val COMPLETE = "app.taskies.alarm.COMPLETE"
   const val SNOOZE = "app.taskies.alarm.SNOOZE"
+  const val SNOOZE_OPTIONS = "app.taskies.alarm.SNOOZE_OPTIONS"
   const val DISMISS = "app.taskies.alarm.DISMISS"
 
   /** The intent extra that carries an alarm as JSON. */
@@ -153,7 +220,26 @@ object Alarms {
 
   private val lock = Any()
 
-  private data class Schedule(val rows: List<Alarm>, val quiet: ReminderQuietHours)
+  private data class Schedule(
+    val rows: List<Alarm>,
+    val quiet: ReminderQuietHours,
+    val intervals: List<IntervalReminder> = emptyList(),
+    val snoozeTime: String? = null,
+  ) {
+    fun pausedScopes() = intervals.filter { it.awaitingCompletion }.mapTo(mutableSetOf()) {
+      it.key.taskId to it.key.occurrence
+    }
+  }
+
+  private data class ReminderActions(
+    val completions: Set<Pair<String, String?>>,
+    val snoozes: Map<String, JSONObject>,
+  ) {
+    fun completes(taskId: String, occurrence: String?) = (taskId to occurrence) in completions
+  }
+
+  private data class IntervalDue(val interval: IntervalReminder, val nominal: LocalDateTime, val alarm: Alarm)
+  private data class IntervalWake(val alarm: Alarm, val at: Long)
 
   /** Called when the person acts, so a running app takes the action at once. */
   @Volatile var listener: (() -> Unit)? = null
@@ -164,7 +250,7 @@ object Alarms {
   fun replace(context: Context, alarms: List<Alarm>) {
     synchronized(lock) {
       val old = scheduled(context)
-      install(context, old.rows, alarms, quiet = old.quiet)
+      install(context, old.rows, Schedule(alarms, old.quiet, snoozeTime = old.snoozeTime))
     }
   }
 
@@ -176,30 +262,61 @@ object Alarms {
     occurrences: String? = null,
     quietHours: JSONObject? = null,
     recentAlarms: List<Alarm> = emptyList(),
+    intervals: String? = null,
+    snoozeTime: String? = null,
   ) = synchronized(lock) {
     val current = occurrences?.let { JSONObject(it) }
-    // A changed zone moves a timer's epoch, but leaves its occurrence unchanged.
-    // A legacy schedule or alarm cannot tell us whether the task advanced.
+    // A legacy null occurrence cannot tell us whether the task advanced. A newly committed
+    // one-off snooze has a known null occurrence even after its action receipt is drained.
     fun matches(alarm: Alarm): Boolean =
-      current == null || alarm.occurrence == null || current.optString(alarm.taskId) == alarm.occurrence
+      current == null || (alarm.occurrence == null && !alarm.snoozeScopeKnown) ||
+        current.knownOccurrence(alarm.taskId) == alarm.occurrence
     val now = System.currentTimeMillis()
     val zone = TimeZone.getDefault()
-    val (persisted, previousQuiet) = scheduled(context, zone)
-    val pending = reminderActions(queued(context))
+    val stored = scheduled(context, zone)
+    val (persisted, previousQuiet, previousIntervals) = stored
     val quiet = ReminderQuietHours(quietHours, zone)
     // Reject invalid settings before altering the current schedule.
     quiet.delay(now)
+    val drafts = IntervalReminder.parse(intervals?.let(::JSONArray), quiet.localDateTime(now))
+    // Preserve native receipts before any of the superseded alarm rows leave the schedule.
+    val pending = reminderActions(queued(context, stored, checkpoint = true))
+    cancelStaleNotices(context, persisted, taskIds, current)
+    val byKey = previousIntervals.associateBy { it.key }
+    // A full workspace snapshot confirms whether a drained Complete actually closed the task.
+    // Without that snapshot, keep holding the same occurrence through the queue handoff.
+    val previouslyPaused = if (current == null) stored.pausedScopes() else emptySet()
+    val tracks = drafts.filter { draft ->
+      draft.key.taskId in taskIds &&
+        (current == null || current.knownOccurrence(draft.key.taskId) == draft.key.occurrence)
+    }.map { draft ->
+      draft.copy(cursor = byKey[draft.key]?.cursor ?: draft.cursor,
+        awaitingCompletion = (draft.key.taskId to draft.key.occurrence) in previouslyPaused ||
+          pending.completes(draft.key.taskId, draft.key.occurrence))
+    }
+    val paused = tracks.filter { it.awaitingCompletion }.mapTo(mutableSetOf()) {
+      it.key.taskId to it.key.occurrence
+    }
+    fun blocked(alarm: Alarm): Boolean =
+      (alarm.taskId to alarm.occurrence) in paused || pending.completes(alarm.taskId, alarm.occurrence)
     val boot = bootCount(context)
     val previous = read(context, RESTORED_BOOT)?.toIntOrNull()
     val recent = recentAlarms.filter(::matches).associateBy { it.id }
     val deferred = mutableSetOf<Int>()
-    val old = inCurrentZone(persisted.filter(::matches), pending, zone).map { alarm ->
-      val wasQuiet = alarm.quietDeferred || previousQuiet.delay(alarm.at) > alarm.at || quiet.delay(now) > now
-      if (alarm.fired || alarm.at > now || !wasQuiet || alarm.taskId !in taskIds) return@map alarm
+    val activeRows = persisted.filter { alarm ->
+      // A legacy timer may lack occurrence metadata, but stale delivery history cannot authorize opening a notice.
+      matches(alarm) && (!alarm.fired || current == null ||
+        alarm.occurrence == current.knownOccurrence(alarm.taskId))
+    }
+    val old = inCurrentZone(activeRows, pending, zone).map { alarm ->
+      if (alarm.fired || alarm.at > now || alarm.taskId !in taskIds) return@map alarm
       if (alarm.snoozed) {
+        // A refresh can run before Android delivers a retry whose persisted deadline passed.
         deferred += alarm.id
         return@map alarm
       }
+      val wasQuiet = alarm.quietDeferred || previousQuiet.delay(alarm.at) > alarm.at || quiet.delay(now) > now
+      if (!wasQuiet) return@map alarm
       val valid = recent[alarm.id]?.inZone(zone)?.takeIf {
         it.taskId == alarm.taskId && it.occurrence == alarm.occurrence && it.at == alarm.at
       }
@@ -207,106 +324,153 @@ object Alarms {
       valid ?: alarm
     }
     val recovering = needsRecovery(context, boot, previous, now)
-    val kept = old.filter { it.taskId in taskIds && it.at > now - DELIVERY_HISTORY && it.fired }
+    val kept = old.filter { it.taskId in taskIds && it.fired &&
+      (it.at > now - DELIVERY_HISTORY || it.snoozePressedAt != null) }
     val retries = old.asSequence()
       .filter { it.taskId in taskIds && quiet.wakeTime(it.at, now) > now && !it.fired }
       .filter { alarm ->
-        val action = pending[alarm.taskId]
-        !alarm.hasPendingComplete(action) && (alarm.snoozed || alarm.isLegacySnooze(action))
+        val action = pending.snoozes[alarm.taskId]
+        ((alarm.taskId to alarm.occurrence) in paused || !blocked(alarm)) &&
+          (alarm.snoozed || alarm.isLegacySnooze(action))
       }
       .map { if (it.snoozed) it else it.snoozeAt(it.at) }
       .groupBy { it.taskId }
       .mapValues { (_, entries) -> entries.maxBy { it.at } }
       .toMutableMap()
-    val firedIds = kept.mapTo(mutableSetOf()) { it.id }
+    val overdueRetries = old.filter { it.snoozed && !it.fired && it.at <= now && it.id in deferred }
     val recentSnoozes = old.asSequence()
-      .filter { it.snoozed && it.at <= now && it.at > now - DELIVERY_HISTORY }
+      .filter { it.snoozed && it.at <= now && (it.at > now - DELIVERY_HISTORY || it.snoozePressedAt != null) }
       .groupBy { it.taskId }
       .mapValues { (_, entries) -> entries.maxOf { it.at } }
     for (alarm in alarms.filter { it.snoozed && matches(it) }.sortedByDescending { it.at }) {
       val previous = recentSnoozes[alarm.taskId]
-      if (alarm.taskId !in taskIds || quiet.wakeTime(alarm.at, now) <= now || alarm.id in firedIds ||
-        (previous != null && (alarm.legacySnooze || alarm.at - SNOOZE_MINUTES * 60_000L <= previous)) ||
-        alarm.hasPendingComplete(pending[alarm.taskId])
+      if (alarm.taskId !in taskIds || quiet.wakeTime(alarm.at, now) <= now ||
+        overdueRetries.any { it.taskId == alarm.taskId && it.occurrence == alarm.occurrence } ||
+        (previous != null && (alarm.legacySnooze || alarm.at <= previous)) || blocked(alarm)
       ) continue
       retries.putIfAbsent(alarm.taskId, alarm.snoozeAt(alarm.at))
     }
     // Startup work can precede the boot broadcast. At other times, claim only
     // already scheduled alarms matched by a fresh read of the task's reminders.
     val checked = if (recovering || deferred.isNotEmpty()) {
-      catchUp(context, old, pending, retries.keys, now, quiet, taskIds) {
+      catchUp(context, Schedule(old, quiet, tracks, snoozeTime), pending, now, taskIds,
+        includeIntervals = recovering || overdueRetries.isNotEmpty(),
+        snoozing = retries.values.mapTo(mutableSetOf()) { it.taskId to it.occurrence }) {
         it.id in deferred || (recovering && !it.quietDeferred)
       }
-    } else old
-    val claimed = checked.filter {
-      it.taskId in taskIds && it.fired && (it.at > now - DELIVERY_HISTORY || (recovering && it.snoozed))
+    } else Schedule(old, quiet, tracks, snoozeTime)
+    val claimed = checked.rows.filter {
+      it.taskId in taskIds && it.fired &&
+        (it.at > now - DELIVERY_HISTORY || it.snoozePressedAt != null || (recovering && it.snoozed))
     }
-    val waiting = checked.filter { alarm ->
+    val waiting = checked.rows.filter { alarm ->
       val wake = quiet.wakeTime(alarm.at, now)
       val retry = retries[alarm.taskId]?.let { quiet.wakeTime(it.at, now) } ?: now
       alarm.id in deferred && !alarm.fired && !alarm.snoozed && wake > retry &&
-        !alarm.hasPendingComplete(pending[alarm.taskId])
+        !blocked(alarm)
     }
-    val known = (claimed + waiting + retries.values).mapTo(mutableSetOf()) { it.id }
+    val heldRetries = overdueRetries.filter { (it.taskId to it.occurrence) in paused &&
+      retries[it.taskId]?.id != it.id }
+    val known = (claimed + waiting + heldRetries + retries.values).mapTo(mutableSetOf()) { it.id }
     val next = alarms.map { it.inZone(zone) }.filter { alarm ->
       val wake = quiet.wakeTime(alarm.at, now)
       val retry = retries[alarm.taskId]?.let { quiet.wakeTime(it.at, now) } ?: now
-      !alarm.snoozed && matches(alarm) && !alarm.hasPendingComplete(pending[alarm.taskId]) &&
+      !alarm.snoozed && matches(alarm) && !blocked(alarm) &&
         alarm.id !in known && wake > retry
     }
-    install(context, persisted, claimed + retries.values + waiting + next, now, quiet = quiet)
+    install(context, persisted, checked.copy(rows = claimed + retries.values + heldRetries + waiting + next), now)
     rememberBoot(context, boot)
+  }
+
+  private fun JSONObject?.knownOccurrence(taskId: String): String? =
+    this?.takeUnless { it.isNull(taskId) }?.optString(taskId)?.ifEmpty { null }
+
+  private fun cancelStaleNotices(
+    context: Context, previous: List<Alarm>, taskIds: Set<String>, current: JSONObject?,
+  ) {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    // Run before catch-up posts anything. A newer delivery can reuse an interval's notification ID.
+    val obsolete = manager.activeNotifications.mapNotNull { posted ->
+      if (posted.tag != null) return@mapNotNull null
+      val notification = posted.notification
+      val saved = previous.singleOrNull { it.fired && it.id == posted.id && it.at == notification.`when` }?.notice()
+      val marked = Alarm.visibleNotice(posted.id, notification)
+      val notice = if (marked != null) {
+        saved?.takeIf { it.taskId == marked.taskId && it.occurrence == marked.occurrence } ?: marked
+      } else {
+        // Older versions only marked loud notices. Use a matching alarm and the reminder category.
+        saved?.takeIf {
+          notification.category == NotificationCompat.CATEGORY_REMINDER ||
+            notification.category == NotificationCompat.CATEGORY_ALARM
+        }
+      } ?: return@mapNotNull null
+      val occurrence = current.knownOccurrence(notice.taskId)
+      notice.takeIf { it.taskId !in taskIds || (current != null && occurrence != it.occurrence) }
+    }
+    // No task action is implied by reconciling obsolete notices.
+    ReminderNotifications.cancel(context, obsolete.mapTo(mutableSetOf()) { it.id })
+    for (notice in obsolete) {
+      cancelQuietTimer(context, notice)
+      AlarmActivity.close(notice)
+    }
   }
 
   private fun install(
     context: Context,
     old: List<Alarm>,
-    next: List<Alarm>,
+    next: Schedule,
     after: Long = System.currentTimeMillis(),
     keepDueTimers: Boolean = false,
-    quiet: ReminderQuietHours,
   ) {
+    val quiet = next.quiet
+    val paused = next.pausedScopes()
+    val pending = reminderActions(queued(context))
+    val timers = next.rows.filter { !it.fired && (it.taskId to it.occurrence) !in paused &&
+      !pending.completes(it.taskId, it.occurrence) }
     // A permission refresh must not remove a due timer Android is about to deliver.
-    val due = if (keepDueTimers) next.filter { !it.fired && quiet.wakeTime(it.at, after) <= after }
+    val due = if (keepDueTimers) timers.filter { quiet.wakeTime(it.at, after) <= after }
       .associateBy { it.id } else emptyMap()
     // Cancel only the delivery timer. A notification already ringing owns its quiet timer.
     val manager = context.getSystemService(AlarmManager::class.java)
     for (alarm in old) {
       if (!alarm.fired && due[alarm.id]?.at != alarm.at) manager.cancel(broadcast(context, FIRE, alarm))
     }
-    save(context, next.map { alarm ->
+    save(context, next.copy(rows = next.rows.map { alarm ->
       alarm.withQuietDelay(!alarm.fired && quiet.wakeTime(alarm.at, after) > alarm.at)
-    }, quiet)
-    for (alarm in next) {
+    }))
+    for (alarm in timers) {
       val wake = quiet.wakeTime(alarm.at, after)
-      if (!alarm.fired && wake > after) schedule(context, alarm, wake)
+      if (wake > after) schedule(context, alarm, wake)
     }
+    armIntervals(context, next, after)
   }
 
-  private fun reminderActions(actions: JSONArray): Map<String, JSONObject> = buildMap {
+  private fun reminderActions(actions: JSONArray): ReminderActions {
+    val completions = mutableSetOf<Pair<String, String?>>()
+    val snoozes = mutableMapOf<String, JSONObject>()
     for (index in 0 until actions.length()) {
       val action = actions.optJSONObject(index) ?: continue
-      if (action.optString("action") in setOf("complete", "snooze")) {
-        put(action.optString("taskId"), action)
+      val taskId = action.optString("taskId")
+      when (action.optString("action")) {
+        "complete" -> completions += taskId to action.knownOccurrence("occurrence")
+        "snooze" -> snoozes[taskId] = action
       }
     }
+    return ReminderActions(completions, snoozes)
   }
-
-  private fun Alarm.hasPendingComplete(action: JSONObject?): Boolean =
-    action?.optString("action") == "complete" &&
-      action.optString("occurrence").ifEmpty { null } == occurrence
 
   // #343 already persisted the exact retry, without an explicit snooze marker.
   private fun Alarm.isLegacySnooze(action: JSONObject?): Boolean =
     occurrence == null && action != null && !action.has("occurrence") &&
-      action.optString("action") == "snooze" && at == action.optLong("at") + SNOOZE_MINUTES * 60_000L
+      action.optString("action") == "snooze" && !action.has("deadline") &&
+      at == action.optLong("at") + SNOOZE_MINUTES * 60_000L
 
   private fun inCurrentZone(
     alarms: List<Alarm>,
-    actions: Map<String, JSONObject>,
+    actions: ReminderActions,
     zone: TimeZone,
   ): List<Alarm> = alarms.map {
-    if (!it.snoozed && !it.fired && it.isLegacySnooze(actions[it.taskId])) it.snoozeAt(it.at)
+    if (!it.snoozed && !it.fired && it.isLegacySnooze(actions.snoozes[it.taskId])) it.snoozeAt(it.at)
     else it.inZone(zone)
   }
 
@@ -333,24 +497,31 @@ object Alarms {
     if (!File(context.filesDir, SCHEDULED).exists()) return@synchronized
     val now = System.currentTimeMillis()
     val zone = TimeZone.getDefault()
-    val (old, quiet) = scheduled(context, zone)
+    val stored = scheduled(context, zone)
+    val (old, quiet) = stored
     val pending = reminderActions(queued(context))
     val alarms = inCurrentZone(old, pending, zone)
     val boot = bootCount(context)
     val previous = read(context, RESTORED_BOOT)?.toIntOrNull()
     val recovering = needsRecovery(context, boot, previous, now)
     val futureSnoozes = alarms.filter { it.snoozed && !it.fired && quiet.wakeTime(it.at, now) > now }
-      .groupBy { it.taskId }.mapValues { (_, entries) -> entries.maxBy { it.at } }
-    val claimed = if (afterBoot && (boot == null || boot != previous)) {
-      catchUp(context, alarms, pending, futureSnoozes.keys, now, quiet)
-    } else alarms
-    val next = claimed.filter { alarm ->
-      if (alarm.hasPendingComplete(pending[alarm.taskId])) return@filter alarm.fired
-      val snooze = futureSnoozes[alarm.taskId]
+      .groupBy { it.taskId to it.occurrence }.mapValues { (_, entries) -> entries.maxBy { it.at } }
+    val restoreMissed = afterBoot && (boot == null || boot != previous)
+    val dueRetry = !recovering && alarms.any { it.snoozed && !it.fired && quiet.wakeTime(it.at, now) <= now }
+    val claimed = if (restoreMissed || dueRetry) {
+      catchUp(context, stored.copy(rows = alarms), pending, now) { restoreMissed || it.snoozed }
+    } else stored.copy(rows = alarms)
+    val paused = claimed.pausedScopes()
+    val next = claimed.rows.filter { alarm ->
+      val scope = alarm.taskId to alarm.occurrence
+      if (scope in paused || pending.completes(alarm.taskId, alarm.occurrence)) {
+        return@filter alarm.fired || (scope in paused && alarm.snoozed)
+      }
+      val snooze = futureSnoozes[alarm.taskId to alarm.occurrence]
       alarm.fired || snooze == null || alarm === snooze || (!alarm.snoozed &&
         quiet.wakeTime(alarm.at, now) > quiet.wakeTime(snooze.at, now))
     }
-    install(context, old, next, now, keepDueTimers = !afterBoot, quiet = quiet)
+    install(context, old, claimed.copy(rows = next), now, keepDueTimers = !afterBoot)
     // A permission or package broadcast can precede BOOT_COMPLETED. Leave the
     // previous boot marker in place until the missed alarms are actually claimed.
     if (afterBoot || !recovering) rememberBoot(context, boot)
@@ -359,50 +530,156 @@ object Alarms {
 
   private fun catchUp(
     context: Context,
-    alarms: List<Alarm>,
-    pending: Map<String, JSONObject>,
-    snoozedUntilLater: Set<String>,
+    schedule: Schedule,
+    pending: ReminderActions,
     now: Long,
-    quiet: ReminderQuietHours,
     activeTasks: Set<String>? = null,
+    includeIntervals: Boolean = true,
+    snoozing: Set<Pair<String, String?>> = emptySet(),
     claim: (Alarm) -> Boolean = { true },
-  ): List<Alarm> {
-    val delivered = alarms.filter { it.fired }.groupBy { it.taskId }
+  ): Schedule {
+    val quiet = schedule.quiet
+    val delivered = schedule.rows.filter { it.fired }.groupBy { it.taskId to it.occurrence }
       .mapValues { (_, entries) -> entries.maxOf { it.at } }
-    val missed = alarms.filter {
+    val paused = schedule.pausedScopes()
+    val regular = schedule.rows.filter {
       !it.fired && claim(it) && quiet.wakeTime(it.at, now) <= now &&
-        (activeTasks == null || it.taskId in activeTasks) &&
-        !it.hasPendingComplete(pending[it.taskId])
-    }.groupBy { it.taskId }
-    var result = alarms
-    for ((taskId, entries) in missed) {
-      // Snooze wins when the end of quiet hours makes several reminders due together.
+        (activeTasks == null || it.taskId in activeTasks) && (it.taskId to it.occurrence) !in paused &&
+        !pending.completes(it.taskId, it.occurrence)
+    }
+    val intervalDue = if (includeIntervals) dueIntervals(schedule, pending, now, activeTasks) else emptyList()
+    val due = (regular + intervalDue.map { it.alarm }).groupBy { it.taskId }
+    val byTask = intervalDue.groupBy { it.alarm.taskId }
+    var result = schedule
+    for ((taskId, entries) in due) {
+      // At the same effective time Snooze wins. At the same raw time prefer an ordinary reminder.
       val latest = entries.maxWith(compareBy<Alarm> { quiet.delay(it.at) }
-        .thenBy { quiet.enabled && it.snoozed }.thenBy { it.at })
-      result = result.map { if (it in entries) it.markFired() else it }
-      // Claim one task at a time before posting. A restart can still recover
-      // the other tasks if the process stops while posting this notification.
-      save(context, result, quiet)
-      if (taskId !in snoozedUntilLater && latest.at > (delivered[taskId] ?: Long.MIN_VALUE)) {
-        deliver(context, latest)
+        .thenBy { (quiet.enabled || taskId in byTask) && it.snoozed }
+        .thenBy { it.at }.thenBy { !it.intervalTick })
+      val cursors = byTask[taskId].orEmpty().associate { it.interval.key to it.nominal }
+      val waitsForSnooze = (taskId to latest.occurrence) in snoozing || schedule.rows.any {
+        !it.fired && it.taskId == taskId && it.occurrence == latest.occurrence &&
+          (it.snoozed || it.isLegacySnooze(pending.snoozes[taskId])) && quiet.wakeTime(it.at, now) > now
       }
+      val intervalTick = latest.intervalTick && latest !in regular
+      val canRing = !waitsForSnooze &&
+        latest.at > (delivered[taskId to latest.occurrence] ?: Long.MIN_VALUE) &&
+        (!intervalTick || !isSounding(context, latest))
+      val rows = result.rows.map { if (it in entries) it.markFired() else it }
+      val history = if (canRing && intervalTick) {
+        rows.filterNot { it.fired && it.intervalTick && it.taskId == taskId &&
+          it.occurrence == latest.occurrence && it.snoozePressedAt == null } + latest.markFired()
+      } else rows
+      result = result.copy(rows = history, intervals = result.intervals.map { interval ->
+        cursors[interval.key]?.let { interval.copy(cursor = it) } ?: interval
+      })
+      // Persist history and the nominal interval claims together before posting.
+      save(context, result)
+      if (canRing) deliver(context, latest)
     }
     return result
   }
 
-  private fun save(context: Context, alarms: List<Alarm>, quiet: ReminderQuietHours) {
-    val rows = JSONArray(alarms.map { it.json() })
-    val envelope = quiet.settings?.let { JSONObject().put("alarms", rows).put("quietHours", it) }
-    write(context, SCHEDULED, (envelope ?: rows).toString())
+  private fun isSounding(context: Context, alarm: Alarm): Boolean =
+    context.getSystemService(NotificationManager::class.java).activeNotifications.any {
+      alarm.matchesSounding(it.notification)
+    }
+
+  private fun dueIntervals(
+    schedule: Schedule, pending: ReminderActions, now: Long, activeTasks: Set<String>?,
+  ): List<IntervalDue> {
+    val quiet = schedule.quiet
+    val tracks = schedule.intervals.filter { item ->
+      !item.awaitingCompletion && (activeTasks == null || item.key.taskId in activeTasks) &&
+        !pending.completes(item.key.taskId, item.key.occurrence)
+    }
+    return tracks.zip(IntervalNative.ticks(tracks, quiet.localDateTime(now))).mapNotNull { (item, ticks) ->
+      val nominal = ticks.latest?.takeIf { it > item.cursor } ?: return@mapNotNull null
+      val at = quiet.epoch(nominal)
+      if (quiet.wakeTime(at, now) > now) null else IntervalDue(item, nominal, item.alarm(at))
+    }
+  }
+
+  private fun armIntervals(context: Context, schedule: Schedule, now: Long) {
+    val manager = context.getSystemService(AlarmManager::class.java)
+    val intent = Intent(context, AlarmReceiver::class.java).setAction(INTERVAL_WAKE)
+    val quiet = schedule.quiet
+    val snoozed = schedule.rows.asSequence().filter {
+      it.snoozed && !it.fired && quiet.wakeTime(it.at, now) > now
+    }.map { it.taskId to it.occurrence }.toSet()
+    val pending = reminderActions(queued(context))
+    val tracks = schedule.intervals.filter {
+      !it.awaitingCompletion && !pending.completes(it.key.taskId, it.key.occurrence) &&
+        (it.key.taskId to it.key.occurrence) !in snoozed
+    }
+    val next = tracks.zip(IntervalNative.ticks(tracks, quiet.localDateTime(now))).mapNotNull { (item, ticks) ->
+      val nominal = listOfNotNull(ticks.latest, ticks.next).filter { it > item.cursor }
+        .minByOrNull { quiet.wakeTime(it, now) } ?: return@mapNotNull null
+      IntervalWake(item.alarm(quiet.epoch(nominal)), quiet.wakeTime(nominal, now))
+    }.minWithOrNull(compareBy<IntervalWake> { it.at }.thenByDescending { it.alarm.loud })
+    if (next == null) {
+      val old = PendingIntent.getBroadcast(context, 0, intent,
+        PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE) ?: return
+      manager.cancel(old)
+      old.cancel()
+      return
+    }
+    val wake = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+    scheduleWake(context, manager, wake, maxOf(now, next.at), next.alarm)
+  }
+
+  /** Reproject local interval times immediately after a clock or zone change. */
+  fun rearmIntervals(context: Context) = synchronized(lock) {
+    armIntervals(context, scheduled(context), System.currentTimeMillis())
+  }
+
+  /** A closed app can advance its compact interval schedule without opening a WebView. */
+  fun ringIntervals(context: Context) = synchronized(lock) {
+    val now = System.currentTimeMillis()
+    val stored = scheduled(context)
+    val pending = reminderActions(queued(context))
+    val active = dueIntervals(stored, pending, now, null).mapTo(mutableSetOf()) { it.alarm.taskId }
+    val result = if (active.isEmpty()) stored else {
+      catchUp(context, stored, pending, now, active) {
+        it.inZone(TimeZone.getDefault()).at == it.at
+      }
+    }
+    armIntervals(context, result, now)
+  }
+
+  private fun scheduleFile(context: Context) = AtomicFile(File(context.filesDir, SCHEDULED))
+
+  private fun save(context: Context, schedule: Schedule) {
+    val rows = JSONArray(schedule.rows.map { it.json() })
+    val payload = if (schedule.quiet.enabled || schedule.intervals.isNotEmpty() || schedule.snoozeTime != null) {
+      JSONObject().put("alarms", rows).put("quietHours", schedule.quiet.settings)
+        .put("snoozeTime", schedule.snoozeTime)
+        .put("intervals", JSONArray(schedule.intervals.map { it.json() }).takeIf { schedule.intervals.isNotEmpty() })
+    } else rows
+    writeAtomic(scheduleFile(context), payload.toString())
+  }
+
+  private fun writeAtomic(file: AtomicFile, text: String) {
+    val stream = file.startWrite()
+    try {
+      stream.write(text.toByteArray())
+      file.finishWrite(stream)
+    } catch (error: Exception) {
+      file.failWrite(stream)
+      throw error
+    }
   }
 
   private fun scheduled(context: Context, zone: TimeZone = TimeZone.getDefault()): Schedule {
-    val text = read(context, SCHEDULED) ?: return Schedule(emptyList(), ReminderQuietHours(zone = zone))
     return try {
-      val quietHours = if (text.trimStart().startsWith("{")) JSONObject(text).optJSONObject("quietHours")
-        else null
-      Schedule(Alarm.list(text), ReminderQuietHours(quietHours, zone))
-    } catch (error: Exception) {
+      val text = scheduleFile(context).readFully().toString(Charsets.UTF_8)
+      val envelope = text.takeIf { it.trimStart().startsWith("{") }?.let(::JSONObject)
+      Schedule(Alarm.list(text), ReminderQuietHours(envelope?.optJSONObject("quietHours"), zone),
+        IntervalReminder.parse(envelope?.optJSONArray("intervals")),
+        envelope?.optString("snoozeTime")?.ifEmpty { null })
+    } catch (_: FileNotFoundException) {
+      Schedule(emptyList(), ReminderQuietHours(zone = zone))
+    } catch (_: org.json.JSONException) {
       Schedule(emptyList(), ReminderQuietHours(zone = zone))
     }
   }
@@ -422,19 +699,20 @@ object Alarms {
   private fun schedule(context: Context, alarm: Alarm, wake: Long) {
     val manager = context.getSystemService(AlarmManager::class.java)
     val fire = broadcast(context, FIRE, alarm)
-    try {
-      when {
-        !exact(context) -> manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake, fire)
-        // An alarm clock shows in the status bar and wakes the phone from Doze to the minute.
-        alarm.loud -> manager.setAlarmClock(
-          AlarmManager.AlarmClockInfo(wake, open(context, alarm)),
-          fire,
-        )
-        else -> manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake, fire)
+    scheduleWake(context, manager, fire, wake, alarm)
+  }
+
+  private fun scheduleWake(context: Context, manager: AlarmManager, wake: PendingIntent, at: Long, alarm: Alarm) {
+    if (exact(context)) {
+      try {
+        if (alarm.loud) manager.setAlarmClock(AlarmManager.AlarmClockInfo(at, open(context, alarm)), wake)
+        else manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, wake)
+        return
+      } catch (_: SecurityException) {
+        // Exact permission was revoked during scheduling.
       }
-    } catch (error: SecurityException) {
-      manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake, fire)
     }
+    manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, wake)
   }
 
   private fun cancel(context: Context, alarm: Alarm) {
@@ -448,45 +726,48 @@ object Alarms {
   /** Rings `alarm` now. */
   fun ring(context: Context, alarm: Alarm): Unit = synchronized(lock) {
     val zone = TimeZone.getDefault()
-    val (all, quiet) = scheduled(context, zone)
+    val schedule = scheduled(context, zone)
+    val (all, quiet) = schedule
     val stored = all.find {
       it.id == alarm.id && it.taskId == alarm.taskId && it.at == alarm.at && !it.fired
     } ?: return@synchronized
     val pending = reminderActions(queued(context))
-    if (stored.hasPendingComplete(pending[stored.taskId])) return@synchronized
+    if (pending.completes(stored.taskId, stored.occurrence) ||
+      (stored.taskId to stored.occurrence) in schedule.pausedScopes()
+    ) return@synchronized
     val now = System.currentTimeMillis()
     val current = inCurrentZone(listOf(stored), pending, zone).single()
     val adjusted = all.map { if (it === stored) current else it }
     val wake = quiet.wakeTime(current.at, now)
     if (wake > now) {
       val postponed = current.withQuietDelay(wake > current.at)
-      if (postponed !== stored) save(context, adjusted.map { if (it === current) postponed else it }, quiet)
+      if (postponed !== stored) save(context, schedule.copy(rows = adjusted.map {
+        if (it === current) postponed else it
+      }))
       schedule(context, postponed, wake)
       return@synchronized
     }
-    if (quiet.enabled) {
-      val futureSnooze = adjusted.any {
-        !it.fired && it.taskId == current.taskId && quiet.wakeTime(it.at, now) > now &&
-          (it.snoozed || it.isLegacySnooze(pending[it.taskId]))
-      }
-      catchUp(context, adjusted, pending, if (futureSnooze) setOf(current.taskId) else emptySet(),
-        now, quiet, setOf(current.taskId)) {
+    if (quiet.enabled || schedule.intervals.any { it.key.taskId == current.taskId }) {
+      val result = catchUp(context, schedule.copy(rows = adjusted), pending, now, setOf(current.taskId)) {
         // A zone change cannot claim a different alarm's stale broadcast.
         it.inZone(zone).at == it.at
       }
+      armIntervals(context, result, now)
       return@synchronized
     }
-    val newer = all.any { it.taskId == current.taskId && it.fired && it.inZone(zone).at >= current.at }
-    val futureSnooze = all.any {
-      !it.fired && it.taskId == current.taskId && it.at > now &&
-        (it.snoozed || it.isLegacySnooze(pending[it.taskId]))
+    val newer = all.any {
+      it.taskId == current.taskId && it.occurrence == current.occurrence && it.fired && it.inZone(zone).at >= current.at
     }
-    save(context, adjusted.map { if (it === current) it.markFired() else it }, quiet)
+    val futureSnooze = all.any {
+      !it.fired && it.taskId == current.taskId && it.occurrence == current.occurrence && it.at > now &&
+        (it.snoozed || it.isLegacySnooze(pending.snoozes[it.taskId]))
+    }
+    save(context, schedule.copy(rows = adjusted.map { if (it === current) it.markFired() else it }))
     if (!newer && !futureSnooze) deliver(context, current)
   }
 
   private fun deliver(context: Context, alarm: Alarm) {
-    channels(context)
+    ensureChannels(context)
     val builder = NotificationCompat.Builder(context, if (alarm.loud) ALARMS else REMINDERS)
       .setSmallIcon(R.drawable.reminder_bell)
       .setContentTitle(alarm.title)
@@ -509,24 +790,30 @@ object Alarms {
         .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), AudioManager.STREAM_ALARM)
         .setVibrate(longArrayOf(0, 800, 600, 800))
     } else {
-      builder
+      ReminderNotifications.child(builder)
         .setCategory(NotificationCompat.CATEGORY_REMINDER)
         .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setAutoCancel(true)
+        .addAction(0, "Snooze Options", snoozeOptions(context, alarm))
     }
     val notification = builder.build()
     // Insistent: the sound and vibration repeat until the notification is handled.
-    if (alarm.loud) notification.flags = notification.flags or Notification.FLAG_INSISTENT
-    post(context, alarm.id, notification)
+    if (alarm.loud) alarm.markSounding(notification) else alarm.markNotice(notification)
+    ReminderNotifications.post(context, alarm.id, notification)
     if (alarm.mode == "fiveTimes") later(context, QUIET, alarm, System.currentTimeMillis() + FIVE_MINUTES)
   }
 
   /** "Ring five times" is over: the reminder stays in the shade, without sound. */
-  fun quiet(context: Context, alarm: Alarm) {
+  fun quiet(context: Context, alarm: Alarm) = synchronized(lock) {
     val manager = context.getSystemService(NotificationManager::class.java)
-    if (manager.activeNotifications.none { it.id == alarm.id }) return
-    channels(context)
-    val notification = NotificationCompat.Builder(context, REMINDERS)
+    val current = manager.activeNotifications.firstOrNull { it.tag == null && it.id == alarm.id }?.notification
+      ?: return@synchronized
+    if (!currentNotice(context, alarm, scheduled(context))) return@synchronized
+    if (alarm.intervalTick && (!alarm.matchesSounding(current) || current.`when` != alarm.at)) {
+      return@synchronized
+    }
+    ensureChannels(context)
+    val notification = ReminderNotifications.child(NotificationCompat.Builder(context, REMINDERS))
       .setSmallIcon(R.drawable.reminder_bell)
       .setContentTitle(alarm.title)
       .setContentText(alarm.body)
@@ -539,8 +826,10 @@ object Alarms {
       .setDeleteIntent(broadcast(context, DISMISS, alarm))
       .addAction(0, "Complete", broadcast(context, COMPLETE, alarm))
       .addAction(0, "Snooze $SNOOZE_MINUTES min", broadcast(context, SNOOZE, alarm))
+      .addAction(0, "Snooze Options", snoozeOptions(context, alarm))
       .build()
-    post(context, alarm.id, notification)
+    alarm.markNotice(notification)
+    ReminderNotifications.post(context, alarm.id, notification)
     AlarmActivity.close(alarm.id)
   }
 
@@ -550,54 +839,144 @@ object Alarms {
    * rings with the app closed.
    */
   fun act(context: Context, alarm: Alarm, action: String) {
+    if (action == "snooze") {
+      snooze(context, alarm, SnoozeOption.FIFTEEN_MINUTES)
+      return
+    }
     val now = System.currentTimeMillis()
     synchronized(lock) {
-      val tracksOccurrence = action == "complete" || action == "snooze"
-      val persisted = if (action == "snooze" || (tracksOccurrence && alarm.occurrence != null))
-        scheduled(context) else null
+      val complete = action == "complete"
+      val persisted = if (complete) scheduled(context) else null
       val previous = persisted?.rows.orEmpty()
-      // An old action may still arrive after a sync replaces its occurrence.
-      val stale = tracksOccurrence && alarm.occurrence != null &&
-        previous.none { it.taskId == alarm.taskId && it.occurrence == alarm.occurrence }
-      if (!stale || previous.none { it.id == alarm.id }) {
-        context.getSystemService(NotificationManager::class.java).cancel(alarm.id)
-        context.getSystemService(AlarmManager::class.java).cancel(broadcast(context, QUIET, alarm))
-        AlarmActivity.close(alarm.id)
-      }
+      val intervals = persisted?.intervals.orEmpty()
+      val stale = complete && alarm.occurrence != null &&
+        previous.none { it.taskId == alarm.taskId && it.occurrence == alarm.occurrence } &&
+        intervals.none { it.matches(alarm.taskId, alarm.occurrence) }
+      if (!stale || previous.none { it.id == alarm.id }) clearRing(context, alarm)
       if (stale) return
       val queue = queued(context)
       val item = JSONObject().put("taskId", alarm.taskId).put("action", action).put("at", now)
-      if (tracksOccurrence) item.put("occurrence", alarm.occurrence)
+      if (complete) item.put("occurrence", alarm.occurrence)
       queue.put(item)
       write(context, QUEUE, queue.toString())
-      if (action == "snooze" && persisted != null) {
-        // A restart forgets the system timer before the app can process the queued action.
-        val retry = alarm.snoozeAt(now + SNOOZE_MINUTES * 60_000L)
-        val quiet = persisted.quiet
-        val wake = quiet.wakeTime(retry.at, now)
-        val superseded = previous.filter {
-          it.taskId == alarm.taskId && (it.id == alarm.id || it.snoozed ||
-            (!it.fired && quiet.wakeTime(it.at, now) <= wake))
+      if (persisted != null && complete) {
+        val marked = intervals.map {
+          if (it.matches(alarm.taskId, alarm.occurrence)) it.copy(awaitingCompletion = true) else it
         }
-        for (old in superseded) if (!old.fired) cancel(context, old)
-        save(context, previous - superseded.toSet() + retry.withQuietDelay(wake > retry.at), quiet)
-        schedule(context, retry, wake)
+        if (marked != intervals) {
+          val cancelled = previous.filter {
+            !it.fired && it.taskId == alarm.taskId && it.occurrence == alarm.occurrence
+          }
+          val next = persisted.copy(rows = previous - cancelled.filterNot { it.snoozed }.toSet(), intervals = marked)
+          save(context, next)
+          for (timer in cancelled) cancel(context, timer)
+          armIntervals(context, next, now)
+        }
       }
     }
     listener?.invoke()
   }
 
+  /** Resolve the choice once, then commit the absolute timer and its receipt before handling the ring. */
+  internal fun snooze(
+    context: Context, alarm: Alarm, choice: SnoozeOption, local: LocalDateTime? = null,
+  ): SnoozeResult {
+    val result = synchronized(lock) {
+      val now = System.currentTimeMillis()
+      val stored = scheduled(context)
+      val queue = queued(context, stored)
+      if (!currentNotice(context, alarm, stored) || (alarm.taskId to alarm.occurrence) in stored.pausedScopes() ||
+        reminderActions(queue).completes(alarm.taskId, alarm.occurrence)
+      ) return@synchronized SnoozeResult.STALE
+      val deadline = SnoozeDeadline.resolve(choice, local, now, stored.snoozeTime)
+        ?: return@synchronized SnoozeResult.INVALID_TIME
+      val retry = alarm.snoozeAt(deadline, now)
+      val quiet = stored.quiet
+      val wake = quiet.wakeTime(retry.at, now)
+      val superseded = stored.rows.filter {
+        it.taskId == alarm.taskId && it.occurrence == alarm.occurrence &&
+          (it.id == alarm.id || it.snoozed || (!it.fired && quiet.wakeTime(it.at, now) <= wake))
+      }
+      val next = stored.copy(rows = stored.rows - superseded.toSet() + retry.withQuietDelay(wake > retry.at))
+      try {
+        save(context, next)
+      } catch (_: IOException) {
+        return@synchronized SnoozeResult.FAILED
+      }
+      try {
+        schedule(context, retry, wake)
+      } catch (_: RuntimeException) {
+        // Leave the original ring in place if Android cannot arm the replacement.
+        try {
+          save(context, stored)
+        } catch (_: IOException) {
+          // A later restore can still recover the last committed schedule.
+        }
+        return@synchronized SnoozeResult.FAILED
+      }
+      for (old in superseded) if (!old.fired && old.id != retry.id) cancel(context, old)
+      armIntervals(context, next, now)
+      // Keep the existing action file available. The saved retry can reproduce this receipt if the write fails.
+      try {
+        write(context, QUEUE, queue.put(retry.snoozeReceipt()).toString())
+      } catch (_: IOException) {
+        // The schedule already contains the receipt.
+      }
+      clearRing(context, alarm)
+      SnoozeResult.SCHEDULED
+    }
+    if (result == SnoozeResult.SCHEDULED) listener?.invoke()
+    return result
+  }
+
+  internal fun canOpenNotice(context: Context, alarm: Alarm): Boolean = synchronized(lock) {
+    currentNotice(context, alarm, scheduled(context))
+  }
+
+  private fun currentNotice(context: Context, alarm: Alarm, stored: Schedule): Boolean {
+    val active = context.getSystemService(NotificationManager::class.java).activeNotifications
+      .firstOrNull { it.tag == null && it.id == alarm.id }?.notification
+    if (active != null && (active.`when` != alarm.at ||
+        Alarm.visibleNotice(alarm.id, active)?.matches(alarm) == false)
+    ) return false
+    return stored.rows.any {
+      it.id == alarm.id && it.taskId == alarm.taskId && it.occurrence == alarm.occurrence &&
+        (it.at == alarm.at || (active != null && it.fired && !it.snoozed))
+    }
+  }
+
+  private fun clearRing(context: Context, alarm: Alarm) {
+    ReminderNotifications.cancel(context, alarm.id)
+    cancelQuietTimer(context, alarm.notice())
+    AlarmActivity.close(alarm.id)
+  }
+
+  private fun cancelQuietTimer(context: Context, notice: Alarm.Notice) {
+    val timeout = PendingIntent.getBroadcast(context, notice.id, alarmIntent(context, QUIET, notice),
+      PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+    if (timeout != null) context.getSystemService(AlarmManager::class.java).cancel(timeout)
+  }
+
   /** The actions the web app has not taken yet, oldest first; empties the queue. */
   fun take(context: Context): JSONArray = synchronized(lock) {
-    val queue = queued(context)
+    val stored = scheduled(context)
+    val queue = queued(context, stored)
     val actions = reminderActions(queue)
-    if (actions.isNotEmpty()) {
+    if (actions.completions.isNotEmpty() || actions.snoozes.isNotEmpty()) {
       // Mark an older persisted retry before the action that identifies it leaves this queue.
-      val (old, quiet) = scheduled(context)
-      val marked = old.map {
-        if (!it.snoozed && !it.fired && it.isLegacySnooze(actions[it.taskId])) it.snoozeAt(it.at) else it
+      val marked = stored.rows.map {
+        if (!it.snoozed && !it.fired && it.isLegacySnooze(actions.snoozes[it.taskId])) it.snoozeAt(it.at)
+        else it.clearSnoozeReceipt()
       }
-      if (marked != old) save(context, marked, quiet)
+      // Carry the pause across queue handoff until the workspace supplies a fresh snapshot.
+      val paused = stored.intervals.map {
+        if (actions.completes(it.key.taskId, it.key.occurrence)) it.copy(awaitingCompletion = true) else it
+      }
+      val next = stored.copy(rows = marked, intervals = paused)
+      // During handoff there is always a recoverable copy until the normal queue is drained.
+      if (stored.rows.any { it.snoozePressedAt != null }) write(context, QUEUE, queue.toString())
+      if (next != stored) save(context, next)
+      if (paused != stored.intervals) armIntervals(context, next, System.currentTimeMillis())
     }
     File(context.filesDir, QUEUE).delete()
     queue
@@ -610,10 +989,32 @@ object Alarms {
     write(context, QUEUE, actions.toString())
   }
 
-  private fun queued(context: Context): JSONArray = try {
-    JSONArray(read(context, QUEUE) ?: "[]")
-  } catch (error: Exception) {
-    JSONArray()
+  private fun queued(
+    context: Context, stored: Schedule = scheduled(context), checkpoint: Boolean = false,
+  ): JSONArray {
+    val recovered = stored.rows.mapNotNull(Alarm::snoozeReceipt)
+    val queue = try {
+      JSONArray(read(context, QUEUE) ?: "[]")
+    } catch (error: org.json.JSONException) {
+      if (checkpoint && recovered.isNotEmpty()) throw error
+      JSONArray()
+    }
+    if (recovered.isEmpty()) return queue
+    val actions = (0 until queue.length()).mapNotNull(queue::optJSONObject)
+    fun samePress(first: JSONObject, second: JSONObject) =
+      first.optString("action") == "snooze" &&
+        first.optString("taskId") == second.optString("taskId") &&
+        first.optString("occurrence") == second.optString("occurrence") &&
+        first.optLong("at") == second.optLong("at") &&
+        (first.isNull("deadline") || first.optLong("deadline") == second.optLong("deadline"))
+    val missing = recovered.filter { receipt -> actions.none { samePress(it, receipt) } }
+    val combined = JSONArray(actions.map { queued ->
+      recovered.firstOrNull { samePress(queued, it) } ?: queued
+    } + missing)
+    if (checkpoint && combined.toString() != queue.toString()) {
+      writeAtomic(AtomicFile(File(context.filesDir, QUEUE)), combined.toString())
+    }
+    return combined
   }
 
   /** An intent from a ringing alarm opened the app: the alarm counts as handled. */
@@ -625,7 +1026,7 @@ object Alarms {
 
   // Android plumbing
 
-  private fun channels(context: Context) {
+  internal fun ensureChannels(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = context.getSystemService(NotificationManager::class.java)
     if (manager.getNotificationChannel(REMINDERS) == null) {
@@ -655,14 +1056,6 @@ object Alarms {
     }
   }
 
-  private fun post(context: Context, id: Int, notification: Notification) {
-    try {
-      context.getSystemService(NotificationManager::class.java).notify(id, notification)
-    } catch (error: SecurityException) {
-      // Notifications are not allowed; Settings, Reminders asks for them.
-    }
-  }
-
   private fun later(context: Context, action: String, alarm: Alarm, time: Long) {
     val manager = context.getSystemService(AlarmManager::class.java)
     val intent = broadcast(context, action, alarm)
@@ -673,11 +1066,15 @@ object Alarms {
     }
   }
 
+  private fun alarmIntent(context: Context, action: String, notice: Alarm.Notice): Intent =
+    Intent(context, AlarmReceiver::class.java).setAction(action).apply {
+      // An old timeout must keep its own payload when an interval reuses its notification ID.
+      if (action == QUIET && notice.intervalTick) addCategory("$QUIET.${notice.at}")
+    }
+
   /** A broadcast to AlarmReceiver; the action and the alarm id tell intents apart. */
   private fun broadcast(context: Context, action: String, alarm: Alarm): PendingIntent {
-    val intent = Intent(context, AlarmReceiver::class.java)
-      .setAction(action)
-      .putExtra(EXTRA_ALARM, alarm.json().toString())
+    val intent = alarmIntent(context, action, alarm.notice()).putExtra(EXTRA_ALARM, alarm.json().toString())
     return PendingIntent.getBroadcast(
       context,
       alarm.id,
@@ -695,6 +1092,16 @@ object Alarms {
       alarm.id,
       intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }
+
+  /** The quiet reminder's third action opens the chooser directly. */
+  private fun snoozeOptions(context: Context, alarm: Alarm): PendingIntent {
+    val intent = Intent(context, AlarmActivity::class.java).setAction(SNOOZE_OPTIONS)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      .putExtra(EXTRA_ALARM, alarm.json().toString())
+    return PendingIntent.getActivity(
+      context, alarm.id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
   }
 

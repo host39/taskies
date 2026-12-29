@@ -86,6 +86,34 @@ async function check(time: number): Promise<void> {
 }
 
 describe("Reminders", () => {
+  test("repeats an undated task on its fixed cadence and catches up only the latest tick", async () => {
+    const task = await workspace.addTask({
+      title: "Check the meter",
+      reminders: [{ kind: "interval", at: "2026-12-10T08:05:00", minutes: 5 }],
+    });
+    await check(at(8));
+    await check(at(8, 24));
+    expect(notifier.rings.map(({ alarm }) => [alarm.at, alarm.reason.kind])).toEqual([
+      ["2026-12-10T08:20:00", "interval"],
+    ]);
+    await workspace.toggleTask(task.id);
+    await check(at(8, 31));
+    expect(notifier.rings).toHaveLength(1);
+  });
+
+  test("a new interval tick does not restart a five-times ring that is already active", async () => {
+    await workspace.addTask({
+      title: "Check the incubator",
+      reminders: [{ kind: "interval", at: "2026-12-10T08:05:00", minutes: 1 }],
+      reminderMode: "fiveTimes",
+    });
+    await check(at(8));
+    for (let minute = 5; minute <= 10; minute += 1) await check(at(8, minute));
+    expect(notifier.rings).toHaveLength(5);
+    await check(at(8, 11));
+    expect(notifier.rings[5]?.alarm.at).toBe("2026-12-10T08:11:00");
+  });
+
   test("delays an alarm during quiet hours and rings it once afterwards", async () => {
     await workspace.setQuietHours({ start: "08:15:00", end: "09:00:00" });
     const task = await workspace.addTask({
@@ -226,7 +254,9 @@ describe("Reminders", () => {
     const task = await workspace.addTask({ title: "Later", reminders: [{ kind: "atDue" }] });
     clock = at(12);
     await reminders.handle(task.id, "snooze", at(11));
-    expect(reminders.snoozes()).toEqual([{ taskId: task.id, until: "2026-12-10T11:15:00" }]);
+    expect(reminders.snoozes()).toEqual([
+      { taskId: task.id, until: "2026-12-10T11:15:00", occurrence: null },
+    ]);
   });
 
   test("completes a one-off task from a notification", async () => {
@@ -249,7 +279,9 @@ describe("Reminders", () => {
     await check(at(11, 0));
     expect(notifier.rings).toHaveLength(1);
     await reminders.handle(task.id, "snooze");
-    expect(reminders.snoozes()).toEqual([{ taskId: task.id, until: "2026-12-10T11:15:00" }]);
+    expect(reminders.snoozes()).toEqual([
+      { taskId: task.id, until: "2026-12-10T11:15:00", occurrence: null },
+    ]);
     expect(reminders.next()).toBe("2026-12-10T11:15:00");
     await check(at(11, 10));
     expect(notifier.rings).toHaveLength(1);

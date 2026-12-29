@@ -1,12 +1,15 @@
 package app.taskies
 
 import android.Manifest
+import android.app.ActivityOptions
 import android.app.AlarmManager
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -22,6 +25,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
@@ -348,6 +352,46 @@ class OfflineReminderTimezoneTest {
     }
   }
 
+  /** A separate local schedule on the same disposable, notification-enabled emulator. */
+  private fun checkOvernightSummaryEdit() {
+    DailySummaries.update(app, null, null)
+    check(summary.delete())
+    val original = TimeZone.getDefault()
+    try {
+      // Keep the process between 09:00 and 17:00 without changing the emulator clock.
+      val now = Instant.now()
+      val zone = listOf("UTC", "GMT+08:00", "GMT-08:00").map(ZoneId::of)
+        .first { now.atZone(it).hour in 9..16 }
+      TimeZone.setDefault(TimeZone.getTimeZone(zone.id))
+      val today = now.atZone(zone).toLocalDate()
+      val quiet = JSONObject().put("start", "22:00:00").put("end", "07:00:00")
+      fun update(day: String, time: String, body: String) {
+        val row = JSONObject().put("day", day).put("localAt", "${day}T$time").put("body", body)
+        val payload = JSONObject().put("time", time).put("days", JSONArray().put(row))
+        DailySummaries.update(app, payload.toString(), quiet)
+      }
+
+      update(today.minusDays(1).toString(), "23:00:00", "Deferred summary")
+      val delivered = JSONObject(summary.readText())
+      assertEquals(today.toString(), delivered.getString("lastDelivered"))
+      // Tonight's slot remains eligible for tomorrow morning.
+      assertEquals(today.toString(), delivered.getString("pendingDay"))
+      val notifications = app.getSystemService(NotificationManager::class.java)
+      fun posted() = notifications.activeNotifications.singleOrNull { it.tag == "daily-summary" }
+      val first = await("the overnight summary") {
+        posted()?.takeIf {
+          it.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() == "Deferred summary"
+        }
+      }
+      DailySummaries.restore(app)
+      update(today.toString(), "08:00:00", "Unexpected repeat")
+      assertEquals(today.plusDays(1).toString(), JSONObject(summary.readText()).getString("pendingDay"))
+      assertEquals(first.postTime, posted()?.postTime)
+    } finally {
+      TimeZone.setDefault(original)
+    }
+  }
+
   @Test
   fun dailySummaryReadsEditedTaskAndPostsOnceOffline() {
     assumeTrue(InstrumentationRegistry.getArguments().getString("dailySummaryReminder") == "true")
@@ -427,6 +471,7 @@ class OfflineReminderTimezoneTest {
       assertEquals(0, accountCount())
       assertTrue(!actions.exists())
       assertTrue(isOffline())
+      checkOvernightSummaryEdit()
       activityIsClosed()
     } finally {
       try {
@@ -440,6 +485,384 @@ class OfflineReminderTimezoneTest {
         notifications.cancelAll()
         for (file in fixtureFiles) file.delete()
       }
+    }
+  }
+
+  @Test
+  fun compactIntervalRingsTwiceOfflineWithoutConsumingOrdinarySlots() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("intervalReminder") == "true")
+    requireFreshProfile()
+    val scheduler = WorkManager.getInstance(app)
+    val notifications = app.getSystemService(NotificationManager::class.java)
+    val clockWork = "taskies-reminder-timezone"
+    val title = "Check the offline condition"
+    try {
+      goOffline()
+      val zone = ZoneId.systemDefault()
+      val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+      val first = now.plusSeconds(45)
+      val second = first.plusSeconds(60)
+      val separate = second.plusSeconds(120)
+      fun local(whenDue: Instant) = LocalDateTime.ofInstant(whenDue, zone).format(DATE_TIME)
+      seedWorkspace { store ->
+        val created = now.toEpochMilli()
+        insertProject(store, created)
+        val interval = JSONObject().put("kind", "interval").put("at", local(first)).put("minutes", 1)
+        insert(store, "tasks", task(FIXED_TASK, title, first, created)
+          .put("due", JSONObject.NULL).put("notes", "Keep these readings.")
+          .put("reminders", JSONArray().put(interval)))
+        val once = JSONObject().put("kind", "atDateTime").put("at", local(separate))
+        insert(store, "tasks", task(EDGE_TASK, "An independent reminder", separate, created)
+          .put("due", JSONObject.NULL).put("reminders", JSONArray().put(once)))
+      }
+      val rows = workspaceRows()
+      assertEquals(2, rows.size)
+      assertEquals(0, accountCount())
+
+      SyncWorker.clockChanged(app).result.get(10, TimeUnit.SECONDS)
+      await("one interval wake and one separate reminder timer") {
+        true.takeIf {
+          pendingFireTimes(Alarms.INTERVAL_WAKE) == listOf(first.toEpochMilli()) &&
+            pendingFireTimes() == listOf(separate.toEpochMilli())
+        }
+      }
+      activityIsClosed()
+      fun intervalNotices() = notifications.activeNotifications.filter {
+        it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == title
+      }
+      fun notice(whenDue: Instant) = await("the installed repeating reminder", timeout = 95_000L) {
+        intervalNotices().singleOrNull { it.notification.`when` == whenDue.toEpochMilli() }
+      }
+
+      val firstPost = notice(first)
+      assertTrue(firstPost.postTime >= first.toEpochMilli())
+      await("the single wake rearmed on the original cadence") {
+        true.takeIf { pendingFireTimes(Alarms.INTERVAL_WAKE) == listOf(second.toEpochMilli()) }
+      }
+      val secondPost = notice(second)
+      assertTrue(secondPost.postTime >= second.toEpochMilli())
+      assertEquals(firstPost.id, secondPost.id)
+      assertEquals("Repeating reminder",
+        secondPost.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+      assertEquals(listOf(separate.toEpochMilli()), pendingFireTimes())
+      assertEquals(1, intervalNotices().size)
+      assertEquals(rows, workspaceRows())
+      assertEquals(0, accountCount())
+      assertTrue(!actions.exists())
+      assertTrue(isOffline())
+      activityIsClosed()
+    } finally {
+      try {
+        scheduler.cancelUniqueWork(clockWork).result.get(10, TimeUnit.SECONDS)
+      } finally {
+        instrumentation.runOnMainSync { SyncPage.closeCurrent() }
+        Alarms.replace(app, emptyList())
+        notifications.cancelAll()
+        for (file in fixtureFiles) file.delete()
+      }
+    }
+  }
+
+  /** The launcher force-stops Taskies between these two instrumentation processes. */
+  @Test
+  fun snoozeOptionsSurviveRestartOffline() {
+    val phase = InstrumentationRegistry.getArguments().getString("snoozeOptionsPhase")
+    assumeTrue(phase == "choose" || phase == "restart")
+    val checkpoint = File(app.filesDir, "snooze-options-fixture.json")
+    if (phase == "choose") {
+      requireFreshProfile()
+      check(!checkpoint.exists())
+    } else {
+      check(checkpoint.exists()) { "Run the installed chooser before checking recovery." }
+    }
+    var keepFixture = false
+    try {
+      if (phase == "choose") {
+        goOffline()
+        val chosen = chooseTomorrow()
+        checkpoint.writeText(chosen.toString())
+        keepFixture = true
+      } else {
+        val chosen = JSONObject(checkpoint.readText())
+        assertTrue("Taskies must restart", chosen.getInt("pid") != android.os.Process.myPid())
+        assertTrue(isOffline())
+        assertEquals(chosen.getString("tasks"), JSONArray(workspaceRows()).toString())
+        assertEquals(chosen.getString("receipt"), pendingSnooze().toString())
+        val saved = Alarm.list(alarms.readText()).filterNot { it.fired }.associateBy { it.taskId }
+        assertEquals(chosen.getLong("deadline"), saved.getValue(SNOOZED_TASK).at)
+        assertEquals(chosen.getLong("other"), saved.getValue(FLOATING_TASK).at)
+
+        // Rebuild from the installed offline workspace, with no chooser or WebKit state.
+        SyncWorker.clockChanged(app).result.get(10, TimeUnit.SECONDS)
+        val timers = waitForTimers(chosen.getLong("other"), chosen.getLong("deadline"), snoozed = true)
+        val retry = timers.getValue(SNOOZED_TASK)
+        assertEquals(chosen.getString("occurrence"), retry.occurrence)
+        assertEquals(chosen.getInt("retryId"), retry.id)
+        assertEquals(chosen.getInt("otherId"), timers.getValue(FLOATING_TASK).id)
+        assertEquals(chosen.getString("tasks"), JSONArray(workspaceRows()).toString())
+        assertEquals(0, accountCount())
+        activityIsClosed()
+      }
+    } finally {
+      if (!keepFixture) {
+        try {
+          WorkManager.getInstance(app).cancelUniqueWork("taskies-reminder-timezone").result.get(10, TimeUnit.SECONDS)
+        } finally {
+          instrumentation.runOnMainSync { SyncPage.closeCurrent() }
+          Alarms.replace(app, emptyList())
+          app.getSystemService(NotificationManager::class.java).cancelAll()
+          for (file in fixtureFiles + checkpoint) file.delete()
+        }
+      }
+    }
+  }
+
+  private fun chooseTomorrow(): JSONObject {
+    val zone = ZoneId.systemDefault()
+    val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val due = now.plusSeconds(45)
+    val other = due.plusSeconds(600)
+    val occurrence = LocalDateTime.ofInstant(due, zone).format(DATE_TIME)
+    // The existing fixture writer takes the components of its UTC input as local fields.
+    fun local(instant: Instant) = LocalDateTime.ofInstant(instant, zone).toInstant(ZoneOffset.UTC)
+    seedWorkspace { store ->
+      val created = now.toEpochMilli()
+      insertProject(store, created)
+      insert(store, "tasks", task(SNOOZED_TASK, "Bring the laundry in", local(due), created)
+        .put("recurrence", JSONObject().put("rule", "FREQ=DAILY")))
+      insert(store, "tasks", task(FLOATING_TASK, "Water plants", local(other), created))
+      insert(store, "settings", JSONObject().put("id", "settings").put("order", 0)
+        .put("defaults", JSONObject()).put("reminderTime", "11:42:00"))
+    }
+    val tasks = workspaceRows()
+    assertEquals(2, tasks.size)
+    SyncWorker.clockChanged(app).result.get(10, TimeUnit.SECONDS)
+    val armed = waitForTimers(other.toEpochMilli(), due.toEpochMilli(), snoozed = false)
+    val reminder = armed.getValue(SNOOZED_TASK)
+    assertEquals(occurrence, reminder.occurrence)
+    val notifications = app.getSystemService(NotificationManager::class.java)
+    val notice = await("the installed Once reminder", timeout = 95_000L) {
+      notifications.activeNotifications.singleOrNull { it.id == reminder.id }?.notification
+    }
+    assertEquals(Alarms.REMINDERS, notice.channelId)
+    assertEquals(due.toEpochMilli(), notice.`when`)
+    assertTrue(notice.actions.any { it.title.toString() == "Complete" })
+    assertTrue(notice.actions.any { it.title.toString() == "Snooze 15 min" })
+    val options = notice.actions.single { it.title.toString() == "Snooze Options" }
+    val sender = ActivityOptions.makeBasic()
+      .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+    options.actionIntent.send(app, 0, null, null, null, null, sender.toBundle())
+    val tomorrow = await("Tomorrow in the native Snooze Options dialog") {
+      val root = automation.rootInActiveWindow ?: return@await null
+      if (root.packageName?.toString() != app.packageName) return@await null
+      root.findAccessibilityNodeInfosByText("Tomorrow").singleOrNull {
+        it.isVisibleToUser && it.text?.toString() == "Tomorrow"
+      }
+    }
+    val bounds = Rect()
+    tomorrow.getBoundsInScreen(bounds)
+    assertTrue(!bounds.isEmpty)
+    val before = System.currentTimeMillis()
+    shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
+    val receipt = pendingSnooze()
+    val pressed = receipt.getLong("at")
+    assertTrue(pressed in before..System.currentTimeMillis())
+    val deadline = Instant.ofEpochMilli(pressed).atZone(zone).toLocalDate()
+      .plusDays(1).atTime(11, 42).atZone(zone).toInstant().toEpochMilli()
+    assertEquals(occurrence, receipt.getString("occurrence"))
+    assertEquals(deadline, receipt.getLong("deadline"))
+    val timers = waitForTimers(other.toEpochMilli(), deadline, snoozed = true)
+    assertEquals(occurrence, timers.getValue(SNOOZED_TASK).occurrence)
+    assertEquals(tasks, workspaceRows())
+    assertTrue(isOffline())
+    activityIsClosed()
+    return JSONObject().put("pid", android.os.Process.myPid()).put("tasks", JSONArray(tasks).toString())
+      .put("receipt", receipt.toString()).put("occurrence", occurrence).put("deadline", deadline)
+      .put("other", other.toEpochMilli()).put("otherId", armed.getValue(FLOATING_TASK).id)
+      .put("retryId", reminder.id)
+  }
+
+  @Test
+  fun groupedRemindersKeepIndividualActionsAndDismissal() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("groupedReminders") == "true")
+    requireFreshProfile()
+    val notifications = app.getSystemService(NotificationManager::class.java)
+    try {
+      goOffline()
+      val now = Instant.now()
+      val due = now.minusSeconds(1).truncatedTo(ChronoUnit.SECONDS)
+      val ids = listOf("group-complete", "group-swipe", "group-last")
+      val notices = ids.mapIndexed { index, id ->
+        Alarm(70_000 + index, id, "Reminder ${index + 1}", "Scheduled reminder",
+          due.toEpochMilli(), "once", occurrence = "2026-12-0${index + 1}")
+      }
+      seedWorkspace { store ->
+        val created = now.toEpochMilli()
+        insertProject(store, created)
+        for (alarm in notices) insert(store, "tasks", task(alarm.taskId, alarm.title, due, created))
+      }
+      val records = workspaceRows()
+      val unrelatedChannel = "unrelated-fixture"
+      notifications.createNotificationChannel(
+        NotificationChannel(unrelatedChannel, "Unrelated Fixture", NotificationManager.IMPORTANCE_LOW),
+      )
+      notifications.notify("unrelated-fixture", 1, Notification.Builder(app, unrelatedChannel)
+        .setSmallIcon(android.R.drawable.ic_dialog_info)
+        .setContentTitle("Independent Notification")
+        .setCategory(Notification.CATEGORY_ALARM)
+        .setOngoing(true)
+        .build())
+      Alarms.replace(app, notices)
+      instrumentation.runOnMainSync {
+        val receiver = AlarmReceiver()
+        for (alarm in notices) receiver.onReceive(app, Intent(app, AlarmReceiver::class.java)
+          .setAction(Alarms.FIRE).putExtra(Alarms.EXTRA_ALARM, alarm.json().toString()))
+      }
+
+      fun group() = notifications.activeNotifications.filter { it.notification.group == ReminderNotifications.GROUP }
+      fun children() = group().filter { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
+      fun unrelatedExists() = notifications.activeNotifications.any { it.tag == "unrelated-fixture" && it.id == 1 }
+      fun pendingActions() = if (actions.exists()) JSONArray(actions.readText()) else JSONArray()
+      val armed = await("three individually actionable reminder notices") {
+        children().associateBy { it.id }.takeIf { it.keys == notices.map { alarm -> alarm.id }.toSet() }
+      }
+      val summary = await("a separate notification group summary") {
+        group().singleOrNull { it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 }
+      }
+      assertTrue(summary.notification.actions.isNullOrEmpty())
+      assertNull(summary.notification.deleteIntent)
+      assertTrue(unrelatedExists())
+      for (child in armed.values) {
+        assertTrue(child.notification.flags and Notification.FLAG_ONGOING_EVENT == 0)
+        assertTrue(child.notification.actions.any { it.title == "Complete" })
+        assertTrue(child.notification.actions.any { it.title == "Snooze ${Alarms.SNOOZE_MINUTES} min" })
+      }
+
+      val first = notices[0]
+      armed.getValue(first.id).notification.actions.single { it.title == "Complete" }.actionIntent.send()
+      val remaining = await("only the chosen reminder to leave the group") {
+        children().associateBy { it.id }.takeIf { it.keys == notices.drop(1).map { alarm -> alarm.id }.toSet() }
+      }
+      for ((id, notice) in remaining) assertEquals(armed.getValue(id).postTime, notice.postTime)
+      val complete = await("the exact completion action") {
+        pendingActions().takeIf { it.length() == 1 }?.getJSONObject(0)
+      }
+      assertEquals("complete", complete.getString("action"))
+      assertEquals(first.taskId, complete.getString("taskId"))
+      assertEquals(first.occurrence, complete.getString("occurrence"))
+
+      // Android removes a swiped notice before invoking its delete PendingIntent.
+      val second = notices[1]
+      notifications.cancel(second.id)
+      requireNotNull(armed.getValue(second.id).notification.deleteIntent).send()
+      val dismiss = await("only a dismissal action for the removed notice") {
+        pendingActions().takeIf { it.length() == 2 }?.getJSONObject(1)
+      }
+      assertEquals("dismiss", dismiss.getString("action"))
+      assertEquals(second.taskId, dismiss.getString("taskId"))
+      val last = notices[2]
+      assertEquals(last.id, children().single().id)
+      assertEquals(armed.getValue(last.id).postTime, children().single().postTime)
+      assertTrue(group().any { it.key == summary.key })
+
+      notifications.cancel(last.id)
+      requireNotNull(armed.getValue(last.id).notification.deleteIntent).send()
+      await("the empty group summary to disappear") { true.takeIf { group().isEmpty() } }
+      val finalDismiss = await("the final individual dismissal") {
+        pendingActions().takeIf { it.length() == 3 }?.getJSONObject(2)
+      }
+      assertEquals("dismiss", finalDismiss.getString("action"))
+      assertEquals(last.taskId, finalDismiss.getString("taskId"))
+      assertTrue(unrelatedExists())
+      assertEquals(records, workspaceRows())
+      assertEquals(0, accountCount())
+      assertTrue(isOffline())
+      activityIsClosed()
+    } finally {
+      Alarms.replace(app, emptyList())
+      notifications.cancelAll()
+      for (file in fixtureFiles) file.delete()
+    }
+  }
+
+  @Test
+  fun schedulerRefreshClosesOnlyAuthoritativelyStaleNotices() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("staleReminderNotices") == "true")
+    requireFreshProfile()
+    val notifications = app.getSystemService(NotificationManager::class.java)
+    try {
+      goOffline()
+      val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+      val old = Alarm(71_001, "stale-recurring", "Previous occurrence", "Reminder",
+        now.minusSeconds(4).toEpochMilli(), "fiveTimes", occurrence = "2026-12-01")
+      val current = Alarm(71_002, old.taskId, "Current occurrence", "Reminder",
+        now.minusSeconds(3).toEpochMilli(), "once", occurrence = "2026-12-02")
+      val removed = Alarm(71_003, "stale-removed", "Removed task", "Reminder",
+        now.minusSeconds(2).toEpochMilli(), "once")
+      val sibling = Alarm(71_004, "stale-sibling", "Unchanged task", "Reminder",
+        now.minusSeconds(1).toEpochMilli(), "once")
+      val deadline = now.plusSeconds(3_600).toEpochMilli()
+      val pressed = now.minusSeconds(10).toEpochMilli()
+      val receipt = Alarm(71_005, SNOOZED_TASK, "Snoozed task", "Reminder", now.toEpochMilli(), "once")
+        .snoozeAt(deadline, pressed)
+      val next = Alarm(71_006, current.taskId, current.title, "Another reminder",
+        now.plusSeconds(1_800).toEpochMilli(), "once", occurrence = current.occurrence)
+      val madeRecurring = Alarm(71_007, "stale-made-recurring", "One-off notice", "Reminder",
+        now.minusSeconds(1).toEpochMilli(), "once")
+      val madeOneOff = Alarm(71_008, "stale-made-one-off", "Recurring notice", "Reminder",
+        now.minusSeconds(1).toEpochMilli(), "once", occurrence = "2026-12-01")
+      val notices = listOf(old, current, removed, sibling, madeRecurring, madeOneOff)
+      val taskIds = (notices + receipt).mapTo(mutableSetOf()) { it.taskId }
+      seedWorkspace { store ->
+        val created = now.toEpochMilli()
+        insertProject(store, created)
+        for (id in taskIds) insert(store, "tasks", task(id, id, now, created))
+      }
+      val rows = workspaceRows()
+      Alarms.replace(app, notices + receipt)
+      instrumentation.runOnMainSync {
+        val receiver = AlarmReceiver()
+        for (alarm in notices) receiver.onReceive(app, Intent(app, AlarmReceiver::class.java)
+          .setAction(Alarms.FIRE).putExtra(Alarms.EXTRA_ALARM, alarm.json().toString()))
+      }
+      fun posted() = notifications.activeNotifications.filter { it.tag == null }.associateBy { it.id }
+      val ids = notices.mapTo(mutableSetOf()) { it.id }
+      val initial = await("all original reminder notices") { posted().takeIf { it.keys == ids } }
+      assertTrue(initial.getValue(old.id).notification.flags and Notification.FLAG_INSISTENT != 0)
+
+      // An absent occurrence snapshot supplies no evidence that either occurrence is obsolete.
+      Alarms.update(app, listOf(next), taskIds)
+      assertEquals(initial.mapValues { it.value.postTime }, posted().mapValues { it.value.postTime })
+      assertTrue(Alarm.list(alarms.readText()).any { it.id == receipt.id && it.at == deadline })
+
+      // The retry and its receipt survived in the schedule even if the separate queue write was lost.
+      assertTrue(actions.delete())
+      val occurrences = JSONObject().put(current.taskId, current.occurrence)
+        .put(madeRecurring.taskId, "2026-12-02").toString()
+      Alarms.update(app, listOf(next), setOf(current.taskId, sibling.taskId, madeRecurring.taskId, madeOneOff.taskId),
+        occurrences)
+      val final = await("only the current occurrence and unchanged sibling") {
+        posted().takeIf { it.keys == setOf(current.id, sibling.id) }
+      }
+      assertEquals(initial.getValue(current.id).postTime, final.getValue(current.id).postTime)
+      assertEquals(initial.getValue(sibling.id).postTime, final.getValue(sibling.id).postTime)
+      assertEquals(listOf(next.at), pendingFireTimes())
+      assertTrue(!Alarms.canOpenNotice(app, old))
+      Alarms.quiet(app, old)
+      assertEquals(setOf(current.id, sibling.id), posted().keys)
+
+      val exact = pendingSnooze()
+      assertEquals(receipt.taskId, exact.getString("taskId"))
+      assertEquals(pressed, exact.getLong("at"))
+      assertEquals(deadline, exact.getLong("deadline"))
+      assertEquals(rows, workspaceRows())
+      assertEquals(0, accountCount())
+      assertTrue(isOffline())
+      activityIsClosed()
+    } finally {
+      Alarms.replace(app, emptyList())
+      notifications.cancelAll()
+      for (file in fixtureFiles) file.delete()
     }
   }
 

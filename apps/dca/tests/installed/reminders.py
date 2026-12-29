@@ -20,7 +20,7 @@ from attachments import ELEMENT, QUICK_ADD, detach_document_portal, launch, wait
 
 ACTION_KEYS = {
     "complete": "complete", "open": "default", "snooze": "snooze", "open-hidden": "default",
-    "snooze-abrupt": "snooze", "snooze-legacy": "snooze",
+    "snooze-abrupt": "snooze", "snooze-legacy": "snooze", "snooze-options": "snooze-options",
 }
 
 
@@ -48,7 +48,7 @@ def process(command, environment, output, *, new_session=False):
 
 
 @contextmanager
-def notification_session(profile, action):
+def notification_session(profile, action, *, additional_rules=""):
     environment = {
         **os.environ,
         "TAURI_WEBVIEW_AUTOMATION": "true",
@@ -65,6 +65,7 @@ def notification_session(profile, action):
     config = profile / "dunstrc"
     config.write_text(
         f"[taskies-test]\nappname = Taskies\naction_name = {ACTION_KEYS[action]}\ntimeout = 0\n"
+        + additional_rules
     )
     journal = profile / "notifications.log"
     filters = [
@@ -94,6 +95,77 @@ def notification_session(profile, action):
                         yield environment, journal
     finally:
         detach_document_portal(profile / "runtime")
+
+
+def desktop_notice(journal, title):
+    identity = rf'string "Taskies"\s+uint32 0\s+string "taskies"\s+string "{re.escape(title)}"'
+    for packet in re.split(r"^(?=method call|signal)", journal.read_text(), flags=re.MULTILINE):
+        if (
+            "member=Notify" in packet and re.search(identity, packet)
+            and re.search(r'string "desktop-entry"\s+variant\s+string "Taskies"', packet)
+        ):
+            return packet
+
+
+def exercise_protocol(profile):
+    """Two notifications with one app identity retain their own IDs and action keys."""
+    rules = (
+        "\n[global]\nicon_position = off\n"
+        "\n[taskies-snooze]\nsummary = Protocol Snooze\naction_name = snooze\n"
+    )
+    with notification_session(profile, "complete", additional_rules=rules) as (environment, journal):
+        def call(method, *args):
+            return subprocess.check_output(
+                ["gdbus", "call", "--session", "--timeout", "10",
+                 "--dest", "org.freedesktop.Notifications",
+                 "--object-path", "/org/freedesktop/Notifications", "--method",
+                 f"org.freedesktop.Notifications.{method}", *args],
+                env=environment, text=True, timeout=12,
+            )
+
+        def displayed(count):
+            return subprocess.check_output(
+                ["dunstctl", "count", "displayed"], env=environment, text=True, timeout=10,
+            ).strip() == str(count)
+
+        def invoked():
+            return dict(re.findall(
+                r'member=ActionInvoked[^\n]*\n\s*uint32 (\d+)\n\s*string "([^"]+)"',
+                journal.read_text(),
+            ))
+
+        wait_for("the D-Bus monitor to start", lambda: journal.stat().st_size, timeout=10)
+        expected = {}
+        for title, action in [("Protocol Complete", "complete"), ("Protocol Snooze", "snooze")]:
+            reply = call(
+                "Notify", "Taskies", "0", "taskies", title, "Disposable reminder",
+                "['complete', 'Complete', 'snooze', 'Snooze 15 min']",
+                "{'desktop-entry': <'Taskies'>}", "0",
+            )
+            notification_id = re.fullmatch(r"\(uint32 (\d+),\)", reply.strip())
+            assert notification_id, "Dunst did not return a notification ID."
+            expected[notification_id[1]] = action
+            wait_for("the Taskies desktop identity in the notification payload",
+                     lambda: desktop_notice(journal, title), timeout=10)
+            wait_for("the notification to appear", lambda: displayed(len(expected)), timeout=10)
+
+        assert len(expected) == 2, "Two notices used the same notification ID."
+        actions = {}
+
+        def next_action():
+            return next(((key, value) for key, value in invoked().items() if key not in actions), None)
+
+        for remaining in (1, 0):
+            subprocess.run(["dunstctl", "action", "0"], env=environment, check=True, timeout=10)
+            selected_id, selected_action = wait_for("the selected notification action", next_action, timeout=10)
+            actions[selected_id] = selected_action
+            # Close by ID to exercise the protocol regardless of the daemon's auto-dismiss policy.
+            call("CloseNotification", selected_id)
+            wait_for("only the chosen notification to close", lambda: displayed(remaining), timeout=10)
+
+        assert actions == expected, "The notification actions did not retain their separate IDs."
+    print("Dunst received the Taskies desktop identity and kept both notification actions independent.",
+          flush=True)
 
 
 def tray_quit(environment, process_group):
@@ -257,6 +329,8 @@ def invoke(action, environment, journal, title, client=None):
         return visible == "1" and f'string "{title}"' in journal.read_text()
 
     wait_for("the scheduled task notification to appear in Dunst", delivered, timeout=190)
+    wait_for("the installed app to identify the notification as Taskies",
+             lambda: desktop_notice(journal, title), timeout=5)
     if client is not None:
         if window_visible():
             raise RuntimeError("The Taskies window was visible before Open")
@@ -427,6 +501,43 @@ def exercise_abrupt(binary, profile):
     print("The same acknowledged SQLite snooze survived SIGKILL and did not defer the next occurrence.", flush=True)
 
 
+def exercise_snooze_options(binary, profile):
+    title = f"Snooze choice fixture {uuid.uuid4().hex[:8]}"
+    dialog = 'dialog[open][aria-label="Snooze Options"]'
+    with notification_session(profile, "snooze-options") as (environment, journal):
+        def displayed():
+            return subprocess.check_output(
+                ["dunstctl", "count", "displayed"], env=environment, text=True, timeout=5,
+            ).strip()
+
+        with launch(binary, environment, private_bus=False) as driver:
+            input_value(driver, 'main select[aria-label="Show"]', "all")
+            add_reminder(driver, title, recurring=True)
+            task = wait_for("the original task record", lambda: task_with_title(profile, title))
+            invoke("snooze-options", environment, journal, title)
+            driver.click_named(dialog + " button", "Cancel")
+            wait_for("the chooser to close", lambda: not driver.locate(dialog))
+            assert displayed() == "1", "Cancel removed the original notification."
+            assert not desktop_snoozes(profile), "Cancel saved a snooze."
+
+            invoke("snooze-options", environment, journal, title)
+            before = driver.run("return Date.now();")
+            driver.click_named(dialog + " button", "1 Hour")
+            saved = wait_for("the one-hour snooze in SQLite", lambda: desktop_snoozes(profile))
+            after = driver.run("return Date.now();")
+            assert len(saved) == 1 and saved[0]["taskId"] == task["id"]
+            assert saved[0]["occurrence"] == task["due"], "Snooze lost the recurrence occurrence."
+            assert before + 3_600_000 <= saved[0]["deadline"] <= after + 3_600_000
+            wait_for("the acknowledged notification to close", lambda: displayed() == "0")
+            stop_abruptly(driver)
+
+        with launch(binary, environment, private_bus=False) as driver:
+            assert desktop_snoozes(profile) == saved, "The selected deadline changed across restart."
+            assert stored_record(profile, "tasks", task["id"]) == task, "Snoozing changed the task."
+            next_reminder(driver, saved[0]["until"])
+    print("Snooze Options kept the notice on Cancel and saved the exact one-hour deadline across restart.", flush=True)
+
+
 def exercise_legacy(binary, profile):
     title = f"Legacy fixture {uuid.uuid4().hex[:8]}"
     with notification_session(profile, "snooze-legacy") as (environment, _):
@@ -448,18 +559,26 @@ def exercise_legacy(binary, profile):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, help="Installed Taskies binary or shipped AppImage")
-    parser.add_argument("--action", choices=ACTION_KEYS, help="Run one action instead of the full reminder suite")
+    parser.add_argument("binary", type=Path, nargs="?", help="Installed Taskies binary or shipped AppImage")
+    cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--action", choices=ACTION_KEYS, help="Run one action instead of the full reminder suite")
+    cases.add_argument("--protocol-only", action="store_true", help="Verify notification identity and actions with Dunst")
     args = parser.parse_args()
-    binary = args.binary.resolve()
-    if not binary.is_file() or not os.access(binary, os.X_OK):
-        parser.error("provide an executable installed Taskies binary or AppImage")
     if not os.environ.get("DISPLAY"):
         parser.error("use a Linux X11 display, for example xvfb-run")
-    for command in ("WebKitWebDriver", "dbus-daemon", "dbus-monitor", "gdbus", "dunst", "dunstctl",
-                    "xwininfo", "xprop"):
+    commands = ["dbus-daemon", "dbus-monitor", "gdbus", "dunst", "dunstctl"]
+    if not args.protocol_only:
+        commands += ["WebKitWebDriver", "xwininfo", "xprop"]
+    for command in commands:
         if not shutil.which(command):
             parser.error(f"{command} is required")
+    if args.protocol_only:
+        with tempfile.TemporaryDirectory(prefix="taskies-notification-protocol-") as directory:
+            exercise_protocol(Path(directory))
+        return
+    if args.binary is None or not args.binary.is_file() or not os.access(args.binary, os.X_OK):
+        parser.error("provide an executable installed Taskies binary or AppImage")
+    binary = args.binary.resolve()
     for action in (args.action,) if args.action else ACTION_KEYS:
         with tempfile.TemporaryDirectory(prefix="taskies-reminder-") as directory:
             profile = Path(directory)
@@ -467,6 +586,8 @@ def main():
                 exercise_abrupt(binary, profile)
             elif action == "snooze-legacy":
                 exercise_legacy(binary, profile)
+            elif action == "snooze-options":
+                exercise_snooze_options(binary, profile)
             else:
                 exercise(binary, profile, action)
 

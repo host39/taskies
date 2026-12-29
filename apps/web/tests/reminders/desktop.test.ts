@@ -36,7 +36,7 @@ class FaultingStore extends MemoryStore {
   }
 }
 
-async function reminderFixture(store = new FaultingStore()) {
+async function reminderFixture(store = new FaultingStore(), recurring = true) {
   let clock = before;
   const workspace = await Workspace.open(
     store,
@@ -47,7 +47,7 @@ async function reminderFixture(store = new FaultingStore()) {
     title: "Water the plants",
     notes: "Before editing",
     due,
-    recurrence: { rule: "FREQ=DAILY", fromCompletion: false },
+    recurrence: recurring ? { rule: "FREQ=DAILY", fromCompletion: false } : undefined,
     reminders: [{ kind: "atDue" }],
     reminderMode: "nonstop",
   });
@@ -96,7 +96,9 @@ test("an acknowledged snooze survives reopening without WebKit storage", async (
   await reminders.handle(task.id, "snooze", pressed);
   expect(sounding.has(task.id)).toBe(false);
   const record = (await store.loadDevice()).meta.find((row) => row.id === DESKTOP_SNOOZES);
-  expect(record?.desktopSnoozes).toEqual([{ taskId: task.id, until, occurrence: due }]);
+  expect(record?.desktopSnoozes).toEqual([
+    { taskId: task.id, until, deadline: pressed + 15 * 60_000, occurrence: due },
+  ]);
 
   const otherMemory = memory();
   const reopened = new Reminders(
@@ -124,7 +126,9 @@ test("a failed snooze stays retryable with the original deadline and task edits 
 
   store.blocked = false;
   await check(pressed + 2 * 60_000);
-  expect(reminders.snoozes()).toEqual([{ taskId: task.id, until, occurrence: due }]);
+  expect(reminders.snoozes()).toEqual([
+    { taskId: task.id, until, deadline: pressed + 15 * 60_000, occurrence: due },
+  ]);
   expect(sounding.has(task.id)).toBe(false);
 });
 
@@ -227,4 +231,75 @@ test("desktop snooze metadata stays local across sync and account removal", asyn
   await sync.removeAccount(account.id, true);
   expect((await store.loadDevice()).meta.map((row) => row.id)).toEqual([DESKTOP_SNOOZES]);
   expect(JSON.stringify(workspace.snapshot())).not.toContain(until);
+});
+
+test("Snooze Options only acknowledges the exact notice after saving its deadline", async () => {
+  const { store, task, reminders, sounding, notifier, check } = await reminderFixture();
+  const acknowledged: string[] = [];
+  notifier.acknowledgeSnooze = async (id) => {
+    const row = (await store.loadDevice()).meta.find(({ id }) => id === DESKTOP_SNOOZES);
+    expect(row?.desktopSnoozes).toEqual([
+      {
+        taskId: task.id,
+        until: "2026-12-10T11:00:00",
+        deadline: pressed + 60 * 60_000,
+        occurrence: due,
+      },
+    ]);
+    acknowledged.push(id);
+  };
+  const requests: Parameters<Reminders["chooseSnooze"]>[0][] = [];
+  reminders.onSnoozeOptions((request) => requests.push(request));
+
+  await reminders.handle(task.id, "snooze-options", pressed, false, "2026-12-10T10:00:00", "57");
+  expect(sounding.has(task.id)).toBe(true);
+  expect(acknowledged).toEqual([]);
+  const request = requests[0];
+  expect(request?.notificationId).toBe("57");
+  if (!request) throw new Error("The notification did not open a chooser");
+
+  store.blocked = true;
+  await expect(reminders.chooseSnooze(request, { kind: "oneHour" })).rejects.toThrow("refused");
+  store.blocked = false;
+  await check(pressed);
+  expect(reminders.snoozes()).toEqual([]);
+  expect(acknowledged).toEqual([]);
+
+  await reminders.chooseSnooze(request, { kind: "oneHour" });
+  expect(acknowledged).toEqual(["57"]);
+  expect(sounding.has(task.id)).toBe(false);
+  expect(reminders.next()).toBe("2026-12-10T11:00:00");
+});
+
+test("an absolute one-off snooze never suppresses a newly recurring alarm delivered by sync", async () => {
+  const { store, task, workspace, reminders, rings, check } = await reminderFixture(
+    new FaultingStore(),
+    false
+  );
+  await reminders.chooseSnooze({ taskId: task.id }, { kind: "oneHour" });
+  expect(reminders.snoozes()[0]?.occurrence).toBeNull();
+
+  const newDue = { ...due, time: "10:05:00" };
+  const recurring = {
+    ...task,
+    due: newDue,
+    recurrence: { rule: "FREQ=DAILY", fromCompletion: false },
+  };
+  await workspace.applyRemote({ tasks: { put: [recurring] } });
+  expect(reminders.snoozes()).toEqual([]);
+  // An old Linux notification may still be visible after sync.
+  await reminders.handle(task.id, "snooze", pressed, false, null);
+  expect(reminders.snoozes()).toEqual([]);
+  await check(pressed + 5 * 60_000);
+
+  expect(rings[1]?.alarm).toMatchObject({
+    taskId: task.id,
+    at: "2026-12-10T10:05:00",
+    reason: { kind: "due" },
+  });
+  expect((await store.load()).tasks[0]).toMatchObject({
+    due: newDue,
+    recurrence: recurring.recurrence,
+    notes: task.notes,
+  });
 });

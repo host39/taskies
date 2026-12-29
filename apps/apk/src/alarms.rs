@@ -52,3 +52,77 @@ pub extern "system" fn Java_app_taskies_QuietWindowNative_project<'local>(
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
+
+/// Resolve a batch of interval reminders without opening the workspace or including task text.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_taskies_IntervalNative_project<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _class: jni::objects::JClass<'local>,
+    probes: jni::objects::JString<'local>,
+) -> jni::objects::JString<'local> {
+    use jni::errors::{Result, ThrowRuntimeExAndDefault};
+    use jni::objects::JString;
+    use taskies_domain::reminders::interval_ticks;
+
+    env.with_env(|env| -> Result<_> {
+        let probes = probes.try_to_string(env)?;
+        let Ok(probes) = serde_json::from_str::<Vec<serde_json::Value>>(&probes) else {
+            return Ok(JString::null());
+        };
+        let ticks: Option<Vec<_>> = probes
+            .into_iter()
+            .map(|probe| {
+                interval_ticks(
+                    probe["at"].as_str()?.parse().ok()?,
+                    u32::try_from(probe["minutes"].as_u64()?).ok()?,
+                    probe["cursor"].as_str()?.parse().ok()?,
+                )
+            })
+            .collect();
+        match ticks.and_then(|rows| serde_json::to_string(&rows).ok()) {
+            Some(rows) => env.new_string(rows),
+            None => Ok(JString::null()),
+        }
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Resolve a choice before Android projects its local time in the device's current zone.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_taskies_SnoozeNative_plan<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _class: jni::objects::JClass<'local>,
+    choice: jni::objects::JString<'local>,
+    now: jni::objects::JString<'local>,
+    reminder_time: jni::objects::JString<'local>,
+) -> jni::objects::JString<'local> {
+    use jni::errors::{Result, ThrowRuntimeExAndDefault};
+    use jni::objects::JString;
+    use taskies_domain::reminders::{Options, SnoozeChoice, snooze_target};
+
+    env.with_env(|env| -> Result<_> {
+        let choice = choice.try_to_string(env)?;
+        let now = now.try_to_string(env)?;
+        let reminder_time = reminder_time.try_to_string(env)?;
+        let (Ok(choice), Ok(now)) = (serde_json::from_str::<SnoozeChoice>(&choice), now.parse())
+        else {
+            return Ok(JString::null());
+        };
+        let time = if choice != SnoozeChoice::Tomorrow || reminder_time.is_empty() {
+            Options::default().time
+        } else if let Ok(time) = reminder_time.parse() {
+            time
+        } else {
+            return Ok(JString::null());
+        };
+        match snooze_target(choice, now, time)
+            .and_then(|target| serde_json::to_string(&target).ok())
+        {
+            Some(target) => env.new_string(target),
+            None => Ok(JString::null()),
+        }
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}

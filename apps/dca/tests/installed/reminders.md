@@ -31,7 +31,22 @@ then schedules its next occurrence without carrying over the old snooze.
 The legacy profile check writes the browser's saved snooze format, quits through the tray,
 and verifies that the installed app migrates the original deadline and occurrence into SQLite.
 
+The Snooze Options check cancels the real Dunst action and confirms the same notice stays open.
+It then chooses **1 Hour**, checks the exact SQLite deadline and selected occurrence, and verifies
+that Taskies closes the notice only after saving. Restarting keeps the selected deadline and the
+original task record.
+
 Allow about three minutes per scheduled action for the wall clock and Taskies' 30-second poll.
-Use `--action` with `complete`, `open`, `snooze`, `open-hidden`, `snooze-abrupt` or `snooze-legacy`
-to run one check.
+Use `--action` with `complete`, `open`, `snooze`, `open-hidden`, `snooze-abrupt`,
+`snooze-legacy` or `snooze-options` to run one check.
 Visible delivery on macOS and Windows has separate platform prerequisites.
+
+The protocol check uses a disposable Dunst session and works without an
+installed Taskies package.
+
+```bash
+xvfb-run -a python3 apps/dca/tests/installed/reminders.py --protocol-only
+```
+
+This checks that two notices share the Taskies desktop entry, each retains its
+own action and ID, and closing one notice leaves the other available.

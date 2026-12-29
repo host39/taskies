@@ -8,6 +8,7 @@ import { Banner } from "@web/components/Banner/Banner";
 import { DragProvider } from "@web/components/Drag/DragProvider";
 import { FilterEditor } from "@web/components/Filters/FilterEditor";
 import { QuickAddDialog } from "@web/components/QuickAdd/QuickAddDialog";
+import { SnoozeOptionsDialog } from "@web/components/Reminders/SnoozeOptionsDialog";
 import { SearchDialog } from "@web/components/Search/SearchDialog";
 import {
   type Defaults,
@@ -32,6 +33,7 @@ import { BottomBar } from "@web/components/TopBar/BottomBar";
 import { PullToSync } from "@web/components/TopBar/PullToSync";
 import { log } from "@web/logging";
 import { useReminders } from "@web/reminders/hooks";
+import type { SnoozeRequest } from "@web/reminders/reminders";
 import path, { linkActions } from "@web/routes/path";
 import { type Action, isMac, keyText, type ViewKey } from "@web/shortcuts";
 import type { Persistence } from "@web/store/persist";
@@ -80,6 +82,23 @@ function useSidebarVisibility(phone: boolean, pathname: string) {
     setSidebar: phone ? setDrawer : setSidebar,
     closeDrawer,
   };
+}
+
+function NotificationSnoozeOptions() {
+  const reminders = useReminders();
+  const workspace = useWorkspace();
+  const [request, setRequest] = useState<SnoozeRequest | null>(null);
+  useEffect(() => reminders?.reminders.onSnoozeOptions(setRequest), [reminders]);
+  if (!reminders) return null;
+
+  return (
+    <SnoozeOptionsDialog
+      request={request}
+      title={request ? workspace.task(request.taskId)?.title : undefined}
+      onChoose={(selected, choice) => reminders.reminders.chooseSnooze(selected, choice)}
+      onClose={(selected) => setRequest((current) => (current === selected ? null : current))}
+    />
+  );
 }
 
 /** The app's frame: sidebar, the page, the task panel, dialogs, and toasts. */
@@ -365,6 +384,7 @@ export function Shell({ notices }: { notices: Notices }) {
             )
           }
         />
+        <NotificationSnoozeOptions />
         <Toasts error={error} onDismissError={() => setError(null)} />
       </OpenTaskContext.Provider>
     </UiContext.Provider>

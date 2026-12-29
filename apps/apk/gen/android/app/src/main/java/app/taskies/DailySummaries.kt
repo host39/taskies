@@ -83,7 +83,8 @@ internal object DailySummaries {
 
     val notifications = context.getSystemService(NotificationManager::class.java)
     val posted = body.isNotBlank() && allowed(notifications) && post(context, notifications, body)
-    val settled = next.copy(pendingDay = null, lastDelivered = if (posted) wake.day else next.lastDelivered)
+    val delivered = if (posted) maxOf(wake.day, quiet.localDate(System.currentTimeMillis())) else next.lastDelivered
+    val settled = next.copy(pendingDay = null, lastDelivered = delivered)
     val future = plan(settled, input.time, quiet, now)
     save(context, settled.copy(pendingDay = future.day))
     arm(context, future.at)
@@ -115,23 +116,22 @@ internal object DailySummaries {
     saved: Saved, time: LocalTime, quiet: ReminderQuietHours, now: Long, catchUp: Boolean = false,
   ): Wake {
     val today = quiet.localDate(now)
-    val earliest = saved.lastDelivered?.plusDays(1) ?: today
+    val earliest = maxOf(today, saved.lastDelivered?.plusDays(1) ?: today)
     fun nominal(day: LocalDate): Long = quiet.epoch(day.atTime(time))
-    if (catchUp) {
+    if (catchUp && earliest == today) {
       // Only a summary whose quiet-adjusted deadline belongs to today can be caught up.
       val latest = listOf(today, today.minusDays(1)).firstOrNull { day ->
         val deadline = quiet.delay(nominal(day))
-        (saved.lastDelivered == null || day > saved.lastDelivered) &&
-          deadline <= now && quiet.localDate(deadline) == today
+        deadline <= now && quiet.localDate(deadline) == today
       }
       if (latest != null) return Wake(latest, quiet.wakeTime(nominal(latest), now))
     }
-    val first = maxOf(earliest, today)
+    // The watermark counts delivery dates. A slot on the preceding evening can
+    // still deliver on the first eligible morning after overnight Quiet Hours.
+    fun eligible(day: LocalDate) = quiet.localDate(quiet.delay(nominal(day))) >= earliest
+    val first = earliest.minusDays(1).takeIf(::eligible) ?: earliest
     val upcoming = if (quiet.delay(nominal(first)) > now) first else first.plusDays(1)
-    val pending = saved.pendingDay?.takeIf { day ->
-      (saved.lastDelivered == null || day > saved.lastDelivered) &&
-        quiet.localDate(quiet.delay(nominal(day))) >= today
-    }
+    val pending = saved.pendingDay?.takeIf(::eligible)
     val day = if (pending == null) upcoming else minOf(pending, upcoming)
     return Wake(day, quiet.wakeTime(nominal(day), now))
   }
@@ -154,15 +154,20 @@ internal object DailySummaries {
     context, 0, Intent(context, AlarmReceiver::class.java).setAction(WAKE), PendingIntent.FLAG_IMMUTABLE,
   )
 
-  private fun allowed(notifications: NotificationManager): Boolean {
-    if (!notifications.areNotificationsEnabled()) return false
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
-    if (notifications.getNotificationChannel(CHANNEL) == null) {
+  fun ensureChannel(notifications: NotificationManager): String {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+      notifications.getNotificationChannel(CHANNEL) == null) {
       notifications.createNotificationChannel(
         NotificationChannel(CHANNEL, "Daily Summary", NotificationManager.IMPORTANCE_DEFAULT),
       )
     }
-    val channel = notifications.getNotificationChannel(CHANNEL) ?: return false
+    return CHANNEL
+  }
+
+  private fun allowed(notifications: NotificationManager): Boolean {
+    if (!notifications.areNotificationsEnabled()) return false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+    val channel = notifications.getNotificationChannel(ensureChannel(notifications)) ?: return false
     return channel.importance != NotificationManager.IMPORTANCE_NONE
   }
 

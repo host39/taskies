@@ -106,8 +106,10 @@ export class DailySummaries {
     const now = new Date(this.clock());
     const options = reminderOptions(settings);
     if (!time || isQuiet(now.getTime(), options)) return;
+    // Yesterday's slot can become today's summary when Quiet Hours span midnight.
+    if (this.delivered && localDate(now) <= this.delivered) return;
     const day = dueDay(now, time, options);
-    if (day && (!this.delivered || day > this.delivered)) return { day, time, options };
+    if (day) return { day, time, options };
   }
 
   private async deliver(): Promise<void> {
@@ -119,7 +121,9 @@ export class DailySummaries {
     const { day, time, options } = due;
     const body = summaryBody(this.workspace.getState().tasks, day, time, options);
     if (!body || !(await this.show(body))) return;
-    this.delivered = day;
-    await this.store.write({}, { meta: { put: [{ id: DAILY_SUMMARY, seq: 1, summaryDay: day }] } });
+    let summaryDay = localDate(new Date(this.clock()));
+    if (summaryDay < day) summaryDay = day;
+    this.delivered = summaryDay;
+    await this.store.write({}, { meta: { put: [{ id: DAILY_SUMMARY, seq: 1, summaryDay }] } });
   }
 }

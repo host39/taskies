@@ -13,6 +13,7 @@ import {
   type Access,
   alarmAccess,
   openAlarmSettings,
+  openNotificationChannel,
   openNotificationSettings,
 } from "@web/reminders/mobile";
 import { reminderOptions, summaryTime } from "@web/reminders/options";
@@ -22,6 +23,7 @@ import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useEffect, useState } from "react";
 import {
   LuAlarmClock,
+  LuBatteryMedium,
   LuBatteryWarning,
   LuBellOff,
   LuBellRing,
@@ -30,6 +32,7 @@ import {
   LuMoon,
   LuPower,
   LuSmartphone,
+  LuVolume2,
 } from "react-icons/lu";
 
 /** The time all-day tasks ring, notification permission, start on login, and the next ring. */
@@ -38,9 +41,9 @@ export function RemindersSettings() {
   const { settings } = useWorkspaceState();
   const { run } = useUi();
   const value = useReminders();
-  const [permission, setPermission] = useState<NotificationPermission | null>(null);
+  const [permission, setPermission] = useState<NotificationPermission | null>();
   const [login, setLogin] = useState<boolean | null>(null);
-  const [access, setAccess] = useState<Access | null>(null);
+  const [access, setAccess] = useState<Access | null>();
   const reminderSettings = settings.find((row) => row.id === SETTINGS);
   const { time = "09:00:00", quietHours } = reminderOptions(reminderSettings);
   const daily = summaryTime(reminderSettings);
@@ -54,7 +57,10 @@ export function RemindersSettings() {
     let live = true;
     // Read again on return from the system settings, where the person may turn them on.
     const read = () => {
-      notifier.permission().then((next) => live && setPermission(next));
+      notifier.permission().then(
+        (next) => live && setPermission(next),
+        () => live && setPermission(null)
+      );
     };
     read();
     const visible = () => {
@@ -99,7 +105,7 @@ export function RemindersSettings() {
   }, [mobile]);
 
   const allow = async () => {
-    if (notifier) setPermission(await notifier.request());
+    if (notifier) await run(async () => setPermission(await notifier.request()));
   };
   const toggleLogin = async (on: boolean) => {
     setLogin(on);
@@ -166,7 +172,7 @@ export function RemindersSettings() {
             onChange={(next) => run(() => workspace.setDailySummaryTime(`${next}:00`))}
           />
         )}
-        {!desktop && permission === "default" && (
+        {!desktop && !mobile && permission === "default" && (
           <PrefButton
             icon={<LuBellRing aria-hidden size={24} />}
             tone="accent"
@@ -175,46 +181,11 @@ export function RemindersSettings() {
             onClick={allow}
           />
         )}
-        {mobile && permission === "denied" && (
-          <PrefButton
-            icon={<LuBellOff aria-hidden size={24} />}
-            tone="accent"
-            title="Notifications are off"
-            summary="Reminders will not ring. Turn notifications on for Taskies in your phone's settings."
-            onClick={() => run(openNotificationSettings)}
-          />
-        )}
         {!desktop && !mobile && permission === "denied" && (
           <PrefItem
             icon={<LuBellOff aria-hidden size={24} />}
             title="Notifications are blocked"
             summary="Allow them for this site in your browser settings."
-          />
-        )}
-        {access && !access.fullScreen && (
-          <PrefButton
-            icon={<LuSmartphone aria-hidden size={24} />}
-            tone="accent"
-            title="Show Alarms on the Lock Screen"
-            summary="Reminders that ring until dismissed need this to fill the screen"
-            onClick={() => run(() => openAlarmSettings("fullScreen"))}
-          />
-        )}
-        {access && !access.exact && (
-          <PrefButton
-            icon={<LuAlarmClock aria-hidden size={24} />}
-            tone="accent"
-            title="Allow Alarms and Reminders"
-            summary="Without it, reminders may ring late"
-            onClick={() => run(() => openAlarmSettings("exact"))}
-          />
-        )}
-        {access?.backgroundRestricted && (
-          <PrefButton
-            icon={<LuBatteryWarning aria-hidden size={24} />}
-            title="Check Background Access"
-            summary="Android is restricting Taskies in the background. In App Info, open Battery and allow background use so reminders can ring when Taskies is closed."
-            onClick={() => run(() => openAlarmSettings("background"))}
           />
         )}
         {desktop && login !== null && (
@@ -231,8 +202,159 @@ export function RemindersSettings() {
           summary={next ? nextLabel(next) : "No reminders this week"}
         />
       </PrefGroup>
+      {mobile && <AndroidDeliveryStatus permission={permission} access={access} allow={allow} />}
+      {access?.notificationChannels && (
+        <PrefGroup title="Sound and Vibration">
+          <PrefButton
+            icon={<LuVolume2 aria-hidden size={24} />}
+            title="Reminder Notifications"
+            onClick={() => run(() => openNotificationChannel("reminders"))}
+          />
+          <PrefButton
+            icon={<LuAlarmClock aria-hidden size={24} />}
+            title="Ringing Alarms"
+            onClick={() => run(() => openNotificationChannel("alarms"))}
+          />
+          <PrefButton
+            icon={<LuCalendarClock aria-hidden size={24} />}
+            title="Daily Summary Notifications"
+            onClick={() => run(() => openNotificationChannel("dailySummary"))}
+          />
+        </PrefGroup>
+      )}
     </Prefs>
   );
+}
+
+/**
+ * Reports Android's current permission settings. A check can be pending or fail, and the
+ * platform can report separate restrictions even when notifications are allowed.
+ */
+function AndroidDeliveryStatus({
+  permission,
+  access,
+  allow,
+}: {
+  permission: NotificationPermission | null | undefined;
+  access: Access | null | undefined;
+  allow: () => Promise<void>;
+}) {
+  const { run } = useUi();
+  return (
+    <PrefGroup title="Delivery Status">
+      <AndroidNotificationStatus permission={permission} allow={allow} />
+      {!access ? (
+        <PrefItem
+          title={access === undefined ? "Checking Android Access…" : "Android Access Unavailable"}
+          summary={
+            access === null
+              ? "Taskies could not read the system alarm or background settings."
+              : undefined
+          }
+        />
+      ) : (
+        <>
+          {access.exact ? (
+            <PrefItem
+              icon={<LuAlarmClock aria-hidden size={24} />}
+              title="Exact Alarms"
+              summary="Allowed by Android."
+            />
+          ) : (
+            <PrefButton
+              icon={<LuAlarmClock aria-hidden size={24} />}
+              tone="accent"
+              title="Allow Alarms and Reminders"
+              summary="Without it, reminders may ring late"
+              onClick={() => run(() => openAlarmSettings("exact"))}
+            />
+          )}
+          {access.fullScreen ? (
+            <PrefItem
+              icon={<LuSmartphone aria-hidden size={24} />}
+              title="Lock Screen Alarms"
+              summary="Allowed by Android."
+            />
+          ) : (
+            <PrefButton
+              icon={<LuSmartphone aria-hidden size={24} />}
+              tone="accent"
+              title="Show Alarms on the Lock Screen"
+              summary="Reminders that ring until dismissed need this to fill the screen"
+              onClick={() => run(() => openAlarmSettings("fullScreen"))}
+            />
+          )}
+          {access.backgroundRestricted ? (
+            <PrefButton
+              icon={<LuBatteryWarning aria-hidden size={24} />}
+              title="Check Background Access"
+              summary="Android is restricting Taskies in the background. In App Info, open Battery and allow background use so reminders can ring when Taskies is closed."
+              onClick={() => run(() => openAlarmSettings("background"))}
+            />
+          ) : (
+            <PrefItem
+              icon={<LuBatteryMedium aria-hidden size={24} />}
+              title="Background Access"
+              summary={
+                access.backgroundRestricted === false
+                  ? "Android reports no restriction."
+                  : "This Android version does not report background restrictions."
+              }
+            />
+          )}
+        </>
+      )}
+    </PrefGroup>
+  );
+}
+
+function AndroidNotificationStatus({
+  permission,
+  allow,
+}: {
+  permission: NotificationPermission | null | undefined;
+  allow: () => Promise<void>;
+}) {
+  const { run } = useUi();
+  switch (permission) {
+    case "default":
+      return (
+        <PrefButton
+          icon={<LuBellRing aria-hidden size={24} />}
+          tone="accent"
+          title="Allow Notifications"
+          summary="Notifications are off until you allow them"
+          onClick={allow}
+        />
+      );
+    case "denied":
+      return (
+        <PrefButton
+          icon={<LuBellOff aria-hidden size={24} />}
+          tone="accent"
+          title="Notifications are off"
+          summary="Reminders will not ring. Turn notifications on for Taskies in your phone's settings."
+          onClick={() => run(openNotificationSettings)}
+        />
+      );
+    case "granted":
+      return (
+        <PrefItem
+          icon={<LuBellRing aria-hidden size={24} />}
+          title="Notifications"
+          summary="Allowed by Android."
+        />
+      );
+    case undefined:
+      return <PrefItem title="Checking Notification Permission…" />;
+    case null:
+      return (
+        <PrefItem
+          title="Notification Permission Unavailable"
+          summary="Taskies could not read Android’s notification permission."
+        />
+      );
+  }
 }
 
 /** A local `YYYY-MM-DDTHH:MM:SS` as "Mon, Dec 7, 9:00 AM". */

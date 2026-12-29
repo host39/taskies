@@ -8,6 +8,10 @@ import androidx.core.content.ContextCompat
 /** Rings scheduled reminders and takes the buttons on them (Alarms.kt, docs/reminders.md). */
 class AlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action == Alarms.INTERVAL_WAKE) {
+      Alarms.ringIntervals(context)
+      return
+    }
     if (intent.action == DailySummaries.WAKE) {
       if (DailySummaries.wake(context)) refreshReminders(context, summary = true)
       return
@@ -37,7 +41,10 @@ class AlarmRestoreReceiver : BroadcastReceiver() {
         Alarms.restore(context)
         DailySummaries.restore(context)
       }
-      Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> refreshReminders(context)
+      Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> {
+        Alarms.rearmIntervals(context)
+        refreshReminders(context)
+      }
     }
   }
 }

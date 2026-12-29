@@ -76,6 +76,36 @@ test("quiet hours can defer yesterday's summary, reclassifying tasks on delivery
   expect(notices).toEqual([]);
   await check(11, 7);
   expect(notices).toEqual(["Today: Workshop\nOverdue: Prepare materials"]);
+
+  // Tonight's nominal slot is still eligible for delivery tomorrow morning.
+  await check(11, 23);
+  await check(12, 6, 59);
+  expect(notices).toHaveLength(1);
+  await check(12, 7);
+  expect(notices).toHaveLength(2);
+});
+
+test("editing the time after an overnight delivery cannot send another summary today", async () => {
+  const { workspace, store, notices, check, makeSummary } = await fixture();
+  await workspace.setDailySummaryTime("23:00:00");
+  await workspace.setQuietHours({ start: "22:00:00", end: "07:00:00" });
+  await workspace.addTask({ title: "Workshop", due: { date: "2026-12-11", time: null } });
+
+  await check(10, 23);
+  await check(11, 7);
+  expect(notices).toEqual(["Today: Workshop"]);
+  await workspace.setDailySummaryTime("09:00:00");
+  await check(11, 9);
+  await makeSummary().check();
+  expect(notices).toEqual(["Today: Workshop"]);
+  expect((await store.loadDevice()).meta).toContainEqual({
+    id: DAILY_SUMMARY,
+    seq: 1,
+    summaryDay: "2026-12-11",
+  });
+
+  await check(12, 9);
+  expect(notices).toEqual(["Today: Workshop", "Overdue: Workshop"]);
 });
 
 test("notification permission denial does not consume the summary and disabling stops it", async () => {

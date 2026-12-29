@@ -282,6 +282,76 @@ fn tools_list_has_schemas_and_hints() {
 }
 
 #[test]
+fn reminder_tool_schema_can_roundtrip_interval_reminders() {
+    let listed = answered(rpc::handle(
+        request(1, "tools/list", json!({})),
+        Access::Full,
+    ));
+    let tools = listed["result"]["tools"].as_array().expect("tools");
+    let interval = json!({
+        "kind": "interval",
+        "at": "2027-01-03T08:30:00",
+        "minutes": 43_201
+    });
+    let mut store = Store::new();
+    let task = store.data("add_task", json!({ "text": "Remember the appointment" }));
+    let id = &task["task"]["id"];
+    store.data("update_task", json!({ "id": id, "reminders": [&interval] }));
+    let saved = store.data("get_task", json!({ "id": id }));
+    let mut reminders = saved["task"]["reminders"]
+        .as_array()
+        .expect("reminders")
+        .clone();
+    assert_eq!(reminders, vec![interval.clone()]);
+    for (name, selection, addition) in [
+        (
+            "update_task",
+            json!({ "id": id }),
+            json!({ "kind": "atDue" }),
+        ),
+        (
+            "update_tasks",
+            json!({ "ids": [id] }),
+            json!({ "kind": "beforeDue", "minutes": 30 }),
+        ),
+    ] {
+        let tool = tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .expect("tool");
+        let variants = tool["inputSchema"]["properties"]["reminders"]["items"]["anyOf"]
+            .as_array()
+            .expect("reminder variants");
+        let schema = |kind: &str| {
+            variants
+                .iter()
+                .find(|variant| variant["properties"]["kind"]["enum"] == json!([kind]))
+                .expect("reminder schema")
+        };
+        let interval_schema = schema("interval");
+        assert_eq!(
+            interval_schema["required"],
+            json!(["kind", "at", "minutes"])
+        );
+        assert_eq!(
+            interval_schema["properties"]["minutes"]["maximum"],
+            u32::MAX
+        );
+        assert_eq!(
+            schema("beforeDue")["properties"]["minutes"]["maximum"],
+            taskies_domain::model::MAX_BEFORE
+        );
+
+        reminders.push(addition);
+        let mut arguments = selection;
+        arguments["reminders"] = json!(reminders);
+        store.data(name, arguments);
+        let saved = store.data("get_task", json!({ "id": id }));
+        assert_eq!(saved["task"]["reminders"], json!(reminders));
+    }
+}
+
+#[test]
 fn a_read_only_connection_lists_and_runs_only_reads() {
     let listed = answered(rpc::handle(
         request(1, "tools/list", json!({})),

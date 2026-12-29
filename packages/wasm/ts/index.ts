@@ -60,6 +60,8 @@ import type { Revived } from "#generated/Revived";
 import type { SavedFilter } from "#generated/SavedFilter";
 import type { Section } from "#generated/Section";
 import type { Snooze } from "#generated/Snooze";
+import type { SnoozeChoice } from "#generated/SnoozeChoice";
+import type { SnoozeTarget } from "#generated/SnoozeTarget";
 import type { Sort } from "#generated/Sort";
 import type { SortKey } from "#generated/SortKey";
 import type { Span } from "#generated/Span";
@@ -143,6 +145,8 @@ export type {
   SavedFilter,
   Section,
   Snooze,
+  SnoozeChoice,
+  SnoozeTarget,
   Sort,
   SortKey,
   Span,
@@ -385,6 +389,15 @@ export function firstRings(
   options: ReminderOptions = {}
 ): (string | null)[] {
   return wasm.firstRings(reminders, start, due, options);
+}
+
+/** Calculate the elapsed or local time of a snooze choice. */
+export function planSnooze(
+  choice: SnoozeChoice,
+  localNow: string,
+  reminderTime: string
+): SnoozeTarget | null {
+  return wasm.planSnooze(choice, localNow, reminderTime) ?? null;
 }
 
 /** A snooze of `minutes` from the local time `now`. */

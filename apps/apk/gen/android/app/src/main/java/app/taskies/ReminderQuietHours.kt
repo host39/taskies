@@ -3,6 +3,7 @@ package app.taskies
 import android.icu.util.Calendar
 import android.icu.util.GregorianCalendar
 import android.icu.util.TimeZone as IcuTimeZone
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -56,10 +57,22 @@ internal class ReminderQuietHours(
     return if (whenResumed > now) whenResumed else whenDue
   }
 
-  fun localDate(time: Long): LocalDate {
+  /** A future nominal tick in a repeated hour can have a first projection in the past. */
+  fun wakeTime(nominal: LocalDateTime, now: Long): Long {
+    val wake = wakeTime(epoch(nominal), now)
+    val local = localDateTime(now)
+    if (wake > now || nominal <= local) return wake
+    // Wait for this repeated hour to reach the tick instead of arming an immediate no-op.
+    return wakeTime(now + Duration.between(local, nominal).toMillis(), now)
+  }
+
+  fun localDate(time: Long): LocalDate = localDateTime(time).toLocalDate()
+
+  fun localDateTime(time: Long): LocalDateTime {
     val calendar = GregorianCalendar(zone).apply { timeInMillis = time }
-    return LocalDate.of(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH) + 1,
-      calendar.get(Calendar.DAY_OF_MONTH))
+    return LocalDateTime.of(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH) + 1,
+      calendar.get(Calendar.DAY_OF_MONTH), calendar.get(Calendar.HOUR_OF_DAY),
+      calendar.get(Calendar.MINUTE), calendar.get(Calendar.SECOND))
   }
 
   fun epoch(time: LocalDateTime): Long =

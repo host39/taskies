@@ -164,7 +164,7 @@ fn check_timed(recurrence: &Recurrence, due: Option<Due>) -> Result<(), DomainEr
     Ok(())
 }
 
-/// Keeps the first of each reminder, in order, and checks "before due" offsets.
+/// Keeps the first of each reminder, in order, and checks offsets and anchors.
 pub(crate) fn clean_reminders(reminders: Vec<Reminder>) -> Result<Vec<Reminder>, DomainError> {
     let mut kept: Vec<Reminder> = Vec::new();
     for reminder in reminders {
@@ -176,7 +176,13 @@ pub(crate) fn clean_reminders(reminders: Vec<Reminder>) -> Result<Vec<Reminder>,
                 format!("a reminder before due must be 1 to {MAX_BEFORE} minutes before"),
             ));
         }
-        if let Reminder::AtDateTime { at } = reminder
+        if matches!(reminder, Reminder::Interval { minutes: 0, .. }) {
+            return Err(DomainError::invalid(
+                "reminders",
+                "a repeating reminder needs a positive interval in minutes",
+            ));
+        }
+        if let Reminder::AtDateTime { at } | Reminder::Interval { at, .. } = reminder
             && (at.year() < 1 || at.subsec_nanosecond() != 0)
         {
             return Err(DomainError::invalid(
@@ -372,7 +378,7 @@ impl Task {
         let local = |value: Due| value.date.to_datetime(value.time.unwrap_or_default());
         let delta = local(due).duration_until(local(next));
         for reminder in &mut rolled.reminders {
-            if let Reminder::AtDateTime { at } = reminder
+            if let Reminder::AtDateTime { at } | Reminder::Interval { at, .. } = reminder
                 && let Ok(moved) = at.checked_add(SignedDuration::from_secs(delta.as_secs()))
                 && moved.year() > 0
             {

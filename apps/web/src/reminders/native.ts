@@ -3,7 +3,9 @@
 
 import { type Action, type Notifier, occurrence, type Ring } from "@web/reminders/reminders";
 
-type Event = { payload: { taskId: string; action: Action; occurrence?: string | null } };
+type Event = {
+  payload: { taskId: string; action: Action; occurrence?: string | null; notificationId?: string };
+};
 
 export class NativeNotifier implements Notifier {
   async permission(): Promise<NotificationPermission> {
@@ -33,13 +35,30 @@ export class NativeNotifier implements Notifier {
     return true;
   }
 
-  listen(handler: (taskId: string, action: Action, occurrence?: string) => void): () => void {
+  async acknowledgeSnooze(notificationId: string): Promise<void> {
+    const { emit } = await import("@tauri-apps/api/event");
+    await emit(`reminder-snooze-accepted/${notificationId}`);
+  }
+
+  listen(
+    handler: (
+      taskId: string,
+      action: Action,
+      occurrence?: string | null,
+      notificationId?: string
+    ) => void
+  ): () => void {
     let stop: (() => void) | undefined;
     let stopped = false;
     import("@tauri-apps/api/event")
       .then(({ listen }) =>
         listen("reminder-action", (event: Event) =>
-          handler(event.payload.taskId, event.payload.action, event.payload.occurrence ?? undefined)
+          handler(
+            event.payload.taskId,
+            event.payload.action,
+            event.payload.occurrence,
+            event.payload.notificationId
+          )
         )
       )
       .then((unlisten) => {

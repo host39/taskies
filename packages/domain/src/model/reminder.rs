@@ -12,6 +12,13 @@ pub enum Reminder {
         #[cfg_attr(feature = "ts", ts(type = "string"))]
         at: DateTime,
     },
+    /// Repeat at a fixed local cadence while this task is open.
+    #[serde(deserialize_with = "interval")]
+    Interval {
+        #[cfg_attr(feature = "ts", ts(type = "string"))]
+        at: DateTime,
+        minutes: u32,
+    },
     /// At the start date (and time).
     AtStart,
     /// At the due date and time (at the default reminder time for an all-day task).
@@ -24,13 +31,28 @@ pub enum Reminder {
 
 // Jiff also accepts offsets and normalizes leap seconds. Require the exact local
 // representation so an incoming reminder never silently changes its meaning.
-fn fixed_time<'de, D: Deserializer<'de>>(input: D) -> Result<DateTime, D::Error> {
+pub(crate) fn fixed_time<'de, D: Deserializer<'de>>(input: D) -> Result<DateTime, D::Error> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Fixed {
         at: String,
     }
     let Fixed { at } = Fixed::deserialize(input)?;
+    parse_anchor(&at)
+}
+
+fn interval<'de, D: Deserializer<'de>>(input: D) -> Result<(DateTime, u32), D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Interval {
+        at: String,
+        minutes: std::num::NonZeroU32,
+    }
+    let Interval { at, minutes } = Interval::deserialize(input)?;
+    Ok((parse_anchor(&at)?, minutes.get()))
+}
+
+fn parse_anchor<E: de::Error>(at: &str) -> Result<DateTime, E> {
     at.parse::<DateTime>()
         .ok()
         .filter(|value| at.len() == 19 && value.year() > 0 && value.to_string() == at)

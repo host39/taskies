@@ -324,6 +324,22 @@ describe("Workspace task defaults", () => {
     expect(workspace.project(project.id)?.defaults ?? null).toBeNull();
   });
 
+  test("applying synced task rows preserves their reminders and notes", async () => {
+    const source = await Workspace.open(new MemoryStore());
+    const due = { date: "2026-12-24", time: "09:00:00" };
+    const without = await source.addTask({ title: "Without a reminder", notes: "Keep me", due });
+    const withReminder = await source.addTask({
+      title: "With a reminder",
+      due,
+      reminders: [{ kind: "beforeDue", minutes: 15 }],
+    });
+    await workspace.setDefaults({ reminders: [{ kind: "atDue" }], reminderMode: "nonstop" });
+
+    await workspace.applyRemote({ tasks: { put: [without, withReminder] } });
+
+    expect((await store.load()).tasks).toEqual([without, withReminder]);
+  });
+
   test("context and quick-add syntax fill in what was not typed", async () => {
     const errands = await workspace.addLabel("errands");
     const task = await workspace.addTask(

@@ -51,3 +51,19 @@ Hours. The test checks that both original deadlines pass without a notification,
 the later reminder posts at the boundary, and that replaying a delivery leaves it unchanged.
 The task row, including its notes and reminder settings, and the Quiet Hours row must
 match their original contents.
+
+## Interval reminders
+
+Run the installed interval case with `native.yml` and `installed_reminder_interval=true`, or launch the `interval` mode on the disposable API 35 emulator. It verifies two notifications on the original cadence with Taskies closed and offline, one compact Android wake, an independent reminder timer, and unchanged SQLite task data.
+
+## Snooze Options
+
+On a fresh disposable API 35 emulator with the permissions above, run
+`bash apps/apk/tests/manual/offline-reminder-timezone.sh emulator-5554 snooze`
+or select `installed_reminder_snooze_options` in the native workflow.
+
+The first run sends the installed notification’s **Snooze Options** action and taps
+**Tomorrow** in the native dialog. It checks the configured 11:42 local deadline and
+the recurring task’s original occurrence. The launcher force-stops Taskies. A new
+process checks the saved snooze, refreshes the offline schedule and verifies both
+Android timers and the original task rows. Use a fresh installation if either run stops early.

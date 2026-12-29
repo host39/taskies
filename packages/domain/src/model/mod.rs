@@ -19,6 +19,7 @@ pub use crate::model::label::Label;
 pub use crate::model::link::{Link, LinkApp};
 pub use crate::model::project::Project;
 pub use crate::model::recurrence::Recurrence;
+pub(crate) use crate::model::reminder::fixed_time;
 pub use crate::model::reminder::{MAX_BEFORE, Reminder, ReminderMode};
 pub use crate::model::section::Section;
 pub use crate::model::task::{NO_PRIORITY, Task};

@@ -228,7 +228,10 @@ fn marker(reminder: Reminder) -> Option<String> {
         Reminder::BeforeDue {
             minutes: minutes @ 1..=MAX_BEFORE,
         } => Some(format!("BEFORE-{minutes}")),
-        Reminder::AtDateTime { .. } | Reminder::Overdue | Reminder::BeforeDue { .. } => None,
+        Reminder::AtDateTime { .. }
+        | Reminder::Interval { .. }
+        | Reminder::Overdue
+        | Reminder::BeforeDue { .. } => None,
     }
 }
 
@@ -286,7 +289,7 @@ pub(super) fn edits(calendar: &Component, task: &Task, mapping: &Mapping) -> Vec
         let date = match value {
             Reminder::AtStart => task.start,
             Reminder::AtDue | Reminder::BeforeDue { .. } => task.due,
-            Reminder::AtDateTime { .. } | Reminder::Overdue => continue,
+            Reminder::AtDateTime { .. } | Reminder::Interval { .. } | Reminder::Overdue => continue,
         };
         if date.and_then(|date| date.time).is_none() && timed(todo, value) {
             edits.push(value);
