@@ -4,6 +4,8 @@ Before starting a substantial task, read the [development working agreement](.cl
 
 Taskies: a self-hosted todo list application for the web, desktop and mobile. Rust (axum) API + Rsbuild/React web on clean/DDD layering, started from the RustInit template. Task rules live once in `packages/domain` (pure Rust) and reach the web app as WebAssembly; desktop and mobile are Tauri 2 shells around the web app ([ADR 005](./docs/adr/005-cross-platform-stack.md)). The roadmap is the [GitHub issues](https://github.com/host39/taskies/issues).
 
+The product is described in [docs/IDEA.md](./docs/IDEA.md) and the design in [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md); keep both true.
+
 ## Workspace
 
 | Area | Local guidance |

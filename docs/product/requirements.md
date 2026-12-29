@@ -1,6 +1,6 @@
 # Taskies: Product Requirements
 
-The product idea in one paragraph is in [idea.md](./idea.md). The [coverage map](#coverage-map) at the end maps each requirement to existing behavior, an issue, or a deferral.
+The product idea is in [IDEA.md](../IDEA.md). The [coverage map](#coverage-map) at the end maps each requirement to existing behavior, an issue, or a deferral.
 
 ## The Product
 
