@@ -71,6 +71,23 @@ export type StoredSnooze = Snooze & {
   occurrence?: Due;
 };
 
+/** Floating task dates stay stable when Android rebases timers in another time zone. */
+export function occurrence(due: Due): string {
+  return due.time ? `${due.date}T${due.time}` : due.date;
+}
+
+/** Match floating dates before delivery, including a queued Android action or a restart. */
+export function matchesSnooze(snooze: StoredSnooze, task: Task | undefined): boolean {
+  const occurrence = snooze.occurrence;
+  if (!occurrence) return true;
+  return (
+    task?.completedAt === null &&
+    task.due !== null &&
+    task.due.date === occurrence.date &&
+    task.due.time === occurrence.time
+  );
+}
+
 /** The device's storage, or nothing where it is unavailable (Node, some private windows). */
 export function local(): Memory | undefined {
   try {
@@ -96,7 +113,13 @@ export function forgetStoredSnoozes(memory: Memory | undefined, sent: StoredSnoo
   const current = storedSnoozes(memory);
   const kept = current.filter((snooze) => {
     const previous = byTask.get(snooze?.taskId);
-    return !previous || previous.until !== snooze.until || previous.deadline !== snooze.deadline;
+    return (
+      !previous ||
+      previous.until !== snooze.until ||
+      previous.deadline !== snooze.deadline ||
+      previous.occurrence?.date !== snooze.occurrence?.date ||
+      previous.occurrence?.time !== snooze.occurrence?.time
+    );
   });
   if (kept.length === current.length) return;
   try {
@@ -322,7 +345,8 @@ export class Reminders {
     taskId: string,
     action: Action,
     at: number = this.clock(),
-    keepDeadline = false
+    keepDeadline = false,
+    queuedOccurrence?: string
   ): Promise<void> {
     this.drop(taskId);
     const task = this.workspace.task(taskId);
@@ -330,39 +354,38 @@ export class Reminders {
     if (action === "complete" && task.completedAt === null) {
       await this.workspace.toggleTask(taskId);
     } else if (action === "snooze") {
-      this.snooze(taskId, SNOOZE_MINUTES, at, keepDeadline);
+      this.snooze(taskId, SNOOZE_MINUTES, at, keepDeadline, queuedOccurrence);
     } else if (action === "open") {
       for (const opener of this.openers) opener(taskId);
     }
   }
 
   /** Snoozes a task on this device, from `at` (now unless given). */
-  snooze(taskId: string, minutes: number, at: number = this.clock(), keepDeadline = false): void {
+  snooze(
+    taskId: string,
+    minutes: number,
+    at: number = this.clock(),
+    keepDeadline = false,
+    queuedOccurrence?: string
+  ): void {
     const now = localDateTime(new Date(at));
     const snooze: StoredSnooze = { ...snoozeTask(taskId, now, minutes) };
     const others = this.snoozes().filter((snooze) => snooze.taskId !== taskId);
-    if (keepDeadline) {
-      snooze.deadline = at + minutes * 60_000;
-    } else {
+    if (keepDeadline) snooze.deadline = at + minutes * 60_000;
+    // Legacy Android actions have no occurrence. Never infer one from a later sync.
+    if (!keepDeadline || queuedOccurrence) {
       const task = this.workspace.task(taskId);
-      if (task?.recurrence && task.due) snooze.occurrence = task.due;
+      const due = task?.recurrence ? task.due : null;
+      if (queuedOccurrence && (!due || occurrence(due) !== queuedOccurrence)) return;
+      if (due) snooze.occurrence = due;
     }
     this.write(SNOOZES, JSON.stringify([...others, snooze]));
   }
 
   snoozes(): StoredSnooze[] {
-    return storedSnoozes(this.memory).filter((snooze) => {
-      const occurrence = snooze?.occurrence;
-      if (!occurrence) return true;
-      // Compare floating dates before both nextAlarm and dueAlarms, including after a restart.
-      const task = this.workspace.task(snooze.taskId);
-      return (
-        task?.completedAt === null &&
-        task.due !== null &&
-        task.due.date === occurrence.date &&
-        task.due.time === occurrence.time
-      );
-    });
+    return storedSnoozes(this.memory).filter(
+      (snooze) => !snooze?.occurrence || matchesSnooze(snooze, this.workspace.task(snooze.taskId))
+    );
   }
 
   /** Drops snoozes that rang and snoozes of tasks or occurrences that are gone. */

@@ -115,7 +115,8 @@ class SyncPage @MainThread constructor(private val context: Context, private val
       val payload = JSONObject(args)
       val tasks = payload.getJSONArray("taskIds")
       Alarms.update(context, Alarm.list(payload.getString("alarms")),
-        (0 until tasks.length()).map(tasks::getString).toSet())
+        (0 until tasks.length()).map(tasks::getString).toSet(),
+        payload.optString("occurrences").takeIf { it.isNotEmpty() })
       null
     }
     "plugin:notification|is_permission_granted" ->

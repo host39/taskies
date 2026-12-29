@@ -17,7 +17,9 @@ import {
   forgetStoredSnoozes,
   local,
   type Memory,
+  matchesSnooze,
   type Notifier,
+  occurrence,
   type Reminders,
   type Ring,
   SNOOZE_MINUTES,
@@ -53,10 +55,11 @@ export type Scheduled = {
   mode: Alarm["mode"];
   snoozed?: boolean;
   legacySnooze?: boolean;
+  occurrence?: string;
 };
 
 /** An action pressed on an Android alarm, waiting for the app. */
-export type Queued = { taskId: string; action: Action; at: number };
+export type Queued = { taskId: string; action: Action; at: number; occurrence?: string };
 
 /** What an Android alarm needs: the lock screen alarm and exact times. */
 export type Access = { fullScreen: boolean; exact: boolean };
@@ -97,7 +100,10 @@ export async function openNotificationSettings(): Promise<void> {
 export function toScheduled(alarms: Alarm[], tasks: Map<string, Task>): Scheduled[] {
   return alarms.flatMap((alarm) => {
     const task = tasks.get(alarm.taskId);
-    return task ? [scheduled(alarm, task)] : [];
+    if (!task) return [];
+    const ring = scheduled(alarm, task);
+    if (task.recurrence && task.due) ring.occurrence = occurrence(task.due);
+    return [ring];
   });
 }
 
@@ -120,7 +126,7 @@ export function toScheduledSnoozes(
 ): Scheduled[] {
   return snoozes.flatMap((snooze) => {
     const task = tasks.get(snooze?.taskId);
-    if (!task || typeof snooze.until !== "string") return [];
+    if (!task || typeof snooze.until !== "string" || !matchesSnooze(snooze, task)) return [];
     const legacySnooze = !Number.isFinite(snooze.deadline);
     const at = legacySnooze ? wallClock(snooze.until).getTime() : Number(snooze.deadline);
     if (!Number.isFinite(at) || at <= now || at > now + DAYS * 86_400_000) return [];
@@ -130,7 +136,9 @@ export function toScheduledSnoozes(
       mode: task.reminderMode ?? "once",
       reason: { kind: "snooze" },
     };
-    return [{ ...scheduled(alarm, task), at, snoozed: true, legacySnooze }];
+    const retry = scheduled(alarm, task);
+    if (snooze.occurrence) retry.occurrence = occurrence(snooze.occurrence);
+    return [{ ...retry, at, snoozed: true, legacySnooze }];
   });
 }
 
@@ -148,14 +156,22 @@ export async function scheduleAndroidReminders(
   const memory = local();
   const stored = storedSnoozes(memory);
   const snoozes = toScheduledSnoozes(stored, byId, now.getTime());
+  // A recurring task can advance beyond both the seven-day horizon and the alarm count limit.
+  const occurrences = Object.fromEntries(
+    active.flatMap((task) => (task.recurrence && task.due ? [[task.id, occurrence(task.due)]] : []))
+  );
   await call("schedule", {
     alarms: JSON.stringify([...toScheduled(upcoming, byId), ...snoozes]),
     taskIds: [...byId.keys()],
+    occurrences: JSON.stringify(occurrences),
   });
   const sent = new Set(snoozes.map((snooze) => snooze.taskId));
   forgetStoredSnoozes(
     memory,
-    stored.filter((snooze) => sent.has(snooze?.taskId))
+    stored.filter((snooze) => {
+      const task = byId.get(snooze?.taskId);
+      return sent.has(snooze?.taskId) || (task && !matchesSnooze(snooze, task));
+    })
   );
 }
 
@@ -344,7 +360,7 @@ export class MobileSchedule {
         for (const item of toQueued(actions)) {
           // Opening went to the task already (the alarm opened the app at it).
           if (item.action === "open") continue;
-          await this.reminders.handle(item.taskId, item.action, item.at, true);
+          await this.reminders.handle(item.taskId, item.action, item.at, true, item.occurrence);
         }
       } catch (error) {
         log("warn", "web.reminders.pending.failed", { error: String(error) });
