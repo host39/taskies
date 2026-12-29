@@ -4,11 +4,13 @@
 import type {
   Account,
   Attachment,
+  Due,
   Label,
   Project,
   Reminder,
   SavedFilter,
   Section,
+  Snooze,
   Task,
   TaskDefaults,
   TimeEntry,
@@ -116,8 +118,23 @@ export type OutboxEntry = {
   was?: { id: string };
 };
 
-/** What an account last saw of a record: the Taskies API `seq` (`base` of the next push). */
-export type SyncMeta = { id: string; seq: number; move?: ProjectMove };
+/** The desktop reminder queue's device-only metadata key. Account metadata keys include `|`. */
+export const DESKTOP_SNOOZES = "device-reminder-snoozes";
+
+export type StoredSnooze = Snooze & {
+  /** The absolute timer deadline while Android waits to hand it to AlarmManager. */
+  deadline?: number;
+  /** A recurring task keeps its ID when it advances. Older desktop snoozes have no date. */
+  occurrence?: Due;
+};
+
+/** A record's last server sequence, or local metadata stored alongside the sync state. */
+export type SyncMeta = {
+  id: string;
+  seq: number;
+  move?: ProjectMove;
+  desktopSnoozes?: StoredSnooze[];
+};
 
 /** A device-local transfer. Neither the old IDs nor the account IDs leave the device. */
 export type ProjectMove = {

@@ -46,6 +46,7 @@ import { log } from "@web/logging";
 import {
   blobKey,
   type Change,
+  DESKTOP_SNOOZES,
   DEVICE_SETTINGS,
   type Device,
   type DeviceChange,
@@ -319,7 +320,9 @@ export class Sync {
         .map((secret) => [secret.id, secret.secret])
     );
     this.outbox = new Map(device.outbox.map((entry) => [entry.id, entry]));
-    this.meta = new Map(device.meta.map((row) => [row.id, row.seq]));
+    this.meta = new Map(
+      device.meta.filter((row) => row.id !== DESKTOP_SNOOZES).map((row) => [row.id, row.seq])
+    );
     for (const row of device.meta) if (row.move) this.moves.set(row.id, row.move);
     this.version = Math.max(this.now(), ...device.outbox.map((entry) => entry.version + 1));
     this.state = {

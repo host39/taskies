@@ -15,6 +15,9 @@ pub struct Reminder {
     pub body: String,
     /// Stays on screen until handled (the five-times and nonstop ring modes).
     pub sticky: bool,
+    /// A snooze from an older occurrence of a recurring task cannot defer the next one.
+    #[cfg(target_os = "linux")]
+    pub occurrence: Option<String>,
 }
 
 /// What the person did: `open`, `complete`, `snooze`, or `dismiss`.
@@ -24,6 +27,7 @@ pub struct Reminder {
 pub struct Action {
     pub task_id: String,
     pub action: &'static str,
+    pub occurrence: Option<String>,
 }
 
 #[cfg(target_os = "linux")]
@@ -80,6 +84,7 @@ fn show<R: Runtime>(
             let action = Action {
                 task_id: reminder.task_id.clone(),
                 action: action(key),
+                occurrence: reminder.occurrence.clone(),
             };
             if action.action == "open" {
                 taskies_native::show(&app);

@@ -2,8 +2,8 @@
 // check, and a `Notifier` shows them. The browser shows notifications while a Taskies tab is
 // open; the Tauri apps show them from the app, with Complete and Snooze buttons on Linux.
 //
-// The last check and snoozes stay on this device (localStorage): a snooze on the laptop does
-// not quiet the phone, and two devices both ring.
+// The last check and snoozes stay on this device. Desktop stores snoozes in SQLite before
+// acknowledging them. Browsers and mobile retain their existing storage.
 
 import {
   type Account,
@@ -12,13 +12,14 @@ import {
   dueAlarms,
   nextAlarm,
   type ReminderOptions,
-  type Snooze,
   snoozeTask,
   type Task,
 } from "@taskies/wasm";
 import { log } from "@web/logging";
 import { calendarDelivery } from "@web/reminders/calendar";
+import type { DesktopSnoozes } from "@web/reminders/desktop";
 import type { Sound } from "@web/reminders/siren";
+import type { StoredSnooze } from "@web/store/types";
 import type { Sync } from "@web/sync/engine";
 import { localDateTime } from "@web/views/dates";
 import type { Workspace } from "@web/workspace/workspace";
@@ -43,7 +44,7 @@ export interface Notifier {
   request(): Promise<NotificationPermission>;
   show(ring: Ring): Promise<void>;
   /** Calls `handler` when a person acts on a notification. Returns an unsubscribe function. */
-  listen(handler: (taskId: string, action: Action) => void): () => void;
+  listen(handler: (taskId: string, action: Action, occurrence?: string) => void): () => void;
 }
 
 /** How long Snooze waits, in minutes. */
@@ -64,12 +65,7 @@ const SNOOZES = "taskies.reminders.snoozes";
 /** Where the last check and snoozes are kept. */
 export type Memory = Pick<Storage, "getItem" | "setItem">;
 
-export type StoredSnooze = Snooze & {
-  /** The absolute timer deadline while Android waits to hand it to AlarmManager. */
-  deadline?: number;
-  /** A recurring task keeps its ID when it advances. Older desktop snoozes have no date. */
-  occurrence?: Due;
-};
+export type { StoredSnooze } from "@web/store/types";
 
 /** Floating task dates stay stable when Android rebases timers in another time zone. */
 export function occurrence(due: Due): string {
@@ -148,6 +144,8 @@ export function describe(alarm: Alarm, task: Task): string {
   }
 }
 
+type PendingSnooze = { snooze: StoredSnooze; pressed: string };
+
 type Ringing = {
   count: number;
   last: number;
@@ -189,6 +187,7 @@ export class Reminders {
   };
   private timer: ReturnType<typeof setInterval> | undefined;
   private ringing = new Map<string, Ringing>();
+  private pendingSnoozes = new Map<string, PendingSnooze>();
   private openers = new Set<(taskId: string) => void>();
   private unlisten: (() => void) | undefined;
 
@@ -198,15 +197,16 @@ export class Reminders {
     private readonly clock: () => number = Date.now,
     private readonly memory: Memory | undefined = local(),
     private readonly sound: Sound | undefined = undefined,
-    private readonly sync?: Pick<Sync, "getState" | "subscribe">
+    private readonly sync?: Pick<Sync, "getState" | "subscribe">,
+    private readonly desktopSnoozes?: DesktopSnoozes
   ) {}
 
   /** Starts the timer. A first start rings nothing that was due before it. */
   start(): void {
     if (this.timer) return;
     if (!this.read(LAST)) this.write(LAST, localDateTime(new Date(this.clock())));
-    const stopActions = this.notifier.listen((taskId, action) => {
-      this.handle(taskId, action).catch((error: unknown) =>
+    const stopActions = this.notifier.listen((taskId, action, occurrence) => {
+      this.handle(taskId, action, undefined, false, occurrence).catch((error: unknown) =>
         log("warn", "web.reminders.action.failed", { action, error: String(error) })
       );
     });
@@ -265,10 +265,20 @@ export class Reminders {
 
   /** Rings what fell due since the last check, and repeats rings that are not handled. */
   async check(): Promise<void> {
+    let retried: PendingSnooze[] = [];
+    if (this.desktopSnoozes) {
+      const checking = this.checking;
+      await this.desktopSnoozes.load();
+      retried = await this.savePendingSnoozes().catch((error: unknown) => {
+        log("warn", "web.reminders.snooze.retry.failed", { error: String(error) });
+        return [];
+      });
+      if (checking !== this.checking) return;
+    }
     const now = this.clock();
     const until = localDateTime(new Date(now));
     const after = this.read(LAST) ?? until;
-    if (until <= after) {
+    if (until <= after && !retried.length) {
       this.write(LAST, until);
       return;
     }
@@ -280,6 +290,7 @@ export class Reminders {
     this.write(LAST, until);
     const options = this.options();
     const alarms = dueAlarms(this.tasks(calendar), this.snoozes(), after, until, options);
+    this.includeExpiredRetries(alarms, retried, after, until, calendar);
     this.prune(until);
     for (const alarm of alarms) {
       const task = this.task(alarm.taskId, calendar);
@@ -287,6 +298,23 @@ export class Reminders {
     }
     for (const [taskId, ringing] of this.ringing) {
       await this.ring(taskId, ringing, now, calendar);
+    }
+  }
+
+  /** A retry can commit after its deadline. Ring only that task from the missed window. */
+  private includeExpiredRetries(
+    alarms: Alarm[],
+    retried: PendingSnooze[],
+    after: string,
+    until: string,
+    calendar: boolean
+  ): void {
+    for (const { snooze, pressed } of retried) {
+      if (snooze.until > after || snooze.until > until) continue;
+      const task = this.task(snooze.taskId, calendar);
+      if (!task?.reminders?.length) continue;
+      const [alarm] = dueAlarms([task], [snooze], pressed, snooze.until, this.options());
+      if (alarm && !alarms.some(({ taskId }) => taskId === task.id)) alarms.push(alarm);
     }
   }
 
@@ -350,8 +378,16 @@ export class Reminders {
     keepDeadline = false,
     queuedOccurrence?: string
   ): Promise<void> {
-    this.drop(taskId);
     const task = this.workspace.task(taskId);
+    if (action === "snooze" && this.desktopSnoozes) {
+      if (!task || task.completedAt !== null) return;
+      const snooze = this.makeSnooze(taskId, SNOOZE_MINUTES, at, false, queuedOccurrence);
+      if (!snooze) return;
+      this.pendingSnoozes.set(taskId, { snooze, pressed: localDateTime(new Date(at)) });
+      await this.savePendingSnoozes();
+      return;
+    }
+    this.drop(taskId);
     if (!task) return;
     if (action === "complete" && task.completedAt === null) {
       await this.workspace.toggleTask(taskId);
@@ -362,17 +398,29 @@ export class Reminders {
     }
   }
 
-  /** Snoozes a task on this device, from `at` (now unless given). */
-  snooze(
+  /** Snoozes from `at` in the browser or Android’s existing local storage. */
+  private snooze(
     taskId: string,
     minutes: number,
     at: number = this.clock(),
     keepDeadline = false,
     queuedOccurrence?: string
   ): void {
+    const snooze = this.makeSnooze(taskId, minutes, at, keepDeadline, queuedOccurrence);
+    if (!snooze) return;
+    const others = this.snoozes().filter((snooze) => snooze.taskId !== taskId);
+    this.write(SNOOZES, JSON.stringify([...others, snooze]));
+  }
+
+  private makeSnooze(
+    taskId: string,
+    minutes: number,
+    at: number,
+    keepDeadline: boolean,
+    queuedOccurrence?: string
+  ): StoredSnooze | undefined {
     const now = localDateTime(new Date(at));
     const snooze: StoredSnooze = { ...snoozeTask(taskId, now, minutes) };
-    const others = this.snoozes().filter((snooze) => snooze.taskId !== taskId);
     if (keepDeadline) snooze.deadline = at + minutes * 60_000;
     // Legacy Android actions have no occurrence. Never infer one from a later sync.
     if (!keepDeadline || queuedOccurrence) {
@@ -381,10 +429,44 @@ export class Reminders {
       if (queuedOccurrence && (!due || occurrence(due) !== queuedOccurrence)) return;
       if (due) snooze.occurrence = due;
     }
-    this.write(SNOOZES, JSON.stringify([...others, snooze]));
+    return snooze;
+  }
+
+  private activeSnooze(snooze: StoredSnooze): boolean {
+    const task = this.workspace.task(snooze.taskId);
+    return task?.completedAt === null && matchesSnooze(snooze, task);
+  }
+
+  private async savePendingSnoozes(): Promise<PendingSnooze[]> {
+    const pending = new Map(this.pendingSnoozes);
+    if (!this.desktopSnoozes || !pending.size) return [];
+    const accepted: PendingSnooze[] = [];
+    await this.desktopSnoozes.update((stored) => {
+      for (const [taskId, action] of pending) {
+        if (this.pendingSnoozes.get(taskId) === action && this.activeSnooze(action.snooze)) {
+          accepted.push(action);
+        }
+      }
+      if (!accepted.length) return stored;
+      const replaced = new Set(accepted.map(({ snooze }) => snooze.taskId));
+      return [
+        ...stored.filter((snooze) => !replaced.has(snooze.taskId)),
+        ...accepted.map(({ snooze }) => snooze),
+      ];
+    });
+    const valid = accepted.filter(({ snooze }) => this.activeSnooze(snooze));
+    for (const [taskId, action] of pending) {
+      if (this.pendingSnoozes.get(taskId) !== action) continue;
+      this.pendingSnoozes.delete(taskId);
+      if (valid.includes(action)) this.drop(taskId);
+    }
+    return valid;
   }
 
   snoozes(): StoredSnooze[] {
+    if (this.desktopSnoozes) {
+      return this.desktopSnoozes.read().filter((snooze) => this.activeSnooze(snooze));
+    }
     return storedSnoozes(this.memory).filter(
       (snooze) => !snooze?.occurrence || matchesSnooze(snooze, this.workspace.task(snooze.taskId))
     );
@@ -392,6 +474,17 @@ export class Reminders {
 
   /** Drops snoozes that rang and snoozes of tasks or occurrences that are gone. */
   private prune(until: string): void {
+    if (this.desktopSnoozes) {
+      this.desktopSnoozes
+        .update((stored) => {
+          const kept = stored.filter((snooze) => snooze.until > until && this.activeSnooze(snooze));
+          return kept.length === stored.length ? stored : kept;
+        })
+        .catch((error: unknown) =>
+          log("warn", "web.reminders.storage.failed", { error: String(error) })
+        );
+      return;
+    }
     const kept = this.snoozes().filter(
       (snooze) => snooze.until > until && this.workspace.task(snooze.taskId)
     );

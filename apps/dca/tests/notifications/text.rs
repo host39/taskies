@@ -8,6 +8,8 @@ fn windows_and_macos_send_text_without_buttons() {
             title: "Take a walk".to_owned(),
             body: "Today at 9:30".to_owned(),
             sticky,
+            #[cfg(target_os = "linux")]
+            occurrence: None,
         };
         let notification = text_notification(&reminder);
         assert_eq!(notification.summary, reminder.title);

@@ -1,9 +1,9 @@
 // Notifications in the Tauri apps: the app shows them (`apps/dca/src/notify.rs`),
 // also while the window is hidden, and sends back what the person pressed.
 
-import type { Action, Notifier, Ring } from "@web/reminders/reminders";
+import { type Action, type Notifier, occurrence, type Ring } from "@web/reminders/reminders";
 
-type Event = { payload: { taskId: string; action: Action } };
+type Event = { payload: { taskId: string; action: Action; occurrence?: string } };
 
 export class NativeNotifier implements Notifier {
   async permission(): Promise<NotificationPermission> {
@@ -22,17 +22,18 @@ export class NativeNotifier implements Notifier {
         title: ring.task.title,
         body: ring.body,
         sticky: ring.sticky,
+        occurrence: ring.task.recurrence && ring.task.due ? occurrence(ring.task.due) : null,
       },
     });
   }
 
-  listen(handler: (taskId: string, action: Action) => void): () => void {
+  listen(handler: (taskId: string, action: Action, occurrence?: string) => void): () => void {
     let stop: (() => void) | undefined;
     let stopped = false;
     import("@tauri-apps/api/event")
       .then(({ listen }) =>
         listen("reminder-action", (event: Event) =>
-          handler(event.payload.taskId, event.payload.action)
+          handler(event.payload.taskId, event.payload.action, event.payload.occurrence ?? undefined)
         )
       )
       .then((unlisten) => {
