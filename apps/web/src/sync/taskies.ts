@@ -43,6 +43,7 @@ import {
   openPart,
   openRecord,
   opensFile,
+  type RetiredKey,
   repairServerKey,
   type SharedEnvelope,
   sealFile,
@@ -391,7 +392,9 @@ class Run {
   /** Outbox keys of records this run wrote back. */
   private readonly repaired = new Set<string>();
   /** Confirmed sealed attachments, including any changes from this run. */
-  private readonly attachments = new Map<string, Envelope | undefined>();
+  private readonly attachments = new Map<string, Envelope>();
+  private readonly deletedAttachments = new Set<string>();
+  private retiredAttachments?: Promise<RetiredKey[]>;
   private readonly unchangedAttachments = new Set<string>();
   /** A record could not be written back: the next run looks again. */
   incomplete = false;
@@ -416,7 +419,8 @@ class Run {
     readonly state: TaskiesState,
     public key: DataKey | undefined,
     private readonly snapshot: RunInput["snapshot"],
-    private readonly attachmentRecords: RunInput["attachmentRecords"]
+    private readonly attachmentRecords: RunInput["attachmentRecords"],
+    private readonly readRetired: () => Promise<RetiredKey[]>
   ) {
     const own = snapshot.projects.filter((project) => project.account === account);
     this.present = new Set(own.map(({ id }) => id));
@@ -609,6 +613,10 @@ class Run {
   private local(kind: Kind, id: string): object | undefined {
     const key = syncKey(this.account, kind, id);
     if (this.staged.has(key)) return this.staged.get(key) ?? undefined;
+    return this.original(kind, id);
+  }
+
+  private original(kind: Kind, id: string): object | undefined {
     let copies = this.copies.get(kind);
     if (!copies) {
       copies = new Map(this.snapshot[kind].map((row) => [row.id, row]));
@@ -728,8 +736,7 @@ class Run {
   private accept(accepted: SyncResponse["accepted"][number], data: PushChange["data"]): void {
     const key = syncKey(this.account, accepted.kind as Kind, accepted.id);
     if (accepted.kind === "attachments") {
-      this.attachments.set(key, isEnvelope(data) ? data : undefined);
-      if (this.repaired.has(key)) this.unchangedAttachments.add(accepted.id);
+      this.noteAttachment(key, accepted.id, data);
     }
     // A copy pulled earlier in this run is older than the change the server just took, unless
     // that copy is what this run wrote back.
@@ -801,13 +808,24 @@ class Run {
     return opened;
   }
 
+  /** Keeps the last sealed attachment through deletion so Undo can open its existing file. */
+  private knownAttachment(key: string): Envelope | undefined {
+    return this.attachments.get(key) ?? this.attachmentRecords?.get(key);
+  }
+
   /** Lets a pending upload follow another device's rewrite of the same file. */
   private noteAttachment(key: string, id: string, data: unknown): void {
-    const current = isEnvelope(data) ? data : undefined;
-    this.attachments.set(key, current);
     this.unchangedAttachments.delete(id);
+    if (data === null) {
+      this.deletedAttachments.add(id);
+      const record = this.knownAttachment(key);
+      if (record) this.attachments.set(key, record);
+      return;
+    }
+    if (!isEnvelope(data)) return;
+    this.attachments.set(key, data);
+    if (this.deletedAttachments.has(id)) return;
     const previous = this.attachmentRecords?.get(key);
-    if (!current || !previous) return;
     const open = (record: Envelope) => {
       const holder = this.keys.find(({ kid }) => kid === record.kid);
       return holder
@@ -815,12 +833,15 @@ class Run {
         : undefined;
     };
     try {
-      const before = open(previous);
-      const after = open(current);
+      const after = open(data);
+      if (!after) return;
+      // An upgraded device has the old record's sequence and local row but no sealed cache.
+      const before = previous
+        ? open(previous)
+        : (this.original("attachments", id) as Attachment | undefined);
       if (
         before &&
-        after &&
-        before.key === after.key &&
+        ("key" in before ? before.key : undefined) === after.key &&
         before.size === after.size &&
         before.sha256 === after.sha256
       ) {
@@ -861,7 +882,7 @@ class Run {
     if (!key) throw new SyncError(LOCKED, "locked");
     if (kind === "attachments") {
       const { key: _, ...metadata } = data as Attachment & { key?: unknown };
-      data = this.withFileKey(id, metadata, isNew);
+      data = await this.withFileKey(id, metadata, key, isNew);
     }
     if (!list || !group) return sealRecord(key, kind, id, data) as PushChange["data"];
     let held: DataKey;
@@ -890,13 +911,21 @@ class Run {
   }
 
   /** Reuses the confirmed file key across record changes and account-key replacements. */
-  private withFileKey(id: string, data: Attachment, isNew: boolean): Attachment & { key?: string } {
+  private async withFileKey(
+    id: string,
+    data: Attachment,
+    key: DataKey,
+    isNew: boolean
+  ): Promise<Attachment & { key?: string }> {
     const record = syncKey(this.account, "attachments", id);
-    const sealed = this.attachments.has(record)
-      ? this.attachments.get(record)
-      : this.attachmentRecords?.get(record);
+    const sealed = this.knownAttachment(record);
     if (!sealed) return isNew ? { ...data, key: newFileKey() } : data;
-    const holder = this.keys.find(({ kid }) => kid === sealed.kid);
+    let holder = this.keys.find(({ kid }) => kid === sealed.kid);
+    if (!holder) {
+      // Tombstones can outlive a completed rotation. Use retired keys only for this local copy.
+      this.retiredAttachments ??= this.readRetired();
+      holder = olderKeys(key, await this.retiredAttachments).find(({ kid }) => kid === sealed.kid);
+    }
     if (!holder) throw new SyncError(UNREADABLE, "error");
     const saved = openRecord(holder, "attachments", id, sealed) as Attachment & { key?: string };
     if (saved.key === undefined) return data;
@@ -978,7 +1007,8 @@ export class TaskiesAdapter implements Adapter {
       readState(account.state),
       key,
       input.snapshot,
-      input.attachmentRecords
+      input.attachmentRecords,
+      () => this.vault.retired(input)
     );
     await this.readVault(input, run);
     // Never push plaintext, never store what cannot be read: wait for the person.
