@@ -114,11 +114,13 @@ class SyncPage @MainThread constructor(private val context: Context, private val
       check(current === this) { "The background page no longer owns reminder scheduling." }
       val payload = JSONObject(args)
       val tasks = payload.getJSONArray("taskIds")
+      val quietHours = payload.optString("quietHours").takeIf { it.isNotEmpty() }?.let(::JSONObject)
       Alarms.update(context, Alarm.list(payload.getString("alarms")),
         (0 until tasks.length()).map(tasks::getString).toSet(),
         payload.optString("occurrences").takeIf { it.isNotEmpty() },
-        payload.optString("quietHours").takeIf { it.isNotEmpty() }?.let(::JSONObject),
+        quietHours,
         payload.optString("recentAlarms").takeIf { it.isNotEmpty() }?.let { Alarm.list(it) }.orEmpty())
+      DailySummaries.update(context, payload.optString("summary").takeIf { it.isNotEmpty() }, quietHours)
       null
     }
     "plugin:notification|is_permission_granted" ->
