@@ -1,19 +1,10 @@
-// What an account's sharing key accepts from the server after the account's key was replaced.
-
 import { beforeAll, describe, expect, test } from "@rstest/core";
-import {
-  createGroup,
-  generateIdentity,
-  newKeys,
-  openSharing,
-  saveSharing,
-  type VaultHeader,
-  type VaultKeys,
-} from "@taskies/wasm/crypto";
+import { type Access, createVault, newKeys, type VaultHeader } from "@taskies/wasm/crypto";
 import { loadTestCrypto } from "@test/domain";
 import { FakeSharing } from "@test/sharing";
-import { testVault } from "@test/vault";
+import { serverPublicKey } from "@test/vault";
 import { Groups, SharingRoutes, type SharingSeen } from "@web/sync/groups";
+import { readState, TaskiesAdapter } from "@web/sync/taskies";
 import type { VaultInput } from "@web/sync/types";
 
 beforeAll(loadTestCrypto);
@@ -22,128 +13,281 @@ const input = {
   account: { id: "a", kind: "taskies", url: "https://tasks.example.com" },
   secret: "token",
 } as VaultInput;
+const PAGE = "/api/auth/sharing/groups";
+const CHANGES = "/api/auth/sharing/changes";
 
-/** An account with a sharing key under its first data key. */
-async function account({ failGroupList = false } = {}) {
+async function account() {
   const server = new FakeSharing();
-  const vault = testVault();
-  const header: VaultHeader = { ...vault.header };
-  const reads: string[] = [];
+  const { vault, keys } = createVault(server.user, serverPublicKey(), 1);
+  const { sharing, serverKey: _, ...initial } = vault;
+  let header: VaultHeader = { ...initial, epoch: 1 };
+  expect(server.save(sharing, header)).toBeUndefined();
+
+  const requests: string[] = [];
+  const pages: { since: string | null; groups: number }[] = [];
+  let conflict = false;
   const routes = new SharingRoutes(async (url, init) => {
-    const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
     const target = new URL(url);
-    if (target.pathname === "/api/auth/me") return Response.json({ data: { id: server.user } });
     const method = init?.method ?? "GET";
-    if (method === "GET" && target.pathname.startsWith("/api/auth/sharing/groups")) {
-      reads.push(target.pathname);
+    requests.push(`${method} ${target.pathname}`);
+    if (target.pathname === "/api/auth/me") return Response.json({ data: { id: server.user } });
+    if (target.pathname === CHANGES && conflict) {
+      conflict = false;
+      return Response.json({ error: "Conflict", code: "SHARING_CONFLICT" }, { status: 409 });
     }
-    if (failGroupList && method === "GET" && target.pathname === "/api/auth/sharing/groups") {
-      return new Response(null, { status: 500 });
+    const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const response = server.answer(target, method, body, header);
+    if (method === "GET" && target.pathname === PAGE && response.ok) {
+      const { data } = await response.clone().json();
+      pages.push({ since: target.searchParams.get("since"), groups: data.groups.length });
     }
-    return server.answer(target, method, body, header);
+    return response;
   });
-  const load = (key: VaultKeys, seen?: SharingSeen) =>
-    Groups.load(routes, input, key, "only_my_devices", seen);
-  const groups = await load(vault.keys);
-  /** Replaces both keys, as the server stores them in one step. */
+
+  const load = (key = keys, access: Access = "server", seen?: SharingSeen, ring?: string) =>
+    Groups.load(routes, input, key, access, seen, ring);
+  const groups = await load();
   const replace = async (source = groups) => {
-    const { keys } = newKeys("a passphrase for the new key").replacement;
-    const carried = await source.carry();
-    const update = saveSharing(carried.identity, keys, carried.trust, carried.revision);
-    header.kid = keys.kid;
-    server.save(update, header);
-    return keys;
+    const { replacement } = newKeys("a passphrase for the new key");
+    const { rotation, header: next } = await source.rotation(header, replacement, null, true);
+    if (!rotation.sharing) throw new Error("Missing sharing key update");
+    expect(server.save(rotation.sharing, next, rotation.own)).toBeUndefined();
+    header = next;
+    return replacement.keys;
   };
-  return { server, old: vault.keys, groups, load, replace, reads };
+  return {
+    server,
+    keys,
+    groups,
+    load,
+    replace,
+    requests,
+    pages,
+    conflictOnce: () => {
+      conflict = true;
+    },
+  };
 }
 
-describe("a replaced key", () => {
-  test("keeps the groups of the account", async () => {
-    const { groups, load, replace } = await account();
+function addPerson(server: FakeSharing, id = crypto.randomUUID()) {
+  const { vault } = createVault(id, serverPublicKey(), 1);
+  server.people.set(id, { publicKey: vault.sharing.publicKey, open: false });
+  return id;
+}
+
+async function verify(groups: Groups, id: string): Promise<void> {
+  const person = await groups.person(id);
+  if (!person) throw new Error("Missing test person's key");
+  await groups.accept(person, true);
+}
+
+function listRequests(requests: string[]): string[] {
+  return requests.filter((request) => request.includes(PAGE) || request.includes(CHANGES));
+}
+
+describe("the shared-list ring", () => {
+  test("a stored ring needs one small request", async () => {
+    const { groups, load, keys, server, pages, requests } = await account();
     const id = await groups.create();
-    const next = await load(await replace());
-    const { header } = await next.open(id);
-    expect(header.members.map((member) => member.account)).toEqual([next.user]);
-    // The group moves to the new sharing key.
-    expect(await next.settle(id, [])).toBe(true);
-    expect(await next.settle(id, [])).toBe(false);
+    await groups.read();
+    const reopened = await load(keys, "server", groups.seen, groups.seal());
+    requests.length = 0;
+    pages.length = 0;
+
+    await reopened.read();
+    expect(pages).toEqual([{ since: String(server.position), groups: 0 }]);
+    expect(requests).toEqual([`GET ${PAGE}`]);
+    expect(reopened.writing(id).kid).toBe(groups.writing(id).kid);
   });
 
-  test("a sharing key under the old one is refused", async () => {
-    const { server, old, load, replace } = await account();
-    const held = server.state;
-    const next = await replace();
-    const { state } = server;
-    server.state = held;
-    await expect(load(next)).rejects.toThrow("under another key");
-    // Its sealed parts do not open under the new key's name either.
-    if (!held || !state) throw new Error("no sharing key");
-    const forged = saveSharing(generateIdentity(server.user), old, {}, state.revision);
-    server.state = { ...forged, kid: next.kid };
-    await expect(load(next)).rejects.toThrow("do not match");
-    server.state = state;
-    expect((await load(next)).seen).toEqual({ kid: next.kid, revision: state.revision });
+  test("a ring without a connection opens a list", async () => {
+    const { groups, keys } = await account();
+    const id = await groups.create();
+    const kid = groups.writing(id).kid;
+    const state = structuredClone({ vault: keys.kid, sharing: groups.seen, ring: groups.seal() });
+    groups.free();
+
+    const requests: string[] = [];
+    const adapter = new TaskiesAdapter(async (url, init) => {
+      requests.push(`${init?.method} ${new URL(url).pathname}`);
+      throw new TypeError("network");
+    });
+    const reopened = await adapter.groups(
+      { ...input, account: { ...input.account, state } },
+      keys,
+      "server",
+      true
+    );
+    expect(reopened.keyFor(id, kid).kid).toBe(kid);
+    expect(() => reopened.writing(id)).toThrow("cannot be reached");
+    await expect(reopened.create()).rejects.toMatchObject({ status: "offline" });
+    await expect(reopened.join(id)).rejects.toMatchObject({ status: "offline" });
+    await expect(reopened.rejoin(id)).rejects.toMatchObject({ status: "offline" });
+    expect(requests).toEqual(["GET /api/auth/me"]);
+    await expect(
+      adapter.groups({ ...input, account: { ...input.account, state } }, keys, "server")
+    ).rejects.toMatchObject({ status: "offline" });
+    const second = await adapter.groups(
+      { ...input, account: { ...input.account, state } },
+      keys,
+      "server",
+      true
+    );
+    expect(second).toBe(reopened);
+    adapter.forget(input.account.id);
+    expect(() => reopened.keyFor(id, kid)).toThrow();
   });
 
-  test("a revision below the last one is refused", async () => {
-    const { server, old, groups, load } = await account();
-    const first = server.state;
+  test("an offline ring requires the same account, key and authenticated cache", async () => {
+    const { groups, keys } = await account();
     await groups.create();
+    const sharing = groups.seen;
+    const ring = groups.seal();
+    groups.free();
+    const adapter = new TaskiesAdapter(async () => {
+      throw new TypeError("network");
+    });
+    const state = { vault: keys.kid, sharing, ring };
+    const open = (stored: unknown, id = input.account.id, key = keys) =>
+      adapter.groups(
+        { ...input, account: { ...input.account, state: stored, id } },
+        key,
+        "server",
+        true
+      );
+    const wrong = createVault(crypto.randomUUID(), serverPublicKey(), 1).keys;
+    await expect(open(state, "another")).rejects.toMatchObject({ status: "offline" });
+    await expect(open(state, input.account.id, wrong)).rejects.toMatchObject({ status: "offline" });
+    await expect(open({ ...state, ring: "unreadable" })).rejects.toMatchObject({
+      status: "offline",
+    });
+    const snapshot = sharing.snapshot;
+    if (!snapshot) throw new Error("Missing sharing cache");
+    expect(snapshot.sharing).not.toHaveProperty("proof");
+    const damaged = { ...snapshot, sharing: { ...snapshot.sharing, trust: "unreadable" } };
+    await expect(
+      open({ ...state, sharing: { ...sharing, snapshot: damaged } })
+    ).rejects.toMatchObject({ status: "offline" });
+    expect(readState({ ...state, sharing: { ...sharing, snapshot: {} } }).sharing).toMatchObject({
+      kid: sharing.kid,
+      revision: sharing.revision,
+    });
+  });
+
+  test("a change is one request", async () => {
+    const { groups, server, requests } = await account();
+    const peer = addPerson(server);
+    const first = await groups.create();
+    const second = await groups.create();
+    await groups.admit(first, peer);
+    await groups.admit(second, peer);
+    const before = server.position;
+    requests.length = 0;
+
+    await expect(
+      groups.settle(
+        new Map([
+          [first, new Set()],
+          [second, new Set()],
+        ])
+      )
+    ).resolves.toBe(true);
+    expect(listRequests(requests)).toEqual([`GET ${PAGE}`, `POST ${CHANGES}`]);
+    expect(server.position).toBe(before + 1);
+    expect(groups.group(first)?.people.map(({ account }) => account)).toEqual([groups.user]);
+    expect(groups.group(second)?.people.map(({ account }) => account)).toEqual([groups.user]);
+  });
+
+  test("a conflict is read and planned again", async () => {
+    const { groups, requests, server, conflictOnce } = await account();
+    requests.length = 0;
+    conflictOnce();
+    const id = await groups.create();
+    expect(listRequests(requests)).toEqual([
+      `GET ${PAGE}`,
+      `POST ${CHANGES}`,
+      `GET ${PAGE}`,
+      `POST ${CHANGES}`,
+    ]);
+    expect(server.position).toBe(1);
+    expect(groups.group(id)).toMatchObject({ private: true, manages: true });
+  });
+
+  test("a changed key stops an invitation but not a removal", async () => {
+    const { load, replace, server } = await account();
+    const owner = await load(await replace(), "only_my_devices");
+    const first = addPerson(server);
+    const second = addPerson(server);
+    await verify(owner, first);
+    await verify(owner, second);
+    const id = await owner.create();
+    await owner.admit(id, first);
+    await owner.admit(id, second);
+    const other = await owner.create();
+
+    addPerson(server, second);
+    expect(await owner.person(second)).toMatchObject({ familiarity: "changed" });
+    await expect(owner.admit(other, second)).rejects.toMatchObject({ person: second });
+    expect(owner.group(other)?.private).toBe(true);
+    expect(owner.group(id)?.people.map(({ account }) => account)).toContain(first);
+    expect(owner.group(id)).toMatchObject({ manages: true, private: false });
+    expect(owner.available(id)).toBe(true);
+    await expect(owner.settle(new Map([[id, new Set([second])]]))).resolves.toBe(true);
+    expect(owner.group(id)?.people.map(({ account }) => account)).toEqual([owner.user]);
+  }, 20_000);
+
+  test("an account key that another device replaced is noticed", async () => {
+    const { groups, load, replace, server } = await account();
+    const id = await groups.create();
+    const listKey = groups.writing(id).kid;
+    const priorSharing = server.state;
+    const next = await replace();
+    await expect(groups.read()).rejects.toMatchObject({ name: "OtherKey" });
+
+    const currentSharing = server.state;
+    server.state = priorSharing;
+    await expect(load(next, "only_my_devices")).rejects.toMatchObject({ name: "OtherKey" });
+
+    server.state = currentSharing;
+    const reopened = await load(next, "only_my_devices");
+    await reopened.read();
+    expect(reopened.group(id)).toMatchObject({ private: true, manages: true });
+    expect(reopened.keyFor(id, listKey).kid).toBe(listKey);
+    expect(() => reopened.writing(id)).toThrow();
+    await reopened.settle(new Map());
+    expect(reopened.writing(id).kid).not.toBe(listKey);
+  }, 20_000);
+
+  test("a sharing revision below the last one is refused", async () => {
+    const { server, replace, load } = await account();
+    const key = await replace();
+    const owner = await load(key, "only_my_devices");
+    const first = server.state;
+    await verify(owner, addPerson(server));
+    expect(owner.seen.revision).toBeGreaterThan(first?.revision ?? 0);
+
     server.state = first;
-    await expect(load(old, groups.seen)).rejects.toThrow("do not match");
-  });
+    await expect(load(key, "only_my_devices", owner.seen)).rejects.toMatchObject({
+      name: "Rollback",
+    });
+  }, 20_000);
 
-  test("a group signed by the old sharing key is refused", async () => {
-    const { server, old, load, replace } = await account();
-    if (!server.state) throw new Error("no sharing key");
-
-    const stolen = openSharing(server.state, old, server.user, 0, "only_my_devices");
-    const next = await load(await replace());
-    const { group, change } = createGroup(stolen.identity, old, stolen.trust, "only_my_devices");
-    server.keep(change as Parameters<FakeSharing["keep"]>[0]);
-    await expect(next.open(group.header.group)).rejects.toThrow("do not match");
-  });
-});
-
-describe("group key order", () => {
-  test("kids returns the keys in order after two renewals", async () => {
-    const { groups, load, replace } = await account();
+  test("old keys remain available after the ring reads the new key", async () => {
+    const { server, groups } = await account();
     const id = await groups.create();
-    const first = await groups.keys(id);
+    const peer = addPerson(server);
+    await groups.admit(id, peer);
+    const older = groups.writing(id).kid;
+    groups.beforeRecords();
+    groups.afterRecords([id]);
 
-    const next = await load(await replace());
-    expect(await next.settle(id, [])).toBe(true);
-    const second = await next.keys(id);
-
-    const currentKey = await replace(next);
-    const current = await load(currentKey);
-    expect(await current.settle(id, [])).toBe(true);
-    const third = await current.keys(id);
-
-    const reopened = await load(currentKey);
-    expect(await reopened.kids(id)).toEqual([third.kid, second.kid, first.kid]);
-  });
-
-  test("an unavailable group list leaves all heads unconfirmed", async () => {
-    const { groups, reads } = await account({ failGroupList: true });
-    const known = { list: { epoch: 1, kid: "previous" } };
-
-    expect(await groups.heads(["list"], known)).toEqual({});
-    expect(reads).toEqual(["/api/auth/sharing/groups"]);
-  });
-
-  test("heads reads only the group list when the epoch is known", async () => {
-    const { groups, load, old, reads } = await account();
-    const id = await groups.create();
-    const { epoch, kid } = (await groups.open(id)).header;
-    const known = { [id]: { epoch, kid } };
-    const reopened = await load(old);
-    reads.length = 0;
-
-    expect(await reopened.heads([id, "missing"], known)).toEqual(known);
-    expect(reads).toEqual(["/api/auth/sharing/groups"]);
-
-    expect(await reopened.heads([id], {})).toEqual(known);
-    expect(reads).toEqual(["/api/auth/sharing/groups", `/api/auth/sharing/groups/${id}`]);
+    await groups.settle(new Map([[id, new Set()]]));
+    const current = groups.writing(id).kid;
+    expect(current).not.toBe(older);
+    expect(groups.admitRecord(id, older).kid).toBe(older);
+    groups.beforeRecords();
+    groups.afterRecords([id]);
+    expect(() => groups.admitRecord(id, older)).toThrow();
+    expect(groups.keyFor(id, older).kid).toBe(older);
   });
 });

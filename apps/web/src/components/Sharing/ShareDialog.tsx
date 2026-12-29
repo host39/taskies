@@ -77,7 +77,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
       setMembers(await client.members(project.id));
       return;
     }
-    const groups = await sync.groups(account.id);
+    const groups = await sync.groups(account.id, true);
     const current = sync.getState().accounts.find((other) => other.id === account.id);
     const group = current && groupOf(current, project.id);
     // Before it has a group, the server cannot tell the list from any other record.

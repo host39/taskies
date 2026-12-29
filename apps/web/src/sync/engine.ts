@@ -24,11 +24,9 @@ import {
   loadCrypto,
   type Memory,
   memoryPlace,
-  onlyMyDevices,
   passwordSlot,
   type Replacement,
   readCreated,
-  rotateVault,
   securityKeyOptions,
   type Unlocked,
   unlockOptions,
@@ -1809,14 +1807,19 @@ export class Sync {
   }
 
   /** The account's keys for shared lists, while it is unlocked here. */
-  async groups(id: string): Promise<Groups> {
+  async groups(id: string, allowOffline = false): Promise<Groups> {
     await this.idle(id);
     const { account, key } = this.unlocked(id);
     const adapter = this.adapters[account.kind];
     if (!adapter?.groups) throw new Error("This account has no shared lists.");
     try {
       const access = this.memories.get(id)?.access ?? "only_my_devices";
-      return await adapter.groups({ account, secret: this.secrets.get(id) }, key, access);
+      return await adapter.groups(
+        { account, secret: this.secrets.get(id) },
+        key,
+        access,
+        allowOffline
+      );
     } catch (error) {
       if (refused(error, "STEP_UP_REQUIRED")) throw new Error(FRESH);
       throw error;
@@ -2014,26 +2017,13 @@ export class Sync {
     const groups = await this.adapters[account.kind]?.groups?.(input, key, access);
     if (!groups) throw new Error("This account has no shared lists.");
     const rotate = async () => {
-      // Closing replaces the sharing key itself.
-      const carried = await groups.carry(!closing);
-      const made = closing
-        ? onlyMyDevices(
-            header,
-            key,
-            replacement,
-            this.seen(account),
-            carried,
-            await groups.managed()
-          )
-        : rotateVault(header, key, replacement, this.seen(account), carried);
+      const made = await groups.rotation(header, replacement, this.seen(account), closing);
       return { stored: await client.rotate(input, made.rotation), epoch: made.header.epoch };
     };
     let result: Awaited<ReturnType<typeof rotate>>;
     try {
       result = await rotate().catch(async (error) => {
         if (!refused(error, "SHARING_CONFLICT")) throw error;
-        // Another device saved the sharing key in between.
-        await groups.reload();
         return rotate();
       });
     } catch (error) {

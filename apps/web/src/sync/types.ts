@@ -110,7 +110,7 @@ export interface Adapter {
   /** The account's key vault, for backends that keep one (Taskies). */
   vault?: Vault;
   /** The account's keys for shared lists (Taskies), opened with its data key. */
-  groups?(input: VaultInput, key: DataKey, access: Access): Promise<Groups>;
+  groups?(input: VaultInput, key: DataKey, access: Access, allowOffline?: boolean): Promise<Groups>;
   /** Forgets the open keys of an account that this device locks or removes. */
   forget?(account: string): void;
 }

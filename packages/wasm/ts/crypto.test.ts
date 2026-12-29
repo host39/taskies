@@ -5,16 +5,15 @@ import {
   createVault,
   deviceKey,
   fileProbeBytes,
-  generateIdentity,
   isCryptoError,
   isEnvelope,
   isOpaqueError,
   isSealedFile,
   isVaultError,
+  ListKeys,
   loadCrypto,
   newKeys,
   olderKeys,
-  onlyMyDevices,
   opaqueLogin,
   opaqueRegistration,
   openFile,
@@ -29,7 +28,6 @@ import {
   standing,
   unlockPassphrase,
   unlockPassword,
-  type VaultHeader,
   wrapPassword,
 } from "#ts/crypto";
 
@@ -47,12 +45,16 @@ const ACCOUNT = "01890a5d-ac96-774b-bcce-b302099a8057";
 const automatic = () => {
   const made = createVault(ACCOUNT, deviceKey().publicKey, 1);
   const { scheme, kid, verifier, seal, slots } = made.vault;
-  return { header: { scheme, kid, verifier, seal, slots, epoch: 1 }, keys: made.keys };
+  return {
+    header: { scheme, kid, verifier, seal, slots, epoch: 1 },
+    keys: made.keys,
+    sharing: { ...made.vault.sharing, revision: 1 },
+  };
 };
 /** The same vault with a passphrase slot too, at epoch 2. */
 const vault = () => {
-  const { header, keys } = automatic();
-  return { header: changeVault(header, keys, { passphrase: PASSPHRASE }, 1).header, keys };
+  const { header, keys, sharing } = automatic();
+  return { header: changeVault(header, keys, { passphrase: PASSPHRASE }, 1).header, keys, sharing };
 };
 
 function thrown(run: () => unknown): unknown {
@@ -78,18 +80,14 @@ describe("standing", () => {
   });
 
   test("a replaced key still opens through the new one", () => {
-    const { header, keys } = vault();
+    const { header, keys, sharing } = vault();
     const { replacement, recovery } = newKeys("another long passphrase");
     expect(recovery.split("-")).toHaveLength(11);
-    const identity = generateIdentity(ACCOUNT);
-    const carried = { identity, trust: {}, revision: 1 };
-    const {
-      rotation,
-      header: next,
-      sharing,
-    } = onlyMyDevices(header, keys, replacement, null, carried, []);
+    const lists = ListKeys.open(keys, ACCOUNT, "server", sharing, 0);
+    const { rotation, header: next } = lists.onlyMyDevices(header, replacement, null);
+    lists.free();
     expect(next.epoch).toBe(3);
-    expect(sharing.identity).not.toBe(identity);
+    expect(rotation.sharing.publicKey).not.toEqual(sharing.publicKey);
     const retired: RetiredKey = {
       kid: keys.kid,
       epoch: rotation.epoch,

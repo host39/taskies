@@ -8,7 +8,7 @@ This change requires a fresh server database. Keep a separate copy of the old da
 
 ## Key Vault
 
-[RSAuth](https://github.com/atb00ker/rsauth/blob/6daca84302289d99ff4d70e59d1fe221f9ebffaa/docs/integration.md#14-encrypting-application-data) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
+[RSAuth](https://github.com/atb00ker/rsauth/blob/1138bac3f7636fdfc0816d489393153fbfe26fa4/docs/integration.md#14-encrypting-application-data) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
 
 With server access enabled, a signed-in device can open through `/api/auth/vault/open` without a separate passphrase. A new device with an **Only My Devices** vault needs an unlock method established on an open device. The client pauses if it cannot verify that the vault belongs to the account it remembers. A vault reset is distinct from key rotation and leaves earlier data on previously synced devices, subject to local data availability.
 
@@ -92,6 +92,8 @@ An authorized server job can open data only while the account permits server acc
 ## Shared Lists
 
 RSAuth manages a list's group key and its distribution. When server access is allowed, members can share without comparing a code. **Only My Devices** can require reviewing keys and comparing codes. Moving to **Only My Devices** rotates the account key and renews managed groups. Previously delivered content can still exist on devices that received it.
+
+Each device stores an encrypted RSAuth key ring with its synced records. An unlocked account can read matching cached list keys offline. Sync and sharing changes require a fresh round with the server. An owner can renew the keys of several lists in one request when removing a member from them.
 
 After a device completes a sync that began with the new list key, it keeps its current copy when a record arrives with a changed value under a replaced list key. The device can still read older records during its first complete sync with the new key and accept unchanged records on later syncs.
 

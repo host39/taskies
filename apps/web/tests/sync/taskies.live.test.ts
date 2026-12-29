@@ -283,7 +283,10 @@ async function closeToServer({ sync, account }: Device): Promise<void> {
 }
 
 /** Creates device-only owner and member accounts, both in each of the named lists. */
-async function sealed(names: string[]) {
+async function sealed(
+  names: string[],
+  beforeJoin?: (owner: Device, member: Device, task: string, group: string) => Promise<void>
+) {
   const [ownerToken, name] = [await user(), newName()];
   const memberToken = await user(NO_SETUP, name);
   const [owner, member] = [await Device.open(ownerToken), await Device.open(memberToken)];
@@ -310,6 +313,7 @@ async function sealed(names: string[]) {
     const other = { ...invitation, owner: joining.id };
     await expect(reader.invited(other)).rejects.toThrow("cannot be read");
     expect(await reader.invited(invitation)).toBe(title);
+    await beforeJoin?.(owner, member, task, group);
     await reader.join(group);
     await own.accept(invitation.id);
     lists.push({ list, group, task });
@@ -468,7 +472,7 @@ async function sealed(names: string[]) {
     await people.remove(list.id, joining.id);
     await owner.synced();
     const after = await owner.sync.groups(owner.account);
-    expect((await after.open(group)).members).toHaveLength(1);
+    expect(after.group(group)?.people).toHaveLength(1);
     await owner.workspace.updateTask(milk.id, { title: "Soy milk" });
     await owner.synced();
     await member.synced();
@@ -488,7 +492,7 @@ async function sealed(names: string[]) {
   test("restoring an account leaves a joined list under its confirmed key", async () => {
     const { owner, member, lists } = await sealed(["Home"]);
     const [{ group, task }] = lists;
-    const previousKey = (await (await member.sync.groups(member.account)).open(group)).header.kid;
+    const previousKey = (await member.sync.groups(member.account)).writing(group).kid;
     const pulls: ReturnType<typeof syncResponseSchema.parse>["pull"] = [];
     member.network.lie = async (url, init, honest) => {
       const response = await honest(url, init);
@@ -510,9 +514,8 @@ async function sealed(names: string[]) {
     await owner.synced();
     await member.synced();
     await member.synced();
-    const { marks } = readState(member.row.state);
-    expect(marks?.[group]?.kid).toBeTruthy();
-    expect(marks?.[group]?.kid).not.toBe(previousKey);
+    expect(readState(member.row.state).ring).toBeTruthy();
+    expect((await member.sync.groups(member.account)).writing(group).kid).not.toBe(previousKey);
     expect(member.task(task)?.title).toBe("Current task");
 
     let replayed = false;
@@ -536,6 +539,56 @@ async function sealed(names: string[]) {
     expect(member.sync.pending(member.account)).toBe(0);
     expect(readState(member.row.state)).not.toHaveProperty("restored");
   }, 40_000);
+
+  test("removing a member from three lists renews their keys in one request", async () => {
+    const { owner, member, lists, people } = await sealed(["Home", "Work", "Travel"]);
+    const previous = await owner.sync.groups(owner.account);
+    const kids = new Map(lists.map(({ group }) => [group, previous.writing(group).kid]));
+    const memberId = (await member.sync.groups(member.account)).user;
+    for (const { list, task } of lists) {
+      expect(member.task(task)).toBeDefined();
+      await people.remove(list, memberId);
+    }
+
+    let changes = 0;
+    owner.network.lie = async (url, init, honest) => {
+      if (url.endsWith("/api/auth/sharing/changes") && init?.method === "POST") changes++;
+      return honest(url, init);
+    };
+    await owner.synced();
+    owner.network.lie = undefined;
+    expect(changes).toBe(1);
+
+    const renewed = await owner.sync.groups(owner.account);
+    const tasks = [];
+    for (const { list, group } of lists) {
+      expect(renewed.writing(group).kid).not.toBe(kids.get(group));
+      tasks.push(await owner.workspace.addTask({ projectId: list, title: "After removal" }));
+    }
+    await owner.synced();
+    await member.synced();
+    for (const { id } of tasks) {
+      expect(owner.task(id)?.title).toBe("After removal");
+      expect(member.task(id)).toBeUndefined();
+    }
+  }, 90_000);
+
+  test("a pending invitation does not mark unread list records", async () => {
+    const { member, lists } = await sealed(["Home"], async (owner, invited, task, group) => {
+      const previous = (await owner.sync.groups(owner.account)).writing(group).kid;
+      await invited.synced();
+      await owner.sync.replaceKey(
+        owner.account,
+        await owner.sync.prepareKey(owner.account, "next account passphrase")
+      );
+      await owner.synced();
+      expect((await owner.sync.groups(owner.account)).writing(group).kid).not.toBe(previous);
+      await invited.synced();
+      expect(invited.task(task)).toBeUndefined();
+    });
+
+    expect(member.task(lists[0].task)?.title).toBe("Home task");
+  }, 70_000);
 
   test("a shared list only uses the key it came with, whatever the server says", async () => {
     const { owner, member, lists } = await sealed(["Home", "Work"]);
@@ -569,7 +622,7 @@ async function sealed(names: string[]) {
     const data = {
       list: home.list,
       group: work.group,
-      shared: sealPart(await keys.keys(work.group), "shared", "tasks", home.task, forged),
+      shared: sealPart(keys.writing(work.group), "shared", "tasks", home.task, forged),
     };
     await owner.synced();
     for (const device of [owner, member]) {

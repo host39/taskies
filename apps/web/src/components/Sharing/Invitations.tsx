@@ -147,7 +147,7 @@ function Sealed({
       setBusy(true);
       setProblem(undefined);
       try {
-        const groups = await sync.groups(account.id);
+        const groups = await sync.groups(account.id, !accepted);
         if (accepted) await groups.accept(accepted.person, accepted.verified);
         const { project } = invitation;
         if (isShared(project) && !(await groups.has(project.group))) {

@@ -11,6 +11,7 @@
 mod data;
 mod opaque;
 mod qr;
+mod ring;
 mod sharing;
 mod vault;
 
@@ -26,9 +27,8 @@ fn system(bytes: &mut [u8]) {
     getrandom::fill(bytes).expect("the platform has a secure random generator");
 }
 
-/// The [`VaultError`] as a JavaScript `Error` with the variant as its `name`.
-fn thrown(error: VaultError) -> JsValue {
-    let name = match &error {
+fn error_name(error: &VaultError) -> &'static str {
+    match error {
         VaultError::WeakPassphrase(_) => "WeakPassphrase",
         VaultError::RecoveryTypo => "RecoveryTypo",
         VaultError::WrongSecret => "WrongSecret",
@@ -38,6 +38,7 @@ fn thrown(error: VaultError) -> JsValue {
         VaultError::StartedOver => "StartedOver",
         VaultError::OnlyMyDevices => "OnlyMyDevices",
         VaultError::OtherKey => "OtherKey",
+        VaultError::Restored => "Restored",
         VaultError::UnknownScheme(_) => "UnknownScheme",
         VaultError::UnknownVaultScheme(_) => "UnknownVaultScheme",
         VaultError::UnknownAlgorithm(_) => "UnknownAlgorithm",
@@ -48,9 +49,12 @@ fn thrown(error: VaultError) -> JsValue {
         VaultError::Untrusted(_) => "Untrusted",
         VaultError::KeyChanged(_) => "KeyChanged",
         _ => "Invalid",
-    };
+    }
+}
+
+fn thrown(error: VaultError) -> JsValue {
     let thrown = Error::new(&error.to_string());
-    thrown.set_name(name);
+    thrown.set_name(error_name(&error));
     if let VaultError::Untrusted(account) | VaultError::KeyChanged(account) = &error {
         // Setting a property of a fresh `Error` cannot fail.
         let _ = js_sys::Reflect::set(&thrown, &"account".into(), &account.into());

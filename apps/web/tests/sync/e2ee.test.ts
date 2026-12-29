@@ -4,6 +4,7 @@
 import { afterEach, beforeAll, describe, expect, rstest, test } from "@rstest/core";
 import { createProject } from "@taskies/wasm";
 import {
+  createVault,
   isEnvelope,
   isSealedFile,
   isShared,
@@ -78,6 +79,7 @@ class Server {
   /** Every text request body, so tests can check that no secret left the device. */
   sent: string[] = [];
   sharing = new FakeSharing();
+  sharePeople: string[] = [];
 
   record(kind: string, id: string): Stored | undefined {
     return this.records.get(`${kind}|${id}`);
@@ -134,8 +136,10 @@ class Server {
       if (this.vault) return refusal(409, "VAULT_EXISTS");
       const { sharing, serverKey: _, ...created } = body as NewVault;
       const slots = created.slots.map((slot) => ({ ...slot, lastUsedAt: null }));
-      this.vault = { ...created, epoch: created.epoch ?? 1, slots };
-      this.sharing.save(sharing, this.vault);
+      const vault = { ...created, epoch: created.epoch ?? 1, slots };
+      const conflict = this.sharing.save(sharing, vault);
+      if (conflict) return conflict;
+      this.vault = vault;
       return Response.json({ data: this.vault }, { status: 201 });
     }
     const vault = this.vault;
@@ -149,7 +153,7 @@ class Server {
     if (path === "/api/auth/vault/start-over") {
       this.retired.unshift({ kid: vault.kid, epoch: vault.epoch });
       this.vault = undefined;
-      this.sharing.state = undefined;
+      this.sharing.reset();
       this.records.clear();
       this.files.clear();
       return new Response(null, { status: 204 });
@@ -171,12 +175,13 @@ class Server {
         retiredWrap,
         proof: _,
         sharing,
+        own,
         serverKey: __,
         ...next
       } = body as VaultRotation;
       const replaced = { ...next, epoch: vault.epoch + 1 };
       if (!sharing !== !this.sharing.state) return refusal(409, "SHARING_CONFLICT");
-      const conflict = sharing && this.sharing.save(sharing, replaced);
+      const conflict = sharing && this.sharing.save(sharing, replaced, own);
       if (conflict) return conflict;
       this.retired.unshift({
         kid: vault.kid,
@@ -250,7 +255,15 @@ class Server {
     const top = Math.max(cursor, ...accepted.map((row) => row.seq), ...pull.map((row) => row.seq));
     const shares = [...this.records.values()].flatMap(({ kind, id, data }) =>
       kind === "projects" && isShared(data)
-        ? [{ id, role: "owner", owner: this.sharing.user, group: data.group, people: [] }]
+        ? [
+            {
+              id,
+              role: "owner",
+              owner: this.sharing.user,
+              group: data.group,
+              people: this.sharePeople,
+            },
+          ]
         : []
     );
     return Response.json({ cursor: top, accepted, rejected, pull, more: false, shares });
@@ -600,6 +613,7 @@ describe("key vault", () => {
     expect(laptop.sync.encryption(laptop.id)).toMatchObject({ unlocked: true });
 
     server.retired = [];
+    server.sharing.reset();
     await laptop.sync.confirmEnded(laptop.id);
     expect(status(laptop)).toBe("synced");
     expect(laptop.sync.encryption(laptop.id).access).toBe("server");
@@ -1210,6 +1224,28 @@ describe("replacing the key", () => {
     expect(titles(phone)).toContain("Two keys ago");
     expect(forms(server)).toEqual([server.vault?.kid]);
   }, 20_000);
+
+  test("a replaced account key takes the private lists along", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    const list = await laptop.workspace.addProject({ name: "Private", account: laptop.id });
+    const task = await laptop.workspace.addTask({ title: "Keep this task", projectId: list.id });
+    await enable(laptop);
+    await laptop.sync.encryptList(laptop.id, list.id);
+    const group = readState(laptop.sync.account(laptop.id)?.state).groups?.[list.id];
+    if (!group) throw new Error("Missing private list group");
+    const kid = server.sharing.kid(group);
+    expect(kid).toBeTruthy();
+
+    const next = "another passphrase to keep the list";
+    await replace(laptop, next);
+    expect(readState(laptop.sync.account(laptop.id)?.state).groups?.[list.id]).toBe(group);
+    expect(server.sharing.kid(group)).toBeTruthy();
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, next);
+    expect(phone.workspace.task(task.id)?.title).toBe("Keep this task");
+    expect(status(phone)).toBe("synced");
+  }, 35_000);
 });
 
 describe("a server that lies", () => {
@@ -1251,6 +1287,82 @@ describe("a server that lies", () => {
 
   const NEW_PASSPHRASE = "a passphrase for the new key";
 
+  test("an unlocked device can open its stored list keys after restarting offline", async () => {
+    const server = new Server();
+    const keys = testKeys();
+    const laptop = await device(live(server), keys);
+    await enable(laptop);
+    await laptop.sync.encryptList(laptop.id, "shared");
+    const group = readState(laptop.sync.account(laptop.id)?.state).groups?.shared;
+    if (!group) throw new Error("Missing private list group");
+    const kid = (await laptop.sync.groups(laptop.id)).writing(group).kid;
+
+    laptop.sync.stop();
+    const fetch = server.fetch;
+    server.fetch = async () => {
+      throw new TypeError("network");
+    };
+    try {
+      const reopened = await restart(laptop, live(server), keys);
+      const groups = await reopened.sync.groups(reopened.id, true);
+      expect(groups.keyFor(group, kid).kid).toBe(kid);
+      expect(() => groups.writing(group)).toThrow("cannot be reached");
+      await expect(groups.create()).rejects.toThrow("cannot be reached");
+    } finally {
+      server.fetch = fetch;
+    }
+  }, 25_000);
+
+  test("a sharing outage leaves account key rotation pending until the list can be read", async () => {
+    const server = new Server();
+    const laptop = await device(live(server));
+    const list = await laptop.workspace.addProject({ name: "Private", account: laptop.id });
+    const task = await laptop.workspace.addTask({ title: "Keep this task", projectId: list.id });
+    await enable(laptop);
+    await laptop.sync.encryptList(laptop.id, list.id);
+    const original = sharedTask(server, task.id);
+
+    const fetch = server.fetch;
+    let rotated = false;
+    server.fetch = async (url, init) => {
+      const { pathname } = new URL(url);
+      if (rotated && pathname === "/api/auth/sharing/groups") {
+        return refusal(503, "SHARING_UNAVAILABLE");
+      }
+      const response = await fetch(url, init);
+      if (pathname === "/api/auth/vault/rotate" && response.ok) rotated = true;
+      return response;
+    };
+    await replace(laptop, NEW_PASSPHRASE);
+    const pending = readState(laptop.sync.account(laptop.id)?.state);
+    expect(pending.form).not.toBe(pending.vault);
+    expect(sharedTask(server, task.id).data).toEqual(original.data);
+
+    server.fetch = fetch;
+    const reopened = await restart(laptop, live(server));
+    await reopened.sync.unlock(reopened.id, NEW_PASSPHRASE);
+    expect(reopened.workspace.task(task.id)?.title).toBe("Keep this task");
+    expect(sharedTask(server, task.id).data.own?.kid).toBe(server.vault?.kid);
+    expect(reopened.sync.encryption(reopened.id).pending).toBe(false);
+  }, 35_000);
+
+  test("an older server state stops an account that only its devices can open", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    const list = await laptop.workspace.addProject({ name: "Private", account: laptop.id });
+    const task = await laptop.workspace.addTask({ title: "Keep this task", projectId: list.id });
+    await enable(laptop);
+    await laptop.sync.encryptList(laptop.id, list.id);
+    expect(readState(laptop.sync.account(laptop.id)?.state).ring).toBeTruthy();
+
+    server.sharing.history = crypto.randomUUID();
+    const pushes = server.pushes.length;
+    await laptop.sync.run(laptop.id);
+    expect(unproven(laptop)).toBe(true);
+    expect(laptop.workspace.task(task.id)?.title).toBe("Keep this task");
+    expect(server.pushes).toHaveLength(pushes);
+  }, 25_000);
+
   function sharedTask(server: Server, id: string) {
     const row = server.record("tasks", id);
     if (!row || !isShared(row.data)) throw new Error("Missing shared task");
@@ -1263,6 +1375,18 @@ describe("a server that lies", () => {
     await laptop.workspace.renameProject("shared", "Shared Test List");
     await enable(laptop);
     await laptop.sync.encryptList(laptop.id, "shared");
+    const group = readState(laptop.sync.account(laptop.id)?.state).groups?.shared;
+    if (!group) throw new Error("Missing shared list group");
+    const peer = crypto.randomUUID();
+    const { vault } = createVault(peer, serverPublicKey(), 1);
+    server.sharing.people.set(peer, { publicKey: vault.sharing.publicKey, open: false });
+    const groups = await laptop.sync.groups(laptop.id);
+    const person = await groups.person(peer);
+    if (!person) throw new Error("Missing sharing account");
+    await groups.accept(person, true);
+    await groups.admit(group, peer);
+    server.sharePeople = [peer];
+    await laptop.sync.run(laptop.id);
     return { server, laptop };
   }
 
@@ -1341,7 +1465,7 @@ describe("a server that lies", () => {
     await phone.sync.unlock(phone.id, PASSPHRASE);
     await phone.sync.run(phone.id);
     const state = () => readState(phone.sync.account(phone.id)?.state);
-    expect(state()).toMatchObject({ marks: { [group]: { kid: shared.kid } } });
+    expect(state().ring).toBeTruthy();
 
     await laptop.workspace.addTask({ title: "Added before rotation", projectId: "shared" });
     await laptop.sync.run(laptop.id);
@@ -1351,13 +1475,13 @@ describe("a server that lies", () => {
     server.breaks = { path: "/api/v1/sync", after: 0 };
     await phone.sync.unlock(phone.id, NEW_PASSPHRASE);
     expect(status(phone)).toBe("offline");
-    expect(state()).toMatchObject({ marks: { [group]: { kid: shared.kid } } });
+    expect(state().ring).toBeTruthy();
     expect(titles(phone)).toEqual([]);
 
     await phone.sync.run(phone.id);
     expect(titles(phone)).toEqual(["Added before rotation"]);
     expect(phone.sync.getState().status[phone.id]?.message).toBeUndefined();
-    expect(state()).toMatchObject({ marks: { [group]: { kid: server.sharing.kid(group) } } });
+    expect(state().ring).toBeTruthy();
   }, 20_000);
 
   test("a conflict with a refused historical record leaves the edit queued", async () => {
@@ -1427,7 +1551,7 @@ describe("a server that lies", () => {
 
     const fetch = server.fetch;
     server.fetch = async (url, init) =>
-      url.endsWith("/api/auth/sharing/groups") && init?.method === "GET"
+      new URL(url).pathname === "/api/auth/sharing/groups" && init?.method === "GET"
         ? refusal(503, "SHARING_UNAVAILABLE")
         : fetch(url, init);
     const label = await laptop.workspace.addLabel("Unrelated");

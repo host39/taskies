@@ -263,7 +263,7 @@ function SharingCode({ account }: { account: Account }) {
   useEffect(() => {
     let live = true;
     if (kid) {
-      sync?.groups(account.id).then(
+      sync?.groups(account.id, true).then(
         (groups) => live && setCode(groups.code),
         () => undefined
       );
