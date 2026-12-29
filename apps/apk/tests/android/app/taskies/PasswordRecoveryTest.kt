@@ -44,7 +44,7 @@ class PasswordRecoveryTest {
     fill("main input[autocomplete^=username]", fixture.username)
     fill("main input[autocomplete=new-password]", fixture.password)
     fill("main input[id$='-setup']", fixture.setup)
-    tapNamed("main form button[type=submit]", "Create Account")
+    submit(named("main form button[type=submit]", "Create Account"), "create account")
     waitForSync()
 
     checkpoint("email-request")
@@ -121,7 +121,7 @@ class PasswordRecoveryTest {
     checkpoint("recovery-request")
     tapNamed("main button", "Forgot password?")
     fill("form[aria-label=\"Recover Your Password\"] input[type=email]", fixture.email)
-    tapNamed("main button", "Send Recovery Email")
+    submit(named("main form button[type=submit]", "Send Recovery Email"), "send recovery email")
     app.until("the selected server beside the recovery code", """
       (() => {
         const field = document.querySelector(${JSONObject.quote("main $code")});
@@ -132,11 +132,11 @@ class PasswordRecoveryTest {
     checkpoint("recovery-mail")
     fill("main $code", readCode(fixture, recovery = true))
     checkpoint("password-reset")
-    tapNamed("main button[type=submit]", "Continue")
+    submit(named("main form button[type=submit]", "Continue"), "verify recovery code")
     val newPassword = "form[aria-label=\"Choose a New Password\"]"
     fill("$newPassword input[id$='-password']", fixture.replacement)
     fill("$newPassword input[id$='-confirm']", fixture.replacement)
-    tap("$newPassword button[type=submit]", "change password")
+    submit("document.querySelector(${JSONObject.quote("$newPassword button[type=submit]")})", "change password")
     app.until("managed-vault recovery success", """
       [...document.querySelectorAll('main [role=status]')].some(node =>
         node.innerText.includes('Password changed. Sign in with it.') &&
@@ -148,13 +148,13 @@ class PasswordRecoveryTest {
     """)
     checkpoint("old-password")
     fill(signInPassword, fixture.password)
-    tapNamed("main form button[type=submit]", "Sign In")
+    submit(named("main form button[type=submit]", "Sign In"), "sign in")
     app.until("the previous password to be rejected", """
       document.querySelector('main form [role=alert]')?.textContent.includes('Wrong username or password.')
     """)
     checkpoint("new-password")
     fill(signInPassword, fixture.replacement)
-    tapNamed("main form button[type=submit]", "Sign In")
+    submit(named("main form button[type=submit]", "Sign In"), "sign in")
     waitForSync()
     checkpoint("restored-task")
     openDrawer()
@@ -189,7 +189,7 @@ class PasswordRecoveryTest {
     tapNamed("main button.pref-row", "Taskies Server")
     fill("main input[type=url][id$='-url']", server)
     fill("main input[id$='-name']", account)
-    tapNamed("main form button[type=submit]", "Next")
+    submit(named("main form button[type=submit]", "Next"), "select server")
   }
 
   private fun openAccountSettings() {
@@ -232,6 +232,18 @@ class PasswordRecoveryTest {
 
   private fun tap(selector: String, description: String) =
     app.tap("document.querySelector(${JSONObject.quote(selector)})", description)
+
+  private fun submit(button: String, description: String) {
+    // Exercise the real form's validation and handler without depending on IME motion.
+    app.until("submit $description", """
+      (() => {
+        const button = ($button);
+        if (!button?.form || button.disabled || !button.getClientRects().length) return false;
+        button.form.requestSubmit(button);
+        return true;
+      })()
+    """)
+  }
 
   private fun fill(selector: String, value: String) {
     app.until("enter the requested form field", """
