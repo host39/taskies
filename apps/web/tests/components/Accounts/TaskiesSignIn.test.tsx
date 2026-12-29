@@ -31,6 +31,8 @@ const ALL: Setup = {
   needsSetup: false,
   registration: "off",
   passwordRecovery: false,
+  administratorPasswordEnrollment: false,
+  administratorMfaReset: false,
   methods: ["password", "oidc", "email"],
   oidc: { name: "Authelia", issuer: "https://auth.example.com", clientId: "taskies" },
 };

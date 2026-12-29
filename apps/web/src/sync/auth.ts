@@ -12,7 +12,7 @@
 // cover the fields the app reads. Every sign-in is made for the
 // server it goes to (`@web/sync/bind`).
 
-import { codeForServer, passwordSetBodySchema } from "@rsauth/contracts";
+import { codeForServer, passwordSetBodySchema, setupStatusResponseSchema } from "@rsauth/contracts";
 import { apiRoutes, errorResponseSchema } from "@taskies/contracts";
 import { isOpaqueError } from "@taskies/wasm/crypto";
 import { log } from "@web/logging";
@@ -30,13 +30,6 @@ const userSchema = z.object({
   displayName: z.string(),
   /** The account waits for an administrator's approval (any method, `AUTH_REGISTRATION=pending`). */
   pending: z.boolean(),
-});
-
-/** The OpenID Connect provider a server signs in with (`AUTH_OIDC_*`). */
-const providerSchema = z.object({
-  name: z.string(),
-  issuer: z.string(),
-  clientId: z.string(),
 });
 
 /**
@@ -104,15 +97,17 @@ const keyOptionsSchema = z.object({
 });
 
 const setupSchema = z.object({
-  data: z.object({
-    needsSetup: z.boolean(),
-    /** Who may create a password account: nobody, anyone pending approval, or anyone. */
-    registration: z.enum(["off", "pending", "open"]),
-    methods: z.array(z.string()),
-    oidc: providerSchema.optional(),
-    /** "Forgot password" works: the server mails a code and a link. */
-    passwordRecovery: z.boolean(),
-  }),
+  data: setupStatusResponseSchema
+    .pick({
+      needsSetup: true,
+      registration: true,
+      oidc: true,
+      passwordRecovery: true,
+      administratorPasswordEnrollment: true,
+      administratorMfaReset: true,
+    })
+    // Ignore unfamiliar sign-in methods without hiding the supported ones.
+    .extend({ methods: z.array(z.string()) }),
 });
 
 const startSchema = z.object({ data: z.object({ expiresInSecs: z.number() }) });
@@ -217,7 +212,7 @@ export type Rekey = { run(token: string): Promise<Uint8Array | undefined>; drop(
  * {@link ExportKeys}). A sign-in that waits for its second step may carry a pending `rekey`.
  */
 export type Signed<T> = ExportKeys & { outcome: T; rekey?: Rekey };
-export type Provider = z.output<typeof providerSchema>;
+export type Provider = NonNullable<Setup["oidc"]>;
 export type Review = z.output<typeof reviewSchema>["data"];
 export type Decision = z.output<typeof decisionSchema>["data"];
 export type Verdict = z.output<typeof verdictSchema>;
@@ -311,14 +306,47 @@ export async function setupStatus(url: string, fetcher?: Fetch): Promise<Setup> 
 }
 
 const WRONG = "Wrong username or password.";
-const SIGN_IN_HELP =
-  "If you still can’t sign in, try a device you’ve used before, reset your password, or ask an administrator.";
 
-function passwordSignInFailure(caught: unknown): never {
-  if (caught instanceof AuthError && caught.code === "INVALID_CREDENTIALS") {
-    throw new AuthError(`${WRONG} ${SIGN_IN_HELP}`, caught.status, caught.code, caught.field);
+function passwordSignInFailure(caught: unknown, setup?: Setup): never {
+  if (!(caught instanceof AuthError && caught.code === "INVALID_CREDENTIALS")) throw caught;
+  const help = [WRONG, "Try a device you’ve used before."];
+  if (setup?.passwordRecovery) help.push("Try resetting your password by email.");
+  if (setup?.administratorPasswordEnrollment) {
+    help.push("Ask an administrator for a password setup link.");
   }
-  throw caught;
+  if (setup?.administratorMfaReset) {
+    help.push(
+      "If you lost your second factor, an administrator can reset two-step sign-in separately."
+    );
+  }
+  throw new AuthError(help.join(" "), caught.status, caught.code, caught.field, caught.wait);
+}
+
+/** A reset cannot discard the last second factor. A link may have opened on a different
+ * device, so check the public setup without forwarding the link, password or session. */
+export async function passwordResetFailure(
+  caught: unknown,
+  url: string,
+  fetcher: Fetch | undefined,
+  actor: "self" | "administrator"
+): Promise<never> {
+  if (!(caught instanceof AuthError && caught.status === 403 && caught.code === "FORBIDDEN")) {
+    throw caught;
+  }
+  const setup = await setupStatus(url, fetcher).catch(() => undefined);
+  const help = [
+    "The server refused this password reset because it would remove the last second factor.",
+  ];
+  if (actor === "administrator") {
+    help.push("Ask the account owner to try another sign-in method they’ve set up.");
+    if (setup?.administratorMfaReset) help.push("If needed, reset two-step sign-in separately.");
+  } else {
+    help.push("Try another sign-in method you’ve set up.");
+    if (setup?.administratorMfaReset) {
+      help.push("If needed, ask an administrator to reset two-step sign-in separately.");
+    }
+  }
+  throw new AuthError(help.join(" "), caught.status, caught.code, caught.field, caught.wait);
 }
 
 async function mailedCode(url: string, typed: string): Promise<string> {
@@ -503,7 +531,7 @@ function pending(url: string, flow: OpaqueFlow, step: MfaStep, fetcher?: Fetch):
  */
 export async function signIn(
   url: string,
-  credentials: { username: string; password: string },
+  credentials: { username: string; password: string; setup?: Setup },
   fetcher?: Fetch
 ): Promise<Signed<SignIn | MfaStep>> {
   const { username, password } = credentials;
@@ -516,9 +544,9 @@ export async function signIn(
   const started = await first(flow, async () => {
     const options = { method: "POST", body, fetcher };
     return (await call(loginStartSchema, url, apiRoutes.opaqueLoginStart, options)).data;
-  }).catch(passwordSignInFailure);
+  }).catch((caught) => passwordSignInFailure(caught, credentials.setup));
   const { message, exportKey, serverProof } = await second(flow, started.credentialResponse).catch(
-    passwordSignInFailure
+    (caught) => passwordSignInFailure(caught, credentials.setup)
   );
   const finish = { login: started.login, credentialFinalization: message, serverProof };
   const outcome = await first(flow, () =>
@@ -945,7 +973,11 @@ export async function resetPassword(
   const input =
     "token" in body ? body : { email: body.email.trim(), code: await mailedCode(url, body.code) };
   const options = { method: "POST", body: input, fetcher };
-  return (await call(enrollmentSchema, url, apiRoutes.passwordReset, options)).data;
+  return (
+    await call(enrollmentSchema, url, apiRoutes.passwordReset, options).catch((caught) =>
+      passwordResetFailure(caught, url, fetcher, "self")
+    )
+  ).data;
 }
 
 /**
@@ -970,8 +1002,11 @@ export async function enroll(
   exportKey.fill(0);
   const finish = { registration: started.registration, registrationRecord: message };
   const options = { method: "POST", body: finish, fetcher };
-  const ended = (await call(passwordSetBodySchema, url, apiRoutes.opaqueEnrollFinish, options))
-    .data;
+  const ended = (
+    await call(passwordSetBodySchema, url, apiRoutes.opaqueEnrollFinish, options).catch((caught) =>
+      passwordResetFailure(caught, url, fetcher, "self")
+    )
+  ).data;
   return { ...ended, username: started.username };
 }
 

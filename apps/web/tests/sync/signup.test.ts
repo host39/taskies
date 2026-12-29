@@ -3,6 +3,7 @@
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { loadTestCrypto } from "@test/domain";
+import { adminClient } from "@web/sync/admin";
 import {
   AuthError,
   decideSignup,
@@ -158,6 +159,64 @@ describe("password recovery", () => {
       data: { registration: "reg-1", registrationResponse: answer, username: "jane" },
     });
   }
+
+  for (const action of ["email", "finish", "administrator"]) {
+    test.each([false, true])(
+      `a refused ${action} reset protects the last factor (separate reset: %s)`,
+      async (administratorMfaReset) => {
+        const refused = json({ error: "Forbidden", code: "FORBIDDEN" }, 403);
+        const setup = json({
+          data: {
+            needsSetup: false,
+            registration: "off",
+            methods: ["password", "email"],
+            passwordRecovery: true,
+            administratorPasswordEnrollment: true,
+            administratorMfaReset,
+          },
+        });
+        const before = action === "finish" ? [enrolling()] : [];
+        const { calls, fetcher } = server(...before, refused, setup);
+        const request =
+          action === "email"
+            ? resetPassword(SERVER, { token: LINK }, fetcher)
+            : action === "finish"
+              ? enroll(SERVER, "enroll-1", PASSWORD, fetcher)
+              : adminClient(SERVER, "admin-token", fetcher).resetPassword(USER.id);
+        const failure = await request.catch((error: AuthError) => error);
+        if (!(failure instanceof AuthError)) throw new Error("Expected the reset to be refused");
+        expect(failure).toMatchObject({ status: 403, code: "FORBIDDEN" });
+        expect(failure.message).toContain("last second factor");
+        expect(failure.message).toContain("another sign-in method");
+        expect(failure.message.includes("separately")).toBe(administratorMfaReset);
+        expect(calls.at(-1)?.url).toBe(`${SERVER}/api/auth/setup`);
+        expect(calls.at(-1)?.body).toBeUndefined();
+        expect(bearer(calls.at(-1)?.init)).toBeUndefined();
+        expect(calls).toHaveLength(before.length + 2);
+      }
+    );
+  }
+
+  test("refusal still explains the last factor if deployment settings cannot be read", async () => {
+    const { fetcher } = server(json({ error: "Forbidden", code: "FORBIDDEN" }, 403), json({}, 500));
+    const failure = await resetPassword(SERVER, { token: LINK }, fetcher).catch(
+      (error: AuthError) => error
+    );
+    if (!(failure instanceof AuthError)) throw new Error("Expected the reset to be refused");
+    expect(failure.message).toContain("last second factor");
+    expect(failure.message).not.toContain("administrator");
+  });
+
+  test("an unrelated refusal is not treated as a lost factor", async () => {
+    const { fetcher, calls } = server(
+      json({ error: "Confirm your identity", code: "STEP_UP_REQUIRED" }, 403)
+    );
+    await expect(resetPassword(SERVER, { token: LINK }, fetcher)).rejects.toMatchObject({
+      code: "STEP_UP_REQUIRED",
+      message: "Confirm your identity",
+    });
+    expect(calls).toHaveLength(1);
+  });
 
   test("enroll sets the password over OPAQUE, never sending it", async () => {
     const { calls, fetcher } = server(enrolling(), json({ data: ENDED }));

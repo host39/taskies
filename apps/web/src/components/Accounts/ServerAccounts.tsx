@@ -25,6 +25,7 @@ import {
   type MfaStatus,
   mfaStatus,
   type Proof,
+  type Setup,
   setupStatus,
   stepped,
   stepUpOptions,
@@ -129,8 +130,8 @@ function Manage({ account, token }: { account: Account; token: string }) {
     !isNative() &&
     readEnrollment(new URLSearchParams({ server: url, token: "_" }).toString()) !== null;
   const [self, setSelf] = useState<AdminAccount>();
-  const [passwords, setPasswords] = useState(false);
-  const [factors, setFactors] = useState(false);
+  const [setup, setSetup] = useState<Setup>();
+  const passwords = setup?.methods.includes("password") === true;
   const [page, setPage] = useState<Page>();
   const [offset, setOffset] = useState(0);
   const [busy, setBusy] = useState(true);
@@ -213,13 +214,9 @@ function Manage({ account, token }: { account: Account; token: string }) {
         throw new Error("This account does not administer this server.");
       }
       setSelf(account);
-      const [setup, mfa] = await Promise.all([
-        setupStatus(url).catch(() => undefined),
-        mfaStatus(url, token).catch(() => null),
-      ]);
+      const capabilities = await setupStatus(url).catch(() => undefined);
       if (!live.current) return;
-      setPasswords(setup?.methods.includes("password") ?? false);
-      setFactors(mfa !== null);
+      setSetup(capabilities);
       await loadPage(offset);
     });
 
@@ -318,8 +315,8 @@ function Manage({ account, token }: { account: Account; token: string }) {
               own={user.id === self?.id}
               busy={busy}
               passwords={passwords}
-              factors={factors}
-              canEnroll={canEnroll}
+              factors={setup?.administratorMfaReset === true}
+              canEnroll={canEnroll && setup?.administratorPasswordEnrollment === true}
               select={(action) => setConfirmation({ user, action })}
             />
           ))}

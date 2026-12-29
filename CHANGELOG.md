@@ -117,7 +117,8 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 There is no upgrade path between versions before `1.0.0`. Start from a new database (`make clean`, then `make setup`; in production a new database), clear the app's local data where it says it cannot open its store, and sign in again.
 
-- Start Taskies #346 on a fresh database and update all clients together. Preserve the previous database separately. RSAuth is pinned to `b7aa224`. Keep `AUTH_ENCRYPTION_KEY` in separate protected storage and remove `AUTH_VAULT` from the configuration.
+- Start Taskies #346 on a fresh database and update all clients together. Preserve the previous database separately. Keep `AUTH_ENCRYPTION_KEY` in separate protected storage and remove `AUTH_VAULT` from the configuration.
+- For [#430](https://github.com/host39/taskies/issues/430), the server and web clients use RSAuth `6daca84`. For a database already on the current Taskies baseline, [run migrations](./docs/deployment-container.md#migrations) before serving requests. RSAuth adds `auth.device_requests` and `auth.sessions.via_device` without replacing accounts or sessions. Browser approval stays off.
 - Set `AUTH_PUBLIC_URL` to the address the apps reach the API at ([env.md](./docs/env.md#authentication)). The API does not start without it, and nobody can sign in at another address. Behind a reverse proxy it is the proxy's `https` address. Plain `http` works for loopback addresses only.
 - Remove `AUTH_*` settings of sign-in methods and features that are off. They stop the start and are named in the log.
 - Set `AUTH_LOCKOUT_MAX_MINUTES=1440` to keep lockouts of up to a day.
