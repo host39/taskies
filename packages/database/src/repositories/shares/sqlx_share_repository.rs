@@ -29,10 +29,9 @@ impl SqlxShareRepository {
         &self,
         users: &[Uuid],
         keys: KeyStep,
-        operation: &'static str,
+        failed: impl Fn(sqlx::Error) -> DomainError + Copy + Send,
     ) -> DomainResult<Transaction<'static, Postgres>> {
         let step = keys.take::<Box<dyn GroupStep>>()?;
-        let failed = |error| lock_error(operation, error);
         let mut transaction = self.pool.begin().await.map_err(failed)?;
         if let Some(step) = step {
             step.run(&mut transaction).await?;
@@ -42,8 +41,7 @@ impl SqlxShareRepository {
     }
 
     async fn join(&self, user: Uuid, invitation: Uuid, keys: KeyStep) -> DomainResult<Joined> {
-        let operation = "database.shares.accept.failed";
-        let failed = |error| lock_error(operation, error);
+        let failed = transaction_errors("database.shares.accept.failed", !keys.is_empty());
         let owner: Option<Uuid> = sqlx::query_scalar(
             "SELECT owner_id FROM list_members
              WHERE id = $1 AND user_id = $2 AND accepted_at IS NULL AND list_id <> 'inbox'",
@@ -56,7 +54,7 @@ impl SqlxShareRepository {
         let Some(owner) = owner else {
             return Ok(Joined::Missing);
         };
-        let mut transaction = self.start(&[owner, user], keys, operation).await?;
+        let mut transaction = self.start(&[owner, user], keys, failed).await?;
         let joined: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(
             "UPDATE list_members SET accepted_at = now(), invited_as = ''
              WHERE id = $1 AND user_id = $2 AND accepted_at IS NULL
@@ -104,6 +102,32 @@ impl SqlxShareRepository {
         .map_err(failed)?;
         transaction.commit().await.map_err(failed)?;
         Ok(Joined::Done)
+    }
+}
+
+/// RSAuth's result was provisional until both sets of writes committed. Ask the device to
+/// re-read the group before retrying a deadlock or serialization failure after its key step.
+fn transaction_errors(
+    operation: &'static str,
+    changes_keys: bool,
+) -> impl Fn(sqlx::Error) -> DomainError + Copy + Send {
+    move |error| {
+        if changes_keys
+            && matches!(
+                error
+                    .as_database_error()
+                    .and_then(sqlx::error::DatabaseError::code)
+                    .as_deref(),
+                Some("40P01" | "40001")
+            )
+        {
+            DomainError::business_rule(
+                "The group keys changed. Read the list again.",
+                "SHARING_CONFLICT",
+            )
+        } else {
+            lock_error(operation, error)
+        }
     }
 }
 
@@ -177,9 +201,8 @@ impl ShareRepository for SqlxShareRepository {
         member: &NewMember,
         keys: KeyStep,
     ) -> DomainResult<bool> {
-        let operation = "database.shares.invite.failed";
-        let failed = |error| lock_error(operation, error);
-        let mut transaction = self.start(&[owner], keys, operation).await?;
+        let failed = transaction_errors("database.shares.invite.failed", !keys.is_empty());
+        let mut transaction = self.start(&[owner], keys, failed).await?;
         let added = sqlx::query(
             "INSERT INTO list_members (owner_id, list_id, user_id, role, invited_as)
              SELECT user_id, id, $3, $4, $5 FROM records
@@ -211,12 +234,9 @@ impl ShareRepository for SqlxShareRepository {
         user: Uuid,
         role: Role,
     ) -> DomainResult<bool> {
-        let operation = "database.shares.role.failed";
-        let failed = |error| lock_error(operation, error);
+        let failed = transaction_errors("database.shares.role.failed", false);
         // Under the member's lock too: a push of theirs in flight ends under the old role first.
-        let mut transaction = self
-            .start(&[owner, user], KeyStep::none(), operation)
-            .await?;
+        let mut transaction = self.start(&[owner, user], KeyStep::none(), failed).await?;
         let changed = sqlx::query(
             "UPDATE list_members SET role = $4
              WHERE owner_id = $1 AND list_id = $2 AND user_id = $3",
@@ -240,9 +260,8 @@ impl ShareRepository for SqlxShareRepository {
         user: Uuid,
         keys: KeyStep,
     ) -> DomainResult<bool> {
-        let operation = "database.shares.remove.failed";
-        let failed = |error| lock_error(operation, error);
-        let mut transaction = self.start(&[owner, user], keys, operation).await?;
+        let failed = transaction_errors("database.shares.remove.failed", !keys.is_empty());
+        let mut transaction = self.start(&[owner, user], keys, failed).await?;
         let removed = sqlx::query(
             "DELETE FROM list_members WHERE owner_id = $1 AND list_id = $2 AND user_id = $3",
         )

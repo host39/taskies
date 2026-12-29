@@ -443,3 +443,41 @@ async fn a_replaced_key_waits_for_the_sync_and_the_other_way_round(pool: PgPool)
     assert_eq!(held["one"], e2ee::status(&e2ee::group_kid()));
     second_sync.commit().await.expect("finish sync");
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_membership_serialization_failure_rolls_back_the_key_change(pool: PgPool) {
+    let [owner, member, candidate, _] = accounts(&pool).await;
+    share(&pool, owner, "one", member).await;
+    let calls = key_probe(&pool).await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_member_write() RETURNS trigger AS
+            'BEGIN RAISE EXCEPTION USING ERRCODE = ''40001''; END' LANGUAGE plpgsql;
+         CREATE TRIGGER refuse_member_write BEFORE INSERT ON list_members
+            FOR EACH ROW EXECUTE FUNCTION refuse_member_write()",
+    )
+    .execute(&pool)
+    .await
+    .expect("force a replayable failure after the key step");
+    let shares = SqlxShareRepository::new(pool.clone());
+    let added = NewMember {
+        user: candidate,
+        role: Role::Editor,
+        invited_as: "candidate".to_owned(),
+    };
+
+    let failure = shares
+        .invite(owner, "one", &added, key_step(&calls, false))
+        .await
+        .expect_err("the membership write was refused");
+    assert_eq!(failure.code(), "SHARING_CONFLICT");
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(saved_key_changes(&pool).await, 0);
+    assert!(
+        shares
+            .invitations(candidate)
+            .await
+            .expect("open")
+            .is_empty()
+    );
+}
