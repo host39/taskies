@@ -88,16 +88,49 @@ describe("password recovery steps", () => {
   test("starts with the address", () => {
     const html = steps();
     expect(html).toContain("Email Address");
-    expect(html).toContain("Email Me a Code");
-    expect(html).toContain("Cancel");
+    expect(html).toContain("Enter your verified account email address.");
+    expect(html).toContain("Send Recovery Email");
+    expect(html).toContain("Back to Sign In");
   });
 
-  test("the code step names the masked address", () => {
-    const html = steps({ step: "code", email: "jane@example.com" });
-    expect(html).toContain("We sent a code to j***@example.com if it belongs to an account.");
+  function codeStep(age: number, lifetime: number) {
+    const sentAt = Date.now() - age * 1000;
+    return steps({
+      step: "code",
+      email: "jane@example.com",
+      sentAt,
+      expiresAt: sentAt + lifetime * 1000,
+    });
+  }
+
+  test("the code step masks the address and shows the server's lifetime before resend", () => {
+    const html = codeStep(0, 420);
+    expect(html).toContain("Check Your Email");
+    expect(html).toContain("If the address is eligible");
+    expect(html).toContain("j***@example.com");
     expect(html).not.toContain("jane@example.com");
+    expect(html).toContain(SERVER);
+    expect(html).toContain("Recovery Code");
     expect(html).toContain('autoComplete="one-time-code"');
-    expect(html).toContain("Cancel");
+    expect(html).toContain("The code expires in about 7 min.");
+    expect(html).toMatch(/<button[^>]* disabled="">Resend in \d+s<\/button>/);
+    expect(html).toContain("Use Another Address");
+    expect(html).toContain("Back to Sign In");
+  });
+
+  test("resend becomes available after the shared delay even before expiry", () => {
+    const html = codeStep(30, 120);
+    expect(html).toMatch(/<button[^>]*>Resend Email<\/button>/);
+    expect(html).not.toContain("disabled");
+    expect(html).toContain("The code expires in about 2 min.");
+  });
+
+  test("an expired code cannot be submitted, and the address can still request another email", () => {
+    const html = codeStep(90, 90);
+    expect(html).toContain("The code has expired. Request a new email.");
+    expect(html).toMatch(/<button[^>]* disabled="">Continue<\/button>/);
+    expect(html).toContain("Resend Email");
+    expect(html).not.toMatch(/<button[^>]* disabled="">Resend Email/);
   });
 
   test("the password step asks twice with at least 12 characters", () => {
