@@ -1,6 +1,10 @@
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use serde_json::{Value, json};
+use taskies_core::domains::sync::repositories::{VaultJob, VaultStatus};
 use taskies_core::domains::sync::services::{
     PairedCompletionEdit, PairedDeletionTarget, PairedTaskCreate, PairedTimeTarget,
 };
@@ -8,7 +12,9 @@ use taskies_core::testing::{
     MemoryRecords,
     e2ee::{FixedVault, envelope, kid, shared},
 };
-use taskies_core::{Change, DomainError, Kind, RecordRepository, SyncService, Write};
+use taskies_core::{
+    Change, DomainError, DomainResult, Kind, RecordRepository, SyncService, Vaults, Write,
+};
 use uuid::Uuid;
 
 const SERVER: &str = "https://plan.example.org";
@@ -214,6 +220,21 @@ impl List {
         (Self::with_vault(owner, group, due), renewed)
     }
 
+    fn renew(&mut self, renewed: FixedVault) {
+        assert_ne!(
+            self.vault.list_keys(&self.group).kid(),
+            renewed.list_keys(&self.group).kid()
+        );
+        self.vault = Arc::new(renewed);
+        self.records = Arc::new(
+            self.records
+                .as_ref()
+                .clone()
+                .with_group_keys(self.vault.clone()),
+        );
+        self.service = SyncService::new(self.records.clone()).vaults(self.vault.clone());
+    }
+
     fn with_vault(owner: Uuid, group: String, vault: FixedVault) -> Self {
         let vault = Arc::new(vault);
         let records = Arc::new(MemoryRecords::default().with_group_keys(vault.clone()));
@@ -373,17 +394,50 @@ async fn a_private_list_awaiting_key_renewal_cannot_be_written() {
 async fn a_task_under_an_earlier_list_key_is_saved_under_the_renewed_key() {
     let (mut list, renewed) = List::waiting_for_renewal();
     let base = list.leaf(vec![]).await;
-    assert_ne!(
-        list.vault.list_keys(&list.group).kid(),
-        renewed.list_keys(&list.group).kid()
-    );
-    list.vault = Arc::new(renewed);
-    list.records = Arc::new(
-        list.records
-            .as_ref()
-            .clone()
-            .with_group_keys(list.vault.clone()),
-    );
-    list.service = SyncService::new(list.records.clone()).vaults(list.vault.clone());
+    list.renew(renewed);
     list.completed(base).await;
+}
+
+/// A device renews the list after the first vault read and before the job locks it.
+struct DuringRenewal {
+    before: Arc<FixedVault>,
+    after: Arc<FixedVault>,
+    reads: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl Vaults for DuringRenewal {
+    async fn with_milestones(
+        &self,
+        user: Uuid,
+        groups: &[String],
+        job: VaultJob<'_>,
+    ) -> DomainResult<()> {
+        let vault = if self.reads.fetch_add(1, Ordering::Relaxed) == 0 {
+            &self.before
+        } else {
+            &self.after
+        };
+        vault.with_milestones(user, groups, job).await
+    }
+
+    async fn status(&self, user: Uuid) -> DomainResult<Option<VaultStatus>> {
+        self.after.status(user).await
+    }
+}
+
+#[tokio::test]
+async fn the_job_reads_keys_again_if_the_list_changed_before_the_lock() {
+    let (mut list, renewed) = List::waiting_for_renewal();
+    let base = list.leaf(vec![]).await;
+    let before = list.vault.clone();
+    list.renew(renewed);
+    let vaults = Arc::new(DuringRenewal {
+        before,
+        after: list.vault.clone(),
+        reads: AtomicUsize::new(0),
+    });
+    list.service = SyncService::new(list.records.clone()).vaults(vaults.clone());
+    list.completed(base).await;
+    assert_eq!(vaults.reads.load(Ordering::Relaxed), 2);
 }
