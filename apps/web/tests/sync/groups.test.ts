@@ -24,29 +24,37 @@ const input = {
 } as VaultInput;
 
 /** An account with a sharing key under its first data key. */
-async function account() {
+async function account({ failGroupList = false } = {}) {
   const server = new FakeSharing();
   const vault = testVault();
   const header: VaultHeader = { ...vault.header };
+  const reads: string[] = [];
   const routes = new SharingRoutes(async (url, init) => {
     const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
     const target = new URL(url);
     if (target.pathname === "/api/auth/me") return Response.json({ data: { id: server.user } });
-    return server.answer(target, init?.method ?? "GET", body, header);
+    const method = init?.method ?? "GET";
+    if (method === "GET" && target.pathname.startsWith("/api/auth/sharing/groups")) {
+      reads.push(target.pathname);
+    }
+    if (failGroupList && method === "GET" && target.pathname === "/api/auth/sharing/groups") {
+      return new Response(null, { status: 500 });
+    }
+    return server.answer(target, method, body, header);
   });
   const load = (key: VaultKeys, seen?: SharingSeen) =>
     Groups.load(routes, input, key, "only_my_devices", seen);
   const groups = await load(vault.keys);
   /** Replaces both keys, as the server stores them in one step. */
-  const replace = async () => {
+  const replace = async (source = groups) => {
     const { keys } = newKeys("a passphrase for the new key").replacement;
-    const carried = await groups.carry();
+    const carried = await source.carry();
     const update = saveSharing(carried.identity, keys, carried.trust, carried.revision);
     header.kid = keys.kid;
     server.save(update, header);
     return keys;
   };
-  return { server, old: vault.keys, groups, load, replace };
+  return { server, old: vault.keys, groups, load, replace, reads };
 }
 
 describe("a replaced key", () => {
@@ -94,5 +102,48 @@ describe("a replaced key", () => {
     const { group, change } = createGroup(stolen.identity, old, stolen.trust, "only_my_devices");
     server.keep(change as Parameters<FakeSharing["keep"]>[0]);
     await expect(next.open(group.header.group)).rejects.toThrow("do not match");
+  });
+});
+
+describe("group key order", () => {
+  test("kids returns the keys in order after two renewals", async () => {
+    const { groups, load, replace } = await account();
+    const id = await groups.create();
+    const first = await groups.keys(id);
+
+    const next = await load(await replace());
+    expect(await next.settle(id, [])).toBe(true);
+    const second = await next.keys(id);
+
+    const currentKey = await replace(next);
+    const current = await load(currentKey);
+    expect(await current.settle(id, [])).toBe(true);
+    const third = await current.keys(id);
+
+    const reopened = await load(currentKey);
+    expect(await reopened.kids(id)).toEqual([third.kid, second.kid, first.kid]);
+  });
+
+  test("an unavailable group list leaves all heads unconfirmed", async () => {
+    const { groups, reads } = await account({ failGroupList: true });
+    const known = { list: { epoch: 1, kid: "previous" } };
+
+    expect(await groups.heads(["list"], known)).toEqual({});
+    expect(reads).toEqual(["/api/auth/sharing/groups"]);
+  });
+
+  test("heads reads only the group list when the epoch is known", async () => {
+    const { groups, load, old, reads } = await account();
+    const id = await groups.create();
+    const { epoch, kid } = (await groups.open(id)).header;
+    const known = { [id]: { epoch, kid } };
+    const reopened = await load(old);
+    reads.length = 0;
+
+    expect(await reopened.heads([id, "missing"], known)).toEqual(known);
+    expect(reads).toEqual(["/api/auth/sharing/groups"]);
+
+    expect(await reopened.heads([id], {})).toEqual(known);
+    expect(reads).toEqual(["/api/auth/sharing/groups", `/api/auth/sharing/groups/${id}`]);
   });
 });

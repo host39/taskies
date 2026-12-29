@@ -24,14 +24,7 @@ import {
   sharedListSchema,
   syncResponseSchema,
 } from "@taskies/contracts";
-import {
-  type Attachment,
-  checkSyncRecord,
-  joinShared,
-  listOf,
-  type Project,
-  splitShared,
-} from "@taskies/wasm";
+import { type Attachment, checkSyncRecord, joinShared, listOf, splitShared } from "@taskies/wasm";
 import {
   type Access,
   createVault,
@@ -69,6 +62,7 @@ import { baseUrl } from "@web/sync/auth";
 import { digest } from "@web/sync/digest";
 import {
   GroupError,
+  type GroupMark,
   Groups,
   isGroupProblem,
   SharingRoutes,
@@ -101,6 +95,8 @@ import { z } from "zod";
  * the server. `joined` are the groups of lists somebody else shares, by list; the server names
  * one once, and cannot swap it while the list is on this device. `unread` are groups whose
  * records this device skipped, and `sharing` is the last sharing key it saw.
+ * `marks` remembers each group's current key at the start of a completed sync.
+ * `restored` lets only the restoring device take older versions of its own lists until rewritten.
  */
 export type TaskiesState = {
   cursor: number;
@@ -111,6 +107,8 @@ export type TaskiesState = {
   joined?: Record<string, string>;
   unread?: string[];
   sharing?: SharingSeen;
+  marks?: Record<string, GroupMark>;
+  restored?: boolean;
 };
 
 /** A shared list as the server describes it. */
@@ -118,6 +116,7 @@ export type Share = z.infer<typeof shareSchema>;
 
 const shareSchema = sharedListSchema.omit({ id: true });
 const groupsSchema = z.record(z.string(), z.string());
+const marksSchema = z.record(z.string(), z.object({ epoch: z.number(), kid: z.string() }));
 const sharingSchema = z.object({ kid: z.string(), revision: z.number() });
 
 const CONTENT = new Set<string>(KINDS);
@@ -138,6 +137,9 @@ export function readState(state: unknown): TaskiesState {
   if (unread?.length) result.unread = unread;
   const sharing = sharingSchema.safeParse(value.sharing).data;
   if (sharing) result.sharing = sharing;
+  const marks = marksSchema.safeParse(value.marks).data;
+  if (marks) result.marks = marks;
+  if (value.restored === true) result.restored = true;
   return result;
 }
 
@@ -385,6 +387,8 @@ class Run {
   private readonly mine: Set<string>;
   /** Lists on this device, whose group stays the one they came with. */
   private readonly present: Set<string>;
+  private readonly copies = new Map<Kind, Map<string, object>>();
+  private readonly staged = new Map<string, object | null>();
   private readonly listNames: Map<string, string>;
   /** What members see of a record this run sent to somebody else's list, by outbox key. */
   private readonly views = new Map<string, unknown>();
@@ -393,9 +397,9 @@ class Run {
     readonly account: string,
     readonly state: TaskiesState,
     public key: DataKey | undefined,
-    projects: Project[] = []
+    private readonly snapshot: RunInput["snapshot"]
   ) {
-    const own = projects.filter((project) => project.account === account);
+    const own = snapshot.projects.filter((project) => project.account === account);
     this.present = new Set(own.map(({ id }) => id));
     this.listNames = new Map(own.map(({ id, name }) => [id, name]));
     this.mine = new Set([...this.present].filter((id) => !this.joined(id)));
@@ -525,15 +529,31 @@ class Run {
     if (data.list === INBOX) return this.damaged(kind);
     const own = data.own && this.holder(kind, data.own.kid);
     if (data.own && !own) return undefined;
-    let key: DataKey;
     try {
       if (!this.groups) throw new GroupError("The keys of shared lists cannot be read now.");
-      key = await this.groups.keys(data.group, data.shared.kid);
+      const key = await this.groups.keys(data.group, data.shared.kid);
+      const parts = this.readParts(kind, id, { data, key, own });
+      if (!parts) return undefined;
+      const { record, claims } = parts;
+      if (await this.refuseOutdated(kind, id, { data, record })) return undefined;
+      if (claims) this.regroup(id, data.group);
+      return {
+        data: kind === "projects" ? { ...record, inbox: false } : record,
+        current: await this.inForm(data, own),
+      };
     } catch (error) {
       if (!isGroupProblem(error)) throw error;
+      if (this.restoring(data.list)) this.incomplete = true;
       this.skip(data.group, error);
       return undefined;
     }
+  }
+
+  private readParts(
+    kind: Kind,
+    id: string,
+    { data, key, own }: { data: SharedEnvelope; key: DataKey; own?: DataKey }
+  ) {
     try {
       const shared = openPart(key, "shared", kind, id, data.shared) as object;
       const fields = own && data.own ? openPart(own, "own", kind, id, data.own) : {};
@@ -545,27 +565,71 @@ class Run {
         this.invalidRecord(kind, data.list);
         return undefined;
       }
-      if (kind === "projects" && group === data.group) this.regroup(id, data.group);
+      const claims = kind === "projects" && group === data.group && id === data.list;
       // Whoever has a group's key can write for any list. An own list whose project comes later is
       // read again then.
-      if (this.groupOf(data.list) !== data.group) {
+      if (!claims && this.groupOf(data.list) !== data.group) {
         this.misplaced = true;
         return undefined;
       }
-      return {
-        data: kind === "projects" ? { ...record, inbox: false } : record,
-        current: this.inForm(data, own),
-      };
+      return { record, claims };
     } catch {
       return this.damaged(kind);
     }
   }
 
+  private restoring(list: string): boolean {
+    return this.state.restored === true && !this.joined(list);
+  }
+
+  private local(kind: Kind, id: string): object | undefined {
+    const key = syncKey(this.account, kind, id);
+    if (this.staged.has(key)) return this.staged.get(key) ?? undefined;
+    let copies = this.copies.get(kind);
+    if (!copies) {
+      copies = new Map(this.snapshot[kind].map((row) => [row.id, row]));
+      this.copies.set(kind, copies);
+    }
+    return copies.get(id);
+  }
+
+  private async refuseOutdated(
+    kind: Kind,
+    id: string,
+    { data, record }: { data: SharedEnvelope; record: object }
+  ): Promise<boolean> {
+    const mark = this.state.marks?.[data.group];
+    if (!mark || mark.kid === data.shared.kid) return false;
+    if (this.restoring(data.list)) return false;
+    const kids = await this.groups?.kids(data.group);
+    if (kids) {
+      const index = kids.indexOf(data.shared.kid);
+      if (index >= 0 && index <= kids.indexOf(mark.kid)) return false;
+    }
+    // Joining a list gives unchanged records new sequence numbers, even under earlier keys.
+    const copy = this.local(kind, id);
+    if (
+      copy &&
+      listOf(kind, copy) === data.list &&
+      same(splitShared(kind, copy).shared, splitShared(kind, record).shared)
+    )
+      return false;
+    const name = this.listNames.get(data.list);
+    this.warn(
+      `A change to the shared list${name ? ` “${name}”` : ""} under a key that was replaced was refused.`
+    );
+    return true;
+  }
+
   /** Whether a shared list's record is in the form this device would write. */
-  private inForm({ list, group }: SharedEnvelope, own: DataKey | undefined): boolean {
+  private async inForm(
+    { list, group, shared }: SharedEnvelope,
+    own: DataKey | undefined
+  ): Promise<boolean> {
     // Its owner's devices take care of a list somebody else shares.
     if (this.joined(list)) return true;
     if (!this.target || this.state.groups?.[list] !== group) return false;
+    if (this.state.restored && shared.kid !== (await this.groups?.kids(group))?.[0]) return false;
     return !own || own === this.target;
   }
 
@@ -639,7 +703,10 @@ class Run {
     const key = syncKey(this.account, accepted.kind as Kind, accepted.id);
     // A copy pulled earlier in this run is older than the change the server just took, unless
     // that copy is what this run wrote back.
-    if (!this.repaired.has(key)) forget(this.remote, accepted.kind as Kind, accepted.id);
+    if (!this.repaired.has(key)) {
+      forget(this.remote, accepted.kind as Kind, accepted.id);
+      this.staged.delete(key);
+    }
     const view = this.views.get(key);
     if (view) remoteRow(this.remote, accepted.kind as Kind, accepted.id, view);
     this.repairs.delete(key);
@@ -667,7 +734,10 @@ class Run {
     if (rejected.message) this.warn(rejected.message);
     const { data, seq, updatedAt } = rejected.current;
     const opened = await this.adopt(rejected.kind as Kind, rejected.id, data, seq, updatedAt);
-    if (this.stopped || !opened) return;
+    if (this.stopped || !opened) {
+      if (this.repaired.has(key)) this.incomplete = true;
+      return;
+    }
     remoteRow(this.remote, rejected.kind as Kind, rejected.id, opened.data);
     this.seqs.set(key, seq);
     this.done.push(key);
@@ -692,6 +762,7 @@ class Run {
       return undefined;
     }
     const key = syncKey(this.account, kind, id);
+    this.staged.set(key, record);
     if (kind === "projects" && typeof record?.name === "string")
       this.listNames.set(id, record.name);
     if (opened.current) this.repairs.delete(key);
@@ -815,14 +886,17 @@ export class TaskiesAdapter implements Adapter {
   async run(input: RunInput): Promise<RunOutput> {
     const { account, secret, key } = input;
     if (!secret) throw new SyncError("Sign in to sync this account.", "signedOut");
-    const run = new Run(account.id, readState(account.state), key, input.snapshot.projects);
+    const run = new Run(account.id, readState(account.state), key, input.snapshot);
     await this.readVault(input, run);
     // Never push plaintext, never store what cannot be read: wait for the person.
     if (run.locked) return run.output();
     const { state } = run;
     await this.keepServerCopy(input, run);
     await this.openGroups(input, run);
-    if (state.vault && state.form !== state.vault) this.reread(run);
+    const owned = state.groups;
+    const ids = this.groupIds(state);
+    const heads = run.groups && ids.length ? await run.groups.heads(ids, state.marks ?? {}) : {};
+    if (state.restored || (state.vault && state.form !== state.vault)) this.reread(run);
     await this.exchange(input, run, await this.changes(input, run));
     while (run.regrouped && !run.locked) {
       // Records this run saw before it knew the group may be in another form.
@@ -832,9 +906,59 @@ export class TaskiesAdapter implements Adapter {
     if (!run.locked) await this.repair(input, run);
     if (!run.locked) await this.settle(run);
     if (run.groups) state.sharing = run.groups.seen;
+    run.incomplete ||= this.restorePending(state, owned, heads);
     if (run.locked || run.incomplete || run.formChanged) return run.output();
+    await this.mark(run, heads);
+    delete state.restored;
     state.form = state.vault;
     return run.output();
+  }
+
+  private restorePending(
+    state: TaskiesState,
+    owned: TaskiesState["groups"],
+    heads: Record<string, GroupMark>
+  ): boolean {
+    if (!state.restored) return false;
+    const unavailable = new Set(state.unread);
+    for (const id of Object.values(owned ?? {})) {
+      if (!heads[id]) unavailable.add(id);
+    }
+    return Object.values(state.groups ?? {}).some((id) => unavailable.has(id));
+  }
+
+  private groupIds(state: TaskiesState): string[] {
+    return [
+      ...new Set([...Object.values(state.groups ?? {}), ...Object.values(state.joined ?? {})]),
+    ];
+  }
+
+  private async mark({ groups, state }: Run, heads: Record<string, GroupMark>): Promise<void> {
+    const marks: Record<string, GroupMark> = {};
+    const unread = new Set(state.unread);
+    for (const id of this.groupIds(state)) {
+      const known = state.marks?.[id];
+      if (known) marks[id] = known;
+      const head = heads[id];
+      if (!groups || !head || unread.has(id)) continue;
+      if (!known || (await this.advances(groups, id, { known, head }))) marks[id] = head;
+    }
+    if (Object.keys(marks).length) state.marks = marks;
+    else delete state.marks;
+  }
+
+  private async advances(
+    groups: Groups,
+    id: string,
+    { known, head }: { known: GroupMark; head: GroupMark }
+  ): Promise<boolean> {
+    if (head.epoch <= known.epoch) return false;
+    try {
+      return (await groups.kids(id)).includes(known.kid);
+    } catch (error) {
+      if (!isGroupProblem(error)) throw error;
+      return false;
+    }
   }
 
   /** Forgets the open sharing keys of an account, which this device locks or removes. */

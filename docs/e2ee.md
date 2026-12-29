@@ -93,6 +93,8 @@ An authorized server job can open data only while the account permits server acc
 
 RSAuth manages a list's group key and its distribution. When server access is allowed, members can share without comparing a code. **Only My Devices** can require reviewing keys and comparing codes. Moving to **Only My Devices** rotates the account key and renews managed groups. Previously delivered content can still exist on devices that received it.
 
+After a device completes a sync that began with the new list key, it keeps its current copy when a record arrives with a changed value under a replaced list key. The device can still read older records during its first complete sync with the new key and accept unchanged records on later syncs.
+
 ## Switching Rules
 
 Changing **Who Can Open My Data** changes vault access, with key rotation when moving to **Only My Devices**. Sync uses sealed records in both directions. Keep a recovery method before closing server access. CalDAV, WebDAV and DAVx⁵ have their own storage and transport rules. Taskies requires server access in its Taskies accounts before it permits a plain calendar account to coexist on the same device.

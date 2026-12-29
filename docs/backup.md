@@ -215,7 +215,7 @@ Restore (`GET /api/v1/backups/{id}/preview`, then `POST /api/v1/backups/{id}/res
 
 Once started, a restore continues if the client disconnects. If preparation fails, the server removes the provisional undo copy and keeps every earlier backup. If the database cannot confirm commit, both copies remain available for recovery. The preview compares counts and warns when the encryption key changed (`keyChanged`).
 
-A restore never touches the vault. Records of a key that was replaced since open through the vault's retired keys. The device that restores reads the whole account again and encrypts them with the current one; other devices refuse them until then. Attachment files that still exist are kept as they are (a file never changes under one attachment id). Server backups cover the Taskies server's data only: CalDAV accounts keep their data on the CalDAV server and rely on app backups and that server's own backups; operator database backups (`pg_dump`) stay the operator's job.
+A restore never touches the vault. Records of a key that was replaced since open through the vault's retired keys. The restoring device reads the whole account again and writes those records with the current account key. It also writes restored records from lists it owns with each list’s current key. Other devices with a newer record or list key can apply the restored content after that rewrite. Attachment files that still exist are kept as they are (a file never changes under one attachment id). Server backups cover the Taskies server's data only: CalDAV accounts keep their data on the CalDAV server and rely on app backups and that server's own backups; operator database backups (`pg_dump`) stay the operator's job.
 
 ## API
 

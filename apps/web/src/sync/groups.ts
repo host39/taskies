@@ -153,6 +153,8 @@ export type PersonKey = {
 /** The highest revision of the sharing key this device saw, and the data key it was under. */
 export type SharingSeen = { kid: string; revision: number };
 
+export type GroupMark = { epoch: number; kid: string };
+
 const CONFLICT = "SHARING_CONFLICT";
 
 /** An account's sharing key, what it knows about others, and the groups it opened. */
@@ -336,6 +338,45 @@ export class Groups {
     this.listed = undefined;
     const renewed = await this.open(id);
     return guarded(() => groupKeys(renewed, kid));
+  }
+
+  /** The group's key ids from newest to oldest. */
+  async kids(id: string): Promise<string[]> {
+    const { header, past } = await this.open(id);
+    const previous = new Map(past.map(({ kid, nextKid }) => [nextKid, kid]));
+    const kids = new Set([header.kid]);
+    let older = previous.get(header.kid);
+    while (older !== undefined && !kids.has(older)) {
+      kids.add(older);
+      older = previous.get(older);
+    }
+    return [...kids];
+  }
+
+  async heads(ids: string[], known: Record<string, GroupMark>): Promise<Record<string, GroupMark>> {
+    try {
+      return await this.current(async () => {
+        const places = await this.places();
+        const heads = new Map<string, GroupMark>();
+        for (const id of ids) {
+          const place = places.get(id);
+          if (!place) continue;
+          const mark = known[id];
+          if (mark?.epoch === place.epoch) {
+            heads.set(id, mark);
+            continue;
+          }
+          const group = await this.openNow(id).catch((error: unknown) => {
+            if (!isGroupProblem(error) || refused(error, CONFLICT)) throw error;
+          });
+          if (group) heads.set(id, { epoch: group.header.epoch, kid: group.header.kid });
+        }
+        return Object.fromEntries(heads);
+      });
+    } catch (error) {
+      if (!isGroupProblem(error)) throw error;
+      return {};
+    }
   }
 
   /** The name of an encrypted list somebody invites this account to. */

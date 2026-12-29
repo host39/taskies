@@ -119,6 +119,7 @@ export type GroupMember = {
 /** An open group: its keys, and who is in it as its managers signed it. */
 export type Group = {
   header: { group: string; epoch: number; kid: string; members: GroupMember[] };
+  past: { kid: string; nextKid: string; wrap: string }[];
   /** Who is in it now; a member of the header who left is not. */
   members: string[];
 } & Record<string, unknown>;

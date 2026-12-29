@@ -4,7 +4,7 @@
 // its own. Every test registers its own user.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
-import type { SyncRequest } from "@taskies/contracts";
+import { type SyncRequest, syncResponseSchema } from "@taskies/contracts";
 import type { Account, Task } from "@taskies/wasm";
 import { exportBackup, openBackup, planImport } from "@taskies/wasm/backup";
 import { isEnvelope, sealPart } from "@taskies/wasm/crypto";
@@ -23,7 +23,7 @@ import {
 import { Sync } from "@web/sync/engine";
 import type { KeyStore } from "@web/sync/keys";
 import { groupOf, Sharing } from "@web/sync/shares";
-import { TaskiesAdapter } from "@web/sync/taskies";
+import { readState, TaskiesAdapter } from "@web/sync/taskies";
 import type { Fetch } from "@web/sync/types";
 import { INBOX, Workspace } from "@web/workspace/workspace";
 
@@ -483,6 +483,58 @@ async function sealed(names: string[]) {
     await fresh.synced();
     expect(groupOf(fresh.row, list.id)).toBe(group);
     expect(fresh.records()).toEqual(second.records());
+  }, 40_000);
+
+  test("restoring an account leaves a joined list under its confirmed key", async () => {
+    const { owner, member, lists } = await sealed(["Home"]);
+    const [{ group, task }] = lists;
+    const previousKey = (await (await member.sync.groups(member.account)).open(group)).header.kid;
+    const pulls: ReturnType<typeof syncResponseSchema.parse>["pull"] = [];
+    member.network.lie = async (url, init, honest) => {
+      const response = await honest(url, init);
+      if (!url.endsWith("/api/v1/sync") || !response.ok) return response;
+      const answer = syncResponseSchema.parse(await response.clone().json());
+      pulls.push(...answer.pull);
+      return response;
+    };
+    await member.sync.readRestored(member.account);
+    member.network.lie = undefined;
+    const historical = pulls.find((row) => row.kind === "tasks" && row.id === task);
+    if (!historical) throw new Error("Missing historical task from the shared list.");
+
+    await owner.sync.replaceKey(
+      owner.account,
+      await owner.sync.prepareKey(owner.account, "next account passphrase")
+    );
+    await owner.workspace.updateTask(task, { title: "Current task" });
+    await owner.synced();
+    await member.synced();
+    await member.synced();
+    const { marks } = readState(member.row.state);
+    expect(marks?.[group]?.kid).toBeTruthy();
+    expect(marks?.[group]?.kid).not.toBe(previousKey);
+    expect(member.task(task)?.title).toBe("Current task");
+
+    let replayed = false;
+    member.network.lie = async (url, init, honest) => {
+      const response = await honest(url, init);
+      if (replayed || !url.endsWith("/api/v1/sync") || !response.ok) return response;
+      const answer = syncResponseSchema.parse(await response.json());
+      const seq = answer.cursor + 1;
+      replayed = true;
+      return Response.json({
+        ...answer,
+        cursor: seq,
+        pull: [...answer.pull, { ...historical, seq }],
+      });
+    };
+
+    await member.sync.readRestored(member.account);
+    expect(replayed).toBe(true);
+    expect(member.task(task)?.title).toBe("Current task");
+    expect(member.status.message).toContain("under a key that was replaced was refused");
+    expect(member.sync.pending(member.account)).toBe(0);
+    expect(readState(member.row.state)).not.toHaveProperty("restored");
   }, 40_000);
 
   test("a shared list only uses the key it came with, whatever the server says", async () => {

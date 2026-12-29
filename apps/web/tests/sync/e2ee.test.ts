@@ -6,6 +6,7 @@ import { createProject } from "@taskies/wasm";
 import {
   isEnvelope,
   isSealedFile,
+  isShared,
   type NewVault,
   type RetiredKey,
   sealFile,
@@ -21,6 +22,7 @@ import { loadTestCrypto, loadTestDomain } from "@test/domain";
 import { FakeSharing } from "@test/sharing";
 import { serverPublicKey, testVault } from "@test/vault";
 import { MemoryStore } from "@web/store/memory";
+import { syncKey } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
 import type { KeyStore } from "@web/sync/keys";
 import { readState, TaskiesAdapter } from "@web/sync/taskies";
@@ -201,19 +203,27 @@ class Server {
     return Response.json({ data: this.vault });
   }
 
+  private formCode(data: unknown, vault?: VaultHeader): string | undefined {
+    if (data === null) return undefined;
+    if (isShared(data)) {
+      if (data.shared.kid !== this.sharing.kid(data.group)) return "ENCRYPTION_KEY_REPLACED";
+      if (!data.own) return undefined;
+      data = data.own;
+    }
+    const kid = isEnvelope(data) ? data.kid : undefined;
+    if (kid === vault?.kid) return undefined;
+    if (!vault) return "ENCRYPTION_NOT_SET_UP";
+    return kid ? "ENCRYPTION_KEY_REPLACED" : "ENCRYPTION_REQUIRED";
+  }
+
   private sync(body: { cursor?: number; push?: Push[] }, vault?: VaultHeader): Response {
     const push = body.push ?? [];
     this.pushes.push(...push);
     const accepted: { kind: string; id: string; seq: number }[] = [];
     const rejected: unknown[] = [];
     for (const change of push) {
-      const kid = isEnvelope(change.data) ? change.data.kid : undefined;
-      if (change.data !== null && kid !== vault?.kid) {
-        const code = !vault
-          ? "ENCRYPTION_NOT_SET_UP"
-          : kid
-            ? "ENCRYPTION_KEY_REPLACED"
-            : "ENCRYPTION_REQUIRED";
+      const code = this.formCode(change.data, vault);
+      if (code) {
         rejected.push({
           kind: change.kind,
           id: change.id,
@@ -238,7 +248,12 @@ class Server {
       .filter((row) => row.seq > cursor && !skip.has(row.seq))
       .sort((a, b) => a.seq - b.seq);
     const top = Math.max(cursor, ...accepted.map((row) => row.seq), ...pull.map((row) => row.seq));
-    return Response.json({ cursor: top, accepted, rejected, pull, more: false });
+    const shares = [...this.records.values()].flatMap(({ kind, id, data }) =>
+      kind === "projects" && isShared(data)
+        ? [{ id, role: "owner", owner: this.sharing.user, group: data.group, people: [] }]
+        : []
+    );
+    return Response.json({ cursor: top, accepted, rejected, pull, more: false, shares });
   }
 }
 
@@ -1233,6 +1248,207 @@ describe("a server that lies", () => {
     }
     expect(server.pushes).toHaveLength(pushed);
   }, 20_000);
+
+  const NEW_PASSPHRASE = "a passphrase for the new key";
+
+  function sharedTask(server: Server, id: string) {
+    const row = server.record("tasks", id);
+    if (!row || !isShared(row.data)) throw new Error("Missing shared task");
+    return { ...row, data: row.data };
+  }
+
+  async function sharedList() {
+    const server = new Server();
+    const laptop = await device(live(server));
+    await laptop.workspace.renameProject("shared", "Shared Test List");
+    await enable(laptop);
+    await laptop.sync.encryptList(laptop.id, "shared");
+    return { server, laptop };
+  }
+
+  async function rotateSharedList() {
+    const { server, laptop } = await sharedList();
+    const task = await laptop.workspace.addTask({ title: "Original title", projectId: "shared" });
+    await laptop.sync.run(laptop.id);
+    const group = sharedTask(server, task.id).data.group;
+    const oldKid = server.sharing.kid(group);
+    await replace(laptop, NEW_PASSPHRASE);
+    const historical = sharedTask(server, task.id);
+    const kid = server.sharing.kid(group);
+    expect(kid).toBeDefined();
+    expect(kid).not.toEqual(oldKid);
+    expect(historical.data.shared.kid).toBe(oldKid);
+    expect(historical.data.own?.kid).toBe(server.vault?.kid);
+    return { server, laptop, task, historical, kid };
+  }
+
+  test("an old record that comes again is taken without a warning", async () => {
+    const { server, laptop, task, historical } = await rotateSharedList();
+    await laptop.sync.run(laptop.id);
+    const replay = { ...historical, seq: ++server.seq };
+    server.records.set(`tasks|${task.id}`, replay);
+    const pushed = server.pushes.length;
+
+    await laptop.sync.run(laptop.id);
+    expect(titles(laptop)).toEqual(["Original title"]);
+    expect(laptop.sync.getState().status[laptop.id]?.message).toBeUndefined();
+    const { meta } = await laptop.store.loadDevice();
+    expect(meta.find((row) => row.id === syncKey(laptop.id, "tasks", task.id))?.seq).toBe(
+      replay.seq
+    );
+    expect(server.pushes).toHaveLength(pushed);
+  }, 20_000);
+
+  test("changes and tasks missing locally under a replaced list key are refused", async () => {
+    const { server, laptop, task, historical } = await rotateSharedList();
+    await laptop.sync.run(laptop.id);
+    await laptop.workspace.updateTask(task.id, { title: "Current title" });
+    await laptop.sync.run(laptop.id);
+    const current = sharedTask(server, task.id);
+
+    server.records.set(`tasks|${task.id}`, { ...historical, seq: ++server.seq });
+    const pushed = server.pushes.length;
+    await laptop.sync.run(laptop.id);
+    expect(titles(laptop)).toEqual(["Current title"]);
+    expect(laptop.sync.getState().status[laptop.id]?.message).toContain(
+      "under a key that was replaced was refused"
+    );
+    const { meta } = await laptop.store.loadDevice();
+    expect(meta.find((row) => row.id === syncKey(laptop.id, "tasks", task.id))?.seq).toBe(
+      current.seq
+    );
+    expect(server.pushes).toHaveLength(pushed);
+
+    await laptop.workspace.deleteTask(task.id);
+    await laptop.sync.run(laptop.id);
+    server.records.set(`tasks|${task.id}`, { ...historical, seq: ++server.seq });
+    const afterDelete = server.pushes.length;
+
+    await laptop.sync.run(laptop.id);
+    expect(titles(laptop)).toEqual([]);
+    expect(laptop.sync.getState().status[laptop.id]?.message).toContain(
+      "under a key that was replaced was refused"
+    );
+    expect(server.pushes).toHaveLength(afterDelete);
+  }, 20_000);
+
+  test("the first complete sync after a new list key takes older records", async () => {
+    const { server, laptop } = await sharedList();
+    const project = server.record("projects", "shared");
+    if (!project || !isShared(project.data)) throw new Error("Missing shared list");
+    const { group, shared } = project.data;
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    await phone.sync.run(phone.id);
+    const state = () => readState(phone.sync.account(phone.id)?.state);
+    expect(state()).toMatchObject({ marks: { [group]: { kid: shared.kid } } });
+
+    await laptop.workspace.addTask({ title: "Added before rotation", projectId: "shared" });
+    await laptop.sync.run(laptop.id);
+    await replace(laptop, NEW_PASSPHRASE);
+    expect(server.sharing.kid(group)).not.toBe(shared.kid);
+
+    server.breaks = { path: "/api/v1/sync", after: 0 };
+    await phone.sync.unlock(phone.id, NEW_PASSPHRASE);
+    expect(status(phone)).toBe("offline");
+    expect(state()).toMatchObject({ marks: { [group]: { kid: shared.kid } } });
+    expect(titles(phone)).toEqual([]);
+
+    await phone.sync.run(phone.id);
+    expect(titles(phone)).toEqual(["Added before rotation"]);
+    expect(phone.sync.getState().status[phone.id]?.message).toBeUndefined();
+    expect(state()).toMatchObject({ marks: { [group]: { kid: server.sharing.kid(group) } } });
+  }, 20_000);
+
+  test("a conflict with a refused historical record leaves the edit queued", async () => {
+    const { server, laptop, task, historical } = await rotateSharedList();
+    await laptop.sync.run(laptop.id);
+    const edit = await laptop.workspace.updateTask(task.id, { title: "Pending edit" });
+    server.records.set(`tasks|${task.id}`, {
+      ...historical,
+      seq: ++server.seq,
+      updatedAt: edit.updatedAt + 1,
+    });
+
+    const pushed = server.pushes.length;
+    await laptop.sync.run(laptop.id);
+    expect(server.pushes.slice(pushed)).toEqual([
+      expect.objectContaining({ kind: "tasks", id: task.id }),
+    ]);
+    expect(titles(laptop)).toEqual(["Pending edit"]);
+    expect(laptop.sync.getState().status[laptop.id]?.message).toContain(
+      "under a key that was replaced was refused"
+    );
+    const { outbox } = await laptop.store.loadDevice();
+    expect(outbox.find((row) => row.id === syncKey(laptop.id, "tasks", task.id))).toBeDefined();
+    expect(readState(laptop.sync.account(laptop.id)?.state).cursor).toBe(server.seq);
+  }, 20_000);
+
+  test("a new device reads records under old list keys", async () => {
+    const { server, laptop, historical } = await rotateSharedList();
+    await laptop.sync.run(laptop.id);
+    const phone = await device(server);
+    const pushed = server.pushes.length;
+
+    await phone.sync.unlock(phone.id, NEW_PASSPHRASE);
+    expect(titles(phone)).toEqual(["Original title"]);
+    expect(phone.sync.getState().status[phone.id]?.message).toBeUndefined();
+    expect(sharedTask(server, historical.id)).toEqual(historical);
+    expect(server.pushes).toHaveLength(pushed);
+  }, 20_000);
+
+  test("a restored record under an old list key is written again", async () => {
+    const { server, laptop, task, historical, kid } = await rotateSharedList();
+    await laptop.sync.run(laptop.id);
+    const phone = await device(live(server));
+    await phone.sync.unlock(phone.id, NEW_PASSPHRASE);
+    await phone.sync.run(phone.id);
+    expect(titles(phone)).toEqual(["Original title"]);
+
+    await laptop.workspace.updateTask(task.id, { title: "Current title" });
+    await laptop.sync.run(laptop.id);
+    const honest = server.fetch;
+    lying(server, (answer) => {
+      if (!Array.isArray(answer.pull) || !answer.pull.some((row) => row.id === task.id)) return;
+      const seq = ++server.seq;
+      answer.pull.push({ ...historical, seq });
+      answer.cursor = seq;
+    });
+    await phone.sync.run(phone.id);
+    server.fetch = honest;
+    expect(titles(phone)).toEqual(["Current title"]);
+    expect(phone.sync.getState().status[phone.id]?.message).toContain(
+      "under a key that was replaced was refused"
+    );
+
+    server.records.set(`tasks|${task.id}`, { ...historical, seq: ++server.seq });
+    await phone.sync.run(phone.id);
+    expect(titles(phone)).toEqual(["Current title"]);
+
+    const fetch = server.fetch;
+    server.fetch = async (url, init) =>
+      url.endsWith("/api/auth/sharing/groups") && init?.method === "GET"
+        ? refusal(503, "SHARING_UNAVAILABLE")
+        : fetch(url, init);
+    const label = await laptop.workspace.addLabel("Unrelated");
+    await laptop.sync.readRestored(laptop.id);
+    expect(titles(laptop)).toEqual(["Current title"]);
+    expect(sharedTask(server, task.id).data.shared.kid).toBe(historical.data.shared.kid);
+    expect(server.record("labels", label.id)?.data).toMatchObject({ kid: server.vault?.kid });
+    expect(readState(laptop.sync.account(laptop.id)?.state)).toMatchObject({ restored: true });
+
+    server.fetch = fetch;
+    const reopened = await restart(laptop, live(server));
+    expect(readState(reopened.sync.account(reopened.id)?.state)).toMatchObject({ restored: true });
+    await reopened.sync.unlock(reopened.id, NEW_PASSPHRASE);
+    expect(titles(reopened)).toEqual(["Original title"]);
+    expect(sharedTask(server, task.id).data.shared.kid).toBe(kid);
+    expect(readState(reopened.sync.account(reopened.id)?.state)).not.toHaveProperty("restored");
+
+    await phone.sync.run(phone.id);
+    expect(titles(phone)).toEqual(["Original title"]);
+    expect(phone.sync.getState().status[phone.id]?.message).toBeUndefined();
+  }, 40_000);
 
   test("a list of the account cannot become somebody else's", async () => {
     const server = new Server();

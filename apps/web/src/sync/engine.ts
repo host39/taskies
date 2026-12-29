@@ -2118,7 +2118,7 @@ export class Sync {
     await this.idle(id);
     const account = this.taskies(id);
     const { form: _, ...state } = readState(account.state);
-    await this.saveKeys(account, state, undefined);
+    await this.saveKeys(account, { ...state, restored: true }, undefined);
   }
 
   /** Wraps the key under a new passphrase; the data stays as it is. */
