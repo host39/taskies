@@ -39,7 +39,13 @@ const NONE: ReadonlySet<string> = new Set();
  * Search and quick add, the main lists, favourite filters, the projects as a tree (grouped by
  * account once there are several), the running timer, and the sync status with the app's menu.
  */
-export function Sidebar({ onHide }: { onHide: () => void }) {
+export function Sidebar({
+  onHide,
+  onCloseDrawer,
+}: {
+  onHide: () => void;
+  onCloseDrawer: () => void;
+}) {
   const workspace = useWorkspace();
   const state = useWorkspaceState();
   const { projects, tasks, filters } = state;
@@ -240,7 +246,7 @@ export function Sidebar({ onHide }: { onHide: () => void }) {
         <div className="max-md:hidden">
           <TimerPill />
         </div>
-        <SidebarFooter />
+        <SidebarFooter onCloseDrawer={onCloseDrawer} />
       </div>
     </nav>
   );
