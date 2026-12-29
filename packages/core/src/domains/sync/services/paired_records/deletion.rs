@@ -2,7 +2,7 @@
 //! Keep only its Milestones references and optional parent, sealed under a
 //! distinct kind so a task envelope is never accepted as a proof or vice versa.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use taskies_crypto::VaultStatus;
 use taskies_domain::model::{Link, LinkApp};
 use taskies_domain::sync;
 
-use crate::domains::sharing::{group_of, list_of};
+use crate::domains::sharing::list_of;
 use crate::domains::sync::repositories::OpenAccount;
 use crate::domains::sync::services::paired_records::{
     PairedTransaction, decode_record, encode, scan, still_private,
@@ -81,7 +81,16 @@ impl SyncService {
         {
             return Ok(BTreeMap::new());
         }
-        let mut by_list = BTreeMap::<Option<String>, BTreeMap<String, Candidate>>::new();
+        if account.is_some_and(|account| {
+            account.ring.groups().any(|(id, group)| {
+                !groups
+                    .get(id)
+                    .is_some_and(|state| still_private(group, state))
+            })
+        }) {
+            return Ok(BTreeMap::new());
+        }
+        let mut candidates = BTreeMap::new();
         for row in stored
             .values()
             .filter(|row| row.kind == Kind::Tasks && deleted.contains(row.id.as_str()))
@@ -89,15 +98,6 @@ impl SyncService {
             let Some(data) = row.data.as_ref() else {
                 continue;
             };
-            if let Some(id) = group_of(data) {
-                let held = account.and_then(|account| account.ring.group(id));
-                if !held
-                    .zip(groups.get(id))
-                    .is_some_and(|(group, state)| still_private(group, state))
-                {
-                    continue;
-                }
-            }
             let Ok(task) = decode_record(account, Kind::Tasks, &row.id, data, DELETE) else {
                 continue;
             };
@@ -108,22 +108,17 @@ impl SyncService {
                     .is_some_and(|id| deleted.contains(id))
             {
                 let project = sync::list_of(Kind::Tasks, &task).map(str::to_owned);
-                by_list
-                    .entry(list_of(Kind::Tasks, data).map(str::to_owned))
-                    .or_default()
-                    .insert(row.id.clone(), Candidate { proof, project });
+                candidates.insert(row.id.clone(), Candidate { proof, project });
             }
         }
-        let mut proofs = BTreeMap::new();
-        for (list, candidates) in by_list {
-            for (id, candidate) in
-                proofs_in_list(tx, account, list.as_deref(), candidates, writes).await?
-            {
+        checked_proofs(tx, account, candidates, writes)
+            .await?
+            .into_iter()
+            .map(|(id, candidate)| {
                 let sealed = encode(keys, PROOF, &id, &json!(candidate.proof), DELETE)?;
-                proofs.insert(id, sealed);
-            }
-        }
-        Ok(proofs)
+                Ok((id, sealed))
+            })
+            .collect()
     }
 }
 
@@ -142,10 +137,9 @@ fn exclude_parent(candidates: &mut BTreeMap<String, Candidate>, child: &Value) {
     }
 }
 
-async fn proofs_in_list(
+async fn checked_proofs(
     tx: &mut dyn RecordTransaction,
     account: Option<&OpenAccount>,
-    list: Option<&str>,
     mut candidates: BTreeMap<String, Candidate>,
     writes: &[Write],
 ) -> DomainResult<BTreeMap<String, Candidate>> {
@@ -158,37 +152,50 @@ async fn proofs_in_list(
             ))
         })
         .collect();
+    let projects: BTreeSet<_> = candidates
+        .values()
+        .filter_map(|candidate| candidate.project.clone())
+        .collect();
     let mut seen = HashSet::new();
-    let scanned = scan(tx, account, Kind::Tasks, list, DELETE, |row, data| {
-        let parent = (
-            row.id.clone(),
-            sync::list_of(Kind::Tasks, data).map(str::to_owned),
-        );
-        if parents.contains(&parent) {
-            seen.insert(parent);
+    // An unfinished conversion can leave children in either storage form.
+    for list in projects
+        .iter()
+        .map(|project| Some(project.as_str()))
+        .chain([None])
+    {
+        if candidates.is_empty() {
+            return Ok(candidates);
         }
-        exclude_parent(&mut candidates, data);
-        !candidates.is_empty()
-    })
-    .await;
-    if let Err(error) = scanned {
-        return match error {
-            DomainError::BusinessRule { .. } => Ok(BTreeMap::new()),
-            _ => Err(error),
-        };
+        let scanned = scan(tx, account, Kind::Tasks, list, DELETE, |row, data| {
+            let parent = (
+                row.id.clone(),
+                sync::list_of(Kind::Tasks, data).map(str::to_owned),
+            );
+            if parents.contains(&parent) {
+                seen.insert(parent);
+            }
+            exclude_parent(&mut candidates, data);
+            !candidates.is_empty()
+        })
+        .await;
+        match scanned {
+            Ok(_) => {}
+            Err(DomainError::BusinessRule { .. }) => exclude_unreadable(&mut candidates, list),
+            Err(error) => return Err(error),
+        }
     }
     for write in writes.iter().filter(|write| write.kind == Kind::Tasks) {
-        let Some(data) = write
-            .data
-            .as_ref()
-            .filter(|data| list_of(Kind::Tasks, data) == list)
-        else {
+        let Some(data) = write.data.as_ref() else {
             continue;
         };
-        let Ok(task) = decode_record(account, Kind::Tasks, &write.id, data, DELETE) else {
-            return Ok(BTreeMap::new());
-        };
-        exclude_parent(&mut candidates, &task);
+        let list = list_of(Kind::Tasks, data);
+        if list.is_some_and(|list| !projects.contains(list)) {
+            continue;
+        }
+        match decode_record(account, Kind::Tasks, &write.id, data, DELETE) {
+            Ok(task) => exclude_parent(&mut candidates, &task),
+            Err(_) => exclude_unreadable(&mut candidates, list),
+        }
     }
     candidates.retain(|_, candidate| {
         candidate
@@ -198,6 +205,11 @@ async fn proofs_in_list(
             .is_none_or(|id| seen.contains(&(id.clone(), candidate.project.clone())))
     });
     Ok(candidates)
+}
+
+fn exclude_unreadable(candidates: &mut BTreeMap<String, Candidate>, list: Option<&str>) {
+    candidates
+        .retain(|_, candidate| list.is_some_and(|list| candidate.project.as_deref() != Some(list)));
 }
 
 #[derive(Serialize, Deserialize)]

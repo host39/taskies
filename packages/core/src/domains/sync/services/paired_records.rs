@@ -216,7 +216,7 @@ async fn scan(
     list: Option<&str>,
     code: &'static str,
     mut visit: impl FnMut(&Record, &Value) -> bool + Send,
-) -> DomainResult<()> {
+) -> DomainResult<bool> {
     let mut after = 0;
     loop {
         let rows = tx.owned_page(kind, list, after, PAGE).await?;
@@ -225,12 +225,12 @@ async fn scan(
             if let Some(data) = &row.data {
                 let opened = decode_record(account, kind, &row.id, data, code)?;
                 if !visit(row, &opened) {
-                    return Ok(());
+                    return Ok(false);
                 }
             }
         }
         if rows.len() < PAGE {
-            return Ok(());
+            return Ok(true);
         }
     }
 }
@@ -239,7 +239,6 @@ pub(super) struct PairedTransaction {
     raw: Box<dyn RecordTransaction>,
     account: Option<OpenAccount>,
     lists: HashMap<String, String>,
-    task_lists: HashMap<String, Option<String>>,
     task_projects: HashMap<String, String>,
     code: &'static str,
 }
@@ -255,7 +254,6 @@ impl PairedTransaction {
             account,
             code,
             lists: HashMap::new(),
-            task_lists: HashMap::new(),
             task_projects: HashMap::new(),
         }
     }
@@ -267,10 +265,6 @@ impl PairedTransaction {
                 continue;
             };
             let list = list_of(row.kind, data);
-            if row.kind == Kind::Tasks {
-                self.task_lists
-                    .insert(row.id.clone(), list.map(str::to_owned));
-            }
             if let (Some(list), Some(group)) = (list, group_of(data)) {
                 let previous = self.lists.insert(list.to_owned(), group.to_owned());
                 if previous.is_some_and(|previous| previous != group) {
@@ -304,22 +298,25 @@ impl PairedTransaction {
     }
 
     pub(super) async fn has_task_children(&mut self, id: &str) -> DomainResult<bool> {
-        let mut found = false;
         let project = self.task_projects.get(id).map(String::as_str);
-        scan(
-            self.raw.as_mut(),
-            self.account.as_ref(),
-            Kind::Tasks,
-            self.task_lists.get(id).and_then(|list| list.as_deref()),
-            self.code,
-            |_, data| {
-                found = data.get("parentId").and_then(Value::as_str) == Some(id)
-                    && sync::list_of(Kind::Tasks, data) == project;
-                !found
-            },
-        )
-        .await?;
-        Ok(found)
+        for list in project.into_iter().map(Some).chain([None]) {
+            let no_child = scan(
+                self.raw.as_mut(),
+                self.account.as_ref(),
+                Kind::Tasks,
+                list,
+                self.code,
+                |_, data| {
+                    data.get("parentId").and_then(Value::as_str) != Some(id)
+                        || sync::list_of(Kind::Tasks, data) != project
+                },
+            )
+            .await?;
+            if !no_child {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) async fn paired_time(
