@@ -207,6 +207,63 @@ class AlarmsTest {
   }
 
   @Test
+  fun recurringSnoozeRetainsItsOccurrenceAcrossRestoreAndQueue() {
+    check(directory.mkdir())
+    val now = System.currentTimeMillis()
+    val occurrence = "2026-12-10T10:00:00"
+    val raw = Alarm(-122, "walk", "Walk", "Due", now - 60_000L, "once").json()
+      .put("occurrence", occurrence)
+    val alarm = Alarm.parse(raw).inZone(TimeZone.getDefault())
+    try {
+      Alarms.replace(context, listOf(alarm.markFired()))
+      Alarms.act(context, alarm, "snooze")
+      val deadline = Alarm.list(saved.readText()).single().at
+      Alarms.restore(context, afterBoot = true)
+      val retry = Alarm.list(saved.readText()).single().inZone(TimeZone.getTimeZone("GMT-04:00"))
+      assertEquals(deadline, retry.at)
+      assertEquals(occurrence, retry.json().optString("occurrence"))
+      assertEquals(occurrence, Alarms.take(context).getJSONObject(0).optString("occurrence"))
+    } finally {
+      Alarms.replace(context, emptyList())
+      fire(alarm.id)?.cancel()
+      directory.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun advancingARecurringTaskDropsOnlyItsPreviousSnooze() {
+    check(directory.mkdir())
+    val now = System.currentTimeMillis()
+    val old = Alarm(-123, "walk", "Walk", "Due", now - 60_000L, "once", occurrence = "2026-12-10")
+    val nextId = -124
+    val legacy = Alarm(-125, "water", "Water", "Retry", now + 900_000L, "once", snoozed = true)
+    val ids = setOf("walk", "water")
+    val dates = JSONObject().put("walk", old.occurrence).put("water", "2026-12-10")
+    try {
+      Alarms.replace(context, listOf(old.markFired(), legacy))
+      Alarms.act(context, old, "snooze")
+      val retry = Alarm.list(saved.readText()).single { it.id == old.id }
+      // A task without another alarm this week can still own an active snooze.
+      Alarms.update(context, emptyList(), ids, dates.toString())
+      assertEquals(retry.at, Alarm.list(saved.readText()).single { it.id == old.id }.at)
+      // Even if the next alarm lands on the old retry's deadline it is not a legacy snooze.
+      val next = Alarm(nextId, "walk", "Walk", "Due", retry.at, "once", occurrence = "2026-12-11")
+      dates.put("walk", next.occurrence)
+      Alarms.update(context, listOf(next, retry), ids, dates.toString())
+      Alarms.act(context, old, "snooze")
+      val rows = Alarm.list(saved.readText())
+      assertEquals(setOf(next.id, legacy.id), rows.map { it.id }.toSet())
+      assertEquals(legacy.at, rows.single { it.id == legacy.id }.at)
+      assertEquals(1, Alarms.take(context).length())
+      assertEquals(false, Alarm.list(saved.readText()).single { it.id == nextId }.snoozed)
+    } finally {
+      Alarms.replace(context, emptyList())
+      for (id in listOf(old.id, nextId, legacy.id)) fire(id)?.cancel()
+      directory.deleteRecursively()
+    }
+  }
+
+  @Test
   fun reminderRefreshKeepsNativeDeadlineAndAdoptsOneWebSnooze() {
     check(directory.mkdir())
     val now = System.currentTimeMillis()

@@ -44,6 +44,8 @@ class Alarm(
   /** An unmigrated floating snooze supplied by the web view. */
   val legacySnooze: Boolean = false,
   private val zoneId: String? = null,
+  /** Floating due date and optional time. Older alarms have no occurrence. */
+  val occurrence: String? = null,
 ) {
   /** Rings like an alarm rather than as a single notification. */
   val loud: Boolean
@@ -59,11 +61,14 @@ class Alarm(
     .put("snoozed", snoozed)
     .put("fired", fired)
     .put("zone", zoneId)
+    .put("occurrence", occurrence)
 
   /** The same alarm at another time (a snooze). */
-  fun snoozeAt(time: Long): Alarm = Alarm(id, taskId, title, body, time, mode, snoozed = true)
+  fun snoozeAt(time: Long): Alarm =
+    Alarm(id, taskId, title, body, time, mode, snoozed = true, occurrence = occurrence)
 
-  fun markFired(): Alarm = Alarm(id, taskId, title, body, at, mode, snoozed, fired = true, zoneId = zoneId)
+  fun markFired(): Alarm =
+    Alarm(id, taskId, title, body, at, mode, snoozed, fired = true, zoneId = zoneId, occurrence = occurrence)
 
   /** Keep the scheduled local time if the device changed zones while Taskies was asleep. */
   fun inZone(zone: TimeZone): Alarm {
@@ -80,7 +85,7 @@ class Alarm(
         set(Calendar.MILLISECOND, original.get(Calendar.MILLISECOND))
       }.timeInMillis
     }
-    return Alarm(id, taskId, title, body, time, mode, fired = fired, zoneId = zone.id)
+    return Alarm(id, taskId, title, body, time, mode, fired = fired, zoneId = zone.id, occurrence = occurrence)
   }
 
   companion object {
@@ -96,6 +101,7 @@ class Alarm(
       fired = item.optBoolean("fired"),
       legacySnooze = item.optBoolean("legacySnooze"),
       zoneId = item.optString("zone").takeIf { it.isNotEmpty() },
+      occurrence = item.optString("occurrence").takeIf { it.isNotEmpty() },
     )
 
     /** The alarms of a JSON array. */
@@ -155,14 +161,24 @@ object Alarms {
   }
 
   /** Replaces floating times without moving a native snooze or taking any pending action. */
-  fun update(context: Context, alarms: List<Alarm>, taskIds: Set<String>) = synchronized(lock) {
+  fun update(
+    context: Context,
+    alarms: List<Alarm>,
+    taskIds: Set<String>,
+    occurrences: String? = null,
+  ) = synchronized(lock) {
+    val current = occurrences?.let { JSONObject(it) }
+    // A changed zone moves a timer's epoch, but leaves its occurrence unchanged.
+    // A legacy schedule or alarm cannot tell us whether the task advanced.
+    fun matches(alarm: Alarm): Boolean =
+      current == null || alarm.occurrence == null || current.optString(alarm.taskId) == alarm.occurrence
     val now = System.currentTimeMillis()
     val persisted = scheduled(context)
     val pending = reminderActions(queued(context))
     val zone = TimeZone.getDefault()
     val boot = bootCount(context)
     val previous = read(context, RESTORED_BOOT)?.toIntOrNull()
-    val old = inCurrentZone(persisted, pending, zone)
+    val old = inCurrentZone(persisted.filter(::matches), pending, zone)
     val recovering = needsRecovery(context, boot, previous, now)
     val kept = old.filter { it.taskId in taskIds && it.at > now - DELIVERY_HISTORY && it.fired }
     val retries = old.asSequence()
@@ -180,7 +196,7 @@ object Alarms {
       .filter { it.snoozed && it.at <= now && it.at > now - DELIVERY_HISTORY }
       .groupBy { it.taskId }
       .mapValues { (_, entries) -> entries.maxOf { it.at } }
-    for (alarm in alarms.filter { it.snoozed }.sortedByDescending { it.at }) {
+    for (alarm in alarms.filter { it.snoozed && matches(it) }.sortedByDescending { it.at }) {
       val previous = recentSnoozes[alarm.taskId]
       if (alarm.taskId !in taskIds || alarm.at <= now || alarm.id in firedIds ||
         (previous != null && (alarm.legacySnooze || alarm.at - SNOOZE_MINUTES * 60_000L <= previous)) ||
@@ -196,8 +212,8 @@ object Alarms {
     } else kept
     val known = (claimed + retries.values).mapTo(mutableSetOf()) { it.id }
     val next = alarms.filter { alarm ->
-      !alarm.snoozed && pending[alarm.taskId]?.optString("action") != "complete" && alarm.id !in known &&
-        (retries[alarm.taskId]?.at ?: now) < alarm.at
+      !alarm.snoozed && matches(alarm) && pending[alarm.taskId]?.optString("action") != "complete" &&
+        alarm.id !in known && (retries[alarm.taskId]?.at ?: now) < alarm.at
     }
     install(context, persisted, claimed + retries.values + next.map { it.inZone(zone) }, now)
     rememberBoot(context, boot)
@@ -233,8 +249,8 @@ object Alarms {
 
   // #343 already persisted the exact retry, without an explicit snooze marker.
   private fun Alarm.isLegacySnooze(action: JSONObject?): Boolean =
-    action != null && action.optString("action") == "snooze" &&
-      at == action.optLong("at") + SNOOZE_MINUTES * 60_000L
+    occurrence == null && action != null && !action.has("occurrence") &&
+      action.optString("action") == "snooze" && at == action.optLong("at") + SNOOZE_MINUTES * 60_000L
 
   private fun inCurrentZone(
     alarms: List<Alarm>,
@@ -466,13 +482,19 @@ object Alarms {
     context.getSystemService(AlarmManager::class.java).cancel(broadcast(context, QUIET, alarm))
     AlarmActivity.close(alarm.id)
     synchronized(lock) {
+      val previous = if (action == "snooze") scheduled(context) else emptyList()
+      // A button on an old notification must not supersede the next occurrence's alarm.
+      if (action == "snooze" && alarm.occurrence != null &&
+        previous.none { it.taskId == alarm.taskId && it.occurrence == alarm.occurrence }
+      ) return
       val queue = queued(context)
-      queue.put(JSONObject().put("taskId", alarm.taskId).put("action", action).put("at", now))
+      val item = JSONObject().put("taskId", alarm.taskId).put("action", action).put("at", now)
+      if (action == "snooze") item.put("occurrence", alarm.occurrence)
+      queue.put(item)
       write(context, QUEUE, queue.toString())
       if (action == "snooze") {
         // A restart forgets the system timer before the app can process the queued action.
         val retry = alarm.snoozeAt(now + SNOOZE_MINUTES * 60_000L)
-        val previous = scheduled(context)
         val superseded = previous.filter {
           it.taskId == alarm.taskId && (it.id == alarm.id || (!it.fired && it.at <= retry.at) || it.snoozed)
         }

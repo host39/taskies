@@ -18,6 +18,8 @@ class ScheduleArgs {
   /** A JSON array of alarms (Alarm.json). */
   lateinit var alarms: String
   lateinit var taskIds: List<String>
+  /** Recurring task IDs and their current floating due dates, including tasks outside the week. */
+  var occurrences: String? = null
 }
 
 @InvokeArg
@@ -49,7 +51,7 @@ class AlarmPlugin(private val activity: Activity) : Plugin(activity) {
           "The reminder schedule belongs to a different activity."
         }
         val args = invoke.parseArgs(ScheduleArgs::class.java)
-        Alarms.update(activity, Alarm.list(args.alarms), args.taskIds.toSet())
+        Alarms.update(activity, Alarm.list(args.alarms), args.taskIds.toSet(), args.occurrences)
         invoke.resolve()
       } catch (error: Exception) {
         invoke.reject("The reminders could not be scheduled.", error)
