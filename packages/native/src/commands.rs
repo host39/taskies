@@ -6,7 +6,7 @@ use serde::Deserialize;
 use tauri::State;
 use tauri::ipc::{InvokeBody, Request, Response};
 
-use crate::store::{Change, DeviceRecords, KINDS, Records, Store, StoreError};
+use crate::store::{Change, DeviceRecords, KINDS, Records, Rows, Store, StoreError};
 
 /// The header that names the attachment of a `blob_put` body.
 const BLOB_ID: &str = "x-blob-id";
@@ -45,11 +45,17 @@ pub async fn store_load_device(store: State<'_, Store>) -> Result<DeviceRecords,
 }
 
 #[tauri::command]
-pub async fn store_write(store: State<'_, Store>, change: Change) -> Result<(), StoreError> {
+pub async fn store_write(
+    store: State<'_, Store>,
+    change: Change,
+    expected_tasks: Option<Rows>,
+) -> Result<(), StoreError> {
     let store = store.inner().clone();
-    let result = tauri::async_runtime::spawn_blocking(move || store.write(change))
-        .await
-        .map_err(|_| StoreError::Interrupted)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        store.write_if_tasks_match(change, expected_tasks.as_ref())
+    })
+    .await
+    .map_err(|_| StoreError::Interrupted)?;
     logged(result, "native.store.write.failed")
 }
 

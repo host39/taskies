@@ -32,6 +32,7 @@ const implementations: [string, () => Promise<Store>][] = [
 ];
 
 type FakeChange = Record<string, { put?: unknown[]; delete?: string[] }>;
+type FakeWrite = { change: FakeChange; expectedTasks?: { put?: Task[]; delete?: string[] } };
 
 /** Checks every part before storing any, like the app's one SQLite transaction. */
 function fakeWrite(records: Map<string, Map<string, string>>, change: FakeChange): void {
@@ -70,7 +71,16 @@ function fakeApp(): Invoke {
   const commands: Record<string, (args: never, headers?: Record<string, string>) => unknown> = {
     store_load: () => read(KINDS),
     store_load_device: () => read(DEVICE_KINDS),
-    store_write: ({ change }: { change: FakeChange }) => fakeWrite(records, change),
+    store_write: ({ change, expectedTasks }: FakeWrite) => {
+      const tasks = records.get("tasks");
+      if (
+        expectedTasks?.put?.some((task) => tasks?.get(task.id) !== JSON.stringify(task)) ||
+        expectedTasks?.delete?.some((id) => tasks?.has(id))
+      ) {
+        throw new Error("A task changed before this edit could be saved.");
+      }
+      fakeWrite(records, change);
+    },
     blob_get: ({ id }: { id: string }) => {
       const bytes = blobs.get(id);
       const answer = new Uint8Array((bytes?.length ?? 0) + 1);
@@ -252,6 +262,25 @@ test("a stale task editor cannot overwrite another tab's saved notes", async () 
     title: "Rename after reload",
     notes: "Keep the saved notes",
   });
+});
+
+test("a stale native task edit leaves the newer task and device metadata intact", async () => {
+  const app = fakeApp();
+  const first = new NativeStore(app);
+  const second = new NativeStore(app);
+  const workspace = await Workspace.open(first);
+  const task = await workspace.addTask({ title: "Keep both devices up to date" });
+  await workspace.updateTask(task.id, { notes: "Saved on the other device" });
+
+  await expect(
+    second.write(
+      { tasks: { put: [{ ...task, notes: "Stale edit" }] } },
+      { meta: { put: [{ id: "sync-cursor", seq: 4 }] } },
+      { put: [task] }
+    )
+  ).rejects.toThrow("A task changed");
+  expect((await first.load()).tasks[0]?.notes).toEqual("Saved on the other device");
+  expect((await first.loadDevice()).meta).toEqual([]);
 });
 
 test("refuses a different IndexedDB version without changing its records", async () => {

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
@@ -69,6 +69,8 @@ pub enum StoreError {
     Credentials,
     #[error("SQLite failed: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    #[error("A task changed before this edit could be saved. Try again after refreshing the task.")]
+    StaleTaskWrite,
     #[error("Unknown record kind `{0}`.")]
     Kind(String),
     #[error("A record has no string `id`: {0}")]
@@ -128,6 +130,28 @@ pub struct Store {
 fn require_unsealed(db: &Connection) -> Result<(), StoreError> {
     if db.prepare_cached(CREDENTIAL_MARKER)?.exists([])? {
         return Err(StoreError::Credentials);
+    }
+    Ok(())
+}
+
+fn verify_tasks(transaction: &Connection, expected: &Rows) -> Result<(), StoreError> {
+    let mut read =
+        transaction.prepare_cached("SELECT value FROM records WHERE kind = 'tasks' AND id = ?1")?;
+    for task in &expected.put {
+        let Id { id } = serde_json::from_str(task.get())?;
+        let saved: Option<String> = read.query_row([id.as_ref()], |row| row.get(0)).optional()?;
+        let Some(saved) = saved else {
+            return Err(StoreError::StaleTaskWrite);
+        };
+        let saved: serde_json::Value = serde_json::from_str(&saved)?;
+        if saved != serde_json::from_str::<serde_json::Value>(task.get())? {
+            return Err(StoreError::StaleTaskWrite);
+        }
+    }
+    for id in &expected.delete {
+        if read.exists([id])? {
+            return Err(StoreError::StaleTaskWrite);
+        }
     }
     Ok(())
 }
@@ -240,6 +264,15 @@ impl Store {
 
     /// Applies every part in one transaction: either all of it is stored, or none.
     pub fn write(&self, change: Change) -> Result<(), StoreError> {
+        self.write_if_tasks_match(change, None)
+    }
+
+    /// Rejects the entire write if another transaction changed the expected task rows.
+    pub fn write_if_tasks_match(
+        &self,
+        change: Change,
+        expected_tasks: Option<&Rows>,
+    ) -> Result<(), StoreError> {
         let secrets = change
             .get("secrets")
             .is_some_and(|rows| !rows.put.is_empty() || !rows.delete.is_empty());
@@ -250,7 +283,15 @@ impl Store {
             None
         };
         let mut connection = self.lock();
-        let transaction = connection.transaction()?;
+        let behavior = if expected_tasks.is_some() {
+            TransactionBehavior::Immediate
+        } else {
+            TransactionBehavior::Deferred
+        };
+        let transaction = connection.transaction_with_behavior(behavior)?;
+        if let Some(expected) = expected_tasks {
+            verify_tasks(&transaction, expected)?;
+        }
         #[cfg(target_os = "android")]
         if secrets {
             require_unsealed(&transaction)?;
