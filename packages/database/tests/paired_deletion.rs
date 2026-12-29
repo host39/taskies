@@ -169,10 +169,12 @@ async fn private_list_deletion_proves_only_the_task_without_children(
                 create("root", None),
                 create("leaf", Some("root")),
                 create("parent", None),
+                create("mixed", None),
+                task("unconverted", Some("mixed")),
             ],
         )
         .await?;
-    assert_eq!(saved.accepted.len(), 4);
+    assert_eq!(saved.accepted.len(), 6);
     let deleted = service
         .sync(
             owner,
@@ -180,11 +182,12 @@ async fn private_list_deletion_proves_only_the_task_without_children(
             vec![
                 delete(&saved, "leaf"),
                 delete(&saved, "parent"),
-                create("child", Some("parent")),
+                delete(&saved, "mixed"),
+                task("child", Some("parent")),
             ],
         )
         .await?;
-    assert_eq!(deleted.accepted.len(), 3);
+    assert_eq!(deleted.accepted.len(), 4);
     let leaf = service.paired_deletion_state(owner, target("leaf")).await?;
     assert_eq!(leaf.pull[0].seq, seq(&deleted, "leaf"));
     assert!(leaf.pull[0].data.is_none());
@@ -192,6 +195,10 @@ async fn private_list_deletion_proves_only_the_task_without_children(
         .paired_deletion_state(owner, target("parent"))
         .await?;
     assert!(parent.pull.is_empty());
+    let mixed = service
+        .paired_deletion_state(owner, target("mixed"))
+        .await?;
+    assert!(mixed.pull.is_empty());
     Ok(())
 }
 
