@@ -20,6 +20,11 @@ pub enum BridgeError {
     /// An account reset ended the vault this device remembers.
     #[error("This account started over. Sign in again to set up the device.")]
     StartedOver,
+    /// The sharing state went back to an earlier revision or history.
+    #[error(
+        "The server has an older copy of this account than this device. Somebody may have restored a backup."
+    )]
+    Restored,
     /// The vault failed its seal or went back to an older epoch.
     #[error(
         "The server sent encryption keys that do not verify, so nothing was read or written. Check the account in the Taskies app."

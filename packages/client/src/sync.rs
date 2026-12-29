@@ -12,7 +12,6 @@ use taskies_tools::rpc::{Call, Outcome};
 
 use crate::api::Api;
 use crate::error::{BridgeError, BridgeResult};
-use crate::lists;
 use crate::records::{BATCH, Cache, brief};
 
 /// The most pull rounds in one go: a million records at 1,000 a page.
@@ -203,8 +202,14 @@ pub async fn run(
     cache: &mut Cache,
     call: &Call,
 ) -> BridgeResult<Outcome> {
+    cache.read_keys(server, token).await?;
+    let before = cache.before_records();
     pull(server, token, cache).await?;
-    lists::open(server, token, cache, cache.wanted()).await?;
+    if cache.waiting() > 0 {
+        cache.read_keys(server, token).await?;
+        cache.retry();
+    }
+    cache.after_records(&before);
     let skipped = cache.take_skipped() + cache.waiting();
     let records = cache.records();
     let now = server.now();
@@ -218,7 +223,9 @@ pub async fn run(
     };
     let mut refused = Vec::new();
     // A key that was replaced since would be refused.
-    lists::open(server, token, cache, cache.written(&puts)).await?;
+    if cache.names_group(&puts) {
+        cache.read_keys(server, token).await?;
+    }
     for chunk in puts.chunks(BATCH) {
         let mut random = |bytes: &mut [u8]| server.fill(bytes);
         let changes = cache.changes(chunk, &mut random)?;
@@ -259,6 +266,7 @@ async fn pull(server: &impl Api, token: &str, cache: &mut Cache) -> BridgeResult
         let before = cache.cursor;
         let answer = exchange(server, token, &json!({ "cursor": before })).await?;
         if !cache.pull(&answer)? {
+            cache.retry();
             return Ok(());
         }
         if cache.cursor <= before {
