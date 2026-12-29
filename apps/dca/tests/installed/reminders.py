@@ -14,12 +14,13 @@ import uuid
 
 from attachments import ELEMENT, QUICK_ADD, detach_document_portal, launch, wait_for
 
-ACTION_KEYS = {"complete": "complete", "open": "default", "snooze": "snooze"}
+ACTION_KEYS = {"complete": "complete", "open": "default", "snooze": "snooze", "open-hidden": "default"}
 
 
 @contextmanager
-def process(command, environment, output):
-    with subprocess.Popen(command, env=environment, stdout=output, stderr=subprocess.DEVNULL) as child:
+def process(command, environment, output, *, new_session=False):
+    with subprocess.Popen(command, env=environment, stdout=output, stderr=subprocess.DEVNULL,
+                          start_new_session=new_session) as child:
         try:
             yield child
         finally:
@@ -167,6 +168,70 @@ def snoozed_until(driver):
     )
 
 
+def window_visible(client=None):
+    # A hidden GTK application can still have a tiny utility window with the same title.
+    # Check the main window's configured minimum size and actual map state on this private X11 display.
+    def info(*args):
+        return subprocess.check_output(
+            ["xwininfo", *args], env={**os.environ, "LC_ALL": "C"}, text=True, timeout=5,
+        )
+
+    for line in info("-root", "-tree").splitlines():
+        match = re.match(r'\s*(0x[0-9a-f]+) "Taskies": .*? (\d+)x(\d+)[+-]', line)
+        if not match or int(match[2]) < 360 or int(match[3]) < 480:
+            continue
+        state = info("-id", match[1], "-stats")
+        if "Map State:" not in state:
+            raise RuntimeError("X11 did not report the Taskies window state")
+        if "Map State: IsViewable" not in state:
+            continue
+        if client is not None:
+            # The AppImage launcher can spawn a child in the same process group.
+            owner = subprocess.check_output(
+                ["xprop", "-id", match[1], "_NET_WM_PID"], text=True, timeout=5,
+            )
+            if os.getpgid(int(owner.split()[-1])) != client.pid:
+                raise RuntimeError("The visible Taskies window belongs to a different process")
+        return True
+    return False
+
+
+def invoke(action, environment, journal, title, client=None):
+    def delivered():
+        if client is not None and client.poll() is not None:
+            raise RuntimeError("Taskies exited before showing the reminder")
+        visible = subprocess.check_output(
+            ["dunstctl", "count", "displayed"], env=environment, text=True, timeout=5,
+        ).strip()
+        return visible == "1" and f'string "{title}"' in journal.read_text()
+
+    wait_for("the scheduled task notification to appear in Dunst", delivered, timeout=190)
+    if client is not None:
+        if window_visible():
+            raise RuntimeError("The Taskies window was visible before Open")
+        print("Dunst received the reminder while Taskies was hidden.", flush=True)
+    subprocess.run(["dunstctl", "action", "0"], env=environment, check=True, timeout=5)
+    wait_for(f"Dunst to invoke {action}", lambda: re.search(
+        rf'member=ActionInvoked[^\n]*\n\s*uint32\s+\d+\n\s*string "{ACTION_KEYS[action]}"',
+        journal.read_text(),
+    ))
+
+
+def open_hidden(binary, environment, journal, title):
+    wait_for("the original Taskies window to close", lambda: not window_visible())
+    environment = environment.copy()
+    environment.pop("TAURI_WEBVIEW_AUTOMATION")
+    with process([str(binary), "--hidden"], environment, subprocess.DEVNULL, new_session=True) as client:
+        invoke("open-hidden", environment, journal, title, client)
+
+        def shown():
+            if client.poll() is not None:
+                raise RuntimeError("Taskies exited instead of showing the hidden window")
+            return window_visible(client)
+
+        wait_for("Open to show the hidden Taskies window", shown)
+
+
 def exercise(binary, profile, action):
     title = f"Linux reminder {uuid.uuid4().hex[:8]}"
     checkbox = f'input[aria-label="Complete {title}"]'
@@ -184,18 +249,10 @@ def exercise(binary, profile, action):
             if checked(driver):
                 raise RuntimeError("The task was already complete before its reminder rang")
 
-            def delivered():
-                visible = subprocess.check_output(
-                    ["dunstctl", "count", "displayed"], env=environment, text=True, timeout=5,
-                ).strip()
-                return visible == "1" and f'string "{title}"' in journal.read_text()
-
-            wait_for("the scheduled task notification to appear in Dunst", delivered, timeout=190)
-            subprocess.run(["dunstctl", "action", "0"], env=environment, check=True, timeout=5)
-            wait_for(f"Dunst to invoke {action}", lambda: re.search(
-                rf'member=ActionInvoked[^\n]*\n\s*uint32\s+\d+\n\s*string "{ACTION_KEYS[action]}"',
-                journal.read_text(),
-            ))
+            if action == "open-hidden":
+                wait_for("the foreground Taskies window on X11", window_visible)
+            else:
+                invoke(action, environment, journal, title)
             if action == "complete":
                 wait_for("the notification action to complete the task", lambda: checked(driver))
             elif action == "open":
@@ -205,13 +262,15 @@ def exercise(binary, profile, action):
                 ))
                 driver.element(checkbox)
                 assert not checked(driver), "Opening a reminder completed the task."
-            else:
+            elif action == "snooze":
                 deadline = wait_for("the notification action to save a snooze", lambda: snoozed_until(driver))
                 remaining = deadline - driver.run("return Date.now();")
                 assert 14 * 60_000 < remaining <= 15 * 60_000, "The snooze did not defer by 15 minutes."
                 assert not checked(driver), "Snoozing a reminder completed the task."
             quit_app()
-        if action != "open":
+        if action == "open-hidden":
+            open_hidden(binary, environment, journal, title)
+        elif action != "open":
             with launch(binary, environment, private_bus=False) as driver:
                 input_value(driver, 'main select[aria-label="Show"]', "all")
                 if action == "complete":
@@ -226,7 +285,7 @@ def exercise(binary, profile, action):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Installed Taskies binary or shipped AppImage")
-    parser.add_argument("--action", choices=ACTION_KEYS, help="Run one action instead of all three")
+    parser.add_argument("--action", choices=ACTION_KEYS, help="Run one action instead of all four")
     args = parser.parse_args()
     binary = args.binary.resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -236,6 +295,8 @@ def main():
     for command in ("WebKitWebDriver", "dbus-daemon", "dbus-monitor", "gdbus", "dunst", "dunstctl"):
         if not shutil.which(command):
             parser.error(f"{command} is required")
+    if args.action in (None, "open-hidden") and not (shutil.which("xwininfo") and shutil.which("xprop")):
+        parser.error("xwininfo and xprop are required to verify the hidden window")
     for action in (args.action,) if args.action else ACTION_KEYS:
         with tempfile.TemporaryDirectory(prefix="taskies-reminder-") as directory:
             exercise(binary, Path(directory), action)
