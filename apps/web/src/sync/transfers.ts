@@ -59,13 +59,23 @@ function belongs(move: ProjectMove, snapshot: Snapshot, side: "original" | "copy
 async function copied(move: ProjectMove, target: Side): Promise<boolean> {
   const output = await read(target);
   const remote = index(output.remote);
+  const attachmentRecords = new Map(
+    output.meta.map(({ id, attachmentRecord }) => [id, attachmentRecord])
+  );
   for (const { kind, copy, expected } of move.rows) {
     const row = remote(kind, copy);
     if (!row || !same(row, expected)) return false;
     if (kind !== "attachments") continue;
     const { account, key, secret } = target.input;
     const attachment = row as Attachment;
-    const file = await target.adapter.files?.download({ account, key, secret, attachment });
+    const attachmentRecord = attachmentRecords.get(syncKey(account.id, "attachments", copy));
+    const file = await target.adapter.files?.download({
+      account,
+      key,
+      secret,
+      attachment,
+      attachmentRecord,
+    });
     if (
       !file ||
       file.size !== attachment.size ||
