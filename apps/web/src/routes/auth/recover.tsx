@@ -5,7 +5,7 @@ import { AuthPanel } from "@web/routes/auth/callback";
 import { settingsPath } from "@web/routes/path";
 import { AuthError, endedNote, setupStatus } from "@web/sync/auth";
 import { mailLink, masked, sameMailServer } from "@web/sync/email";
-import { recover, type Waiting, waiting } from "@web/sync/recovery";
+import { type RecoveryEnrollment, recover, type Waiting, waiting } from "@web/sync/recovery";
 import { browserStore, host } from "@web/sync/signin";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -27,7 +27,7 @@ export type RecoverState =
  */
 export default function RecoverPage() {
   const link = useRef<ReturnType<typeof landing> | null>(null);
-  const held = useRef<{ enrollment?: string }>({});
+  const held = useRef<{ redeemed?: RecoveryEnrollment }>({});
   const [state, setState] = useState<RecoverState>({ step: "loading" });
   const [error, setError] = useState<string | null>(null);
 
