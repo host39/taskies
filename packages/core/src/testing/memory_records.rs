@@ -2,7 +2,7 @@
 //! A transaction works on a copy and replaces the shared state on commit. Members of shared lists
 //! are in `memory_shares`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -184,7 +184,7 @@ impl RecordRepository for MemoryRecords {
     async fn begin_shared(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction> {
         let keys = match &self.group_keys {
             Some(vaults) => group_memberships(vaults.as_ref(), user, groups).await?,
-            None => Default::default(),
+            None => HashMap::new(),
         };
         Ok((self.begin(user).await?, keys))
     }

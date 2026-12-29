@@ -11,6 +11,7 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use taskies_core::domains::sharing::KeyStep;
 use taskies_core::domains::sync::repositories::VaultStatus;
+use taskies_core::testing::e2ee;
 use taskies_core::testing::sharing::{SomeVaults, World, group_memberships};
 use taskies_core::{
     Change, DomainError, DomainResult, Kind, NewMember, RecordRepository, Role, ShareRepository,
@@ -373,4 +374,72 @@ async fn the_key_step_runs_before_the_account_lock(pool: PgPool) {
         .expect("key step ran");
     sync.commit().await.expect("release owner lock");
     assert!(removal.await.expect("joined").expect("removed"));
+}
+
+struct RotatingKey;
+
+#[async_trait]
+impl GroupKeys for RotatingKey {
+    async fn hold(
+        &self,
+        connection: &mut PgConnection,
+        _: Uuid,
+        groups: &[String],
+    ) -> DomainResult<HashMap<String, VaultStatus>> {
+        let version: i32 = sqlx::query_scalar("SELECT version FROM group_version FOR SHARE")
+            .fetch_one(connection)
+            .await
+            .expect("hold test group");
+        let kid = if version == 1 {
+            e2ee::kid()
+        } else {
+            e2ee::group_kid()
+        };
+        Ok(groups
+            .iter()
+            .map(|group| (group.clone(), e2ee::status(&kid)))
+            .collect())
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_replaced_key_waits_for_the_sync_and_the_other_way_round(pool: PgPool) {
+    let [owner, ..] = accounts(&pool).await;
+    sqlx::raw_sql(
+        "CREATE TABLE group_version (version integer); INSERT INTO group_version VALUES (1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("initialize group revision probe");
+    let records = SqlxRecordRepository::new(pool.clone()).with_group_keys(Arc::new(RotatingKey));
+    let groups = ["one".to_owned()];
+
+    let (first_sync, held) = records
+        .begin_shared(owner, &groups)
+        .await
+        .expect("begin sync");
+    assert_eq!(held["one"], e2ee::status(&e2ee::kid()));
+
+    let mut rotation = pool.begin().await.expect("begin rotation");
+    let mut update =
+        Box::pin(sqlx::query("UPDATE group_version SET version = 2").execute(&mut *rotation));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut update)
+            .await
+            .is_err()
+    );
+    first_sync.commit().await.expect("finish sync");
+    update.await.expect("rotate group key");
+
+    let mut waiting_sync = Box::pin(records.begin_shared(owner, &groups));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut waiting_sync)
+            .await
+            .is_err()
+    );
+    rotation.commit().await.expect("finish rotation");
+    let (second_sync, held) = waiting_sync.await.expect("begin sync after rotation");
+    assert_eq!(held["one"], e2ee::status(&e2ee::group_kid()));
+    second_sync.commit().await.expect("finish sync");
 }

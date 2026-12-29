@@ -22,7 +22,7 @@ use crate::testing::e2ee;
 mod shared_origins;
 
 /// Accounts with encryption on, and the groups they are in.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct SomeVaults(Mutex<HashSet<Uuid>>, Mutex<HashSet<(Uuid, String)>>);
 
 #[async_trait]
