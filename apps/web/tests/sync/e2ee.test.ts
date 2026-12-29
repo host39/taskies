@@ -1565,6 +1565,45 @@ describe("a server that lies", () => {
     expect(reopened.sync.encryption(reopened.id).pending).toBe(false);
   }, 35_000);
 
+  test("a restored database recovers only absent confirmed tasks", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    const { workspace, sync, id } = laptop;
+    const list = await workspace.addProject({ name: "Owned", account: id });
+    const add = (title: string) => workspace.addTask({ title, projectId: list.id });
+    const survivor = await add("Original");
+    const deleted = await add("Deleted");
+    await sync.run(id);
+    await workspace.updateTask(survivor.id, { title: "Surviving edit" });
+    await workspace.deleteTask(deleted.id);
+    await sync.run(id);
+    const restored = structuredClone(server.records);
+    const position = server.seq;
+    expect(server.record("tasks", deleted.id)?.data).toBeNull();
+
+    await workspace.undo();
+    await workspace.updateTask(survivor.id, { title: "Later edit" });
+    const missing = await add("Confirmed after backup");
+    await sync.run(id);
+    expect(sync.pending(id)).toBe(0);
+    expect(server.record("tasks", deleted.id)?.data).toBeTruthy();
+    const confirmed = server.record("tasks", missing.id);
+    expect(confirmed?.data).toBeTruthy();
+    expect(readState(sync.account(id)?.state).ring).toBeTruthy();
+
+    server.records = structuredClone(restored);
+    server.seq = position;
+    server.sharing.history = crypto.randomUUID();
+    await sync.run(id);
+    await sync.run(id);
+    expect(status(laptop)).toBe("synced");
+    expect(server.record("tasks", survivor.id)).toEqual(restored.get(`tasks|${survivor.id}`));
+    expect(server.record("tasks", deleted.id)?.data).toBeNull();
+    expect(workspace.task(survivor.id)?.title).toBe("Surviving edit");
+    expect(server.record("tasks", missing.id)?.data).toBeTruthy();
+    expect(sync.pending(id)).toBe(0);
+  });
+
   test("an older server state stops an account that only its devices can open", async () => {
     const server = new Server();
     const laptop = await device(server);
