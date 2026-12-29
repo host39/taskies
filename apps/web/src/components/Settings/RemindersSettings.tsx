@@ -20,6 +20,7 @@ import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { useEffect, useState } from "react";
 import {
   LuAlarmClock,
+  LuBatteryWarning,
   LuBellOff,
   LuBellRing,
   LuCalendarClock,
@@ -159,6 +160,14 @@ export function RemindersSettings() {
             title="Allow Alarms and Reminders"
             summary="Without it, reminders may ring late"
             onClick={() => run(() => openAlarmSettings("exact"))}
+          />
+        )}
+        {access?.backgroundRestricted && (
+          <PrefButton
+            icon={<LuBatteryWarning aria-hidden size={24} />}
+            title="Check Background Access"
+            summary="Android is restricting Taskies in the background. In App Info, open Battery and allow background use so reminders can ring when Taskies is closed."
+            onClick={() => run(() => openAlarmSettings("background"))}
           />
         )}
         {desktop && login !== null && (

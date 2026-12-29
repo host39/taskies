@@ -52,6 +52,8 @@ Snooze waits 15 minutes. Android saves the absolute retry time on the phone. If 
 
 Setting the first reminder asks for what reminders need, instead of waiting for Settings: the notification permission (browsers, Android 13 and later), and on Android, once notifications are on, the "Alarms and reminders" setting for exact alarms. While something is still missing, the reminder says so under its ring times with a button that fixes it: the dialog while it can still show, otherwise the system's notification settings for Taskies, "Alarms and reminders", or, for the ringing modes, lock screen alarms. Settings, Reminders shows the same rows.
 
+When Android reports that Taskies has restricted background access, Settings, Reminders links to the system App Info screen. Open Battery there to allow background use. The setting name varies by phone.
+
 The desktop app can start on login (Settings, Reminders). It then starts in the tray, so reminders ring without opening a window. The tray also shows a running timer next to the icon, with Stop timer in its menu.
 
 ## Limits

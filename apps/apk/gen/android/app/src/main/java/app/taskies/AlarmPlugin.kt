@@ -1,6 +1,7 @@
 package app.taskies
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -24,7 +25,7 @@ class ScheduleArgs {
 
 @InvokeArg
 class SettingsArgs {
-  /** `fullScreen`, `exact` or `notifications`. */
+  /** `fullScreen`, `exact`, `notifications` or `background`. */
   lateinit var kind: String
 }
 
@@ -71,6 +72,8 @@ class AlarmPlugin(private val activity: Activity) : Plugin(activity) {
     val result = JSObject()
     result.put("fullScreen", Alarms.fullScreen(activity))
     result.put("exact", Alarms.exact(activity))
+    result.put("backgroundRestricted", Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+      activity.getSystemService(ActivityManager::class.java).isBackgroundRestricted)
     invoke.resolve(result)
   }
 

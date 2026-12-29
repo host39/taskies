@@ -457,9 +457,9 @@ jobs:
           }
 
           run_device_suite background \
-            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CompactTimerTest,app.taskies.AttachmentPreviewTest,app.taskies.AttachmentHandoffTest,app.taskies.ExactAlarmPromptTest
+            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CompactTimerTest,app.taskies.AttachmentPreviewTest,app.taskies.AttachmentHandoffTest,app.taskies.ExactAlarmPromptTest,app.taskies.ReminderBackgroundAccessTest
           # Each foreground fixture starts with a fresh process, store and phone viewport.
-          for test_class in CompactTimerTest AttachmentPreviewTest; do
+          for test_class in CompactTimerTest AttachmentPreviewTest ReminderBackgroundAccessTest; do
             # Connected tests usually uninstall the APK. Clear its data only if it remains.
             if [[ "$(adb shell pm path app.taskies | tr -d '\r')" == package:* ]]; then
               adb shell pm clear app.taskies

@@ -4,7 +4,7 @@
 // of waiting for them to find Settings, and says on the reminder what is still missing.
 
 import type { ReminderMode } from "@taskies/wasm";
-import type { Access } from "@web/reminders/mobile";
+import type { Access, AlarmPermission } from "@web/reminders/mobile";
 import type { Memory, Notifier } from "@web/reminders/reminders";
 
 /** Set once the app has opened the "Alarms and reminders" setting by itself. */
@@ -18,7 +18,7 @@ export type AskDeps = {
   /** The Android alarm access, or `null` elsewhere. */
   access: () => Promise<Access | null>;
   /** Opens the Android setting that grants `kind`. */
-  open: (kind: keyof Access) => Promise<void>;
+  open: (kind: AlarmPermission) => Promise<void>;
   memory: Memory | undefined;
 };
 

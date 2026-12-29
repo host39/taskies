@@ -61,8 +61,10 @@ export type Scheduled = {
 /** An action pressed on an Android alarm, waiting for the app. */
 export type Queued = { taskId: string; action: Action; at: number; occurrence?: string };
 
-/** What an Android alarm needs: the lock screen alarm and exact times. */
-export type Access = { fullScreen: boolean; exact: boolean };
+/** An Android reminder’s current system access. */
+export type Access = { fullScreen: boolean; exact: boolean; backgroundRestricted?: boolean };
+
+export type AlarmPermission = "fullScreen" | "exact";
 
 /** Set once the app has asked for notifications, so a refusal reads as `denied`. */
 const ASKED = "taskies.reminders.asked";
@@ -87,7 +89,7 @@ export async function alarmAccess(): Promise<Access | null> {
 }
 
 /** Opens the Android setting that grants `kind`. */
-export async function openAlarmSettings(kind: keyof Access): Promise<void> {
+export async function openAlarmSettings(kind: AlarmPermission | "background"): Promise<void> {
   await call("settings", { kind });
 }
 
