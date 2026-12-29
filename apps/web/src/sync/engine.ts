@@ -278,7 +278,8 @@ export class Sync {
   private readonly outbox: Map<string, OutboxEntry>;
   private readonly meta: Map<string, number>;
   private readonly moves = new Map<string, ProjectMove>();
-  private finishing?: Promise<void>;
+  private finishing?: { move: ProjectMove; done: Promise<void> };
+  private remoteWrites = Promise.resolve();
   private credentialsLocked?: string;
   /** The data key of each account this device can read, after unlock. */
   private readonly held = new Map<string, DataKey>();
@@ -581,7 +582,7 @@ export class Sync {
    * once. `force` ignores a server's request to wait (a 429), for "Sync now".
    */
   async run(id: string, force = false): Promise<void> {
-    if (this.finishing) await this.finishing;
+    for (let move = this.finishingFor(id); move; move = this.finishingFor(id)) await move;
     if (this.runs.has(id)) {
       this.again.add(id);
       return;
@@ -602,13 +603,8 @@ export class Sync {
     } finally {
       this.runs.delete(id);
     }
-    if (this.again.delete(id)) await this.run(id);
-    if (!this.runs.size && this.moves.size && !this.finishing) {
-      this.finishing = this.finishMoves().finally(() => {
-        this.finishing = undefined;
-      });
-      await this.finishing;
-    }
+    if (this.again.delete(id)) return this.run(id);
+    await this.finishPendingMove(id);
   }
 
   /**
@@ -637,42 +633,76 @@ export class Sync {
     };
   }
 
-  private async finishMoves(): Promise<void> {
+  private finishingFor(id: string): Promise<void> | undefined {
+    const active = this.finishing;
+    if (active && (active.move.source === id || active.move.destination === id)) return active.done;
+  }
+
+  private async finishPendingMove(accountId: string): Promise<void> {
     for (const [id, move] of this.moves) {
-      try {
-        const before = this.workspace.getState();
-        const source = this.moveSide(move.source, before);
-        const destination = this.moveSide(move.destination, before);
-        if (!source || !destination) continue;
-        if (
-          move.rows.some(
-            ({ kind, copy, original }) =>
-              this.outbox.has(syncKey(move.destination, kind, copy)) ||
-              this.outbox.has(syncKey(move.source, kind, original))
-          )
+      if (this.finishing) return;
+      if (move.source !== accountId && move.destination !== accountId) continue;
+      if (this.runs.has(move.source) || this.runs.has(move.destination)) continue;
+      const done = this.completeMove(id, move).finally(() => {
+        this.finishing = undefined;
+      });
+      this.finishing = { move, done };
+      await done;
+    }
+  }
+
+  private async completeMove(id: string, move: ProjectMove): Promise<void> {
+    try {
+      const before = this.workspace.getState();
+      const source = this.moveSide(move.source, before);
+      const destination = this.moveSide(move.destination, before);
+      if (!source || !destination) return;
+      if (
+        move.rows.some(
+          ({ kind, copy, original }) =>
+            this.outbox.has(syncKey(move.destination, kind, copy)) ||
+            this.outbox.has(syncKey(move.source, kind, original))
         )
-          continue;
-        const unchanged = () =>
-          this.workspace.getState() === before &&
-          this.account(move.source) === source.input.account &&
-          this.account(move.destination) === destination.input.account;
-        const result = await finishMove(move, source, destination, unchanged);
-        if (result === "retry") continue;
+      )
+        return;
+      const unchanged = () =>
+        this.workspace.getState() === before &&
+        [source.input, destination.input].every(
+          ({ account, secret, key }) =>
+            this.account(account.id) === account &&
+            this.secret(account.id) === secret &&
+            this.key(account.id) === key
+        );
+      const result = await finishMove(move, source, destination, unchanged);
+      if (result === "retry") return;
+      const committed = await this.commitRemote(async () => {
+        if (!unchanged()) return false;
         await this.workspace.applyRemote(typeof result === "string" ? {} : result, {
           meta: { delete: [id] },
         });
         this.moves.delete(id);
-        if (result === "conflict") {
-          this.setStatus(move.source, {
-            status: "synced",
-            message:
-              "The original could not be removed safely. Both copies were kept. Review them before deleting either one.",
-          });
-        }
-      } catch (error) {
-        this.fail(move.source, error);
+        return true;
+      });
+      if (committed && result === "conflict") {
+        this.setStatus(move.source, {
+          status: "synced",
+          message:
+            "The original could not be removed safely. Both copies were kept. Review them before deleting either one.",
+        });
       }
+    } catch (error) {
+      this.fail(move.source, error);
     }
+  }
+
+  /** Check ownership and apply records after earlier commits have succeeded or rolled back. */
+  private commitRemote<T>(write: () => Promise<T>): Promise<T> {
+    const done = this.remoteWrites.then(write);
+    this.remoteWrites = done.then(
+      () => {},
+      () => {}
+    );
+    return done;
   }
 
   /** Connecting an account pulls before it can be selected as Home. Replay skipped globals
@@ -742,68 +772,11 @@ export class Sync {
         },
         (entry) => this.outbox.get(entry.id)?.version === entry.version
       );
-      if (account.kind === "taskies") {
-        if (secret !== this.secret(account.id)) return;
-        this.links.confirm(account.id, !output.formChanged && !output.locked);
-      }
-      // Local edits made during the run win over what it brought in; they go out next time.
-      const changed = (id: string) => {
-        const entry = this.outbox.get(id);
-        return entry !== undefined && entry.version !== versions.get(id);
-      };
-      const { change: incoming, skipped } = this.incoming(account, output.remote, changed, changes);
-      const joined = this.joinedLists(output.state);
-      const { change: remote, entries: again } =
-        account.kind === "taskies"
-          ? this.repaired(account.id, changes, incoming, output.revived ?? [], joined)
-          : { change: incoming, entries: [] };
-      if (output.accepted?.size) {
-        again.push(...this.afterAccepted(changes, output.accepted, joined));
-      }
-      const pushed = output.done.filter((id) => versions.has(id) && !changed(id));
-      if (
-        home.placeholder &&
-        !changed(home.placeholder) &&
-        incoming.settings?.put?.some((row) => row.id === SETTINGS)
-      )
-        pushed.push(home.placeholder);
-      const done = pushed.filter((id) => !again.some((entry) => entry.id === id));
-      const current = this.account(account.id);
-      if (!current) return; // Removed during the run.
-      const next: Account = { ...current, state: output.state, updatedAt: this.now() };
-      const gone = deletedFiles(account.id, changes, incoming);
-      const meta = confirmedUploads(account.id, changes, done, output);
-      const global = output.remote;
-      if (
-        canVerify(account) &&
-        this.workspace.settings().homeAccount !== account.id &&
-        (output.locked || global.labels || global.filters || global.views || global.settings)
-      ) {
-        meta.push({ id: home.id, seq: 1 });
-      } else if (
-        home.replay &&
-        !output.locked &&
-        !output.incomplete &&
-        !output.formChanged &&
-        !output.warnings.length
-      ) {
-        gone.push(home.id);
-        if (home.placeholder && !pushed.includes(home.placeholder)) this.again.add(account.id);
-      }
-      await this.workspace.applyRemote(remote, {
-        accounts: { put: [next] },
-        outbox: { put: again, delete: done },
-        meta: { put: meta, delete: gone },
-        ...(output.secret ? { secrets: { put: [{ id: account.id, secret: output.secret }] } } : {}),
-      });
-      if (output.secret) this.secrets.set(account.id, output.secret);
-      for (const id of done) this.outbox.delete(id);
-      if (again.length) {
-        for (const entry of again) this.outbox.set(entry.id, entry);
-        this.again.add(account.id); // They go out right after this run.
-      }
-      for (const row of meta) this.meta.set(row.id, row.seq);
-      for (const id of gone) this.meta.delete(id);
+      const saved = await this.commitRemote(() =>
+        this.saveRun(account, { home, output, versions, secret })
+      );
+      if (!saved) return;
+      const { next, skipped } = saved;
       if (output.vault) this.remember(account.id, output.vault);
       if (output.memory) await this.recall(next, output.memory);
       if (output.key) await this.hold(next, output.key);
@@ -830,6 +803,82 @@ export class Sync {
       if (await this.expired(account, secret, error)) return;
       this.fail(account.id, error);
     }
+  }
+
+  private async saveRun(
+    account: Account,
+    input: {
+      home: ReturnType<Sync["homeRead"]>;
+      output: RunOutput;
+      versions: ReadonlyMap<string, number>;
+      secret: string | undefined;
+    }
+  ) {
+    const { home, output, versions, secret } = input;
+    const { changes } = home;
+    const current = this.account(account.id);
+    if (!current) return;
+    if (account.kind === "taskies") {
+      if (secret !== this.secret(account.id)) return;
+      this.links.confirm(account.id, !output.formChanged && !output.locked);
+    }
+    // Local edits made during the run win over what it brought in; they go out next time.
+    const changed = (id: string) => {
+      const entry = this.outbox.get(id);
+      return entry !== undefined && entry.version !== versions.get(id);
+    };
+    const { change: incoming, skipped } = this.incoming(account, output.remote, changed, changes);
+    const joined = this.joinedLists(output.state);
+    const { change: remote, entries: again } =
+      account.kind === "taskies"
+        ? this.repaired(account.id, changes, incoming, output.revived ?? [], joined)
+        : { change: incoming, entries: [] };
+    if (output.accepted?.size) {
+      again.push(...this.afterAccepted(changes, output.accepted, joined));
+    }
+    const pushed = output.done.filter((id) => versions.has(id) && !changed(id));
+    if (
+      home.placeholder &&
+      !changed(home.placeholder) &&
+      incoming.settings?.put?.some((row) => row.id === SETTINGS)
+    )
+      pushed.push(home.placeholder);
+    const done = pushed.filter((id) => !again.some((entry) => entry.id === id));
+    const next: Account = { ...current, state: output.state, updatedAt: this.now() };
+    const gone = deletedFiles(account.id, changes, incoming);
+    const meta = confirmedUploads(account.id, changes, done, output);
+    const global = output.remote;
+    if (
+      canVerify(account) &&
+      this.workspace.settings().homeAccount !== account.id &&
+      (output.locked || global.labels || global.filters || global.views || global.settings)
+    ) {
+      meta.push({ id: home.id, seq: 1 });
+    } else if (
+      home.replay &&
+      !output.locked &&
+      !output.incomplete &&
+      !output.formChanged &&
+      !output.warnings.length
+    ) {
+      gone.push(home.id);
+      if (home.placeholder && !pushed.includes(home.placeholder)) this.again.add(account.id);
+    }
+    await this.workspace.applyRemote(remote, {
+      accounts: { put: [next] },
+      outbox: { put: again, delete: done },
+      meta: { put: meta, delete: gone },
+      ...(output.secret ? { secrets: { put: [{ id: account.id, secret: output.secret }] } } : {}),
+    });
+    if (output.secret) this.secrets.set(account.id, output.secret);
+    for (const id of done) this.outbox.delete(id);
+    if (again.length) {
+      for (const entry of again) this.outbox.set(entry.id, entry);
+      this.again.add(account.id); // They go out right after this run.
+    }
+    for (const row of meta) this.meta.set(row.id, row.seq);
+    for (const id of gone) this.meta.delete(id);
+    return { next, skipped };
   }
 
   // Attachment files (#5)
@@ -1452,10 +1501,10 @@ export class Sync {
    * deleted from it; nothing changes on the server or in other accounts.
    */
   async removeAccount(id: string, keep: boolean): Promise<void> {
+    for (let move = this.finishingFor(id); move; move = this.finishingFor(id)) await move;
     const removed = this.account(id);
     const davx = removed?.kind === "davx";
     if (this.credentialsLocked && !davx) throw new Error(this.credentialsLocked);
-    if (this.finishing) await this.finishing;
     await this.disconnectAccount(removed);
     const owned = this.workspace.accountRecords(id);
     const projects = new Set(owned.projects?.delete ?? []);
