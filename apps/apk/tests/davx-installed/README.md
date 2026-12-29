@@ -16,7 +16,7 @@ This preflight stops before accepting the DAVx⁵ account. Run the device checks
 
 ## Hosted Native Bridge Round Trip
 
-Enable **Verify a task round trip through installed DAVx⁵ providers** in **Desktop and mobile apps** to run the preflight and native bridge checks. The test uses an isolated Android emulator and grants fixture permissions through the Android test shell. It creates the disposable account and enables the seeded collection using DAVx⁵'s normal screens. The installed Taskies test package uses the app's native bridge to import the seeded task, create one task without duplicating it on retry, read a separate CalDAV client's edit, and delete the created task. The server must retain the original seed.
+Enable **Verify a task round trip through installed DAVx⁵ providers** in **Desktop and mobile apps** to run the preflight and native bridge checks. The test uses an isolated Android emulator and grants fixture permissions through the Android test shell. It creates the disposable account and enables the seeded collection using DAVx⁵'s normal screens. The installed Taskies test package uses the app's native bridge to import the seeded task, create one task without duplicating it on retry, read a separate CalDAV client's edit, and delete the created task. The fixture also revokes Taskies’ Android provider permissions and checks that the bridge reports denial and the CalDAV collection stays unchanged. It restores permission before continuing the round trip. The server must retain the original seed.
 
 ```bash
 gh workflow run native.yml --ref "$branch" -f installed_davx5_roundtrip=true

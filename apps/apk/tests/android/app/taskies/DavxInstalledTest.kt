@@ -1,5 +1,7 @@
 package app.taskies
 
+import android.content.pm.PackageManager
+
 import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -8,6 +10,7 @@ import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -21,13 +24,20 @@ class DavxInstalledTest {
   private lateinit var args: Bundle
   private lateinit var bridge: DavxTasks
   private lateinit var account: String
-  private lateinit var list: DavxList
+  private lateinit var provider: DavxProvider
+  private val list by lazy {
+    val selected = await("DAVx⁵ did not create the disposable task list.") {
+      bridge.lists(account).singleOrNull { it.account == account && it.name == LIST }
+    }
+    assertTrue("The fixture list is read-only.", selected.writable)
+    selected
+  }
 
   @Before
   fun selectFixture() {
     args = InstrumentationRegistry.getArguments()
     assumeTrue("The installed DAVx⁵ fixture is opt-in.", args.getString("taskiesDavxFixture") == "1")
-    val provider = when (requireNotNull(args.getString("provider"))) {
+    provider = when (requireNotNull(args.getString("provider"))) {
       "opentasks" -> DavxProvider.OpenTasks
       "jtx-board" -> DavxProvider.Jtx
       else -> error("Unknown fixture provider.")
@@ -35,10 +45,15 @@ class DavxInstalledTest {
     account = requireNotNull(args.getString("account"))
     val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
     bridge = DavxTasks(resolver, provider)
-    list = await("DAVx⁵ did not create the disposable task list.") {
-      bridge.lists(account).singleOrNull { it.account == account && it.name == LIST }
+  }
+
+  @Test
+  fun refusesToReadAfterProviderPermissionIsRevoked() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    for (permission in provider.permissions) {
+      assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(permission))
     }
-    assertTrue("The fixture list is read-only.", list.writable)
+    assertThrows(SecurityException::class.java) { bridge.lists(account) }
   }
 
   @Test
