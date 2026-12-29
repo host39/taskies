@@ -96,6 +96,10 @@ on:
         description: Check Quiet Hours and reminder delivery on a disposable Android emulator
         type: boolean
         default: false
+      installed_reminder_daily_summary:
+        description: Verify a fresh offline daily summary on a disposable Android emulator
+        type: boolean
+        default: false
       installed_reminder_reboot:
         description: Verify missed reminders after a disposable Android emulator powers back on
         type: boolean
@@ -386,6 +390,7 @@ jobs:
         if: steps.device.outputs.run == 'true'
         timeout-minutes: 30
         env:
+          REMINDER_DAILY_SUMMARY: ${{ inputs.installed_reminder_daily_summary }}
           REMINDER_QUIET_HOURS: ${{ inputs.installed_reminder_quiet_hours }}
           REMINDER_REBOOT: ${{ inputs.installed_reminder_reboot }}
           REMINDER_PERIODIC: ${{ inputs.installed_reminder_periodic }}
@@ -433,6 +438,7 @@ jobs:
           if [[ "$REMINDER_FOREGROUND" == 'true' ]]; then modes+=(foreground); fi
           if [[ "$REMINDER_PERIODIC" == 'true' ]]; then modes+=(periodic); fi
           if [[ "$REMINDER_QUIET_HOURS" == 'true' ]]; then modes+=(quiet); fi
+          if [[ "$REMINDER_DAILY_SUMMARY" == 'true' ]]; then modes+=(summary); fi
           if (( ${#modes[@]} )); then
             serial=$(adb get-serialno)
             (
