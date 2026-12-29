@@ -6,6 +6,7 @@ use rsauth::vault::{
     Current, Identity, KeyRing, Keys, OsRandom, RecoveryKey, State, Trust, new_id,
 };
 use serde_json::{Value, json};
+use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool};
 use std::collections::HashMap;
 use taskies_core::domains::sync::repositories::{OpenAccount, VaultJob, Vaults};
@@ -127,9 +128,14 @@ async fn private_list_deletion_proves_only_the_task_without_children(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (owner, _, _) = managed(&pool).await?;
+    let single = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*pool.connect_options()).clone())
+        .await?;
     let group = Uuid::new_v4().to_string();
     let vault = Arc::new(FixedVault::managed_list(owner, &group, false));
-    let records = SqlxRecordRepository::new(pool).with_group_keys(Arc::new(ListKey(vault.clone())));
+    let records =
+        SqlxRecordRepository::new(single).with_group_keys(Arc::new(ListKey(vault.clone())));
     let service = SyncService::new(Arc::new(records)).vaults(vault.clone());
     let change = |kind: Kind, id: &str, data: Value| Change {
         kind: kind.as_str().into(),

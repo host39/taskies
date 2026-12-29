@@ -376,9 +376,9 @@ async fn private_list(account: &Account) -> (String, Keys) {
 }
 
 #[tokio::test]
-async fn a_task_in_a_list_of_its_own_key_is_completed() {
+async fn paired_routes_preserve_a_private_tasks_list_key() {
     use taskies_crypto::{Part, Shared, open_part, parse_shared, seal_part};
-    use taskies_domain::sync::{Kind, split};
+    use taskies_domain::sync::{Kind, Parts, join_incoming, split};
 
     let account = Account::managed().await;
     let (group, keys) = private_list(&account).await;
@@ -416,33 +416,85 @@ async fn a_task_in_a_list_of_its_own_key_is_completed() {
     let task = row(
         Kind::Tasks,
         "cycle",
-        json!({"id":"cycle","projectId":"training","title":"Cycle","links":links,"createdAt":20,"updatedAt":20}),
+        json!({"id":"cycle","projectId":"training","title":"Cycle","createdAt":20,"updatedAt":20}),
     );
     let seed = account.post(SYNC, json!({"push":[project,task]})).await;
     assert_eq!(seed["rejected"], json!([]));
-    let base = sequence(&seed, "cycle");
-    let mut edit = target("cycle");
-    edit["base"] = json!(base);
-    edit["done"] = json!(true);
-    let saved = account.post(SYNC, json!({"pairedCompletion":edit})).await;
-    assert!(sequence(&saved, "cycle") > base);
-    let page = account.post(SYNC, json!({"cursor":base})).await;
-    let updated = &page["pull"][0];
-    assert_eq!(updated["seq"], sequence(&saved, "cycle"));
-    let record = parse_shared(&updated["data"]).expect("list envelope");
-    assert_eq!(record.list, "training");
-    assert_eq!(record.group, group);
-    let view =
-        open_part(&keys, Part::Shared, "tasks", "cycle", &record.shared).expect("completed task");
-    assert!(view["completedAt"].is_i64());
-    assert!(view["links"].is_null() || view["links"] == json!([]));
-    let own = open_part(
-        &account.keys,
-        Part::Own,
-        "tasks",
-        "cycle",
-        &record.own.expect("owner part"),
-    )
-    .expect("private fields");
-    assert_eq!(own["links"], links);
+    let mut base = sequence(&seed, "cycle");
+    for (action, field, value) in [
+        ("pairedLink", "createdAt", json!(20)),
+        ("pairedTitle", "title", json!("Ride")),
+        ("pairedNotes", "notes", json!("Private note")),
+        (
+            "pairedPlanning",
+            "planning",
+            json!({"field":"schedule","start":null,"due":"2027-01-10"}),
+        ),
+        ("pairedCompletion", "done", json!(true)),
+    ] {
+        let mut edit = target("cycle");
+        edit["base"] = json!(base);
+        edit[field] = value;
+        let saved = account.post(SYNC, json!({(action):edit})).await;
+        let next = sequence(&saved, "cycle");
+        assert!(next > base, "{action}");
+        let page = account.post(SYNC, json!({"cursor":base})).await;
+        let updated = &page["pull"][0];
+        assert_eq!(updated["seq"], next);
+        let record = parse_shared(&updated["data"]).expect("list envelope");
+        assert_eq!(record.list, "training");
+        assert_eq!(record.group, group);
+        let shared =
+            open_part(&keys, Part::Shared, "tasks", "cycle", &record.shared).expect("list data");
+        assert!(shared["links"].is_null() || shared["links"] == json!([]));
+        let own = open_part(
+            &account.keys,
+            Part::Own,
+            "tasks",
+            "cycle",
+            &record.own.expect("owner part"),
+        )
+        .expect("private data");
+        assert_eq!(own["links"], links);
+        let decoded = join_incoming(
+            Kind::Tasks,
+            "cycle",
+            &record.list,
+            Parts {
+                shared,
+                own: own.as_object().expect("private fields").clone(),
+            },
+        )
+        .expect("device reads the edited task");
+        match action {
+            "pairedTitle" => assert_eq!(decoded["title"], "Ride"),
+            "pairedNotes" => assert_eq!(decoded["notes"], "Private note"),
+            "pairedPlanning" => assert_eq!(decoded["due"]["date"], "2027-01-10"),
+            "pairedCompletion" => assert!(decoded["completedAt"].is_i64()),
+            _ => assert_eq!(decoded["links"], links),
+        }
+        base = next;
+    }
+    account
+        .push(&[put(
+            "timeEntries",
+            json!({"id":"ride","taskId":"cycle","startedAt":20,
+        "endedAt":120,"note":"Recorded","createdAt":20,"updatedAt":120}),
+        )])
+        .await;
+    let time = account
+        .post("/api/v1/sync/paired-time", target("cycle"))
+        .await;
+    assert_eq!(time["data"]["entries"][0]["note"], "Recorded");
+    let removed = account
+        .post(
+            SYNC,
+            json!({"pairedDelete":{"target":target("cycle"),"base":base}}),
+        )
+        .await;
+    let proof = account
+        .post(SYNC, json!({"pairedDeletionState":target("cycle")}))
+        .await;
+    assert_eq!(proof["pull"][0]["seq"], sequence(&removed, "cycle"));
+    assert!(proof["pull"][0]["data"].is_null());
 }
