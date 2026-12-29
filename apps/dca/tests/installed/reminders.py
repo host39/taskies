@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deliver an installed Linux reminder through Dunst and complete its task."""
+"""Exercise the installed Linux reminder actions through Dunst."""
 
 import argparse
 from contextlib import contextmanager
@@ -13,6 +13,8 @@ import tempfile
 import uuid
 
 from attachments import ELEMENT, QUICK_ADD, detach_document_portal, launch, wait_for
+
+ACTION_KEYS = {"complete": "complete", "open": "default", "snooze": "snooze"}
 
 
 @contextmanager
@@ -29,7 +31,7 @@ def process(command, environment, output):
 
 
 @contextmanager
-def notification_session(profile):
+def notification_session(profile, action):
     environment = {
         **os.environ,
         "TAURI_WEBVIEW_AUTOMATION": "true",
@@ -42,7 +44,9 @@ def notification_session(profile):
         variable = "XDG_RUNTIME_DIR" if name == "runtime" else f"XDG_{name.upper()}_HOME"
         environment[variable] = str(directory)
     config = profile / "dunstrc"
-    config.write_text("[taskies-test]\nappname = Taskies\naction_name = complete\ntimeout = 0\n")
+    config.write_text(
+        f"[taskies-test]\nappname = Taskies\naction_name = {ACTION_KEYS[action]}\ntimeout = 0\n"
+    )
     journal = profile / "notifications.log"
     filters = [
         "type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
@@ -124,14 +128,22 @@ def add_reminder(driver, title):
     print(f"Scheduled a normal Taskies reminder for {date} {time} UTC.", flush=True)
 
 
-def exercise(binary, profile):
+def snoozed_until(driver):
+    return driver.run(
+        "const rows = JSON.parse(localStorage.getItem('taskies.reminders.snoozes') ?? '[]'); "
+        "return rows.length === 1 ? Date.parse(rows[0].until) : null;"
+    )
+
+
+def exercise(binary, profile, action):
     title = f"Linux reminder {uuid.uuid4().hex[:8]}"
     checkbox = f'input[aria-label="Complete {title}"]'
 
     def checked(driver):
         return driver.run("return document.querySelector(arguments[0])?.checked === true;", checkbox)
 
-    with notification_session(profile) as (environment, journal):
+    deadline = None
+    with notification_session(profile, action) as (environment, journal):
         with launch(binary, environment, private_bus=False) as driver:
             input_value(driver, 'main select[aria-label="Show"]', "all")
             add_reminder(driver, title)
@@ -147,20 +159,40 @@ def exercise(binary, profile):
 
             wait_for("the scheduled task notification to appear in Dunst", delivered, timeout=190)
             subprocess.run(["dunstctl", "action", "0"], env=environment, check=True, timeout=5)
-            wait_for("Dunst to invoke Complete", lambda: re.search(
-                r'member=ActionInvoked[^\n]*\n\s*uint32\s+\d+\n\s*string "complete"',
+            wait_for(f"Dunst to invoke {action}", lambda: re.search(
+                rf'member=ActionInvoked[^\n]*\n\s*uint32\s+\d+\n\s*string "{ACTION_KEYS[action]}"',
                 journal.read_text(),
             ))
-            wait_for("the notification action to complete the task", lambda: checked(driver))
-        with launch(binary, environment, private_bus=False) as driver:
-            input_value(driver, 'main select[aria-label="Show"]', "all")
-            wait_for("completion to remain after reopening", lambda: checked(driver))
-    print("Dunst displayed the packaged app's reminder, and Complete persisted after reopening.", flush=True)
+            if action == "complete":
+                wait_for("the notification action to complete the task", lambda: checked(driver))
+            elif action == "open":
+                wait_for("the reminder to open the corresponding task", lambda: driver.run(
+                    "return document.querySelector('.task-panel textarea[aria-label=\"Task name\"]')"
+                    "?.value === arguments[0];", title,
+                ))
+                driver.element(checkbox)
+                assert not checked(driver), "Opening a reminder completed the task."
+            else:
+                deadline = wait_for("the notification action to save a snooze", lambda: snoozed_until(driver))
+                remaining = deadline - driver.run("return Date.now();")
+                assert 14 * 60_000 < remaining <= 15 * 60_000, "The snooze did not defer by 15 minutes."
+                assert not checked(driver), "Snoozing a reminder completed the task."
+        if action != "open":
+            with launch(binary, environment, private_bus=False) as driver:
+                input_value(driver, 'main select[aria-label="Show"]', "all")
+                if action == "complete":
+                    wait_for("completion to remain after reopening", lambda: checked(driver))
+                else:
+                    wait_for("the same snooze to remain after reopening", lambda: snoozed_until(driver) == deadline)
+                    driver.element(checkbox)
+                    assert not checked(driver), "Reopening after a snooze completed the task."
+    print(f"Dunst displayed the packaged app's reminder and verified {action}.", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Installed Taskies binary or shipped AppImage")
+    parser.add_argument("--action", choices=ACTION_KEYS, help="Run one action instead of all three")
     args = parser.parse_args()
     binary = args.binary.resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -170,8 +202,9 @@ def main():
     for command in ("WebKitWebDriver", "dbus-daemon", "dbus-monitor", "dunst", "dunstctl"):
         if not shutil.which(command):
             parser.error(f"{command} is required")
-    with tempfile.TemporaryDirectory(prefix="taskies-reminder-") as directory:
-        exercise(binary, Path(directory))
+    for action in (args.action,) if args.action else ACTION_KEYS:
+        with tempfile.TemporaryDirectory(prefix="taskies-reminder-") as directory:
+            exercise(binary, Path(directory), action)
 
 
 if __name__ == "__main__":

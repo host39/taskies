@@ -246,7 +246,7 @@ jobs:
           package=$(dpkg-deb --field "${packages[0]}" Package)
           dpkg-query -L "$package" | grep -Fx /usr/bin/taskies
 
-      - name: Deliver and complete a scheduled reminder
+      - name: Complete, open and snooze scheduled reminders
         run: |
           xvfb-run -a -s '-screen 0 1280x900x24' python3 apps/dca/tests/installed/reminders.py /usr/bin/taskies
 
