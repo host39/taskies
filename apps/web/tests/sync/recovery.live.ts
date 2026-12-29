@@ -105,14 +105,17 @@ async function device(session: string) {
 
 async function requestRecovery(email: string, method: string) {
   const ask = async (address: string) => {
-    let body = "";
+    let response: Response | undefined;
     await forgotPassword(origin, address, async (url, init) => {
-      const response = await fetch(url, init);
-      expect(response.status).toBe(202);
-      body = await response.clone().text();
-      return response;
+      const headers = new Headers(init?.headers);
+      // The fixture proxy closes this connection. Avoid reusing a socket whose FIN is in flight.
+      headers.set("connection", "close");
+      const reply = await fetch(url, { ...init, headers });
+      response = reply.clone();
+      return reply;
     });
-    return body;
+    expect(response?.status).toBe(202);
+    return response?.text();
   };
   const unknown = await ask(`unknown${method}@example.test`);
   expect((await ask(email)) === unknown).toBe(true);
@@ -322,5 +325,33 @@ describe("Real password recovery", () => {
     await refused(resetPassword(origin, { email, code }), "INVALID_CODE");
     await refused(resetPassword(origin, { token }), "INVALID_CODE");
     expect((await signedInUser(origin, session)).email).toBe(email);
+  }, 90_000);
+
+  // This goes last because recovery shares RSAuth's client-wide email-start budget.
+  test("recovery throttling carries the provider's retry delay", async () => {
+    const email = "unknown-throttle@example.test";
+    let accepted = false;
+    let retryAfter = 0;
+    // The fixture sets an email-start budget of 30, separate from the public route limit.
+    for (let attempt = 0; attempt < 31; attempt++) {
+      try {
+        await forgotPassword(origin, email, async (url, init) => {
+          const response = await fetch(url, init);
+          if (response.status === 429) retryAfter = Number(response.headers.get("retry-after"));
+          return response;
+        });
+      } catch (error) {
+        expect(accepted && Number.isInteger(retryAfter) && retryAfter > 0).toBe(true);
+        expect(
+          error instanceof AuthError &&
+            error.status === 429 &&
+            error.code === "RATE_LIMITED" &&
+            error.wait === retryAfter
+        ).toBe(true);
+        return;
+      }
+      accepted = true;
+    }
+    throw new Error("The disposable recovery endpoint did not return a retry delay.");
   });
 });

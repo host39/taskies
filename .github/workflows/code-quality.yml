@@ -12,6 +12,10 @@ on:
         description: Verify two real Authelia providers in a single Taskies browser
         type: boolean
         default: false
+      password_recovery_conformance:
+        description: Verify password recovery with disposable PostgreSQL, SMTP and Chromium
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -208,7 +212,16 @@ jobs:
       - name: Verify password recovery link behavior in Chrome
         env:
           CHROME_BIN: google-chrome
+          TASKIES_RECOVERY_SCREEN_DIR: ${{ inputs.password_recovery_conformance && format('{0}/taskies-recovery-screens', runner.temp) || '' }}
         run: node apps/web/tests/routes/auth/recovery-browser.mjs
+
+      - name: Keep password recovery screen examples
+        if: inputs.password_recovery_conformance
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: password-recovery-screens
+          path: ${{ runner.temp }}/taskies-recovery-screens
+          if-no-files-found: error
 
   # Rust, database, and live service checks share the host toolchain.
   rust:
@@ -359,6 +372,19 @@ jobs:
           pnpm_web_tests=(pnpm --filter @taskies/web exec rstest run)
           bash apps/web/tests/support/taskies-server.sh "${pnpm_web_tests[@]}" tests/sync/taskies.live.test.ts
           bash apps/web/tests/support/taskies-server.sh "${pnpm_web_tests[@]}" tests/sync/four-sources.live.test.ts
+
+      - name: Verify the shared password recovery scenarios
+        if: inputs.password_recovery_conformance
+        env:
+          CHROME_BIN: google-chrome
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          archive="$RUNNER_TEMP/mailpit-linux-amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" https://github.com/axllent/mailpit/releases/download/v1.35.1/mailpit-linux-amd64.tar.gz
+          echo "f4c0d62fcb32faa9747037990dc7667a255224055c9ed482511448fd85e94e20  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" mailpit
+          PUBLIC_API_URL=http://127.0.0.1:5590 pnpm --filter @taskies/web build
+          MAILPIT_BIN="$RUNNER_TEMP/mailpit" bash apps/web/tests/support/recovery-server.sh
 
       - name: Sign in to the web app and hosted MCP with real Authelia
         env:

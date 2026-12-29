@@ -2,9 +2,9 @@
 // request. Provider enrollment and session behavior are covered by the API tests.
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname } from "node:path";
+import { extname, join } from "node:path";
 import { check, withPage } from "../../support/browser.mjs";
 
 const dist = new URL("../../../dist/", import.meta.url);
@@ -43,6 +43,12 @@ const server = createServer(async (request, response) => {
           },
         })
       );
+      return;
+    }
+    if (pathname === "/api/auth/password/forgot" && request.method === "POST") {
+      request.resume();
+      response.writeHead(202, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ data: { expiresInSecs: 60 } }));
       return;
     }
     if (pathname === reset && request.method === "POST") {
@@ -84,6 +90,14 @@ try {
 } finally {
   server.closeAllConnections();
   server.close();
+}
+
+async function saveScreen(send, name) {
+  const output = process.env.TASKIES_RECOVERY_SCREEN_DIR;
+  if (!output) return;
+  await mkdir(output, { recursive: true });
+  const { data } = await send("Page.captureScreenshot", { format: "png" });
+  await writeFile(join(output, `${name}.png`), Buffer.from(data, "base64"));
 }
 
 function link(sender) {
@@ -226,11 +240,39 @@ async function verifyResize({ page, send }) {
   assert.equal(await page(value), address);
   for (const viewport of [390, 1280]) {
     await width(viewport);
-    await check("the updated settings layout", () =>
-      page(`Boolean(document.querySelector(".settings-panes")) === ${viewport > 767}`)
+    const wide = viewport > 767;
+    await check("the unobstructed recovery form in the updated layout", () =>
+      page(`(() => {
+        const drawer = document.getElementById("sidebar");
+        return Boolean(document.querySelector(".settings-panes")) === ${wide} &&
+          drawer?.inert === ${!wide} && (${wide} || drawer.getBoundingClientRect().right <= 0);
+      })()`)
     );
     assert.equal(await page(value), address, "Resizing must preserve the recovery form");
+    await saveScreen(send, `recover-${viewport}`);
   }
+
+  await click(page, "Send Recovery Email");
+  await check("focus moves to the email-code heading", () =>
+    page(`document.activeElement?.matches("h3") &&
+      document.activeElement?.textContent.trim() === "Check Your Email"`)
+  );
+  await saveScreen(send, "check-your-email");
+  const back = button("Back to Sign In");
+  assert(await page(`(${back}).focus(); document.activeElement === (${back})`));
+  const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+  await send("Input.dispatchKeyEvent", { ...enter, type: "keyDown", text: "\r" });
+  await send("Input.dispatchKeyEvent", { ...enter, type: "keyUp" });
+  await check("the password sign-in form after pressing Enter", () =>
+    page(`Boolean(document.querySelector('input[autocomplete="current-password"]'))`)
+  );
+  assert.equal(
+    await page(`Boolean(document.querySelector('input[autocomplete="one-time-code"]'))`),
+    false
+  );
+  process.stdout.write(
+    "Recovery remains usable after resizing and returns to sign-in by keyboard.\n"
+  );
 }
 
 async function verify({ page, send }) {
@@ -251,6 +293,8 @@ async function verify({ page, send }) {
   await check("the recovery form", () => page(`Boolean(${form})`));
   assert.equal(await page("location.href"), `${origin}/auth/recover`);
   assert.equal(requests.length, 0, "Opening the link must not request a password reset");
+  // The fragment is cleared and both password fields are empty at this point.
+  await saveScreen(send, "choose-new-password");
   await page(`document.addEventListener('submit', () => performance.mark('recovery-submit'), {
     capture: true, once: true
   })`);
