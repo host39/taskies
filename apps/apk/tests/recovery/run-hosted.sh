@@ -106,17 +106,12 @@ adb install -t "$test_apk"
 installed+=("$tests")
 
 stage() {
-  local method=$1 result="$work/instrumentation.log"
+  local method=$1
   timeout 10 adb shell -T "run-as $app sh -c 'umask 077; cat > recovery-fixture'" <"$work/fixture"
   if ! timeout 240 adb shell am instrument -w -r -e waitForActivitiesToComplete false \
       -e class "app.taskies.PasswordRecoveryTest#$method" \
-      "$tests/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' >"$result" ||
-      ! grep -Fxq 'OK (1 test)' "$result" ||
-      ! grep -Fxq 'INSTRUMENTATION_STATUS_CODE: 0' "$result" ||
-      ! grep -Fxq 'INSTRUMENTATION_CODE: -1' "$result"; then
-    # Form values, raw HTTP responses and mail contents stay private.
-    grep -E '^java.lang.AssertionError: (The Android Task Details check timed out|The matching verification or recovery email did not arrive)' \
-      "$result" || true
+      "$tests/androidx.test.runner.AndroidJUnitRunner" 2>&1 |
+      tr -d '\r' | awk -f apps/apk/tests/recovery/instrumentation.awk; then
     echo "Installed Android recovery failed at $method." >&2
     exit 1
   fi

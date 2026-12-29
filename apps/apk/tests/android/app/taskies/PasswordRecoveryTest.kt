@@ -1,5 +1,6 @@
 package app.taskies
 
+import android.os.Bundle
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -39,12 +40,14 @@ class PasswordRecoveryTest {
   @Test
   fun verifyAddressAndPublishTask() = inInstalledApp { fixture ->
     chooseServer()
+    checkpoint("registration")
     fill("main input[autocomplete^=username]", fixture.username)
     fill("main input[autocomplete=new-password]", fixture.password)
     fill("main input[id$='-setup']", fixture.setup)
     tapNamed("main form button[type=submit]", "Create Account")
     waitForSync()
 
+    checkpoint("email-request")
     tapNamed("main button.pref-row", account)
     tapNamed("main button.pref-row", "Add Email Address")
     val emailDialog = "dialog[open][aria-label=\"Add Email Address\"]"
@@ -59,13 +62,16 @@ class PasswordRecoveryTest {
       fill(password, fixture.password)
       tapNamed("dialog[open]:has(input[type=password]) button", "Continue")
     }
+    checkpoint("verification-mail")
     fill("$emailDialog $code", readCode(fixture, recovery = false))
+    checkpoint("email-confirmation")
     tapNamed("$emailDialog button", "Verify Email Address")
     app.until("the verified email address in Settings", """
       [...document.querySelectorAll('button.pref-row .pref-summary')].some(row =>
         row.textContent.trim() === ${JSONObject.quote(fixture.email)})
     """)
 
+    checkpoint("project")
     openDrawer()
     tap("nav[aria-label=\"Main\"] button[aria-label=\"Add Project\"]", "add project")
     val projectName = "input[aria-label=\"Project name\"]"
@@ -83,12 +89,14 @@ class PasswordRecoveryTest {
     """)
     app.evaluate("document.querySelector(${JSONObject.quote(projectName)}).form.requestSubmit()")
     app.until("the new project to open", "document.querySelector('main h1')?.textContent.trim() === '$project'")
+    checkpoint("task")
     tap("main button.add-row", "add task in the new project")
     val quickAdd = "dialog[open][aria-label=\"Quick Add\"]"
     fill("$quickAdd input[aria-label=\"Task name\"]", task)
     fill("$quickAdd textarea[aria-label=Description]", fixture.notes)
     tap("$quickAdd button[type=submit]", "save the original task")
     app.until("the original task to appear", "Boolean($originalTask)")
+    checkpoint("upload")
     openDrawer()
     tap(menu, "open the sidebar menu")
     tapNamed("[role=menuitem]", "Sync Now")
@@ -99,6 +107,7 @@ class PasswordRecoveryTest {
   @Test
   fun recoverByCodeAndReadOriginalTask() = inInstalledApp { fixture ->
     chooseServer()
+    checkpoint("recovery-request")
     tapNamed("main button", "Forgot password?")
     fill("form[aria-label=\"Recover Your Password\"] input[type=email]", fixture.email)
     tapNamed("main button", "Send Recovery Email")
@@ -109,7 +118,9 @@ class PasswordRecoveryTest {
           field.form.innerText.includes('$server');
       })()
     """)
+    checkpoint("recovery-mail")
     fill("main $code", readCode(fixture, recovery = true))
+    checkpoint("password-reset")
     tapNamed("main button[type=submit]", "Continue")
     val newPassword = "form[aria-label=\"Choose a New Password\"]"
     fill("$newPassword input[id$='-password']", fixture.replacement)
@@ -124,14 +135,17 @@ class PasswordRecoveryTest {
     app.until("the recovered username in the sign-in form", """
       document.querySelector('main input[autocomplete^=username]')?.value === ${JSONObject.quote(fixture.username)}
     """)
+    checkpoint("old-password")
     fill(signInPassword, fixture.password)
     tapNamed("main form button[type=submit]", "Sign In")
     app.until("the previous password to be rejected", """
       document.querySelector('main form [role=alert]')?.textContent.includes('Wrong username or password.')
     """)
+    checkpoint("new-password")
     fill(signInPassword, fixture.replacement)
     tapNamed("main form button[type=submit]", "Sign In")
     waitForSync()
+    checkpoint("restored-task")
     openDrawer()
     tapNamed("nav[aria-label=Main] a[href^='/projects/'] span.truncate", project)
     app.tap(originalTask, "open the synced original task")
@@ -140,11 +154,17 @@ class PasswordRecoveryTest {
     """)
   }
 
+  private fun checkpoint(step: String) {
+    instrumentation.sendStatus(2, Bundle().apply { putString("recovery", step) })
+  }
+
   private fun inInstalledApp(exercise: (Fixture) -> Unit) {
+    checkpoint("fixture")
     val file = File(context.dataDir, "recovery-fixture")
     val values = file.readLines()
     check(values.size == 5 && file.delete()) { "The disposable recovery fixture was not staged" }
     val fixture = Fixture(values[0], values[1], values[2], values[3], values[4])
+    checkpoint("launch")
     val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
     instrumentation.startActivitySync(intent)
     // The launcher removes the fresh install after AndroidJUnitRunner has reported its result.
@@ -153,6 +173,7 @@ class PasswordRecoveryTest {
   }
 
   private fun chooseServer() {
+    checkpoint("server")
     openAccountSettings()
     tapNamed("main button.pref-row", "Taskies Server")
     fill("main input[type=url][id$='-url']", server)
