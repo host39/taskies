@@ -24,6 +24,19 @@ const server = createServer(async (request, response) => {
   try {
     const { pathname } = new URL(request.url, "http://127.0.0.1");
     response.setHeader("Cache-Control", "no-store");
+    if (pathname === "/api/auth/setup" && request.method === "GET") {
+      response.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          data: {
+            needsSetup: false,
+            registration: "off",
+            methods: ["password"],
+            passwordRecovery: true,
+          },
+        })
+      );
+      return;
+    }
     if (pathname === reset && request.method === "POST") {
       let body = "";
       for await (const chunk of request) body += chunk;
@@ -36,7 +49,10 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, { "Content-Type": "text/html" }).end("<!doctype html>");
       return;
     }
-    const path = pathname === "/auth/recover" ? "index.html" : pathname.slice(1);
+    const path =
+      pathname === "/auth/recover" || pathname === "/settings/accounts"
+        ? "index.html"
+        : pathname.slice(1);
     const asset = new URL(path, dist);
     if (!asset.href.startsWith(dist.href)) throw new Error("Outside the web fixture");
     const body = await readFile(asset);
@@ -54,9 +70,50 @@ await once(server, "listening");
 const origin = `http://127.0.0.1:${server.address().port}`;
 try {
   await withPage(verify);
+  await withPage(verifyResize);
 } finally {
   server.closeAllConnections();
   server.close();
+}
+
+async function verifyResize({ page, send }) {
+  const width = (width) =>
+    send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+  const click = async (label) => {
+    const button = `[...document.querySelectorAll("button")].find(
+      button => button.textContent.trim() === ${JSON.stringify(label)} && !button.disabled
+    )`;
+    await check(label, () => page(`Boolean(${button})`));
+    await page(`${button}.click()`);
+  };
+  const type = async (selector, text) => {
+    const field = `document.querySelector(${JSON.stringify(selector)})`;
+    await check(selector, () => page(`Boolean(${field})`));
+    assert(await page(`${field}.focus(); document.activeElement === ${field}`));
+    await send("Input.insertText", { text });
+  };
+  await width(1280);
+  await send("Page.navigate", { url: `${origin}/settings/accounts?add=taskies` });
+  await type('input[type="url"]', origin);
+  await click("Next");
+  await click("Forgot password?");
+  const address = "resize@example.test";
+  const field = 'input[type="email"]';
+  await type(field, address);
+  const value = `document.querySelector(${JSON.stringify(field)})?.value`;
+  assert.equal(await page(value), address);
+  for (const viewport of [390, 1280]) {
+    await width(viewport);
+    await check("the updated settings layout", () =>
+      page(`Boolean(document.querySelector(".settings-panes")) === ${viewport > 767}`)
+    );
+    assert.equal(await page(value), address, "Resizing must preserve the recovery form");
+  }
 }
 
 async function verify({ page, send }) {
