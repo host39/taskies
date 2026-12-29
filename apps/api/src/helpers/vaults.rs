@@ -167,3 +167,7 @@ impl GroupKeys for AuthVaults {
             .collect())
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/helpers/vaults.rs"]
+mod tests;
