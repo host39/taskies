@@ -486,6 +486,9 @@ mod tests {
         let (mut server, _) = setup();
         let group = server.create(true);
         let previous = server.identity.clone();
+        let retired = server.keys.clone();
+        server.keys = Keys::generate(&mut random);
+        server.page.kid = server.keys.kid().to_string();
         for known in [true, false] {
             if !known {
                 server.trust = Trust::new();
@@ -494,9 +497,17 @@ mod tests {
                 .trust
                 .replace(&mut random, &previous)
                 .expect("replacement");
-            let mut cache = Cache::sealed(server.keys.clone(), vec![], Access::OnlyMyDevices);
+            let mut cache = Cache::sealed(
+                server.keys.clone(),
+                vec![retired.clone()],
+                Access::OnlyMyDevices,
+            );
+            cache.pull(&task(&group, "Milk", 1)).expect("pull");
+            assert_eq!(cache.wanted(), BTreeSet::from([group.id.clone()]));
             server.read(&mut cache).expect("round");
+            cache.retry();
             assert_eq!(cache.before_records().contains_key(&group.id), known);
+            assert_eq!(!cache.records().is_empty(), known);
         }
     }
 

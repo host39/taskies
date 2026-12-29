@@ -63,15 +63,60 @@ async fn only_the_taskies_client_receives_the_visitor_address_and_pages_share_a_
     );
 }
 
-#[test]
-fn dropping_a_tool_releases_records_and_restarts_the_cursor() {
-    use rsauth::vault::{Access, Keys};
-    use taskies_client::lists::Seen;
+#[tokio::test]
+async fn dropping_a_tool_releases_records_and_restarts_the_cursor() {
+    use rsauth::vault::{Access, Identity, Keys, Trust, new_id};
 
     let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
     let keys = Keys::generate(&mut random);
     let kid = keys.kid().to_string();
+    let owner = new_id(&mut random);
+    let identity = Identity::generate(&mut random, &owner).expect("identity");
+    let mut sharing = json!(
+        identity
+            .save(&mut random, &keys, &Trust::new(), 2)
+            .expect("save")
+    );
+    sharing
+        .as_object_mut()
+        .expect("saved state")
+        .remove("proof");
+    sharing["revision"] = json!(3);
+    let page = json!({"history":new_id(&mut random),"kid":kid,
+        "position":7,"revision":3,"groups":[],"gone":[],"more":false});
+    let (sent, mut reads) = tokio::sync::mpsc::unbounded_channel();
+    let api = Router::new()
+        .route(
+            "/api/auth/me",
+            get(move || async move { Json(json!({"data":{"id":owner}})) }),
+        )
+        .route(
+            "/api/auth/sharing",
+            get(move || async move { Json(json!({"data":sharing})) }),
+        )
+        .route(
+            "/api/auth/sharing/groups",
+            get(
+                move |Query(query): Query<HashMap<String, i64>>| async move {
+                    sent.send(query["since"]).expect("reader");
+                    Json(json!({"data":page}))
+                },
+            ),
+        );
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener");
+    let url = format!("http://{}", socket.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(socket, api).await });
+    let server = Server::new(&url).expect("loopback");
     let mut cache = Cache::sealed(keys, vec![], Access::Server);
+    cache
+        .read_keys(&server, "token")
+        .await
+        .expect("first round");
+    assert_eq!(reads.try_recv().expect("first position"), 0);
+    cache.read_keys(&server, "token").await.expect("next round");
+    assert_eq!(reads.try_recv().expect("retained position"), 7);
     let label = taskies_tools::Put {
         kind: "labels".into(),
         id: "l1".into(),
@@ -84,13 +129,19 @@ fn dropping_a_tool_releases_records_and_restarts_the_cursor() {
         .expect("pull");
     assert_eq!(cache.records().len(), 1);
     let mut bindings = Bindings::default();
-    cache.sharing = Some(Seen { kid, revision: 3 });
     drop(ActiveRecords(&mut cache, &mut bindings));
     assert!(cache.records().is_empty());
     assert_eq!(cache.cursor, 0);
     assert!(cache.sharing.is_none());
     cache.swap_bindings(&mut bindings);
-    assert_eq!(cache.sharing.expect("remembered revision").revision, 3);
+    let seen = cache.sharing.as_ref().expect("remembered revision");
+    assert_eq!(seen.kid, kid);
+    assert_eq!(seen.revision, 3);
+    cache
+        .read_keys(&server, "token")
+        .await
+        .expect("new tool round");
+    assert_eq!(reads.try_recv().expect("fresh position"), 0);
 }
 
 #[tokio::test(start_paused = true)]
