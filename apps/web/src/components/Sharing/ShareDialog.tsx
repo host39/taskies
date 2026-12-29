@@ -5,7 +5,7 @@ import { RoleSelect } from "@web/components/Sharing/RoleSelect";
 import { useSharing } from "@web/components/Sharing/useSharing";
 import { message } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
-import { type Groups, isGroupProblem, type PersonKey } from "@web/sync/groups";
+import { canRemoveWithoutKeys, type Groups, type PersonKey } from "@web/sync/groups";
 import { useRole, useSync } from "@web/sync/hooks";
 import {
   type FoundPerson,
@@ -101,7 +101,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
     setKeys(undefined);
     if (locked || !sync || !encrypted) return;
     const groups = await sync.groups(account.id, true).catch((error: unknown) => {
-      if (!isGroupProblem(error)) throw error;
+      if (!canRemoveWithoutKeys(error)) throw error;
       return undefined;
     });
     if (!groups) return;
@@ -205,7 +205,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
       try {
         groups = await sync.groups(account.id);
       } catch (error) {
-        if (!isGroupProblem(error)) throw error;
+        if (!canRemoveWithoutKeys(error)) throw error;
         await send();
         return;
       }

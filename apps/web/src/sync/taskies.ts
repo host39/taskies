@@ -64,6 +64,7 @@ import { digest } from "@web/sync/digest";
 import {
   GroupError,
   Groups,
+  GroupUnavailable,
   isGroupProblem,
   SharingRoutes,
   type SharingSeen,
@@ -1032,7 +1033,7 @@ export class TaskiesAdapter implements Adapter {
         this.readers.set(id, reader);
         return reader;
       }
-      if (isVaultError(error, "OtherKey")) throw new GroupError(OTHER_SHARING_KEY);
+      if (isVaultError(error, "OtherKey")) throw new GroupUnavailable(OTHER_SHARING_KEY);
       if (isVaultError(error, "Restored") || isVaultError(error, "Rollback")) {
         throw new UnprovenError(OLDER_SERVER);
       }

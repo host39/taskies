@@ -27,11 +27,15 @@ async function account() {
   const requests: string[] = [];
   const pages: { since: string | null; groups: number }[] = [];
   let conflict = false;
+  let pageFailure: number | undefined;
   const routes = new SharingRoutes(async (url, init) => {
     const target = new URL(url);
     const method = init?.method ?? "GET";
     requests.push(`${method} ${target.pathname}`);
     if (target.pathname === "/api/auth/me") return Response.json({ data: { id: server.user } });
+    if (target.pathname === PAGE && pageFailure !== undefined) {
+      return Response.json({ error: "Group read refused." }, { status: pageFailure });
+    }
     if (target.pathname === CHANGES && conflict) {
       conflict = false;
       return Response.json({ error: "Conflict", code: "SHARING_CONFLICT" }, { status: 409 });
@@ -64,6 +68,9 @@ async function account() {
     replace,
     requests,
     pages,
+    failGroupReads: (status: number) => {
+      pageFailure = status;
+    },
     conflictOnce: () => {
       conflict = true;
     },
@@ -269,6 +276,41 @@ describe("the shared-list ring", () => {
 
     expect(sent).toEqual([undefined]);
     expect(requests).not.toContain(`POST ${CHANGES}`);
+  });
+
+  test("a removal can proceed when a fresh group read is temporarily unavailable", async () => {
+    const { groups, failGroupReads } = await account();
+    const group = await groups.create();
+    const peer = crypto.randomUUID();
+    const sent: unknown[] = [];
+    const send = async (keys?: unknown) => {
+      sent.push(keys);
+      return undefined;
+    };
+
+    failGroupReads(503);
+    await groups.take(group, peer, send);
+    expect(sent).toEqual([undefined]);
+
+    failGroupReads(403);
+    await expect(groups.take(group, peer, send)).rejects.toThrow("Group read refused.");
+    expect(sent).toEqual([undefined]);
+  });
+
+  test("a failed atomic removal does not send a second request without keys", async () => {
+    const { groups, server } = await account();
+    const group = await groups.create();
+    const peer = addPerson(server);
+    await groups.admit(group, peer);
+    const sent: unknown[] = [];
+
+    await expect(
+      groups.take(group, peer, async (keys) => {
+        sent.push(keys);
+        throw new VaultFailure("Unavailable", "error", undefined, undefined, 503);
+      })
+    ).rejects.toThrow("Unavailable");
+    expect(sent).toEqual([expect.any(Object)]);
   });
 
   test("a changed key stops an invitation but not a removal", async () => {

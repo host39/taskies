@@ -63,7 +63,8 @@ export class VaultFailure extends SyncError {
     message: string,
     status: SyncError["status"],
     readonly code?: string,
-    retryAfter?: number
+    retryAfter?: number,
+    readonly httpStatus?: number
   ) {
     super(message, status, retryAfter);
     this.name = "VaultFailure";
@@ -93,7 +94,7 @@ async function failure(response: Response): Promise<VaultFailure> {
     const seconds = typeof detail === "number" ? detail : header > 0 ? header : 60;
     return new VaultFailure(text, "error", code, seconds * 1000);
   }
-  return new VaultFailure(text, "error", code);
+  return new VaultFailure(text, "error", code, undefined, response.status);
 }
 
 /** The checked JSON of an answer. */

@@ -30,7 +30,7 @@ import {
 } from "@taskies/wasm/crypto";
 import type { ListInvitation } from "@web/sync/shares";
 import { type DataKey, SyncError, type VaultInput } from "@web/sync/types";
-import { AuthRoutes, parsed, refused, told } from "@web/sync/vault";
+import { AuthRoutes, parsed, refused, told, VaultFailure } from "@web/sync/vault";
 import { z } from "zod";
 
 const SHARING = `/api${authRoutes.sharing}`;
@@ -110,6 +110,15 @@ export class GroupError extends Error {
     super(message);
     this.name = "GroupError";
   }
+}
+
+export class GroupUnavailable extends GroupError {}
+
+/** Whether a membership removal can proceed while its keys are temporarily out of reach. */
+export function canRemoveWithoutKeys(error: unknown): boolean {
+  return (
+    error instanceof GroupUnavailable || (error instanceof VaultFailure && error.httpStatus === 503)
+  );
 }
 
 /** A person's key, for the screen that asks about it. */
@@ -505,7 +514,7 @@ export class Groups {
         }
       );
     } catch (error) {
-      if (sending || !(error instanceof GroupError)) throw error;
+      if (sending || !canRemoveWithoutKeys(error)) throw error;
       await send();
     }
   }
