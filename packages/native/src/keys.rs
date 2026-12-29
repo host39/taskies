@@ -1,4 +1,4 @@
-//! Where the apps keep the encryption key of an account after unlock (`docs/e2ee.md`, "Where a
+//! The OS protects desktop credentials and each unlocked account key (`docs/e2ee.md`, "Where a
 //! Device Keeps the Key"): the Secret Service on Linux, the keychain on macOS, the Credential
 //! Manager on Windows, and on Android a file encrypted with a key of the Android Keystore. There
 //! is no fallback: without a store every command fails, and the web app keeps the key in memory.
@@ -40,7 +40,7 @@ fn entry(name: &str) -> Result<Entry, Error> {
     Entry::new(SERVICE, name)
 }
 
-fn load(name: &str) -> Result<Option<String>, Error> {
+pub(crate) fn load(name: &str) -> Result<Option<String>, Error> {
     match entry(name)?.get_password() {
         Ok(key) => Ok(Some(key)),
         Err(Error::NoEntry) => Ok(None),
@@ -48,11 +48,11 @@ fn load(name: &str) -> Result<Option<String>, Error> {
     }
 }
 
-fn save(name: &str, key: &str) -> Result<(), Error> {
+pub(crate) fn save(name: &str, key: &str) -> Result<(), Error> {
     entry(name)?.set_password(key)
 }
 
-fn remove(name: &str) -> Result<(), Error> {
+pub(crate) fn remove(name: &str) -> Result<(), Error> {
     match entry(name)?.delete_credential() {
         Ok(()) | Err(Error::NoEntry) => Ok(()),
         Err(error) => Err(error),
@@ -76,18 +76,33 @@ async fn call<T: Send + 'static>(
     }
 }
 
+// The web view may manage account keys, never the key protecting the device database.
+fn account_entry(entry: &str) -> Result<(), String> {
+    if !entry.contains('|')
+        || entry
+            .to_ascii_lowercase()
+            .starts_with(crate::store::CREDENTIAL_PREFIX)
+    {
+        return Err(FAILED.to_owned());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn key_load(entry: String) -> Result<Option<String>, String> {
+    account_entry(&entry)?;
     call(move || load(&entry)).await
 }
 
 #[tauri::command]
 pub async fn key_save(entry: String, key: String) -> Result<(), String> {
+    account_entry(&entry)?;
     call(move || save(&entry, &key)).await
 }
 
 #[tauri::command]
 pub async fn key_remove(entry: String) -> Result<(), String> {
+    account_entry(&entry)?;
     call(move || remove(&entry)).await
 }
 

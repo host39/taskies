@@ -49,6 +49,7 @@ import {
   DEVICE_SETTINGS,
   type Device,
   type DeviceChange,
+  deviceSnapshot,
   isRemoteInbox,
   KINDS,
   type Kind,
@@ -277,6 +278,7 @@ export class Sync {
   private readonly meta: Map<string, number>;
   private readonly moves = new Map<string, ProjectMove>();
   private finishing?: Promise<void>;
+  private credentialsLocked?: string;
   /** The data key of each account this device can read, after unlock. */
   private readonly held = new Map<string, DataKey>();
   private readonly browser = new BrowserKeys();
@@ -342,8 +344,19 @@ export class Sync {
     adapters: Partial<Record<AccountKind, Adapter>>,
     options: Options = {}
   ): Promise<Sync> {
-    const sync = new Sync(workspace, await store.loadDevice(), store, adapters, options);
-    await sync.loadKeys();
+    const { device, locked } = await deviceSnapshot(store);
+    const sync = new Sync(workspace, device, store, adapters, options);
+    if (locked) {
+      sync.credentialsLocked = locked.message;
+      for (const account of device.accounts) {
+        if (account.kind !== "davx")
+          sync.setStatus(account.id, {
+            status: "locked",
+            credentialsLocked: true,
+            message: locked.message,
+          });
+      }
+    } else await sync.loadKeys();
     if (options.schedule) sync.start();
     return sync;
   }
@@ -572,7 +585,7 @@ export class Sync {
     }
     const account = this.account(id);
     const adapter = account && this.adapters[account.kind];
-    if (!account || !adapter) return;
+    if (!account || !adapter || (this.credentialsLocked && account.kind !== "davx")) return;
     if (!force && (this.holdUntil.get(id) ?? 0) > this.now()) return;
     if (account.kind !== "davx" && typeof navigator !== "undefined" && navigator.onLine === false) {
       this.setStatus(id, { status: "offline", message: "This device is offline." });
@@ -1167,6 +1180,7 @@ export class Sync {
   }
 
   private prepareAccount(input: NewAccount, state: unknown): Account {
+    if (this.credentialsLocked && input.kind !== "davx") throw new Error(this.credentialsLocked);
     const blocked = this.plainBlocked(input.kind);
     if (blocked) throw new Error(blocked);
     if (
@@ -1221,6 +1235,7 @@ export class Sync {
 
   /** Stores a new token or password (`undefined` signs out) and syncs. */
   async setSecret(id: string, secret: string | undefined, server?: string): Promise<void> {
+    if (this.credentialsLocked) throw new Error(this.credentialsLocked);
     const account = this.account(id);
     if (!account || (server !== undefined && account.kind !== "taskies")) {
       throw new Error("The requested sync account is no longer available.");
@@ -1418,16 +1433,27 @@ export class Sync {
     return meta;
   }
 
+  private async disconnectAccount(account: Account | undefined): Promise<void> {
+    if (!account) return;
+    if (account.kind === "taskies") {
+      await this.links.disconnect(account.id, true);
+      await this.links.leaveMilestones(account.id);
+    }
+    // DAVx⁵ owns the sign-in. Only release the adapter's local state.
+    if (account.kind === "davx") this.release(account);
+    else await this.endSession(account);
+  }
+
   /**
    * Disconnects an account. Its projects stay on the device as local ones (`keep`) or are
    * deleted from it; nothing changes on the server or in other accounts.
    */
   async removeAccount(id: string, keep: boolean): Promise<void> {
-    if (this.finishing) await this.finishing;
-    await this.links.disconnect(id, true);
-    await this.links.leaveMilestones(id);
     const removed = this.account(id);
-    if (removed) await this.endSession(removed);
+    const davx = removed?.kind === "davx";
+    if (this.credentialsLocked && !davx) throw new Error(this.credentialsLocked);
+    if (this.finishing) await this.finishing;
+    await this.disconnectAccount(removed);
     const owned = this.workspace.accountRecords(id);
     const projects = new Set(owned.projects?.delete ?? []);
     const change: Change = keep
@@ -1454,7 +1480,7 @@ export class Sync {
     const meta = this.accountMeta(id);
     await this.workspace.applyRemote(change, {
       accounts: { delete: [id] },
-      secrets: { delete: [id, identityKey(id)] },
+      ...(!davx && { secrets: { delete: [id, identityKey(id)] } }),
       outbox: { delete: outbox.map((entry) => entry.id) },
       meta: { delete: meta },
     });

@@ -20,16 +20,22 @@ export function AppsSettings() {
   }
   return (
     <Prefs>
-      {own.map((account) => (
-        <LinkedApps
-          key={account.id}
-          account={account}
-          title={own.length > 1 ? account.name : "Habits and Milestones"}
-          signedIn={
-            (sync?.hasSecret(account.id) ?? false) && status[account.id]?.status !== "signedOut"
-          }
-        />
-      ))}
+      {own.map((account) =>
+        status[account.id]?.credentialsLocked ? (
+          <PrefGroup key={account.id} title={account.name}>
+            <PrefItem title="Device Credentials Locked" summary={status[account.id].message} />
+          </PrefGroup>
+        ) : (
+          <LinkedApps
+            key={account.id}
+            account={account}
+            title={own.length > 1 ? account.name : "Habits and Milestones"}
+            signedIn={
+              (sync?.hasSecret(account.id) ?? false) && status[account.id]?.status !== "signedOut"
+            }
+          />
+        )
+      )}
     </Prefs>
   );
 }

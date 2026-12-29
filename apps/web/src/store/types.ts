@@ -140,6 +140,26 @@ export type Device = {
   meta: SyncMeta[];
 };
 
+/** The OS credential store could not be opened. Keep non-secret rows for offline work. */
+export class CredentialsLocked extends Error {
+  constructor(
+    readonly device: Device,
+    message = "Unlock the secret store on this device and reopen Taskies. Your changes stay on this device until sync resumes."
+  ) {
+    super(message);
+  }
+}
+
+/** Only readers that do not need credentials can use this partial view. */
+export async function deviceSnapshot(store: Store) {
+  try {
+    return { device: await store.loadDevice(), locked: undefined };
+  } catch (error) {
+    if (!(error instanceof CredentialsLocked)) throw error;
+    return { device: error.device, locked: error };
+  }
+}
+
 export type DeviceKind = keyof Device;
 
 export const DEVICE_KINDS: DeviceKind[] = ["accounts", "secrets", "outbox", "meta"];

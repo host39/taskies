@@ -14,7 +14,7 @@ use tauri_plugin_http::reqwest::header::{HeaderMap, HeaderName, HeaderValue, ORI
 use tauri_plugin_http::reqwest::redirect::Policy;
 use tauri_plugin_http::reqwest::{Client, Method, Url};
 
-use crate::store::{Change, DEVICE_KINDS, KINDS, Store, StoreError};
+use crate::store::{Change, KINDS, Store, StoreError};
 
 /// The origin of the page, the same as in the app's window.
 pub const PAGE: &str = "http://tauri.localhost";
@@ -101,7 +101,7 @@ impl Headless {
     pub fn invoke(&self, command: &str, args: &str) -> Result<String, String> {
         match command {
             "store_load" => json(&self.store.load(&KINDS).map_err(text)?),
-            "store_load_device" => json(&self.store.load(&DEVICE_KINDS).map_err(text)?),
+            "store_load_device" => json(&self.store.device().map_err(text)?),
             "store_write" => {
                 let Write { change } = parse(args)?;
                 json(&self.store.write(change).map_err(text)?)

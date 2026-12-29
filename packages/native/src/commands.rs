@@ -6,7 +6,7 @@ use serde::Deserialize;
 use tauri::State;
 use tauri::ipc::{InvokeBody, Request, Response};
 
-use crate::store::{Change, DEVICE_KINDS, KINDS, Records, Store, StoreError};
+use crate::store::{Change, DeviceRecords, KINDS, Records, Store, StoreError};
 
 /// The header that names the attachment of a `blob_put` body.
 const BLOB_ID: &str = "x-blob-id";
@@ -36,13 +36,21 @@ pub async fn store_load(store: State<'_, Store>) -> Result<Records, StoreError> 
 }
 
 #[tauri::command]
-pub async fn store_load_device(store: State<'_, Store>) -> Result<Records, StoreError> {
-    logged(store.load(&DEVICE_KINDS), "native.store.load-device.failed")
+pub async fn store_load_device(store: State<'_, Store>) -> Result<DeviceRecords, StoreError> {
+    let store = store.inner().clone();
+    let result = tauri::async_runtime::spawn_blocking(move || store.device())
+        .await
+        .map_err(|_| StoreError::Interrupted)?;
+    logged(result, "native.store.load-device.failed")
 }
 
 #[tauri::command]
 pub async fn store_write(store: State<'_, Store>, change: Change) -> Result<(), StoreError> {
-    logged(store.write(change), "native.store.write.failed")
+    let store = store.inner().clone();
+    let result = tauri::async_runtime::spawn_blocking(move || store.write(change))
+        .await
+        .map_err(|_| StoreError::Interrupted)?;
+    logged(result, "native.store.write.failed")
 }
 
 /// The bytes after a one-byte flag: `1` when the blob is on this device, `0` when it is not.

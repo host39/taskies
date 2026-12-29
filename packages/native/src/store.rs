@@ -1,13 +1,17 @@
 //! The SQLite store of the Tauri apps: the web app's `Store` port (`apps/web/src/store/types.ts`)
 //! on a file in the app's data folder (`$XDG_DATA_HOME/app.taskies` on Linux).
 //!
-//! It keeps records as the JSON the web app wrote, keyed by kind and id, and never reads their
+//! Except for desktop credentials, it stores the JSON the web app wrote, keyed by kind and id, and never reads its
 //! fields: the task rules stay in the domain that the web app runs as WebAssembly. Until 1.0.0 a schema
 //! change edits `SCHEMA` and raises `VERSION`: a file of another version is left as it is.
 
+#[cfg(not(target_os = "android"))]
+#[path = "credentials.rs"]
+pub(crate) mod credentials;
+
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -29,6 +33,9 @@ pub const KINDS: [&str; 9] = [
 /// Device-only kinds (`DEVICE_KINDS` in the web app): never synced, never in backups.
 pub const DEVICE_KINDS: [&str; 4] = ["accounts", "secrets", "outbox", "meta"];
 
+pub(crate) const CREDENTIAL_PREFIX: &str = "device-secrets:";
+const CREDENTIAL_MARKER: &str = "SELECT value FROM records WHERE kind='device' AND id='secret-key'";
+
 /// The schema version, kept in `PRAGMA user_version`; `0` is a new file.
 const VERSION: u32 = 1;
 
@@ -45,6 +52,21 @@ const SCHEMA: &str = "CREATE TABLE records (
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    #[error("The device store could not finish this request. Try again.")]
+    Interrupted,
+    #[cfg_attr(
+        not(target_os = "android"),
+        error(
+            "Unlock the secret store on this device and reopen Taskies. Your changes stay on this device until sync resumes."
+        )
+    )]
+    #[cfg_attr(
+        target_os = "android",
+        error(
+            "This Android version cannot open the saved credentials. Your local tasks and pending changes remain available."
+        )
+    )]
+    Credentials,
     #[error("SQLite failed: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("Unknown record kind `{0}`.")]
@@ -85,8 +107,29 @@ struct Id<'a> {
     id: std::borrow::Cow<'a, str>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRecords {
+    #[serde(flatten)]
+    rows: Records,
+    credentials_locked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credentials_message: Option<String>,
+}
+
+#[derive(Clone)]
 pub struct Store {
-    connection: Mutex<Connection>,
+    connection: Arc<Mutex<Connection>>,
+}
+
+// Android keeps app-private rows until the keyring confirms durable writes. Check in
+// the same transaction so a protected database can never receive a plaintext update.
+#[cfg(target_os = "android")]
+fn require_unsealed(db: &Connection) -> Result<(), StoreError> {
+    if db.prepare_cached(CREDENTIAL_MARKER)?.exists([])? {
+        return Err(StoreError::Credentials);
+    }
+    Ok(())
 }
 
 impl Store {
@@ -103,7 +146,7 @@ impl Store {
             return Err(StoreError::Version(version));
         }
         Ok(Self {
-            connection: Mutex::new(connection),
+            connection: Arc::new(Mutex::new(connection)),
         })
     }
 
@@ -129,7 +172,7 @@ impl Store {
             transaction.commit()?;
         }
         Ok(Self {
-            connection: Mutex::new(connection),
+            connection: Arc::new(Mutex::new(connection)),
         })
     }
 
@@ -141,16 +184,54 @@ impl Store {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Keep the workspace, outbox and account boundaries usable while the OS store is locked.
+    pub fn device(&self) -> Result<DeviceRecords, StoreError> {
+        match self.load(&DEVICE_KINDS) {
+            Ok(rows) => Ok(DeviceRecords {
+                rows,
+                credentials_locked: false,
+                credentials_message: None,
+            }),
+            Err(error @ StoreError::Credentials) => Ok(DeviceRecords {
+                rows: self.load(&["accounts", "outbox", "meta"])?,
+                credentials_locked: true,
+                credentials_message: Some(error.to_string()),
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Every record of the given kinds, each kind present even when empty.
     pub fn load(&self, kinds: &[&str]) -> Result<Records, StoreError> {
-        let connection = self.lock();
+        let secrets = kinds.contains(&"secrets");
+        #[cfg(not(target_os = "android"))]
+        let keys = if secrets {
+            self.credentials(false)?
+        } else {
+            None
+        };
+        let mut connection = self.lock();
+        let tx = connection.transaction()?;
+        #[cfg(target_os = "android")]
+        if secrets {
+            require_unsealed(&tx)?;
+        }
         let mut statement =
-            connection.prepare_cached("SELECT value FROM records WHERE kind = ?1 ORDER BY id")?;
+            tx.prepare_cached("SELECT id,value FROM records WHERE kind = ?1 ORDER BY id")?;
         let mut records = Records::new();
         for kind in kinds {
             let rows = statement
-                .query_map([kind], |row| row.get::<_, String>(0))?
-                .map(|value| Ok(RawValue::from_string(value?)?))
+                .query_map([kind], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .map(|pair| {
+                    let row = pair?;
+                    #[cfg(not(target_os = "android"))]
+                    if *kind == "secrets" {
+                        return credentials::open(keys.as_ref(), &row.0, &row.1);
+                    }
+                    Ok(RawValue::from_string(row.1)?)
+                })
                 .collect::<Result<Vec<_>, StoreError>>()?;
             records.insert((*kind).to_owned(), rows);
         }
@@ -159,8 +240,21 @@ impl Store {
 
     /// Applies every part in one transaction: either all of it is stored, or none.
     pub fn write(&self, change: Change) -> Result<(), StoreError> {
+        let secrets = change
+            .get("secrets")
+            .is_some_and(|rows| !rows.put.is_empty() || !rows.delete.is_empty());
+        #[cfg(not(target_os = "android"))]
+        let keys = if secrets {
+            self.credentials(true)?
+        } else {
+            None
+        };
         let mut connection = self.lock();
         let transaction = connection.transaction()?;
+        #[cfg(target_os = "android")]
+        if secrets {
+            require_unsealed(&transaction)?;
+        }
         {
             let mut put = transaction.prepare_cached(
                 "INSERT INTO records (kind, id, value) VALUES (?1, ?2, ?3)
@@ -176,7 +270,23 @@ impl Store {
                     delete.execute(params![kind, id])?;
                 }
                 for row in &rows.put {
-                    let Id { id } = serde_json::from_str(row.get())?;
+                    let Id { id } = serde_json::from_str(row.get()).map_err(|error| {
+                        if kind == "secrets" {
+                            StoreError::Credentials
+                        } else {
+                            StoreError::Record(error)
+                        }
+                    })?;
+                    #[cfg(not(target_os = "android"))]
+                    if kind == "secrets" {
+                        let sealed = credentials::seal(
+                            keys.as_ref().ok_or(StoreError::Credentials)?,
+                            &id,
+                            row.get(),
+                        )?;
+                        put.execute(params![kind, id, sealed])?;
+                        continue;
+                    }
                     put.execute(params![kind, id, row.get()])?;
                 }
             }

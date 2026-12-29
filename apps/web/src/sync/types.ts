@@ -27,6 +27,8 @@ export type Progress = { done: number; total: number };
 
 export type AccountStatus = {
   status: Status;
+  /** The device could not open the saved credentials. This is separate from the account vault. */
+  credentialsLocked?: boolean;
   /** Why the last run failed, or what it skipped (rejected changes). */
   message?: string;
   /** A page that explains the failure (CalDAV CORS). */

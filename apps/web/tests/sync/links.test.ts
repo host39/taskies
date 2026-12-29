@@ -9,6 +9,7 @@ import type { Access } from "@taskies/wasm/crypto";
 import { loadTestCrypto, loadTestDomain } from "@test/domain";
 import { milestonesVault } from "@test/milestones";
 import { MemoryStore } from "@web/store/memory";
+import { CredentialsLocked } from "@web/store/types";
 import { identityKey } from "@web/sync/account-identity";
 import { Sync } from "@web/sync/engine";
 import { habitsPrefix } from "@web/sync/habits-links";
@@ -374,6 +375,31 @@ test("another open client cannot undo pause or local disconnect", async () => {
   await sync.links.pause(id, true);
   expect(sync.links.view(id)).toBeUndefined();
   expect(calls).toEqual([]);
+});
+
+test("locked credentials preserve a linked habit while ordinary tasks still work offline", async () => {
+  const { sync, store, task, open, calls, id } = await linked();
+  sync.stop();
+  const saved = await store.loadDevice();
+  const lock = rstest
+    .spyOn(store, "loadDevice")
+    .mockRejectedValue(new CredentialsLocked({ ...saved, secrets: [] }));
+  const reopened = await open();
+  const { workspace } = reopened;
+  try {
+    await expect(workspace.toggleTask(task.id)).rejects.toThrow("Unlock the secret store");
+    await expect(workspace.completeAll(task.id)).rejects.toThrow("Unlock the secret store");
+    expect(workspace.task(task.id)).toEqual(task);
+    const ordinary = await workspace.addTask({ projectId: task.projectId, title: "Offline" });
+    await workspace.toggleTask(ordinary.id);
+    expect(workspace.task(ordinary.id)?.completedAt).toBe(now());
+    expect(reopened.sync.pending(id)).toBeGreaterThan(0);
+    expect(calls).toEqual([]);
+  } finally {
+    reopened.sync.stop();
+    lock.mockRestore();
+  }
+  expect((await store.loadDevice()).secrets).toEqual(saved.secrets);
 });
 
 test("a paused link never silently advances the local recurrence", async () => {

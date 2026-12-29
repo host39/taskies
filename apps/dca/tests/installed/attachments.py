@@ -109,7 +109,8 @@ def launch(binary, environment, *, private_bus=True):
     driver = WebDriver(port)
     command = ["WebKitWebDriver", "--host=127.0.0.1", f"--port={port}"]
     if private_bus:
-        command = ["dbus-run-session", "--", *command]
+        keyring = Path(__file__).with_name("keyring.sh")
+        command = ["dbus-run-session", "--", "bash", str(keyring), *command]
     with subprocess.Popen(command, env=environment, start_new_session=True) as process:
         try:
             def ready():
@@ -469,7 +470,7 @@ def main():
         parser.error("provide an executable installed Taskies binary or AppImage")
     if sys.platform != "linux" or not os.environ.get("DISPLAY"):
         parser.error("run on Linux inside a desktop session or xvfb-run")
-    requirements = ["WebKitWebDriver", "dbus-run-session"]
+    requirements = ["WebKitWebDriver", "dbus-run-session", "gnome-keyring-daemon", "gdbus"]
     if not args.launch_only:
         requirements.extend(("gio", "xdg-mime", "xdg-open"))
     for command in requirements:
