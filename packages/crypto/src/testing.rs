@@ -75,3 +75,52 @@ fn source() -> impl FnMut(&mut [u8]) {
         }
     }
 }
+
+/// A newly committed list under the managed fixture's account key.
+#[cfg(feature = "server")]
+pub fn list_ring(owner: &str, group: &str, shared: bool) -> vault::KeyRing {
+    use rsauth::vault::{
+        Access, Caller, Changed, Identity, KeyRing, Operation, OsRandom, People, Planned, Trust,
+        new_id,
+    };
+
+    let keys = keys();
+    let identity = Identity::generate(&mut OsRandom, owner).expect("identity");
+    let mut trust = Trust::new();
+    let mut ring = KeyRing::new();
+    let caller = Caller {
+        identity: &identity,
+        keys: &keys,
+        access: Access::Server,
+    };
+    let mut operations = vec![Operation::Create {
+        group: group.to_owned(),
+        parent: None,
+    }];
+    if shared {
+        operations.push(Operation::Share {
+            group: group.to_owned(),
+            people: vec![],
+            inside: vec![],
+        });
+    }
+    let Planned::Ready(plan) = ring
+        .plan(
+            &mut OsRandom,
+            caller,
+            (&trust, 1),
+            &operations,
+            &People::new(),
+        )
+        .expect("plan")
+    else {
+        panic!("expected list creation")
+    };
+    let receipt = Changed {
+        history: new_id(&mut OsRandom),
+        position: 1,
+        revision: None,
+    };
+    ring.done(&mut trust, *plan, &receipt);
+    ring
+}

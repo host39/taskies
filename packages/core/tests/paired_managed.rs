@@ -190,3 +190,66 @@ async fn a_valid_envelope_for_another_task_cannot_authorize_a_paired_write() {
     );
     assert_eq!(records.snapshot(owner).await.expect("unchanged"), before);
 }
+
+#[tokio::test]
+async fn a_task_in_a_list_of_its_own_key_is_completed() {
+    use taskies_crypto::{Part, open_part, parse_shared, testing::keys};
+
+    let owner = Uuid::new_v4();
+    let group = Uuid::new_v4().to_string();
+    let vault = Arc::new(FixedVault::managed_list(owner, &group, false));
+    let records = Arc::new(MemoryRecords::default().with_group_keys(vault.clone()));
+    let service = SyncService::new(records.clone()).vaults(vault.clone());
+    let change = |kind: Kind, id: &str, data: &Value| Change {
+        kind: kind.as_str().into(),
+        id: id.into(),
+        updated_at: 20,
+        base: None,
+        source_list: None,
+        data: Some(vault.list_record(&group, kind, id, data)),
+    };
+    let list = json!({"id":"work","name":"Work","createdAt":20,"updatedAt":20});
+    let linked = task("leaf", None);
+    let batch = vec![
+        change(Kind::Projects, "work", &list),
+        change(Kind::Tasks, "leaf", &linked),
+    ];
+    let saved = service
+        .sync(owner, 0, batch)
+        .await
+        .expect("seed private list");
+    assert!(saved.rejected.is_empty());
+    let base = saved
+        .accepted
+        .iter()
+        .find(|row| row.id == "leaf")
+        .expect("task")
+        .seq;
+    service
+        .update_paired_completion(owner, complete("leaf", base))
+        .await
+        .expect("complete");
+    let row = records
+        .find(owner, Kind::Tasks, "leaf")
+        .await
+        .expect("read")
+        .expect("stored task");
+    assert!(row.seq > base);
+    let record = parse_shared(&row.data.expect("live task")).expect("list envelope");
+    assert_eq!(record.list, "work");
+    assert_eq!(record.group, group);
+    let current = vault.list_keys(&group);
+    assert_eq!(record.shared.kid, current.kid().to_string());
+    let view = open_part(current, Part::Shared, "tasks", "leaf", &record.shared).expect("task");
+    assert!(view["completedAt"].is_i64());
+    assert!(view["links"].is_null() || view["links"] == json!([]));
+    let own = open_part(
+        &keys(),
+        Part::Own,
+        "tasks",
+        "leaf",
+        &record.own.expect("own fields"),
+    )
+    .expect("owner");
+    assert_eq!(own["links"], linked["links"]);
+}
