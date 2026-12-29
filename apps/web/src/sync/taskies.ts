@@ -926,7 +926,7 @@ export class TaskiesAdapter implements Adapter {
     await this.readListKeys(input, run);
     if (run.locked) return run.output();
     const owned = state.groups;
-    run.groups?.beforeRecords();
+    run.groups?.beforeRecords(Object.values(owned ?? {}));
     if (state.restored || (state.vault && state.form !== state.vault)) this.reread(run);
     await this.exchange(input, run, await this.changes(input, run));
     while (run.regrouped && !run.locked) {

@@ -141,6 +141,7 @@ const CONFLICT = "SHARING_CONFLICT";
 
 export class Groups {
   private problems = new Map<string, ListProblem>();
+  private readonly observed = new Map<string, Set<string>>();
   private queue: Promise<unknown> = Promise.resolve();
 
   private constructor(
@@ -352,9 +353,15 @@ export class Groups {
     return this.lists.admit(id, kid);
   }
 
-  beforeRecords(): void {
+  beforeRecords(owned: string[]): void {
     if (this.offline) throw this.offline;
     this.lists.beforeRecords();
+    // A later key refresh can include invitations newer than the Taskies membership response.
+    this.observed.clear();
+    for (const id of owned) {
+      const group = this.managed(id);
+      if (group) this.observed.set(id, new Set(group.people.map(({ account }) => account)));
+    }
   }
 
   afterRecords(completed: string[]): void {
@@ -468,14 +475,23 @@ export class Groups {
     return changed;
   }
 
+  private managed(id: string): ListGroup | undefined {
+    const group = this.group(id);
+    return group?.manages && !group.private && !this.problems.has(id) ? group : undefined;
+  }
+
   private removals(peopleByGroup: Map<string, Set<string>>): ListOperation[] {
     const operations: ListOperation[] = [];
     for (const [id, people] of peopleByGroup) {
-      const group = this.group(id);
-      if (!group?.manages || group.private || !this.available(id)) continue;
+      const observed = this.observed.get(id);
+      if (!observed) continue;
+      const group = this.managed(id);
+      if (!group) continue;
       const removed = group.people
         .map(({ account }) => account)
-        .filter((account) => account !== this.user && !people.has(account));
+        .filter(
+          (account) => account !== this.user && observed.has(account) && !people.has(account)
+        );
       if (removed.length) operations.push({ kind: "remove", group: id, people: removed });
     }
     return operations;

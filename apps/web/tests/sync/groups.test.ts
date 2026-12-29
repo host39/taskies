@@ -181,6 +181,7 @@ describe("the shared-list ring", () => {
     const second = await groups.create();
     await groups.admit(first, peer);
     await groups.admit(second, peer);
+    groups.beforeRecords([first, second]);
     const before = server.position;
     requests.length = 0;
 
@@ -197,6 +198,31 @@ describe("the shared-list ring", () => {
     expect(groups.group(first)?.people.map(({ account }) => account)).toEqual([groups.user]);
     expect(groups.group(second)?.people.map(({ account }) => account)).toEqual([groups.user]);
   });
+
+  test.each([false, true])(
+    "cleanup keeps a later invitation even after refreshing before settle (%s)",
+    async (refresh) => {
+      const { groups, load, server, conflictOnce } = await account();
+      const id = await groups.create();
+      const departed = addPerson(server);
+      const invited = addPerson(server);
+      await groups.admit(id, departed);
+      const other = await load();
+
+      groups.beforeRecords([id]);
+      // Taskies saw the departure before the other owner device invited someone else.
+      const members = new Map([[id, new Set<string>()]]);
+      await other.admit(id, invited);
+      if (refresh) await groups.read();
+      conflictOnce();
+      await groups.settle(members);
+
+      await other.read();
+      const people = other.group(id)?.people.map(({ account }) => account);
+      expect(people).not.toContain(departed);
+      expect(people).toContain(invited);
+    }
+  );
 
   test("a conflict is read and planned again", async () => {
     const { groups, requests, server, conflictOnce } = await account();
@@ -232,6 +258,7 @@ describe("the shared-list ring", () => {
     expect(owner.group(id)?.people.map(({ account }) => account)).toContain(first);
     expect(owner.group(id)).toMatchObject({ manages: true, private: false });
     expect(owner.available(id)).toBe(true);
+    owner.beforeRecords([id]);
     await expect(owner.settle(new Map([[id, new Set([second])]]))).resolves.toBe(true);
     expect(owner.group(id)?.people.map(({ account }) => account)).toEqual([owner.user]);
   }, 20_000);
@@ -278,14 +305,14 @@ describe("the shared-list ring", () => {
     const peer = addPerson(server);
     await groups.admit(id, peer);
     const older = groups.writing(id).kid;
-    groups.beforeRecords();
+    groups.beforeRecords([id]);
     groups.afterRecords([id]);
 
     await groups.settle(new Map([[id, new Set()]]));
     const current = groups.writing(id).kid;
     expect(current).not.toBe(older);
     expect(groups.admitRecord(id, older).kid).toBe(older);
-    groups.beforeRecords();
+    groups.beforeRecords([id]);
     groups.afterRecords([id]);
     expect(() => groups.admitRecord(id, older)).toThrow();
     expect(groups.keyFor(id, older).kid).toBe(older);
