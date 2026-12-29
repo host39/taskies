@@ -17,7 +17,9 @@
 //!   it moves the dates, and the reminders with them.
 
 mod quiet;
+mod summary;
 pub use quiet::{QuietHours, QuietWindow};
+pub use summary::{DailySummary, SummarySchedule};
 
 #[cfg(test)]
 mod tests;

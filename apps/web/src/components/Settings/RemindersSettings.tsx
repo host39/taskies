@@ -7,6 +7,7 @@ import {
   PrefTime,
 } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
+import { DEFAULT_SUMMARY_TIME } from "@web/reminders/daily";
 import { useReminders } from "@web/reminders/hooks";
 import {
   type Access,
@@ -14,7 +15,7 @@ import {
   openAlarmSettings,
   openNotificationSettings,
 } from "@web/reminders/mobile";
-import { reminderOptions } from "@web/reminders/options";
+import { reminderOptions, summaryTime } from "@web/reminders/options";
 import { autostart } from "@web/reminders/tray";
 import { SETTINGS } from "@web/store/types";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
@@ -40,9 +41,9 @@ export function RemindersSettings() {
   const [permission, setPermission] = useState<NotificationPermission | null>(null);
   const [login, setLogin] = useState<boolean | null>(null);
   const [access, setAccess] = useState<Access | null>(null);
-  const { time = "09:00:00", quietHours } = reminderOptions(
-    settings.find((row) => row.id === SETTINGS)
-  );
+  const reminderSettings = settings.find((row) => row.id === SETTINGS);
+  const { time = "09:00:00", quietHours } = reminderOptions(reminderSettings);
+  const daily = summaryTime(reminderSettings);
   // The desktop app always notifies; browsers and phones ask first.
   const desktop = value?.platform === "desktop";
   const mobile = value?.platform === "mobile";
@@ -148,6 +149,22 @@ export function RemindersSettings() {
               }
             />
           </>
+        )}
+        <PrefSwitch
+          icon={<LuCalendarClock aria-hidden size={24} />}
+          title="Daily Summary"
+          summary="See today’s and overdue tasks in a morning notification."
+          checked={daily !== undefined}
+          onChange={(on) =>
+            run(() => workspace.setDailySummaryTime(on ? DEFAULT_SUMMARY_TIME : undefined))
+          }
+        />
+        {daily && (
+          <PrefTime
+            title="Daily Summary Time"
+            value={daily.slice(0, 5)}
+            onChange={(next) => run(() => workspace.setDailySummaryTime(`${next}:00`))}
+          />
         )}
         {!desktop && permission === "default" && (
           <PrefButton

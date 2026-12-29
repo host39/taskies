@@ -40,6 +40,7 @@
     "allow-key-remove",
     "allow-open-attachment",
     "allow-notify",
+    "allow-notify-summary",
     "allow-tray-timer",
     "allow-oidc-listen",
     "allow-backup-folder",

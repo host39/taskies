@@ -15,7 +15,7 @@ use taskies_domain::defaults::{Catalog, Layers, TaskDefaults};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::habits::{self, HabitSchedule};
 use taskies_domain::quickadd::{self, Span};
-use taskies_domain::reminders::{self, Options as ReminderOptions, Snooze};
+use taskies_domain::reminders::{self, Options as ReminderOptions, Snooze, SummarySchedule};
 use taskies_domain::sync::{self, Kind, Member, Members, NewAccount, Revival};
 use taskies_domain::time::{self, By, EntryPatch, NewEntry, Period};
 use taskies_domain::{
@@ -278,6 +278,20 @@ pub fn quiet_until(local: &str, options: JsValue) -> Result<JsValue, JsError> {
 pub fn quiet_windows(after: &str, until: &str, options: JsValue) -> Result<JsValue, JsError> {
     let options: ReminderOptions = read(options)?;
     write(&options.quiet_windows(parse_local(after)?, parse_local(until)?))
+}
+
+/// The open task IDs in a summary planned for one nominal local day.
+#[wasm_bindgen(js_name = planDailySummary)]
+pub fn plan_daily_summary(
+    tasks: JsValue,
+    schedule: JsValue,
+    day: &str,
+    options: JsValue,
+) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    let schedule: SummarySchedule = read(schedule)?;
+    let options: ReminderOptions = read(options)?;
+    write(&schedule.plan(&tasks, parse_date(day)?, &options))
 }
 
 /// The alarms that ring in `(after, until]` (local `YYYY-MM-DDTHH:MM:SS`), one per task.

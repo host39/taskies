@@ -15,6 +15,7 @@ import type { Column } from "#generated/Column";
 import type { Columns } from "#generated/Columns";
 import type { Completion } from "#generated/Completion";
 import type { Context } from "#generated/Context";
+import type { DailySummary } from "#generated/DailySummary";
 import type { DateRange } from "#generated/DateRange";
 import type { DateRef } from "#generated/DateRef";
 import type { Due } from "#generated/Due";
@@ -63,6 +64,7 @@ import type { Sort } from "#generated/Sort";
 import type { SortKey } from "#generated/SortKey";
 import type { Span } from "#generated/Span";
 import type { StartDefault } from "#generated/StartDefault";
+import type { SummarySchedule } from "#generated/SummarySchedule";
 import type { Task } from "#generated/Task";
 import type { TaskDefaults } from "#generated/TaskDefaults";
 import type { TaskLink } from "#generated/TaskLink";
@@ -96,6 +98,7 @@ export type {
   Columns,
   Completion,
   Context,
+  DailySummary,
   DateRange,
   DateRef,
   Due,
@@ -144,6 +147,7 @@ export type {
   SortKey,
   Span,
   StartDefault,
+  SummarySchedule,
   Task,
   TaskDefaults,
   TaskLink,
@@ -324,6 +328,16 @@ export function quietWindows(
   options: ReminderOptions = {}
 ): QuietWindow[] {
   return wasm.quietWindows(after, until, options);
+}
+
+/** Work out which open tasks belong in the locally scheduled summary. */
+export function planDailySummary(
+  tasks: Task[],
+  schedule: SummarySchedule,
+  day: string,
+  options: ReminderOptions = {}
+): DailySummary | null {
+  return wasm.planDailySummary(tasks, schedule, day, options) ?? null;
 }
 
 /**

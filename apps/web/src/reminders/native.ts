@@ -27,6 +27,12 @@ export class NativeNotifier implements Notifier {
     });
   }
 
+  async showSummary(body: string): Promise<boolean> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("notify_summary", { body });
+    return true;
+  }
+
   listen(handler: (taskId: string, action: Action, occurrence?: string) => void): () => void {
     let stop: (() => void) | undefined;
     let stopped = false;

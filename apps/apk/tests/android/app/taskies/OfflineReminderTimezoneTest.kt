@@ -13,6 +13,7 @@ import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.NetworkType
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import java.io.File
 import java.time.Instant
@@ -40,9 +41,11 @@ class OfflineReminderTimezoneTest {
   private val database = File(app.dataDir, "taskies.sqlite3")
   private val alarms = File(app.filesDir, "alarms.json")
   private val actions = File(app.filesDir, "alarm-actions.json")
+  private val summary = File(app.filesDir, "daily-summary.json")
   private val fixtureFiles = listOf(
     database, File("$database-wal"), File("$database-shm"), File("$database-journal"),
     alarms, File("$alarms.tmp"), actions, File("$actions.tmp"),
+    summary, File("$summary.new"), File("$summary.bak"),
   )
 
   @Test
@@ -345,6 +348,101 @@ class OfflineReminderTimezoneTest {
     }
   }
 
+  @Test
+  fun dailySummaryReadsEditedTaskAndPostsOnceOffline() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("dailySummaryReminder") == "true")
+    requireFreshProfile()
+    val scheduler = WorkManager.getInstance(app)
+    val notifications = app.getSystemService(NotificationManager::class.java)
+    val summaryWork = "taskies-daily-summary"
+    val clockWork = "taskies-reminder-timezone"
+    try {
+      goOffline()
+      val zone = ZoneId.systemDefault()
+      val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+      val due = now.plusSeconds(50)
+      val dueLocal = LocalDateTime.ofInstant(due, zone)
+      val day = dueLocal.toLocalDate().toString()
+      val dueMillis = due.toEpochMilli()
+      val originalTitle = "Original daily summary title"
+      val updatedTitle = "Updated after the daily summary was armed"
+      seedWorkspace { store ->
+        val created = now.toEpochMilli()
+        insertProject(store, created)
+        val localDue = dueLocal.toLocalDate().atStartOfDay().toInstant(ZoneOffset.UTC)
+        insert(store, "tasks", task(FIXED_TASK, originalTitle, localDue, created)
+          .put("reminders", JSONArray()).put("notes", "Task notes must survive a summary."))
+        insert(store, "settings", JSONObject().put("id", "settings").put("order", 0)
+          .put("defaults", JSONObject()).put("dailySummaryTime", dueLocal.format(CLOCK)))
+      }
+      val task = JSONObject(workspaceRows().single())
+      val settings = workspaceRows("settings")
+      assertEquals(0, accountCount())
+
+      fun activeSummaries() = notifications.activeNotifications.filter { it.tag == "daily-summary" }
+      fun finished(name: String, count: Int) = await("the installed $name worker to finish") {
+        val work = scheduler.getWorkInfosForUniqueWork(name).get(5, TimeUnit.SECONDS)
+        true.takeIf { work.size == count && work.all { it.state == WorkInfo.State.SUCCEEDED } }
+      }
+
+      // Arm through the installed read-only worker. The activity must never see either title.
+      SyncWorker.clockChanged(app).result.get(10, TimeUnit.SECONDS)
+      finished(clockWork, 1)
+      await("the real Android summary timer") {
+        true.takeIf { pendingFireTimes(DailySummaries.WAKE) == listOf(dueMillis) }
+      }
+      assertEquals(day, JSONObject(summary.readText()).getString("pendingDay"))
+      assertTrue(!summary.readText().contains(originalTitle))
+      assertTrue(scheduler.getWorkInfosForUniqueWork(summaryWork).get(5, TimeUnit.SECONDS).isEmpty())
+      assertTrue(activeSummaries().isEmpty())
+      assertTrue(pendingFireTimes().isEmpty())
+
+      // Edit the database after arming and leave the process alone until AlarmManager wakes it.
+      val edited = task.put("title", updatedTitle).put("updatedAt", System.currentTimeMillis()).toString()
+      SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READWRITE).use { store ->
+        store.execSQL("UPDATE records SET value = ? WHERE kind = 'tasks' AND id = ?", arrayOf(edited, FIXED_TASK))
+      }
+      assertEquals(listOf(edited), workspaceRows())
+      assertTrue("The task must be edited before the daily summary wake", System.currentTimeMillis() < dueMillis)
+
+      val posted = await("the installed daily summary notification", timeout = 95_000L) {
+        activeSummaries().takeIf { it.isNotEmpty() }?.single()
+      }
+      assertTrue("The daily summary must arrive at or after its timer", posted.postTime >= dueMillis)
+      assertEquals("daily-summary", posted.notification.channelId)
+      assertEquals("Daily Summary", posted.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+      assertEquals("Today: $updatedTitle", posted.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+      finished(summaryWork, 1)
+      assertEquals(day, JSONObject(summary.readText()).getString("lastDelivered"))
+      assertTrue(!summary.readText().contains(updatedTitle))
+
+      // A second snapshot with the same due tasks must not post the same summary again.
+      SyncWorker.clockChanged(app).result.get(10, TimeUnit.SECONDS)
+      finished(clockWork, 2)
+      val unchanged = activeSummaries().single()
+      assertEquals(posted.id, unchanged.id)
+      assertEquals(posted.postTime, unchanged.postTime)
+      assertEquals(listOf(edited), workspaceRows())
+      assertEquals(settings, workspaceRows("settings"))
+      assertEquals(0, accountCount())
+      assertTrue(!actions.exists())
+      assertTrue(isOffline())
+      activityIsClosed()
+    } finally {
+      try {
+        for (name in listOf(clockWork, summaryWork)) {
+          scheduler.cancelUniqueWork(name).result.get(10, TimeUnit.SECONDS)
+        }
+      } finally {
+        instrumentation.runOnMainSync { SyncPage.closeCurrent() }
+        Alarms.replace(app, emptyList())
+        DailySummaries.update(app, null, null)
+        notifications.cancelAll()
+        for (file in fixtureFiles) file.delete()
+      }
+    }
+  }
+
   private fun requireFreshProfile() {
     check(shell("getprop ro.kernel.qemu") == "1" && shell("getprop ro.build.version.sdk") == "35") {
       "Use the dedicated launcher with a disposable Android 15 emulator."
@@ -470,11 +568,11 @@ class OfflineReminderTimezoneTest {
     }
   }
 
-  private fun pendingFireTimes(): List<Long> {
+  private fun pendingFireTimes(action: String = Alarms.FIRE): List<Long> {
     val dump = shell("dumpsys alarm")
     val pending = dump.substringBefore("Pending user blocked background alarms:")
     val packageName = Regex.escape(app.packageName)
-    val fire = Regex.escape(Alarms.FIRE)
+    val fire = Regex.escape(action)
     // API 35 prints the original RTC epoch in the pending entry, not in delivery history.
     val entry = Regex("""Alarm\{[^ }]+ type 0 origWhen (\d+) whenElapsed \d+ $packageName\}\s+tag=\*walarm\*:$fire\b""")
     return entry.findAll(pending).map { it.groupValues[1].toLong() }.sorted().toList()

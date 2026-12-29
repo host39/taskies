@@ -18,6 +18,7 @@ import { log } from "@web/logging";
 import { isAndroid, isNative, startNative } from "@web/native";
 import { startPwa } from "@web/pwa/release";
 import { BrowserNotifier } from "@web/reminders/browser";
+import { DailySummaries } from "@web/reminders/daily";
 import { DesktopSnoozes } from "@web/reminders/desktop";
 import { type Platform, RemindersContext, type RemindersValue } from "@web/reminders/hooks";
 import { MobileNotifier, MobileSchedule } from "@web/reminders/mobile";
@@ -95,19 +96,7 @@ async function start(element: HTMLElement): Promise<void> {
   }
 }
 
-async function openApp(root: ReactDOM.Root): Promise<void> {
-  // The task rules run in WebAssembly; load them once before the first render.
-  await loadDomain();
-  const { store, memory } = await openStore();
-  const workspace = await Workspace.open(store);
-  // Sync accounts (`docs/sync.md`): every local write goes to the outbox of its account.
-  const sync = await Sync.open(
-    workspace,
-    store,
-    { ...syncAdapters(), ...(hasDavx() ? { davx: new DavxAdapter() } : {}) },
-    { schedule: true, keys: isNative() ? await NativeKeys.open() : undefined }
-  );
-  const notices: Notices = { memory, persistence: await persistence(memory) };
+async function startReminders(workspace: Workspace, store: Store, sync: Sync) {
   // Reminders (#7): the desktop app notifies from the app, phones get the coming week scheduled
   // with the system, and the browser notifies while a tab is open.
   const platform: Platform = !isNative() ? "browser" : isAndroid() ? "mobile" : "desktop";
@@ -142,6 +131,27 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
   } else {
     reminders.reminders.start();
   }
+  if (notifier instanceof NativeNotifier || notifier instanceof BrowserNotifier) {
+    new DailySummaries(workspace, store, (body) => notifier.showSummary(body)).start();
+  }
+  return { reminders, schedule };
+}
+
+async function openApp(root: ReactDOM.Root): Promise<void> {
+  // The task rules run in WebAssembly; load them once before the first render.
+  await loadDomain();
+  const { store, memory } = await openStore();
+  const workspace = await Workspace.open(store);
+  // Sync accounts (`docs/sync.md`): every local write goes to the outbox of its account.
+  const sync = await Sync.open(
+    workspace,
+    store,
+    { ...syncAdapters(), ...(hasDavx() ? { davx: new DavxAdapter() } : {}) },
+    { schedule: true, keys: isNative() ? await NativeKeys.open() : undefined }
+  );
+  const notices: Notices = { memory, persistence: await persistence(memory) };
+  const { reminders, schedule } = await startReminders(workspace, store, sync);
+  const { platform } = reminders;
   if (platform === "desktop") {
     startTray(workspace).catch((error: unknown) =>
       log("warn", "web.tray.start.failed", { error: String(error) })

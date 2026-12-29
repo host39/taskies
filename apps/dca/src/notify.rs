@@ -52,6 +52,23 @@ pub async fn notify<R: Runtime>(app: AppHandle<R>, reminder: Reminder) -> Result
     })
 }
 
+/// A summary is plain notification text, independent from any task action.
+#[tauri::command]
+pub async fn notify_summary(body: String) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let body = body
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    text_notification("Daily Summary", &body)
+        .show()
+        .map(|_| ())
+        .map_err(|error| {
+            tracing::warn!(error = %error, "native.notify.summary.failed");
+            "The daily summary could not be shown.".to_owned()
+        })
+}
+
 #[cfg(target_os = "linux")]
 fn show<R: Runtime>(
     app: AppHandle<R>,
@@ -102,17 +119,13 @@ fn show<R: Runtime>(
     _app: AppHandle<R>,
     reminder: Reminder,
 ) -> Result<(), notify_rust::error::Error> {
-    text_notification(&reminder).show()?;
+    text_notification(&reminder.title, &reminder.body).show()?;
     Ok(())
 }
 
-#[cfg(any(test, not(target_os = "linux")))]
-fn text_notification(reminder: &Reminder) -> notify_rust::Notification {
+fn text_notification(title: &str, body: &str) -> notify_rust::Notification {
     let mut notification = notify_rust::Notification::new();
-    notification
-        .appname("Taskies")
-        .summary(&reminder.title)
-        .body(&reminder.body);
+    notification.appname("Taskies").summary(title).body(body);
     notification
 }
 

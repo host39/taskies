@@ -26,6 +26,8 @@ class ScheduleArgs {
   var quietHours: String? = null
   /** Raw candidates used only to revalidate earlier deferred deliveries. */
   var recentAlarms: String? = null
+  /** Fresh local daily summary calculation, if enabled. */
+  var summary: String? = null
 }
 
 @InvokeArg
@@ -57,8 +59,10 @@ class AlarmPlugin(private val activity: Activity) : Plugin(activity) {
           "The reminder schedule belongs to a different activity."
         }
         val args = invoke.parseArgs(ScheduleArgs::class.java)
+        val quietHours = args.quietHours?.let(::JSONObject)
         Alarms.update(activity, Alarm.list(args.alarms), args.taskIds.toSet(), args.occurrences,
-          args.quietHours?.let(::JSONObject), args.recentAlarms?.let { Alarm.list(it) }.orEmpty())
+          quietHours, args.recentAlarms?.let { Alarm.list(it) }.orEmpty())
+        DailySummaries.update(activity, args.summary, quietHours)
         invoke.resolve()
       } catch (error: Exception) {
         invoke.reject("The reminders could not be scheduled.", error)

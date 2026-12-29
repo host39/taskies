@@ -33,9 +33,7 @@ internal class ReminderQuietHours(
 
   fun delay(time: Long): Long {
     val options = settingsJson ?: return time
-    val calendar = GregorianCalendar(zone).apply { timeInMillis = time }
-    val day = LocalDate.of(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH) + 1,
-      calendar.get(Calendar.DAY_OF_MONTH))
+    val day = localDate(time)
     val windows = byDay.getOrPut(day) {
       val from = day.minusDays(1).atStartOfDay().format(DATE_TIME)
       val until = day.plusDays(1).atStartOfDay().format(DATE_TIME)
@@ -44,7 +42,7 @@ internal class ReminderQuietHours(
       })
       (0 until rows.length()).map { index ->
         val row = rows.getJSONObject(index)
-        Window(epoch(row.getString("start")), epoch(row.getString("end")))
+        Window(epoch(LocalDateTime.parse(row.getString("start"))), epoch(LocalDateTime.parse(row.getString("end"))))
       }
     }
     return windows.filter { it.start <= time && time < it.end }.maxOfOrNull { it.end } ?: time
@@ -58,12 +56,16 @@ internal class ReminderQuietHours(
     return if (whenResumed > now) whenResumed else whenDue
   }
 
-  private fun epoch(civil: String): Long {
-    val time = LocalDateTime.parse(civil)
-    return alarmWallClock(zone).apply {
+  fun localDate(time: Long): LocalDate {
+    val calendar = GregorianCalendar(zone).apply { timeInMillis = time }
+    return LocalDate.of(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH) + 1,
+      calendar.get(Calendar.DAY_OF_MONTH))
+  }
+
+  fun epoch(time: LocalDateTime): Long =
+    alarmWallClock(zone).apply {
       set(time.year, time.monthValue - 1, time.dayOfMonth, time.hour, time.minute, time.second)
     }.timeInMillis
-  }
 
   private companion object {
     val DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss")

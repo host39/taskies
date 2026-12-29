@@ -1,6 +1,7 @@
 package app.taskies
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import android.webkit.WebView
 import androidx.work.Constraints
@@ -9,6 +10,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.Operation
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -120,6 +122,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private const val AFTER_LEAVING = "taskies-sync-after-leaving"
     private const val CLOCK_REFRESH = "taskies-reminder-timezone"
     private const val REMINDER_REFRESH = "taskies-reminder-refresh"
+    private const val DAILY_SUMMARY = "taskies-daily-summary"
     private const val REMINDERS_ONLY = "reminders-only"
     private const val POLL = 500L
 
@@ -142,6 +145,17 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         .build()
       return WorkManager.getInstance(context)
         .enqueueUniqueWork(CLOCK_REFRESH, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
+    /** Refreshes the tasks behind a due summary without waiting for account sync. */
+    fun refreshSummary(context: Context): Operation {
+      val request = OneTimeWorkRequestBuilder<SyncWorker>()
+        .setInputData(workDataOf(REMINDERS_ONLY to true))
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        request.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+      }
+      return WorkManager.getInstance(context)
+        .enqueueUniqueWork(DAILY_SUMMARY, ExistingWorkPolicy.KEEP, request.build())
     }
 
     /** Keeps account sync and the local reminder schedule queued independently. */
