@@ -47,6 +47,11 @@ export class FakeSharing {
     return new Response(null, { status: 204 });
   }
 
+  kid(id: string): string | undefined {
+    const current = this.groups.get(id)?.headers.at(-1);
+    return current && parsed(current).kid;
+  }
+
   /** What the server answers for a group, from epoch `from` on. */
   group(id: string, from = 1): GroupState | undefined {
     const held = this.groups.get(id);
