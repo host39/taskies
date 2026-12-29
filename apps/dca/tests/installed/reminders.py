@@ -2,7 +2,7 @@
 """Exercise the installed Linux reminder actions through Dunst."""
 
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import datetime, timedelta
 import json
 import os
@@ -31,11 +31,20 @@ def process(command, environment, output, *, new_session=False):
         try:
             yield child
         finally:
-            child.terminate()
+            def stop(sig):
+                if child.poll() is not None:
+                    return
+                with suppress(ProcessLookupError):
+                    if new_session:
+                        os.killpg(child.pid, sig)
+                    else:
+                        child.send_signal(sig)
+
+            stop(signal.SIGTERM)
             try:
                 child.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                child.kill()
+                stop(signal.SIGKILL)
 
 
 @contextmanager
@@ -44,6 +53,8 @@ def notification_session(profile, action):
         **os.environ,
         "TAURI_WEBVIEW_AUTOMATION": "true",
         "APPIMAGE_EXTRACT_AND_RUN": "1",
+        # WebKit's GPU subprocess does not need a shader cache in the disposable profile.
+        "MESA_SHADER_CACHE_DISABLE": "true",
         "TZ": "UTC",
     }
     for name in ("cache", "config", "data", "state", "runtime"):
@@ -85,11 +96,11 @@ def notification_session(profile, action):
         detach_document_portal(profile / "runtime")
 
 
-def tray_quit(environment, driver):
+def tray_quit(environment, process_group):
     """Resolve Quit on the process that owns the installed app's visible window."""
     menu = "/org/ayatana/NotificationItem/tray_icon_tray_app_main/Menu"
     pid = wait_for("the foreground Taskies window on X11", visible_taskies_pid)
-    if os.getpgid(pid) != driver.process_group:
+    if os.getpgid(pid) != process_group:
         raise RuntimeError("The visible Taskies window belongs to a different process")
 
     def call(owner, path, method, *args, check=True):
@@ -270,6 +281,8 @@ def open_hidden(binary, environment, journal, title):
             return window_visible(client)
 
         wait_for("Open to show the hidden Taskies window", shown)
+        tray_quit(environment, client.pid)()
+        client.wait(timeout=5)
 
 
 def exercise(binary, profile, action):
@@ -283,7 +296,7 @@ def exercise(binary, profile, action):
     with notification_session(profile, action) as (environment, journal):
         with launch(binary, environment, private_bus=False) as driver:
             input_value(driver, 'main select[aria-label="Show"]', "all")
-            quit_app = tray_quit(environment, driver)
+            quit_app = tray_quit(environment, driver.process_group)
             add_reminder(driver, title)
             driver.element(checkbox)
             if checked(driver):
@@ -425,7 +438,7 @@ def exercise_legacy(binary, profile):
             row = {"taskId": task["id"], "until": until, "occurrence": task["due"]}
             driver.run("localStorage.setItem('taskies.reminders.snoozes', JSON.stringify([arguments[0]]));", row)
             assert desktop_snoozes(profile) is None, "The legacy profile already had a migrated row."
-            tray_quit(environment, driver)()
+            tray_quit(environment, driver.process_group)()
         with launch(binary, environment, private_bus=False) as driver:
             saved = wait_for("the migrated snooze in SQLite", lambda: desktop_snoozes(profile))
             assert saved == [row], "Migration changed the existing deadline or occurrence."
