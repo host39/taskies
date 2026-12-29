@@ -86,6 +86,57 @@ async function check(time: number): Promise<void> {
 }
 
 describe("Reminders", () => {
+  test("delays an alarm during quiet hours and rings it once afterwards", async () => {
+    await workspace.setQuietHours({ start: "08:15:00", end: "09:00:00" });
+    const task = await workspace.addTask({
+      title: "Water the herbs",
+      due: { date: "2026-12-10", time: "08:30:00" },
+      reminders: [{ kind: "atDue" }],
+    });
+    await check(at(8));
+    await check(at(8, 40));
+    expect(notifier.rings).toHaveLength(0);
+    expect(reminders.next()).toBe("2026-12-10T09:00:00");
+    await check(at(9));
+    await check(at(9, 1));
+    expect(notifier.rings.map(({ task, alarm }) => [task.id, alarm.at])).toEqual([
+      [task.id, "2026-12-10T09:00:00"],
+    ]);
+  });
+
+  test("enabling quiet hours does not replay a reminder that already rang", async () => {
+    await workspace.addTask({
+      title: "Close the greenhouse",
+      due: { date: "2026-12-10", time: "08:30:00" },
+      reminders: [{ kind: "atDue" }],
+    });
+    await check(at(8));
+    await check(at(8, 33));
+    await workspace.setQuietHours({ start: "08:15:00", end: "09:00:00" });
+    await check(at(8, 45));
+    await check(at(9));
+    expect(notifier.rings).toHaveLength(1);
+  });
+
+  test("quiet hours stop a repeating sound and allow it again afterwards", async () => {
+    await workspace.setQuietHours({ start: "08:35:00", end: "09:00:00" });
+    const task = await workspace.addTask({
+      title: "Inspect the lights",
+      due: { date: "2026-12-10", time: "08:30:00" },
+      reminders: [{ kind: "atDue" }],
+      reminderMode: "nonstop",
+    });
+    await check(at(8));
+    await check(at(8, 31));
+    expect(sound.ringing.has(task.id)).toBe(true);
+    await check(at(8, 40));
+    expect(sound.ringing.has(task.id)).toBe(false);
+    expect(notifier.rings).toHaveLength(1);
+    await check(at(9));
+    expect(sound.ringing.has(task.id)).toBe(true);
+    expect(notifier.rings).toHaveLength(2);
+  });
+
   test("rings a task at its due time, once, and nothing from before the first check", async () => {
     await workspace.addTask({
       title: "Call the bank",

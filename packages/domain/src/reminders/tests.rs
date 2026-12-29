@@ -90,6 +90,7 @@ fn rings_before_due_and_at_start() {
     one.start = Some(Due::day(date(2026, 12, 8)));
     let options = Options {
         time: time(8, 0, 0, 0),
+        ..Options::default()
     };
     let start = due(
         std::slice::from_ref(&one),
@@ -328,3 +329,6 @@ fn first_rings_show_in_the_editor() {
         None
     );
 }
+
+#[path = "../../tests/reminders/quiet.rs"]
+mod quiet;

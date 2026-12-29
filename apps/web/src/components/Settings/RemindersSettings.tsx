@@ -14,6 +14,7 @@ import {
   openAlarmSettings,
   openNotificationSettings,
 } from "@web/reminders/mobile";
+import { reminderOptions } from "@web/reminders/options";
 import { autostart } from "@web/reminders/tray";
 import { SETTINGS } from "@web/store/types";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
@@ -25,6 +26,7 @@ import {
   LuBellRing,
   LuCalendarClock,
   LuClock,
+  LuMoon,
   LuPower,
   LuSmartphone,
 } from "react-icons/lu";
@@ -38,9 +40,8 @@ export function RemindersSettings() {
   const [permission, setPermission] = useState<NotificationPermission | null>(null);
   const [login, setLogin] = useState<boolean | null>(null);
   const [access, setAccess] = useState<Access | null>(null);
-  const time = (settings.find((item) => item.id === SETTINGS)?.reminderTime ?? "09:00:00").slice(
-    0,
-    5
+  const { time = "09:00:00", quietHours } = reminderOptions(
+    settings.find((row) => row.id === SETTINGS)
   );
   // The desktop app always notifies; browsers and phones ask first.
   const desktop = value?.platform === "desktop";
@@ -116,9 +117,38 @@ export function RemindersSettings() {
         <PrefTime
           icon={<LuClock aria-hidden size={24} />}
           title="Reminder Time for All-Day Tasks"
-          value={time}
+          value={time.slice(0, 5)}
           onChange={(next) => run(() => workspace.setReminderTime(`${next}:00`))}
         />
+        <PrefSwitch
+          icon={<LuMoon aria-hidden size={24} />}
+          title="Quiet Hours"
+          summary="Reminders due during quiet hours ring when the window ends."
+          checked={quietHours !== undefined}
+          onChange={(on) =>
+            run(() =>
+              workspace.setQuietHours(on ? { start: "22:00:00", end: "07:00:00" } : undefined)
+            )
+          }
+        />
+        {quietHours && (
+          <>
+            <PrefTime
+              title="Quiet Hours Start"
+              value={quietHours.start.slice(0, 5)}
+              onChange={(next) =>
+                run(() => workspace.setQuietHours({ ...quietHours, start: `${next}:00` }))
+              }
+            />
+            <PrefTime
+              title="Quiet Hours End"
+              value={quietHours.end.slice(0, 5)}
+              onChange={(next) =>
+                run(() => workspace.setQuietHours({ ...quietHours, end: `${next}:00` }))
+              }
+            />
+          </>
+        )}
         {!desktop && permission === "default" && (
           <PrefButton
             icon={<LuBellRing aria-hidden size={24} />}

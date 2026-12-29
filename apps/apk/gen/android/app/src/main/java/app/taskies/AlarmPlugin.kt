@@ -13,6 +13,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import org.json.JSONObject
 
 @InvokeArg
 class ScheduleArgs {
@@ -21,6 +22,10 @@ class ScheduleArgs {
   lateinit var taskIds: List<String>
   /** Recurring task IDs and their current floating due dates, including tasks outside the week. */
   var occurrences: String? = null
+  /** JSON object with the domain's local quiet hours. */
+  var quietHours: String? = null
+  /** Raw candidates used only to revalidate earlier deferred deliveries. */
+  var recentAlarms: String? = null
 }
 
 @InvokeArg
@@ -52,7 +57,8 @@ class AlarmPlugin(private val activity: Activity) : Plugin(activity) {
           "The reminder schedule belongs to a different activity."
         }
         val args = invoke.parseArgs(ScheduleArgs::class.java)
-        Alarms.update(activity, Alarm.list(args.alarms), args.taskIds.toSet(), args.occurrences)
+        Alarms.update(activity, Alarm.list(args.alarms), args.taskIds.toSet(), args.occurrences,
+          args.quietHours?.let(::JSONObject), args.recentAlarms?.let { Alarm.list(it) }.orEmpty())
         invoke.resolve()
       } catch (error: Exception) {
         invoke.reject("The reminders could not be scheduled.", error)

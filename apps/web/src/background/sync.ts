@@ -7,6 +7,7 @@ import { hostFetch, hostInvoke, type Port } from "@web/background/host";
 import { log } from "@web/logging";
 import { routeFetch } from "@web/native";
 import { MobileSchedule, scheduleAndroidReminders } from "@web/reminders/mobile";
+import { reminderOptions } from "@web/reminders/options";
 import { type Notifier, Reminders } from "@web/reminders/reminders";
 import { NativeStore } from "@web/store/native";
 import { SETTINGS } from "@web/store/types";
@@ -87,8 +88,8 @@ export function startBackgroundPage(port: Port): void {
       if (!(await invoke<boolean>("plugin:notification|is_permission_granted"))) return;
       const snapshot = await store.load();
       reviewStored(snapshot);
-      const time = snapshot.settings.find((row) => row.id === SETTINGS)?.reminderTime;
-      await scheduleAndroidReminders(snapshot.tasks, time ? { time } : {});
+      const options = reminderOptions(snapshot.settings.find((row) => row.id === SETTINGS));
+      await scheduleAndroidReminders(snapshot.tasks, options);
       return;
     }
     const workspace = await Workspace.open(store);

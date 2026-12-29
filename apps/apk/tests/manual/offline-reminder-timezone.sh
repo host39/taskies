@@ -2,8 +2,8 @@
 set -euo pipefail
 
 mode=${2-clock}
-if [[ $# -lt 1 || $# -gt 2 || ! $1 =~ ^emulator-[0-9]+$ || ! $mode =~ ^(clock|foreground|periodic)$ ]]; then
-  echo "Usage: bash $0 emulator-PORT [clock|foreground|periodic] (disposable API 35 AVD)" >&2
+if [[ $# -lt 1 || $# -gt 2 || ! $1 =~ ^emulator-[0-9]+$ || ! $mode =~ ^(clock|foreground|periodic|quiet)$ ]]; then
+  echo "Usage: bash $0 emulator-PORT [clock|foreground|periodic|quiet] (disposable API 35 AVD)" >&2
   exit 2
 fi
 
@@ -26,6 +26,9 @@ if [[ $mode == foreground ]]; then
 elif [[ $mode == periodic ]]; then
   method=periodicRefreshSchedulesLocalRemindersOffline
   argument=periodicReminder
+elif [[ $mode == quiet ]]; then
+  method=quietHoursHoldAndDeliverOneOfflineReminder
+  argument=quietHoursReminder
 fi
 target="app.taskies.OfflineReminderTimezoneTest#$method"
 discover=$(timeout 30 adb -s "$serial" shell am instrument -w -r -e log true \

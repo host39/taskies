@@ -39,6 +39,10 @@ The desktop app and the browser beep with Web Audio (no sound file), and on Linu
 
 Complete applies to the occurrence shown in the notification. If that occurrence has already moved, the button leaves the next one unchanged.
 
+## Quiet Hours
+
+In **Settings → General → Reminders**, turn on **Quiet Hours** and choose a start and end. Times use the device’s time zone. If the end is earlier than the start, the window runs overnight. A reminder due during the window waits until it ends. If several reminders for the same task fall due while the device is quiet, Taskies delivers the latest one. A pending snooze takes precedence over that task’s other reminders and waits if its deadline falls in the window. An Android alarm that was already sounding keeps its notification controls.
+
 ## Snooze
 
 Snooze waits 15 minutes. Android saves the absolute retry time on the phone. If the phone restarts after the retry is due, Android can ring the missed snooze when the device unlocks. While a snooze is ahead, the task's other alarms are quiet, and when it ends the task rings once. Snoozes and the time of the last check stay on the device. Desktop stores snoozes in its local database and retries a failed save with the original deadline. A snooze on the laptop does not quiet the phone.

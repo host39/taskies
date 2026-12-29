@@ -248,6 +248,103 @@ class OfflineReminderTimezoneTest {
     }
   }
 
+  @Test
+  fun quietHoursHoldAndDeliverOneOfflineReminder() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("quietHoursReminder") == "true")
+    requireFreshProfile()
+    val scheduler = WorkManager.getInstance(app)
+    val notifications = app.getSystemService(NotificationManager::class.java)
+    try {
+      goOffline()
+      val zone = ZoneId.systemDefault()
+      val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+      val first = now.plusSeconds(45)
+      val latest = now.plusSeconds(52)
+      val end = now.plusSeconds(66).toEpochMilli()
+      val deadlines = listOf(first.toEpochMilli(), latest.toEpochMilli())
+      val startClock = LocalDateTime.ofInstant(now.minusSeconds(10), zone).format(CLOCK)
+      val endClock = LocalDateTime.ofInstant(Instant.ofEpochMilli(end), zone).format(CLOCK)
+      val reminders = JSONArray(listOf(first, latest).map {
+        JSONObject().put("kind", "atDateTime").put("at", LocalDateTime.ofInstant(it, zone).format(DATE_TIME))
+      })
+      val notes = "Keep the handwritten observations, even after both reminders have run."
+      seedWorkspace { store ->
+        val created = now.toEpochMilli()
+        insertProject(store, created)
+        insert(store, "tasks", task(FIXED_TASK, FIXED_TITLE, first, created)
+          .put("due", JSONObject.NULL).put("notes", notes).put("reminders", reminders))
+        insert(store, "settings", JSONObject().put("id", "settings").put("order", 0)
+          .put("defaults", JSONObject()).put("quietHours", JSONObject().put("start", startClock).put("end", endClock)))
+      }
+      val tasks = workspaceRows()
+      val settings = workspaceRows("settings")
+      assertEquals(notes, JSONObject(tasks.single()).getString("notes"))
+      assertEquals(startClock, JSONObject(settings.single()).getJSONObject("quietHours").getString("start"))
+      assertEquals(0, accountCount())
+      assertTrue(pendingFireTimes().isEmpty())
+
+      // The production clock-change worker reads SQLite and arms alarms through the bundled WebView.
+      SyncWorker.clockChanged(app).result.get(10, TimeUnit.SECONDS)
+      val armed = await("both raw deadlines to be armed for the end of Quiet Hours") {
+        val scheduled = if (alarms.exists()) Alarm.list(alarms.readText()).sortedBy { it.at } else emptyList()
+        scheduled.takeIf {
+          it.map { alarm -> alarm.at } == deadlines &&
+            it.all { alarm -> alarm.taskId == FIXED_TASK && !alarm.fired } &&
+            pendingFireTimes() == listOf(end, end)
+        }
+      }
+      assertTrue("The background worker must arm the alarms before the first raw deadline",
+        System.currentTimeMillis() < deadlines.first())
+      assertEquals(2, armed.map { it.id }.distinct().size)
+
+      fun activeReminders() = notifications.activeNotifications.filter { notification ->
+        armed.any { it.id == notification.id }
+      }
+
+      // Check across the raw deadlines and stop at the quiet boundary. Querying the
+      // NotificationManager can itself cross the boundary, so use Android's post timestamp.
+      var sawBothDeadlinesPass = false
+      while (System.currentTimeMillis() < end) {
+        assertTrue("A reminder posted during Quiet Hours", activeReminders().none { it.postTime < end })
+        val checkedAt = System.currentTimeMillis()
+        if (checkedAt >= deadlines.last() && checkedAt < end) sawBothDeadlinesPass = true
+        SystemClock.sleep(200)
+      }
+      assertTrue("The test must observe both deadlines pass before Quiet Hours end", sawBothDeadlinesPass)
+      val posted = await("one installed reminder after Quiet Hours", timeout = 25_000L) {
+        activeReminders().takeIf { it.isNotEmpty() }?.single()
+      }
+      assertTrue("Android must post the reminder at or after the quiet boundary", posted.postTime >= end)
+      assertEquals(armed.last().id, posted.id)
+      assertEquals(deadlines.last(), posted.notification.`when`)
+      assertEquals(FIXED_TITLE, posted.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+      assertEquals("Scheduled reminder", posted.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+      val delivered = Alarm.list(alarms.readText()).sortedBy { it.at }
+      assertEquals(deadlines, delivered.map { it.at })
+      assertTrue(delivered.all { it.fired })
+      // Android can dispatch same-time alarms separately. Replay both after the receiver claims them.
+      armed.forEach { Alarms.ring(app, it) }
+      val stillPosted = activeReminders().single()
+      assertEquals(posted.id, stillPosted.id)
+      assertEquals(posted.postTime, stillPosted.postTime)
+      assertEquals(tasks, workspaceRows())
+      assertEquals(settings, workspaceRows("settings"))
+      assertEquals(0, accountCount())
+      assertTrue(!actions.exists())
+      assertTrue(isOffline())
+      activityIsClosed()
+    } finally {
+      try {
+        scheduler.cancelUniqueWork("taskies-reminder-timezone").result.get(10, TimeUnit.SECONDS)
+      } finally {
+        instrumentation.runOnMainSync { SyncPage.closeCurrent() }
+        Alarms.replace(app, emptyList())
+        notifications.cancelAll()
+        for (file in fixtureFiles) file.delete()
+      }
+    }
+  }
+
   private fun requireFreshProfile() {
     check(shell("getprop ro.kernel.qemu") == "1" && shell("getprop ro.build.version.sdk") == "35") {
       "Use the dedicated launcher with a disposable Android 15 emulator."
@@ -278,6 +375,22 @@ class OfflineReminderTimezoneTest {
   }
 
   private fun seedWorkspace(floating: Instant, due: Instant, edge: Instant, fixed: LocalDateTime? = null) {
+    seedWorkspace { store ->
+      val insertedAt = System.currentTimeMillis()
+      insertProject(store, insertedAt)
+      insert(store, "tasks", task(FLOATING_TASK, "Water plants", floating, insertedAt))
+      insert(store, "tasks", task(SNOOZED_TASK, "Bring the laundry in", due, insertedAt))
+      insert(store, "tasks", task(EDGE_TASK, "Return books", edge, insertedAt))
+      if (fixed != null) {
+        val reminder = JSONObject().put("kind", "atDateTime").put("at", fixed.format(DATE_TIME))
+        val undated = task(FIXED_TASK, FIXED_TITLE, fixed.toInstant(ZoneOffset.UTC), insertedAt)
+          .put("due", JSONObject.NULL).put("reminders", JSONArray().put(reminder))
+        insert(store, "tasks", undated)
+      }
+    }
+  }
+
+  private fun seedWorkspace(seed: (SQLiteDatabase) -> Unit) {
     System.loadLibrary("taskies_apk")
     try {
       assertEquals("no-accounts", SyncNative.open(app.dataDir.absolutePath))
@@ -287,24 +400,18 @@ class OfflineReminderTimezoneTest {
     SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READWRITE).use { store ->
       store.beginTransaction()
       try {
-        val insertedAt = System.currentTimeMillis()
-        val project = JSONObject().put("id", PROJECT).put("name", "Reminder fixture")
-          .put("createdAt", insertedAt).put("updatedAt", insertedAt)
-        insert(store, "projects", project)
-        insert(store, "tasks", task(FLOATING_TASK, "Water plants", floating, insertedAt))
-        insert(store, "tasks", task(SNOOZED_TASK, "Bring the laundry in", due, insertedAt))
-        insert(store, "tasks", task(EDGE_TASK, "Return books", edge, insertedAt))
-        if (fixed != null) {
-          val reminder = JSONObject().put("kind", "atDateTime").put("at", fixed.format(DATE_TIME))
-          val undated = task(FIXED_TASK, FIXED_TITLE, fixed.toInstant(ZoneOffset.UTC), insertedAt)
-            .put("due", JSONObject.NULL).put("reminders", JSONArray().put(reminder))
-          insert(store, "tasks", undated)
-        }
+        seed(store)
         store.setTransactionSuccessful()
       } finally {
         store.endTransaction()
       }
     }
+  }
+
+  private fun insertProject(store: SQLiteDatabase, insertedAt: Long) {
+    val project = JSONObject().put("id", PROJECT).put("name", "Reminder fixture")
+      .put("createdAt", insertedAt).put("updatedAt", insertedAt)
+    insert(store, "projects", project)
   }
 
   private fun task(id: String, title: String, due: Instant, insertedAt: Long): JSONObject {
@@ -321,9 +428,9 @@ class OfflineReminderTimezoneTest {
       arrayOf(kind, row.getString("id"), row.toString()))
   }
 
-  private fun workspaceRows(): List<String> =
+  private fun workspaceRows(kind: String = "tasks"): List<String> =
     SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READONLY).use { store ->
-      store.rawQuery("SELECT value FROM records WHERE kind = 'tasks' ORDER BY id", null).use { rows ->
+      store.rawQuery("SELECT value FROM records WHERE kind = ? ORDER BY id", arrayOf(kind)).use { rows ->
         buildList { while (rows.moveToNext()) add(rows.getString(0)) }
       }
     }

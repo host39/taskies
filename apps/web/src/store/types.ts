@@ -7,6 +7,7 @@ import type {
   Due,
   Label,
   Project,
+  QuietHours,
   Reminder,
   SavedFilter,
   Section,
@@ -49,6 +50,8 @@ export type Settings = {
    * #7); absent means 09:00.
    */
   reminderTime?: string;
+  /** Local clock times during which reminders are postponed. */
+  quietHours?: QuietHours;
   /**
    * The Taskies account that labels, saved filters, view options and settings follow
    * (`docs/sync.md`); absent keeps them local. Device-only: never pushed, kept on pulls.

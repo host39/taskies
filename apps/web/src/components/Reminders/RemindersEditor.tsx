@@ -3,6 +3,7 @@ import { DateTimeReminders } from "@web/components/Reminders/DateTimeReminders";
 import { RingNote, useRingAccess } from "@web/components/Reminders/RingAccess";
 import { useUi } from "@web/components/Shell/ui";
 import { useReminders } from "@web/reminders/hooks";
+import { reminderOptions } from "@web/reminders/options";
 import { dueLabel } from "@web/views/dates";
 import {
   describeReminder,
@@ -54,9 +55,9 @@ export type Dates = { start: Due | null; due: Due | null };
 export function useRings(dates: Dates): (reminder: Reminder) => string {
   const workspace = useWorkspace();
   const { today } = useUi();
-  const time = workspace.settings().reminderTime;
+  const options = reminderOptions(workspace.settings());
   return (reminder) => {
-    const [at] = firstRings([reminder], dates.start, dates.due, time ? { time } : {});
+    const [at] = firstRings([reminder], dates.start, dates.due, options);
     return ringText(reminder, at ?? null, today);
   };
 }
