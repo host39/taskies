@@ -18,6 +18,7 @@ import { type Collection, loadCaldav } from "@taskies/wasm/caldav";
 import {
   type Access,
   checkVault,
+  type Envelope,
   evaluationOptions,
   isRpId,
   isVaultError,
@@ -252,7 +253,8 @@ function confirmedUploads(
   account: string,
   changes: Outgoing[],
   done: string[],
-  output: RunOutput
+  output: RunOutput,
+  previous: ReadonlyMap<string, number>
 ): SyncMeta[] {
   // Only a local write confirmed by this account can authorize a deferred file upload.
   const sent = new Set(done);
@@ -267,6 +269,14 @@ function confirmedUploads(
       meta.push({ id: uploadKey(account, entry.record), seq });
     }
   }
+  for (const attachment of output.unchangedAttachments ?? []) {
+    const id = syncKey(account, "attachments", attachment);
+    const upload = uploadKey(account, attachment);
+    const seq = revisions.get(id);
+    if (seq && !sent.has(id) && previous.has(upload) && previous.get(upload) === previous.get(id)) {
+      meta.push({ id: upload, seq });
+    }
+  }
   return meta;
 }
 
@@ -277,6 +287,7 @@ export class Sync {
   private readonly secrets: Map<string, string>;
   private readonly outbox: Map<string, OutboxEntry>;
   private readonly meta: Map<string, number>;
+  private readonly attachmentRecords = new Map<string, Envelope>();
   private readonly moves = new Map<string, ProjectMove>();
   private finishing?: { move: ProjectMove; done: Promise<void> };
   private remoteWrites = Promise.resolve();
@@ -324,7 +335,10 @@ export class Sync {
     this.meta = new Map(
       device.meta.filter((row) => row.id !== DESKTOP_SNOOZES).map((row) => [row.id, row.seq])
     );
-    for (const row of device.meta) if (row.move) this.moves.set(row.id, row.move);
+    for (const row of device.meta) {
+      if (row.move) this.moves.set(row.id, row.move);
+      if (row.attachmentRecord) this.attachmentRecords.set(row.id, row.attachmentRecord);
+    }
     this.version = Math.max(this.now(), ...device.outbox.map((entry) => entry.version + 1));
     this.state = {
       accounts: byOrder(device.accounts),
@@ -761,6 +775,7 @@ export class Sync {
           memory,
           changes,
           meta: home.meta,
+          attachmentRecords: this.attachmentRecords,
           snapshot: this.workspace.snapshot(),
           now: this.now(),
           progress: (progress) =>
@@ -846,7 +861,7 @@ export class Sync {
     const done = pushed.filter((id) => !again.some((entry) => entry.id === id));
     const next: Account = { ...current, state: output.state, updatedAt: this.now() };
     const gone = deletedFiles(account.id, changes, incoming);
-    const meta = confirmedUploads(account.id, changes, done, output);
+    const meta = confirmedUploads(account.id, changes, done, output, this.meta);
     const global = output.remote;
     if (
       canVerify(account) &&
@@ -876,7 +891,11 @@ export class Sync {
       for (const entry of again) this.outbox.set(entry.id, entry);
       this.again.add(account.id); // They go out right after this run.
     }
-    for (const row of meta) this.meta.set(row.id, row.seq);
+    for (const row of meta) {
+      this.meta.set(row.id, row.seq);
+      if (row.attachmentRecord) this.attachmentRecords.set(row.id, row.attachmentRecord);
+      else this.attachmentRecords.delete(row.id);
+    }
     for (const id of gone) this.meta.delete(id);
     return { next, skipped };
   }
@@ -927,7 +946,10 @@ export class Sync {
         try {
           if (!(await this.canUpload(account.id, attachment, file))) continue;
           const secret = this.secrets.get(account.id);
-          if (await files.upload({ account, secret, key, attachment, file })) {
+          const attachmentRecord = this.attachmentRecords.get(
+            syncKey(account.id, "attachments", attachment.id)
+          );
+          if (await files.upload({ account, secret, key, attachment, file, attachmentRecord })) {
             uploaded.push({ id: blobKey(account.id, attachment.id), seq: 1 });
           }
         } catch (error) {
@@ -978,8 +1000,9 @@ export class Sync {
         throw new SyncError(LOCKED.message ?? "", "locked");
       }
       const secret = this.secrets.get(account.id);
+      const attachmentRecord = this.attachmentRecords.get(syncKey(account.id, "attachments", id));
       const file = await files
-        .download({ account, secret, key, attachment })
+        .download({ account, secret, key, attachment, attachmentRecord })
         .catch(async (error: unknown) => {
           await this.expired(account, secret, error);
           throw error;
@@ -1539,6 +1562,7 @@ export class Sync {
     for (const entry of outbox) this.outbox.delete(entry.id);
     for (const key of meta) {
       this.meta.delete(key);
+      this.attachmentRecords.delete(key);
       this.moves.delete(key);
     }
     this.secrets.delete(id);
