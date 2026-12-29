@@ -13,6 +13,7 @@ mod time;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use crate::ical::component::edit_children;
 pub use crate::ical::component::{Component, parse, print};
 pub use crate::ical::line::{Param, Property};
 pub use crate::ical::text::{escape, split_list, unescape};

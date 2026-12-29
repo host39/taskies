@@ -30,6 +30,7 @@ fn mapping() -> Mapping {
         zone: Some("Europe/Berlin".to_owned()),
         labels: Vec::new(),
         now: NOW,
+        ..Mapping::default()
     }
 }
 

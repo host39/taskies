@@ -786,6 +786,93 @@ function newTask(project: string, id: string, title: string, extra: Partial<Task
     });
   });
 
+  test(
+    "explicit reminder edits survive a restart and only remove the Taskies alarm",
+    async () => {
+      const here = place("alarms");
+      await here.open(here.device());
+      const uid = crypto.randomUUID();
+      await here.put(uid, [
+        "SUMMARY:Pick up",
+        "DUE:20270102T110000Z",
+        "BEGIN:VALARM",
+        "ACTION:DISPLAY",
+        "DESCRIPTION:Other app",
+        "TRIGGER;RELATED=END:-PT5M",
+        "X-KEEP:original",
+        "END:VALARM",
+      ]);
+      const open = async (store: MemoryStore) => {
+        const workspace = await Workspace.open(store);
+        const sync = await Sync.open(workspace, store, { caldav: new CaldavAdapter() });
+        return { workspace, sync };
+      };
+      const connect = async (store: MemoryStore) => {
+        const device = await open(store);
+        await device.sync.addAccount(
+          { kind: "caldav", name: USER, url: URL_, username: USER, order: 0 },
+          PASSWORD,
+          {
+            home: here.home,
+            calendars: [
+              {
+                projectId: here.project.id,
+                name: here.project.name,
+                state: { href: here.href, items: {} },
+              },
+            ],
+          },
+          { projects: { put: [here.project] } }
+        );
+        return device;
+      };
+      const store = new MemoryStore();
+      const first = await connect(store);
+      const [task] = first.workspace.snapshot().tasks;
+      const reminder = { kind: "beforeDue", minutes: 15 } as const;
+      await first.workspace.updateTask(task.id, {
+        reminders: [reminder],
+        reminderMode: "fiveTimes",
+      });
+      await first.workspace.updateTask(task.id, { title: "Pick up parcel" });
+      const resumed = await open(store);
+      await resumed.sync.runAll(true);
+      expect((await store.loadDevice()).outbox).toEqual([]);
+      const written = await here.text(uid);
+      expect(written).toContain("X-KEEP:original");
+      expect(written).toContain("X-TASKIES-REMINDER:BEFORE-15");
+      const second = await connect(new MemoryStore());
+      const snapshot = second.workspace.snapshot();
+      expect(snapshot.tasks[0].reminders ?? []).toEqual([]);
+      expect(
+        calendarDelivery(snapshot.tasks, snapshot.projects, second.sync.getState().accounts)[0]
+      ).toMatchObject({
+        title: "Pick up parcel",
+        reminders: [reminder],
+      });
+      await second.workspace.updateTask(snapshot.tasks[0].id, { notes: "Keep both alarms" });
+      await second.sync.runAll(true);
+      expect(await here.text(uid)).toContain("X-TASKIES-REMINDER:BEFORE-15");
+
+      await resumed.sync.runAll(true);
+      await resumed.workspace.updateTask(task.id, { reminders: [] });
+      await resumed.sync.runAll(true);
+      const removed = await here.text(uid);
+      expect(removed).toContain("X-KEEP:original");
+      expect(removed).not.toContain("X-TASKIES-REMINDER");
+      expect(removed).toContain("Keep both alarms");
+      await second.sync.runAll(true);
+      const refreshed = second.workspace.snapshot();
+      const delivered = calendarDelivery(
+        refreshed.tasks,
+        refreshed.projects,
+        second.sync.getState().accounts
+      );
+      expect(delivered[0].reminders ?? []).toEqual([]);
+    },
+    ROUND_TRIP_TIMEOUT
+  );
+
   test("a server side edit is pulled, and unknown properties survive a Taskies edit", async () => {
     const here = place("edit");
     const device = await here.open(here.device());

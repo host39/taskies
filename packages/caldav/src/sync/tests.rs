@@ -19,6 +19,7 @@ fn mapping() -> Mapping {
         zone: None,
         labels: Vec::new(),
         now: NOW,
+        ..Mapping::default()
     }
 }
 

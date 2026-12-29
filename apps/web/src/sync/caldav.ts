@@ -64,6 +64,7 @@ import {
   SyncError,
 } from "@web/sync/types";
 import { colorHex } from "@web/views/colors";
+import { sameReminder } from "@web/views/defaults";
 
 /** Where the settings page sends users whose CalDAV server does not allow this site. */
 export const CORS_HELP = "https://github.com/host39/taskies/blob/main/docs/sync.md#caldav";
@@ -103,6 +104,23 @@ function supported(reminder: Reminder): boolean {
     reminder.minutes >= 1 &&
     reminder.minutes <= 30 * 24 * 60
   );
+}
+
+/**
+ * A pending edit can survive a restart, a title change or an earlier upload in flight.
+ * Track each touched trigger. Existing private reminders stay local until edited.
+ */
+export function reminderEdits(previous: Reminder[] = [], before?: Task, after?: Task): Reminder[] {
+  if (!before || !after) return previous;
+  const old = before.reminders ?? [];
+  const current = after.reminders ?? [];
+  const edits = previous.slice();
+  for (const value of [...old, ...current]) {
+    const matches = (item: Reminder) => sameReminder(item, value);
+    if (!supported(value) || edits.some(matches)) continue;
+    if (old.some(matches) !== current.some(matches)) edits.push(value);
+  }
+  return edits;
 }
 
 /** Older device metadata is untyped. Discard invalid entries before a bad value
@@ -832,11 +850,18 @@ export class CaldavAdapter implements Adapter {
       try {
         const calendar = member ? await this.patch(client, mapped, member, warnings) : mapped;
         const settled = new Set<string>();
+        const touched = wirePending.flatMap(({ entry, data }) =>
+          entry.reminderEdits && (data as Task | null)?.projectId === mapped.projectId
+            ? [[entry.record, entry.reminderEdits] as const]
+            : []
+        );
+        const edits = touched.length ? Object.fromEntries(touched) : undefined;
         const context: PushContext = {
           mapping: () => ({
             projectId: mapped.projectId,
             zone: zone(),
             labels: context.labels,
+            ...(edits && { reminderEdits: edits }),
             now,
           }),
           remote: {},

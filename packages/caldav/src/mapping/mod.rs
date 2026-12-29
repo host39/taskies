@@ -16,9 +16,11 @@ pub use crate::mapping::alarm::display_reminders;
 pub use crate::mapping::read::{Remote, read};
 pub use crate::mapping::write::write;
 
+use std::collections::BTreeMap;
+
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
-use taskies_domain::{Label, Timestamp};
+use taskies_domain::{Label, Reminder, Timestamp};
 
 use crate::ical::Component;
 
@@ -42,6 +44,13 @@ pub struct Mapping {
     /// Milliseconds since the epoch, for `DTSTAMP` and records made while reading.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub now: Timestamp,
+    // Relative reminders explicitly edited on each pending task, keyed by its calendar UID.
+    #[cfg_attr(
+        feature = "ts",
+        ts(optional, as = "Option<BTreeMap<String, Vec<Reminder>>>")
+    )]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reminder_edits: BTreeMap<String, Vec<Reminder>>,
 }
 
 impl Mapping {

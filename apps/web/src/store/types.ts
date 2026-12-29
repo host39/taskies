@@ -6,6 +6,7 @@ import type {
   Attachment,
   Label,
   Project,
+  Reminder,
   SavedFilter,
   Section,
   Task,
@@ -109,6 +110,8 @@ export type OutboxEntry = {
   at: number;
   /** The joined list before the first pending edit, even after moving or deleting the row. */
   sourceList?: string;
+  /** CalDAV triggers touched since the last acknowledged write. Never inferred from a title edit. */
+  reminderEdits?: Reminder[];
   /** The record a deletion took away: it comes back when a later edit elsewhere wins. */
   was?: { id: string };
 };

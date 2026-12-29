@@ -293,7 +293,7 @@ A CalDAV account maps each task calendar (a collection with `VTODO` in `supporte
 | `completedAt` | `STATUS:COMPLETED` plus `COMPLETED`; open tasks `STATUS:NEEDS-ACTION` |
 | `createdAt`, `updatedAt` | `CREATED`, `LAST-MODIFIED` |
 
-Properties Taskies does not know (alarms, attendees, `X-` properties) are kept and written back unchanged, so editing a task in Taskies never strips what another client stored. Sections, time entries, estimates and attachments have no CalDAV form and stay on the device. When a recurring task is completed, the same `VTODO` moves to its next `DUE`, it is never marked completed or duplicated.
+Properties Taskies does not know (unsupported alarms, attendees, other apps’ `X-` properties) are kept and written back unchanged, so editing a task in Taskies never strips what another client stored. Sections, time entries, estimates and attachments have no CalDAV form and stay on the device. When a recurring task is completed, the same `VTODO` moves to its next `DUE`, it is never marked completed or duplicated.
 
 Sync uses the collection's `sync-token` (RFC 6578 `sync-collection` REPORT) when the server offers it, and otherwise compares `getctag` and each resource's `getetag`. Pushes use `If-Match` with the stored ETag (or `If-None-Match: *` for new tasks); a `412` means the server copy changed, so the adapter fetches it and the later `LAST-MODIFIED` wins, as on the Taskies API.
 
@@ -308,7 +308,10 @@ Browsers only reach a CalDAV server that answers CORS for the Taskies origin, al
 | Labels | A category matches a label by name, ignoring case, with spaces as `-` (Taskies labels have no spaces). An unknown category makes a label with the id `caldav-<name>`, the same on every device |
 | Status | `IN-PROCESS` and `CANCELLED` read as open and stay as they are while the task is open; `PERCENT-COMPLETE` becomes `100` on completion and is removed on reopening, when the resource has one |
 | Overrides | `VTODO`s with `RECURRENCE-ID` are kept; the task is the one without it |
+| Reminders | A new task or an explicit edit to a timed reminder writes a `DISPLAY` alarm (`VALARM`). The trigger is relative to `DTSTART` at start, or to `DUE` at or before the due time. All-day reminders depend on the device’s default time. Overdue repeats and sound modes also stay local. |
 | Unchanged tasks | `write` returns the stored text byte for byte when no Taskies field differs, and `push` skips the upload |
+
+Taskies keeps each edited trigger in the device outbox until sync completes. It marks its own display alarms with `X-TASKIES-REMINDER` and removes only a matching, unchanged Taskies alarm. A reminder-only edit preserves other components and lines byte for byte. Calendar alarms with the same supported trigger ring once on this device. Reading an alarm never copies it into the task's private reminder list.
 
 ### Adapter API
 

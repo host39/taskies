@@ -55,4 +55,5 @@ The desktop app can start on login (Settings, Reminders). It then starts in the 
 
 - The desktop app and browser check every 30 seconds, so a reminder may ring up to half a minute late. Android recovery after shutdown covers reminders and snoozes already saved by the app. Android controls when boot recovery runs and whether notifications and alarm permissions allow delivery.
 - The browser rings only while a Taskies tab is open.
-- CalDAV sync does not map reminders yet: alarms (`VALARM`) set in other apps stay on the server untouched but do not ring in Taskies, and reminders set in Taskies stay in Taskies.
+- [CalDAV](sync.md#mapping-choices) shares reminders at a timed start, at a timed due date or a whole number of minutes before it. Taskies writes these when you upload a new task or change that reminder. Editing the title alone leaves existing private reminders on this device. All-day reminder times, overdue repeats and sound modes stay local.
+- Taskies can also ring supported relative display alarms from a calendar. An imported alarm stays separate from your own reminders. To remove an alarm set by another app, edit it in that app.

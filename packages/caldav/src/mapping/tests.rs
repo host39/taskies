@@ -13,6 +13,7 @@ fn mapping(zone: Option<&str>) -> Mapping {
         zone: zone.map(str::to_owned),
         labels: vec![label("l-work", "work")],
         now: NOW,
+        ..Mapping::default()
     }
 }
 
