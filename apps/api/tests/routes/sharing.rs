@@ -142,7 +142,7 @@ async fn postgres_app(pool: PgPool) -> Router {
     let settings = AuthConfig::builder()
         .public_url(PUBLIC_URL)
         .setup_token(SETUP)
-        .opaque_setup(&generate_setup())
+        .opaque_setup(generate_setup())
         .registration(Signups::Open)
         .build()
         .expect("valid auth config");
@@ -427,7 +427,7 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
     assert_eq!(invited.status, StatusCode::CREATED);
     let (ring, revision) = read_groups(&app, &owner, caller, &mut trust).await;
     let current = ring.group(group).expect("current group");
-    let previous_kid = current.keys().kid().clone();
+    let previous_kid = *current.keys().kid();
     assert_eq!(current.members().len(), 2);
     let operations = [Operation::Remove {
         group: group.clone(),
