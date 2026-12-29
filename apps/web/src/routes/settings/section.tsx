@@ -45,30 +45,23 @@ export function SettingsSection({ id }: { id: SectionId }) {
         ? settingsPath(id)
         : path.settings;
 
-  if (phone) {
-    return (
-      <>
-        <PageTitle page={title} />
-        <header className="mb-4 flex items-center gap-2 pt-3">
-          <BackLink to={back} />
-          <h1 className="truncate text-2xl font-bold tracking-tight">{title}</h1>
-        </header>
-        {body}
-      </>
-    );
-  }
   return (
     <>
       <PageTitle page={title} />
-      <ViewHeader title="Settings" />
-      <div className="settings-panes">
-        <SettingsNav current={id} />
-        <div className="min-w-0 max-w-160">
-          {search && (
+      {!phone && <ViewHeader title="Settings" />}
+      <div className={phone ? "contents" : "settings-panes"}>
+        {!phone && <SettingsNav current={id} />}
+        <div className={phone ? "contents" : "min-w-0 max-w-160"}>
+          {phone ? (
+            <header className="mb-4 flex items-center gap-2 pt-3">
+              <BackLink to={back} />
+              <h1 className="truncate text-2xl font-bold tracking-tight">{title}</h1>
+            </header>
+          ) : search ? (
             <div className="mb-2">
               <BackLink to={back} />
             </div>
-          )}
+          ) : null}
           {body}
         </div>
       </div>
