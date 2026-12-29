@@ -11,6 +11,7 @@ const COMMANDS: &[&str] = &[
     "key_remove",
     "open_attachment",
     "notify",
+    "notify_summary",
     "tray_timer",
     "oidc_listen",
     "backup_folder",

@@ -11,6 +11,8 @@ import { type Alarm, type ReminderOptions, type Task, upcomingAlarms } from "@ta
 import type * as NotificationPlugin from "@tauri-apps/plugin-notification";
 import { log } from "@web/logging";
 import { isAndroid } from "@web/native";
+import { androidSummary } from "@web/reminders/daily";
+import { summaryTime } from "@web/reminders/options";
 import {
   type Action,
   describe,
@@ -147,7 +149,8 @@ export function toScheduledSnoozes(
 /** Projects the Android schedule from the workspace. Native retains absolute snooze times. */
 export async function scheduleAndroidReminders(
   tasks: Task[],
-  options: ReminderOptions
+  options: ReminderOptions,
+  daily?: string
 ): Promise<void> {
   const now = new Date();
   const after = localDateTime(now);
@@ -174,6 +177,7 @@ export async function scheduleAndroidReminders(
     occurrences: JSON.stringify(occurrences),
     quietHours: quietHours ? JSON.stringify(quietHours) : undefined,
     recentAlarms: JSON.stringify(toScheduled(recent, byId)),
+    summary: JSON.stringify(androidSummary(tasks, daily, options, now)),
   });
   const sent = new Set(snoozes.map((snooze) => snooze.taskId));
   forgetStoredSnoozes(
@@ -389,7 +393,11 @@ export class MobileSchedule {
   schedule(): Promise<void> {
     return this.enqueue(async () => {
       if ((await this.notifier.permission()) !== "granted") return;
-      await scheduleAndroidReminders(this.workspace.getState().tasks, this.reminders.options());
+      await scheduleAndroidReminders(
+        this.workspace.getState().tasks,
+        this.reminders.options(),
+        summaryTime(this.workspace.settings())
+      );
     });
   }
 

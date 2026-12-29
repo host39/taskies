@@ -962,6 +962,14 @@ export class Workspace {
     });
   }
 
+  /** Sets the daily summary's local time, or turns it off. */
+  async setDailySummaryTime(time?: string): Promise<void> {
+    const { dailySummaryTime: _previous, ...settings } = this.settings();
+    await this.commit("Setting saved", {
+      settings: { put: [{ ...settings, ...(time && { dailySummaryTime: time }) }] },
+    });
+  }
+
   /** Sets the global task defaults. New tasks use them; existing tasks stay as they are. */
   async setDefaults(defaults: TaskDefaults): Promise<void> {
     const clean = cleanDefaults(defaults);

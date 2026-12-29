@@ -1,6 +1,7 @@
 // Notifications in the browser: shown while a Taskies tab is open. Clicking one opens the task;
 // the browser offers no Complete or Snooze buttons without a service worker.
 
+import { SUMMARY_TITLE } from "@web/reminders/daily";
 import type { Action, Notifier, Ring } from "@web/reminders/reminders";
 
 export class BrowserNotifier implements Notifier {
@@ -27,6 +28,16 @@ export class BrowserNotifier implements Notifier {
       notification.close();
       for (const handler of this.handlers) handler(ring.task.id, "open");
     };
+  }
+
+  async showSummary(body: string): Promise<boolean> {
+    if ((await this.permission()) !== "granted") return false;
+    const notice = new Notification(SUMMARY_TITLE, { body, tag: "taskies-daily-summary" });
+    notice.onclick = () => {
+      globalThis.focus?.();
+      notice.close();
+    };
+    return true;
   }
 
   listen(handler: (taskId: string, action: Action) => void): () => void {

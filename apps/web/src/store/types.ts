@@ -52,6 +52,8 @@ export type Settings = {
   reminderTime?: string;
   /** Local clock times during which reminders are postponed. */
   quietHours?: QuietHours;
+  /** Optional local wall-clock time for the daily summary. */
+  dailySummaryTime?: string;
   /**
    * The Taskies account that labels, saved filters, view options and settings follow
    * (`docs/sync.md`); absent keeps them local. Device-only: never pushed, kept on pulls.
@@ -123,6 +125,7 @@ export type OutboxEntry = {
 
 /** The desktop reminder queue's device-only metadata key. Account metadata keys include `|`. */
 export const DESKTOP_SNOOZES = "device-reminder-snoozes";
+export const DAILY_SUMMARY = "device-daily-summary";
 
 export type StoredSnooze = Snooze & {
   /** The absolute timer deadline while Android waits to hand it to AlarmManager. */
@@ -137,6 +140,7 @@ export type SyncMeta = {
   seq: number;
   move?: ProjectMove;
   desktopSnoozes?: StoredSnooze[];
+  summaryDay?: string;
 };
 
 /** A device-local transfer. Neither the old IDs nor the account IDs leave the device. */

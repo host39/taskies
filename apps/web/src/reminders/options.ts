@@ -23,12 +23,25 @@ export function reminderOptions(settings?: Settings): ReminderOptions {
   };
 }
 
-/** Compare the domain’s local windows using this device's clock at daylight-saving boundaries. */
-export function isQuiet(now: number, options: ReminderOptions): boolean {
-  if (!options.quietHours) return false;
+/** A missing or malformed setting leaves the optional summary off. */
+export function summaryTime(settings?: Settings): string | undefined {
+  const time = settings?.dailySummaryTime;
+  return typeof time === "string" && clock.test(time) ? time : undefined;
+}
+
+/** Resolve the domain's civil boundaries on this device, including daylight-saving changes. */
+export function quietEnd(now: number, options: ReminderOptions): number | undefined {
+  if (!options.quietHours) return;
   const yesterday = localDateTime(new Date(now - 86_400_000));
   const tomorrow = localDateTime(new Date(now + 86_400_000));
-  return quietWindows(yesterday, tomorrow, options).some(
-    ({ start, end }) => Date.parse(start) <= now && now < Date.parse(end)
-  );
+  let end: number | undefined;
+  for (const window of quietWindows(yesterday, tomorrow, options)) {
+    const until = Date.parse(window.end);
+    if (Date.parse(window.start) <= now && now < until) end = Math.max(end ?? until, until);
+  }
+  return end;
+}
+
+export function isQuiet(now: number, options: ReminderOptions): boolean {
+  return quietEnd(now, options) !== undefined;
 }

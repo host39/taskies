@@ -75,6 +75,7 @@ fn main() {
             keys::key_remove,
             attachment::open_attachment,
             notify::notify,
+            notify::notify_summary,
             tray::tray_timer,
             oidc::oidc_listen,
             backup_commands::backup_folder,

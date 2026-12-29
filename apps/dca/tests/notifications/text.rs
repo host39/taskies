@@ -11,7 +11,7 @@ fn windows_and_macos_send_text_without_buttons() {
             #[cfg(target_os = "linux")]
             occurrence: None,
         };
-        let notification = text_notification(&reminder);
+        let notification = text_notification(&reminder.title, &reminder.body);
         assert_eq!(notification.summary, reminder.title);
         assert_eq!(notification.body, reminder.body);
         assert!(notification.actions.is_empty());
