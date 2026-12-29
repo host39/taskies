@@ -399,21 +399,22 @@ async function sealed(
     });
     await owner.synced();
     const [people, own] = [new Sharing(SERVER, ownerToken), new Sharing(SERVER, memberToken)];
-    const { id } = await people.find(list.id, name);
-    const invite = async () =>
+    const theirs = await member.sync.groups(member.account);
+    const invite = async (id: string) =>
       (await people.invite(list.id, { id, account: name, role: "editor" })).member;
-    await expect(invite()).rejects.toThrow();
+    await expect(people.find(list.id, name)).rejects.toThrow();
+    await expect(invite(theirs.user)).rejects.toThrow();
 
     // The list gets a key of its own. The invitation says nothing until the member has it.
     await owner.sync.encryptList(owner.account, list.id);
-    const joining = await invite();
+    const { id } = await people.find(list.id, name);
+    const joining = await invite(id);
     const [early] = await own.invitations();
     expect(JSON.stringify(early)).not.toContain("Home");
     await expect(own.accept(early.id)).rejects.toThrow("Accept the key of this list first.");
     const group = groupOf(owner.row, list.id) as string;
     const keys = await owner.sync.groups(owner.account);
     await expect(keys.admit(group, joining.id)).rejects.toThrow("Check this person's key");
-    const theirs = await member.sync.groups(member.account);
     const person = await keys.person(joining.id);
     expect(person).toMatchObject({ code: theirs.code, familiarity: "new" });
     if (!person) throw new Error("Missing sharing account");
