@@ -99,7 +99,27 @@ test("keeps a link, syncs another pair independently, and unlinks only that pair
   const writes: PeerPush[] = [];
   function exchange(init: RequestInit) {
     exchanges++;
-    const { taskId, push }: { taskId: string; push: PeerPush[] } = JSON.parse(String(init.body));
+    const { taskId, push, cursor }: { taskId?: string; push: PeerPush[]; cursor: number } =
+      JSON.parse(String(init.body));
+    if (!taskId) {
+      expect(push).toEqual([]);
+      const pull = Array.from(rows.values())
+        .filter((row) => row.seq > cursor && !(rejectFirst && row.id === firstId))
+        .map(({ id, seq, title, links }) => ({
+          kind: "tasks",
+          id,
+          seq,
+          updatedAt: 100,
+          data: { id, title, notes: "", links },
+        }));
+      return Response.json({
+        cursor: pull.at(-1)?.seq ?? cursor,
+        accepted: [],
+        rejected: [],
+        pull,
+        more: false,
+      });
+    }
     const row = rows.get(taskId);
     if (!row || (rejectFirst && taskId === firstId)) throw new Error("Unreachable selected task");
     const [change] = push;

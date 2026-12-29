@@ -22,6 +22,7 @@ const binding = z.object({
 });
 
 const operation = z.enum([
+  "sync",
   "title",
   "notes",
   "completion",
@@ -34,6 +35,14 @@ const operation = z.enum([
 export type MilestonesOperation = z.infer<typeof operation>;
 
 const fields = z.object({
+  checked: z
+    .object({
+      cursor: z.int().nonnegative(),
+      projectId: z.uuidv7().optional(),
+      sequence: z.int().positive().optional(),
+      updatedAt: z.int().optional(),
+    })
+    .optional(),
   warnings: z.partialRecord(operation, z.string().min(1)).optional(),
   localId: z.string().min(1),
   remoteId: z.uuidv7(),
