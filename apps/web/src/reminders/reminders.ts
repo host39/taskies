@@ -8,6 +8,7 @@
 import {
   type Account,
   type Alarm,
+  type Due,
   dueAlarms,
   nextAlarm,
   type ReminderOptions,
@@ -63,8 +64,12 @@ const SNOOZES = "taskies.reminders.snoozes";
 /** Where the last check and snoozes are kept. */
 export type Memory = Pick<Storage, "getItem" | "setItem">;
 
-/** Android can also keep the exact timer deadline while waiting to hand it to AlarmManager. */
-export type StoredSnooze = Snooze & { deadline?: number };
+export type StoredSnooze = Snooze & {
+  /** The absolute timer deadline while Android waits to hand it to AlarmManager. */
+  deadline?: number;
+  /** A recurring task keeps its ID when it advances. Older desktop snoozes have no date. */
+  occurrence?: Due;
+};
 
 /** The device's storage, or nothing where it is unavailable (Node, some private windows). */
 export function local(): Memory | undefined {
@@ -334,17 +339,33 @@ export class Reminders {
   /** Snoozes a task on this device, from `at` (now unless given). */
   snooze(taskId: string, minutes: number, at: number = this.clock(), keepDeadline = false): void {
     const now = localDateTime(new Date(at));
-    const added = snoozeTask(taskId, now, minutes);
+    const snooze: StoredSnooze = { ...snoozeTask(taskId, now, minutes) };
     const others = this.snoozes().filter((snooze) => snooze.taskId !== taskId);
-    const snooze = keepDeadline ? { ...added, deadline: at + minutes * 60_000 } : added;
+    if (keepDeadline) {
+      snooze.deadline = at + minutes * 60_000;
+    } else {
+      const task = this.workspace.task(taskId);
+      if (task?.recurrence && task.due) snooze.occurrence = task.due;
+    }
     this.write(SNOOZES, JSON.stringify([...others, snooze]));
   }
 
   snoozes(): StoredSnooze[] {
-    return storedSnoozes(this.memory);
+    return storedSnoozes(this.memory).filter((snooze) => {
+      const occurrence = snooze?.occurrence;
+      if (!occurrence) return true;
+      // Compare floating dates before both nextAlarm and dueAlarms, including after a restart.
+      const task = this.workspace.task(snooze.taskId);
+      return (
+        task?.completedAt === null &&
+        task.due !== null &&
+        task.due.date === occurrence.date &&
+        task.due.time === occurrence.time
+      );
+    });
   }
 
-  /** Drops snoozes that rang and snoozes of tasks that are gone. */
+  /** Drops snoozes that rang and snoozes of tasks or occurrences that are gone. */
   private prune(until: string): void {
     const kept = this.snoozes().filter(
       (snooze) => snooze.until > until && this.workspace.task(snooze.taskId)

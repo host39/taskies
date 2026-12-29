@@ -295,6 +295,79 @@ describe("active reminders", () => {
     expect(sound.ringing.has(task.id)).toBe(true);
   });
 
+  test("a synced recurring completion cancels the saved snooze without losing tomorrow's alarm", async () => {
+    const saved = memory();
+    reminders = new Reminders(workspace, notifier, () => clock, saved, sound);
+    const task = await addDaily();
+    await check(at(10));
+    await reminders.handle(task.id, "snooze");
+    expect(reminders.next()).toBe("2026-12-10T10:15:00");
+    reminders.stop();
+
+    const other = await Workspace.open(new MemoryStore(), () => at(10, 5));
+    await other.applyRemote({ tasks: { put: [task] } });
+    await other.toggleTask(task.id);
+    await workspace.applyRemote({ tasks: { put: other.getState().tasks } });
+    expect(workspace.task(task.id)?.due?.date).toBe("2026-12-11");
+
+    clock = at(10, 6);
+    reminders = new Reminders(workspace, notifier, () => clock, saved, sound);
+    expect(reminders.next()).toBe("2026-12-11T10:00:00");
+    await check(at(10, 15));
+    expect(notifier.rings).toHaveLength(1);
+    expect(sound.ringing.size).toBe(0);
+    await check(new Date(2026, 11, 11, 10).getTime());
+    expect(notifier.rings.map(({ alarm }) => alarm.at)).toEqual([
+      "2026-12-10T10:00:00",
+      "2026-12-11T10:00:00",
+    ]);
+  });
+
+  test("a same-day reschedule inside the snooze window rings at its new time", async () => {
+    const task = await addDaily();
+    await check(at(10));
+    await reminders.handle(task.id, "snooze");
+    await workspace.updateTask(task.id, { due: { date: "2026-12-10", time: "10:05:00" } });
+    await check(at(10, 5));
+    expect(notifier.rings[1]?.alarm.at).toBe("2026-12-10T10:05:00");
+    expect(reminders.snoozes()).toEqual([]);
+  });
+
+  test("a synced rename leaves a pending snooze on the same occurrence", async () => {
+    const task = await addDaily();
+    await check(at(10));
+    await reminders.handle(task.id, "snooze");
+    const renamed = { ...task, title: "Walk the dog", updatedAt: clock + 1 };
+    await workspace.applyRemote({ tasks: { put: [renamed] } });
+    await check(at(10, 15));
+    expect(notifier.rings[1]?.alarm.reason.kind).toBe("snooze");
+    expect(notifier.rings[1]?.task.title).toBe(renamed.title);
+  });
+
+  test("a snooze saved before occurrence tracking still rings once", async () => {
+    const saved = memory();
+    reminders = new Reminders(workspace, notifier, () => clock, saved, sound);
+    const task = await addDaily();
+    saved.setItem(
+      "taskies.reminders.snoozes",
+      JSON.stringify([{ taskId: task.id, until: "2026-12-10T10:15:00" }])
+    );
+    await check(at(10));
+    expect(notifier.rings).toHaveLength(0);
+    await check(at(10, 15));
+    expect(notifier.rings[0]?.alarm.reason.kind).toBe("snooze");
+    expect(reminders.snoozes()).toEqual([]);
+  });
+
+  test("Android still receives the absolute deadline from the queued snooze", async () => {
+    const task = await addDaily();
+    const pressed = at(10, 1) + 123;
+    await reminders.handle(task.id, "snooze", pressed, true);
+    expect(reminders.snoozes()).toEqual([
+      { taskId: task.id, until: "2026-12-10T10:16:00", deadline: pressed + 15 * 60_000 },
+    ]);
+  });
+
   test("a synced title change keeps ringing but removing the reminder stops it", async () => {
     const task = await addDaily();
     await check(at(10));
