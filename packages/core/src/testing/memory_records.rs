@@ -230,6 +230,16 @@ impl RecordRepository for MemoryRecords {
         Ok(self.lock().rows.get(&(user, kind, id.to_owned())).cloned())
     }
 
+    async fn groups(&self, user: Uuid, keys: &[(Kind, String)]) -> DomainResult<Vec<String>> {
+        let state = self.lock();
+        let groups: BTreeSet<_> = keys
+            .iter()
+            .filter_map(|(kind, id)| state.rows.get(&(user, *kind, id.clone())))
+            .filter_map(|record| group_of(record.data.as_ref()?).map(str::to_owned))
+            .collect();
+        Ok(groups.into_iter().collect())
+    }
+
     async fn snapshot(&self, user: Uuid) -> DomainResult<Vec<Record>> {
         Ok(self
             .lock()
@@ -347,6 +357,7 @@ impl RecordTransaction for MemoryTransaction {
     async fn owned_page(
         &mut self,
         kind: Kind,
+        list: Option<&str>,
         after: i64,
         limit: usize,
     ) -> DomainResult<Vec<Record>> {
@@ -355,7 +366,11 @@ impl RecordTransaction for MemoryTransaction {
             .rows
             .iter()
             .filter(|((owner, k, _), row)| {
-                *owner == self.user && *k == kind && row.seq > after && row.data.is_some()
+                *owner == self.user
+                    && *k == kind
+                    && row.seq > after
+                    && row.data.is_some()
+                    && listed(row) == list
             })
             .map(|(_, row)| row.clone())
             .collect();

@@ -40,6 +40,9 @@ pub trait RecordRepository: Send + Sync {
     /// using a list key. Sharing can change the epoch while keeping the same key.
     async fn begin_job(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction>;
 
+    /// Group keys named by the owner's stored records, before taking any locks.
+    async fn groups(&self, user: Uuid, keys: &[(Kind, String)]) -> DomainResult<Vec<String>>;
+
     async fn status(&self, user: Uuid) -> DomainResult<Status>;
 
     /// Deletes every record of the user, tombstones included, and returns how many.
@@ -75,10 +78,11 @@ pub trait RecordTransaction: Send {
     /// Last sequence of the owner's records, tombstones included.
     async fn generation(&mut self) -> DomainResult<i64>;
 
-    /// Live owner records of one kind in ascending sequence order, after the given sequence.
+    /// Live owner records in a stored list, or under the account key when no list is named.
     async fn owned_page(
         &mut self,
         kind: Kind,
+        list: Option<&str>,
         after: i64,
         limit: usize,
     ) -> DomainResult<Vec<Record>>;

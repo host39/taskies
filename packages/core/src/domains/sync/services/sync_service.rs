@@ -13,7 +13,7 @@ use crate::domains::sharing::{Share, group_of};
 use crate::domains::sync::entities::{
     Change, Kind, MAX_PUSH, PULL_BYTES, PULL_LIMIT, RawData, Record, Verdict, Write, judge, key_id,
 };
-use crate::domains::sync::repositories::{RecordRepository, Status, Vaults};
+use crate::domains::sync::repositories::{OpenAccount, RecordRepository, Status, Vaults};
 use crate::domains::sync::services::shared_lists::{Outcome, Route, SharedLists, seen};
 use crate::shared::errors::{DomainError, DomainResult};
 
@@ -243,13 +243,19 @@ impl SyncService {
         }
 
         let (valid, rejected) = sort(push);
-        if valid.iter().any(|(kind, change)| {
-            *kind == Kind::Tasks && change.data.is_none() && change.source_list.is_none()
-        }) {
+        let deletions: Vec<_> = valid
+            .iter()
+            .filter(|(kind, change)| {
+                *kind == Kind::Tasks && change.data.is_none() && change.source_list.is_none()
+            })
+            .map(|(kind, change)| (*kind, change.id.clone()))
+            .collect();
+        if !deletions.is_empty() {
             // RSAuth uses the same connection pool. Open once before taking the sync lock.
+            let groups = self.records.groups(user, &deletions).await?;
             return self
-                .with_keys(user, |keys| {
-                    self.exchange_records(user, cursor, valid, rejected, keys)
+                .with_keys(user, &groups, |account| {
+                    self.exchange_records(user, cursor, valid, rejected, account)
                 })
                 .await;
         }
@@ -263,15 +269,18 @@ impl SyncService {
         cursor: i64,
         valid: Vec<(Kind, Change)>,
         mut rejected: Vec<Rejected>,
-        account: Option<taskies_crypto::Keys>,
+        account: Option<OpenAccount>,
     ) -> DomainResult<Synced<RawData>> {
         // RSAuth cannot hold the account vault on this connection yet. Group keys are read and
         // held by the record transaction.
         let vault = self.vault(user).await?;
-        let named_groups: HashSet<&str> = valid
+        let mut named_groups: HashSet<&str> = valid
             .iter()
             .filter_map(|(_, change)| group_of(change.data.as_ref()?))
             .collect();
+        if let Some(account) = &account {
+            named_groups.extend(account.ring.groups().map(|(id, _)| id));
+        }
         let named_groups: Vec<_> = named_groups.into_iter().map(str::to_owned).collect();
         let (mut transaction, groups) = self.records.begin_shared(user, &named_groups).await?;
         let shares = transaction.shares().await?;
@@ -380,7 +389,13 @@ impl SyncService {
             Vec::new()
         } else {
             let proofs = self
-                .deletion_proofs(transaction.as_mut(), account.as_ref(), &stored, &writes)
+                .deletion_proofs(
+                    transaction.as_mut(),
+                    account.as_ref(),
+                    &groups,
+                    &stored,
+                    &writes,
+                )
                 .await?;
             transaction.write_paired(&writes, &proofs).await?
         };

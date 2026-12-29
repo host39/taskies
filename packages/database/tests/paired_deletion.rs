@@ -7,7 +7,7 @@ use rsauth::vault::{
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use taskies_core::domains::sync::repositories::{VaultJob, Vaults};
+use taskies_core::domains::sync::repositories::{OpenAccount, VaultJob, Vaults};
 use taskies_core::domains::sync::services::{
     OccurrenceAction, OccurrenceEdit, PairedDeletionTarget, PairedTimeTarget,
 };
@@ -449,8 +449,17 @@ struct ManagedKey(Keys);
 
 #[async_trait::async_trait]
 impl Vaults for ManagedKey {
-    async fn with_milestones(&self, _user: Uuid, job: VaultJob<'_>) -> DomainResult<()> {
-        job(self.0.clone()).await
+    async fn with_milestones(
+        &self,
+        _user: Uuid,
+        _groups: &[String],
+        job: VaultJob<'_>,
+    ) -> DomainResult<()> {
+        job(OpenAccount {
+            keys: self.0.clone(),
+            ring: KeyRing::new(),
+        })
+        .await
     }
 
     async fn status(&self, _user: Uuid) -> DomainResult<Option<VaultStatus>> {

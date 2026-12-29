@@ -51,6 +51,7 @@ impl SyncService {
         }
         self.paired(
             user,
+            &[(Kind::Tasks, target.id.clone())],
             "PAIRED_TIME_UNAVAILABLE",
             |mut transaction| async move {
                 let task = transaction

@@ -301,6 +301,27 @@ impl RecordRepository for SqlxRecordRepository {
         row.map(Record::try_from).transpose()
     }
 
+    async fn groups(&self, user: Uuid, keys: &[(Kind, String)]) -> DomainResult<Vec<String>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (kinds, ids): (Vec<_>, Vec<_>) = keys
+            .iter()
+            .map(|(kind, id)| (kind.as_str(), id.as_str()))
+            .unzip();
+        sqlx::query_scalar(
+            "SELECT DISTINCT data ->> 'group' FROM records
+             WHERE user_id = $1 AND (kind, id) IN (SELECT * FROM UNNEST($2::text[], $3::text[]))
+               AND data ? 'shared' AND data ->> 'group' IS NOT NULL",
+        )
+        .bind(user)
+        .bind(kinds)
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| DomainError::internal("database.records.groups.failed", error))
+    }
+
     async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>> {
         sqlx::query_scalar(
             "SELECT id FROM records WHERE user_id = $1 AND kind = $2 AND data IS NOT NULL",
@@ -501,21 +522,36 @@ impl RecordTransaction for SqlxRecordTransaction {
     async fn owned_page(
         &mut self,
         kind: Kind,
+        list: Option<&str>,
         after: i64,
         limit: usize,
     ) -> DomainResult<Vec<Record>> {
-        let rows = sqlx::query_as(
-            "SELECT kind, id, data, seq, updated_at FROM records
-            WHERE user_id = $1 AND kind = $2 AND seq > $3 AND data IS NOT NULL
-            ORDER BY seq LIMIT $4",
-        )
-        .bind(self.user)
-        .bind(kind.as_str())
-        .bind(after)
-        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
-        .fetch_all(&mut *self.transaction)
-        .await
-        .map_err(|error| DomainError::internal("database.records.page.failed", error))?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let query = match list {
+            Some(list) => sqlx::query_as(
+                "SELECT kind, id, data, seq, updated_at FROM records
+                 WHERE user_id = $1 AND kind = $2 AND seq > $3 AND data IS NOT NULL
+                   AND list_id = $5 ORDER BY seq LIMIT $4",
+            )
+            .bind(self.user)
+            .bind(kind.as_str())
+            .bind(after)
+            .bind(limit)
+            .bind(list),
+            None => sqlx::query_as(
+                "SELECT kind, id, data, seq, updated_at FROM records
+                 WHERE user_id = $1 AND kind = $2 AND seq > $3 AND data IS NOT NULL
+                   AND list_id IS NULL ORDER BY seq LIMIT $4",
+            )
+            .bind(self.user)
+            .bind(kind.as_str())
+            .bind(after)
+            .bind(limit),
+        };
+        let rows = query
+            .fetch_all(&mut *self.transaction)
+            .await
+            .map_err(|error| DomainError::internal("database.records.page.failed", error))?;
         to_records(rows)
     }
 
