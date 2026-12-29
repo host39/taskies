@@ -85,22 +85,34 @@ def notification_session(profile, action):
         detach_document_portal(profile / "runtime")
 
 
-def tray_quit(environment):
-    """Resolve the installed app's Quit item on this fixture's private session bus."""
+def tray_quit(environment, driver):
+    """Resolve Quit on the process that owns the installed app's visible window."""
     menu = "/org/ayatana/NotificationItem/tray_icon_tray_app_main/Menu"
+    pid = wait_for("the foreground Taskies window on X11", visible_taskies_pid)
+    if os.getpgid(pid) != driver.process_group:
+        raise RuntimeError("The visible Taskies window belongs to a different process")
 
     def call(owner, path, method, *args, check=True):
-        return subprocess.run(
-            ["gdbus", "call", "--session", "--timeout", "2", "--dest", owner,
-             "--object-path", path, "--method", method, *args],
-            env=environment, text=True, capture_output=True, timeout=5, check=check,
-        ).stdout.strip()
+        try:
+            return subprocess.run(
+                ["gdbus", "call", "--session", "--timeout", "2", "--dest", owner,
+                 "--object-path", path, "--method", method, *args],
+                env=environment, text=True, capture_output=True, timeout=5, check=check,
+            ).stdout.strip()
+        except subprocess.TimeoutExpired:
+            if check:
+                raise
+            return ""
 
-    def bus(method, *args):
-        return call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus." + method, *args)
+    def bus(method, *args, check=True):
+        return call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus." + method,
+                    *args, check=check)
 
     def find():
         for owner in re.findall(r"'(:\d+\.\d+)'", bus("ListNames")):
+            # Unrelated clients may run no event loop and never reply to a menu query.
+            if bus("GetConnectionUnixProcessID", owner, check=False) != f"(uint32 {pid},)":
+                continue
             layout = call(owner, menu, "com.canonical.dbusmenu.GetLayout", "0", "1", "['label']", check=False)
             item = re.search(r"\((\d+), \{'label': <'Quit'>\}", layout)
             if item and "<'Show Taskies'>" in layout:
@@ -205,14 +217,21 @@ def mapped_window():
 
 def window_pid(window):
     owner = subprocess.check_output(["xprop", "-id", window, "_NET_WM_PID"], text=True, timeout=5)
-    return int(owner.split()[-1])
+    match = re.search(r"= (\d+)\s*$", owner)
+    return int(match[1]) if match else None
+
+
+def visible_taskies_pid():
+    window = mapped_window()
+    return window_pid(window) if window else None
 
 
 def window_visible(client=None):
     window = mapped_window()
     if window and client is not None:
         # The AppImage launcher can spawn a child in the same process group.
-        if os.getpgid(window_pid(window)) != client.pid:
+        pid = window_pid(window)
+        if pid is None or os.getpgid(pid) != client.pid:
             raise RuntimeError("The visible Taskies window belongs to a different process")
     return bool(window)
 
@@ -264,7 +283,7 @@ def exercise(binary, profile, action):
     with notification_session(profile, action) as (environment, journal):
         with launch(binary, environment, private_bus=False) as driver:
             input_value(driver, 'main select[aria-label="Show"]', "all")
-            quit_app = tray_quit(environment)
+            quit_app = tray_quit(environment, driver)
             add_reminder(driver, title)
             driver.element(checkbox)
             if checked(driver):
@@ -351,7 +370,7 @@ def stop_abruptly(driver):
     pid = window_pid(window)
     descriptor = os.pidfd_open(pid)
     try:
-        if os.getpgid(pid) != driver.process_group:
+        if pid is None or os.getpgid(pid) != driver.process_group:
             raise RuntimeError("Refusing to stop a process outside the disposable WebDriver group")
         signal.pidfd_send_signal(descriptor, signal.SIGKILL)
         driver.session = ""
@@ -406,7 +425,7 @@ def exercise_legacy(binary, profile):
             row = {"taskId": task["id"], "until": until, "occurrence": task["due"]}
             driver.run("localStorage.setItem('taskies.reminders.snoozes', JSON.stringify([arguments[0]]));", row)
             assert desktop_snoozes(profile) is None, "The legacy profile already had a migrated row."
-            tray_quit(environment)()
+            tray_quit(environment, driver)()
         with launch(binary, environment, private_bus=False) as driver:
             saved = wait_for("the migrated snooze in SQLite", lambda: desktop_snoozes(profile))
             assert saved == [row], "Migration changed the existing deadline or occurrence."
@@ -424,11 +443,10 @@ def main():
         parser.error("provide an executable installed Taskies binary or AppImage")
     if not os.environ.get("DISPLAY"):
         parser.error("use a Linux X11 display, for example xvfb-run")
-    for command in ("WebKitWebDriver", "dbus-daemon", "dbus-monitor", "gdbus", "dunst", "dunstctl"):
+    for command in ("WebKitWebDriver", "dbus-daemon", "dbus-monitor", "gdbus", "dunst", "dunstctl",
+                    "xwininfo", "xprop"):
         if not shutil.which(command):
             parser.error(f"{command} is required")
-    if args.action in (None, "open-hidden", "snooze-abrupt") and not (shutil.which("xwininfo") and shutil.which("xprop")):
-        parser.error("xwininfo and xprop are required to identify the installed app window")
     for action in (args.action,) if args.action else ACTION_KEYS:
         with tempfile.TemporaryDirectory(prefix="taskies-reminder-") as directory:
             profile = Path(directory)

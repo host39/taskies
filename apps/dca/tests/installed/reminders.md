@@ -15,7 +15,8 @@ the installed UI, enables **When Due**, and sets the due date to a future whole 
 displays the notification and uses its action rule to invoke **Complete**, **Open**, or
 **Snooze 15 min**. The checks verify that the right task opens, completion and snooze survive
 reopening, and opening or snoozing leaves the task incomplete. The check uses **Quit** in
-the installed app’s tray menu before ending its WebDriver session. This covers a normal exit.
+the installed app’s tray menu before ending its WebDriver session. It matches the tray’s D-Bus
+connection to the process that owns the visible Taskies window. This covers a normal exit.
 
 The fourth check schedules the reminder in the foreground, quits from the tray, and restarts
 the same profile with `taskies --hidden`, as on login. It checks that the main window stays hidden
