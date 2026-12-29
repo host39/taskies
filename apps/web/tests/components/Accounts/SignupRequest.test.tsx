@@ -134,7 +134,7 @@ describe("password recovery steps", () => {
   });
 
   test("the password step asks twice with at least 12 characters", () => {
-    const html = steps({ step: "password", enrollment: "e" });
+    const html = steps({ step: "password", redeemed: { enrollment: "e", passkeysEnded: 0 } });
     expect(html).toContain("New Password");
     expect(html).toContain("Repeat the New Password");
     expect(html).toContain('autoComplete="new-password"');
