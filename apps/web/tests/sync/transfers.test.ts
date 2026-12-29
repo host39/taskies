@@ -351,6 +351,38 @@ test("a failed move commit preserves an unrelated pull and retries after reopeni
   expect((await one.store.loadDevice()).meta.some(({ move }) => move)).toBe(false);
 });
 
+test("transfer verification opens the file with the destination's fresh attachment record", async () => {
+  const { server, one, root, file, moved } = await setup();
+  const copy = one.workspace.snapshot().attachments.find(({ id }) => id !== file.id);
+  if (!copy) throw new Error("Missing copied attachment");
+  const record = { kid: "destination-key", sealed: "destination-attachment" };
+  const run = server.run.bind(server);
+  server.run = async (input) => {
+    const output = await run(input);
+    if (input.account.id !== one.destination || input.meta.size) return output;
+    const id = syncKey(one.destination, "attachments", copy.id);
+    const metadata = output.meta.find((row) => row.id === id);
+    if (!metadata) throw new Error("Missing verification metadata");
+    metadata.attachmentRecord = record;
+    output.meta.unshift({
+      id: syncKey(one.source, "attachments", copy.id),
+      seq: metadata.seq,
+      attachmentRecord: { kid: "source-key", sealed: "source-attachment" },
+    });
+    return output;
+  };
+  const download = server.files.download;
+  server.files.download = async (input) => {
+    expect(input.account.id).toBe(one.destination);
+    expect(input.attachmentRecord).toEqual(record);
+    return download(input);
+  };
+
+  await one.sync.runAll();
+  expect(one.workspace.project(root.id)).toBeUndefined();
+  expect(one.workspace.project(moved)?.account).toBe(one.destination);
+});
+
 test("a moved project without task defaults still matches its encrypted copy", async () => {
   await loadTestCrypto();
   const { one, moved } = await setup();
