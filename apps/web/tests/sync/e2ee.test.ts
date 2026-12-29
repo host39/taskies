@@ -1582,23 +1582,33 @@ describe("a server that lies", () => {
     expect(server.record("tasks", deleted.id)?.data).toBeNull();
 
     await workspace.undo();
+    const orphan = await workspace.addAttachment(deleted.id, {
+      name: "after-undo.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("belongs to the deleted task").buffer,
+    });
     await workspace.updateTask(survivor.id, { title: "Later edit" });
     const missing = await add("Confirmed after backup");
     await sync.run(id);
     expect(sync.pending(id)).toBe(0);
     expect(server.record("tasks", deleted.id)?.data).toBeTruthy();
+    expect(server.record("attachments", orphan.id)?.data).toBeTruthy();
+    expect(server.files.delete(orphan.id)).toBe(true);
     const confirmed = server.record("tasks", missing.id);
     expect(confirmed?.data).toBeTruthy();
     expect(readState(sync.account(id)?.state).ring).toBeTruthy();
 
     server.records = structuredClone(restored);
     server.seq = position;
+    server.pushes = [];
     server.sharing.history = crypto.randomUUID();
     await sync.run(id);
     await sync.run(id);
     expect(status(laptop)).toBe("synced");
     expect(server.record("tasks", survivor.id)).toEqual(restored.get(`tasks|${survivor.id}`));
     expect(server.record("tasks", deleted.id)?.data).toBeNull();
+    expect(server.pushes.some((row) => row.id === orphan.id && row.data !== null)).toBe(false);
+    expect(server.files.has(orphan.id)).toBe(false);
     expect(workspace.task(survivor.id)?.title).toBe("Surviving edit");
     expect(server.record("tasks", missing.id)?.data).toBeTruthy();
     expect(sync.pending(id)).toBe(0);
