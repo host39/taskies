@@ -22,7 +22,7 @@ Set `AUTHELIA_TEST_MODE=multi` for the two-provider browser check. It starts a s
 
 For installed Authelia acceptance, use matching packaged builds and two disposable providers. Register `http://127.0.0.1/callback` for desktop or the correct server's `/api/oidc/app` for Android. The system browser, Taskies API and packaged app's native HTTP client all need to trust the providers' HTTPS certificates. The packaged Rust client uses bundled public roots, so trusting this fixture's local CA in WebKit alone is insufficient. Android also needs emulator-reachable endpoints and working browser deep links. See [OpenID Connect](../../../../docs/env.md#openid-connect) for deployment examples.
 
-The [installed Linux loopback test](../../../dca/tests/installed/README.md#openid-connect) checks the desktop callback with disposable Dex issuers on local HTTP. The web tests above use real Authelia and the web callback. Installed Authelia sign-in on Linux and Android requires separate verification.
+The [installed Linux loopback test](../../../dca/tests/installed/README.md#openid-connect) and [Android debug test](../../../apk/tests/oidc/README.md) use disposable Dex issuers on local HTTP. The web tests above use real Authelia and the web callback. Installed Authelia sign-in on Linux and Android requires separate verification.
 
 Set `AUTHELIA_TEST_MODE=forward` to check reverse-proxy sign-in. The test-only HTTPS proxy on port 5488 lets Authelia authenticate the browser, then verifies first-run setup, signing out of Taskies, and signing back in with the portal session. The Taskies bearer session is used for sync.
 
