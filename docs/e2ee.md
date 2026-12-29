@@ -95,6 +95,8 @@ RSAuth manages a list's group key and its distribution. When server access is al
 
 Each device stores an encrypted RSAuth key ring with its synced records. An unlocked account can read matching cached list keys offline. Sync and sharing changes require a fresh round with the server. An owner can renew the keys of several lists in one request when removing a member from them.
 
+When a device can open a list key, it sends an invitation or removal together with the corresponding RSAuth key change. The API saves both in one transaction. With **Only My Devices**, the owner can check a new or changed key before sending the invitation. If the owner removes someone from a device that cannot open the key, the membership change still takes effect and an authorized device can replace the key on a later sync.
+
 After a device completes a sync that began with the new list key, it keeps its current copy when a record arrives with a changed value under a replaced list key. The device can still read older records during its first complete sync with the new key and accept unchanged records on later syncs.
 
 ## Switching Rules

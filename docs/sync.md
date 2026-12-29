@@ -197,11 +197,11 @@ The owner of a list can share it with other accounts of the same server ([#237](
 | `editor` | Add, change, complete, move and delete the list's sections, tasks and subtasks |
 | `viewer` | See them |
 
-- **Invitations.** The owner invites an account by username or verified email address. An account can send 20 invitations in 10 minutes (`429`, `INVITE_RATE_LIMITED`), so nobody can try out usernames. Until it accepts, the invited account sees only the list's name, the owner and the role. Only the owner sees open invitations; everyone in the list sees who joined and with which role. Editors and viewers can change nothing about the people except leave.
+- **Invitations.** The owner finds an account by username or verified email address before inviting it. The server limits each owner to 20 lookups in 10 minutes (`429`, `INVITE_RATE_LIMITED`). When the device has a list key change to send, the invitation and key change commit together. The invited account sees the owner and role, and can read the list name once it can open the list key. Only the owner sees open invitations. Everyone in the list sees who joined and with which role. Editors and viewers can leave.
 - **Storage.** The records stay in the owner's account. Table `list_members` holds who a list is shared with, and each request to `POST /api/v1/sync` checks the caller's role before it writes to the owner's records. A refused change is answered in `rejected` with a reason and the server's copy, like a conflict.
 - **Group keys.** Before pulling records, the app refreshes its encrypted RSAuth key ring from the pages of group changes. A successful sync stores the ring and its record checkpoints along with the records. The owner sends eligible group-key updates together through `/api/auth/sharing/changes`.
 - **What syncs.** `pull` also carries the records of the lists shared with the caller, and `shares` in the response names those lists with the caller's role: `[{ "id": "p1", "role": "editor", "owner": "<account id>", "ownerName": "<display name>" }]`, with `group` for an encrypted list and, for its owner, `people`. The owner display name is supplied to joined members when available. A device lets nobody make a change their role refuses.
-- **Leaving a list.** When a task moves out of a list, or somebody leaves or is removed, the members' devices get those records as deletions (table `record_exits`, written by triggers so no path can skip it). The owner's records are untouched. Changes a removed member made offline are dropped with a message.
+- **Leaving a list.** When a task moves out of a list, or somebody leaves or is removed, the members' devices get those records as deletions (table `record_exits`). If the owner's device can open the list key, it submits the removal and key replacement together. A device that cannot open the key can still remove a member. An authorized device applies the key change on a later sync. The owner's records are untouched. Changes a removed member made offline are dropped with a message.
 - **What stays private.** Labels, reminders and app links of a shared task stay with the owner. The labels and reminders a member sets on a task in a shared list are not kept, nor are fields the server does not know. Attachments and time entries stay with the account that added them.
 - **Limits.** The reserved Inbox ID cannot be invited, accepted, or pulled as a shared list. Only the canonical device Inbox receives local Inbox tasks. Sub-lists do not inherit their parent’s sharing, and a list has at most 50 other people. Accounts with [end-to-end encryption](./e2ee.md#shared-lists) share only with each other: turning encryption on or off stops sharing the account's lists and leaves the lists of others.
 - **Client upgrades.** Update clients before the API. Back up unsynced work before changing versions. Older clients and pending writes without an origin cannot edit existing records of joined lists after the server update. They receive the current record with a conflict and may replace the local edit. Reapply the saved edit on the updated client after checking the list.
@@ -211,14 +211,15 @@ The owner of a list can share it with other accounts of the same server ([#237](
 | Route | Purpose |
 | --- | --- |
 | `GET /api/v1/lists/{listId}/members` | Who is in the list |
-| `POST /api/v1/lists/{listId}/members` | Invite an account: `{ "account": "sam", "role": "viewer" }` |
+| `POST /api/v1/lists/{listId}/people` | Find an account by username or verified email before inviting it |
+| `POST /api/v1/lists/{listId}/members` | Invite the account using the lookup ID, the entered account name, the role and optional RSAuth `keys` |
 | `PATCH /api/v1/lists/{listId}/members/{accountId}` | Change a role |
-| `DELETE /api/v1/lists/{listId}/members/{accountId}` | Remove someone, or leave |
+| `POST /api/v1/lists/{listId}/members/{accountId}/remove` | Remove someone with optional RSAuth `keys`, or leave |
 | `GET /api/v1/invitations` | The caller's open invitations |
 | `POST /api/v1/invitations/{id}/accept` | Join |
 | `DELETE /api/v1/invitations/{id}` | Decline |
 
-To an account without access, a list answers `404`, as if it did not exist. Only the owner of a list can learn whether an account exists, by inviting it.
+To an account without access, a list answers `404`, as if it did not exist. Only the list owner can use the account lookup.
 
 ### Domain Rules
 
