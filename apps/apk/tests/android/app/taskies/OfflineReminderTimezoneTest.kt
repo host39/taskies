@@ -2,6 +2,7 @@ package app.taskies
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -186,13 +187,16 @@ class OfflineReminderTimezoneTest {
     try {
       goOffline()
       val zone = ZoneId.systemDefault()
-      val first = LocalDateTime.now(zone).plusHours(1).truncatedTo(ChronoUnit.SECONDS)
+      val now = LocalDateTime.now(zone).truncatedTo(ChronoUnit.SECONDS)
+      val first = now.plusHours(1)
       val second = first.plusHours(1)
       val edge = first.plusDays(6)
+      val fixed = now.plusMinutes(2)
+      val fixedEpoch = fixed.atZone(zone).toInstant().toEpochMilli()
       seedWorkspace(first.toInstant(ZoneOffset.UTC), second.toInstant(ZoneOffset.UTC),
-        edge.toInstant(ZoneOffset.UTC))
+        edge.toInstant(ZoneOffset.UTC), fixed = fixed)
       val records = workspaceRows()
-      assertEquals(3, records.size)
+      assertEquals(4, records.size)
       assertEquals(0, accountCount())
       assertTrue(pendingFireTimes().isEmpty())
 
@@ -209,10 +213,22 @@ class OfflineReminderTimezoneTest {
       val accountSync = scheduler.getWorkInfosForUniqueWork("taskies-sync").get(5, TimeUnit.SECONDS)
         .single { !it.state.isFinished }
       assertEquals(NetworkType.CONNECTED, accountSync.constraints.requiredNetworkType)
+      val armed = waitForTimers(first.atZone(zone).toInstant().toEpochMilli(),
+        second.atZone(zone).toInstant().toEpochMilli(), snoozed = false,
+        edge = edge.atZone(zone).toInstant().toEpochMilli(), fixed = fixedEpoch, timeout = 90_000L)
+      assertEquals(records, workspaceRows())
+
+      val notifications = app.getSystemService(NotificationManager::class.java)
+      val fixedId = armed.getValue(FIXED_TASK).id
+      val posted = await("the undated task's fixed reminder notification", timeout = 135_000L) {
+        notifications.activeNotifications.singleOrNull { it.id == fixedId }?.notification
+      }
+      assertEquals(fixedEpoch, posted.`when`)
+      assertEquals(FIXED_TITLE, posted.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+      assertEquals("Scheduled reminder", posted.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
       waitForTimers(first.atZone(zone).toInstant().toEpochMilli(),
         second.atZone(zone).toInstant().toEpochMilli(), snoozed = false,
-        edge = edge.atZone(zone).toInstant().toEpochMilli(), timeout = 90_000L)
-
+        edge = edge.atZone(zone).toInstant().toEpochMilli(), timeout = 15_000L)
       assertEquals(records, workspaceRows())
       assertEquals(0, accountCount())
       assertTrue(!actions.exists())
@@ -226,6 +242,7 @@ class OfflineReminderTimezoneTest {
       } finally {
         instrumentation.runOnMainSync { SyncPage.closeCurrent() }
         Alarms.replace(app, emptyList())
+        app.getSystemService(NotificationManager::class.java).cancelAll()
         for (file in fixtureFiles) file.delete()
       }
     }
@@ -260,7 +277,7 @@ class OfflineReminderTimezoneTest {
     return pending
   }
 
-  private fun seedWorkspace(floating: Instant, due: Instant, edge: Instant) {
+  private fun seedWorkspace(floating: Instant, due: Instant, edge: Instant, fixed: LocalDateTime? = null) {
     System.loadLibrary("taskies_apk")
     try {
       assertEquals("no-accounts", SyncNative.open(app.dataDir.absolutePath))
@@ -277,6 +294,12 @@ class OfflineReminderTimezoneTest {
         insert(store, "tasks", task(FLOATING_TASK, "Water plants", floating, insertedAt))
         insert(store, "tasks", task(SNOOZED_TASK, "Bring the laundry in", due, insertedAt))
         insert(store, "tasks", task(EDGE_TASK, "Return books", edge, insertedAt))
+        if (fixed != null) {
+          val reminder = JSONObject().put("kind", "atDateTime").put("at", fixed.format(DATE_TIME))
+          val undated = task(FIXED_TASK, FIXED_TITLE, fixed.toInstant(ZoneOffset.UTC), insertedAt)
+            .put("due", JSONObject.NULL).put("reminders", JSONArray().put(reminder))
+          insert(store, "tasks", undated)
+        }
         store.setTransactionSuccessful()
       } finally {
         store.endTransaction()
@@ -325,15 +348,16 @@ class OfflineReminderTimezoneTest {
   }
 
   private fun waitForTimers(
-    floating: Long, retry: Long, snoozed: Boolean, edge: Long? = null, timeout: Long = 35_000L,
+    floating: Long, retry: Long, snoozed: Boolean, edge: Long? = null, fixed: Long? = null,
+    timeout: Long = 35_000L,
   ): Map<String, Alarm> {
-    val expected = listOfNotNull(floating, retry, edge).sorted()
+    val expected = listOfNotNull(floating, retry, edge, fixed).sorted()
     return await("Taskies FIRE timers at $expected", timeout = timeout) {
       val rows = if (alarms.exists()) Alarm.list(alarms.readText()) else emptyList()
       val active = rows.filter { !it.fired && it.at > System.currentTimeMillis() }
       val byTask = active.associateBy { it.taskId }
       val matching = active.size == expected.size && byTask[EDGE_TASK]?.at == edge &&
-        byTask[FLOATING_TASK]?.at == floating &&
+        byTask[FIXED_TASK]?.at == fixed && byTask[FLOATING_TASK]?.at == floating &&
         byTask[SNOOZED_TASK]?.at == retry && byTask[SNOOZED_TASK]?.snoozed == snoozed
       byTask.takeIf { matching && pendingFireTimes() == expected }
     }
@@ -397,6 +421,9 @@ class OfflineReminderTimezoneTest {
     const val FLOATING_TASK = "offline-floating-reminder"
     const val EDGE_TASK = "offline-window-reminder"
     const val SNOOZED_TASK = "offline-snoozed-reminder"
+    const val FIXED_TASK = "offline-fixed-reminder"
+    const val FIXED_TITLE = "Check greenhouse alarm"
     val CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss")
+    val DATE_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss")
   }
 }
