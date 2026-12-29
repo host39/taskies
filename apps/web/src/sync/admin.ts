@@ -1,4 +1,4 @@
-import { call as callAuth } from "@web/sync/auth";
+import { call as callAuth, passwordResetFailure } from "@web/sync/auth";
 import type { Fetch } from "@web/sync/types";
 import { z } from "zod";
 
@@ -71,7 +71,7 @@ export function adminClient(url: string, token: string, fetcher?: Fetch) {
         await callAuth(enrollmentSchema, url, `${path(id)}/enroll`, {
           ...options,
           method: "POST",
-        })
+        }).catch((caught) => passwordResetFailure(caught, url, fetcher, "administrator"))
       ).data,
   };
 }

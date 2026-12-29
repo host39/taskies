@@ -77,6 +77,8 @@ describe("passkey sign-in", () => {
       needsSetup: false,
       registration: "off",
       passwordRecovery: false,
+      administratorPasswordEnrollment: false,
+      administratorMfaReset: false,
       methods: ["password", "passkey"],
     };
     expect(offersPasskeys(setup)).toBe(true);
