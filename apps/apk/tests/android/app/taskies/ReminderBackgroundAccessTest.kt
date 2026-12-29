@@ -2,6 +2,7 @@ package app.taskies
 
 import android.app.ActivityManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -9,6 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.intent.IntentCallback
 import androidx.test.runner.intent.IntentMonitorRegistry
 import java.util.concurrent.atomic.AtomicBoolean
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,7 +52,7 @@ class ReminderBackgroundAccessTest {
       monitor.addIntentCallback(callback)
       try {
         app.shell("$appOp ignore")
-        assertTrue("The emulator must apply the restriction", policy.isBackgroundRestricted)
+        awaitRestriction(policy, restricted = true)
         app.evaluate("location.assign('/settings/general')")
         app.until("General reminder settings to load", settings)
         app.until("Android background restriction to appear in reminder settings", "Boolean($hint)")
@@ -58,7 +60,10 @@ class ReminderBackgroundAccessTest {
         app.until("Android App Info sends the Taskies page to the background", "document.hidden")
         assertTrue("The button must request App Info for this package", opened.get())
 
-        app.shell("$appOp default")
+        // Lift the simulated restriction explicitly before returning. AppOps default is
+        // a platform policy state, which need not resolve to Mode Allowed.
+        app.shell("$appOp allow")
+        awaitRestriction(policy, restricted = false)
         app.shell("input keyevent KEYCODE_BACK")
         app.until("the hint disappears after returning without the restriction", """
           !document.hidden && ($settings) && !($hint)
@@ -66,8 +71,16 @@ class ReminderBackgroundAccessTest {
         assertFalse(policy.isBackgroundRestricted)
       } finally {
         monitor.removeIntentCallback(callback)
-        app.shell("$appOp default")
+        app.shell("$appOp allow")
       }
     }
+  }
+
+  private fun awaitRestriction(policy: ActivityManager, restricted: Boolean) {
+    val deadline = SystemClock.elapsedRealtime() + 5_000
+    while (policy.isBackgroundRestricted != restricted && SystemClock.elapsedRealtime() < deadline) {
+      SystemClock.sleep(50)
+    }
+    assertEquals("Android did not apply the requested background policy", restricted, policy.isBackgroundRestricted)
   }
 }
