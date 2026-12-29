@@ -8,7 +8,7 @@ This change requires a fresh server database. Keep a separate copy of the old da
 
 ## Key Vault
 
-[RSAuth](https://github.com/atb00ker/rsauth/blob/b7aa224aa0af5b4dc905516bb3381390abc0a08e/docs/integration.md) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
+[RSAuth](https://github.com/atb00ker/rsauth/blob/6daca84302289d99ff4d70e59d1fe221f9ebffaa/docs/integration.md#14-encrypting-application-data) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
 
 With server access enabled, a signed-in device can open through `/api/auth/vault/open` without a separate passphrase. A new device with an **Only My Devices** vault needs an unlock method established on an open device. The client pauses if it cannot verify that the vault belongs to the account it remembers. A vault reset is distinct from key rotation and leaves earlier data on previously synced devices, subject to local data availability.
 
