@@ -3,7 +3,7 @@
 
 import { type Action, type Notifier, occurrence, type Ring } from "@web/reminders/reminders";
 
-type Event = { payload: { taskId: string; action: Action; occurrence?: string } };
+type Event = { payload: { taskId: string; action: Action; occurrence?: string | null } };
 
 export class NativeNotifier implements Notifier {
   async permission(): Promise<NotificationPermission> {

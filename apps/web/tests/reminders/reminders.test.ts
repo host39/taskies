@@ -233,6 +233,29 @@ describe("Reminders", () => {
     expect(notifier.rings).toHaveLength(1);
   });
 
+  test("a duplicate Complete cannot reopen a task while a linked lookup is pending", async () => {
+    const task = await workspace.addTask({ title: "Call the bank" });
+    let finishLookup: (handled: boolean) => void = () => undefined;
+    const pending = new Promise<boolean>((resolve) => {
+      finishLookup = resolve;
+    });
+    workspace.track({
+      complete: () => pending,
+      record: () => undefined,
+      written: () => undefined,
+    });
+
+    const oldUndo = workspace.getState().undo;
+    const action = reminders.handle(task.id, "complete");
+    await workspace.applyRemote({ tasks: { put: [{ ...task, completedAt: clock - 60_000 }] } });
+    finishLookup(false);
+    await action;
+    expect(workspace.task(task.id)?.completedAt).toBe(clock - 60_000);
+    await reminders.handle(task.id, "complete");
+    expect(workspace.task(task.id)?.completedAt).toBe(clock - 60_000);
+    expect(workspace.getState().undo).toBe(oldUndo);
+  });
+
   test("opens the task from a notification", async () => {
     const opened: string[] = [];
     reminders.onOpen((id) => opened.push(id));

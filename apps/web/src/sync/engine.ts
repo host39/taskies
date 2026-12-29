@@ -334,7 +334,7 @@ export class Sync {
     };
     this.links = new Links(this, workspace, device.secrets, this.now, () => this.set({}));
     workspace.track({
-      complete: (id, now, all) => this.links.complete(id, now, all),
+      complete: (id, now, all, matches) => this.links.complete(id, now, all, matches),
       record: (before, after, change, move) => this.record(before, after, change, move),
       download: (id) => this.download(id, { cache: false }),
       allowed: (before, change) => this.allowed(before, change),

@@ -15,7 +15,7 @@ pub struct Reminder {
     pub body: String,
     /// Stays on screen until handled (the five-times and nonstop ring modes).
     pub sticky: bool,
-    /// A snooze from an older occurrence of a recurring task cannot defer the next one.
+    /// Binds actions to the occurrence that raised the reminder.
     #[cfg(target_os = "linux")]
     pub occurrence: Option<String>,
 }

@@ -264,6 +264,38 @@ class AlarmsTest {
   }
 
   @Test
+  fun aQueuedCompleteDoesNotRemoveTheNextRecurringAlarm() {
+    check(directory.mkdir())
+    val now = System.currentTimeMillis()
+    val old = Alarm(-126, "walk", "Walk", "Due", now - 60_000L, "once", occurrence = "2026-12-10")
+    val next = Alarm(-127, "walk", "Walk", "Due", now + 900_000L, "once", occurrence = "2026-12-11")
+    val dates = JSONObject().put(next.taskId, next.occurrence)
+    try {
+      Alarms.replace(context, listOf(old.markFired()))
+      Alarms.act(context, old, "complete")
+      Alarms.update(context, listOf(next), setOf(next.taskId), dates.toString())
+      Alarms.restore(context, afterBoot = true)
+      val savedNext = Alarm.list(saved.readText()).single()
+      assertEquals(next.id, savedNext.id)
+      assertEquals(next.at, savedNext.at)
+      assertNotNull(fire(next.id))
+
+      // Pressing a notification button after the replacement must not enqueue it again.
+      Alarms.act(context, old, "complete")
+      val queued = Alarms.take(context)
+      assertEquals(1, queued.length())
+      assertEquals(old.occurrence, queued.getJSONObject(0).getString("occurrence"))
+      Alarms.act(context, savedNext, "complete")
+      assertEquals(next.occurrence, Alarms.take(context).getJSONObject(0).getString("occurrence"))
+    } finally {
+      Alarms.replace(context, emptyList())
+      fire(old.id)?.cancel()
+      fire(next.id)?.cancel()
+      directory.deleteRecursively()
+    }
+  }
+
+  @Test
   fun reminderRefreshKeepsNativeDeadlineAndAdoptsOneWebSnooze() {
     check(directory.mkdir())
     val now = System.currentTimeMillis()

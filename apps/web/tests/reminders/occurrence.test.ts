@@ -79,6 +79,37 @@ test("a queued Android snooze cannot return after sync advances a recurring task
   expect(reminders.snoozes()).toEqual([]);
 });
 
+test("a stale or duplicate Android Complete cannot advance the current occurrence", async () => {
+  const store = new MemoryStore();
+  const clock = () => new Date(2026, 11, 10, 10).getTime();
+  const workspace = await Workspace.open(store, clock);
+  const task = await workspace.addTask({
+    title: "Water the plants",
+    due: { date: "2026-12-10", time: "09:00:00" },
+    recurrence: { rule: "FREQ=DAILY", fromCompletion: false },
+    reminders: [{ kind: "atDue" }],
+  });
+  const queued = { taskId: task.id, action: "complete", at: clock() };
+  const old = { ...queued, occurrence: "2026-12-10T09:00:00" };
+  const current = { ...queued, occurrence: "2026-12-11T09:00:00" };
+  const actions = [old, queued];
+  const { schedule } = bridge(workspace, actions);
+
+  const other = await Workspace.open(new MemoryStore(), clock);
+  await other.applyRemote({ tasks: { put: [task] } });
+  await other.toggleTask(task.id);
+  const synced = other.getState().tasks;
+  await workspace.applyRemote({ tasks: { put: synced } });
+
+  await schedule.drain();
+  expect((await store.load()).tasks).toEqual(synced);
+
+  actions.splice(0, actions.length, current, current, old);
+  await other.toggleTask(task.id);
+  await schedule.drain();
+  expect((await store.load()).tasks).toEqual(other.getState().tasks);
+});
+
 test("the Android schedule keeps a matching snooze's exact deadline without tagging legacy snoozes", async () => {
   const workspace = await Workspace.open(new MemoryStore());
   const due = { date: localDate(new Date()), time: null };

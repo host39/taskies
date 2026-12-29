@@ -8,7 +8,6 @@
 import {
   type Account,
   type Alarm,
-  type Due,
   dueAlarms,
   nextAlarm,
   type ReminderOptions,
@@ -21,7 +20,7 @@ import type { DesktopSnoozes } from "@web/reminders/desktop";
 import type { Sound } from "@web/reminders/siren";
 import type { StoredSnooze } from "@web/store/types";
 import type { Sync } from "@web/sync/engine";
-import { localDateTime } from "@web/views/dates";
+import { dueDateTime, localDateTime } from "@web/views/dates";
 import type { Workspace } from "@web/workspace/workspace";
 
 /** What a person did with a notification. */
@@ -68,9 +67,7 @@ export type Memory = Pick<Storage, "getItem" | "setItem">;
 export type { StoredSnooze } from "@web/store/types";
 
 /** Floating task dates stay stable when Android rebases timers in another time zone. */
-export function occurrence(due: Due): string {
-  return due.time ? `${due.date}T${due.time}` : due.date;
-}
+export const occurrence = dueDateTime;
 
 /** Match floating dates before delivery, including a queued Android action or a restart. */
 export function matchesSnooze(snooze: StoredSnooze, task: Task | undefined): boolean {
@@ -378,6 +375,12 @@ export class Reminders {
     keepDeadline = false,
     queuedOccurrence?: string
   ): Promise<void> {
+    if (action === "complete") {
+      const currentRing = this.ringing.get(taskId);
+      const completed = await this.workspace.completeReminder(taskId, queuedOccurrence);
+      if (completed && this.ringing.get(taskId) === currentRing) this.drop(taskId);
+      return;
+    }
     const task = this.workspace.task(taskId);
     if (action === "snooze" && this.desktopSnoozes) {
       if (!task || task.completedAt !== null) return;
@@ -389,9 +392,7 @@ export class Reminders {
     }
     this.drop(taskId);
     if (!task) return;
-    if (action === "complete" && task.completedAt === null) {
-      await this.workspace.toggleTask(taskId);
-    } else if (action === "snooze") {
+    if (action === "snooze") {
       this.snooze(taskId, SNOOZE_MINUTES, at, keepDeadline, queuedOccurrence);
     } else if (action === "open") {
       for (const opener of this.openers) opener(taskId);

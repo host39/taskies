@@ -79,7 +79,7 @@ import {
   type Snapshot,
   type Store,
 } from "@web/store/types";
-import { localDate, localDateTime, rescheduledLabel } from "@web/views/dates";
+import { dueDateTime, localDate, localDateTime, rescheduledLabel } from "@web/views/dates";
 import { pendingGuard, reviewStored } from "@web/workspace/recovery";
 import { copyProject } from "@web/workspace/transfer";
 
@@ -138,7 +138,12 @@ type Row = { id: string; order: number };
  * entries to store in the same transaction as the change, `written` hears that it committed.
  */
 export interface Recorder {
-  complete?(id: string, now: number, all: boolean): Promise<boolean> | undefined;
+  complete?(
+    id: string,
+    now: number,
+    all: boolean,
+    matches?: CompletionTarget
+  ): Promise<boolean> | undefined;
   record(
     before: Snapshot,
     after: Snapshot,
@@ -150,6 +155,9 @@ export interface Recorder {
   allowed?(before: Snapshot, change: Change): Change;
   written(device: DeviceChange | undefined): void;
 }
+
+/** Rechecks a notification's target across asynchronous linked completion. */
+export type CompletionTarget = (task: Task | undefined) => boolean;
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -412,13 +420,30 @@ export class Workspace {
       await this.commit("Task reopened", { tasks: { put: changed } });
       return;
     }
+    await this.completeTask(id);
+  }
+
+  /** A Complete button belongs to the task occurrence that raised the reminder. */
+  async completeReminder(id: string, occurrence?: string): Promise<boolean> {
+    return this.completeTask(id, (task) => {
+      if (!task || task.completedAt !== null) return false;
+      if (!task.recurrence) return occurrence === undefined;
+      // An older recurring notification without an occurrence cannot be tied to the current date.
+      return !!task.due && occurrence === dueDateTime(task.due);
+    });
+  }
+
+  private async completeTask(id: string, matches?: CompletionTarget): Promise<boolean> {
+    if (matches && !matches(this.task(id))) return false;
     const now = this.now();
-    const linked = this.recorder?.complete?.(id, now, false);
-    if (linked && (await linked)) return;
+    const linked = this.recorder?.complete?.(id, now, false, matches);
+    if (linked && (await linked)) return true;
+    if (matches && !matches(this.task(id))) return false;
     const clock = new Date(now);
     const { changed, rescheduled } = completeTree(this.state.tasks, id, now, localDateTime(clock));
     const label = rescheduled ? rescheduledLabel(rescheduled, localDate(clock)) : "Task completed";
     await this.commit(label, { tasks: { put: changed } });
+    return true;
   }
 
   /**

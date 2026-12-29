@@ -22,6 +22,11 @@ export function localDateTime(date: Date): string {
   return `${localDate(date)}T${clock}`;
 }
 
+/** A due date and optional time, with no offset. */
+export function dueDateTime(due: Due): string {
+  return due.time ? `${due.date}T${due.time}` : due.date;
+}
+
 /** The parts of a `YYYY-MM-DD` date, read at local noon so no time zone shifts the day. */
 function parse(date: string): Date {
   const [year = 0, month = 1, day = 1] = date.split("-").map(Number);
