@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use taskies_core::domains::sharing::KeyStep;
 use taskies_core::testing::MemoryRecords;
 use taskies_core::testing::sharing::{SomeVaults, World};
 use uuid::Uuid;
@@ -14,6 +15,7 @@ async fn world() -> World {
         records.clone(),
         records,
         vaults,
+        || KeyStep::new(()),
         std::array::from_fn(|_| Uuid::new_v4()),
     )
     .await

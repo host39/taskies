@@ -15,11 +15,11 @@ use crate::domains::backups::BackupRepository;
 use crate::domains::sharing::{Role, Share, group_of, list_of};
 use crate::domains::sync::repositories::SharedTransaction;
 use crate::domains::sync::{
-    Kind, RawData, Record, RecordRepository, RecordTransaction, Status, Vaults, Write,
+    Kind, RawData, Record, RecordRepository, RecordTransaction, Status, Write,
 };
 use crate::shared::errors::DomainResult;
 use crate::testing::MemoryBackups;
-use crate::testing::sharing::group_memberships;
+use crate::testing::sharing::{GroupLookup, group_memberships};
 
 type Key = (Uuid, Kind, String);
 
@@ -143,7 +143,7 @@ impl State {
 pub struct MemoryRecords {
     pub backups: MemoryBackups,
     state: Arc<Mutex<State>>,
-    group_keys: Option<Arc<dyn Vaults>>,
+    group_keys: Option<Arc<dyn GroupLookup>>,
 }
 
 impl fmt::Debug for MemoryRecords {
@@ -155,7 +155,7 @@ impl fmt::Debug for MemoryRecords {
 }
 
 impl MemoryRecords {
-    pub fn with_group_keys(mut self, vaults: Arc<dyn Vaults>) -> Self {
+    pub fn with_group_keys(mut self, vaults: Arc<dyn GroupLookup>) -> Self {
         self.group_keys = Some(vaults);
         self
     }

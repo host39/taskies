@@ -11,7 +11,9 @@ use taskies_crypto::VaultStatus;
 use taskies_domain::model::Task;
 use uuid::Uuid;
 
-use crate::domains::sharing::{KeyStep, Member, NewMember, Role, ShareRepository, SharingService};
+use crate::domains::sharing::{
+    KeyStep, Member, NewMember, Role, ShareRepository, SharingService, group_of,
+};
 use crate::domains::sync::{
     Change, Kind, Reason, RecordRepository, SyncService, Synced, Vaults, Write,
 };
@@ -31,7 +33,15 @@ impl Vaults for SomeVaults {
         let encrypted = self.0.lock().expect("vault lock").contains(&user);
         Ok(encrypted.then(|| e2ee::status(&e2ee::kid())))
     }
+}
 
+#[async_trait]
+pub trait GroupLookup: Send + Sync {
+    async fn group(&self, user: Uuid, group: &str) -> DomainResult<Option<VaultStatus>>;
+}
+
+#[async_trait]
+impl GroupLookup for SomeVaults {
     async fn group(&self, user: Uuid, group: &str) -> DomainResult<Option<VaultStatus>> {
         let groups = self.1.lock().expect("group lock");
         let inside = groups.contains(&(user, group.to_owned()));
@@ -41,7 +51,7 @@ impl Vaults for SomeVaults {
 
 /// Group lookup for in-memory test vaults that are never rotated concurrently.
 pub async fn group_memberships(
-    vaults: &dyn Vaults,
+    vaults: &dyn GroupLookup,
     user: Uuid,
     groups: &[String],
 ) -> DomainResult<HashMap<String, VaultStatus>> {
@@ -61,6 +71,7 @@ pub struct World {
     sync: SyncService,
     sharing: SharingService,
     vaults: Arc<SomeVaults>,
+    accept_key: fn() -> KeyStep,
     pub owner: Uuid,
     pub editor: Uuid,
     pub viewer: Uuid,
@@ -248,6 +259,7 @@ impl World {
         records: Arc<dyn RecordRepository>,
         shares: Arc<dyn ShareRepository>,
         vaults: Arc<SomeVaults>,
+        accept_key: fn() -> KeyStep,
         [owner, editor, viewer, stranger]: [Uuid; 4],
     ) -> Self {
         let world = Self {
@@ -255,6 +267,7 @@ impl World {
             sync: SyncService::new(records),
             sharing: SharingService::new(shares, Arc::clone(&vaults) as Arc<dyn Vaults>),
             vaults,
+            accept_key,
             owner,
             editor,
             viewer,
@@ -288,6 +301,19 @@ impl World {
         world
     }
 
+    async fn accept(&self, user: Uuid, id: Uuid) -> DomainResult<()> {
+        let open = self.sharing.invitations(user).await?;
+        let group = open
+            .iter()
+            .find(|invitation| invitation.id == id)
+            .and_then(|invitation| group_of(&invitation.project));
+        let keys = match group {
+            Some(group) if self.vaults.group(user, group).await?.is_some() => (self.accept_key)(),
+            _ => KeyStep::none(),
+        };
+        self.sharing.accept(user, id, keys).await
+    }
+
     async fn invite(&self, user: Uuid, role: Role) -> DomainResult<()> {
         let member = NewMember {
             user,
@@ -318,19 +344,13 @@ impl World {
             .await;
         invited.expect("invited");
         let open = self.sharing.invitations(user).await.expect("invitations");
-        self.sharing
-            .accept(user, open[0].id, KeyStep::none())
-            .await
-            .expect("joined");
+        self.accept(user, open[0].id).await.expect("joined");
     }
 
     async fn join(&self, user: Uuid, role: Role) {
         self.invite(user, role).await.expect("invited");
         let open = self.sharing.invitations(user).await.expect("invitations");
-        self.sharing
-            .accept(user, open[0].id, KeyStep::none())
-            .await
-            .expect("joined");
+        self.accept(user, open[0].id).await.expect("joined");
     }
 
     /// The owner, an editor and a viewer of `home`, each with a synced device.
@@ -391,22 +411,13 @@ impl World {
                 .expect("none")
                 .is_empty()
         );
-        assert_eq!(
-            code(sharing.accept(stranger, open[0].id, KeyStep::none()).await),
-            "NOT_FOUND"
-        );
+        assert_eq!(code(self.accept(stranger, open[0].id).await), "NOT_FOUND");
         assert_eq!(
             code(sharing.decline(stranger, open[0].id).await),
             "NOT_FOUND"
         );
-        sharing
-            .accept(editor, open[0].id, KeyStep::none())
-            .await
-            .expect("accepted");
-        assert_eq!(
-            code(sharing.accept(editor, open[0].id, KeyStep::none()).await),
-            "NOT_FOUND"
-        );
+        self.accept(editor, open[0].id).await.expect("accepted");
+        assert_eq!(code(self.accept(editor, open[0].id).await), "NOT_FOUND");
         assert_eq!(code(sharing.decline(editor, open[0].id).await), "NOT_FOUND");
     }
 
@@ -568,10 +579,7 @@ impl World {
             .decline(stranger, open[0].id)
             .await
             .expect("declined");
-        assert_eq!(
-            code(sharing.accept(stranger, open[0].id, KeyStep::none()).await),
-            "NOT_FOUND"
-        );
+        assert_eq!(code(self.accept(stranger, open[0].id).await), "NOT_FOUND");
     }
 
     /// What members get, and what an editor may change.
@@ -760,11 +768,7 @@ impl World {
             .expect("invited");
         let open = self.sharing.invitations(self.stranger).await.expect("open");
         assert_eq!(
-            code(
-                self.sharing
-                    .accept(self.stranger, open[0].id, KeyStep::none())
-                    .await
-            ),
+            code(self.accept(self.stranger, open[0].id).await),
             "LIST_EXISTS"
         );
     }
@@ -911,14 +915,10 @@ impl World {
         let open = sharing.invitations(self.editor).await.expect("open");
         assert_eq!((open.len(), open[0].list.as_str()), (1, "home"));
         assert!(open[0].project.get("own").is_none());
-        let early = sharing
-            .accept(self.editor, open[0].id, KeyStep::none())
-            .await;
+        let early = self.accept(self.editor, open[0].id).await;
         assert_eq!(code(early), "KEY_NOT_ACCEPTED");
         self.enter(self.editor, "g");
-        let joined = sharing
-            .accept(self.editor, open[0].id, KeyStep::none())
-            .await;
+        let joined = self.accept(self.editor, open[0].id).await;
         joined.expect("joined");
     }
 

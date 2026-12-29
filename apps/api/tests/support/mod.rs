@@ -15,15 +15,17 @@ use rsauth::ports::MfaCrypto;
 use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes};
 use rsauth::vault::{Identity, Keys, OsRandom, Random, RecoveryKey, new_id};
 use rsauth::{
-    AuthConfig, AuthMethod, Email, EmailConfig, ForwardConfig, MfaConfig, NewAccounts, OidcConfig,
-    RsAuth, SignupConfig, Signups, WebAuthnConfig,
+    AuthConfig, AuthMethod, Email, EmailConfig, ForwardConfig, GroupId, MfaConfig, NewAccounts,
+    OidcConfig, RsAuth, SignupConfig, Signups, UserId, VaultStatus, WebAuthnConfig,
 };
 use serde_json::{Value, json};
 use taskies_core::Ports;
+use taskies_core::testing::sharing::GroupLookup;
 use taskies_core::testing::{MemoryBlobs, MemoryRecords};
-use taskies_core::{Environment, LogLevel};
+use taskies_core::{DomainError, DomainResult, Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
 use tower::ServiceExt;
+use uuid::Uuid;
 
 use crate::config::{AndroidConfig, AppConfig, AttachmentConfig, BackupConfig, BackupKey};
 use crate::helpers::vaults::AuthVaults;
@@ -325,10 +327,30 @@ pub(crate) async fn app_with(config: AppConfig) -> Router {
     app_on(config, auth().await)
 }
 
+struct FixtureGroupKeys(RsAuth);
+
+#[async_trait::async_trait]
+impl GroupLookup for FixtureGroupKeys {
+    async fn group(&self, user: Uuid, group: &str) -> DomainResult<Option<VaultStatus>> {
+        let Ok(id) = GroupId::parse(group, "group") else {
+            return Ok(None);
+        };
+        let membership = self
+            .0
+            .sharing()
+            .membership(id, UserId::from(user))
+            .await
+            .map_err(|error| DomainError::internal("api.test.groups.failed", error))?;
+        Ok(membership.map(|member| member.status()))
+    }
+}
+
 fn app_on(config: AppConfig, auth: RsAuth) -> Router {
     let db = taskies_database::create_pool(&config.db);
     let vaults = Arc::new(AuthVaults::new(auth.clone()));
-    let records = Arc::new(MemoryRecords::default().with_group_keys(vaults.clone()));
+    let records = Arc::new(
+        MemoryRecords::default().with_group_keys(Arc::new(FixtureGroupKeys(auth.clone()))),
+    );
     let blobs = Arc::new(MemoryBlobs::default());
     let backups = Arc::new(backup_service(
         &config,

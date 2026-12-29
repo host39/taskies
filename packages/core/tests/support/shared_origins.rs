@@ -24,10 +24,7 @@ impl World {
                     .await
                     .expect("invite");
                 let open = self.sharing.invitations(user).await.expect("open");
-                self.sharing
-                    .accept(user, open[0].id, KeyStep::none())
-                    .await
-                    .expect("join");
+                self.accept(user, open[0].id).await.expect("join");
             }
             let mut editor = Device::new(user);
             editor.sync(self, Vec::new()).await;

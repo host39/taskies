@@ -191,7 +191,7 @@ impl SharingService {
             .map(|open| open.project)
             .ok_or_else(|| no_invitation(invitation))?;
         match group_of(&project) {
-            Some(group) if keys.is_empty() && self.vaults.group(caller, group).await?.is_none() => {
+            Some(_) if keys.is_empty() => {
                 return Err(refused(
                     "Accept the key of this list first.",
                     "KEY_NOT_ACCEPTED",

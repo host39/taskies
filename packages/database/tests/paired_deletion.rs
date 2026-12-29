@@ -456,10 +456,6 @@ impl Vaults for ManagedKey {
     async fn status(&self, _user: Uuid) -> DomainResult<Option<VaultStatus>> {
         Ok(Some(status(&self.0.kid().to_string())))
     }
-
-    async fn group(&self, _user: Uuid, _group: &str) -> DomainResult<Option<VaultStatus>> {
-        Ok(None)
-    }
 }
 
 #[sqlx::test(migrations = false)]

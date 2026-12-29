@@ -41,13 +41,27 @@ impl GroupKeys for FixtureKeys {
     }
 }
 
+struct FixtureAccept;
+
+#[async_trait]
+impl GroupStep for FixtureAccept {
+    async fn run(self: Box<Self>, _: &mut PgConnection) -> DomainResult<()> {
+        Ok(())
+    }
+}
+
+fn accept_key() -> KeyStep {
+    let step: Box<dyn GroupStep> = Box::new(FixtureAccept);
+    KeyStep::new(step)
+}
+
 async fn world(pool: PgPool) -> World {
     let users = accounts(&pool).await;
     let shares = Arc::new(SqlxShareRepository::new(pool.clone()));
     let vaults = Arc::new(SomeVaults::default());
     let records =
         SqlxRecordRepository::new(pool).with_group_keys(Arc::new(FixtureKeys(vaults.clone())));
-    World::new(Arc::new(records), shares, vaults, users).await
+    World::new(Arc::new(records), shares, vaults, accept_key, users).await
 }
 
 /// `owner` shares the list `list` with `member`, who joined.
