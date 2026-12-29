@@ -1,22 +1,30 @@
 use jiff::civil::{Date, DateTime, Time};
+use serde::{Deserialize, Serialize};
 
 use crate::model::Task;
 use crate::reminders::Options;
 use crate::views;
 
 /// The device's daily summary is off until a local time is chosen.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
 pub struct SummarySchedule {
+    #[cfg_attr(feature = "ts", ts(type = "string", optional))]
     pub time: Option<Time>,
     /// The latest scheduled day successfully delivered on this device.
+    #[cfg_attr(feature = "ts", ts(type = "string", optional))]
     pub last_delivered: Option<Date>,
 }
 
 /// Open task IDs in input order, grouped by the date of delivery.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct DailySummary {
     /// Save this day after delivery, even when quiet hours moved delivery past midnight.
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub day: Date,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub at: DateTime,
     pub overdue: Vec<String>,
     pub today: Vec<String>,
