@@ -6,6 +6,7 @@ import { serverPublicKey } from "@test/vault";
 import { Groups, SharingRoutes, type SharingSeen } from "@web/sync/groups";
 import { readState, TaskiesAdapter } from "@web/sync/taskies";
 import type { VaultInput } from "@web/sync/types";
+import { VaultFailure } from "@web/sync/vault";
 
 beforeAll(loadTestCrypto);
 
@@ -211,6 +212,63 @@ describe("the shared-list ring", () => {
     ]);
     expect(server.position).toBe(1);
     expect(groups.group(id)).toMatchObject({ private: true, manages: true });
+  });
+
+  test("the invitation sender waits for trust and replans after a conflict", async () => {
+    const { load, replace, requests, server } = await account();
+    const owner = await load(await replace(), "only_my_devices");
+    const group = await owner.create();
+    const peer = addPerson(server);
+    const sent: unknown[] = [];
+    const send = async (keys?: unknown) => {
+      sent.push(keys);
+      if (sent.length === 1) throw new VaultFailure("Conflict", "error", "SHARING_CONFLICT");
+      const result = server.answer(new URL(CHANGES, input.account.url), "POST", keys);
+      expect(result.ok).toBe(true);
+      return (await result.json()).data;
+    };
+    requests.length = 0;
+
+    await expect(owner.give(group, peer, send)).rejects.toMatchObject({ person: peer });
+    expect(sent).toEqual([]);
+    expect(owner.group(group)?.private).toBe(true);
+    await verify(owner, peer);
+    await owner.give(group, peer, send);
+    expect(sent).toHaveLength(2);
+    expect(owner.group(group)?.people.map(({ account }) => account)).toContain(peer);
+    expect(requests).not.toContain(`POST ${CHANGES}`);
+  });
+
+  test("a former member is invited without keys only when RSAuth asks for consent", async () => {
+    const { groups, server } = await account();
+    const group = await groups.create();
+    const peer = addPerson(server);
+    const sent: unknown[] = [];
+
+    await expect(
+      groups.give(group, peer, async (keys) => {
+        sent.push(keys);
+        if (keys !== undefined) throw new VaultFailure("Left", "error", "LEFT_GROUP");
+        return undefined;
+      })
+    ).rejects.toThrow("They have to choose Allow");
+    expect(sent).toEqual([expect.any(Object), undefined]);
+    expect(groups.group(group)?.private).toBe(true);
+  });
+
+  test("a removal with no available group key still sends once", async () => {
+    const { groups, requests, server } = await account();
+    const missing = crypto.randomUUID();
+    const peer = addPerson(server);
+    const sent: unknown[] = [];
+
+    await groups.take(missing, peer, async (keys) => {
+      sent.push(keys);
+      return undefined;
+    });
+
+    expect(sent).toEqual([undefined]);
+    expect(requests).not.toContain(`POST ${CHANGES}`);
   });
 
   test("a changed key stops an invitation but not a removal", async () => {

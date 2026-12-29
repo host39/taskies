@@ -2,6 +2,7 @@ import {
   authRoutes,
   sharingBodySchema,
   sharingChangedBodySchema,
+  sharingChangedSchema,
   sharingGroupBodySchema,
   sharingPageBodySchema,
   sharingPersonListBodySchema,
@@ -138,6 +139,8 @@ export type SharingSeen = z.infer<typeof sharingSeenSchema>;
 const changedTrust = z.object({ trust: sharingTrustSchema.optional() });
 
 const CONFLICT = "SHARING_CONFLICT";
+
+type SendChange = (keys?: unknown) => Promise<z.infer<typeof sharingChangedSchema> | undefined>;
 
 export class Groups {
   private problems = new Map<string, ListProblem>();
@@ -276,27 +279,47 @@ export class Groups {
     return result;
   }
 
-  private change(operations: () => ListOperation[], giving: boolean): Promise<boolean> {
+  private change(
+    operations: () => ListOperation[],
+    giving: boolean,
+    send?: SendChange
+  ): Promise<boolean> {
     return this.current(async () => {
       for (let attempt = 1; ; attempt++) {
         this.lists.forgetPeople();
         await this.readNow();
         try {
           const plan = await this.plan(operations(), giving);
-          if (!plan) return false;
-          const { trust } = changedTrust.parse(plan.request);
-          const receipt = await this.routes.changes(this.input, plan.request);
-          this.lists.done(receipt);
-          if (trust && receipt.revision !== undefined) {
-            this.sharing = { ...this.sharing, trust: trust.sealed, revision: receipt.revision };
-          }
-          return true;
+          return await this.commit(plan, send);
         } catch (error) {
           if (refused(error, "LEFT_GROUP")) throw new GroupError(REJOIN);
           if (attempt === 3 || !refused(error, CONFLICT)) throw error;
         }
       }
     });
+  }
+
+  private async commit(
+    plan: { request: unknown } | undefined,
+    send?: SendChange
+  ): Promise<boolean> {
+    if (!plan) {
+      await send?.();
+      return false;
+    }
+    const { request } = plan;
+    const { trust } = changedTrust.parse(request);
+    const receipt = send
+      ? sharingChangedSchema.safeParse(await send(request)).data
+      : await this.routes.changes(this.input, request);
+    if (!receipt) {
+      throw new GroupError("The server did not confirm the change to the list key.");
+    }
+    this.lists.done(receipt);
+    if (trust && receipt.revision !== undefined) {
+      this.sharing = { ...this.sharing, trust: trust.sealed, revision: receipt.revision };
+    }
+    return true;
   }
 
   private async plan(
@@ -444,18 +467,66 @@ export class Groups {
   }
 
   async admit(id: string, person: string): Promise<void> {
+    await this.add(id, person);
+  }
+
+  /** Sends the invitation and its key change together. */
+  async give(id: string, person: string, send: SendChange): Promise<void> {
+    await this.add(id, person, async (keys) => {
+      try {
+        return await send(keys);
+      } catch (error) {
+        // A prior departure needs the person's consent before they can receive the key.
+        if (keys !== undefined && refused(error, "LEFT_GROUP")) await send();
+        throw error;
+      }
+    });
+  }
+
+  /** Sends a removal even if this device has no key that it can rotate. */
+  async take(id: string, person: string, send: SendChange): Promise<void> {
+    let sending = false;
+    try {
+      await this.change(
+        () => {
+          const group = this.group(id);
+          return this.available(id) &&
+            group?.manages &&
+            !group.private &&
+            person !== this.user &&
+            group.people.some(({ account }) => account === person)
+            ? [{ kind: "remove", group: id, people: [person] }]
+            : [];
+        },
+        false,
+        (keys) => {
+          sending = true;
+          return send(keys);
+        }
+      );
+    } catch (error) {
+      if (sending || !(error instanceof GroupError)) throw error;
+      await send();
+    }
+  }
+
+  private async add(id: string, person: string, send?: SendChange): Promise<void> {
     if (this.access === "server") {
       const found = await this.person(person);
       if (found && (found.familiarity === "new" || found.familiarity === "changed")) {
         await this.accept(found, false);
       }
     }
-    await this.change(() => {
-      const group = this.requireGroup(id);
-      return group.private
-        ? [{ kind: "share", group: id, people: [person], inside: [] }]
-        : [{ kind: "add", group: id, people: [person] }];
-    }, true);
+    await this.change(
+      () => {
+        const group = this.requireGroup(id);
+        return group.private
+          ? [{ kind: "share", group: id, people: [person], inside: [] }]
+          : [{ kind: "add", group: id, people: [person] }];
+      },
+      true,
+      send
+    );
   }
 
   async settle(peopleByGroup: Map<string, Set<string>>): Promise<boolean> {

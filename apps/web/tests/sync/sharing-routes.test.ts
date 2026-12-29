@@ -1,5 +1,6 @@
 import { describe, expect, test } from "@rstest/core";
 import { SharingRoutes } from "@web/sync/groups";
+import { Sharing } from "@web/sync/shares";
 import type { Fetch, VaultInput } from "@web/sync/types";
 import { refused } from "@web/sync/vault";
 
@@ -81,5 +82,51 @@ describe("RSAuth sharing routes", () => {
     expect(await routes.changes(input, body)).toEqual(receipt);
     const error = await routes.changes(input, body).catch((failure: unknown) => failure);
     expect(refused(error, "SHARING_CONFLICT")).toBe(true);
+  });
+});
+
+describe("Taskies sharing routes", () => {
+  test("finds a person and sends the invitation and key plan together", async () => {
+    const id = crypto.randomUUID();
+    const keys = { history: crypto.randomUUID(), position: 9 };
+    const plan = { proof: "cHJvb2Y" };
+    const member = { id, name: "sam", role: "editor", joined: false, you: false };
+    const requests: { path: string; body: unknown }[] = [];
+    const sharing = new Sharing(input.account.url, "token", async (url, init) => {
+      const { pathname: path } = new URL(url);
+      expect(init?.method).toBe("POST");
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer token");
+      requests.push({ path, body: JSON.parse(String(init?.body)) });
+      return path.endsWith("/people")
+        ? Response.json({ id, name: "sam" })
+        : Response.json({ member, keys }, { status: 201 });
+    });
+
+    const person = await sharing.find("list", "sam");
+    expect(person).toEqual({ id, name: "sam" });
+    const invitation = { id: person.id, account: person.name, role: "editor", keys: plan } as const;
+    expect(await sharing.invite("list", invitation)).toEqual({ member, keys });
+    expect(requests).toEqual([
+      { path: "/api/v1/lists/list/people", body: { account: "sam" } },
+      { path: "/api/v1/lists/list/members", body: invitation },
+    ]);
+  });
+
+  test("a removal without keys posts an empty object and still preserves conflict codes", async () => {
+    const requests: unknown[] = [];
+    const sharing = new Sharing(input.account.url, "token", async (url, init) => {
+      expect(new URL(url).pathname).toBe("/api/v1/lists/list/members/person/remove");
+      expect(init?.method).toBe("POST");
+      requests.push(JSON.parse(String(init?.body)));
+      return requests.length === 1
+        ? Response.json({})
+        : Response.json({ error: "Conflict", code: "SHARING_CONFLICT" }, { status: 409 });
+    });
+
+    expect(await sharing.remove("list", "person")).toEqual({});
+    const plan = { proof: "cHJvb2Y" };
+    const error = await sharing.remove("list", "person", plan).catch((failure: unknown) => failure);
+    expect(refused(error, "SHARING_CONFLICT")).toBe(true);
+    expect(requests).toEqual([{}, { keys: plan }]);
   });
 });
