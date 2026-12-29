@@ -34,6 +34,6 @@ This case keeps the device offline and uses the installed notification's Snooze 
 
 ## Periodic refresh offline
 
-Use a separate fresh Android 15 installation with the same reminder permissions. Run `bash apps/apk/tests/manual/offline-reminder-timezone.sh emulator-5554 periodic`. The test registers Taskies' daily reminder work without an activity or an account and waits for its first automatic run with the emulator offline. It checks the saved reminder schedule and Android's matching timers. It also checks that normal account sync still requires a connection and that the task rows stay unchanged.
+Use a separate fresh Android 15 installation with the same reminder permissions. Run `bash apps/apk/tests/manual/offline-reminder-timezone.sh emulator-5554 periodic`. The test registers Taskies' daily reminder work without an activity or an account and waits for its first automatic run with the emulator offline. It checks the saved reminder schedule against Android's pending timers. One task has a specific reminder date and time and no due date. The test waits for Android to post that task's real notification and checks that its timer is consumed while the other timers remain armed. It also checks that normal account sync still requires a connection and compares the stored task rows before refresh and after delivery.
 
 This checks the recurring work configuration and the first scheduled run. An eight-day unattended emulator run is separate from this check.
