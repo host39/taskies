@@ -75,6 +75,7 @@ import { BrowserKeys } from "@web/sync/browser-keys";
 import {
   calendarProjects,
   readState as readCalendars,
+  reminderEdits,
   startCalendars,
   unsynced,
 } from "@web/sync/caldav";
@@ -463,9 +464,15 @@ export class Sync {
       (entry) => entry.kind === "tasks" && this.account(entry.account)?.kind === "caldav"
     );
     if (calendarTasks.length) {
-      const origin = new Map(before.tasks.map((task) => [task.id, task.projectId]));
-      for (const entry of calendarTasks)
-        entry.sourceList = this.outbox.get(entry.id)?.sourceList ?? origin.get(entry.record);
+      const origin = new Map(before.tasks.map((task) => [task.id, task]));
+      const updates = new Map(change.tasks?.put?.map((task) => [task.id, task]));
+      for (const entry of calendarTasks) {
+        const queued = this.outbox.get(entry.id);
+        const task = origin.get(entry.record);
+        entry.sourceList = queued?.sourceList ?? task?.projectId;
+        const edits = reminderEdits(queued?.reminderEdits, task, updates.get(entry.record));
+        if (edits.length) entry.reminderEdits = edits;
+      }
     }
     const marker = move && this.stage(move, before, change);
     return { outbox: { put: entries }, ...(marker ? { meta: { put: [marker] } } : {}) };

@@ -1,10 +1,13 @@
 //! The subset of RFC 5545 display alarms that has an exact Taskies reminder.
 //! Recognition does not imply ownership. An unrecognized child stays opaque.
 
-use taskies_domain::Reminder;
+use std::collections::{BTreeSet, HashSet};
+
 use taskies_domain::model::MAX_BEFORE;
+use taskies_domain::{Reminder, Task};
 
 use crate::ical::{Component, Property, When, parse, zone};
+use crate::mapping::Mapping;
 
 #[cfg(test)]
 #[path = "../../tests/support/alarm.rs"]
@@ -17,23 +20,29 @@ pub fn display_reminders(ics: &str, task_id: &str) -> Vec<Reminder> {
     let Ok(calendar) = parse(ics) else {
         return Vec::new();
     };
+    unique_master(&calendar, task_id)
+        .into_iter()
+        .flat_map(read)
+        .map(|(_, reminder)| reminder)
+        .collect()
+}
+
+fn unique_master<'a>(calendar: &'a Component, task_id: &str) -> Option<&'a Component> {
     if !calendar.is("VCALENDAR") || task_id.is_empty() {
-        return Vec::new();
+        return None;
     }
     let mut masters = calendar
         .components
         .iter()
         .filter(|child| child.is("VTODO") && child.property("RECURRENCE-ID").is_none());
-    let Some(todo) = masters.next() else {
-        return Vec::new();
-    };
+    let todo = masters.next()?;
     if masters.next().is_some()
         || todo.properties.iter().filter(|p| p.is("UID")).count() != 1
         || todo.text("UID").is_none_or(|value| value.trim() != task_id)
     {
-        return Vec::new();
+        return None;
     }
-    read(todo).map(|(_, reminder)| reminder).collect()
+    Some(todo)
 }
 
 /// Direct children only. Keep each original component, including duplicate triggers.
@@ -107,7 +116,11 @@ fn parameters<'a>(property: &'a Property, other: &str) -> Option<(&'a str, &'a s
 }
 
 fn display(alarm: &Component) -> Option<Reminder> {
-    if !alarm.is("VALARM") || !alarm.components.is_empty() || alarm.properties.len() != 3 {
+    let marked = alarm.property(MARKER).is_some();
+    if !alarm.is("VALARM")
+        || !alarm.components.is_empty()
+        || alarm.properties.len() != 3 + usize::from(marked)
+    {
         return None;
     }
     let action = alarm.property("ACTION")?;
@@ -201,4 +214,119 @@ fn clock(text: &str) -> Option<u32> {
         .checked_mul(60)?
         .checked_add(number(m)?)?
         .checked_add(seconds / 60)
+}
+
+const MARKER: &str = "X-TASKIES-REMINDER";
+const DESCRIPTION: &str = "Taskies reminder";
+
+/// The marker also identifies the original trigger. If another client changes the trigger,
+/// description or structure, that alarm no longer belongs to this editor.
+fn marker(reminder: Reminder) -> Option<String> {
+    match reminder {
+        Reminder::AtStart => Some("START".into()),
+        Reminder::AtDue => Some("DUE".into()),
+        Reminder::BeforeDue {
+            minutes: minutes @ 1..=MAX_BEFORE,
+        } => Some(format!("BEFORE-{minutes}")),
+        Reminder::Overdue | Reminder::BeforeDue { .. } => None,
+    }
+}
+
+fn owned(alarm: &Component, value: Reminder) -> bool {
+    alarm.property(MARKER).is_some_and(|property| {
+        property.params.is_empty() && marker(value).as_deref() == Some(property.value.as_str())
+    }) && alarm.text("DESCRIPTION").as_deref() == Some(DESCRIPTION)
+}
+
+fn create(value: Reminder) -> Option<Component> {
+    let key = marker(value)?;
+    let anchor = if value == Reminder::AtStart {
+        "START"
+    } else {
+        "END"
+    };
+    let duration = match value {
+        Reminder::BeforeDue { minutes } => format!("-PT{minutes}M"),
+        _ => "PT0S".to_owned(),
+    };
+    Some(
+        Component::new("VALARM")
+            .push(Property::new("ACTION", "DISPLAY"))
+            .push(Property::new("TRIGGER", duration).param("RELATED", anchor))
+            .push(Property::new("DESCRIPTION", DESCRIPTION))
+            .push(Property::new(MARKER, key)),
+    )
+}
+
+fn timed(todo: &Component, value: Reminder) -> bool {
+    let field = if value == Reminder::AtStart {
+        "DTSTART"
+    } else {
+        "DUE"
+    };
+    anchor(todo, field)
+        && !matches!(
+            todo.property(field).and_then(When::read),
+            Some(When::Date(_))
+        )
+}
+
+/// Compare the final anchors with the observed resource. A timed alarm must not become
+/// a midnight alarm, and temporarily clearing a time must not publish a private reminder.
+pub(super) fn edits(calendar: &Component, task: &Task, mapping: &Mapping) -> Vec<Reminder> {
+    let Some(todo) = unique_master(calendar, &task.id) else {
+        return Vec::new();
+    };
+    let mut edits = mapping
+        .reminder_edits
+        .get(&task.id)
+        .cloned()
+        .unwrap_or_default();
+    for &value in &task.reminders {
+        let date = match value {
+            Reminder::AtStart => task.start,
+            Reminder::AtDue | Reminder::BeforeDue { .. } => task.due,
+            Reminder::Overdue => continue,
+        };
+        if date.and_then(|date| date.time).is_none() && timed(todo, value) {
+            edits.push(value);
+        }
+    }
+    edits
+}
+
+#[derive(Default)]
+pub(super) struct Changes {
+    pub remove: BTreeSet<usize>,
+    pub append: Vec<Component>,
+}
+
+/// Only touched triggers participate. A matching alarm from another client already provides
+/// delivery and never becomes ours, even if a local reminder is later deleted.
+pub(super) fn changes(todo: &Component, task: &Task, edits: &[Reminder]) -> Changes {
+    let mut changes = Changes::default();
+    let mut present = HashSet::new();
+    for (index, child) in todo.components.iter().enumerate() {
+        let Some(value) = display(child) else {
+            continue;
+        };
+        if edits.contains(&value)
+            && owned(child, value)
+            && (!task.reminders.contains(&value) || !timed(todo, value))
+        {
+            changes.remove.insert(index);
+        } else {
+            present.insert(value);
+        }
+    }
+    for &value in &task.reminders {
+        if edits.contains(&value)
+            && present.insert(value)
+            && timed(todo, value)
+            && let Some(alarm) = create(value)
+        {
+            changes.append.push(alarm);
+        }
+    }
+    changes
 }

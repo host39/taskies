@@ -10,7 +10,7 @@ use crate::ical::{
 use crate::mapping::fields::{
     categories, completed, due, is_parent, priority, priority_value, recurrence, same_second,
 };
-use crate::mapping::{Mapping, label_key, master};
+use crate::mapping::{Mapping, alarm, label_key, master};
 
 /// `PRODID` of calendar objects Taskies creates.
 const PRODID: &str = "-//Taskies//Taskies//EN";
@@ -34,12 +34,32 @@ pub fn write(ics: Option<&str>, task: &Task, mapping: &Mapping) -> Result<String
         calendar.components.push(Component::new("VTODO"));
         calendar.components.len() - 1
     });
+    let edits = if fresh {
+        task.reminders.clone()
+    } else {
+        alarm::edits(&calendar, task, mapping)
+    };
     let user = mapping.time_zone();
     let mut edit = Edit {
         todo: &mut calendar.components[index],
         changed: fresh,
     };
     edit.content(task, mapping, user.as_ref(), fresh);
+    if !edits.is_empty() {
+        let changes = alarm::changes(edit.todo, task, &edits);
+        if !edit.changed && (!changes.remove.is_empty() || !changes.append.is_empty()) {
+            return crate::ical::edit_children(
+                ics.unwrap_or_default(),
+                index,
+                &changes.remove,
+                &changes.append,
+            );
+        }
+        for removed in changes.remove.into_iter().rev() {
+            edit.todo.components.remove(removed);
+        }
+        edit.todo.components.extend(changes.append);
+    }
     if !edit.changed {
         return Ok(ics.unwrap_or_default().to_owned());
     }

@@ -18,6 +18,7 @@ import {
   CORS_HELP,
   discover,
   readState,
+  reminderEdits,
   unsynced,
 } from "@web/sync/caldav";
 import { Sync } from "@web/sync/engine";
@@ -1319,7 +1320,7 @@ describe("CalDAV adapter", () => {
 
 // Older clients stored only private Taskies reminders. A matching trigger on the server
 // does not grant permission to upload, replace or delete a device reminder.
-describe("CalDAV reminder ownership before any sharing choice", () => {
+describe("CalDAV reminder ownership", () => {
   const href = "/cal/tasks/remote-1.ics";
   const display = (minutes: number, description: string) =>
     [
@@ -1575,7 +1576,48 @@ describe("CalDAV reminder ownership before any sharing choice", () => {
     expect(delivery(privateEdit, refreshed).reminders).toEqual(localReminders);
   });
 
-  test("a private reminder change alone never writes a VALARM", async () => {
+  test("a conditional retry keeps the other app's newer alarm and only exports the edited trigger", async () => {
+    const initial = await copy();
+    const atDue = { kind: "atDue" } as const;
+    const task = { ...initial.snapshot.tasks[0], reminders: [...localReminders, atDue] };
+    const pending = outgoing(task);
+    pending.entry.reminderEdits = [atDue];
+    const remote = display(30, "Changed on server") + opaque;
+    const newer = calendar(remote).replace("20261201T100000Z", "20261210T100000Z");
+    const { fetcher, calls } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      on("PUT", href, ({ headers }) =>
+        headers.get("if-match") === '"e1"'
+          ? new Response(null, { status: 412 })
+          : new Response(null, { status: 204, headers: { etag: '"e3"' } })
+      ),
+      on("GET", href, () => new Response(newer, { headers: { etag: '"e2"' } })),
+    ]);
+    const output = await new CaldavAdapter(fetcher).run({
+      ...initial,
+      changes: [pending],
+      snapshot: snapshot([task]),
+    });
+    const puts = calls.filter((call) => call.method === "PUT");
+    expect(puts.map((call) => call.headers.get("if-match"))).toEqual(['"e1"', '"e2"']);
+    const body = puts[1].body;
+    expect(body).toContain(remote);
+    expect(body).toContain("X-TASKIES-REMINDER:DUE");
+    expect(body).not.toContain("-PT47M");
+    expect(body).not.toContain("-PT15M");
+    expect(output.done).toEqual([pending.entry.id]);
+    expect(readState(output.state).calendars[0].state.items[href].ics).toBe(body);
+  });
+
+  test("removing and restoring a due time cannot publish existing private reminders", async () => {
+    const initial = await copy();
+    const [task] = initial.snapshot.tasks;
+    const allDay = { ...task, due: { date: "2026-12-15", time: null } };
+    const pending = reminderEdits([], task, allDay);
+    expect(reminderEdits(pending, allDay, task)).toEqual([]);
+  });
+
+  test("a legacy outbox entry without explicit trigger edits never writes a VALARM", async () => {
     const initial = await copy();
     const { calls, fetcher } = davServer([on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS))]);
     const output = await new CaldavAdapter(fetcher).run(initial);
