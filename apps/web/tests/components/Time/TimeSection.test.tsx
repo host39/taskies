@@ -10,6 +10,7 @@ import { Workspace } from "@web/workspace/workspace";
 import { renderToString } from "react-dom/server";
 
 const ui: Ui = {
+  deleteRecords: () => undefined,
   today: localDate(new Date()),
   openTask: () => undefined,
   quickAdd: () => undefined,

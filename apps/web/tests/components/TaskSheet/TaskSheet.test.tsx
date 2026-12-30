@@ -20,6 +20,7 @@ import { renderToString } from "react-dom/server";
 const today = localDate(new Date());
 
 const UI: Ui = {
+  deleteRecords: () => undefined,
   today,
   openTask: () => undefined,
   quickAdd: () => undefined,
@@ -215,9 +216,13 @@ describe("open task", () => {
       recurrence: { rule: "FREQ=WEEKLY", fromCompletion: false },
     });
     const called: string[] = [];
+    const deletion: { onDeleted?: () => void } = {};
     const edits = {
       completeForever: async () => called.push("forever"),
-      remove: async () => called.push("remove"),
+      remove: (onDeleted?: () => void) => {
+        deletion.onDeleted = onDeleted;
+        called.push("review deletion");
+      },
     } as unknown as TaskEdits;
     const menu = (task: Task, blocked: number, onAsk?: () => void, role?: ListRole) =>
       taskActions({
@@ -239,7 +244,9 @@ describe("open task", () => {
       "Delete Task",
     ]);
     menu(weekly, 0).at(-1)?.onSelect();
-    expect(called).toEqual(["close", "remove"]);
+    expect(called).toEqual(["review deletion"]);
+    deletion.onDeleted?.();
+    expect(called).toEqual(["review deletion", "close"]);
   });
 
   test("a parent held back by open subtasks gets a softer checkbox and Complete all", async () => {

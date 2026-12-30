@@ -18,6 +18,7 @@ import { Workspace } from "@web/workspace/workspace";
 import { renderToString } from "react-dom/server";
 
 const UI: Ui = {
+  deleteRecords: () => undefined,
   today: "2026-12-05",
   openTask: () => undefined,
   quickAdd: () => undefined,

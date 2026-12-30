@@ -168,7 +168,6 @@ function Groups({
         const listId = `section-list-${section.id}`;
         const headingId = `section-heading-${section.id}`;
         const open = group.tasks.filter((task) => task.completedAt === null).length;
-        const all = tasks.filter((task) => task.sectionId === section.id).length;
         return (
           <section key={section.id} aria-labelledby={headingId}>
             {!movingSection && (
@@ -187,7 +186,6 @@ function Groups({
               <SectionHeader
                 section={section}
                 count={open}
-                total={all}
                 collapsed={group.collapsed}
                 listId={listId}
                 headingId={headingId}

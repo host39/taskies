@@ -43,7 +43,7 @@ export const BoardCard = memo(function BoardCard({
 }: BoardCardProps) {
   const workspace = useWorkspace();
   const { projects } = useWorkspaceState();
-  const { openTask, run, today } = useUi();
+  const { openTask, run, today, deleteRecords } = useUi();
   const drag = useSortable({
     id: `card:${column}:${task.id}`,
     data: { type: "card", id: task.id, column, label: task.title },
@@ -87,7 +87,7 @@ export const BoardCard = memo(function BoardCard({
       label: "Delete",
       icon: LuTrash2,
       danger: true,
-      onSelect: () => run(() => workspace.deleteTask(task.id)),
+      onSelect: () => deleteRecords({ kind: "task", id: task.id }),
     },
   ];
 

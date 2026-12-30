@@ -52,8 +52,6 @@ import {
   setRecurrence,
   startTimer,
   stopTimer,
-  subprojects,
-  subtree,
   type Task,
   type TaskDefaults,
   type TaskPatch,
@@ -70,6 +68,7 @@ import { log } from "@web/logging";
 import {
   type BlobRow,
   type Change,
+  type Device,
   type DeviceChange,
   deviceSnapshot,
   INBOX,
@@ -86,6 +85,7 @@ import {
   stampEntries,
 } from "@web/store/types";
 import { dueDateTime, localDate, localDateTime, rescheduledLabel } from "@web/views/dates";
+import { type DeletionPlan, type DeletionTarget, planDeletion } from "@web/workspace/deletion";
 import { pendingGuard, reviewStored } from "@web/workspace/recovery";
 import { copyProject } from "@web/workspace/transfer";
 
@@ -99,6 +99,12 @@ export type Undo = {
   label: string;
   change: Change;
   reverse?: () => Promise<void>;
+};
+
+const DELETION_LABELS = {
+  task: "Task deleted",
+  section: "Section deleted",
+  project: "Project deleted",
 };
 
 export type State = Snapshot & {
@@ -163,6 +169,7 @@ export type RecordChange = {
   change: Change;
   move?: ProjectMove;
   pending?: OutboxEntry[];
+  deletion?: { account: string | null; accounts: Device["accounts"] };
 };
 
 /** Rechecks a notification's target across asynchronous linked completion. */
@@ -486,22 +493,63 @@ export class Workspace {
 
   /** Deletes a task and its subtasks. */
   async deleteTask(id: string): Promise<void> {
-    this.require(id);
-    const ids = subtree(this.state.tasks, id);
-    await this.commit("Task deleted", {
-      tasks: { delete: ids },
-      timeEntries: { delete: this.entriesFor(ids) },
-      attachments: { delete: this.attachmentsFor(ids) },
-    });
+    await this.deleteUnchanged({ kind: "task", id });
+  }
+
+  planDeletion(target: DeletionTarget): DeletionPlan {
+    return planDeletion(this.state, target);
+  }
+
+  private async deleteUnchanged(target: DeletionTarget): Promise<void> {
+    if (await this.deletePlan(this.planDeletion(target))) {
+      throw new Error("The affected records changed before they could be deleted.");
+    }
+  }
+
+  /** Returns a revised plan if the saved scope changed after it was shown. */
+  async deletePlan(reviewed: DeletionPlan): Promise<DeletionPlan | undefined> {
+    try {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const { snapshot, device, revision } = await this.store.readSync();
+        reviewStored(snapshot);
+        const current = planDeletion(snapshot, reviewed.target);
+        if (current.account !== reviewed.account || (current.account && !this.recorder)) {
+          throw new Error("This item's sync account changed. Reload Taskies before deleting.");
+        }
+        if (
+          current.name !== reviewed.name ||
+          JSON.stringify(current.change) !== JSON.stringify(reviewed.change)
+        ) {
+          return current;
+        }
+        const { change } = current;
+        const recorded = this.recorder?.record({
+          before: snapshot,
+          after: apply(snapshot, change),
+          change,
+          pending: device.outbox,
+          deletion: { account: current.account, accounts: device.accounts },
+        });
+        const saved = await this.store.write(change, recorded, undefined, undefined, revision);
+        if (saved == null) continue;
+        stampEntries(recorded, saved);
+        this.set({ ...apply(this.state, change), error: null });
+        this.recorder?.written(recorded);
+        this.rememberUndo({
+          label: DELETION_LABELS[current.target.kind],
+          change: inverse(snapshot, change),
+        });
+        return;
+      }
+      throw new Error("Another tab is still saving changes. Try again shortly.");
+    } catch (error) {
+      log("error", "web.store.delete.failed", { error: message(error) });
+      this.set({ error: `Could not delete: ${message(error)}` });
+      throw error;
+    }
   }
 
   // Time tracking (#17)
-
-  /** Ids of the time entries of these tasks, deleted with them. */
-  private entriesFor(taskIds: string[]): string[] {
-    const tasks = new Set(taskIds);
-    return this.state.timeEntries.filter((entry) => tasks.has(entry.taskId)).map((e) => e.id);
-  }
 
   entry(id: string): TimeEntry | undefined {
     return this.state.timeEntries.find((entry) => entry.id === id);
@@ -577,12 +625,6 @@ export class Workspace {
   }
 
   // Attachments (#5)
-
-  /** Ids of the attachments of these tasks, deleted with them. */
-  private attachmentsFor(taskIds: string[]): string[] {
-    const tasks = new Set(taskIds);
-    return this.state.attachments.filter((row) => tasks.has(row.taskId)).map((row) => row.id);
-  }
 
   attachment(id: string): Attachment | undefined {
     return this.state.attachments.find((attachment) => attachment.id === id);
@@ -674,21 +716,7 @@ export class Workspace {
 
   /** Deletes a project with its sub-projects, sections and tasks. The Inbox stays. */
   async deleteProject(id: string): Promise<void> {
-    const project = this.requireProject(id);
-    if (project.inbox) {
-      throw new Error("The Inbox cannot be deleted");
-    }
-    const projects = new Set([id, ...subprojects(this.state.projects, id)]);
-    const tasks = this.state.tasks.filter((t) => projects.has(t.projectId)).map((t) => t.id);
-    await this.commit("Project deleted", {
-      projects: { delete: [...projects] },
-      sections: {
-        delete: this.state.sections.filter((s) => projects.has(s.projectId)).map((s) => s.id),
-      },
-      tasks: { delete: tasks },
-      timeEntries: { delete: this.entriesFor(tasks) },
-      attachments: { delete: this.attachmentsFor(tasks) },
-    });
+    await this.deleteUnchanged({ kind: "project", id });
   }
 
   /**
@@ -900,14 +928,7 @@ export class Workspace {
 
   /** Deletes a section and the tasks in it. */
   async deleteSection(id: string): Promise<void> {
-    this.requireSection(id);
-    const tasks = this.state.tasks.filter((t) => t.sectionId === id).map((t) => t.id);
-    await this.commit("Section deleted", {
-      sections: { delete: [id] },
-      tasks: { delete: tasks },
-      timeEntries: { delete: this.entriesFor(tasks) },
-      attachments: { delete: this.attachmentsFor(tasks) },
-    });
+    await this.deleteUnchanged({ kind: "section", id });
   }
 
   // Labels

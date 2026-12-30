@@ -1,6 +1,7 @@
 // What the pages share with the shell: the open task, quick add, today's date, and a way to
 // report a failed action. The shell (`Shell.tsx`) provides it.
 
+import type { DeletionTarget } from "@web/workspace/deletion";
 import { createContext, useContext } from "react";
 
 /** What a new task starts with: its project, section, due date (`YYYY-MM-DD`), and labels. */
@@ -40,6 +41,7 @@ export type Ui = {
   openSearch: (start?: SearchStart) => void;
   /** Runs an action; a failure shows in the error toast instead of rejecting. */
   run: (action: () => Promise<unknown>) => Promise<boolean>;
+  deleteRecords: (target: DeletionTarget, onDeleted?: () => void) => void;
   /** Shows a message in the error toast, in place of the last one. */
   notify: (notice: Notice) => void;
 };

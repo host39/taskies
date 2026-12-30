@@ -721,6 +721,7 @@ describe("accounts", () => {
     const account = sync?.getState().accounts[0];
     if (!account || !sync) throw new Error("account expected");
     const ui: Ui = {
+      deleteRecords: () => undefined,
       today: "2026-12-05",
       openTask: () => undefined,
       quickAdd: () => undefined,
@@ -759,6 +760,7 @@ describe("accounts", () => {
       "token"
     );
     const ui: Ui = {
+      deleteRecords: () => undefined,
       today: "2026-12-05",
       openTask: () => undefined,
       quickAdd: () => undefined,

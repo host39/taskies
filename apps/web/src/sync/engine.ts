@@ -500,13 +500,30 @@ export class Sync {
     );
   }
 
-  private record({ before, after, change, move, pending }: RecordChange): DeviceChange | undefined {
+  private recordAccounts(deletion: RecordChange["deletion"]): Account[] {
+    if (!deletion) return this.state.accounts;
+    const { account, accounts } = deletion;
+    if (account && (!this.account(account) || !accounts.some(({ id }) => id === account))) {
+      throw new Error("This item's sync account is unavailable. Reload Taskies before deleting.");
+    }
+    return accounts;
+  }
+
+  private record({
+    before,
+    after,
+    change,
+    move,
+    pending,
+    deletion,
+  }: RecordChange): DeviceChange | undefined {
     const queued = pending ? new Map(pending.map((row) => [row.id, row])) : this.outbox;
-    if (change.projects) this.checkDavxProjects(before.projects, after.projects);
-    const [refused] = refusals(this.state.accounts, before, change);
+    const available = this.recordAccounts(deletion);
+    if (change.projects) this.checkDavxProjects(before.projects, after.projects, available);
+    const [refused] = refusals(available, before, change);
     if (refused) throw new Error(refused.message);
     const accounts = new Map(
-      this.state.accounts.map(
+      available.map(
         ({ id, kind, state }) =>
           [id, kind === "taskies" ? this.joinedLists(state) : undefined] as const
       )
@@ -522,7 +539,9 @@ export class Sync {
     );
     if (!entries.length) return undefined;
     const calendarTasks = entries.filter(
-      (entry) => entry.kind === "tasks" && this.account(entry.account)?.kind === "caldav"
+      (entry) =>
+        entry.kind === "tasks" &&
+        available.find(({ id }) => id === entry.account)?.kind === "caldav"
     );
     if (calendarTasks.length) {
       const origin = new Map(before.tasks.map((task) => [task.id, task]));
@@ -544,10 +563,12 @@ export class Sync {
     return without(change, refusals(this.state.accounts, before, change));
   }
 
-  private checkDavxProjects(before: Snapshot["projects"], after: Snapshot["projects"]): void {
-    const davx = new Set(
-      this.state.accounts.filter((account) => account.kind === "davx").map((account) => account.id)
-    );
+  private checkDavxProjects(
+    before: Snapshot["projects"],
+    after: Snapshot["projects"],
+    accounts: Account[]
+  ): void {
+    const davx = new Set(accounts.filter((account) => account.kind === "davx").map(({ id }) => id));
     if (!davx.size) return;
     const current = new Map(
       before
