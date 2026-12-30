@@ -736,6 +736,12 @@ class Run {
     for (const list of Object.keys(joined)) if (!this.present.has(list)) delete joined[list];
     for (const [list, { group, owner }] of Object.entries(this.state.shares ?? {})) {
       if (!group || !this.joined(list)) continue;
+      if (joined[list] && joined[list] !== group) {
+        this.warn(
+          "The server gave a list somebody shares with you another key, which was refused."
+        );
+        continue;
+      }
       if (group !== listGroup(owner, list)) {
         this.warn(
           "The server gave a shared list a key group that does not match its owner and ID."
@@ -744,10 +750,6 @@ class Run {
       }
       joined[list] ??= group;
       this.present.add(list);
-      if (joined[list] === group) continue;
-      this.warn(
-        "The server gave a list somebody shares with you another key, which was refused. If its owner started it again, leave the list and join it again."
-      );
     }
     this.state.joined = joined;
   }
