@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::{fmt, sync::Arc};
 
 use async_trait::async_trait;
+use rsauth::JobVault;
 use serde_json::Value;
 use sqlx::{Acquire, PgConnection, Postgres, Transaction};
-use taskies_core::domains::sync::repositories::{RetiredKey, SharedTransaction};
+use taskies_core::domains::sync::repositories::{CheckedVault, SharedTransaction, VaultStatus};
 use taskies_core::{
     DomainError, DomainResult, Kind, PULL_BYTES, QUOTA_EXCEEDED, RawData, Record, RecordRepository,
     RecordTransaction, Role, Share, Status, Write,
@@ -61,17 +62,48 @@ impl SqlxRecordRepository {
     async fn start(
         &self,
         user: Uuid,
+        groups: &[String],
+        users: &[Uuid],
         key: &'static str,
-    ) -> DomainResult<Transaction<'static, Postgres>> {
+    ) -> DomainResult<(Transaction<'static, Postgres>, HashMap<String, VaultStatus>)> {
         let mut transaction = self
             .pool
             .begin()
             .await
             .map_err(|error| DomainError::internal(key, error))?;
-        lock_users(&mut transaction, &[user])
+        // Group changes and record writes must take these locks in the same order.
+        let held = match &self.group_keys {
+            Some(port) if !groups.is_empty() => port.hold(&mut transaction, user, groups).await?,
+            _ => HashMap::new(),
+        };
+        lock_users(&mut transaction, users)
             .await
             .map_err(|error| lock_error(key, error))?;
-        Ok(transaction)
+        Ok((transaction, held))
+    }
+    async fn start_shared(
+        &self,
+        user: Uuid,
+        groups: &[String],
+    ) -> DomainResult<(Transaction<'static, Postgres>, HashMap<String, VaultStatus>)> {
+        let failed = |error| DomainError::internal("database.records.begin.failed", error);
+        // Joining a list takes the user's lock, so the owners read under it are final. They are
+        // needed before it, though, to take every lock in one order.
+        let mut connection = self.pool.acquire().await.map_err(failed)?;
+        let mut known = owners(&mut connection, user).await.map_err(failed)?;
+        drop(connection);
+        loop {
+            let mut users = known.clone();
+            users.push(user);
+            let (mut transaction, group_keys) = self
+                .start(user, groups, &users, "database.records.begin.failed")
+                .await?;
+            let current = owners(&mut transaction, user).await.map_err(failed)?;
+            if current.iter().all(|owner| known.contains(owner)) {
+                return Ok((transaction, group_keys));
+            }
+            known = current;
+        }
     }
 }
 
@@ -181,47 +213,72 @@ fn to_records(rows: Vec<RecordRow>) -> DomainResult<Vec<Record>> {
 #[async_trait]
 impl RecordRepository for SqlxRecordRepository {
     async fn begin(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
-        let transaction = self.start(user, "database.records.begin.failed").await?;
-        Ok(Box::new(SqlxRecordTransaction {
-            transaction,
-            user,
-            quota: self.quota,
-        }))
+        let (transaction, _) = self.begin_job(user, &[]).await?;
+        Ok(transaction)
+    }
+
+    async fn begin_job(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction> {
+        let (transaction, held) = self
+            .start(user, groups, &[user], "database.records.begin.failed")
+            .await?;
+        Ok((
+            Box::new(SqlxRecordTransaction {
+                transaction,
+                user,
+                quota: self.quota,
+            }),
+            held,
+        ))
     }
 
     async fn begin_shared(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction> {
-        let failed = |error| DomainError::internal("database.records.begin.failed", error);
-        // Joining a list takes the user's lock, so the owners read under it are final. They are
-        // needed before it, though, to take every lock in one order.
-        let mut connection = self.pool.acquire().await.map_err(failed)?;
-        let mut known = owners(&mut connection, user).await.map_err(failed)?;
-        drop(connection);
-        loop {
-            let mut transaction = self.pool.begin().await.map_err(failed)?;
-            let group_keys = match &self.group_keys {
-                Some(port) if !groups.is_empty() => {
-                    port.hold(&mut transaction, user, groups).await?
-                }
-                _ => HashMap::new(),
-            };
-            let mut users = known.clone();
-            users.push(user);
-            lock_users(&mut transaction, &users)
-                .await
-                .map_err(|error| lock_error("database.records.begin.failed", error))?;
-            let current = owners(&mut transaction, user).await.map_err(failed)?;
-            if current.iter().all(|owner| known.contains(owner)) {
-                return Ok((
-                    Box::new(SqlxRecordTransaction {
-                        transaction,
-                        user,
-                        quota: self.quota,
-                    }),
-                    group_keys,
-                ));
-            }
-            known = current;
+        let (transaction, held) = self.start_shared(user, groups).await?;
+        Ok((
+            Box::new(SqlxRecordTransaction {
+                transaction,
+                user,
+                quota: self.quota,
+            }),
+            held,
+        ))
+    }
+
+    async fn begin_vault_job(
+        &self,
+        user: Uuid,
+        groups: &[String],
+        shared: bool,
+        job: &JobVault,
+    ) -> DomainResult<Option<(SharedTransaction, CheckedVault)>> {
+        if job.user().as_uuid() != user {
+            return Ok(None);
         }
+        let checker = self.group_keys.as_ref().ok_or_else(|| {
+            DomainError::internal(
+                "database.vault.job.unavailable",
+                "No RSAuth job checker is configured",
+            )
+        })?;
+        let (mut transaction, held) = if shared {
+            self.start_shared(user, groups).await?
+        } else {
+            self.start(user, groups, &[user], "database.records.begin.failed")
+                .await?
+        };
+        let Some(checked) = checker.check_job(&mut transaction, job).await? else {
+            return Ok(None);
+        };
+        Ok(Some((
+            (
+                Box::new(SqlxRecordTransaction {
+                    transaction,
+                    user,
+                    quota: self.quota,
+                }),
+                held,
+            ),
+            checked,
+        )))
     }
 
     async fn status(&self, user: Uuid) -> DomainResult<Status> {
@@ -249,7 +306,7 @@ impl RecordRepository for SqlxRecordRepository {
 
     async fn clear(&self, user: Uuid) -> DomainResult<u64> {
         let key = "database.records.clear.failed";
-        let mut transaction = self.start(user, key).await?;
+        let (mut transaction, _) = self.start(user, &[], &[user], key).await?;
         let deleted = sqlx::query("DELETE FROM records WHERE user_id = $1")
             .bind(user)
             .execute(&mut *transaction)
@@ -289,6 +346,27 @@ impl RecordRepository for SqlxRecordRepository {
         .await
         .map_err(|error| DomainError::internal(key, error))?;
         row.map(Record::try_from).transpose()
+    }
+
+    async fn groups(&self, user: Uuid, keys: &[(Kind, String)]) -> DomainResult<Vec<String>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (kinds, ids): (Vec<_>, Vec<_>) = keys
+            .iter()
+            .map(|(kind, id)| (kind.as_str(), id.as_str()))
+            .unzip();
+        sqlx::query_scalar(
+            "SELECT DISTINCT data ->> 'group' FROM records
+             WHERE user_id = $1 AND (kind, id) IN (SELECT * FROM UNNEST($2::text[], $3::text[]))
+               AND data ? 'shared' AND data ->> 'group' IS NOT NULL",
+        )
+        .bind(user)
+        .bind(kinds)
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| DomainError::internal("database.records.groups.failed", error))
     }
 
     async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>> {
@@ -445,41 +523,6 @@ impl RecordTransaction for SqlxRecordTransaction {
         to_records(rows)
     }
 
-    async fn lock_managed_vault(&mut self, kid: &str) -> DomainResult<bool> {
-        sqlx::query(
-            "SELECT vault.user_id FROM auth.vaults vault JOIN auth.vault_slots slot USING (user_id)
-            WHERE vault.user_id = $1 AND vault.kid = $2 AND slot.kind = 'server'
-            FOR SHARE OF vault, slot",
-        )
-        .bind(self.user)
-        .bind(kid)
-        .fetch_optional(&mut *self.transaction)
-        .await
-        .map(|row| row.is_some())
-        .map_err(|error| lock_error("database.vault.lock.failed", error))
-    }
-
-    async fn retired_keys(&mut self) -> DomainResult<Vec<RetiredKey>> {
-        let rows = sqlx::query_as(
-            "SELECT kid, epoch, next_kid, seal, wrap FROM auth.vault_retired_keys
-             WHERE user_id = $1 ORDER BY epoch, retired_at",
-        )
-        .bind(self.user)
-        .fetch_all(&mut *self.transaction)
-        .await
-        .map_err(|error| DomainError::internal("database.vault.retired.failed", error))?;
-        Ok(rows
-            .into_iter()
-            .map(|(kid, epoch, next_kid, seal, wrap)| RetiredKey {
-                kid,
-                epoch,
-                next_kid,
-                seal,
-                wrap,
-            })
-            .collect())
-    }
-
     async fn generation(&mut self) -> DomainResult<i64> {
         sqlx::query_scalar("SELECT coalesce(max(seq), 0) FROM records WHERE user_id = $1")
             .bind(self.user)
@@ -491,21 +534,36 @@ impl RecordTransaction for SqlxRecordTransaction {
     async fn owned_page(
         &mut self,
         kind: Kind,
+        list: Option<&str>,
         after: i64,
         limit: usize,
     ) -> DomainResult<Vec<Record>> {
-        let rows = sqlx::query_as(
-            "SELECT kind, id, data, seq, updated_at FROM records
-            WHERE user_id = $1 AND kind = $2 AND seq > $3 AND data IS NOT NULL
-            ORDER BY seq LIMIT $4",
-        )
-        .bind(self.user)
-        .bind(kind.as_str())
-        .bind(after)
-        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
-        .fetch_all(&mut *self.transaction)
-        .await
-        .map_err(|error| DomainError::internal("database.records.page.failed", error))?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let query = match list {
+            Some(list) => sqlx::query_as(
+                "SELECT kind, id, data, seq, updated_at FROM records
+                 WHERE user_id = $1 AND kind = $2 AND seq > $3 AND data IS NOT NULL
+                   AND list_id = $5 ORDER BY seq LIMIT $4",
+            )
+            .bind(self.user)
+            .bind(kind.as_str())
+            .bind(after)
+            .bind(limit)
+            .bind(list),
+            None => sqlx::query_as(
+                "SELECT kind, id, data, seq, updated_at FROM records
+                 WHERE user_id = $1 AND kind = $2 AND seq > $3 AND data IS NOT NULL
+                   AND list_id IS NULL ORDER BY seq LIMIT $4",
+            )
+            .bind(self.user)
+            .bind(kind.as_str())
+            .bind(after)
+            .bind(limit),
+        };
+        let rows = query
+            .fetch_all(&mut *self.transaction)
+            .await
+            .map_err(|error| DomainError::internal("database.records.page.failed", error))?;
         to_records(rows)
     }
 

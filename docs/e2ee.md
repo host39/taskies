@@ -87,7 +87,7 @@ Record IDs, versions, timestamps, key IDs, sizes, sharing membership and tombsto
 
 The API requires the account's vault and accepts a deletion or a sealed record with the appropriate account or list key ID. The device checks record contents when it opens them. Sync keeps sequence and conflict handling independent of the encrypted payload. New attachment files are sealed on the device with a fresh key for each file. Only the encrypted attachment record contains that key. The device syncs the record before uploading the file. The storage size and checksum describe the sealed file. Older attachments still open with their original account key. All devices that sync the account need a version that supports per-file keys to open new attachments.
 
-An authorized server job can open data only while the account permits server access. The server and device use the same domain rules on opened data. This access policy also applies to work done by an app connector. Server-side Milestones link edits are tracked in [#347](https://github.com/host39/taskies/issues/347).
+An authorized server job can open data only while the account permits server access. The server and device use the same domain rules on opened data. This access policy also applies to work done by an app connector. A Milestones job can open a requested private list with its own key and seals edited tasks with that list's current key. Shared lists stay outside these jobs. Server-side Milestones link edits are tracked in [#347](https://github.com/host39/taskies/issues/347).
 
 ## Shared Lists
 

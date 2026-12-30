@@ -3,9 +3,10 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use sqlx::PgConnection;
-use taskies_core::DomainResult;
-use taskies_core::domains::sync::repositories::VaultStatus;
+use rsauth::JobVault;
+use sqlx::{PgConnection, Postgres, Transaction};
+use taskies_core::domains::sync::repositories::{CheckedVault, VaultStatus};
+use taskies_core::{DomainError, DomainResult};
 use uuid::Uuid;
 
 /// Runs before the membership transaction takes any Taskies locks.
@@ -23,4 +24,15 @@ pub trait GroupKeys: Send + Sync {
         user: Uuid,
         groups: &[String],
     ) -> DomainResult<HashMap<String, VaultStatus>>;
+
+    async fn check_job(
+        &self,
+        _transaction: &mut Transaction<'_, Postgres>,
+        _job: &JobVault,
+    ) -> DomainResult<Option<CheckedVault>> {
+        Err(DomainError::internal(
+            "database.vault.job.unavailable",
+            "No RSAuth job checker is configured",
+        ))
+    }
 }

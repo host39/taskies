@@ -85,6 +85,7 @@ impl SyncService {
     pub async fn occurrence(&self, user: Uuid, task: &str) -> DomainResult<OccurrenceResult> {
         self.paired(
             user,
+            &[(Kind::Tasks, task.to_owned())],
             "OCCURRENCE_UNAVAILABLE",
             |mut transaction| async move {
                 let record = transaction.occurrence_task(task).await?;
@@ -104,6 +105,7 @@ impl SyncService {
     ) -> DomainResult<OccurrenceResult> {
         self.paired(
             user,
+            &[(Kind::Tasks, task.to_owned())],
             "OCCURRENCE_UNAVAILABLE",
             |mut transaction| async move {
                 let record = transaction.occurrence_task(task).await?;

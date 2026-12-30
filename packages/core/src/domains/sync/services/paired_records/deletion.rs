@@ -2,14 +2,19 @@
 //! Keep only its Milestones references and optional parent, sealed under a
 //! distinct kind so a task envelope is never accepted as a proof or vice versa.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use taskies_crypto::Keys;
+use taskies_crypto::VaultStatus;
 use taskies_domain::model::{Link, LinkApp};
+use taskies_domain::sync;
 
-use crate::domains::sync::services::paired_records::{PairedTransaction, decode, encode, scan};
+use crate::domains::sharing::list_of;
+use crate::domains::sync::repositories::OpenAccount;
+use crate::domains::sync::services::paired_records::{
+    PairedTransaction, decode_record, encode, scan, still_private,
+};
 use crate::domains::sync::services::sync_service::encrypted_account;
 use crate::{DomainError, DomainResult, Kind, Record, RecordTransaction, SyncService, Write};
 
@@ -17,12 +22,42 @@ const PROOF: &str = "pairedDeletion";
 const DELETE: &str = "PAIRED_DELETE_UNAVAILABLE";
 
 impl SyncService {
+    pub(in crate::domains::sync::services) async fn proof_parent(
+        &self,
+        user: uuid::Uuid,
+        id: &str,
+    ) -> DomainResult<Option<String>> {
+        if self
+            .records
+            .find(user, Kind::Tasks, id)
+            .await?
+            .is_none_or(|row| row.data.is_some())
+        {
+            return Ok(None);
+        }
+        // A tombstone has no list metadata. Authenticate its parent before the final job
+        // so the job can hold the parent's list key without borrowing another connection.
+        self.with_keys(user, &[], None, |job| async move {
+            let (account, raw) = match job {
+                Some((account, (raw, _))) => (Some(account), raw),
+                None if self.vaults.is_some() => return Ok(None),
+                None => (None, self.records.begin(user).await?),
+            };
+            let mut tx = PairedTransaction::new(raw, account, DELETE);
+            let proof = tx.deletion_proof(id).await?;
+            tx.commit().await?;
+            Ok(proof.and_then(|proof| proof.parent_id))
+        })
+        .await
+    }
+
     /// The batch is already admitted and judged. A closed vault, unreadable
     /// record or uncertain ancestry must never authorize a remote deletion.
     pub(in crate::domains::sync::services) async fn deletion_proofs(
         &self,
         tx: &mut dyn RecordTransaction,
-        keys: Option<&Keys>,
+        account: Option<&OpenAccount>,
+        groups: &HashMap<String, VaultStatus>,
         stored: &HashMap<(Kind, String), Record>,
         writes: &[Write],
     ) -> DomainResult<BTreeMap<String, Value>> {
@@ -31,12 +66,17 @@ impl SyncService {
             .filter(|w| w.kind == Kind::Tasks && w.data.is_none())
             .map(|w| w.id.as_str())
             .collect();
-        if deleted.is_empty() || (keys.is_none() && self.vaults.is_some()) {
+        if deleted.is_empty() || (account.is_none() && self.vaults.is_some()) {
             return Ok(BTreeMap::new());
         }
-        if let Some(keys) = keys
-            && !tx.lock_managed_vault(&keys.kid().to_string()).await?
-        {
+        let keys = account.map(|account| &account.keys);
+        if account.is_some_and(|account| {
+            account.ring.groups().any(|(id, group)| {
+                !groups
+                    .get(id)
+                    .is_some_and(|state| still_private(group, state))
+            })
+        }) {
             return Ok(BTreeMap::new());
         }
         let mut candidates = BTreeMap::new();
@@ -47,7 +87,7 @@ impl SyncService {
             let Some(data) = row.data.as_ref() else {
                 continue;
             };
-            let Ok(task) = decode(keys, "tasks", &row.id, data, DELETE) else {
+            let Ok(task) = decode_record(account, Kind::Tasks, &row.id, data, DELETE) else {
                 continue;
             };
             if let Some(proof) = Proof::from_task(&task)
@@ -56,55 +96,109 @@ impl SyncService {
                     .as_deref()
                     .is_some_and(|id| deleted.contains(id))
             {
-                candidates.insert(row.id.clone(), proof);
+                let project = sync::list_of(Kind::Tasks, &task).map(str::to_owned);
+                candidates.insert(row.id.clone(), Candidate { proof, project });
             }
         }
+        checked_proofs(tx, account, candidates, writes)
+            .await?
+            .into_iter()
+            .map(|(id, candidate)| {
+                let sealed = encode(keys, PROOF, &id, &json!(candidate.proof), DELETE)?;
+                Ok((id, sealed))
+            })
+            .collect()
+    }
+}
+
+struct Candidate {
+    proof: Proof,
+    project: Option<String>,
+}
+
+fn exclude_parent(candidates: &mut BTreeMap<String, Candidate>, child: &Value) {
+    if let Some(parent) = child.get("parentId").and_then(Value::as_str)
+        && candidates.get(parent).is_some_and(|candidate| {
+            candidate.project.as_deref() == sync::list_of(Kind::Tasks, child)
+        })
+    {
+        candidates.remove(parent);
+    }
+}
+
+async fn checked_proofs(
+    tx: &mut dyn RecordTransaction,
+    account: Option<&OpenAccount>,
+    mut candidates: BTreeMap<String, Candidate>,
+    writes: &[Write],
+) -> DomainResult<BTreeMap<String, Candidate>> {
+    let parents: HashSet<_> = candidates
+        .values()
+        .filter_map(|candidate| {
+            Some((
+                candidate.proof.parent_id.clone()?,
+                candidate.project.clone(),
+            ))
+        })
+        .collect();
+    let projects: BTreeSet<_> = candidates
+        .values()
+        .filter_map(|candidate| candidate.project.clone())
+        .collect();
+    let mut seen = HashSet::new();
+    // An unfinished conversion can leave children in either storage form.
+    for list in projects
+        .iter()
+        .map(|project| Some(project.as_str()))
+        .chain([None])
+    {
         if candidates.is_empty() {
-            return Ok(BTreeMap::new());
+            return Ok(candidates);
         }
-        let mut parents: HashSet<_> = candidates
-            .values()
-            .filter_map(|proof| proof.parent_id.clone())
-            .collect();
-        let scanned = scan(tx, keys, Kind::Tasks, DELETE, |row, data| {
-            parents.remove(&row.id);
-            if let Some(parent) = data.get("parentId").and_then(Value::as_str) {
-                candidates.remove(parent);
+        let scanned = scan(tx, account, Kind::Tasks, list, DELETE, |row, data| {
+            let parent = (
+                row.id.clone(),
+                sync::list_of(Kind::Tasks, data).map(str::to_owned),
+            );
+            if parents.contains(&parent) {
+                seen.insert(parent);
             }
+            exclude_parent(&mut candidates, data);
             !candidates.is_empty()
         })
         .await;
-        if let Err(error) = scanned {
-            return match error {
-                DomainError::BusinessRule { .. } => Ok(BTreeMap::new()),
-                _ => Err(error),
-            };
+        match scanned {
+            Ok(_) => {}
+            Err(DomainError::BusinessRule { .. }) => exclude_unreadable(&mut candidates, list),
+            Err(error) => return Err(error),
         }
-        // A newly attached child in this same batch is not in the snapshot yet.
-        for write in writes.iter().filter(|w| w.kind == Kind::Tasks) {
-            if let Some(data) = &write.data {
-                if taskies_crypto::claims_shared(data) {
-                    continue;
-                }
-                let Ok(task) = decode(keys, "tasks", &write.id, data, DELETE) else {
-                    return Ok(BTreeMap::new());
-                };
-                if let Some(parent) = task.get("parentId").and_then(Value::as_str) {
-                    candidates.remove(parent);
-                }
-            }
-        }
-        candidates
-            .into_iter()
-            .filter(|(_, proof)| {
-                !proof
-                    .parent_id
-                    .as_ref()
-                    .is_some_and(|id| parents.contains(id))
-            })
-            .map(|(id, proof)| Ok((id.clone(), encode(keys, PROOF, &id, &json!(proof), DELETE)?)))
-            .collect()
     }
+    for write in writes.iter().filter(|write| write.kind == Kind::Tasks) {
+        let Some(data) = write.data.as_ref() else {
+            continue;
+        };
+        let list = list_of(Kind::Tasks, data);
+        if list.is_some_and(|list| !projects.contains(list)) {
+            continue;
+        }
+        match decode_record(account, Kind::Tasks, &write.id, data, DELETE) {
+            Ok(task) => exclude_parent(&mut candidates, &task),
+            Err(_) => exclude_unreadable(&mut candidates, list),
+        }
+    }
+    candidates.retain(|_, candidate| {
+        candidate
+            .proof
+            .parent_id
+            .as_ref()
+            .is_none_or(|id| seen.contains(&(id.clone(), candidate.project.clone())))
+    });
+    Ok(candidates)
+}
+
+fn exclude_unreadable(candidates: &mut BTreeMap<String, Candidate>, list: Option<&str>) {
+    candidates
+        .retain(|_, candidate| list.is_some_and(|list| candidate.project.as_deref() != Some(list)));
 }
 
 #[derive(Serialize, Deserialize)]
@@ -133,13 +227,20 @@ impl PairedTransaction {
         id: &str,
         reference: &Link,
     ) -> DomainResult<bool> {
-        let Some(data) = self.raw.paired_proof(id).await? else {
+        let Some(proof) = self.deletion_proof(id).await? else {
             return Ok(false);
         };
-        let opened = self.open_metadata(PROOF, id, &data).await?;
-        let proof: Proof =
-            serde_json::from_value(opened).map_err(|_| encrypted_account(self.code))?;
         Ok(proof.links.contains(reference) && self.parent_live(proof.parent_id).await?)
+    }
+
+    async fn deletion_proof(&mut self, id: &str) -> DomainResult<Option<Proof>> {
+        let Some(data) = self.raw.paired_proof(id).await? else {
+            return Ok(None);
+        };
+        let opened = self.open_metadata(PROOF, id, &data)?;
+        serde_json::from_value(opened)
+            .map(Some)
+            .map_err(|_| encrypted_account(self.code))
     }
 
     async fn parent_live(&mut self, parent: Option<String>) -> DomainResult<bool> {
@@ -163,7 +264,7 @@ impl PairedTransaction {
         if !self.parent_live(proof.parent_id.clone()).await? {
             return Err(encrypted_account(self.code));
         }
-        let sealed = encode(self.keys.as_ref(), PROOF, &id, &json!(proof), self.code)?;
+        let sealed = encode(self.account_key(), PROOF, &id, &json!(proof), self.code)?;
         let proofs = BTreeMap::from([(id.clone(), sealed)]);
         let write = Write {
             kind: Kind::Tasks,

@@ -13,7 +13,9 @@ use crate::domains::sharing::{Share, group_of};
 use crate::domains::sync::entities::{
     Change, Kind, MAX_PUSH, PULL_BYTES, PULL_LIMIT, RawData, Record, Verdict, Write, judge, key_id,
 };
-use crate::domains::sync::repositories::{RecordRepository, Status, Vaults};
+use crate::domains::sync::repositories::{
+    OpenAccount, RecordRepository, SharedTransaction, Status, Vaults,
+};
 use crate::domains::sync::services::shared_lists::{Outcome, Route, SharedLists, seen};
 use crate::shared::errors::{DomainError, DomainResult};
 
@@ -243,17 +245,25 @@ impl SyncService {
         }
 
         let (valid, rejected) = sort(push);
-        if valid.iter().any(|(kind, change)| {
-            *kind == Kind::Tasks && change.data.is_none() && change.source_list.is_none()
-        }) {
+        let vault = self.vault(user).await?;
+        let deletions: Vec<_> = valid
+            .iter()
+            .filter(|(kind, change)| {
+                *kind == Kind::Tasks && change.data.is_none() && change.source_list.is_none()
+            })
+            .map(|(kind, change)| (*kind, change.id.clone()))
+            .collect();
+        if !deletions.is_empty() {
             // RSAuth uses the same connection pool. Open once before taking the sync lock.
+            let groups = self.records.groups(user, &deletions).await?;
+            let named_groups = changed_groups(&valid);
             return self
-                .with_keys(user, |keys| {
-                    self.exchange_records(user, cursor, valid, rejected, keys)
+                .with_keys(user, &groups, Some(&named_groups), |job| {
+                    self.exchange_records(user, cursor, valid, rejected, vault, job)
                 })
                 .await;
         }
-        self.exchange_records(user, cursor, valid, rejected, None)
+        self.exchange_records(user, cursor, valid, rejected, vault, None)
             .await
     }
 
@@ -263,17 +273,22 @@ impl SyncService {
         cursor: i64,
         valid: Vec<(Kind, Change)>,
         mut rejected: Vec<Rejected>,
-        account: Option<taskies_crypto::Keys>,
+        vault: Option<VaultStatus>,
+        job: Option<(OpenAccount, SharedTransaction)>,
     ) -> DomainResult<Synced<RawData>> {
-        // RSAuth cannot hold the account vault on this connection yet. Group keys are read and
-        // held by the record transaction.
-        let vault = self.vault(user).await?;
-        let named_groups: HashSet<&str> = valid
-            .iter()
-            .filter_map(|(_, change)| group_of(change.data.as_ref()?))
-            .collect();
-        let named_groups: Vec<_> = named_groups.into_iter().map(str::to_owned).collect();
-        let (mut transaction, groups) = self.records.begin_shared(user, &named_groups).await?;
+        let (account, (mut transaction, groups)) = match job {
+            Some((account, transaction)) => (Some(account), transaction),
+            None => (
+                None,
+                self.records
+                    .begin_shared(user, &changed_groups(&valid))
+                    .await?,
+            ),
+        };
+        let vault = account
+            .as_ref()
+            .map(|account| &account.status)
+            .or(vault.as_ref());
         let shares = transaction.shares().await?;
         let keys: Vec<(Kind, String)> = valid
             .iter()
@@ -315,7 +330,7 @@ impl SyncService {
                 Some(data)
                     if self.vaults.is_some() && !route.as_ref().is_some_and(Route::refused) =>
                 {
-                    admit_record(&lists, vault.as_ref(), &groups, (kind, data), current)
+                    admit_record(&lists, vault, &groups, (kind, data), current)
                 }
                 _ => Ok(()),
             };
@@ -380,7 +395,13 @@ impl SyncService {
             Vec::new()
         } else {
             let proofs = self
-                .deletion_proofs(transaction.as_mut(), account.as_ref(), &stored, &writes)
+                .deletion_proofs(
+                    transaction.as_mut(),
+                    account.as_ref(),
+                    &groups,
+                    &stored,
+                    &writes,
+                )
                 .await?;
             transaction.write_paired(&writes, &proofs).await?
         };
@@ -546,6 +567,14 @@ fn keeps_group(kind: Kind, stored: Option<&Record>) -> bool {
 
 /// Splits pushed changes into valid ones (with their kind) and rejected ones. A record pushed
 /// twice in one request keeps its first change; the later ones are rejected.
+fn changed_groups(changes: &[(Kind, Change)]) -> Vec<String> {
+    let groups: HashSet<_> = changes
+        .iter()
+        .filter_map(|(_, change)| group_of(change.data.as_ref()?))
+        .collect();
+    groups.into_iter().map(str::to_owned).collect()
+}
+
 fn sort(push: Vec<Change>) -> (Vec<(Kind, Change)>, Vec<Rejected>) {
     let mut valid = Vec::new();
     let mut rejected = Vec::new();

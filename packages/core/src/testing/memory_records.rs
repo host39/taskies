@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
 use serde_json::Value;
-use taskies_crypto::RetiredKey;
+use taskies_crypto::JobVault;
 use uuid::Uuid;
 
 use crate::domains::backups::BackupRepository;
 use crate::domains::sharing::{Role, Share, group_of, list_of};
-use crate::domains::sync::repositories::SharedTransaction;
+use crate::domains::sync::repositories::{CheckedVault, SharedTransaction};
 use crate::domains::sync::{
     Kind, RawData, Record, RecordRepository, RecordTransaction, Status, Write,
 };
@@ -189,6 +189,36 @@ impl RecordRepository for MemoryRecords {
         Ok((self.begin(user).await?, keys))
     }
 
+    async fn begin_vault_job(
+        &self,
+        user: Uuid,
+        groups: &[String],
+        shared: bool,
+        job: &JobVault,
+    ) -> DomainResult<Option<(SharedTransaction, CheckedVault)>> {
+        if job.user().as_uuid() != user {
+            return Ok(None);
+        }
+        let transaction = if shared {
+            self.begin_shared(user, groups).await?
+        } else {
+            self.begin_job(user, groups).await?
+        };
+        let keys = taskies_crypto::job_keys(job).expect("job test keys");
+        let status = taskies_crypto::testing::status(&keys.kid().to_string());
+        Ok(Some((
+            transaction,
+            CheckedVault {
+                status,
+                retired: Vec::new(),
+            },
+        )))
+    }
+
+    async fn begin_job(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction> {
+        self.begin_shared(user, groups).await
+    }
+
     async fn status(&self, user: Uuid) -> DomainResult<Status> {
         let state = self.lock();
         let mut status = Status::default();
@@ -224,6 +254,16 @@ impl RecordRepository for MemoryRecords {
 
     async fn find(&self, user: Uuid, kind: Kind, id: &str) -> DomainResult<Option<Record>> {
         Ok(self.lock().rows.get(&(user, kind, id.to_owned())).cloned())
+    }
+
+    async fn groups(&self, user: Uuid, keys: &[(Kind, String)]) -> DomainResult<Vec<String>> {
+        let state = self.lock();
+        let groups: BTreeSet<_> = keys
+            .iter()
+            .filter_map(|(kind, id)| state.rows.get(&(user, *kind, id.clone())))
+            .filter_map(|record| group_of(record.data.as_ref()?).map(str::to_owned))
+            .collect();
+        Ok(groups.into_iter().collect())
     }
 
     async fn snapshot(&self, user: Uuid) -> DomainResult<Vec<Record>> {
@@ -321,14 +361,6 @@ impl RecordTransaction for MemoryTransaction {
             .collect())
     }
 
-    async fn lock_managed_vault(&mut self, _kid: &str) -> DomainResult<bool> {
-        Ok(true)
-    }
-
-    async fn retired_keys(&mut self) -> DomainResult<Vec<RetiredKey>> {
-        Ok(Vec::new())
-    }
-
     async fn generation(&mut self) -> DomainResult<i64> {
         Ok(self
             .state
@@ -343,6 +375,7 @@ impl RecordTransaction for MemoryTransaction {
     async fn owned_page(
         &mut self,
         kind: Kind,
+        list: Option<&str>,
         after: i64,
         limit: usize,
     ) -> DomainResult<Vec<Record>> {
@@ -351,7 +384,11 @@ impl RecordTransaction for MemoryTransaction {
             .rows
             .iter()
             .filter(|((owner, k, _), row)| {
-                *owner == self.user && *k == kind && row.seq > after && row.data.is_some()
+                *owner == self.user
+                    && *k == kind
+                    && row.seq > after
+                    && row.data.is_some()
+                    && listed(row) == list
             })
             .map(|(_, row)| row.clone())
             .collect();
