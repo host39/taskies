@@ -31,6 +31,24 @@ use crate::config::{AndroidConfig, AppConfig, AttachmentConfig, BackupConfig, Ba
 use crate::helpers::vaults::AuthVaults;
 use crate::{AppDependencies, backup_service, create_app};
 
+/// A stored record uses either the account envelope or a list envelope.
+pub(crate) fn is_sealed_record(data: &Value) -> bool {
+    taskies_crypto::parse(data).is_ok() || taskies_crypto::parse_shared(data).is_ok()
+}
+
+/// Serves `app` on a local socket and returns its address.
+pub(crate) async fn listen(app: &Router) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener");
+    let address = listener.local_addr().expect("address");
+    let served = app
+        .clone()
+        .into_make_service_with_connect_info::<SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, served).await });
+    address
+}
+
 /// The setup token of the first account in tests.
 pub(crate) const SETUP: &str = "a-long-enough-setup-token";
 

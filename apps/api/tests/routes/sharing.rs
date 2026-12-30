@@ -16,7 +16,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use taskies_core::Ports;
 use taskies_core::testing::MemoryBlobs;
-use taskies_crypto::{Part, Shared, open_part, parse_shared, seal_part};
+use taskies_crypto::{Part, Shared, list_group, open_part, parse_shared, seal_part};
 use taskies_database::operations::migrate;
 use taskies_database::{SqlxBackupRepository, SqlxRecordRepository, SqlxShareRepository};
 
@@ -208,7 +208,7 @@ async fn encrypted_list(
         access: Access::EndToEnd,
     };
     let (ring, revision) = read_groups(&app, &owner, caller, &mut trust).await;
-    let id = new_id(&mut OsRandom);
+    let id = list_group(olive.account(), "home");
     let operations = [Operation::Create {
         group: id.clone(),
         parent: None,
@@ -241,7 +241,18 @@ async fn encrypted_list(
     };
 
     let data = json!({ "id": "home", "name": "Home", "createdAt": 1, "updatedAt": 1 });
-    let project = sealed(&group, "projects", "home", &data);
+    let mut project = sealed(&group, "projects", "home", &data);
+    project["own"] = json!(
+        seal_part(
+            &keys,
+            &mut OsRandom,
+            Part::Own,
+            "projects",
+            "home",
+            &json!({ "group": group.id }),
+        )
+        .expect("seal owner proof")
+    );
     let home = json!([{
         "kind": "projects", "id": "home", "updatedAt": 1, "data": project,
     }]);
