@@ -327,10 +327,7 @@ fn a_new_list_creates_one_key_before_its_first_push() {
     let changes = cache.changes(&puts, &mut random).expect("changes");
     let list = taskies_crypto::parse_shared(&changes[0]["data"]).expect("project");
     let task = taskies_crypto::parse_shared(&changes[1]["data"]).expect("task");
-    assert_eq!(
-        list.group,
-        taskies_crypto::list_group(crate::support::ACCOUNT, "list")
-    );
+    assert_eq!(list.group, list_group(crate::support::ACCOUNT, "list"));
     assert_eq!(list.group, task.group);
     assert_eq!(list.shared.kid, task.shared.kid);
     assert!(list.own.is_none() && task.own.is_none());
