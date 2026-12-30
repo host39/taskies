@@ -100,7 +100,7 @@ export function openPart(
 }
 
 /** An account's public key, as the server hands it out. */
-export type PublicKey = { scheme: string; encryption: string; signing: string };
+export type PublicKey = { scheme: string; encryption: string; signing: string; vouch?: string };
 
 /** `GET /auth/sharing`: the sealed sharing key and trust. */
 export type SharingState = {
@@ -171,7 +171,7 @@ export type ListKeys = {
     seen: number | null,
     server?: string
   ): Rotated;
-  onlyMyDevices(header: VaultHeader, replacement: Replacement, seen: number | null): Rotated;
+  enableEndToEnd(header: VaultHeader, replacement: Replacement, seen: number | null): Rotated;
   seal(): string;
   free(): void;
 };
@@ -189,7 +189,7 @@ export const ListKeys: {
 } = wasm.ListKeys;
 
 /** Who can open an account: the server too, or only the person's devices. */
-export type Access = "server" | "only_my_devices";
+export type Access = "server" | "end_to_end";
 
 // Attachment files: 64 KiB chunks, each encrypted on its own. A `Blob` is read and built one
 // chunk at a time, so the browser can keep it on disk and only a chunk is in memory.
@@ -412,7 +412,7 @@ export type VaultErrorName =
   | "Rollback"
   | "Unproven"
   | "StartedOver"
-  | "OnlyMyDevices"
+  | "EndToEnd"
   | "UnknownScheme"
   | "UnknownVaultScheme"
   | "UnknownAlgorithm"
@@ -806,11 +806,16 @@ export function opaqueLogin(password: string, server: string): OpaqueClient<Opaq
 
 /**
  * A sign-up or new password: `request` is the `registrationRequest`, and
- * `finish(registrationResponse)` gives the `registrationRecord` and the new password's export key. Throws `WeakPassword` unless the password has 12 to 256 bytes (the server
- * cannot check it).
+ * `finish(registrationResponse)` gives the `registrationRecord` and the new password's export key.
  */
-export function opaqueRegistration(password: string): OpaqueClient {
-  const state = new wasm.OpaqueRegistration(password);
+export function opaqueRegistration(password: string, minLength: number): OpaqueClient {
+  const state = new wasm.OpaqueRegistration(password, minLength);
+  return client(state, (response) => state.finish(password, response));
+}
+
+/** Re-register the existing password even if the server has since raised its minimum. */
+export function opaqueRekey(password: string): OpaqueClient {
+  const state = wasm.OpaqueRegistration.again(password);
   return client(state, (response) => state.finish(password, response));
 }
 

@@ -9,7 +9,7 @@
 //! slot: it leaves WebAssembly once, as a `Uint8Array` the caller wipes after use, and its copy
 //! here is zeroed when the call ends. Errors are thrown with
 //! `name` set to `WrongPassword` (the password does not open the server's record, or there is no
-//! such account), `WeakPassword` (a new password outside 12 to 256 bytes), `Malformed` (the
+//! such account), `WeakPassword` (a new password outside the server's policy), `Malformed` (the
 //! server's message does not parse), or `Failed`.
 
 use js_sys::{Error, Object, Reflect, Uint8Array};
@@ -102,7 +102,8 @@ impl OpaqueLogin {
             .finish(&password, &message(response)?)
             .map_err(thrown)?;
         let result = finished(&logged.finalization, &logged.export_key)?;
-        let proof = bind_to_server(server, &encode(&logged.session_key));
+        let proof = bind_to_server(server, &encode(&logged.session_key))
+            .map_err(|_| thrown(ClientError::Malformed))?;
         Reflect::set(&result, &"serverProof".into(), &proof.into())?;
         Ok(result.into())
     }
@@ -126,11 +127,19 @@ impl std::fmt::Debug for OpaqueRegistration {
 
 #[wasm_bindgen(js_class = OpaqueRegistration)]
 impl OpaqueRegistration {
-    /// Throws `WeakPassword` for a password outside 12 to 256 bytes.
     #[wasm_bindgen(constructor)]
-    pub fn start(password: String) -> Result<Self, JsValue> {
+    pub fn start(password: String, min_length: u32) -> Result<Self, JsValue> {
         let password = Zeroizing::new(password);
-        let (state, request) = Registration::start(&password).map_err(thrown)?;
+        Self::from_start(Registration::start(&password, min_length))
+    }
+
+    pub fn again(password: String) -> Result<Self, JsValue> {
+        let password = Zeroizing::new(password);
+        Self::from_start(Registration::again(&password))
+    }
+
+    fn from_start(started: Result<(Registration, Vec<u8>), ClientError>) -> Result<Self, JsValue> {
+        let (state, request) = started.map_err(thrown)?;
         Ok(Self {
             state: Some(state),
             request: encode(&request),

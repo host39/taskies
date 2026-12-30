@@ -51,7 +51,7 @@ impl Change {
             let changes = serde_json::from_value(keys).map_err(|_| {
                 DomainError::validation("The group key change is invalid.").with_field("keys")
             })?;
-            Ok(Self::Save(rsauth::vault::changes_of(changes)))
+            Ok(Self::Save(rsauth::vault::to_changes(changes)))
         })
         .transpose()
     }

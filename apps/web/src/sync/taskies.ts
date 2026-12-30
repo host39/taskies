@@ -157,7 +157,7 @@ export function usableKey(state: unknown, key: DataKey | undefined): DataKey | u
 
 /** What `standing` compares an older vault with: only while only the person's devices can open. */
 export function seenEpoch(memory: Memory): number | null {
-  return memory?.access === "only_my_devices" ? memory.epoch : null;
+  return memory?.access === "end_to_end" ? memory.epoch : null;
 }
 
 /** Deep equality of JSON values, ignoring key order (the server stores `jsonb`). */
@@ -1380,7 +1380,7 @@ export class TaskiesAdapter implements Adapter {
       return pair.open(memory, header, await this.sharing.me(input), sealed);
     } catch (error) {
       if (refused(error, "VAULT_CLOSED") || refused(error, "SERVER_KEY_LOST")) return undefined;
-      if (isVaultError(error, "OnlyMyDevices")) return undefined;
+      if (isVaultError(error, "EndToEnd")) return undefined;
       throw error;
     } finally {
       pair.free();

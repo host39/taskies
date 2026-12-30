@@ -521,7 +521,7 @@ describe("Taskies adapter with a key vault", () => {
     kid,
     epoch,
     verifier: vault.header.verifier,
-    access: "only_my_devices",
+    access: "end_to_end",
   });
 
   test("the vault decides: records go out sealed with its key id", async () => {

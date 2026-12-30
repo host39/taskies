@@ -129,7 +129,7 @@ impl Default for AttachmentConfig {
 
 const MIB: u64 = 1024 * 1024;
 
-/// The `AUTH_OPAQUE_SETUP` committed in `.env.sample`, refused outside local use.
+/// The `AUTH_OPAQUE_KEY` committed in `.env.sample`, refused outside local use.
 const SAMPLE_OPAQUE_SETUP: &str = "opaque-v1:WSw6lCyyEEoHyikgt6hWSW033-5axKpy4QWJ1qzT1a5bCf5kzdEXv0u7a6vjDeCTLe49zMWiX5eRwSX0gw7ttvORLrbRslVGBMpL4pa36zFGaCeT5N3KEMiE0BZQCtMB_kVfN2y4Cv2Y__Bh7NAEhfM30T20zxf4f4xF8OODS1w";
 
 /// The `AUTH_ENCRYPTION_KEY` committed in `.env.sample`, refused in the same places.
@@ -159,8 +159,8 @@ fn sample_auth(parser: &mut EnvParser<'_>, environment: Environment) {
     let mut using_sample = false;
     for name in [
         "AUTH_ENCRYPTION_KEY",
-        "AUTH_OPAQUE_SETUP",
-        "AUTH_OPAQUE_SETUP_PREVIOUS",
+        "AUTH_OPAQUE_KEY",
+        "AUTH_OPAQUE_KEY_PREVIOUS",
         "AUTH_SETUP_TOKEN",
         "AUTH_EMAIL_SECRET",
     ] {

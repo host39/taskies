@@ -870,7 +870,7 @@ mod tests {
     #[test]
     fn tools_never_write_attachments() {
         let mut random = |bytes: &mut [u8]| bytes.fill(2);
-        for access in [Access::Server, Access::OnlyMyDevices] {
+        for access in [Access::Server, Access::EndToEnd] {
             let cache = Cache::sealed(keys(9), vec![], access);
             let put = Put {
                 kind: "attachments".into(),

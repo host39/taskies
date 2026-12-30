@@ -17,6 +17,7 @@ mod vault;
 
 use js_sys::Error;
 use rsauth::vault::VaultError;
+use rsauth::vault::kdf::MIN_PASSPHRASE;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
@@ -36,7 +37,7 @@ fn error_name(error: &VaultError) -> &'static str {
         VaultError::Rollback => "Rollback",
         VaultError::Unproven => "Unproven",
         VaultError::StartedOver => "StartedOver",
-        VaultError::OnlyMyDevices => "OnlyMyDevices",
+        VaultError::EndToEnd => "EndToEnd",
         VaultError::OtherKey => "OtherKey",
         VaultError::Restored => "Restored",
         VaultError::UnknownScheme(_) => "UnknownScheme",
@@ -74,10 +75,6 @@ fn write<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
     let serializer = serde_wasm_bindgen::Serializer::json_compatible();
     value.serialize(&serializer).map_err(invalid)
 }
-
-/// The shortest passphrase of a vault slot, in characters: rsauth's minimum, which its client
-/// library refuses below with `WeakPassphrase`.
-const MIN_PASSPHRASE: usize = 12;
 
 /// The shortest passphrase, in characters.
 #[wasm_bindgen(js_name = passphraseMin)]

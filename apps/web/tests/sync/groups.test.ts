@@ -23,8 +23,8 @@ const input = {
 const PAGE = "/api/auth/sharing/groups";
 const CHANGES = "/api/auth/sharing/changes";
 
-async function account() {
-  const server = new FakeSharing();
+async function account(user?: string) {
+  const server = new FakeSharing(user);
   const { vault, keys } = createVault(server.user, serverPublicKey(), 1);
   const { sharing, serverKey: _, ...initial } = vault;
   let header: VaultHeader = { ...initial, epoch: 1 };
@@ -121,7 +121,7 @@ describe("the shared-list ring", () => {
       const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
       return peer.answer(target, init?.method ?? "GET", body, vault.header);
     });
-    const reader = await Groups.load(routes, input, vault.keys, "only_my_devices");
+    const reader = await Groups.load(routes, input, vault.keys, "end_to_end");
     await reader.read();
     await expect(reader.invited(invitation)).rejects.toMatchObject({ person: server.user });
 
@@ -287,7 +287,7 @@ describe("the shared-list ring", () => {
 
   test("the invitation sender waits for trust and replans after a conflict", async () => {
     const { load, replace, requests, server } = await account();
-    const owner = await load(await replace(), "only_my_devices");
+    const owner = await load(await replace(), "end_to_end");
     const group = await owner.create();
     const peer = addPerson(server);
     const sent: unknown[] = [];
@@ -379,7 +379,7 @@ describe("the shared-list ring", () => {
 
   test("a changed key stops an invitation but not a removal", async () => {
     const { load, replace, server } = await account();
-    const owner = await load(await replace(), "only_my_devices");
+    const owner = await load(await replace(), "end_to_end");
     const first = addPerson(server);
     const second = addPerson(server);
     await verify(owner, first);
@@ -401,6 +401,27 @@ describe("the shared-list ring", () => {
     expect(owner.group(id)?.people.map(({ account }) => account)).toEqual([owner.user]);
   }, 20_000);
 
+  test("a contact's signed end-to-end key change survives the sharing response", async () => {
+    const owner = await account();
+    const contact = await account(crypto.randomUUID());
+    const id = contact.server.user;
+    const initial = contact.server.state?.publicKey;
+    if (!initial) throw new Error("Missing test contact's key");
+    owner.server.people.set(id, { publicKey: initial, open: true });
+    await verify(owner.groups, id);
+
+    await contact.replace();
+    const rotated = contact.server.state?.publicKey;
+    if (!rotated) throw new Error("Missing rotated test key");
+    expect(rotated.vouch).toEqual(expect.any(String));
+    owner.server.people.set(id, { publicKey: rotated, open: false });
+
+    expect(await owner.groups.person(id)).toMatchObject({
+      key: rotated,
+      familiarity: "changed",
+    });
+  });
+
   test("an account key that another device replaced is noticed", async () => {
     const { groups, load, replace, server } = await account();
     const id = await groups.create();
@@ -411,10 +432,10 @@ describe("the shared-list ring", () => {
 
     const currentSharing = server.state;
     server.state = priorSharing;
-    await expect(load(next, "only_my_devices")).rejects.toMatchObject({ name: "OtherKey" });
+    await expect(load(next, "end_to_end")).rejects.toMatchObject({ name: "OtherKey" });
 
     server.state = currentSharing;
-    const reopened = await load(next, "only_my_devices");
+    const reopened = await load(next, "end_to_end");
     await reopened.read();
     expect(reopened.group(id)).toMatchObject({ private: true, manages: true });
     expect(reopened.keyFor(id, listKey).kid).toBe(listKey);
@@ -426,13 +447,13 @@ describe("the shared-list ring", () => {
   test("a sharing revision below the last one is refused", async () => {
     const { server, replace, load } = await account();
     const key = await replace();
-    const owner = await load(key, "only_my_devices");
+    const owner = await load(key, "end_to_end");
     const first = server.state;
     await verify(owner, addPerson(server));
     expect(owner.seen.revision).toBeGreaterThan(first?.revision ?? 0);
 
     server.state = first;
-    await expect(load(key, "only_my_devices", owner.seen)).rejects.toMatchObject({
+    await expect(load(key, "end_to_end", owner.seen)).rejects.toMatchObject({
       name: "Rollback",
     });
   }, 20_000);

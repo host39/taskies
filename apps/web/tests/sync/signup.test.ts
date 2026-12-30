@@ -246,6 +246,7 @@ describe("password recovery", () => {
         const setup = json({
           data: {
             needsSetup: false,
+            passwordMinLength: 15,
             registration: "off",
             methods: ["password", "email"],
             passwordRecovery: true,
@@ -259,7 +260,7 @@ describe("password recovery", () => {
           action === "email"
             ? resetPassword(SERVER, { token: LINK }, fetcher)
             : action === "finish"
-              ? enroll(SERVER, "enroll-1", PASSWORD, fetcher)
+              ? enroll(SERVER, "enroll-1", PASSWORD, fetcher, 15)
               : adminClient(SERVER, "admin-token", fetcher).resetPassword(USER.id);
         const failure = await request.catch((error: AuthError) => error);
         if (!(failure instanceof AuthError)) throw new Error("Expected the reset to be refused");
@@ -298,7 +299,7 @@ describe("password recovery", () => {
 
   test("enroll sets the password over OPAQUE, never sending it", async () => {
     const { calls, fetcher } = server(enrolling(), json({ data: ENDED }));
-    expect(await enroll(SERVER, "enroll-1", PASSWORD, fetcher)).toEqual({
+    expect(await enroll(SERVER, "enroll-1", PASSWORD, fetcher, 15)).toEqual({
       ...ENDED,
       username: "jane",
     });
@@ -310,11 +311,27 @@ describe("password recovery", () => {
     expect(JSON.stringify(calls.map((call) => call.body))).not.toContain(PASSWORD);
   });
 
-  test("a short password fails before anything is sent", async () => {
+  test("enrollment uses the server's configured minimum before sending the token", async () => {
+    const { calls, fetcher } = server(json({
+      data: { needsSetup: false, registration: "off", methods: ["password"], passwordMinLength: 24 },
+    }));
+    await expect(enroll(SERVER, "enroll-1", PASSWORD, fetcher)).rejects.toMatchObject({
+      field: "password",
+      message: "Password must be at least 24 characters long.",
+    });
+    expect(calls.map((call) => ({ url: call.url, body: call.body }))).toEqual([
+      { url: `${SERVER}/api/auth/setup`, body: undefined },
+    ]);
+  });
+
+  test("a short new password leaves the recovery link unredeemed", async () => {
+    const held: { redeemed?: RecoveryEnrollment } = {};
     const { calls, fetcher } = server();
-    const error = await enroll(SERVER, "enroll-1", "short", fetcher).catch((caught) => caught);
-    expect((error as AuthError).field).toBe("password");
+    await expect(recover(SERVER, LINK, PASSWORD, held, fetcher, 24)).rejects.toMatchObject({
+      field: "password",
+    });
     expect(calls).toHaveLength(0);
+    expect(held.redeemed).toBeUndefined();
   });
 
   test("code recovery reports both revocations once and shows the current access state", async () => {
@@ -328,7 +345,7 @@ describe("password recovery", () => {
       { email: "jane@example.com", code: "ABCD-EFGH-E35D" },
       fetcher
     );
-    const set = await finishRecovery(SERVER, redeemed, PASSWORD, fetcher);
+    const set = await finishRecovery(SERVER, redeemed, PASSWORD, fetcher, 15);
     expect(set).toEqual({ username: "jane", passkeysEnded: 3, contentNeedsKey: false });
     expect(endedNote(set)).toBe(
       "Passkeys no longer sign in: add them again under Two-step sign-in."
@@ -338,11 +355,11 @@ describe("password recovery", () => {
   test("link recovery keeps the enrollment and its revocations through a retry", async () => {
     const held: { redeemed?: RecoveryEnrollment } = {};
     const first = server(json(RESET), json({ error: "down" }, 500));
-    const failed = await recover(SERVER, LINK, PASSWORD, held, first.fetcher).catch((c) => c);
+    const failed = await recover(SERVER, LINK, PASSWORD, held, first.fetcher, 15).catch((c) => c);
     expect(failed).toBeInstanceOf(AuthError);
     expect(held.redeemed).toMatchObject({ enrollment: "enroll-1", passkeysEnded: 1 });
     const second = server(enrolling(), json({ data: { ...ENDED, passkeysEnded: 0 } }));
-    const set = await recover(SERVER, LINK, PASSWORD, held, second.fetcher);
+    const set = await recover(SERVER, LINK, PASSWORD, held, second.fetcher, 15);
     expect(set).toEqual({
       ...ENDED,
       username: "jane",

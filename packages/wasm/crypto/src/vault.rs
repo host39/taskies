@@ -353,7 +353,7 @@ struct Edited {
     /// The header the server will store, to check the answer against.
     header: Header,
     #[serde(skip_serializing_if = "Option::is_none")]
-    recovery: Option<String>,
+    recovery: Option<Zeroizing<String>>,
 }
 
 /// A change of the vault's slots, sealed with the key after checking `header`.
@@ -494,7 +494,7 @@ impl WasmDeviceKey {
         self.0.public().to_owned()
     }
 
-    /// The key from the server's answer, checked against the vault. Throws `OnlyMyDevices` when
+    /// The key from the server's answer, checked against the vault. Throws `EndToEnd` when
     /// this device saw the account closed to the server.
     pub fn open(
         &self,
@@ -545,7 +545,7 @@ pub(crate) fn replacement(value: JsValue) -> Result<(Keys, Vec<Slot>), JsValue> 
 #[derive(Serialize)]
 struct NewKeys {
     replacement: Replacement,
-    recovery: String,
+    recovery: Zeroizing<String>,
 }
 
 /// A new key with a passphrase slot and a recovery key slot (about a second of work), and the

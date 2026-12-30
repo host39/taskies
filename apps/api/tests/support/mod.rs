@@ -292,8 +292,8 @@ pub(crate) async fn opaque_app() -> Router {
     opaque_app_on(&Fakes::new(), &generate_setup(), None).await
 }
 
-/// The app of [`opaque_app`] on the storage of `fakes`, with `setup` as `AUTH_OPAQUE_SETUP` and
-/// `previous` as `AUTH_OPAQUE_SETUP_PREVIOUS`: two apps on the same fakes are one server before
+/// The app of [`opaque_app`] on the storage of `fakes`, with `setup` as `AUTH_OPAQUE_KEY` and
+/// `previous` as `AUTH_OPAQUE_KEY_PREVIOUS`: two apps on the same fakes are one server before
 /// and after a setup rotation (rsauth ADR-017).
 pub(crate) async fn opaque_app_on(fakes: &Fakes, setup: &str, previous: Option<&str>) -> Router {
     let mut settings = AuthConfig::builder()
@@ -631,14 +631,14 @@ pub(crate) async fn opaque_proof(app: &Router, username: &str, password: &str) -
     json!({
         "login": token,
         "credentialFinalization": encode(&logged.finalization),
-        "serverProof": rsauth::bind_to_server(PUBLIC_URL, &encode(&logged.session_key)),
+        "serverProof": rsauth::bind_to_server(PUBLIC_URL, &encode(&logged.session_key)).expect("valid server origin"),
     })
 }
 
 /// Registers an account on [`opaque_app`] with rsauth's OPAQUE client (the first one with the
 /// setup token) and returns its session token.
 pub(crate) async fn opaque_sign_up(app: &Router, username: &str, password: &str) -> String {
-    let (registration, request) = Registration::start(password).expect("starts");
+    let (registration, request) = Registration::start(password, 15).expect("starts");
     let start = json!({ "username": username, "registrationRequest": encode(&request) });
     let started = call(
         app,

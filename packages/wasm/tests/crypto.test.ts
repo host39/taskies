@@ -16,6 +16,7 @@ import {
   olderKeys,
   opaqueLogin,
   opaqueRegistration,
+  opaqueRekey,
   openFile,
   openRecord,
   opensFile,
@@ -84,7 +85,7 @@ describe("standing", () => {
     const { replacement, recovery } = newKeys("another long passphrase");
     expect(recovery.split("-")).toHaveLength(11);
     const lists = ListKeys.open(keys, ACCOUNT, "server", sharing, 0);
-    const { rotation, header: next } = lists.onlyMyDevices(header, replacement, null);
+    const { rotation, header: next } = lists.enableEndToEnd(header, replacement, null);
     lists.free();
     expect(next.epoch).toBe(3);
     expect(rotation.sharing.publicKey).not.toEqual(sharing.publicKey);
@@ -96,7 +97,7 @@ describe("standing", () => {
       wrap: rotation.retiredWrap,
     };
     const ready = standing(replacement.keys, null, next, []);
-    expect(ready).toMatchObject({ memory: { access: "only_my_devices" } });
+    expect(ready).toMatchObject({ memory: { access: "end_to_end" } });
     const memory = ready.standing === "ready" ? ready.memory : null;
     expect(standing(undefined, memory, next, [])).toEqual({ standing: "locked" });
     expect(name(() => standing(replacement.keys, memory, header, []))).toBe("Rollback");
@@ -157,7 +158,7 @@ describe("opaque", () => {
     expect(login.request).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(login.request).not.toContain(btoa(PASSPHRASE).replace(/=+$/, ""));
     login.free();
-    const registration = opaqueRegistration(PASSPHRASE);
+    const registration = opaqueRegistration(PASSPHRASE, 15);
     const point = Buffer.from(POINT, "base64url");
     const finished = registration.finish(Buffer.concat([point, point]).toString("base64url"));
     // The record: the client's public key, a masking key, and the envelope (192 bytes).
@@ -171,7 +172,7 @@ describe("opaque", () => {
   test("refuses short passwords and malformed answers", () => {
     expect(
       isOpaqueError(
-        thrown(() => opaqueRegistration("short")),
+        thrown(() => opaqueRegistration(PASSPHRASE, PASSPHRASE.length + 1)),
         "WeakPassword"
       )
     ).toBe(true);
@@ -182,6 +183,13 @@ describe("opaque", () => {
         "Malformed"
       )
     ).toBe(true);
+  });
+
+  test("a setup rekey accepts an existing password below the current signup minimum", () => {
+    const rekey = opaqueRekey("existing");
+    const point = Buffer.from(POINT, "base64url");
+    const finished = rekey.finish(Buffer.concat([point, point]).toString("base64url"));
+    expect(Buffer.from(finished.message, "base64url")).toHaveLength(192);
   });
 
   test("a response that is not the account's record does not open", () => {

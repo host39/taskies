@@ -33,7 +33,7 @@ function replies(clients?: Clients) {
 describe("worker side", () => {
   test("answers the start with a request and the finish with a record and the export key", async () => {
     const { sent, moved, server } = replies();
-    await server.handle({ type: "start", work: { kind: "registration" }, password: PASSWORD });
+    await server.handle({ type: "start", work: { kind: "registration", minLength: 15 }, password: PASSWORD });
     await server.handle({ type: "finish", response: ANSWER });
     expect(sent.map((reply) => reply.type)).toEqual(["request", "message"]);
     expect(JSON.stringify(sent)).not.toContain(PASSWORD);
@@ -46,7 +46,7 @@ describe("worker side", () => {
 
   test("reports a short password by name", async () => {
     const { sent, server } = replies();
-    await server.handle({ type: "start", work: { kind: "registration" }, password: "short" });
+    await server.handle({ type: "start", work: { kind: "registration", minLength: 15 }, password: "short" });
     expect(sent[0]).toMatchObject({ type: "failed", name: "WeakPassword" });
   });
 
@@ -104,7 +104,7 @@ describe("worker side", () => {
     const signUp = replies();
     await signUp.server.handle({
       type: "start",
-      work: { kind: "registration" },
+      work: { kind: "registration", minLength: 15 },
       password: PASSWORD,
     });
     await signUp.server.handle({ type: "finish", response: ANSWER });
@@ -124,7 +124,7 @@ describe("page side", () => {
 
   test("sends the password once and terminates the worker after the finish", async () => {
     global.Worker = FakeWorker;
-    const flow = await opaqueFlow({ kind: "registration" }, PASSWORD);
+    const flow = await opaqueFlow({ kind: "registration", minLength: 15 }, PASSWORD);
     expect(flow.request.length).toBeGreaterThan(0);
     const finished = await flow.finish(ANSWER);
     expect(finished.message).not.toContain(PASSWORD);
@@ -137,7 +137,7 @@ describe("page side", () => {
 
   test("rethrows a failure by name and terminates the worker", async () => {
     global.Worker = FakeWorker;
-    const error = await opaqueFlow({ kind: "registration" }, "short").catch((caught) => caught);
+    const error = await opaqueFlow({ kind: "registration", minLength: 15 }, "short").catch((caught) => caught);
     expect(isOpaqueError(error, "WeakPassword")).toBe(true);
     expect(FakeWorker.all[0]?.terminated).toBe(true);
   });

@@ -31,7 +31,7 @@ async fn register(
     password: &str,
     setup: &str,
 ) -> Result<(), Failure> {
-    let (registration, request) = Registration::start(password)?;
+    let (registration, request) = Registration::start(password, 15)?;
     let body = json!({ "username": username, "registrationRequest": encode(&request) });
     let started = server
         .send(

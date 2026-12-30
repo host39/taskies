@@ -107,7 +107,7 @@ impl Account {
         keys: Keys,
         call: &Call,
     ) -> BridgeResult<(Outcome, bool)> {
-        let access = profile.memory.access().unwrap_or(Access::OnlyMyDevices);
+        let access = profile.memory.access().unwrap_or(Access::EndToEnd);
         let held = match self.0.take().filter(|held| {
             held.server == profile.server
                 && held.token == profile.token

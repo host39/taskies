@@ -81,7 +81,7 @@ describe("signup request form", () => {
 describe("password recovery steps", () => {
   function steps(initial?: Parameters<typeof PasswordRecovery>[0]["initial"]): string {
     return renderToString(
-      <PasswordRecovery url={SERVER} onBack={() => undefined} initial={initial} />
+      <PasswordRecovery passwordMinLength={18} url={SERVER} onBack={() => undefined} initial={initial} />
     );
   }
 
@@ -133,12 +133,12 @@ describe("password recovery steps", () => {
     expect(html).not.toMatch(/<button[^>]* disabled="">Resend Email/);
   });
 
-  test("the password step asks twice with at least 12 characters", () => {
+  test("the password step asks twice with at least the server’s configured minimum", () => {
     const html = steps({ step: "password", redeemed: { enrollment: "e", passkeysEnded: 0 } });
     expect(html).toContain("New Password");
     expect(html).toContain("Repeat the New Password");
     expect(html).toContain('autoComplete="new-password"');
-    expect(html).toContain('minLength="12"');
+    expect(html).toContain('minLength="18"');
     expect(html).toContain("Cancel");
   });
 

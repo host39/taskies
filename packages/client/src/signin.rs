@@ -7,16 +7,14 @@ use http::Method;
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::{ClientError, Login, Registration};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::api::{Answer, Api};
 use crate::error::{BridgeError, BridgeResult};
 
-/// `value` bound to the server at `origin`, so a sign-in works there only (rsauth ADR-027). rsauth's
-/// own `bind_to_server` comes with random numbers that the plugin for Copilot cannot get.
-pub fn bind_to_server(origin: &str, value: &str) -> String {
-    encode(&Sha256::digest(format!("{origin}\n{value}")))
+/// Binds a sign-in proof to the configured server.
+pub fn bind_to_server(origin: &str, value: &str) -> BridgeResult<String> {
+    rsauth::bind_to_server(origin, value).map_err(|error| BridgeError::Usage(error.to_string()))
 }
 
 /// The session a sign-in opened.
@@ -137,7 +135,7 @@ pub async fn password_with_code(
     let body = json!({
         "login": state,
         "credentialFinalization": encode(&finished.finalization),
-        "serverProof": bind_to_server(server.origin(), &encode(&finished.session_key)),
+        "serverProof": bind_to_server(server.origin(), &encode(&finished.session_key))?,
     });
     let answer = server
         .send_as(
@@ -194,9 +192,11 @@ pub async fn email(
     agent: &str,
     second: Option<&str>,
 ) -> BridgeResult<Session> {
-    let code = rsauth::code_for_server(server.origin(), typed.trim()).ok_or_else(|| {
-        BridgeError::Usage("Enter the complete code from the email for this server.".into())
-    })?;
+    let code = rsauth::code_for_server(server.origin(), typed.trim())
+        .map_err(|error| BridgeError::Usage(error.to_string()))?
+        .ok_or_else(|| {
+            BridgeError::Usage("Enter the complete code from the email for this server.".into())
+        })?;
     let body = json!({ "email": email.trim(), "code": code });
     let answer = server
         .send_as(
@@ -302,7 +302,7 @@ pub async fn rekey(
     password: &str,
 ) -> BridgeResult<()> {
     let secret = Zeroizing::new(password.to_owned());
-    let (registration, request) = stretch(server, move || Registration::start(&secret)).await?;
+    let (registration, request) = stretch(server, move || Registration::again(&secret)).await?;
     let body = json!({ "rekey": grant, "registrationRequest": encode(&request) });
     let started = server
         .send(

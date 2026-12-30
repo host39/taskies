@@ -13,10 +13,13 @@ import {
   type OpaqueSignedIn,
   opaqueLogin,
   opaqueRegistration,
+  opaqueRekey,
 } from "@taskies/wasm/crypto";
 
 /** A sign-in to the server at an origin (`login`), or a sign-up or new password (`registration`). */
-export type OpaqueWork = { kind: "login"; server: string } | { kind: "registration" };
+export type OpaqueWork =
+  | { kind: "login"; server: string }
+  | { kind: "registration"; minLength: number };
 
 /**
  * What the page sends: the password once, then the server's answer; after a sign-in's finish,
@@ -52,10 +55,15 @@ function failed(caught: unknown): Reply {
 /** The OPAQUE clients the worker runs: rsauth's, or stand-ins in tests. */
 export type Clients = {
   login(password: string, server: string): OpaqueClient<OpaqueSignedIn>;
-  registration(password: string): OpaqueClient;
+  registration(password: string, minLength: number): OpaqueClient;
+  rekey(password: string): OpaqueClient;
 };
 
-const CLIENTS: Clients = { login: opaqueLogin, registration: opaqueRegistration };
+const CLIENTS: Clients = {
+  login: opaqueLogin,
+  registration: opaqueRegistration,
+  rekey: opaqueRekey,
+};
 
 export function serve(post: Post, clients: Clients = CLIENTS): Server {
   let client: OpaqueClient<OpaqueFinished | OpaqueSignedIn> | undefined;
@@ -69,7 +77,9 @@ export function serve(post: Post, clients: Clients = CLIENTS): Server {
     used = true;
     await loadCrypto();
     const login = work.kind === "login";
-    client = login ? clients.login(password, work.server) : clients.registration(password);
+    client = login
+      ? clients.login(password, work.server)
+      : clients.registration(password, work.minLength);
     if (login) kept = password;
     post({ type: "request", request: client.request });
   };
@@ -80,7 +90,7 @@ export function serve(post: Post, clients: Clients = CLIENTS): Server {
     if (password === undefined || client) {
       throw new Error("Only a finished sign-in can register its password again.");
     }
-    client = clients.registration(password);
+    client = clients.rekey(password);
     post({ type: "request", request: client.request });
   };
 

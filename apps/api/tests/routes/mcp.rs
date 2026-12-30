@@ -140,7 +140,7 @@ async fn a_task_added_by_mcp_can_be_completed_by_the_app() {
         .find(|row| row["kind"] == "tasks")
         .expect("task");
     assert!(row["data"]["sealed"].is_string());
-    let mut device = Cache::sealed(keys, vec![], rsauth::vault::Access::OnlyMyDevices);
+    let mut device = Cache::sealed(keys, vec![], rsauth::vault::Access::EndToEnd);
     device.pull(&pulled.body).expect("pull");
     let opened = device
         .records()
@@ -1483,7 +1483,7 @@ async fn hosted_sign_in_refuses_device_only_accounts_with_or_without_a_password_
             .await
             .expect("read vault")
             .expect("header");
-        assert_eq!(header.access(), rsauth::vault::Access::OnlyMyDevices);
+        assert_eq!(header.access(), rsauth::vault::Access::EndToEnd);
         assert_eq!(header.password().is_some(), slot.is_some());
     }
 }
@@ -1868,7 +1868,7 @@ async fn the_http_transport_signs_people_in_at_the_provider() {
     assert_eq!(found.body["result"]["isError"], false, "{}", found.body);
 
     // After a reset Jane uses a device-only vault. The hosted connector must refuse it.
-    let bound = bind_to_server(PUBLIC_URL, "nonce-app");
+    let bound = bind_to_server(PUBLIC_URL, "nonce-app").expect("valid server origin");
     accept(&fakes, &issuer, &bound);
     let body = json!({ "idToken": format!("jwt.{bound}"), "nonce": "nonce-app" });
     let jane = call(&app, "POST", "/api/auth/oidc/session", None, Some(body)).await;
@@ -1954,7 +1954,7 @@ async fn hosted_mcp_chromium() {
     let issuer = format!("http://{}", provider.local_addr().expect("address"));
     let (app, fakes) = signin_app_at(&issuer, NewAccounts::Active).await;
     sign_up(&app, "admin").await;
-    let bound = bind_to_server(PUBLIC_URL, "nonce-app");
+    let bound = bind_to_server(PUBLIC_URL, "nonce-app").expect("valid server origin");
     accept(&fakes, &issuer, &bound);
     let body = json!({ "idToken": format!("jwt.{bound}"), "nonce": "nonce-app" });
     let jane = call(&app, "POST", "/api/auth/oidc/session", None, Some(body)).await;

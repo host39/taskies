@@ -193,6 +193,7 @@ function SignInForm({
     return (
       <PasswordRecovery
         url={url}
+        passwordMinLength={setup.passwordMinLength}
         onBack={(username) => {
           setReturning(username ?? "");
           setRecovering(false);
@@ -610,6 +611,7 @@ function PasswordSignIn({
             password,
             displayName: displayName || username,
             setupToken,
+            passwordMinLength: setup.passwordMinLength,
           })
         : await signIn(url, { username, password, setup });
       const { outcome, exportKey, next, rekey } = signed;
@@ -667,7 +669,7 @@ function PasswordSignIn({
           className="text-field"
           autoComplete={creating ? "new-password" : "current-password"}
           required
-          minLength={creating ? 12 : undefined}
+          minLength={creating ? setup.passwordMinLength : undefined}
           value={password}
           aria-invalid={invalid("password")}
           onChange={(event) => setPassword(event.target.value)}

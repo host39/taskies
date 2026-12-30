@@ -45,6 +45,7 @@ impl Server {
                 position: 0,
                 revision: 1,
                 more: false,
+                after_group: None,
                 groups: vec![],
                 gone: vec![],
             },
@@ -78,7 +79,7 @@ impl Server {
         let caller = Caller {
             identity: &self.identity,
             keys: &self.keys,
-            access: Access::OnlyMyDevices,
+            access: Access::EndToEnd,
         };
         self.ring.begin(caller.access, &self.trust);
         let planned = self
@@ -153,6 +154,7 @@ fn state(
             accepted: true,
             open: false,
             signing: identity.public().signing,
+            vouch: None,
         }]
     };
     GroupState {

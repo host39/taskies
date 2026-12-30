@@ -1757,7 +1757,7 @@ export class Sync {
   /** A Taskies account that only the person's devices can open, if any. */
   private encrypting(): Account | undefined {
     return this.state.accounts.find(
-      (account) => this.memories.get(account.id)?.access === "only_my_devices"
+      (account) => this.memories.get(account.id)?.access === "end_to_end"
     );
   }
 
@@ -1838,7 +1838,7 @@ export class Sync {
     const adapter = this.adapters[account.kind];
     if (!adapter?.groups) throw new Error("This account has no shared lists.");
     try {
-      const access = this.memories.get(id)?.access ?? "only_my_devices";
+      const access = this.memories.get(id)?.access ?? "end_to_end";
       return await adapter.groups(
         { account, secret: this.secrets.get(id) },
         key,
@@ -2049,7 +2049,7 @@ export class Sync {
     const header = await this.ownVault(account);
     const { client, input } = this.vaultClient(account);
     const closing = header.slots.some((slot) => slot.kind === "server");
-    const access = this.memories.get(id)?.access ?? "only_my_devices";
+    const access = this.memories.get(id)?.access ?? "end_to_end";
     const groups = await this.adapters[account.kind]?.groups?.(input, key, access);
     if (!groups) throw new Error("This account has no shared lists.");
     const rotate = async () => {
@@ -2072,7 +2072,7 @@ export class Sync {
       kid: stored.kid,
       epoch: stored.epoch,
       verifier: stored.verifier,
-      access: "only_my_devices",
+      access: "end_to_end",
     });
     this.adapters[account.kind]?.forget?.(id);
     this.remember(id, stored);
@@ -2090,7 +2090,7 @@ export class Sync {
     await loadCrypto();
     const header = await this.ownVault(account);
     const { client, input } = this.vaultClient(account);
-    const groups = await this.adapters[account.kind]?.groups?.(input, key, "only_my_devices");
+    const groups = await this.adapters[account.kind]?.groups?.(input, key, "end_to_end");
     if (!groups) throw new Error("This account has no shared lists.");
     const result = await this.changeKeys(account, header, key, {
       openToServer: { server: await client.serverKey(input), account: groups.user },

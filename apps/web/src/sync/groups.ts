@@ -589,7 +589,7 @@ export class Groups {
         );
       }
       return closing
-        ? this.lists.onlyMyDevices(header, replacement, seen)
+        ? this.lists.enableEndToEnd(header, replacement, seen)
         : this.lists.rotate(header, replacement, seen);
     });
   }

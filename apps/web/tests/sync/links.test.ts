@@ -436,7 +436,7 @@ test("local disconnect works without a peer and removes the private session", as
 });
 
 test.each([
-  ["only_my_devices", "needs your Taskies server"],
+  ["end_to_end", "needs your Taskies server"],
   [null, "Sync your Taskies account"],
 ] as const)(
   "blocks discovery and revokes an issued Milestones session when access is %s",
@@ -467,7 +467,7 @@ test("an existing Milestones session cannot exchange records after switching to 
   const { calls, id, server, sync, workspace } = await linked();
   await sync.links.connect(id, "milestones", MILESTONES, "session");
   expect(await sync.links.previewMilestones(id)).toMatchObject({ projects: 1, tasks: 1 });
-  server.access = "only_my_devices";
+  server.access = "end_to_end";
   await sync.run(id, true);
   const before = workspace.snapshot();
   const secrets = await workspace.deviceSecrets();

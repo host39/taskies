@@ -75,7 +75,7 @@ impl From<rsauth::vault::VaultError> for BridgeError {
             VaultError::WrongSecret => Self::WrongSecret,
             VaultError::RecoveryTypo => Self::RecoveryTypo,
             VaultError::StartedOver => Self::StartedOver,
-            VaultError::Unproven | VaultError::OnlyMyDevices => Self::KeyChanged,
+            VaultError::Unproven | VaultError::EndToEnd => Self::KeyChanged,
             VaultError::Seal | VaultError::Rollback | VaultError::Damaged => Self::Tampered,
             other => Self::Internal(other.to_string()),
         }

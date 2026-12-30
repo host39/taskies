@@ -15,7 +15,7 @@ fn setup() -> (Server, Cache) {
     let keys = Keys::generate(&mut random);
     (
         Server::new(keys.clone()),
-        Cache::sealed(keys, vec![], Access::OnlyMyDevices),
+        Cache::sealed(keys, vec![], Access::EndToEnd),
     )
 }
 
@@ -204,7 +204,7 @@ fn a_replaced_account_key_brings_no_sharing_key() {
     let mut next = Cache::sealed(
         Keys::generate(&mut random),
         vec![server.keys.clone()],
-        Access::OnlyMyDevices,
+        Access::EndToEnd,
     );
     assert!(matches!(
         server.read(&mut next),
@@ -228,11 +228,7 @@ fn an_earlier_sharing_key_makes_no_groups() {
             .trust
             .replace(&mut random, &previous)
             .expect("replacement");
-        let mut cache = Cache::sealed(
-            server.keys.clone(),
-            vec![retired.clone()],
-            Access::OnlyMyDevices,
-        );
+        let mut cache = Cache::sealed(server.keys.clone(), vec![retired.clone()], Access::EndToEnd);
         cache.pull(&task(&group, "Milk", 1)).expect("pull");
         assert_eq!(cache.wanted(), BTreeSet::from([group.id.clone()]));
         server.read(&mut cache).expect("round");
@@ -298,7 +294,7 @@ fn restore(access: Access) -> BridgeResult<()> {
 #[test]
 fn an_older_server_state_stops_the_tools() {
     assert!(matches!(
-        restore(Access::OnlyMyDevices),
+        restore(Access::EndToEnd),
         Err(BridgeError::Restored)
     ));
 }

@@ -38,7 +38,7 @@ impl Vaults for AuthVaults {
                 "Milestones paired records",
                 |key| async move {
                     let keys =
-                        rsauth::vault::keys_of(&key).map_err(|_| AuthError::ServerKeyLost)?;
+                        rsauth::vault::to_keys(&key).map_err(|_| AuthError::ServerKeyLost)?;
                     Ok::<_, AuthError>(job(keys).await)
                 },
             )

@@ -36,7 +36,7 @@ const { replacement } = newKeys(crypto.randomUUID());
 const lists = ListKeys.open(initial.keys, account, "server", stored(sharing), 0);
 let rotated;
 try {
-  rotated = lists.onlyMyDevices({ ...first, epoch: 1 }, replacement, null);
+  rotated = lists.enableEndToEnd({ ...first, epoch: 1 }, replacement, null);
 } finally {
   lists.free();
 }
@@ -55,7 +55,7 @@ const retired = [
 assert.equal(olderKeys(keys, retired)[0].kid, first.kid);
 const status = standing(keys, null, header, retired);
 assert.equal(status.standing, "ready");
-assert.equal(status.memory.access, "only_my_devices");
+assert.equal(status.memory.access, "end_to_end");
 const groupPage = {
   history: crypto.randomUUID(),
   kid: header.kid,
@@ -65,7 +65,7 @@ const groupPage = {
   groups: [],
   gone: [],
 };
-const reopened = ListKeys.open(keys, account, "only_my_devices", state, 0);
+const reopened = ListKeys.open(keys, account, "end_to_end", state, 0);
 try {
   assert.equal(reopened.revision(), state.revision);
   assert.equal(new URLSearchParams(reopened.begin()).get("since"), "0");

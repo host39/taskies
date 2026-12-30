@@ -148,7 +148,7 @@ describe("password sign-in", () => {
     );
     const { outcome: session, exportKey } = await register(
       SERVER,
-      { username: "jane", password: PASSWORD, displayName: "Jane", setupToken: " setup " },
+      { username: "jane", password: PASSWORD, displayName: "Jane", setupToken: " setup ", passwordMinLength: 15 },
       fetcher
     );
     expect(session.token).toBe("session-token");
@@ -173,7 +173,7 @@ describe("password sign-in", () => {
     const { calls, fetcher } = server();
     const error = await register(
       SERVER,
-      { username: "jane", password: "short", displayName: "Jane" },
+      { username: "jane", password: "short", displayName: "Jane", passwordMinLength: 18 },
       fetcher
     ).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(AuthError);
@@ -194,6 +194,7 @@ describe("password sign-in", () => {
             json({
               data: {
                 needsSetup: false,
+                passwordMinLength: 15,
                 registration: "off",
                 methods: ["password"],
                 ...capabilities,
@@ -268,7 +269,7 @@ describe("password sign-in", () => {
     const error = await changePassword(
       SERVER,
       "session-token",
-      { current: PASSWORD, next: "a new and longer password" },
+      { current: PASSWORD, next: "a new and longer password", passwordMinLength: 15 },
       fetcher
     ).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(AuthError);
@@ -287,7 +288,7 @@ describe("password sign-in", () => {
     const error = await changePassword(
       SERVER,
       "session-token",
-      { current: PASSWORD, next: "short" },
+      { current: PASSWORD, next: "short", passwordMinLength: 18 },
       fetcher
     ).catch((caught: unknown) => caught);
     expect((error as AuthError).field).toBe("password");
@@ -366,7 +367,7 @@ describe("a sign-in made for one server", () => {
     const ended = { passkeysEnded: 2, signInEmail: "jane@example.com", contentNeedsKey: true };
     const start = started({ change: "change-1", registrationResponse: answer });
     const { calls, fetcher } = server(start, json({ data: ended }));
-    const passwords = { current: PASSWORD, next: "a new and longer password" };
+    const passwords = { current: PASSWORD, next: "a new and longer password", passwordMinLength: 15 };
     const result = await changePassword(SERVER, "session-token", passwords, fetcher);
     expect(calls[1]?.body.serverProof).toBe(`proof for ${SERVER}`);
     expect(endedNote(result)).toContain("Passkeys no longer sign in");

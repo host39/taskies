@@ -112,7 +112,7 @@ impl Lists {
             group,
             self.open
                 .as_ref()
-                .and_then(|open| open.ring.writing(account, group)),
+                .and_then(|open| open.ring.writing(account, &open.trust, group)),
         ))
     }
 

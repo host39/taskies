@@ -59,7 +59,7 @@ async fn login(app: &Router) -> Signed {
     let body = json!({
         "login": started.body["data"]["login"],
         "credentialFinalization": encode(&logged.finalization),
-        "serverProof": bind_to_server(PUBLIC_URL, &encode(&logged.session_key)),
+        "serverProof": bind_to_server(PUBLIC_URL, &encode(&logged.session_key)).expect("valid server origin"),
     });
     let finished = call(
         app,
@@ -80,7 +80,7 @@ async fn login(app: &Router) -> Signed {
 
 /// Starts the rekey with `grant`; the client state and the start's answer.
 async fn rekey_start(app: &Router, token: &str, grant: &str) -> (Registration, Value) {
-    let (registration, request) = Registration::start(PASSWORD).expect("starts");
+    let (registration, request) = Registration::again(PASSWORD).expect("starts");
     let body = json!({ "rekey": grant, "registrationRequest": encode(&request) });
     let started = call(
         app,

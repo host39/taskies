@@ -369,7 +369,7 @@ impl ListKeys {
     }
 
     pub fn writing(&self, id: &str) -> Result<JsValue, JsValue> {
-        let Some(keys) = self.ring.writing(&self.owner.keys, id) else {
+        let Some(keys) = self.ring.writing(&self.owner.keys, &self.trust, id) else {
             return Ok(JsValue::UNDEFINED);
         };
         write(&cached(keys)?)
@@ -449,7 +449,6 @@ impl ListKeys {
     ) -> Result<JsValue, JsValue> {
         let (keys, slots) = replacement(new)?;
         let header = read(header)?;
-        // Unlike only_my_devices, rotate stores the sharing identity it receives.
         let mut trust = self.trust.clone();
         let identity = trust
             .replace(&mut system, &self.owner.identity)
@@ -472,8 +471,8 @@ impl ListKeys {
         write(&Rotated { rotation, header })
     }
 
-    #[wasm_bindgen(js_name = onlyMyDevices)]
-    pub fn only_my_devices(
+    #[wasm_bindgen(js_name = enableEndToEnd)]
+    pub fn enable_end_to_end(
         &self,
         header: JsValue,
         new: JsValue,
@@ -482,7 +481,7 @@ impl ListKeys {
         let (keys, slots) = replacement(new)?;
         let header = read(header)?;
         let closing = keys
-            .only_my_devices(
+            .enable_end_to_end(
                 &mut system,
                 self.current(&header, seen)?,
                 slots,

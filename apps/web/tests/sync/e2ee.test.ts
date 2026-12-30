@@ -351,8 +351,8 @@ function testKeys() {
 }
 
 /** What the account's vault says about who can open it. */
-function open(server: Server): "server" | "only_my_devices" {
-  return server.vault?.slots.some((slot) => slot.kind === "server") ? "server" : "only_my_devices";
+function open(server: Server): "server" | "end_to_end" {
+  return server.vault?.slots.some((slot) => slot.kind === "server") ? "server" : "end_to_end";
 }
 
 /** The device after a restart: the same storage, a new engine. */
@@ -415,12 +415,12 @@ describe("end-to-end encryption", () => {
 
     const recovery = await enable(laptop);
     expect(recovery.split("-")).toHaveLength(11);
-    expect(open(server)).toBe("only_my_devices");
+    expect(open(server)).toBe("end_to_end");
     expect(forms(server)).toEqual([server.vault?.kid]);
     expect(forms(server)).not.toEqual(before);
     expect(JSON.stringify([...server.records.values()])).not.toContain("Buy a boat");
     expect(laptop.sync.encryption(laptop.id)).toMatchObject({
-      access: "only_my_devices",
+      access: "end_to_end",
       unlocked: true,
       pending: false,
     });

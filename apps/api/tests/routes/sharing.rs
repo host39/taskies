@@ -205,7 +205,7 @@ async fn encrypted_list(
     let caller = Caller {
         identity: &olive,
         keys: &keys,
-        access: Access::OnlyMyDevices,
+        access: Access::EndToEnd,
     };
     let (ring, revision) = read_groups(&app, &owner, caller, &mut trust).await;
     let id = new_id(&mut OsRandom);
@@ -267,7 +267,7 @@ async fn open_group(app: &Router, member: &str, list: &List) -> Group {
     let caller = Caller {
         identity: &list.member,
         keys: &list.member_keys,
-        access: Access::OnlyMyDevices,
+        access: Access::EndToEnd,
     };
     let (ring, _) = read_groups(app, member, caller, &mut trust).await;
     let group = ring.group(id).expect("opened group");
@@ -326,7 +326,7 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
     let caller = Caller {
         identity: &list.owner,
         keys: &list.owner_keys,
-        access: Access::OnlyMyDevices,
+        access: Access::EndToEnd,
     };
     let mut trust = Trust::new();
     trust

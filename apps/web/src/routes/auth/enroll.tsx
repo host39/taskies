@@ -14,7 +14,7 @@ export default function EnrollPage() {
   const [link, setLink] = useState(() => readEnrollment(window.location.hash));
   const [result, setResult] = useState<{ username: string; contentNeedsKey: boolean }>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ message: string } | null>(null);
+  const [error, setError] = useState<{ message: string; field?: string } | null>(null);
   useEffect(() => {
     window.history.replaceState(window.history.state, "", window.location.pathname);
   }, []);
@@ -28,6 +28,7 @@ export default function EnrollPage() {
       setLink(null);
     } catch (caught) {
       setError({
+        field: caught instanceof AuthError ? caught.field : undefined,
         message:
           caught instanceof AuthError &&
           caught.code === "VALIDATION_ERROR" &&
