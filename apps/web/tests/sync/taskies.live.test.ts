@@ -114,8 +114,8 @@ class Device {
     const sync = await Device.engine(workspace, store, network, keys);
     const device = new Device(store, workspace, sync, keys);
     Object.assign(device, { network });
-    const { id } = await device.sync.addAccount(
-      { kind: "taskies", name: "Tasks", url: SERVER, order: 0 },
+    const { id } = await device.sync.connectTaskies(
+      { name: "Tasks", url: SERVER, order: 0 },
       token
     );
     device.account = id;
@@ -374,6 +374,7 @@ async function serverTasks(token: string) {
       const password = crypto.randomUUID();
       const { owner, member, memberToken, memberName, list } = await sharing("editor", password);
       const { workspace, account } = member;
+      expect(member.sync.identityName(account)).toBe(memberName);
       const own = await workspace.addProject({ name: "Mine", account });
       const add = (title: string) => workspace.addTask({ projectId: own.id, title });
       const survivor = await add("Original");
