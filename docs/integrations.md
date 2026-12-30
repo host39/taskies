@@ -4,6 +4,8 @@ This is the contract for #148. Each API runs with its own database and RSAuth ac
 
 ## Connect Habits
 
+This link requires a Habits deployment that offers the compatible Taskies link API. Support for [encrypted Habits accounts](https://github.com/host39/habits/issues/99) is tracked in Habits.
+
 Enable `TASKIES_LINKS_ENABLED=true` on the Habits API. For browsers, allow the exact Taskies origin on that API. In Taskies, sign in to a Taskies server, then select Settings → Connected Apps → Connect Habits. Enter the Habits API base, then sign in to the Habits account with any [method the server offers](#sign-in-methods). Select a habit and a project. Repeat pairing on each device that should run the link.
 
 The device caches Habits records and pending completions alongside its separate session. Only selected habits become tasks. Pause stops transfers and keeps the queue. Resume before completing a linked task. Unlink removes the references and leaves a plain task. Forgetting the connection locally discards pending changes and leaves remote records untouched. Open in Habits needs a handler for the habit URL. Neither sync nor sign-in needs web assets on either server.
